@@ -4,25 +4,31 @@ exports[`the plane reader through the MCP tools > the output of both tools keeps
 {
   "hits": [
     {
-      "claims": "string",
       "createdAt": "string",
       "endLine": "number",
       "kind": "string",
+      "linked": [
+        {
+          "ref": "string",
+          "relation": "string",
+          "title": "string",
+        },
+      ],
       "ref": "string",
       "score": "number",
-      "served": {
-        "branch": "string",
-        "sha": "string",
-      },
       "snippet": "string",
       "source": "string",
       "startLine": "number",
       "title": "string",
       "updatedAt": "string",
-      "workspace": "string",
     },
   ],
-  "skipped": [],
+  "next": "string",
+  "served": {
+    "branch": "string",
+    "sha": "string",
+    "workspace": "string",
+  },
 }
 `;
 

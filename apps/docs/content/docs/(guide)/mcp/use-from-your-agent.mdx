@@ -15,7 +15,7 @@ To connect a client, see
 | Tool | What it does | Main arguments |
 | --- | --- | --- |
 | `list_workspaces` | Lists the organizations and Workspaces that the connection can read. With one Workspace, it also gives its repositories, sources, and readiness. | `org`, `workspace` |
-| `search_knowledge` | Searches the knowledge with natural language or keywords. | `query`, `workspaces`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
+| `search_knowledge` | Searches the knowledge with natural language or keywords. | `query`, `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
 | `search_code` | Searches the linked repositories in one call. | `query`, `mode` (`literal`, `regex`, or `structural`), `repositories`, `language`, `pathGlob`, `caseSensitive` |
 | `find_symbol` | Finds the definition, references, callers, or callees of a symbol. | `symbol`, `relation`, `filePath`, `language` |
 | `read_file` | Reads a knowledge file or a repository file by its ref. | `ref`, `startLine`, `endLine` |
@@ -59,9 +59,8 @@ A client that supports resources lets you @-mention a file in your prompt.
   your ctxpipe URL. Only `list_workspaces` can leave it out, and then it lists
   each organization of the connection.
 - The tools that read one Workspace take its `workspace` slug.
-  `search_knowledge` takes a `workspaces` list. Without a list, it searches all
-  Workspaces of the organization that are ready, up to 8. If the organization
-  has more than 8, name the Workspaces.
+  A search reads one Workspace too. When the organization has only one
+  Workspace, a call can leave out `workspace`.
 - When a session starts, the server sends instructions that list your
   organizations and their Workspaces. In most cases, the agent can call a tool
   at once.

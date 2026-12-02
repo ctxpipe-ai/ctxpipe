@@ -1,4 +1,6 @@
 import { rmSync } from "node:fs"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { matchesGlob } from "node:path"
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -43,12 +45,13 @@ import {
   servePlaneHead,
   gitRepository as planeGitRepository,
 } from "../../test/knowledge-plane.js"
+import { singleFile } from "../../test/mcp-tool-client.js"
 import { insertLinkedRepositoryRows } from "../../test/workspace-links-fixture.js"
 import { HARD_CAP_CHARS } from "../framework/budget.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
 import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
 import { listFilesTool } from "./list-files.js"
-import { readFileTool } from "./read-file.js"
+import { readFilesByRefs, readFileTool } from "./read-file.js"
 
 // The ClickHouse server of the knowledge plane is a real server.
 const server = useMswServer(
@@ -316,6 +319,36 @@ type ToolResult = {
 
 let client: Client
 
+/** A `LINKS_TO` relation of a plane document to the unit at `path`. */
+const linkTo = (workspaceId: string, path: string) => ({
+  srcChunk: 0,
+  predicate: "LINKS_TO",
+  dstDoc: servingIdForKnowledgePath(workspaceId, path),
+  confidence: 1,
+  validFrom: null,
+  validTo: null,
+  source: "git",
+  altText: "",
+  observedAt: FRONT_MATTER_UPDATED_AT,
+})
+
+/** A plane document of the unit at `path`, with no chunks and no relations. */
+const linkedDocument = (workspaceId: string, path: string, title: string) => ({
+  document: {
+    docKey: servingIdForKnowledgePath(workspaceId, path),
+    kind: "",
+    title,
+    path,
+    sourceType: "docs",
+    source: "",
+    summary: "",
+    mime: "",
+    observedAt: FRONT_MATTER_UPDATED_AT,
+  },
+  chunks: [],
+  relations: [] as ReturnType<typeof linkTo>[],
+})
+
 async function call(
   name: string,
   args: Record<string, unknown>,
@@ -324,6 +357,14 @@ async function call(
     name,
     arguments: { org: seed.orgSlug, workspace: "payments", ...args },
   })) as ToolResult
+}
+
+/**
+ * A `read_file` call with one ref: the result, with `structuredContent` set
+ * to the one entry of `files`.
+ */
+async function readOne(args: Record<string, unknown>): Promise<ToolResult> {
+  return singleFile(await call("read_file", args))
 }
 
 function errorCode(result: ToolResult): unknown {
@@ -467,7 +508,23 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
               observedAt: FRONT_MATTER_UPDATED_AT,
             },
             chunks: [],
-            relations: [],
+            relations: [
+              linkTo(paymentsId, "knowledge/runbooks/deploy.md"),
+              // A mention of a name is no linked item.
+              {
+                ...linkTo(paymentsId, "knowledge/services/payments-api.md"),
+                predicate: "MENTIONS",
+              },
+            ],
+          },
+          linkedDocument(paymentsId, "knowledge/runbooks/deploy.md", "Deploy"),
+          {
+            ...linkedDocument(
+              paymentsId,
+              "slack/threads/c1:1728.md",
+              "Limits thread",
+            ),
+            relations: [linkTo(paymentsId, FRONT_MATTER_UNIT.path)],
           },
         ],
       )
@@ -521,7 +578,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
 
   describe("read_file", () => {
     it("reads a knowledge unit by its path and states the served revision", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: "knowledge/services/payments-api.md",
       })
       expect(result.isError).toBeFalsy()
@@ -548,8 +605,247 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       expect(attributes?.["ctxpipe.mcp.args"]).toMatch(/(^|,)ref(,|$)/)
     })
 
-    it("reads a path with a colon as a unit when the part before the colon is not a handle", async () => {
+    it("reads up to 8 refs in one call, in order, each with its linked items; a ref that fails gives its error in its entry (CTX-1907)", async () => {
       const result = await call("read_file", {
+        refs: [
+          FRONT_MATTER_UNIT.path,
+          `${handle("payments-api")}:src/limits.ts`,
+          "knowledge/missing.md",
+        ],
+      })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        files: [
+          expect.objectContaining({
+            ref: FRONT_MATTER_UNIT.path,
+            // A short unit comes in full, with its front matter.
+            frontMatter: expect.objectContaining({ title: "Rate limits" }),
+            linked: [
+              expect.objectContaining({ ref: "knowledge/runbooks/deploy.md" }),
+              expect.objectContaining({ ref: "slack/threads/c1:1728.md" }),
+            ],
+            content: "# Rate limits\n\nThe gateway allows 100 calls.",
+          }),
+          {
+            ref: `${handle("payments-api")}:src/limits.ts`,
+            served: { branch: "main", sha: sha2 },
+            content: "export const LIMIT = 100\nexport const MAX = 5",
+            startLine: 1,
+            endLine: 2,
+            totalLines: 2,
+            nextStartLine: null,
+            truncated: false,
+          },
+          {
+            ref: "knowledge/missing.md",
+            error: {
+              code: "unknown_ref",
+              message: expect.stringContaining(
+                'No file "knowledge/missing.md"',
+              ),
+              retryable: false,
+            },
+          },
+        ],
+      })
+      expect(
+        spans.spanNamed("mcp.tool read_file")?.attributes?.[
+          "ctxpipe.mcp.result.count"
+        ],
+      ).toBe(2)
+    })
+
+    it("keeps a call with 7 long refs that fail and 1 that reads under the hard cap", async () => {
+      const result = await call("read_file", {
+        refs: [
+          "knowledge/runbooks/deploy.md",
+          ...Array.from(
+            { length: 7 },
+            (_, index) => `knowledge/${String(index).repeat(700)}.md`,
+          ),
+        ],
+      })
+      expect(result.isError).toBeFalsy()
+      expect(JSON.stringify(result).length).toBeLessThan(HARD_CAP_CHARS)
+      const files = result.structuredContent?.files as Array<{
+        content?: string
+        error?: { code: string }
+      }>
+      expect(files[0]?.content).toBe("# Deploy\n\nRun the pipeline.")
+      expect(files.slice(1).map((file) => file.error?.code)).toEqual(
+        Array.from({ length: 7 }, () => "unknown_ref"),
+      )
+      // An error entry keeps the full ref, so the caller knows which failed.
+      expect((files[1] as { ref?: string }).ref).toBe(
+        `knowledge/${"0".repeat(700)}.md`,
+      )
+    })
+
+    it("refuses, before any read, refs that cannot fit the result even as error entries", async () => {
+      const result = await call("read_file", {
+        refs: [
+          "knowledge/runbooks/deploy.md",
+          ...Array.from(
+            { length: 7 },
+            (_, index) => `knowledge/${String(index)}${'"'.repeat(1_000)}.md`,
+          ),
+        ],
+      })
+      expect(errorCode(result)).toBe("invalid_argument")
+    })
+
+    it("answers within the time of a call: a ref that is not read by then gives a retryable error, and the other refs come (CTX-1907)", async () => {
+      // A Git host that takes a fetch and never answers.
+      const host = createServer(() => undefined)
+      await new Promise<void>((resolve) => host.listen(0, "127.0.0.1", resolve))
+      const { port } = host.address() as AddressInfo
+      const [row] = await withOrgDbContext(seed.orgId, (db) =>
+        db
+          .select({ activeRevision: workspaces.activeRevision })
+          .from(workspaces)
+          .where(eq(workspaces.id, paymentsId)),
+      )
+      const revision = row?.activeRevision as WorkspaceRevision
+      const setRemote = (url: string) =>
+        withOrgDbContext(seed.orgId, (db) =>
+          db
+            .update(workspaces)
+            .set({
+              activeRevision: {
+                ...revision,
+                remote: { ...revision.remote, url },
+              },
+            })
+            .where(eq(workspaces.id, paymentsId)),
+        )
+      await setRemote(`http://127.0.0.1:${port}/workspace.git`)
+      try {
+        // The tool gives 8 s; this read gives 1 s.
+        const started = Date.now()
+        const result = await readFilesByRefs(
+          { id: seed.orgId, slug: seed.orgSlug },
+          {
+            workspace: "payments",
+            refs: [
+              "knowledge/runbooks/deploy.md",
+              `${handle("payments-api")}:src/limits.ts`,
+            ],
+          },
+          1_000,
+        )
+        expect(Date.now() - started).toBeLessThan(3_000)
+        expect(result).toEqual({
+          files: [
+            {
+              ref: "knowledge/runbooks/deploy.md",
+              error: {
+                code: "internal",
+                message:
+                  "The read of this ref did not end in 1 s. Read it again.",
+                retryable: true,
+              },
+            },
+            expect.objectContaining({
+              ref: `${handle("payments-api")}:src/limits.ts`,
+              content: "export const LIMIT = 100\nexport const MAX = 5",
+            }),
+          ],
+        })
+      } finally {
+        await setRemote(revision.remote.url)
+        host.closeAllConnections()
+        host.close()
+      }
+    })
+
+    it("gives one entry for each ref, also for a ref that the call gives twice", async () => {
+      const result = await call("read_file", {
+        refs: ["knowledge/runbooks/deploy.md", "knowledge/runbooks/deploy.md"],
+      })
+      const files = result.structuredContent?.files as Array<{ ref: string }>
+      expect(files.map((file) => file.ref)).toEqual([
+        "knowledge/runbooks/deploy.md",
+        "knowledge/runbooks/deploy.md",
+      ])
+    })
+
+    it("takes path as an alias of ref, and fails a call whose refs all fail with the first error", async () => {
+      const alias = await readOne({ path: "knowledge/runbooks/deploy.md" })
+      // ref and path with the same value name one ref.
+      const both = await call("read_file", {
+        ref: "knowledge/runbooks/deploy.md",
+        path: "knowledge/runbooks/deploy.md",
+      })
+      expect(both.structuredContent?.files).toHaveLength(1)
+      expect(
+        errorCode(
+          await call("read_file", {
+            ref: "knowledge/runbooks/deploy.md",
+            path: "knowledge/other.md",
+          }),
+        ),
+      ).toBe("invalid_argument")
+      expect(alias.structuredContent).toMatchObject({
+        ref: "knowledge/runbooks/deploy.md",
+        content: "# Deploy\n\nRun the pipeline.",
+      })
+      expect(
+        errorCode(
+          await call("read_file", {
+            refs: ["knowledge/missing.md", `${handle("other-api")}:README.md`],
+          }),
+        ),
+      ).toBe("unknown_ref")
+      expect(errorCode(await call("read_file", {}))).toBe("invalid_argument")
+      expect(
+        errorCode(
+          await call("read_file", {
+            refs: ["knowledge/big.md", "knowledge/quotes.md"],
+            startLine: 2,
+          }),
+        ),
+      ).toBe("invalid_argument")
+      expect(
+        (
+          await call("read_file", {
+            refs: Array.from({ length: 9 }, (_, i) => `knowledge/${i}.md`),
+          })
+        ).isError,
+      ).toBe(true)
+    })
+
+    it("shares the budget of one read among the refs: a short file comes in full, and the long ones page", async () => {
+      const result = await call("read_file", {
+        refs: [
+          "knowledge/big.md",
+          "knowledge/runbooks/deploy.md",
+          "knowledge/quotes.md",
+          "knowledge/long-line.md",
+        ],
+      })
+      expect(result.isError).toBeFalsy()
+      expect(JSON.stringify(result).length).toBeLessThan(HARD_CAP_CHARS)
+      const files = result.structuredContent?.files as Array<{
+        ref: string
+        content: string
+        nextStartLine: number | null
+        truncated: boolean
+      }>
+      expect(files.map((file) => file.ref)).toEqual([
+        "knowledge/big.md",
+        "knowledge/runbooks/deploy.md",
+        "knowledge/quotes.md",
+        "knowledge/long-line.md",
+      ])
+      expect(files[1]?.content).toBe("# Deploy\n\nRun the pipeline.")
+      expect(files[0]?.content.length).toBeGreaterThan(0)
+      expect(files[0]?.nextStartLine).toEqual(expect.any(Number))
+      expect(files[2]?.nextStartLine).toEqual(expect.any(Number))
+      expect(files[3]?.truncated).toBe(true)
+    })
+
+    it("reads a path with a colon as a unit when the part before the colon is not a handle", async () => {
+      const result = await readOne({
         ref: "slack/threads/c1:1728.md",
       })
       expect(result.structuredContent).toMatchObject({
@@ -559,7 +855,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("reads a repository file by handle:path from the published checkout", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: `${handle("payments-api")}:src/limits.ts`,
       })
       expect(result.structuredContent).toEqual({
@@ -578,7 +874,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("accepts the host/owner/name and git URL forms of a handle and answers with the handle", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: `github.com/${handle("payments-api")}:README.md`,
       })
       expect(result.structuredContent).toMatchObject({
@@ -588,7 +884,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("reads and lists a repository by its name alone when one linked repository has that name", async () => {
-      const read = await call("read_file", { ref: "payments-api:README.md" })
+      const read = await readOne({ ref: "payments-api:README.md" })
       expect(read.structuredContent).toMatchObject({
         ref: `${handle("payments-api")}:README.md`,
         content: "# payments-api",
@@ -609,7 +905,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       let startLine: number | null = 1
       let pages = 0
       while (startLine !== null) {
-        const result = await call("read_file", {
+        const result = await readOne({
           ref: "knowledge/big.md",
           startLine,
         })
@@ -634,7 +930,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("reads only the asked line range", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: "knowledge/big.md",
         startLine: 10,
         endLine: 12,
@@ -650,7 +946,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("cuts a line that is over the budget and stays under the hard cap", async () => {
-      const result = await call("read_file", { ref: "knowledge/long-line.md" })
+      const result = await readOne({ ref: "knowledge/long-line.md" })
       expect(result.isError).toBeFalsy()
       expect(JSON.stringify(result).length).toBeLessThan(HARD_CAP_CHARS)
       expect(result.structuredContent).toMatchObject({
@@ -662,7 +958,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("refuses an excluded repository before it calls codesearch", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: `${handle("payments-api")}:src/limits.ts`,
         excludeRepositories: [`git@github.com:${handle("payments-api")}.git`],
       })
@@ -671,7 +967,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("reads a unit when the call excludes a repository", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: "knowledge/runbooks/deploy.md",
         excludeRepositories: [handle("payments-api")],
       })
@@ -681,7 +977,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("refuses a repository ref that the Workspace does not link, and names the linked repositories", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: `${handle("other-api")}:README.md`,
       })
       expect(errorCode(result)).toBe("repository_not_found")
@@ -698,7 +994,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         `${handle("other-api")}:README.md`,
         "knowledge/runbooks/deploy.md",
       ]) {
-        const result = await call("read_file", { workspace: undefined, ref })
+        const result = await readOne({ workspace: undefined, ref })
         expect(errorCode(result)).toBe("invalid_argument")
         expect(result.content?.[0]?.text).toContain(
           "This call needs workspace. Valid values: paging, payments, platform, sizes.",
@@ -708,7 +1004,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("names the valid Workspaces for an unknown workspace", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         workspace: "paymnts",
         ref: "knowledge/runbooks/deploy.md",
       })
@@ -719,7 +1015,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("sends the served SHA to the repository read", async () => {
-      await call("read_file", {
+      await readOne({
         ref: `${handle("payments-api")}:README.md`,
       })
       expect(captured[0]?.claims).toMatchObject({
@@ -730,7 +1026,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     it.each([".git/config", "src/.git/hooks/pre-commit"])(
       "refuses the .git path %j in a repository ref",
       async (path) => {
-        const result = await call("read_file", {
+        const result = await readOne({
           ref: `${handle("payments-api")}:${path}`,
         })
         expect(errorCode(result)).toBe("invalid_ref")
@@ -739,7 +1035,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     )
 
     it("counts the front matter in the lines of a unit, as search_knowledge does", async () => {
-      const result = await call("read_file", { ref: FRONT_MATTER_UNIT.path })
+      const result = await readOne({ ref: FRONT_MATTER_UNIT.path })
       expect(result.structuredContent).toEqual({
         ref: FRONT_MATTER_UNIT.path,
         served: { branch: "main", sha: served[paymentsId] },
@@ -758,6 +1054,19 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
             },
           ],
         },
+        // The links in both directions; not the mention of the unit.
+        linked: [
+          {
+            ref: "knowledge/runbooks/deploy.md",
+            title: "Deploy",
+            relation: "links to",
+          },
+          {
+            ref: "slack/threads/c1:1728.md",
+            title: "Limits thread",
+            relation: "linked from",
+          },
+        ],
         content: "# Rate limits\n\nThe gateway allows 100 calls.",
         startLine: FRONT_MATTER_UNIT.bodyStartLine,
         endLine: 8,
@@ -765,7 +1074,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         nextStartLine: null,
         truncated: false,
       })
-      const range = await call("read_file", {
+      const range = await readOne({
         ref: FRONT_MATTER_UNIT.path,
         startLine: 8,
         endLine: 8,
@@ -779,7 +1088,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       expect(range.structuredContent).not.toHaveProperty("frontMatter")
       expect(
         errorCode(
-          await call("read_file", {
+          await readOne({
             ref: FRONT_MATTER_UNIT.path,
             startLine: 1,
             endLine: 3,
@@ -790,7 +1099,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
 
     describe("front matter size", () => {
       it("cuts a long title and long claim strings, and keeps the front matter", async () => {
-        const result = await call("read_file", {
+        const result = await readOne({
           workspace: "sizes",
           ref: "knowledge/long-title.md",
         })
@@ -812,7 +1121,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         let pages = 0
         const seen: number[] = []
         while (startLine !== null) {
-          const result = await call("read_file", {
+          const result = await readOne({
             workspace: "sizes",
             ref: "knowledge/huge-front-matter.md",
             startLine,
@@ -847,7 +1156,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       let startLine: number | null = 1
       let pages = 0
       while (startLine !== null) {
-        const result = await call("read_file", {
+        const result = await readOne({
           ref: "knowledge/quotes.md",
           startLine,
         })
@@ -870,7 +1179,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("gives workspace_not_ready for a linked repository with no index", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: `${handle("unindexed")}:README.md`,
       })
       expect(errorCode(result)).toBe("workspace_not_ready")
@@ -885,37 +1194,37 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       `${handle("payments-api")}:/etc/passwd`,
       `${handle("payments-api")}:src//limits.ts`,
     ])("refuses the path traversal %j before any read", async (ref) => {
-      const result = await call("read_file", { ref })
+      const result = await readOne({ ref })
       expect(errorCode(result)).toBe("invalid_ref")
       expect(captured).toEqual([])
     })
 
     it("gives unknown_ref for a file that the checkout does not give, as a symlink out of the checkout", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: `${handle("payments-api")}:escape-link.txt`,
       })
       expect(errorCode(result)).toBe("unknown_ref")
     })
 
     it("refuses a binary repository file", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: `${handle("payments-api")}:logo.png`,
       })
       expect(errorCode(result)).toBe("invalid_argument")
     })
 
     it("gives unknown_ref for a unit that the projection does not hold", async () => {
-      const result = await call("read_file", { ref: "knowledge/missing.md" })
+      const result = await readOne({ ref: "knowledge/missing.md" })
       expect(errorCode(result)).toBe("unknown_ref")
     })
 
     it("never reads a unit of another org", async () => {
-      expect(
-        errorCode(await call("read_file", { ref: "knowledge/secret.md" })),
-      ).toBe("unknown_ref")
+      expect(errorCode(await readOne({ ref: "knowledge/secret.md" }))).toBe(
+        "unknown_ref",
+      )
       expect(
         errorCode(
-          await call("read_file", {
+          await readOne({
             workspace: "foreign-only",
             ref: "knowledge/secret.md",
           }),
@@ -923,7 +1232,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       ).toBe("workspace_not_found")
       expect(
         errorCode(
-          await call("read_file", {
+          await readOne({
             org: foreignOrg.slug,
             workspace: "foreign-only",
             ref: "knowledge/secret.md",
@@ -933,7 +1242,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("gives workspace_not_ready before the first projection", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         workspace: "platform",
         ref: "knowledge/a.md",
       })
@@ -941,7 +1250,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
     })
 
     it("refuses an endLine before the startLine", async () => {
-      const result = await call("read_file", {
+      const result = await readOne({
         ref: "knowledge/big.md",
         startLine: 5,
         endLine: 4,
@@ -1108,7 +1417,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         src.structuredContent as { entries: Array<{ ref?: string }> }
       ).entries.map((entry) => entry.ref)
       for (const ref of refs) {
-        const read = await call("read_file", { ref })
+        const read = await readOne({ ref })
         expect(read.isError).toBeFalsy()
       }
     })

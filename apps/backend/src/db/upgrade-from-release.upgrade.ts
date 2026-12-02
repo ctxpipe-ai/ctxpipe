@@ -711,12 +711,11 @@ it("upgrades a database of the previous release and its Workspace with no manual
         try {
           const found = await callTool(mcp, "search_knowledge", {
             org: ORG.slug,
-            workspaces: [workspace.slug],
+            workspace: workspace.slug,
             query: "release tools",
           })
-          // The plane serves the Workspace: the call skips no Workspace.
+          // The plane serves the Workspace.
           expect(found.isError).not.toBe(true)
-          expect(found.structuredContent?.skipped).toEqual([])
           expect(found.structuredContent?.hits).not.toEqual(
             expect.arrayContaining([
               expect.objectContaining({ title: "Tools CLI" }),

@@ -55,6 +55,7 @@ import type {
   SearchRequest,
   SearchResult,
 } from "./knowledge-reader.js"
+import { linkedItemsByDocument, pathKey } from "./linked-items.js"
 import {
   beforeDeadline,
   callTimeLimitMs,
@@ -284,14 +285,15 @@ async function search(
       else throw error
       return null
     }),
-    // The claims of the hits: their out-relations only (CTX-1688). With no
-    // time left, the hits have none, and the read stops its ClickHouse
-    // queries (CTX-1909).
+    // The claims of the hits are their out-relations. The linked items
+    // also take the `LINKS_TO` in-relations, not each in-relation of a hub
+    // (CTX-1688, CTX-1907). With no time left, the hits have neither, and
+    // the read stops its ClickHouse queries (CTX-1909).
     beforeDeadline(deadline, () =>
       store.readFrontier(
         scope,
         inputs.map((input) => input.ref),
-        "out",
+        "links",
         claimsEnd.signal,
       ),
     ).catch((error: unknown) => {
@@ -301,6 +303,10 @@ async function search(
     }),
   ])
   const claimsOf = claimsByDocument(relations)
+  const kinds = new Map(
+    inputs.map((input) => [documentId(input.ref), input.document.kind]),
+  )
+  const linkedOf = linkedItemsByDocument(relations, (key) => kinds.get(key))
   const hits = found.flatMap(
     (hit, index): (KnowledgeHit & { order: number })[] => {
       const chunk = hit.chunks[0]
@@ -318,11 +324,11 @@ async function search(
           createdAt: hit.document.createdAt,
           updatedAt: hit.document.updatedAt,
           expiresAt: hit.document.expiresAt,
-          projectionSha: sha,
           startLine: chunk.startLine,
           endLine: chunk.endLine,
           text: chunk.text,
           claims: claimsOf.get(documentId(refOf(hit))) ?? [],
+          linked: linkedOf.get(documentId(refOf(hit))) ?? [],
           score: judged ? (judged[index]?.pAnswers ?? 0) : chunk.score,
         },
       ]
@@ -330,10 +336,62 @@ async function search(
   )
   // Jev's order, with the search order between equal probabilities.
   hits.sort((a, b) => b.score - a.score || a.order - b.order)
+  // The relevance of a linked item: its score when the search scored it,
+  // else the share of the query words in its title.
+  const scoreOf = new Map(
+    hits.map((hit) => [pathKey(hit.workspaceId, hit.path), hit.score]),
+  )
+  const words = queryWords(query)
+  const titleShare = (title: string | null) => {
+    const text = title?.toLowerCase() ?? ""
+    return words.length
+      ? words.filter((word) => wordStart(text, word) >= 0).length / words.length
+      : 0
+  }
   return {
-    hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => hit),
+    hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => ({
+      ...hit,
+      linked: hit.linked.map((item) => ({
+        ...item,
+        relevance:
+          scoreOf.get(pathKey(hit.workspaceId, item.path)) ??
+          titleShare(item.title),
+      })),
+    })),
     ...(unjudged ? { partialReason: unjudged } : {}),
   }
+}
+
+/**
+ * The words of a query in lower case, each one time: letters and digits of
+ * at least two characters, with no stop word. They place a snippet and rank
+ * linked items.
+ */
+export function queryWords(query: string): string[] {
+  // Words that a question has with no meaning of its own.
+  const stop = new Set(
+    "a an and are as at be by can did do does for from has have how in is it of on or the this that to was were what when where which who why with".split(
+      " ",
+    ),
+  )
+  return [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((word) => word.length > 1 && !stop.has(word)),
+    ),
+  ]
+}
+
+/**
+ * The first index in `lower` (text in lower case) where `word` starts a
+ * word of the text, else -1. `ci` is in "CI runs", not in "Decision".
+ */
+export function wordStart(lower: string, word: string): number {
+  for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + 1))
+    if (at === 0 || !/[\p{L}\p{N}]/u.test(lower.charAt(at - 1))) return at
+  return -1
 }
 
 type SearchHits = Awaited<ReturnType<KnowledgeStore["search"]>>

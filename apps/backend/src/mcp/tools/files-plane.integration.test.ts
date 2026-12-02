@@ -27,7 +27,11 @@ import {
   servePlaneHead,
 } from "../../test/knowledge-plane.js"
 import { seedServedWorkspace } from "../../test/knowledge-search-fixture.js"
-import { callTool, connectToolClient } from "../../test/mcp-tool-client.js"
+import {
+  callTool,
+  connectToolClient,
+  singleFile,
+} from "../../test/mcp-tool-client.js"
 import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
 import { listFilesTool } from "./list-files.js"
 import { readFileTool } from "./read-file.js"
@@ -123,12 +127,18 @@ const structured = (result: CallToolResult) =>
   }
 const errorCode = (result: CallToolResult) =>
   (result._meta?.[TOOL_ERROR_META_KEY] as { code?: string } | undefined)?.code
-const readFile = (args: Record<string, unknown>) =>
-  callTool(readClient, "read_file", {
-    org: seed.orgSlug,
-    workspace: "plane-files",
-    ...args,
-  })
+/**
+ * A `read_file` call with one ref: the result, with `structuredContent` set
+ * to the one entry of `files`.
+ */
+const readFile = async (args: Record<string, unknown>) =>
+  singleFile(
+    await callTool(readClient, "read_file", {
+      org: seed.orgSlug,
+      workspace: "plane-files",
+      ...args,
+    }),
+  )
 const listFiles = (args: Record<string, unknown> = {}) =>
   callTool(listClient, "list_files", {
     org: seed.orgSlug,

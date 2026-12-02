@@ -94,10 +94,6 @@
     "ATLASSIAN_PRODUCT_API_HOST"
   ],
   "apps/backend/src/lib/connection-secrets.ts": ["KEY_LENGTH"],
-  "apps/backend/src/mcp/framework/budget.ts": [
-    "RESERVED_CHARS",
-    "RESERVED_TOKENS"
-  ],
   "apps/backend/src/mcp/framework/org-code.ts": ["CALL_DEADLINE_MS"],
   "apps/backend/src/mcp/tools/list-files.ts": ["GLOB_LIMIT"],
   "apps/backend/src/mcp/tools/list-workspaces.ts": [

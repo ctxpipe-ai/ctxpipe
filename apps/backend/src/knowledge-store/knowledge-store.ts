@@ -303,6 +303,9 @@ type SearchHit = {
   chunks: (ChunkLines & { score: number })[]
 }
 
+/** The relations that `readFrontier` reads (see there). */
+type FrontierDirection = "out" | "both" | "links"
+
 /**
  * A relation of a frontier document, and the document at its other end. A
  * relation to a reference key comes one time for each document of the key,
@@ -519,14 +522,16 @@ export type KnowledgeStore = {
   search(scope: KnowledgeReadScope, query: SearchQuery): Promise<SearchHit[]>
   /**
    * The out-relations and in-relations of the documents `refs`. With
-   * `direction` `out`, only the out-relations. With `signal`, the read is
-   * a read of a search: each of its queries has the server limits of a
-   * search, and it stops when `signal` aborts (CTX-1909).
+   * `direction` `out`, only the out-relations. With `links`, the
+   * out-relations and the `LINKS_TO` in-relations (the linked items of
+   * ADR-051 section 12). With `signal`, the read is a read of a search:
+   * each of its queries has the server limits of a search, and it stops
+   * when `signal` aborts (CTX-1909).
    */
   readFrontier(
     scope: KnowledgeReadScope,
     refs: DocumentRef[],
-    direction?: "out" | "both",
+    direction?: FrontierDirection,
     signal?: AbortSignal,
   ): Promise<FrontierRelation[]>
   /**
@@ -2685,16 +2690,16 @@ const resolvedTarget = (alias: string) =>
  * document is not returned either (CTX-1716): a mirror with a project scope
  * does not write the team and the labels of its issues.
  *
- * With `direction` `out`, the query reads no in-relations (CTX-1688). The
- * claims of the search hits are out-relations only. For a hub document,
- * the in-relations can use most of the time of the read and give most of
- * its rows.
+ * With `direction` `out`, the query reads no in-relations (CTX-1688). For a
+ * hub document, the in-relations can use most of the time of the read and
+ * give most of its rows. Thus the linked items read only the `LINKS_TO`
+ * in-relations (direction `links`, CTX-1907).
  */
 async function readFrontier(
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
   refs: DocumentRef[],
-  direction: "out" | "both" = "both",
+  direction: FrontierDirection = "both",
   limits?: QueryLimits,
 ): Promise<FrontierRelation[]> {
   assertReadScope(scope)
@@ -2716,6 +2721,7 @@ async function readFrontier(
      ),
      in_edges AS (
        ${relationsOf("relations_in", viewFiles)}
+         ${direction === "links" ? "AND r.predicate = 'LINKS_TO'" : ""}
          AND (${inRefs("r.workspace_id, r.dst_doc")}
            OR (r.workspace_id, r.dst_doc) IN (
              SELECT workspace_id, target FROM own_keys))

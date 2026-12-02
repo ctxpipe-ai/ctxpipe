@@ -3,10 +3,19 @@ import { z } from "zod"
 import { fetchCheckoutFileBytes } from "../../domain/codeIngestion/codesearchClient.js"
 import type { HydrateClaim } from "../../domain/workspaces/hydrate.js"
 import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
-import { readPlaneUnit } from "../../knowledge-reader/plane-files.js"
-import type { KnowledgeHead } from "../../models/knowledge-state.js"
-import { log } from "../../observability/logger.js"
-import { fitPage, measureResult, truncateText } from "../framework/budget.js"
+import {
+  type PlaneUnit,
+  readPlaneUnits,
+} from "../../knowledge-reader/plane-files.js"
+import { getLogger, log } from "../../observability/logger.js"
+import {
+  fitPage,
+  HARD_CAP_CHARS,
+  measureResult,
+  type PartBudget,
+  splitBudget,
+  truncateText,
+} from "../framework/budget.js"
 import {
   type CallWorkspace,
   capList,
@@ -28,6 +37,8 @@ import {
   documentTimesOutput,
   documentTimesShape,
   excludeRepositoriesSchema,
+  linkedOutput,
+  linkedSchema,
   servedSchema,
   branchArgument,
   workspaceArgument,
@@ -116,35 +127,22 @@ function frontMatterOf(unit: {
   }
 }
 
+type Linked = z.infer<typeof linkedSchema>
+
 /**
- * A unit of the Workspace Git at the SHA that the knowledge plane serves.
- * The text is the body without front matter, and `lineOffset` is the
- * count of its lines of front matter. The `updatedAt` of the front matter
- * comes from the plane (`readPlaneUnit`).
+ * The text of a unit of the Workspace Git at the SHA that the knowledge
+ * plane serves: the body without front matter, with `lineOffset` the count
+ * of its lines of front matter. The `updatedAt` of the front matter comes
+ * from the plane (`readPlaneUnits`).
  */
-async function readPlaneUnitFile(
-  org: CallOrg,
-  workspace: CallWorkspace,
-  head: KnowledgeHead,
-  path: string,
-): Promise<{
-  text: string
-  lineOffset: number
-  sha: string
-  frontMatter: FrontMatter
-} | null> {
-  const read = await readPlaneUnit({
-    orgId: org.id,
-    workspaceId: workspace.id,
-    head,
-    path,
-  })
-  if (!read) return null
-  const { unit, times, sha } = read
+function unitFile(
+  ref: string,
+  branch: string,
+  { unit, times, sha, linked }: PlaneUnit,
+): LoadedFile {
   return {
-    text: unit.body,
-    lineOffset: (unit.bodyStartLine ?? 1) - 1,
-    sha,
+    ref,
+    served: { branch, sha },
     frontMatter: frontMatterOf({
       kind: unit.kind ?? null,
       title: unit.title,
@@ -153,6 +151,10 @@ async function readPlaneUnitFile(
       ...times,
       claims: unit.claims,
     }),
+    // At most 8 linked items for each unit (ADR-051 section 12).
+    linked: linkedOutput(linked, 8),
+    lines: splitLines(unit.body),
+    lineOffset: (unit.bodyStartLine ?? 1) - 1,
   }
 }
 
@@ -197,13 +199,16 @@ function splitLines(text: string): string[] {
   return lines
 }
 
+const refArgument = z.string().min(1).max(1_024)
+
+/** The arguments of one read of one ref, as the resource template sends them. */
 export const readFileInputShape = {
   workspace: workspaceArgument
     .optional()
     .describe(
       "Workspace slug from list_workspaces. Omit it when the org has only one Workspace. A <handle>:<path> ref must name a repository that this Workspace links.",
     ),
-  ref: z.string().min(1).max(1_024).describe("Unit path or <handle>:<path>."),
+  ref: refArgument.describe("Unit path or <handle>:<path>."),
   branch: branchArgument.describe(
     "For a unit path: a branch of the Workspace repository. Default: the default branch. A branch can be read after a commit on it is projected.",
   ),
@@ -217,6 +222,22 @@ export const readFileInputShape = {
   excludeRepositories: excludeRepositoriesSchema.optional(),
 }
 
+/**
+ * The time of the reads of one `read_file` call. A client or a proxy can
+ * close a connection that sends nothing for about 10 s, so the call answers
+ * before that, with an error for each ref that it did not read (CTX-1907).
+ */
+const READ_DEADLINE_MS = 8_000
+
+/** Refs that one `read_file` call reads (ADR-051 section 12). */
+export const MAX_READ_REFS = 8
+
+/**
+ * The budget of one `read_file` result: 6,000 tokens (ADR-051 section 5),
+ * and the character cap of each tool result.
+ */
+const READ_BUDGET: PartBudget = { maxTokens: 6_000, maxChars: HARD_CAP_CHARS }
+
 const readFileOutputSchema = z.object({
   ref: z.string(),
   served: servedSchema,
@@ -225,7 +246,12 @@ const readFileOutputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "The front matter is too large to show here. Use get_related for the claims of this unit.",
+      "The front matter is too large to show here, or this file's share of a read of several refs has no room for it. Read only this ref, or use get_related for the claims of this unit.",
+    ),
+  linked: linkedSchema
+    .optional()
+    .describe(
+      "Items that the unit links to or that link to it: refs to open, at most 8. Only on the page that starts at the body.",
     ),
   content: z.string(),
   startLine: z.number(),
@@ -241,76 +267,189 @@ const readFileOutputSchema = z.object({
 type ReadFileInput = z.infer<z.ZodObject<typeof readFileInputShape>>
 type ReadFileOutput = z.infer<typeof readFileOutputSchema>
 
+/** The text of one ref, before a page of it is cut. */
+type LoadedFile = {
+  ref: string
+  served: z.infer<typeof servedSchema>
+  frontMatter?: FrontMatter
+  linked?: Linked
+  lines: string[]
+  /** The lines of front matter before the first line of `lines`. */
+  lineOffset: number
+}
+
 /**
- * The read of `read_file`, for a call that has resolved `org`. The
- * `ctxpipe://` resource template reads through this too, so a ref has one
- * resolution and one authorization.
+ * The texts of `input.refs` in `workspace`, in the order of the refs: a unit
+ * from the knowledge plane, or a file of a linked repository from its
+ * published checkout. All the units share one read (`readPlaneUnits`), and
+ * the repository files are read in parallel. A ref that is not read when
+ * `deadlineMs` (from the start of the call) ends gives a retryable error,
+ * so that the call answers before a client closes the connection
+ * (CTX-1907). When the deadline ends before the refs are known, the call
+ * fails with that error.
  */
-export async function readFileByRef(
+async function loadFiles(
   org: CallOrg,
-  input: ReadFileInput,
-): Promise<ReadFileOutput> {
-  const startLine = input.startLine ?? 1
-  if (input.endLine !== undefined && input.endLine < startLine) {
-    throw new McpToolError(
-      "invalid_argument",
-      "endLine must not be before startLine.",
+  workspace: CallWorkspace,
+  input: Pick<ReadFileInput, "branch" | "excludeRepositories"> & {
+    refs: readonly string[]
+  },
+  deadlineMs: number,
+): Promise<PromiseSettledResult<LoadedFile>[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new McpToolError(
+            "internal",
+            `The read of this ref did not end in ${deadlineMs / 1_000} s. Read it again.`,
+          ),
+        ),
+      deadlineMs,
     )
+  })
+  // The rejection goes to each ref, also when the call has ended.
+  late.catch(() => undefined)
+  try {
+    return await Promise.allSettled(
+      (await Promise.race([readRefs(org, workspace, input), late])).map(
+        (task) => Promise.race([task, late]),
+      ),
+    )
+  } finally {
+    clearTimeout(timer)
   }
-  // Each read has a Workspace. With no workspace, it is the only Workspace
-  // of the org.
-  const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
+}
+
+/** One read for each of `input.refs`, as `loadFiles` gives them. */
+async function readRefs(
+  org: CallOrg,
+  workspace: CallWorkspace,
+  input: Pick<ReadFileInput, "branch" | "excludeRepositories"> & {
+    refs: readonly string[]
+  },
+): Promise<Promise<LoadedFile>[]> {
   const { handles, linked } = await loadWorkspaceHandles(org, workspace.id)
-  const ref = parseRef(input.ref, handles, linked)
-  // requireLinkedRepository checks the link too. This check comes first on
-  // purpose: its error names the repositories that the Workspace links.
-  if (ref.kind === "file" && !linked.has(ref.handle)) {
-    const names = [...linked].sort()
-    throw new McpToolError(
-      "repository_not_found",
-      `Workspace "${workspace.slug}" does not link "${ref.handle}". ${names.length > 0 ? `It links: ${capList(names, "call list_workspaces with the workspace")}.` : "It links no repository."}`,
-    )
-  }
-  let text: string | null
-  let frontMatter: FrontMatter | undefined
-  let lineOffset = 0
-  let served: z.infer<typeof servedSchema>
-  // The main-era knowledge that the plane does not serve (CTX-1715).
-  let notices: KnowledgeNotice[] = []
-  if (ref.kind === "unit") {
-    const workspaceServed = requireServed(workspace)
-    const head = await servedKnowledgeHead(org.id, workspace.id, input.branch)
-    notices = legacyKnowledgeNotices([workspace])
-    const unit = await readPlaneUnitFile(org, workspace, head, ref.path)
-    text = unit?.text ?? null
-    frontMatter = unit?.frontMatter
-    lineOffset = unit?.lineOffset ?? 0
-    served = {
-      branch: input.branch ?? workspaceServed.branch,
-      sha: unit?.sha ?? workspaceServed.sha,
+  const parsed = input.refs.map((asked) => {
+    try {
+      return { asked, ref: parseRef(asked, handles, linked) }
+    } catch (error) {
+      return { asked, error }
     }
-  } else {
+  })
+  const unitPaths = [
+    ...new Set(
+      parsed.flatMap(({ ref }) => (ref?.kind === "unit" ? [ref.path] : [])),
+    ),
+  ]
+  // One read for all the unit refs, started by the first of them.
+  let units: ReturnType<typeof readUnits> | undefined
+  const tasks = parsed.map(async ({ asked, ref, error }) => {
+    if (!ref) throw error
+    if (ref.kind === "unit") {
+      units ??= readUnits(org, workspace, input, unitPaths)
+      const { files, notices } = await units
+      const file = await files.get(ref.path)
+      if (!file) throw unknownRef(asked, notices)
+      return file
+    }
+    // requireLinkedRepository checks the link too. This check comes first on
+    // purpose: its error names the repositories that the Workspace links.
+    if (!linked.has(ref.handle)) {
+      const names = [...linked].sort()
+      throw new McpToolError(
+        "repository_not_found",
+        `Workspace "${workspace.slug}" does not link "${ref.handle}". ${names.length > 0 ? `It links: ${capList(names, "call list_workspaces with the workspace")}.` : "It links no repository."}`,
+      )
+    }
     const repository = await requireLinkedRepository(
       org,
       workspace,
       ref.handle,
       input.excludeRepositories ?? [],
     )
-    text = await readRepositoryFile(org, repository, ref.path)
-    served = { branch: repository.branch, sha: repository.sha }
-  }
-  if (text === null) {
-    throw withNotices(
-      new McpToolError(
-        "unknown_ref",
-        `No file "${input.ref.slice(0, 200)}". Use a ref from a result or from list_files.`,
-      ),
-      notices,
-    )
-  }
+    const text = await readRepositoryFile(org, repository, ref.path)
+    if (text === null) throw unknownRef(asked, [])
+    return {
+      ref: formatRef(ref),
+      served: { branch: repository.branch, sha: repository.sha },
+      lines: splitLines(text),
+      lineOffset: 0,
+    }
+  })
+  // A rejection after the deadline goes to no ref.
+  for (const task of tasks) task.catch(() => undefined)
+  return tasks
+}
+
+/**
+ * The units at `paths` in the view that the plane serves, by path, as
+ * files with the served branch and SHA. Each path has its own promise, so
+ * a slow or failed Git tip holds only its own paths.
+ */
+async function readUnits(
+  org: CallOrg,
+  workspace: CallWorkspace,
+  input: Pick<ReadFileInput, "branch">,
+  paths: readonly string[],
+): Promise<{
+  files: Map<string, Promise<LoadedFile | null>>
+  notices: KnowledgeNotice[]
+}> {
+  const served = requireServed(workspace)
+  const head = await servedKnowledgeHead(org.id, workspace.id, input.branch)
+  // The main-era knowledge that the plane does not serve (CTX-1715).
+  const notices = legacyKnowledgeNotices([workspace])
+  const read = await readPlaneUnits({
+    orgId: org.id,
+    workspaceId: workspace.id,
+    head,
+    paths,
+  })
+  const files = new Map<string, Promise<LoadedFile | null>>()
+  read.forEach((unit, index) => {
+    const path = paths[index]
+    if (path !== undefined)
+      files.set(
+        path,
+        unit.then((found) =>
+          found
+            ? unitFile(
+                formatRef({ kind: "unit", path }),
+                input.branch ?? served.branch,
+                found,
+              )
+            : null,
+        ),
+      )
+  })
+  return { files, notices }
+}
+
+function unknownRef(ref: string, notices: KnowledgeNotice[]): McpToolError {
+  return withNotices(
+    new McpToolError(
+      "unknown_ref",
+      `No file "${ref.slice(0, 200)}". Use a ref from a result or from list_files.`,
+    ),
+    notices,
+  )
+}
+
+/**
+ * One page of `file` in the line range of `input`, inside `budget`: the
+ * token budget and the character cap of this file's part of the result.
+ */
+function pageOfFile(
+  file: LoadedFile,
+  input: { startLine?: number; endLine?: number },
+  budget: PartBudget,
+): ReadFileOutput {
+  const { lines, lineOffset, frontMatter } = file
+  const startLine = input.startLine ?? 1
   // File lines: the first line of the text is line `lineOffset + 1`. Lines
   // of front matter are not in a unit text, so a read starts at its body.
-  const lines = splitLines(text)
   const totalLines = lineOffset + lines.length
   const last = Math.min(input.endLine ?? totalLines, totalLines)
   if (input.endLine !== undefined && last <= lineOffset) {
@@ -326,43 +465,63 @@ export async function readFileByRef(
     )
   }
   const first = Math.max(startLine, lineOffset + 1)
-  // The front matter comes once: with the page that starts at the body.
-  const wantsFrontMatter = frontMatter && first === lineOffset + 1
-  const fitsBudget =
-    frontMatter !== undefined &&
+  // The front matter and the linked items come once: with the page that
+  // starts at the body. When they leave no room for a line in the budget,
+  // the front matter goes first, then the linked items.
+  const atBody = first === lineOffset + 1
+  const withoutFrontMatter =
+    frontMatter && atBody ? { frontMatterOmitted: true } : {}
+  const linked = atBody && file.linked?.length ? { linked: file.linked } : {}
+  const withFrontMatter =
+    frontMatter &&
+    atBody &&
     measureResult({ frontMatter }).tokens <= MAX_FRONT_MATTER_TOKENS
-  const header = !wantsFrontMatter
-    ? {}
-    : fitsBudget
-      ? { frontMatter }
-      : { frontMatterOmitted: true }
-  const page = fitPage(lines, {
-    offset: first - lineOffset - 1,
-    limit: Math.max(0, last - first + 1),
-    maxTokens: 6_000,
-    result: (fitted) => {
-      const end = first + fitted.length - 1
-      return {
-        ref: formatRef(ref),
-        served,
-        ...header,
-        content: fitted.join("\n"),
-        startLine: first,
-        endLine: end,
-        totalLines,
-        nextStartLine: end < last ? end + 1 : null,
-        truncated: false,
-      }
-    },
-  })
+      ? [{ frontMatter, ...linked }]
+      : []
+  // The headers to try, the largest first.
+  const headers = [
+    ...withFrontMatter,
+    { ...withoutFrontMatter, ...linked },
+    ...(linked.linked ? [withoutFrontMatter] : []),
+  ]
+  const pageWith = (header: (typeof headers)[number]) =>
+    fitPage(lines, {
+      offset: first - lineOffset - 1,
+      limit: Math.max(0, last - first + 1),
+      ...budget,
+      result: (fitted) => {
+        const end = first + fitted.length - 1
+        return {
+          ref: file.ref,
+          served: file.served,
+          ...header,
+          content: fitted.join("\n"),
+          startLine: first,
+          endLine: end,
+          totalLines,
+          nextStartLine: end < last ? end + 1 : null,
+          truncated: false,
+        }
+      },
+    })
+  // A header fits when its page drops no line of the range: the page then
+  // starts at the first line, and the cursor leaves out no line.
+  let header = headers[0] ?? {}
+  let page = pageWith(header)
+  for (const smaller of headers.slice(1)) {
+    if (page.dropped.length === 0 && (page.page.length > 0 || last < first))
+      break
+    header = smaller
+    page = pageWith(header)
+  }
   const end = first + page.page.length - 1
   // The next line follows the lines that the page took or left out, so the
   // cursor always moves forward.
   const nextLine =
     page.nextOffset === null ? null : page.nextOffset + lineOffset + 1
   return {
-    ref: formatRef(ref),
-    served,
+    ref: file.ref,
+    served: file.served,
     ...header,
     content: page.page.join("\n"),
     startLine: first,
@@ -373,20 +532,222 @@ export async function readFileByRef(
   }
 }
 
+/**
+ * The read of `read_file` for one ref, for a call that has resolved `org`.
+ * The `ctxpipe://` resource template reads through this too, so a ref has
+ * one resolution and one authorization.
+ */
+export async function readFileByRef(
+  org: CallOrg,
+  input: ReadFileInput,
+): Promise<ReadFileOutput> {
+  // A `startLine` and `endLine` that are not in order fail before any read.
+  if (input.endLine !== undefined && input.endLine < (input.startLine ?? 1)) {
+    throw new McpToolError(
+      "invalid_argument",
+      "endLine must not be before startLine.",
+    )
+  }
+  // Each read has a Workspace. With no workspace, it is the only Workspace
+  // of the org.
+  const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
+  const [loaded] = await loadFiles(
+    org,
+    workspace,
+    { ...input, refs: [input.ref] },
+    READ_DEADLINE_MS,
+  )
+  if (loaded?.status !== "fulfilled") throw loaded?.reason
+  return pageOfFile(loaded.value, input, READ_BUDGET)
+}
+
+const fileErrorSchema = z.object({
+  ref: z.string(),
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    retryable: z.boolean(),
+  }),
+})
+type FileError = z.infer<typeof fileErrorSchema>
+
+/**
+ * The entry of a ref that failed. An error that is not a tool error is
+ * logged and shows as `internal`.
+ */
+function fileError(ref: string, error: unknown): FileError {
+  const known =
+    error instanceof McpToolError
+      ? error
+      : new McpToolError(
+          "internal",
+          "ctxpipe could not read this ref. Try again.",
+        )
+  if (!(error instanceof McpToolError))
+    getLogger().error(
+      error instanceof Error ? error : new Error(String(error)),
+      {
+        step: "mcp.read_file.ref_failed",
+      },
+    )
+  // Short, so that 8 failed refs stay far under the cap of one result.
+  return {
+    ref,
+    error: {
+      code: known.code,
+      message: truncateText(known.message, 400),
+      retryable: known.retryable,
+    },
+  }
+}
+
+/**
+ * The read of `read_file` for more than one ref: one entry for each ref, in
+ * the order of `input.refs`, in the budget of one read. `deadlineMs` is
+ * the time of the reads (a test gives a short one).
+ */
+export async function readFilesByRefs(
+  org: CallOrg,
+  input: Pick<ReadFileInput, "workspace" | "branch" | "excludeRepositories"> & {
+    refs: readonly string[]
+  },
+  deadlineMs = READ_DEADLINE_MS,
+): Promise<{ files: (ReadFileOutput | FileError)[] }> {
+  const { refs } = input
+  // An error entry cannot be cut. Thus, before any read, the refs must fit
+  // the result as error entries, with room for a page of a file.
+  const asErrors = measureResult({
+    files: refs.map((ref) => ({
+      ref,
+      error: {
+        code: "repository_not_found",
+        message: `${ref.slice(0, 200)}${"x".repeat(200)}`,
+        retryable: false,
+      },
+    })),
+  })
+  if (
+    asErrors.tokens > READ_BUDGET.maxTokens - 1_000 ||
+    asErrors.chars > READ_BUDGET.maxChars - 4_000
+  )
+    throw new McpToolError(
+      "invalid_argument",
+      "The refs of this call are too long together. Read fewer refs in one call.",
+    )
+  const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
+  const loaded = await loadFiles(org, workspace, input, deadlineMs)
+  // When each ref fails, the call fails with the error of the first one.
+  const [first] = loaded
+  if (
+    first?.status === "rejected" &&
+    loaded.every((result) => result.status === "rejected")
+  )
+    throw first.reason
+  // Else a ref that fails gives its error in its own entry.
+  const parts = loaded.map((result, index): LoadedFile | FileError =>
+    result.status === "fulfilled"
+      ? result.value
+      : fileError(refs[index] ?? "", result.reason),
+  )
+  // The error entries take their full size. Each file gets its share of
+  // the rest of the budget of one read. A call with more than one ref has
+  // no line range, so a page never fails.
+  const errors = parts.filter((part) => "error" in part)
+  const fixed = errors.length
+    ? measureResult({ files: errors })
+    : { tokens: 0, chars: 0 }
+  const files = parts.filter((part): part is LoadedFile => !("error" in part))
+  const budgets = splitBudget(
+    files.map((file) => measureResult(pageOfFile(file, {}, READ_BUDGET))),
+    {
+      maxTokens: READ_BUDGET.maxTokens - fixed.tokens,
+      maxChars: READ_BUDGET.maxChars - fixed.chars,
+    },
+  )
+  return {
+    files: parts.map((part) =>
+      "error" in part
+        ? part
+        : pageOfFile(part, {}, budgets[files.indexOf(part)] ?? READ_BUDGET),
+    ),
+  }
+}
+
 export const readFileTool = defineMcpReadTool({
   name: "read_file",
   title: "Read file",
   description: [
-    "Read a knowledge unit or a linked repository file by ref, with a line range.",
+    "Open knowledge units or linked repository files by ref: pass up to 8 refs in refs, in one call.",
     "Each read needs workspace when the org has more than one Workspace. A unit ref is its path (knowledge/services/api.md). A repository file ref is <handle>:<path> (example/api:src/index.ts) of a repository that the Workspace links.",
-    "Use refs from search_knowledge, search_code, find_symbol, get_related, or list_files.",
-    "Line numbers are file lines. A unit gives its front matter (kind, title, state, claims) in frontMatter, not in content: a pull request is open, merged, or closed (closed without a merge). A long file comes in pages: send nextStartLine as startLine for the next page.",
+    "Use refs from search_knowledge, search_code, find_symbol, get_related, list_files, or the linked items of a result.",
+    "Line numbers are file lines. A unit gives its front matter (kind, title, state, claims) in frontMatter, not in content: a pull request is open, merged, or closed (closed without a merge). A unit also lists its linked items: open them the same way. A long file comes in pages: send nextStartLine as startLine, with that one ref, for the next page.",
     "Do not read the repository you have open locally: pass it in excludeRepositories.",
   ].join(" "),
   org: "required",
-  inputShape: readFileInputShape,
-  outputSchema: readFileOutputSchema,
-  // One file for each call; `ctxpipe.mcp.result.bytes` gives its size.
-  describeResult: () => ({ count: 1 }),
-  run: (input, { org }) => readFileByRef(org, input),
+  inputShape: {
+    ...readFileInputShape,
+    refs: z
+      .array(refArgument)
+      .min(1)
+      .max(MAX_READ_REFS)
+      .optional()
+      .describe(
+        "Up to 8 unit paths or <handle>:<path> refs of the Workspace, read in one call.",
+      ),
+    ref: refArgument.optional().describe("One unit path or <handle>:<path>."),
+    path: refArgument.optional().describe("The same as ref."),
+    startLine: readFileInputShape.startLine.describe(
+      "First line, 1-based. Default 1. Only with one ref.",
+    ),
+    endLine: readFileInputShape.endLine.describe(
+      "Last line, inclusive. Only with one ref.",
+    ),
+  },
+  outputSchema: z.object({
+    files: z
+      .array(z.union([readFileOutputSchema, fileErrorSchema]))
+      .describe(
+        "One entry for each ref, in the order of the call. A ref that cannot be read gives its error, and the other refs still come.",
+      ),
+  }),
+  describeResult: ({ files }) => ({
+    count: files.filter((file) => !("error" in file)).length,
+  }),
+  async run(input, { org }) {
+    // `path` is another name for `ref`: a call that gives both with two
+    // values names two refs.
+    if (
+      input.ref !== undefined &&
+      input.path !== undefined &&
+      input.ref !== input.path
+    )
+      throw new McpToolError(
+        "invalid_argument",
+        "path is another name for ref: give one of them.",
+      )
+    // One entry for each ref, also for a ref that the call gives twice.
+    const refs = [...(input.refs ?? []), input.ref ?? input.path].filter(
+      (ref): ref is string => ref !== undefined,
+    )
+    if (refs.length === 0)
+      throw new McpToolError("invalid_argument", "Give refs, or ref.")
+    if (refs.length > MAX_READ_REFS)
+      throw new McpToolError(
+        "invalid_argument",
+        `A call reads at most ${MAX_READ_REFS} refs.`,
+      )
+    if (
+      refs.length > 1 &&
+      (input.startLine !== undefined || input.endLine !== undefined)
+    )
+      throw new McpToolError(
+        "invalid_argument",
+        "startLine and endLine apply to a call with one ref.",
+      )
+    if (refs.length === 1)
+      return {
+        files: [await readFileByRef(org, { ...input, ref: refs[0] ?? "" })],
+      }
+    return readFilesByRefs(org, { ...input, refs })
+  },
 })

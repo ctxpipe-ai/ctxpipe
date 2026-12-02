@@ -66,7 +66,13 @@ type PlaneUnit = {
   kind?: string
   updatedAt: string
   body: string
-  claims?: Array<{ to: string; predicate: string }>
+  claims?: Array<{
+    to: string
+    predicate: string
+    /** The close time of a closing link (CTX-1516). */
+    validFrom?: string
+    source?: string
+  }>
 }
 
 /** Write `units` to the knowledge plane as documents of one Workspace. */
@@ -107,9 +113,9 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
             predicate: claim.predicate,
             dstDoc: key(claim.to),
             confidence: 1,
-            validFrom: null,
+            validFrom: claim.validFrom ? new Date(claim.validFrom) : null,
             validTo: null,
-            source: "",
+            source: claim.source ?? "",
             altText: "",
             observedAt,
           })),
@@ -139,7 +145,12 @@ async function call(
 ): Promise<CallToolResult> {
   return (await client.callTool({
     name: "search_knowledge",
-    arguments: { org: seed.orgSlug, query: "handbook", ...args },
+    arguments: {
+      org: seed.orgSlug,
+      query: "handbook",
+      workspace: "handbook",
+      ...args,
+    },
   })) as CallToolResult
 }
 
@@ -226,23 +237,49 @@ describe("search_knowledge through the MCP client", () => {
     modelServer.close()
     vi.unstubAllEnvs()
   })
-  it("returns the best chunk with a Workspace slug, file ref, and served revision", async () => {
-    const result = await call({ workspaces: ["handbook"] })
+  it("returns the best chunk with a file ref, the served revision once, and the refs to open last", async () => {
+    const result = await call({ workspace: "handbook" })
     expect(result.isError).not.toBe(true)
-    expect(result.structuredContent).toMatchObject({
+    expect(result.structuredContent).toEqual({
+      served: { workspace: "handbook", branch: "main", sha },
       hits: [
         {
-          workspace: "handbook",
           ref: "runbooks/gateway.md",
           title: "Gateway handbook",
+          kind: "Runbook",
+          source: "authored",
+          createdAt: null,
+          updatedAt: "2026-01-10T00:00:00.000Z",
           snippet: expect.stringContaining("Restart the gateway"),
-          served: { branch: "main", sha },
+          startLine: 1,
+          endLine: 3,
+          score: expect.any(Number),
         },
       ],
+      partial: true,
+      partialReason: "judge_unavailable",
+      next: 'The snippets are previews. Open the hits that you rely on with read_file (workspace handbook; refs ["runbooks/gateway.md"]), and their linked items the same way.',
+    })
+    // The last line of the text that the agent reads names the refs.
+    const [text] = result.content as Array<{ text: string }>
+    expect(text?.text.trimEnd().split("\n").at(-1)).toContain(
+      "read_file (workspace handbook; refs",
+    )
+    // A search of a named branch names the branch for read_file too.
+    const onBranch = await call({ workspace: "handbook", branch: "main" })
+    expect(onBranch.structuredContent?.next).toContain(
+      'read_file (workspace handbook branch main; refs ["runbooks/gateway.md"])',
+    )
+    // One search reads one Workspace: with two in the org, the call must
+    // name one (ADR-051 section 12).
+    const unnamed = await call({ workspace: undefined })
+    expect(unnamed._meta?.["ai.ctxpipe/error"]).toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringMatching(/needs workspace.*decisions.*handbook/s),
     })
   })
 
-  it("defaults to 8 hits, allows at most 20, and sums up the claims of each hit", async () => {
+  it("defaults to 6 hits and allows at most 20", async () => {
     await seedPlaneUnits(
       workspaceId,
       Array.from({ length: 10 }, (_, index) => ({
@@ -250,43 +287,181 @@ describe("search_knowledge through the MCP client", () => {
         title: `Handbook ${index}`,
         updatedAt: "2026-01-01T00:00:00Z",
         body: `# Handbook ${index}\n\nThe handbook page ${index}.`,
-        claims: Array.from({ length: index === 0 ? 7 : 0 }, (_, claim) => ({
-          to: `knowledge/teams/team-${claim}.md`,
-          predicate: "OWNED_BY",
-        })),
       })),
     )
-    // The plane gives a claim when its target is a document of the view.
-    await seedPlaneUnits(
-      workspaceId,
-      Array.from({ length: 7 }, (_, index) => ({
-        path: `knowledge/teams/team-${index}.md`,
-        title: `Team ${index}`,
-        updatedAt: "2026-01-01T00:00:00Z",
-        body: `# Team ${index}`,
-      })),
-    )
-    const result = await call({ pathPrefix: "limit/" })
-    const hits = result.structuredContent?.hits as Array<{
-      ref: string
-      claims?: string
-    }>
-    expect(hits).toHaveLength(8)
-    for (const hit of hits)
-      if (hit.ref !== "limit/0.md") expect(hit.claims).toBeUndefined()
-    const [claimed] = (await call({ pathPrefix: "limit/0" })).structuredContent
-      ?.hits as Array<{ claims?: string }>
-    // Five of the seven claims, in the order of the plane, then the count
-    // of the others.
-    expect(claimed?.claims).toMatch(
-      /^(OWNED_BY knowledge\/teams\/team-[0-6]\.md; ){5}\+2 more$/,
-    )
+    expect(
+      (await call({ pathPrefix: "limit/" })).structuredContent?.hits,
+    ).toHaveLength(6)
+    expect(
+      (await call({ pathPrefix: "limit/", limit: 20 })).structuredContent?.hits,
+    ).toHaveLength(10)
     expect((await call({ limit: 21 })).isError).toBe(true)
   })
-  it("applies each filter and limits the call to selected Workspaces", async () => {
-    expect((await call()).structuredContent?.hits).toHaveLength(2)
+
+  it("lists up to 3 linked items of each hit: the closing pull request, then the links by the query (CTX-1907)", async () => {
+    await seedPlaneUnits(workspaceId, [
+      {
+        path: "github/issues/acme/api/7.md",
+        title: "Gateway crash on deploy",
+        kind: "Issue",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Gateway crash on deploy\n\nThe gateway crashes.",
+        claims: [
+          {
+            to: "github/pulls/acme/api/9.md",
+            predicate: "LINKS_TO",
+            validFrom: "2026-01-02T00:00:00Z",
+            source: "git",
+          },
+          { to: "docs/unrelated.md", predicate: "LINKS_TO" },
+          { to: "docs/gateway-crash.md", predicate: "LINKS_TO" },
+          { to: "people/alice.md", predicate: "MENTIONS" },
+          { to: "labels/bug.md", predicate: "HAS_LABEL" },
+        ],
+      },
+      {
+        path: "github/pulls/acme/api/9.md",
+        title: "Fix the restart order",
+        kind: "PullRequest",
+        updatedAt: "2026-01-02T00:00:00Z",
+        body: "# Fix the restart order",
+      },
+      {
+        path: "docs/unrelated.md",
+        title: "Office plants",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Office plants",
+      },
+      {
+        path: "docs/gateway-crash.md",
+        title: "Gateway crash design",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Gateway crash design",
+      },
+      {
+        path: "chat/crash-thread.md",
+        title: "A crash in chat",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# A crash in chat\n\nSee the issue.",
+        claims: [{ to: "github/issues/acme/api/7.md", predicate: "LINKS_TO" }],
+      },
+      {
+        path: "people/alice.md",
+        title: "Alice",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Alice",
+      },
+      {
+        path: "labels/bug.md",
+        title: "bug",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# bug",
+      },
+      // A dated link from a unit that is not an issue closes nothing.
+      {
+        path: "docs/release-plan.md",
+        title: "Release plan",
+        kind: "Plan",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Release plan\n\nThe release waits for the restart fix.",
+        claims: [
+          {
+            to: "github/pulls/acme/api/9.md",
+            predicate: "LINKS_TO",
+            validFrom: "2026-01-03T00:00:00Z",
+            source: "git",
+          },
+        ],
+      },
+    ])
+    const result = await call({
+      query: "gateway crash",
+      workspace: "handbook",
+      pathPrefix: "github/issues/",
+    })
+    expect(result.isError).not.toBe(true)
+    // The closing pull request first; then the links in both directions by
+    // the share of the query words in their title. No mention, no label,
+    // and never the text of an item.
+    expect(result.structuredContent?.hits).toMatchObject([
+      {
+        ref: "github/issues/acme/api/7.md",
+        linked: [
+          {
+            ref: "github/pulls/acme/api/9.md",
+            title: "Fix the restart order",
+            relation: "closed by",
+          },
+          {
+            ref: "docs/gateway-crash.md",
+            title: "Gateway crash design",
+            relation: "links to",
+          },
+          {
+            ref: "chat/crash-thread.md",
+            title: "A crash in chat",
+            relation: "linked from",
+          },
+        ],
+      },
+    ])
+    // The pull request lists the issue that it closes.
+    const pull = await call({
+      query: "restart order",
+      workspace: "handbook",
+      pathPrefix: "github/pulls/",
+    })
+    expect(pull.structuredContent?.hits).toMatchObject([
+      {
+        ref: "github/pulls/acme/api/9.md",
+        linked: [
+          { ref: "github/issues/acme/api/7.md", relation: "closes" },
+          { ref: "docs/release-plan.md", relation: "linked from" },
+        ],
+      },
+    ])
+    const plan = await call({
+      query: "release plan",
+      workspace: "handbook",
+      pathPrefix: "docs/release-plan",
+    })
+    expect(plan.structuredContent?.hits).toMatchObject([
+      {
+        ref: "docs/release-plan.md",
+        linked: [{ ref: "github/pulls/acme/api/9.md", relation: "links to" }],
+      },
+    ])
+  })
+
+  it("cuts the snippet to 300 characters around the first query word", async () => {
+    await seedPlaneUnits(workspaceId, [
+      {
+        path: "long/page.md",
+        title: "Long page",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: `# Long page\n\n${"Filler text about other topics. ".repeat(30)}The zeppelin limit is 40 knots. ${"More filler. ".repeat(30)}`,
+      },
+    ])
+    const [hit] = (await call({ query: "zeppelin", pathPrefix: "long/" }))
+      .structuredContent?.hits as Array<{ snippet: string }>
+    expect(hit?.snippet.length).toBeLessThanOrEqual(300)
+    expect(hit?.snippet).toContain("The zeppelin limit is 40 knots.")
+    expect(hit?.snippet.startsWith("…")).toBe(true)
+    // A question: its stop words ("what", "the", "is") place no snippet,
+    // and a short term ("CI") counts.
+    const [question] = (
+      await call({
+        query: "What is the zeppelin limit in CI?",
+        pathPrefix: "long/",
+      })
+    ).structuredContent?.hits as Array<{ snippet: string }>
+    expect(question?.snippet).toContain("The zeppelin limit is 40 knots.")
+  })
+  it("applies each filter in the Workspace of the call", async () => {
+    expect((await call()).structuredContent?.hits).toMatchObject([
+      { ref: "runbooks/gateway.md" },
+    ])
     for (const filter of [
-      { workspaces: ["handbook"] },
       { kinds: ["Runbook"] },
       { pathPrefix: "runbooks/" },
       { sources: ["authored"] },
@@ -299,23 +474,27 @@ describe("search_knowledge through the MCP client", () => {
       ])
       expect(result.structuredContent?.hits).toHaveLength(1)
     }
-    expect(
-      (await call({ pathPrefix: "missing/" })).structuredContent?.hits,
-    ).toEqual([])
+    for (const filter of [
+      { kinds: ["Decision"] },
+      { pathPrefix: "missing/" },
+      { sources: ["linear"] },
+      { updatedAfter: "2026-02-01T00:00:00Z" },
+    ])
+      expect((await call(filter)).structuredContent?.hits).toEqual([])
   })
 
   it("says plainly when no unit matches; a partial result gets no line (CTX-1665)", async () => {
     const none = await call({
-      workspaces: ["handbook"],
+      workspace: "handbook",
       pathPrefix: "missing/",
     })
     expect(none.structuredContent).toMatchObject({
       hits: [],
       noRelevantMatch:
-        'No relevant match: no unit in Workspaces handbook with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. If none matches, the knowledge has no answer.',
+        'No relevant match: no unit in Workspace handbook with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. If none matches, the knowledge has no answer.',
     })
     // Jev does not answer, so the hits have the search order: no line.
-    const found = await call({ workspaces: ["handbook"] })
+    const found = await call({ workspace: "handbook" })
     expect(found.structuredContent?.hits).toHaveLength(1)
     expect(found.structuredContent?.partial).toBe(true)
     expect(found.structuredContent?.noRelevantMatch).toBeUndefined()
@@ -323,7 +502,7 @@ describe("search_knowledge through the MCP client", () => {
     const many = (prefix: string) =>
       Array.from({ length: 50 }, (_, i) => `${prefix}-${i}-${"x".repeat(60)}`)
     const most = await call({
-      workspaces: ["handbook"],
+      workspace: "handbook",
       kinds: many("kind"),
       sources: many("source"),
     })
@@ -332,29 +511,6 @@ describe("search_knowledge through the MCP client", () => {
     expect(
       (most.structuredContent?.noRelevantMatch as string).length,
     ).toBeLessThanOrEqual(600)
-    // A Workspace that is not ready is skipped: the line does not say that
-    // the knowledge has no answer.
-    await withOrgDbContext(seed.orgId, (db) =>
-      db
-        .update(workspaces)
-        .set({ activeProjectionSha: null, activeRevision: null })
-        .where(eq(workspaces.id, workspaceId)),
-    )
-    const skipped = await call({ pathPrefix: "missing/" })
-    expect(skipped.structuredContent).toMatchObject({
-      hits: [],
-      skipped: [{ workspace: "handbook", reason: "not_ready" }],
-      noRelevantMatch:
-        'No relevant match: no unit in Workspaces decisions with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. The skipped Workspaces and the notices name what the search did not read.',
-    })
-    // An org with no Workspace.
-    await withOrgDbContext(seed.orgId, (db) =>
-      db.delete(workspaces).where(eq(workspaces.orgId, seed.orgId)),
-    )
-    expect((await call()).structuredContent).toMatchObject({
-      hits: [],
-      noRelevantMatch: "No relevant match: the org has no Workspace to search.",
-    })
   })
 
   it("names the kinds and sources that the query matches when the kinds or sources filter removes each hit", async () => {
@@ -362,7 +518,7 @@ describe("search_knowledge through the MCP client", () => {
     expect(guessed.structuredContent).toMatchObject({
       hits: [],
       noRelevantMatch:
-        'No relevant match: no unit in Workspaces decisions, handbook with kinds ["Chat"], sources ["slack"] matches the query. Without the kinds and sources filters, the query matches units of kinds ["Decision","Runbook"] and sources ["authored","linear"]: use these values, or send no kinds and no sources. Try other words or fewer filters.',
+        'No relevant match: no unit in Workspace handbook with kinds ["Chat"], sources ["slack"] matches the query. Without the kinds and sources filters, the query matches units of kinds ["Runbook"] and sources ["authored"]: use these values, or send no kinds and no sources. Try other words or fewer filters.',
     })
     // A filter that no unit of the query passes for another reason: the
     // line stays as before.
@@ -376,6 +532,14 @@ describe("search_knowledge through the MCP client", () => {
   })
 
   it("walks cursor pages without duplicates and rejects changed queries and projections", async () => {
+    await seedPlaneUnits(workspaceId, [
+      {
+        path: "runbooks/restart.md",
+        title: "Restart handbook",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Restart handbook\n\nThe handbook of a restart.",
+      },
+    ])
     const first = await call({ limit: 1 })
     const cursor = first.structuredContent?.cursor
     expect(cursor).toEqual(expect.any(String))
@@ -389,7 +553,7 @@ describe("search_knowledge through the MCP client", () => {
         ),
       )
       .sort()
-    expect(refs).toEqual(["linear/task.md", "runbooks/gateway.md"])
+    expect(refs).toEqual(["runbooks/gateway.md", "runbooks/restart.md"])
     expect(second.structuredContent?.cursor).toBeUndefined()
     expect(
       (await call({ limit: 1, cursor, query: "different" }))._meta?.[
@@ -440,7 +604,7 @@ describe("search_knowledge through the MCP client", () => {
       }>
       expect(hits.length).toBeGreaterThan(0)
       for (const hit of hits)
-        expect(hit.snippet.length).toBeLessThanOrEqual(600)
+        expect(hit.snippet.length).toBeLessThanOrEqual(300)
       found.push(...hits.map((hit) => hit.ref))
       cursor = result.structuredContent?.cursor
       if (!cursor) break
@@ -449,92 +613,38 @@ describe("search_knowledge through the MCP client", () => {
     expect(found).toHaveLength(20)
     expect(new Set(found).size).toBe(20)
   })
-  it("skips a Workspace with no projection, and fails only when the call names it", async () => {
+  it("gives workspace_not_ready for a Workspace with no projection", async () => {
     await withOrgDbContext(seed.orgId, (db) =>
       db
         .update(workspaces)
         .set({ activeProjectionSha: null, activeRevision: null })
         .where(eq(workspaces.id, workspaceId)),
     )
-    const byDefault = await call()
-    expect(byDefault.isError).not.toBe(true)
-    expect(byDefault.structuredContent?.hits).toMatchObject([
-      { ref: "linear/task.md" },
-    ])
-    expect(byDefault.structuredContent?.skipped).toEqual([
-      { workspace: "handbook", reason: "not_ready" },
-    ])
-    expect(
-      (await call({ workspaces: ["handbook"] }))._meta?.["ai.ctxpipe/error"],
-    ).toMatchObject({ code: "workspace_not_ready", retryable: true })
-    const ready = await call({ workspaces: ["decisions"] })
+    expect((await call())._meta?.["ai.ctxpipe/error"]).toMatchObject({
+      code: "workspace_not_ready",
+      retryable: true,
+    })
+    const ready = await call({ workspace: "decisions" })
     expect(ready.isError).not.toBe(true)
-    expect(ready.structuredContent?.skipped).toEqual([])
     expect(ready.structuredContent?.hits).toMatchObject([
       { ref: "linear/task.md" },
     ])
   })
 
-  it("skips a Workspace that the plane does not serve yet, and fails only when the call names it", async () => {
+  it("gives workspace_not_ready for a Workspace that the plane does not serve yet", async () => {
     await withOrgDbContext(seed.orgId, (db) =>
       db
         .delete(knowledgeBranchHeads)
         .where(eq(knowledgeBranchHeads.workspaceId, workspaceId)),
     )
-    const byDefault = await call()
-    expect(byDefault.isError).not.toBe(true)
-    expect(byDefault.structuredContent?.hits).toMatchObject([
-      { ref: "linear/task.md" },
-    ])
-    expect(byDefault.structuredContent?.skipped).toEqual([
-      { workspace: "handbook", reason: "not_ready" },
-    ])
-    expect(
-      (await call({ workspaces: ["handbook"] }))._meta?.["ai.ctxpipe/error"],
-    ).toMatchObject({ code: "workspace_not_ready", retryable: true })
-  })
-
-  it("gives no hits and the skipped list when no Workspace is ready", async () => {
-    await withOrgDbContext(seed.orgId, (db) =>
-      db
-        .update(workspaces)
-        .set({ activeProjectionSha: null, activeRevision: null })
-        .where(eq(workspaces.orgId, seed.orgId)),
-    )
-    const result = await call()
-    expect(result.isError).not.toBe(true)
-    expect(result.structuredContent?.hits).toEqual([])
-    expect(result.structuredContent?.skipped).toEqual([
-      { workspace: "decisions", reason: "not_ready" },
-      { workspace: "handbook", reason: "not_ready" },
-    ])
-    expect(result.structuredContent?.noRelevantMatch).toBe(
-      "No relevant match: no Workspace was ready to search (skipped: decisions not_ready, handbook not_ready).",
-    )
-  })
-
-  it("refuses more than eight Workspaces without an explicit selection", async () => {
-    for (let index = 0; index < 7; index++) {
-      const extraId = `${workspaceId}_extra_${index}`
-      await seedKnowledgeWorkspace(seed.orgId, extraId, sha)
-      await withOrgDbContext(seed.orgId, (db) =>
-        db
-          .update(workspaces)
-          .set({ slug: `extra-${index}`, desiredDefaultBranch: "main" })
-          .where(eq(workspaces.id, extraId)),
-      )
-    }
-    const refused = await call()
-    expect(refused._meta?.["ai.ctxpipe/error"]).toMatchObject({
-      code: "invalid_argument",
-      retryable: false,
+    expect((await call())._meta?.["ai.ctxpipe/error"]).toMatchObject({
+      code: "workspace_not_ready",
+      retryable: true,
     })
-    const named = await call({ workspaces: ["handbook", "decisions"] })
-    expect(named.isError).not.toBe(true)
   })
 
   it("does not disclose a foreign Workspace or search an unknown org", async () => {
-    const missing = await call({ workspaces: ["foreign"] })
+    const missing = await call({ workspace: "foreign" })
     expect(missing._meta?.["ai.ctxpipe/error"]).toMatchObject({
       code: "workspace_not_found",
     })
@@ -548,7 +658,7 @@ describe("search_knowledge through the MCP client", () => {
           .set({ slug: "foreign", desiredDefaultBranch: "main" })
           .where(eq(workspaces.id, foreignId)),
       )
-      const denied = await call({ workspaces: ["foreign"] })
+      const denied = await call({ workspace: "foreign" })
       expect(denied._meta?.["ai.ctxpipe/error"]).toEqual(
         missing._meta?.["ai.ctxpipe/error"],
       )

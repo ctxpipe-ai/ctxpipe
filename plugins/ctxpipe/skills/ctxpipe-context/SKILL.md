@@ -27,7 +27,7 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning. T
 | Tool | Use it to |
 | -- | -- |
 | `list_workspaces` | Find the organizations and Workspaces you can read, and the state of one Workspace. |
-| `search_knowledge` | Search knowledge units (ADRs, standards, service pages, mirrored issues, docs) in natural language or with keywords. Filter with `kinds`, `pathPrefix`, `sources`, `updatedAfter` (the units that changed in their source since a time). Omit `workspaces` to search all Workspaces of the organization. |
+| `search_knowledge` | Search knowledge units (ADRs, standards, service pages, mirrored issues, docs) in natural language or with keywords. Filter with `kinds`, `pathPrefix`, `sources`, `updatedAfter` (the units that changed in their source since a time). One search reads one Workspace: name it in `workspace`, or leave it out when the organization has one Workspace. |
 | `get_related` | Find units near seed refs in the graph and relevant to a `query`. Set `intent`: `general` (the default), `why`, `ownership`, `change`, `dependencies`, `structure`, or `provenance` (the sources that a unit came from). Use `excludePredicates` and `excludeKinds` to remove edges and result kinds. The intent tells ctxpipe the kind of question, so pick the intent that matches your question. Use it after `search_knowledge` for owners, dependencies, decisions, changes, and sources. |
 | `search_code` | Search linked repositories. `mode` is `literal`, `regex` (RE2), or `structural` (ast-grep, needs `language`). Narrow it with `pathGlob` (a gitignore-style glob, such as `*.ts`) and `caseSensitive`. |
 | `find_symbol` | Find the `definition`, `references`, `callers`, or `callees` of a symbol. |
