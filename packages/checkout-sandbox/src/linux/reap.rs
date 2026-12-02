@@ -36,7 +36,13 @@ pub fn main_all() -> i32 {
     // A job can fork while its uid is reaped, but only as its own uid: a few
     // rounds end each uid that a scan found.
     for _ in 0..3 {
-        let uids = job_uids_with_processes();
+        let uids = match job_uids_with_processes() {
+            Ok(uids) => uids,
+            Err(e) => {
+                eprintln!("checkout sandbox reaper: {e}");
+                return EXIT_REAPER_TIMEOUT;
+            }
+        };
         if uids.is_empty() {
             return 0;
         }
@@ -51,7 +57,13 @@ pub fn main_all() -> i32 {
             }
         }
     }
-    let left = job_uids_with_processes();
+    let left = match job_uids_with_processes() {
+        Ok(left) => left,
+        Err(e) => {
+            eprintln!("checkout sandbox reaper: {e}");
+            return EXIT_REAPER_TIMEOUT;
+        }
+    };
     if left.is_empty() {
         return 0;
     }
@@ -60,12 +72,11 @@ pub fn main_all() -> i32 {
 }
 
 /// The job uids (100000 to 999999) that are the real, effective or saved
-/// uid of a process that is not a zombie.
-fn job_uids_with_processes() -> std::collections::BTreeSet<u32> {
+/// uid of a process that is not a zombie. It fails when it cannot list
+/// `/proc`: the recovery must not walk a file then.
+fn job_uids_with_processes() -> Result<std::collections::BTreeSet<u32>, String> {
     let mut uids = std::collections::BTreeSet::new();
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return uids;
-    };
+    let entries = std::fs::read_dir("/proc").map_err(|e| format!("list /proc: {e}"))?;
     for pid in entries
         .filter_map(Result::ok)
         .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
@@ -87,7 +98,7 @@ fn job_uids_with_processes() -> std::collections::BTreeSet<u32> {
                 .filter(|uid| reaper_uid(*uid).is_ok()),
         );
     }
-    uids
+    Ok(uids)
 }
 
 /// Why the reaper failed.

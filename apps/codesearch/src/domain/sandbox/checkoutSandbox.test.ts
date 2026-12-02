@@ -5,8 +5,9 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
+  readdir,
+  symlink,
   writeFile,
 } from "node:fs/promises"
 import { join } from "node:path"
@@ -170,6 +171,21 @@ describe("runInCheckoutSandbox", () => {
       }).stdout.length
     expect(entries()).toBe(1400 + 3)
     expect(entries("(", "!", "-uid", "0", "-o", "!", "-gid", "0", ")")).toBe(0)
+    expect(await pool.take("scip", "org_b")).toBe(170_000)
+    await pool.give(170_000)
+  })
+
+  it("starts no wrapper when the cwd of the job is a symlink that an earlier job put there", async () => {
+    const paths = await scope("cwd-link")
+    const outside = join(base, "outside-cwd")
+    await mkdir(outside)
+    await symlink(outside, join(paths.checkout, "build"))
+    const { run, pool } = sandbox()
+    await expect(
+      run(job(paths, ["true"], { cwd: join(paths.checkout, "build") })),
+    ).rejects.toThrow("the cwd of the job is not a real folder in its grants")
+    // The uid goes back to the pool, and the files go back to root.
+    expect(await owner(paths.checkout)).toBe("0:0")
     expect(await pool.take("scip", "org_b")).toBe(170_000)
     await pool.give(170_000)
   })
