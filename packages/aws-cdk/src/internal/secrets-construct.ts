@@ -62,7 +62,6 @@ export class SecretsConstruct extends Construct {
           const { generateKeyPairSync } = require("node:crypto");
           const {
             SecretsManagerClient,
-            GetSecretValueCommand,
             PutSecretValueCommand,
           } = require("@aws-sdk/client-secrets-manager");
 
@@ -71,23 +70,14 @@ export class SecretsConstruct extends Construct {
               event.RequestType === "Create"
                 ? "codesearch-token-keys"
                 : event.PhysicalResourceId;
-            if (event.RequestType === "Delete") {
+            // CloudFormation sends Create once for each resource, so a deploy
+            // keeps the pair. The secrets start with a value that CDK
+            // generates; the pair replaces it before any task reads it.
+            if (event.RequestType !== "Create") {
               return { PhysicalResourceId: physicalId };
             }
             const properties = event.ResourceProperties;
             const client = new SecretsManagerClient({});
-            const current = await client
-              .send(
-                new GetSecretValueCommand({
-                  SecretId: properties.PrivateKeySecretArn,
-                }),
-              )
-              .catch((error) => {
-                if (error.name === "ResourceNotFoundException") return undefined;
-                throw error;
-              });
-            if (current) return { PhysicalResourceId: physicalId };
-
             // The public keys first: when the private key exists, codesearch
             // can verify its tokens.
             const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -118,7 +108,6 @@ export class SecretsConstruct extends Construct {
         `),
       },
     )
-    codesearchTokenPrivateKeySecret.grantRead(codesearchTokenKeysFunction)
     codesearchTokenPrivateKeySecret.grantWrite(codesearchTokenKeysFunction)
     codesearchTokenPublicKeysSecret.grantWrite(codesearchTokenKeysFunction)
     const codesearchTokenKeysWriter = new cdk.CustomResource(

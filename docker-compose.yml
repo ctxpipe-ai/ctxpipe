@@ -469,6 +469,9 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+      # codesearch accepts the tokens of the backend's key before it signs any.
+      codesearch:
+        condition: service_healthy
       ui:
         condition: service_started
 
@@ -535,6 +538,8 @@ services:
       postgres:
         condition: service_healthy
       clickhouse:
+        condition: service_healthy
+      codesearch:
         condition: service_healthy
 
   ui:

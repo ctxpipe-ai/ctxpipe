@@ -41,11 +41,19 @@ function taskOf(name: string): string {
   return found[0]
 }
 
+/** The properties of the task definition that holds a container. */
+function taskProperties(name: string): {
+  ContainerDefinitions: Container[]
+  ExecutionRoleArn: unknown
+} {
+  return template.findResources("AWS::ECS::TaskDefinition")[taskOf(name)]
+    .Properties
+}
+
 function container(name: string): Container {
-  const task = template.findResources("AWS::ECS::TaskDefinition")[taskOf(name)]
-  return (
-    task?.Properties as { ContainerDefinitions: Container[] }
-  ).ContainerDefinitions.find((entry) => entry.Name === name) as Container
+  return taskProperties(name).ContainerDefinitions.find(
+    (entry) => entry.Name === name,
+  ) as Container
 }
 
 /** The logical id of the secret that a container reads into `variable`. */
@@ -59,10 +67,9 @@ function secretOf(name: string, variable: string): string | undefined {
 
 /** The logical ids of the policies that a container's execution role has. */
 function executionPolicies(name: string): string {
-  const task = template.findResources("AWS::ECS::TaskDefinition")[taskOf(name)]
-  const role = JSON.stringify(
-    (task?.Properties as { ExecutionRoleArn: unknown }).ExecutionRoleArn,
-  ).match(/"([^"]+ExecutionRole[^"]*)"/)?.[1]
+  const role = JSON.stringify(taskProperties(name).ExecutionRoleArn).match(
+    /"([^"]+ExecutionRole[^"]*)"/,
+  )?.[1]
   expect(role, name).toBeDefined()
   return JSON.stringify(
     Object.values(template.findResources("AWS::IAM::Policy")).filter((policy) =>
@@ -121,32 +128,17 @@ function loadKeysHandler(stored: Map<string, string>) {
     .find((zipFile) => zipFile?.includes("CODESEARCH_TOKEN_PRIVATE_KEY"))
   if (!code) throw new Error("token keys function code not found")
 
-  class GetSecretValueCommand {
-    constructor(readonly input: { SecretId: string }) {}
-  }
   class PutSecretValueCommand {
     constructor(readonly input: { SecretId: string; SecretString: string }) {}
   }
+  // The handler only writes: it reads no secret value, so no answer is made up here.
   class FakeClient {
-    async send(command: object) {
-      if (command instanceof PutSecretValueCommand) {
-        stored.set(command.input.SecretId, command.input.SecretString)
-        return {}
-      }
-      const { SecretId } = (command as GetSecretValueCommand).input
-      const value = stored.get(SecretId)
-      if (value === undefined)
-        throw Object.assign(new Error("no value"), {
-          name: "ResourceNotFoundException",
-        })
-      return { SecretString: value }
+    async send(command: PutSecretValueCommand) {
+      stored.set(command.input.SecretId, command.input.SecretString)
+      return {}
     }
   }
-  const fakeSdk = {
-    SecretsManagerClient: FakeClient,
-    GetSecretValueCommand,
-    PutSecretValueCommand,
-  }
+  const fakeSdk = { SecretsManagerClient: FakeClient, PutSecretValueCommand }
   const exportsObject: {
     handler?: (event: KeysEvent) => Promise<{ PhysicalResourceId: string }>
   } = {}
@@ -181,7 +173,7 @@ describe("the codesearch token keys handler", () => {
     ).toBe(publicPem)
   })
 
-  it("keeps the key pair on Update", async () => {
+  it("keeps the key pair on Update: it writes nothing", async () => {
     const stored = new Map<string, string>()
     const handler = loadKeysHandler(stored)
     await handler({ RequestType: "Create", ResourceProperties })

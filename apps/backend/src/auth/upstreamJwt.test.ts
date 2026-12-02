@@ -9,8 +9,8 @@ import { signUpstreamJwt } from "./upstreamJwt.js"
 
 const AUTH_SECRET = "abcdefghijklmnopqrstuvwxyz123456"
 
-function ed25519Pem(type: "ed25519" | "x25519" = "ed25519") {
-  const { privateKey, publicKey } = generateKeyPairSync(type as "ed25519")
+function ed25519Pem() {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519")
   return {
     privatePem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
     publicPem: publicKey.export({ format: "pem", type: "spki" }).toString(),
@@ -71,7 +71,12 @@ describe("signUpstreamJwt", () => {
 
   it.each([
     ["text with no key", "not a key"],
-    ["a key that is not Ed25519", ed25519Pem("x25519").privatePem],
+    [
+      "a key that is not Ed25519",
+      generateKeyPairSync("x25519")
+        .privateKey.export({ format: "pem", type: "pkcs8" })
+        .toString(),
+    ],
   ])("refuses a private key that holds %s", (_case, value) => {
     expect(() => backendEnv(value)).toThrow(/CODESEARCH_TOKEN_PRIVATE_KEY/)
   })
