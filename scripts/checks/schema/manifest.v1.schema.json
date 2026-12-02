@@ -99,7 +99,7 @@
           "pattern": "^[a-z]+:[a-z0-9-]+:[^#]+(#.+)?$"
         },
         "family": {
-          "description": "`vitest`: a Vitest test file. `storybook`: a Storybook story with a play function, played in Chromium (lanes `required` and `plays`), or the screenshots of a story, compared with its baselines (lane `visual`). `eval`: an eval case that calls paid models. `typecheck`: one TypeScript project. `lint`: oxlint, oxfmt or knip over the repo. `policy`: a policy script of the CI lint job or a test file of the CI scripts (scripts/tests). `build`: one production image or one package build of the CI build jobs.",
+          "description": "`vitest`: a Vitest test file. `storybook`: a Storybook story with a play function, played in Chromium (lanes `required` and `plays`), or the screenshots of a story, compared with its baselines (lane `visual`). `eval`: an eval case that calls paid models. `typecheck`: one TypeScript project. `lint`: oxlint, oxfmt or knip over the repo. `policy`: a policy script of the CI lint job or a test file of the CI scripts (scripts/tests). `build`: one production image or one package build of the CI build jobs. `cargo`: the format check, clippy and the tests of one Cargo package under packages/.",
           "enum": [
             "vitest",
             "storybook",
@@ -107,7 +107,8 @@
             "typecheck",
             "lint",
             "policy",
-            "build"
+            "build",
+            "cargo"
           ]
         },
         "lane": {
@@ -225,7 +226,7 @@
           "enum": ["inputs"]
         },
         "runnerInputs": {
-          "description": "The inputs of the check that run it but cannot change what it expects: the runner files of the merge gate. Each one is also in `inputs`, with the same text. A selector keeps a check of a `selectAll` lane only when another input or a reason other than a runner input reached it; a model step can drop a check that only a runner input reached. Only a `selectAll` lane uses it. Each check of a lane name has the same list, and no other input of the check matches a runner input. Optional; without it, empty.",
+          "description": "The inputs of the check that run it but cannot change what it expects: the runner files of the merge gate, and for a screenshot check `.node-version`. Each one is also in `inputs`, with the same text. A selector keeps a check of a `selectAll` lane only when another input or a reason other than a runner input reached it; a model step can drop a check that only a runner input reached. Only a `selectAll` lane uses it. Each check of a lane name has the same list, and no other input of the check matches a runner input. Optional; without it, empty.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
           "uniqueItems": true

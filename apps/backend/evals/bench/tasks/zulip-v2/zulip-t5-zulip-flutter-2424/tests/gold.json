@@ -1,0 +1,46 @@
+{
+  "task": "zulip-t5-zulip-flutter-2424",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/issues/347",
+      "aliases": ["gh:zulip-flutter#347"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/pull/1041",
+      "aliases": ["gh:zulip-flutter#1041"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/issues/1223",
+      "aliases": ["gh:zulip-flutter#1223"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/issues/1255",
+      "aliases": ["gh:zulip-flutter#1255"]
+    }
+  ],
+  "claims": [
+    "The generalized subscription-settings helper prepares for the open feature of muting/unmuting a channel from the channel action sheet, which is tracked in the mute/unmute-in-channel-action-sheet issue.",
+    "That mute/unmute issue said to base the channel action sheet on the structure from the merged topic muting/unmuting/following PR, which added action-sheet buttons for topic visibility.",
+    "The channel settings page issue lists the per-user-per-channel settings from the update-subscription-settings API: is_muted, pin_to_top, push_notifications and wildcard_mentions_notify. Pin-to-top was already done, is_muted is tracked in the mute issue, and the other settings are still unchecked, so most of the new cases are unused so far.",
+    "An open prerequisite issue says the message list does not update when a channel is muted or unmuted, for example a message stays in the combined feed. This matters once the app can mute a channel itself, and it leaves TODO(#421) items in the code to settle.",
+    "The mute/unmute issue is still open, so the mute button was not yet in the action sheet when this refactor was made."
+  ],
+  "reference": "The refactor is groundwork for the still-open channel mute/unmute button in the channel action sheet (github/issues/zulip/zulip-flutter/347.md). That issue said to build on the action-sheet structure from the merged topic muting/unmuting/following PR (github/pulls/zulip/zulip-flutter/1041--2158841741.md). The channel settings page issue (github/issues/zulip/zulip-flutter/1223.md) lists the subscription settings is_muted, pin_to_top, push_notifications and wildcard_mentions_notify. Pin-to-top was already done, which is why only .pinOnTop is live and the other cases are unused so far. Still open is a prerequisite (github/issues/zulip/zulip-flutter/1255.md): the message list does not update when a channel is muted or unmuted, and TODO(#421) items remain in the code.",
+  "calibration": {
+    "gold": "The refactor is groundwork for the still-open channel mute/unmute button in the channel action sheet (github/issues/zulip/zulip-flutter/347.md). That issue said to build on the action-sheet structure from the merged topic muting/unmuting/following PR (github/pulls/zulip/zulip-flutter/1041--2158841741.md). The channel settings page issue (github/issues/zulip/zulip-flutter/1223.md) lists the subscription settings is_muted, pin_to_top, push_notifications and wildcard_mentions_notify. Pin-to-top was already done, which is why only .pinOnTop is live and the other cases are unused so far. Still open is a prerequisite (github/issues/zulip/zulip-flutter/1255.md): the message list does not update when a channel is muted or unmuted, and TODO(#421) items remain in the code.\n\n- The generalized subscription-settings helper prepares for the open feature of muting/unmuting a channel from the channel action sheet, which is tracked in the mute/unmute-in-channel-action-sheet issue.\n- That mute/unmute issue said to base the channel action sheet on the structure from the merged topic muting/unmuting/following PR, which added action-sheet buttons for topic visibility.\n- The channel settings page issue lists the per-user-per-channel settings from the update-subscription-settings API: is_muted, pin_to_top, push_notifications and wildcard_mentions_notify. Pin-to-top was already done, is_muted is tracked in the mute issue, and the other settings are still unchecked, so most of the new cases are unused so far.\n- An open prerequisite issue says the message list does not update when a channel is muted or unmuted, for example a message stays in the combined feed. This matters once the app can mute a channel itself, and it leaves TODO(#421) items in the code to settle.\n- The mute/unmute issue is still open, so the mute button was not yet in the action sheet when this refactor was made.\n\nSources: https://github.com/zulip/zulip-flutter/issues/347, https://github.com/zulip/zulip-flutter/pull/1041, https://github.com/zulip/zulip-flutter/issues/1223, https://github.com/zulip/zulip-flutter/issues/1255",
+    "dump": "action action-sheet added already build button buttons cases channel combined example feature following generalized github groundwork helper is_muted issue issues items itself leaves lists matters merged message muted muting other per-user-per-channel pin-to-top pin_to_top pinontop prepares prerequisite pulls push_notifications refactor remain settings settle sheet stays still still-open structure subscription subscription-settings topic tracked unchecked unmute unmute-in-channel-action-sheet unmuted unmuting unused update update-subscription-settings visibility which wildcard_mentions_notify zulip zulip-flutter\n\nhttps://github.com/zulip/zulip-flutter/issues/347\nhttps://github.com/zulip/zulip-flutter/pull/1041\nhttps://github.com/zulip/zulip-flutter/issues/1223\nhttps://github.com/zulip/zulip-flutter/issues/1255\nhttps://github.com/zulip/zulip-flutter/pull/1317\nhttps://github.com/zulip/zulip-flutter/pull/1041\nhttps://github.com/zulip/zulip-flutter/pull/1890\nhttps://github.com/zulip/zulip-flutter/pull/1274"
+  }
+}

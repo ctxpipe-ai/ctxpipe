@@ -33,7 +33,10 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ctxpipe-kubernetes-memory.XXXXXX")"
+# Under the home folder: Colima and Docker Desktop share it with the Docker
+# VM, but not the macOS TMPDIR (/var/folders), so a bind mount of it fails.
+mkdir -p "${HOME}/.cache"
+WORK_DIR="$(mktemp -d "${HOME}/.cache/ctxpipe-kubernetes-memory.XXXXXX")"
 CONTAINER_NAME="ctxpipe-kubernetes-memory-$$"
 GO_CACHE_DIR="${KUBERNETES_MEMORY_GO_CACHE:-${WORK_DIR}}"
 mkdir -p "${GO_CACHE_DIR}/go-cache" "${GO_CACHE_DIR}/go-mod"
@@ -73,7 +76,7 @@ printf 'unrelated-cold-shard\n' >"${ZOEKT_DIR}/other%2Frepo_v16.00000.zoekt"
 
 cat >"${WORK_DIR}/run-ingest.ts" <<EOF
 import { getIndexerProcessConcurrency } from "/app/apps/codesearch/src/domain/indexing/capacityEnv.ts"
-import { withIndexerGoLimits } from "/app/apps/codesearch/src/domain/indexing/indexerChildEnv.ts"
+import { indexerChildEnv } from "/app/apps/codesearch/src/domain/indexing/indexerChildEnv.ts"
 import {
   phaseCloneCheckout,
   phaseDetectLanguages,
@@ -116,7 +119,7 @@ if (getIndexerProcessConcurrency() !== 2) {
   )
 }
 
-const goEnv = withIndexerGoLimits()
+const goEnv = indexerChildEnv()
 if (goEnv.GOMAXPROCS !== "2" || goEnv.GOGC !== "50") {
   throw new Error(
     "Memory gate requires default indexer GOMAXPROCS=2 GOGC=50; got GOMAXPROCS=" +
@@ -252,7 +255,9 @@ chmod +x "${WORK_DIR}/run-with-memory-sampler.sh"
 
 if [[ -z "${KUBERNETES_MEMORY_IMAGE:-}" ]]; then
   echo "manual-kubernetes-memory: building ${IMAGE}"
-  docker build -f "${ROOT}/apps/codesearch/Dockerfile" -t "${IMAGE}" "${ROOT}"
+  # shellcheck source=docker-build-image.sh
+  source "${ROOT}/apps/codesearch/scripts/docker-build-image.sh"
+  docker_build_image -f "${ROOT}/apps/codesearch/Dockerfile" -t "${IMAGE}" "${ROOT}"
 fi
 echo "manual-kubernetes-memory: image $(docker image inspect --format '{{.Id}}' "${IMAGE}")"
 

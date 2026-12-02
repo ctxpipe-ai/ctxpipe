@@ -1,9 +1,9 @@
-import { open, readFile, realpath } from "node:fs/promises"
+import { open, realpath } from "node:fs/promises"
 import { relative, resolve, sep } from "node:path"
 
-import { parse, Reader } from "protobufjs"
+import { parse, Reader, Writer } from "protobufjs"
 
-import { hasGitSegment } from "../repositories/paths.js"
+import { hasGitSegment, readJobOutputFile } from "../repositories/paths.js"
 
 type ScipWireIndex = {
   documents?: object[]
@@ -101,6 +101,39 @@ export function* scipIndexFields(
   }
 }
 
+/**
+ * Put `prefix/` before the relative path of each document, and keep all
+ * other bytes as they are. rust-analyzer writes the paths relative to the
+ * root that it indexes, not to the checkout.
+ */
+export function prefixScipDocumentPaths(
+  bytes: Uint8Array,
+  prefix: string,
+): Uint8Array {
+  const parts: Uint8Array[] = []
+  for (const { field, raw, body } of scipIndexFields(bytes)) {
+    if (field !== 2 || !body) {
+      parts.push(raw)
+      continue
+    }
+    const document = [...scipIndexFields(body)].map((part) =>
+      part.field === 1 && part.body
+        ? Writer.create()
+            .uint32((1 << 3) | 2)
+            .string(`${prefix}/${new TextDecoder().decode(part.body)}`)
+            .finish()
+        : part.raw,
+    )
+    parts.push(
+      Writer.create()
+        .uint32((2 << 3) | 2)
+        .bytes(Buffer.concat(document))
+        .finish(),
+    )
+  }
+  return Buffer.concat(parts)
+}
+
 /** Decode one `Document` (field 2) or external `SymbolInformation` (3). */
 export function decodeScipField(field: 2 | 3, body: Uint8Array): object {
   const message = field === 2 ? scipDocumentMessage : scipSymbolMessage
@@ -176,7 +209,7 @@ export async function mergeScipShardFiles(
   const output = await open(outputPath, "w")
   try {
     for (const shardPath of shardPaths) {
-      const bytes = await readFile(shardPath)
+      const bytes = await readJobOutputFile(shardPath)
       if (bytes.byteLength === 0)
         throw new Error(`Empty SCIP shard: ${shardPath}`)
       const kept: Uint8Array[] = []

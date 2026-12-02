@@ -1,9 +1,9 @@
 "use client"
 import { composeRenderProps, Button as RACButton } from "react-aria-components"
 import type { ButtonProps as RACButtonProps } from "react-aria-components"
-import { tv } from "tailwind-variants"
 
 import { focusRing } from "@/lib/react-aria-utils"
+import { tv } from "@/lib/utils"
 
 interface ButtonProps extends RACButtonProps {
   /** @default 'primary' */

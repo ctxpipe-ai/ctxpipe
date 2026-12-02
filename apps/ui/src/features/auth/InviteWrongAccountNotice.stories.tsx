@@ -23,8 +23,8 @@ export const WrongAccount = meta.story({
   },
   decorators: [
     (Story) => (
-      <div className="ctx-border ctx-surface w-[22rem] px-6 py-6">
-        <h2 className="mb-3 text-lg font-semibold text-zinc-100">
+      <div className="ctx-border ctx-surface w-[22rem] p-6">
+        <h2 className="mb-related type-heading text-zinc-100">
           Join organization
         </h2>
         <Story />

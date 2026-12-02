@@ -6,7 +6,7 @@
 // be the browser that the repo tests with, so the tag follows the lockfile.
 //
 // This check reads files only. The `visual-container` prerequisite
-// (scripts/checks/prerequisites.mjs) checks that the digest has the browsers of
+// (scripts/checks/prerequisites/visual-container.mjs) checks that the digest has the browsers of
 // that version.
 //
 // The check fails when:

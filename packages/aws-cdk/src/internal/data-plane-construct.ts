@@ -7,6 +7,16 @@ import { Construct } from "constructs"
 
 import type { DataPlaneConstructProps, DataPlaneResources } from "./contracts"
 
+/**
+ * The version for new clusters, and the target when CloudFormation upgrades
+ * an existing cluster. It does not cap automatic minor upgrades.
+ * CloudFormation cannot move a cluster to a lower minor, so a cluster already
+ * on a newer 16.x minor needs its version set in the CDK app (see README).
+ * Never change the major.
+ */
+export const AURORA_POSTGRES_ENGINE_VERSION =
+  rds.AuroraPostgresEngineVersion.VER_16_13
+
 export class DataPlaneConstruct extends Construct {
   public readonly resources: DataPlaneResources
 
@@ -31,12 +41,7 @@ export class DataPlaneConstruct extends Construct {
 
     const dbCluster = new rds.DatabaseCluster(this, "Database", {
       engine: rds.DatabaseClusterEngine.auroraPostgres({
-        // The version for new clusters, and the target when CloudFormation
-        // upgrades an existing cluster. It does not cap automatic minor upgrades.
-        // CloudFormation cannot move a cluster to a lower minor, so a cluster
-        // already on a newer 16.x minor needs its version set in the CDK app (see
-        // README). Never change the major.
-        version: rds.AuroraPostgresEngineVersion.VER_16_13,
+        version: AURORA_POSTGRES_ENGINE_VERSION,
       }),
       credentials: rds.Credentials.fromSecret(dbCredentialsSecret),
       defaultDatabaseName: props.defaults.databaseName,
@@ -50,9 +55,7 @@ export class DataPlaneConstruct extends Construct {
         retention: cdk.Duration.days(props.defaults.backupRetentionDays),
       },
       vpc: props.networking.vpc,
-      vpcSubnets: {
-        subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-      },
+      vpcSubnets: props.networking.privateSubnets,
       securityGroups: [props.networking.dbSecurityGroup],
       storageEncrypted: true,
       removalPolicy: cdk.RemovalPolicy.SNAPSHOT,
@@ -60,6 +63,7 @@ export class DataPlaneConstruct extends Construct {
 
     const codesearchFileSystem = new efs.FileSystem(this, "CodesearchEfs", {
       vpc: props.networking.vpc,
+      vpcSubnets: props.networking.privateSubnets,
       encrypted: true,
       securityGroup: props.networking.efsSecurityGroup,
       allowAnonymousAccess: false,

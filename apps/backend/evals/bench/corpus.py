@@ -74,14 +74,19 @@ def snapshot(twin, size=None):
     return {"repositories": [f"{r['source']}@{r['sha']}" for r in repos], "context": f"{context['repo']}@{context['sha']}:{','.join(context['paths'])}"}
 
 
-def build(twin, size=None):
-    """The corpus folder of the twin at this size; build it when it is missing.
+def view_of(twin, size=None):
+    """The corpus folder of the twin at this size, and its snapshot.
 
-    The folder name holds a hash of the snapshot, so a changed pin builds a new folder.
+    The folder name holds a hash of the snapshot, so a changed pin gives a new folder.
     """
     content = snapshot(twin, size)
     digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:16]
-    view = CACHE / "views" / f"r{len(content['repositories'])}-{digest}"
+    return CACHE / "views" / f"r{len(content['repositories'])}-{digest}", content
+
+
+def build(twin, size=None):
+    """The corpus folder of the twin at this size; build it when it is missing."""
+    view, content = view_of(twin, size)
     if view.is_dir():
         return view
     repos = [dict(zip(("source", "sha"), ref.split("@"))) for ref in content["repositories"]]
@@ -99,6 +104,22 @@ def build(twin, size=None):
         link_tree(tree / part, tmp / part)
     tmp.rename(view)
     return view
+
+
+def twin_frontmatter(view, build=True):
+    """The frontmatter of each Markdown file of the view as JSON, for the source twin; `build` makes it once.
+
+    It lies beside the views, not in one, so that no arm sees it. The twin
+    reads it with the `json` module (twin-frontmatter.ts parses the YAML).
+    """
+    out = CACHE / "twin" / f"{view.name}-frontmatter.json"
+    if out.is_file() or not build:
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    subprocess.run(["bun", "--no-env-file", str(BENCH / "twin-frontmatter.ts"), str(view), str(tmp)], check=True)
+    tmp.rename(out)
+    return out
 
 
 if __name__ == "__main__":

@@ -26,11 +26,11 @@
     "probe": "anthropic/claude-sonnet-5.5"
   },
   "spentUsd": {
-    "probe": 1.103042,
-    "label": 4.139178,
-    "draft": 6.335008,
-    "build": 0.13748174999999996,
-    "total": 11.71470975
+    "probe": 1.3452810000000002,
+    "label": 5.25767925,
+    "draft": 8.340514,
+    "build": 0.45771825,
+    "total": 15.4011925
   },
   "counts": {
     "family": {
@@ -39,23 +39,25 @@
       "T4": 5,
       "T10a": 4,
       "T11": 10,
-      "T12": 4
+      "T12": 4,
+      "T5": 17
     },
     "split": {
-      "dev": 30,
-      "holdout": 13,
-      "sealed": 9
+      "dev": 27,
+      "holdout": 30,
+      "sealed": 12
     }
   },
   "dropped": {
-    "draft": 105,
-    "leak": 2,
+    "draft": 117,
+    "leak": 5,
     "quota": 54,
-    "panel": 34,
+    "panel": 40,
     "probe": 64,
     "oracle": 12,
-    "review": 2,
-    "triad": 1
+    "review": 4,
+    "triad": 1,
+    "event": 10
   },
   "tasks": [
     {
@@ -270,7 +272,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T1",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-10-28T22:56:18Z",
       "sources_needed": ["repo:zulip"],
       "answerable_at_t": true,
@@ -338,7 +340,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T1",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-10-28T07:30:54Z",
       "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
@@ -506,7 +508,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T1",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-10-07T20:36:53Z",
       "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
@@ -584,7 +586,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T1",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-08-09T05:15:29Z",
       "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
@@ -694,7 +696,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T1",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-11-17T17:36:25Z",
       "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
@@ -801,7 +803,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.25
+        "dump": 0.375
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -827,7 +829,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -859,7 +861,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -870,7 +872,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T3",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-11-26T20:15:26Z",
       "sources_needed": ["chat"],
       "answerable_at_t": true,
@@ -885,7 +887,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.25
+        "dump": 0.3333
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -911,7 +913,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -922,7 +924,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T3",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-11-03T09:43:37Z",
       "sources_needed": ["tracker:zulip"],
       "answerable_at_t": true,
@@ -937,7 +939,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -971,7 +973,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.3125
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -1052,7 +1054,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T4",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-11-17T01:16:53Z",
       "sources_needed": ["tracker:zulip"],
       "answerable_at_t": true,
@@ -1163,7 +1165,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.1429
+        "dump": 0.2
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -1210,7 +1212,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T11",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-11-19T16:33:57Z",
       "sources_needed": [],
       "answerable_at_t": false,
@@ -1236,7 +1238,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T11",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-09-21T17:19:37Z",
       "sources_needed": [],
       "answerable_at_t": false,
@@ -1346,7 +1348,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T11",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-10-20T22:44:23Z",
       "sources_needed": [],
       "answerable_at_t": false,
@@ -1372,7 +1374,7 @@
       "twin": "zulip-v2",
       "snapshot": "2026-08-01T00:00:00Z",
       "family": "T11",
-      "split": "dev",
+      "split": "holdout",
       "base_time": "2026-11-13T10:58:37Z",
       "sources_needed": [],
       "answerable_at_t": false,
@@ -1523,6 +1525,601 @@
       },
       "probeScore": 0,
       "probeRecall": 0
+    },
+    {
+      "id": "zulip-t5-zulip-40697",
+      "path": "zulip-t5-zulip-40697",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-15T00:16:54Z",
+      "sources_needed": ["chat", "tracker:zulip"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["zulip/zulip"],
+      "gold_context": [
+        "chat/zulip/378/2482037.md",
+        "github/issues/zulip/zulip/38384.md",
+        "github/pulls/zulip/zulip/38613--3430427374.md"
+      ],
+      "gold_urls": [
+        "https://chat.zulip.org/#narrow/channel/378/near/2482037",
+        "https://github.com/zulip/zulip/issues/38384",
+        "https://github.com/zulip/zulip/pull/38613"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40697"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": false,
+      "headroom": 0.95,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
+    },
+    {
+      "id": "zulip-t5-zulip-flutter-2431",
+      "path": "zulip-t5-zulip-flutter-2431",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-08-18T20:11:20Z",
+      "sources_needed": ["tracker:zulip", "tracker:zulip-flutter"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["zulip/zulip", "zulip/zulip-flutter"],
+      "gold_context": [
+        "github/issues/zulip/zulip-flutter/2179.md",
+        "github/issues/zulip/zulip-flutter/2178.md",
+        "github/pulls/zulip/zulip/38065--3299924086.md"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip-flutter/issues/2179",
+        "https://github.com/zulip/zulip-flutter/issues/2178",
+        "https://github.com/zulip/zulip/pull/38065"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-flutter/issues/2431"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": false
+    },
+    {
+      "id": "zulip-t5-zulip-39865",
+      "path": "zulip-t5-zulip-39865",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-08-02T06:50:22Z",
+      "sources_needed": ["chat", "repo:zulip", "tracker:zulip"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["zulip/zulip"],
+      "gold_context": [
+        "github/issues/zulip/zulip/24044.md",
+        "github/issues/zulip/zulip/39847.md",
+        "repos/zulip/tools/setup/lang.json",
+        "chat/zulip/9/2476396.md"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip/issues/24044",
+        "https://github.com/zulip/zulip/issues/39847",
+        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/tools/setup/lang.json",
+        "https://chat.zulip.org/#narrow/channel/9/near/2476396"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/39865"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": false,
+      "headroom": 0.925,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.025,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
+    },
+    {
+      "id": "zulip-sealed-2985ce8ee285",
+      "family": "T5",
+      "split": "sealed",
+      "sha256": "f7109a0c9f0b19414ba3b62f0b7142d6f36a0e755759d89bef01cb450d225e75"
+    },
+    {
+      "id": "zulip-t5-zulip-39879",
+      "path": "zulip-t5-zulip-39879",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-08-04T06:12:09Z",
+      "sources_needed": ["chat", "repo:zulip", "tracker:zulip"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": true,
+      "unlinked_hops": 1,
+      "repos": ["zulip/zulip"],
+      "gold_context": [
+        "chat/zulip/378/2456589.md",
+        "github/issues/zulip/zulip/39213.md",
+        "repos/zulip/api_docs/http-headers.md"
+      ],
+      "gold_urls": [
+        "https://chat.zulip.org/#narrow/channel/378/near/2456589",
+        "https://github.com/zulip/zulip/issues/39213",
+        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/http-headers.md"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/39879"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0.15,
+      "probeRecall": 0.3,
+      "one_tracker": false
+    },
+    {
+      "id": "zulip-t5-zulip-flutter-2527",
+      "path": "zulip-t5-zulip-flutter-2527",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-27T05:54:46Z",
+      "sources_needed": ["tracker:zulip-flutter"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["zulip/zulip-flutter"],
+      "gold_context": [
+        "github/issues/zulip/zulip-flutter/313.md",
+        "github/issues/zulip/zulip-flutter/127.md",
+        "github/pulls/zulip/zulip-flutter/1882--2874995427.md"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip-flutter/issues/313",
+        "https://github.com/zulip/zulip-flutter/issues/127",
+        "https://github.com/zulip/zulip-flutter/pull/1882"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-flutter/pull/2527"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": true,
+      "headroom": 0.9583,
+      "headroomRun": {
+        "oracle": 0.9583,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
+    },
+    {
+      "id": "zulip-sealed-03b9919d30c9",
+      "family": "T5",
+      "split": "sealed",
+      "sha256": "39820685def01311a59938cc6f9a686fc5d6538181cd80f34c6604da5864407f"
+    },
+    {
+      "id": "zulip-t5-zulip-terminal-1663",
+      "path": "zulip-t5-zulip-terminal-1663",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-18T21:32:27Z",
+      "sources_needed": ["repo:zulip", "tracker:zulip-terminal"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": true,
+      "unlinked_hops": 1,
+      "repos": ["zulip/zulip", "zulip/zulip-terminal"],
+      "gold_context": [
+        "github/issues/zulip/zulip-terminal/1489.md",
+        "github/issues/zulip/zulip-terminal/1164.md",
+        "repos/zulip/starlight_help/src/content/docs/mention-a-user-or-group.mdx"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip-terminal/issues/1489",
+        "https://github.com/zulip/zulip-terminal/issues/1164",
+        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/mention-a-user-or-group.mdx"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-terminal/pull/1663"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0.2,
+      "probeRecall": 0.4,
+      "one_tracker": false,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
+    },
+    {
+      "id": "zulip-sealed-2af0fa5318f7",
+      "family": "T5",
+      "split": "sealed",
+      "sha256": "95faa359c2ccf2c6ff2ce138caea395e2807667d340236f550da0fb5d7d525b7"
+    },
+    {
+      "id": "zulip-t5-zulip-40108",
+      "path": "zulip-t5-zulip-40108",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-09-08T15:00:43Z",
+      "sources_needed": ["tracker:zulip"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["zulip/zulip"],
+      "gold_context": [
+        "github/issues/zulip/zulip/34932.md",
+        "github/issues/zulip/zulip/34751.md",
+        "github/pulls/zulip/zulip/37401--3156049614.md"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip/issues/34932",
+        "https://github.com/zulip/zulip/issues/34751",
+        "https://github.com/zulip/zulip/pull/37401"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40108"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": true,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
+    },
+    {
+      "id": "zulip-t5-zulip-39961",
+      "path": "zulip-t5-zulip-39961",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-08-18T15:27:46Z",
+      "sources_needed": ["repo:zulip", "tracker:zulip"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["zulip/zulip"],
+      "gold_context": [
+        "github/issues/zulip/zulip/38844.md",
+        "github/pulls/zulip/zulip/39221--3627459065.md",
+        "repos/zulip/starlight_help/src/content/docs/supported-browsers.mdx"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip/issues/38844",
+        "https://github.com/zulip/zulip/pull/39221",
+        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/supported-browsers.mdx"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/39961"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": false,
+      "headroom": 0.8,
+      "headroomRun": {
+        "oracle": 0.8,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
+    },
+    {
+      "id": "zulip-t5-zulip-39974",
+      "path": "zulip-t5-zulip-39974",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-08-19T10:03:26Z",
+      "sources_needed": ["chat", "repo:zulip", "tracker:zulip"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": true,
+      "unlinked_hops": 1,
+      "repos": ["zulip/zulip"],
+      "gold_context": [
+        "chat/zulip/378/2501038.md",
+        "chat/zulip/9/2495416.md",
+        "github/issues/zulip/zulip/38972.md",
+        "repos/zulip/api_docs/send-message.md"
+      ],
+      "gold_urls": [
+        "https://chat.zulip.org/#narrow/channel/378/near/2501038",
+        "https://chat.zulip.org/#narrow/channel/9/near/2495416",
+        "https://github.com/zulip/zulip/issues/38972",
+        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/send-message.md"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/issues/39974"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0.125,
+      "probeRecall": 0.25,
+      "one_tracker": false
+    },
+    {
+      "id": "zulip-t5-zulip-40065",
+      "path": "zulip-t5-zulip-40065",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-09-01T19:33:32Z",
+      "sources_needed": ["tracker:zulip"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["zulip/zulip"],
+      "gold_context": [
+        "github/issues/zulip/zulip/38264.md",
+        "github/pulls/zulip/zulip/38273--3347608026.md",
+        "github/pulls/zulip/zulip/38379--3374762628.md"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip/issues/38264",
+        "https://github.com/zulip/zulip/pull/38273",
+        "https://github.com/zulip/zulip/pull/38379"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40065"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": true
+    },
+    {
+      "id": "zulip-t5-zulip-flutter-2518",
+      "path": "zulip-t5-zulip-flutter-2518",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-07T13:59:38Z",
+      "sources_needed": ["chat", "repo:zulip", "tracker:zulip-flutter"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": true,
+      "unlinked_hops": 0,
+      "repos": ["zulip/zulip", "zulip/zulip-flutter"],
+      "gold_context": [
+        "github/issues/zulip/zulip-flutter/2400.md",
+        "chat/zulip/48/2502039.md",
+        "github/issues/zulip/zulip-flutter/341.md",
+        "repos/zulip/zerver/actions/message_flags.py"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip-flutter/issues/2400",
+        "https://chat.zulip.org/#narrow/channel/48/near/2502039",
+        "https://github.com/zulip/zulip-flutter/issues/341",
+        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/actions/message_flags.py"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-flutter/pull/2518"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0.15,
+      "probeRecall": 0.3,
+      "one_tracker": false,
+      "headroom": 0.775,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.175,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
+    },
+    {
+      "id": "zulip-t5-zulip-flutter-2424",
+      "path": "zulip-t5-zulip-flutter-2424",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-08-13T19:34:03Z",
+      "sources_needed": ["tracker:zulip-flutter"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["zulip/zulip-flutter"],
+      "gold_context": [
+        "github/issues/zulip/zulip-flutter/347.md",
+        "github/pulls/zulip/zulip-flutter/1041--2158841741.md",
+        "github/issues/zulip/zulip-flutter/1223.md",
+        "github/issues/zulip/zulip-flutter/1255.md"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip-flutter/issues/347",
+        "https://github.com/zulip/zulip-flutter/pull/1041",
+        "https://github.com/zulip/zulip-flutter/issues/1223",
+        "https://github.com/zulip/zulip-flutter/issues/1255"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-flutter/pull/2424"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": true,
+      "headroom": 0.875,
+      "headroomRun": {
+        "oracle": 1,
+        "checkout": 0.125,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
+    },
+    {
+      "id": "zulip-t5-zulip-terminal-1657",
+      "path": "zulip-t5-zulip-terminal-1657",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-10-04T14:50:13Z",
+      "sources_needed": ["tracker:zulip-terminal"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["zulip/zulip-terminal"],
+      "gold_context": [
+        "github/issues/zulip/zulip-terminal/1049.md",
+        "github/pulls/zulip/zulip-terminal/978--608034199.md",
+        "github/pulls/zulip/zulip-terminal/1514--1908190189.md"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip-terminal/issues/1049",
+        "https://github.com/zulip/zulip-terminal/pull/978",
+        "https://github.com/zulip/zulip-terminal/pull/1514"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-terminal/pull/1657"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": true
+    },
+    {
+      "id": "zulip-t5-zulip-terminal-1688",
+      "path": "zulip-t5-zulip-terminal-1688",
+      "twin": "zulip-v2",
+      "snapshot": "2026-08-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-22T04:57:10Z",
+      "sources_needed": ["tracker:zulip-terminal"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["zulip/zulip-terminal"],
+      "gold_context": [
+        "github/issues/zulip/zulip-terminal/1253.md",
+        "github/issues/zulip/zulip-terminal/826.md",
+        "github/issues/zulip/zulip-terminal/983.md",
+        "github/pulls/zulip/zulip-terminal/785--472010394.md"
+      ],
+      "gold_urls": [
+        "https://github.com/zulip/zulip-terminal/issues/1253",
+        "https://github.com/zulip/zulip-terminal/issues/826",
+        "https://github.com/zulip/zulip-terminal/issues/983",
+        "https://github.com/zulip/zulip-terminal/pull/785"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-terminal/pull/1688"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "one_tracker": true,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.05,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     }
   ]
 }

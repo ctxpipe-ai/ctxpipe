@@ -56,4 +56,3 @@ Changesets’ `status` command only fails when **versionable workspace packages*
 ## Notes
 
 - Example package `@ctxpipe/aws-cdk-self-host` remains in `.changeset/config.json` `ignore`.
-- Stamp script dry-run in the guard workflow validates release tooling separately from Changesets.

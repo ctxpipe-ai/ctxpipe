@@ -322,6 +322,15 @@ function collectStorageMedia(bodyStorage: string): StorageMediaMatch[] {
   return deduped
 }
 
+/** The text of an HTML fragment on one line: a break or a block end is a space. */
+function inlineText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>|<\/(p|div|li)>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
 function htmlToMarkdown(
   input: string,
   resolveMedia?: (media: ConfluenceStorageMedia) => ConfluenceMediaResolution,
@@ -424,13 +433,7 @@ function htmlToMarkdown(
       const rows = [...inner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)]
         .map(([, row = ""]) =>
           [...row.matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)].map(
-            ([, cell = ""]) =>
-              cell
-                .replace(/<br\s*\/?>|<\/(p|div|li)>/gi, " ")
-                .replace(/<[^>]+>/g, "")
-                .replace(/\s+/g, " ")
-                .trim()
-                .replaceAll("|", "\\|"),
+            ([, cell = ""]) => inlineText(cell).replaceAll("|", "\\|"),
           ),
         )
         .filter((cells) => cells.length)
@@ -442,9 +445,25 @@ function htmlToMarkdown(
     },
   )
 
-  const withLineBreaks = withTables
+  // A heading stays a Markdown heading at its level, so the chunker splits
+  // the page into its sections (ADR-051, chunk rule). An anchor macro is not
+  // heading text. The text of another macro, such as a status, stays.
+  const withHeadings = withTables.replace(
+    /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi,
+    (_full, level: string, inner: string) => {
+      const text = inlineText(
+        inner.replace(
+          /<ac:structured-macro\b[^>]*ac:name\s*=\s*["']anchor["'][^>]*>[\s\S]*?<\/ac:structured-macro>/gi,
+          "",
+        ),
+      )
+      return text ? `\n\n${"#".repeat(Number(level))} ${text}\n\n` : "\n"
+    },
+  )
+
+  const withLineBreaks = withHeadings
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|h1|h2|h3|h4|h5|h6|li|tr)>/gi, "\n")
+    .replace(/<\/(p|div|li|tr)>/gi, "\n")
   const withoutTags = withLineBreaks.replace(/<[^>]+>/g, "")
   const decoded = decodeXmlEntities(withoutTags).replaceAll("&nbsp;", " ")
   const withMedia = decoded.replace(

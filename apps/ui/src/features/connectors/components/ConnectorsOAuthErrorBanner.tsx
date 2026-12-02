@@ -11,7 +11,7 @@ export function ConnectorsOAuthErrorBanner({
   description,
 }: ConnectorsOAuthErrorBannerProps) {
   return (
-    <div className="mb-6">
+    <div className="mb-group">
       <InlineAlert variant="error" title={title}>
         {description}
       </InlineAlert>

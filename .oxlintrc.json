@@ -173,7 +173,8 @@
     ".data",
     "schema.graphql",
     "**/routeTree.gen.ts",
-    "apps/backend/src/services/linear/documents.generated.ts"
+    "apps/backend/src/services/linear/documents.generated.ts",
+    "packages/scip-tsrs/tests/snapshots"
   ],
   "overrides": [
     {
@@ -211,6 +212,29 @@
                 "name": "openworkflow",
                 "importNames": ["defineWorkflow"],
                 "message": "Import defineWorkflow from openworkflow/defineObservedWorkflow.js. It sets the workflow logger."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    // The class merge knows the text roles and the spacing tokens of styles.css
+    // only through the config in src/lib/utils.ts.
+    {
+      "files": ["apps/ui/src/**"],
+      "excludeFiles": ["apps/ui/src/lib/utils.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "tailwind-merge",
+                "message": "Import twMerge or cn from @/lib/utils. Its config knows the type-* roles and the spacing tokens."
+              },
+              {
+                "name": "tailwind-variants",
+                "message": "Import tv from @/lib/utils. It uses the class merge of the house utilities."
               }
             ]
           }

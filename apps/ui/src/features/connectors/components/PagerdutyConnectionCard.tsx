@@ -116,7 +116,7 @@ export function PagerdutyConnectionCard({
       }
     >
       {status?.installationStatus === "revoked" ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           PagerDuty authorization is revoked. Reconnect the account.
         </p>
       ) : null}

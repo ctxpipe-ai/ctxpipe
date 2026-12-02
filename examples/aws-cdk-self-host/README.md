@@ -31,12 +31,13 @@ One CloudFormation stack whose resources are defined entirely by `CtxPipe`. See 
 
 The entrypoint [`bin/app.ts`](./bin/app.ts) reads CDK context and passes **`CtxPipeProps`**: optional `size`, `modelProvider`, and `customDomain`. Service image tag selection is internal to `@ctxpipe/aws-cdk` and release-managed. **Validation is performed inside `CtxPipe`**, not in this example.
 
-At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
+At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`, `example.com`, the ARN of the decision key). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
 
 | Context key      | Maps to                                                   |
 | ---------------- | --------------------------------------------------------- |
 | `domainName`     | `customDomain.domainName`                                 |
-| `hostedZoneId`   | `customDomain.hostedZoneId`                               |
+| `hostedZoneId`   | the id of `customDomain.hostedZone` (and `customDomain.hostedZoneId` of a version before 4.0.0) |
+| `hostedZoneName` | the name of `customDomain.hostedZone`, for example `example.com` |
 | `modelFast`      | `modelProvider.models.fast` → `MODEL_FAST_NAME`           |
 | `modelMedium`    | `modelProvider.models.medium` → `MODEL_MEDIUM_NAME`       |
 | `modelHigh`      | `modelProvider.models.high` → `MODEL_HIGH_NAME`           |
@@ -45,8 +46,8 @@ At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](
 | `size`           | optional `size` (`small` default, or `medium`/`large`)    |
 | `orgSlug` | optional, only for a version before 4.0.0, which requires it (4.0.0 ignores it): the slug of the one organization |
 | `auroraEngineVersion` | optional, only for an older version whose pinned Aurora minor AWS no longer offers for a new cluster (3.2.0 pins `16.4`): the engine version of the cluster, for example `16.13` |
-| `decisionProvider` | optional `decisionModel.provider` (`openrouter`, `openai` or `gemini`): Bedrock has no decision model for the knowledge plane |
-| `decisionApiKeySecretArn` | with `decisionProvider`: the ARN of the Secrets Manager secret that holds the decision provider's API key |
+| `decisionProvider` | `decisionModel.provider` (`openrouter`, `openai` or `gemini`): Bedrock has no decision model for the knowledge plane, so synth fails without it. Default `openrouter` (Jev) |
+| `decisionApiKeySecretArn` | the ARN of the Secrets Manager secret that holds the decision provider's API key (the default is a placeholder) |
 | `stackName`      | optional stack id/name (default `CtxpipeSelfHostE2E`)      |
 
 Bedrock model specs use **dot** ids with optional **`reasoning.effort`** query params (see [`cdk.json`](./cdk.json)), for example `openai.gpt-oss-120b-1:0?reasoning.effort=low`. The backend adapter maps that to Bedrock OpenAI-compatible Chat Completions (`reasoning_effort`) — not raw OpenRouter syntax. Enable each model id in the Bedrock console for your deploy region before smoke-testing chat/embeddings.
@@ -69,14 +70,15 @@ Do not commit secrets; pass any local overrides via `-c` only when needed.
 pnpm --filter @ctxpipe/aws-cdk-self-host e2e -- \
   -c size="small" \
   -c domainName="app.example.com" \
-  -c hostedZoneId="Z0123456789ABCDEF"
+  -c hostedZoneId="Z0123456789ABCDEF" \
+  -c hostedZoneName="example.com"
 ```
 
 To keep the stack for debugging, use `e2e:keep` with the same `-c` values. It does not run the teardown.
 
 ### Smoke
 
-`smoke` waits until `GET https://<domainName>/.status` answers `{"status":"ok"}`. Then it runs the backend's `validateTarget` checks: the status, the UI, the OAuth metadata, the MCP challenge, and the OpenAPI spec. Set `VALIDATE_API_KEY` to a personal API key of a test organization to add an MCP read (`list_workspaces`). A new stack has no organization, so without the key the smoke skips the MCP read. The smoke runs the checks with Bun (`apps/backend/src/scripts/validateTarget.ts`), so install Bun.
+`smoke` waits until `GET https://<domainName>/.status` answers `{"status":"ok"}`. Then it runs the target checks of `ctxpipe/checks` (`packages/cli/src/checks/target.ts`): the status, the UI, the OAuth metadata, the authorization server, the MCP challenge, and the OpenAPI spec. Set `VALIDATE_API_KEY` to a personal API key of a test organization to add an MCP read (`list_workspaces`). A new stack has no organization, so without the key the smoke skips the MCP read.
 
 ```bash
 # The origin from -c domainName (or cdk.json)
@@ -161,7 +163,14 @@ The proof runs of 2026-11-29 took 58 to 105 minutes; a failed upgrade with its r
 
 The AWS credentials must stay valid for the whole run. An SSO session that ends during the run stops the teardown. When the teardown fails, the run still deletes the decision key secret, so that the key does not stay in the account. A later stack delete then fails on `CtxPipeSecretsDecisionModelSecret…`, because its value refers to that secret. Delete the stack again and keep only that resource (`aws cloudformation delete-stack --stack-name <stack> --retain-resources <its logical id>`). Then run `pnpm teardown -- -c stackName=<stack>`, which deletes the kept secret.
 
-The release test is also the check `build:selfhost-release:packages/aws-cdk/CHANGELOG.md` ([`scripts/checks/README.md`](../../scripts/checks/README.md), "Builds"). Only a change to `packages/aws-cdk/CHANGELOG.md` selects it, and that file changes only in a version PR. On the version-PR branch, set the values of the table and `AWS_PROFILE`, then run `factory check`. It runs the release test with `--require-checkout-match`, and stores the pass for the merge gate.
+The release test is also the check `build:selfhost-release:packages/aws-cdk/CHANGELOG.md` ([`scripts/checks/README.md`](../../scripts/checks/README.md), "Builds"). Only a change to `packages/aws-cdk/CHANGELOG.md` selects it, and that file changes only in a version PR. On the version-PR branch, set the values of the table and `AWS_PROFILE`, then run `factory check`. It runs the release test with `--require-checkout-match`, and stores its pass. The release test is a step of the release before the merge of the version PR ([`.changeset/README.md`](../../.changeset/README.md)): the `Merge gate` of the version PR does not read that pass.
+
+### Rules for test stacks
+
+- The sandbox account holds only ctxpipe stacks under test. The agents, evals, the release test runner and the scoring run on the agent host through the factory CLI, not in the sandbox account.
+- A test stack gets a name under `ctxpipe.dev`. Do not add a new domain for tests. A person adds the DNS record, as the DNS administrator of a customer does.
+- Each feature works with `modelProvider` kind `bedrock`. Only the decision model uses OpenRouter. Release tests run at the default Bedrock quotas of a new account, never at raised quotas, so that they show what a new self-hoster gets.
+- The construct goes into a customer's existing setup. Accept existing resources (a VPC, a certificate, DNS outside Route 53, for example Cloudflare), and create one only as the default.
 
 ## Upgrading an existing stack
 

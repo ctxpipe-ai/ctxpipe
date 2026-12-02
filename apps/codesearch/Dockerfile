@@ -5,8 +5,9 @@
 # separate from application dependencies. The image builds for linux/amd64 and
 # linux/arm64 with the complete indexer matrix. Upstream publishes scip-clang
 # and scip-ruby only for x86_64. Thus apps/codesearch/indexers/Dockerfile
-# builds both for each platform, and release-assets.txt pins the release of
-# that build. Railway pulls linux/amd64, and the AWS hosts pull linux/arm64.
+# builds both for each platform, with scip-tsrs (packages/scip-tsrs), and
+# release-assets.txt pins the release of that build. Railway pulls
+# linux/amd64, and the AWS hosts pull linux/arm64.
 #
 # The runtime is Debian 13 (Trixie, GLIBC 2.41). The toolchain stages stay on
 # Debian 12 images: a binary that links GLIBC 2.36 also runs on 2.41.
@@ -26,10 +27,11 @@ RUN export GOTOOLCHAIN=auto GOBIN=/zoekt-bin GOPROXY='https://proxy.golang.org|d
     exit 1
 
 # ── Stage 2: Node toolchain and npm-distributed SCIP tools ───────────────────
+# scip-typescript indexes only the TypeScript projects that have .svelte
+# files. scip-tsrs (release-assets.txt) indexes the others (ADR-077).
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS node-tools
 RUN npm install --global \
     @ast-grep/cli@0.51.3 \
-    @sourcegraph/scip-python@0.6.8 \
     @sourcegraph/scip-typescript@0.6.2 \
   && npm cache clean --force
 
@@ -47,11 +49,32 @@ RUN cargo install \
     --root /opt/debian-lsp \
     debian-lsp \
   && rm -rf /usr/local/cargo/git /usr/local/cargo/registry
+# Ship rust-src in the image so std resolves without a download.
+RUN rustup component add rust-src \
+  && test -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+
+# ── Stage 3b: checkout-sandbox (ADR-079) ─────────────────────────────────────
+# The wrapper that runs each indexer, zoekt-index and ast-grep job in a
+# sandbox. Alpine links Rust with musl, so the binary is static and needs no
+# library of the runtime image.
+FROM rust:1.100.0-alpine@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS checkout-sandbox
+WORKDIR /build
+COPY packages/checkout-sandbox/Cargo.toml packages/checkout-sandbox/Cargo.lock packages/checkout-sandbox/rust-toolchain.toml ./
+COPY packages/checkout-sandbox/src ./src
+RUN cargo build --release --locked \
+  && install -m 0755 target/release/checkout-sandbox /checkout-sandbox \
+  && ! ldd /checkout-sandbox 2>/dev/null | grep -q '=>'
 
 # ── Stage 4: .NET SDK and scip-dotnet ────────────────────────────────────────
-FROM mcr.microsoft.com/dotnet/sdk:8.0.428-bookworm-slim@sha256:1b955f179b02df4f0eb5fadedaa898cbe44d620a64aab52eec72c8e91d1355b5 AS dotnet-tools
-ARG SCIP_DOTNET_VERSION=0.2.14
+# SDK 11 restores net8 to net11 projects. Microsoft publishes it on no
+# Debian image; the SDK is portable and runs on the Debian runtime below.
+# scip-dotnet has no net11 build: --allow-roll-forward runs its net10 build
+# on runtime 11. A global.json that pins an older SDK rolls forward for the
+# run (src/domain/indexing/dotnetProjects.ts).
+FROM mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:2794448a07118a6eaf00f29ab5d2bf44928517ce5ff86505a63a69230374f599 AS dotnet-tools
+ARG SCIP_DOTNET_VERSION=0.2.16
 RUN dotnet tool install \
+    --allow-roll-forward \
     --tool-path /opt/dotnet-tools \
     --version "${SCIP_DOTNET_VERSION}" \
     scip-dotnet
@@ -83,10 +106,12 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
   && cd /tmp/releases \
   && tar -xzf "scip-go-${TARGETARCH}.tar.gz" -C /out scip-go \
   && tar -xzf "scip-${TARGETARCH}.tar.gz" -C /out scip \
+  && tar -xzf "pyrefly-${TARGETARCH}.tar.gz" -C /out pyrefly \
   && cp scip-java /out/ \
   && gzip -dc "rust-analyzer-${TARGETARCH}.gz" > /out/rust-analyzer \
   && cp "scip-clang-${TARGETARCH}" /out/scip-clang \
   && cp "scip-ruby-${TARGETARCH}" /out/scip-ruby \
+  && cp "scip-tsrs-${TARGETARCH}" /out/scip-tsrs \
   && tar -xzf "versitygw-${TARGETARCH}.tar.gz" -C /test-out --strip-components=1 --wildcards '*/versitygw' \
   && chmod +x /out/* /test-out/*
 
@@ -116,6 +141,9 @@ ENV BUN_INSTALL=/usr/local
 
 # Runtime build tools let indexers resolve and compile real-world projects.
 # universal-ctags lets zoekt-index record symbol metadata for sym: queries.
+# The Maven wrapper (mvnw) needs unzip and curl (CTX-1921). Without unzip, it
+# gets the .tar.gz distribution, which fails a hash pinned for the .zip. Without
+# curl or wget, it cannot get a wrapper jar that the repository does not commit.
 # The apt packages have no version pins on purpose: Debian stable ships only
 # fixes, and a pin breaks when the mirror drops that version. The nightly
 # non-portable detector (scripts/checks/non-portable.json) guards the drift.
@@ -125,6 +153,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     clang \
     cmake \
     composer \
+    curl \
     git \
     llvm \
     ninja-build \
@@ -137,6 +166,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ruby-dev \
     ruby-bundler \
     universal-ctags \
+    unzip \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=go-tools /usr/local/go /usr/local/go
@@ -153,20 +183,38 @@ COPY --from=dart-tools /opt/pub-cache /opt/pub-cache
 COPY --from=java-tools /opt/java/openjdk /opt/java/openjdk
 COPY --from=java-tools /usr/share/maven /usr/share/maven
 COPY --from=release-tools /out/ /usr/local/bin/
+COPY --from=checkout-sandbox /checkout-sandbox /usr/local/bin/checkout-sandbox
 
+# The RUSTUP_* and RUSTC* variables pin the Rust toolchain and the compiler of
+# the indexer to the ones of this image. RUSTUP_TOOLCHAIN is the version of
+# the rust-tools stage: `rustc --version` below fails the build when they
+# differ. CTX-1864 tracks the isolation of indexer processes.
+# GOTOOLCHAIN=local: the indexers use the Go toolchain of the image.
 ENV CARGO_HOME=/usr/local/cargo \
     COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/opt/composer \
     DOTNET_ROOT=/usr/share/dotnet \
     JAVA_HOME=/opt/java/openjdk \
     PUB_CACHE=/opt/pub-cache \
+    CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" \
+    CARGO_BUILD_RUSTC_WRAPPER="" \
+    RUSTC=/usr/local/cargo/bin/rustc \
+    RUSTC_WORKSPACE_WRAPPER="" \
+    RUSTC_WRAPPER="" \
+    RUSTUP_AUTO_INSTALL=0 \
     RUSTUP_HOME=/usr/local/rustup \
+    RUSTUP_TOOLCHAIN=1.99.1 \
     GOPATH=/tmp/ctxpipe-go \
     GOMODCACHE=/tmp/ctxpipe-go/pkg/mod \
     GOCACHE=/tmp/ctxpipe-go/cache \
+    GOTOOLCHAIN=local \
     PATH="/opt/java/openjdk/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/dotnet-tools:/opt/pub-cache/bin:${PATH}"
 
 ARG SCIP_PHP_VERSION=0.0.2
+# scip-php reads its own dependencies from `<its package>/vendor`. A global
+# install puts them in the global vendor folder, so a link gives scip-php that
+# folder (CTX-1904). The image build installs them: an index run downloads
+# nothing.
 # v0.0.2 is scip-php's newest release and still constrains google/protobuf to
 # <4.33.6, which is affected by the known CVE-2026-6409 audit. Keep PHP matrix
 # coverage until upstream ships a release that can consume the fixed major.
@@ -181,14 +229,17 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
     --prefer-dist \
     "davidrjenni/scip-php:${SCIP_PHP_VERSION}" \
   && ln -s /opt/composer/vendor/bin/scip-php /usr/local/bin/scip-php \
+  && ln -s /opt/composer/vendor /opt/composer/vendor/davidrjenni/scip-php/vendor \
+  && test -f /opt/composer/vendor/davidrjenni/scip-php/vendor/autoload.php \
   && composer clear-cache \
   && for binary in \
     go node npm python3 javac mvn rustc cargo clang ruby dotnet dart php \
-    scip-go scip-typescript scip-python scip-java \
+    scip-go scip-typescript pyrefly scip-java \
     scip-dotnet scip_dart scip-php debian-lsp rust-analyzer ast-grep scip \
-    scip-clang scip-ruby; \
+    scip-clang scip-ruby scip-tsrs; \
     do command -v "${binary}"; done \
-  && scip-clang --version && scip-ruby --version \
+  && scip-clang --version && scip-ruby --version && pyrefly --version \
+  && rustc --version \
   && ! command -v src \
   && ! command -v sourcegraph-cli
 

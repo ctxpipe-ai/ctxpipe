@@ -12,11 +12,10 @@ import {
   type TagListProps,
   Text,
 } from "react-aria-components"
-import { twMerge } from "tailwind-merge"
-import { tv } from "tailwind-variants"
 
 import { Description, Label } from "@/components/ui/Field"
 import { focusRing } from "@/lib/react-aria-utils"
+import { tv, twMerge } from "@/lib/utils"
 
 const colors = {
   gray: "bg-white text-neutral-600 border-neutral-200 hover:border-neutral-300 dark:bg-neutral-900 dark:text-neutral-300 dark:border-neutral-600 dark:hover:border-neutral-500",
@@ -89,9 +88,9 @@ export function TagGroup<T extends object>({
   return (
     <AriaTagGroup
       {...props}
-      className={twMerge("flex flex-col gap-2 font-sans", props.className)}
+      className={twMerge("flex flex-col gap-pair font-sans", props.className)}
     >
-      <Label>{label}</Label>
+      {label && <Label>{label}</Label>}
       <ColorContext.Provider value={props.color || "gray"}>
         <TagList
           items={items}

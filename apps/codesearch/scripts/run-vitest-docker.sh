@@ -80,8 +80,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-docker build --platform "${platform}" ${context[@]+"${context[@]}"} ${image_label[@]+"${image_label[@]}"} -f "${ROOT}/apps/codesearch/Dockerfile" --target test -t "${IMAGE}" "${ROOT}"
-docker run --platform "${platform}" --init --rm --name "${name}" "${label[@]}" ${mount[@]+"${mount[@]}"} "${IMAGE}" ${args[@]+"${args[@]}"}
+# shellcheck source=docker-build-image.sh
+source "${ROOT}/apps/codesearch/scripts/docker-build-image.sh"
+docker_build_image --platform "${platform}" ${context[@]+"${context[@]}"} ${image_label[@]+"${image_label[@]}"} -f "${ROOT}/apps/codesearch/Dockerfile" --target test -t "${IMAGE}" "${ROOT}"
+# No network: the indexers run with none in the checkout sandbox (ADR-079,
+# decision 5), so each test of the image runs with none too
+# (scipIndexers.realIndexers.test.ts checks it).
+docker run --platform "${platform}" --init --rm --network none --name "${name}" "${label[@]}" ${mount[@]+"${mount[@]}"} "${IMAGE}" ${args[@]+"${args[@]}"}
 if [ "$selected" -eq 0 ]; then
   bash "${ROOT}/apps/codesearch/scripts/oom-simulation.sh" "${IMAGE}"
 fi

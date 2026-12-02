@@ -1,94 +1,26 @@
 "use client"
 
-import { IconCheck, IconCopy } from "@tabler/icons-react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { displayOAuthCallbackUrl } from "../lib/display-oauth-callback-url"
 import {
   pagerdutyConnectorKeys,
   savePagerdutyOAuthApp,
 } from "../queries/pagerduty-connector"
+import { SetupInstructions } from "./SetupInstructions"
 
 type PagerdutyRegisterOauthStepProps = {
   orgSlug: string
   connectionId: string
   oauthCallbackUrl: string
-}
-
-function CopyableUrl({
-  label,
-  value,
-}: {
-  label: string
-  value: string | undefined
-}) {
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
-    "idle",
-  )
-  const display = value ?? "…"
-
-  const copy = async () => {
-    if (!value) return
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopyState("copied")
-      window.setTimeout(() => setCopyState("idle"), 2000)
-    } catch {
-      setCopyState("error")
-      window.setTimeout(() => setCopyState("idle"), 2000)
-    }
-  }
-
-  return (
-    <div>
-      <p className="text-sm font-medium text-foreground">{label}</p>
-      <div className="mt-2 flex w-full min-w-0 items-stretch overflow-hidden rounded-md border border-border bg-muted/50">
-        <div className="flex min-h-10 min-w-0 flex-1 items-center overflow-x-auto px-2">
-          <code className="break-all font-mono text-sm text-muted-foreground">
-            {display}
-          </code>
-        </div>
-        <div className="flex shrink-0 items-stretch border-l border-border">
-          <Button
-            type="button"
-            variant="quiet"
-            size="sm"
-            // The button is a cell that fills the height of the value row.
-            className={
-              copyState === "copied"
-                ? "h-full min-h-10 w-11 shrink-0 rounded-md px-0 text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400"
-                : "h-full min-h-10 w-11 shrink-0 rounded-md px-0 text-primary hover:bg-primary/10"
-            }
-            aria-label={
-              copyState === "copied" ? `${label} copied` : `Copy ${label}`
-            }
-            isDisabled={!value}
-            onPress={() => void copy()}
-          >
-            {copyState === "copied" ? (
-              <IconCheck aria-hidden />
-            ) : (
-              <IconCopy aria-hidden />
-            )}
-          </Button>
-        </div>
-      </div>
-      {copyState === "error" ? (
-        <output
-          aria-live="polite"
-          className="mt-1 block text-xs text-destructive"
-        >
-          Could not copy — copy the URL manually.
-        </output>
-      ) : null}
-    </div>
-  )
 }
 
 /**
@@ -121,18 +53,13 @@ export function PagerdutyRegisterOauthStep({
   })
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
-          Register PagerDuty OAuth app
-        </h3>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Create a Scoped OAuth app for this deployment, then save its
-          credentials here. ctxpipe creates the webhook subscription after you
-          connect an account, so PagerDuty Events Integration stays off.
-        </p>
-      </div>
-      <ol className="list-decimal space-y-3 pl-5 text-sm text-muted-foreground">
+    <div className="space-y-related">
+      <TitleBlock
+        size="step"
+        title="Register PagerDuty OAuth app"
+        description="Create a Scoped OAuth app for this deployment, then save its credentials here. ctxpipe creates the webhook subscription after you connect an account, so PagerDuty Events Integration stays off."
+      />
+      <SetupInstructions>
         <li>
           Open{" "}
           <ExternalLink href="https://developer.pagerduty.com/my-apps">
@@ -155,17 +82,25 @@ export function PagerdutyRegisterOauthStep({
           </strong>{" "}
           unselected, then continue.
         </li>
-        <li>
-          Choose{" "}
-          <strong className="font-medium text-foreground">Scoped OAuth</strong>{" "}
-          and register this redirect URL exactly:
-          <div className="mt-2">
-            <CopyableUrl label="Redirect URL" value={callbackUrl} />
-          </div>
+        <li className="space-y-pair">
+          <p className="type-body">
+            Choose{" "}
+            <strong className="font-medium text-foreground">
+              Scoped OAuth
+            </strong>{" "}
+            and register this redirect URL exactly:
+          </p>
+          <CopyableBlock
+            value={callbackUrl}
+            wrap
+            label="Redirect URL"
+            copyAriaLabel="Copy redirect URL"
+            copiedAriaLabel="Redirect URL copied"
+          />
         </li>
-        <li>
-          Grant only these permission scopes:
-          <div className="mt-2 flex flex-wrap gap-2">
+        <li className="space-y-pair">
+          <p className="type-body">Grant only these permission scopes:</p>
+          <div className="flex flex-wrap gap-2">
             {[
               "incidents.read",
               "services.read",
@@ -188,7 +123,7 @@ export function PagerdutyRegisterOauthStep({
           then copy the generated client ID and client secret into the fields
           below. PagerDuty only shows the secret once.
         </li>
-      </ol>
+      </SetupInstructions>
       <TextField
         label="Client ID"
         value={clientId}

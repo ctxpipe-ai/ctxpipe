@@ -4,11 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
 import { retryQuery } from "@/lib/api-result"
@@ -28,7 +30,7 @@ import { orgConnectionsKeys } from "../queries/org-connections"
 import { BuildkiteMark } from "./BuildkiteMark"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
-import { CopyableUrl } from "./notion-setup/CopyableUrl"
+import { SetupInstructions } from "./SetupInstructions"
 
 type BuildkiteSetupDialogProps = {
   orgSlug: string
@@ -80,7 +82,7 @@ export function BuildkiteSetupDialog({
     }
     if (connectionId && (statusQuery.isError || !status)) {
       return (
-        <div className="space-y-3">
+        <div className="space-y-related">
           <InlineAlert variant="error">
             Could not load the Buildkite connector.
           </InlineAlert>
@@ -195,27 +197,30 @@ function ConnectStep(props: {
   })
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
-          Connect Buildkite
-        </h3>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Create an{" "}
-          <ExternalLink href="https://buildkite.com/user/api-access-tokens/new">
-            API access token
-          </ExternalLink>{" "}
-          for your organization with only the{" "}
-          <code className="font-mono text-xs text-foreground">
-            read_pipelines
-          </code>{" "}
-          and{" "}
-          <code className="font-mono text-xs text-foreground">read_builds</code>{" "}
-          scopes, and do not select GraphQL API access. ctxpipe refuses a token
-          with more scopes or with GraphQL API access. It only reads with the
-          token, and keeps it encrypted.
-        </p>
-      </div>
+    <div className="space-y-related">
+      <TitleBlock
+        size="step"
+        title="Connect Buildkite"
+        description={
+          <>
+            Create an{" "}
+            <ExternalLink href="https://buildkite.com/user/api-access-tokens/new">
+              API access token
+            </ExternalLink>{" "}
+            for your organization with only the{" "}
+            <code className="font-mono text-xs text-foreground">
+              read_pipelines
+            </code>{" "}
+            and{" "}
+            <code className="font-mono text-xs text-foreground">
+              read_builds
+            </code>{" "}
+            scopes, and do not select GraphQL API access. ctxpipe refuses a
+            token with more scopes or with GraphQL API access. It only reads
+            with the token, and keeps it encrypted.
+          </>
+        }
+      />
       {props.revoked ? (
         <InlineAlert variant="warning">
           Buildkite does not accept the saved token. Paste a new one.
@@ -279,18 +284,13 @@ function WebhookStep(props: {
   })
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
-          Add the Buildkite webhook
-        </h3>
-        <p className="mt-2 text-sm text-muted-foreground">
-          With the webhook, a finished build reaches the Workspaces in about 10
-          minutes. To add it later, close this dialog: the connector card shows
-          Add the webhook.
-        </p>
-      </div>
-      <ol className="list-decimal space-y-3 pl-5 text-sm text-muted-foreground">
+    <div className="space-y-related">
+      <TitleBlock
+        size="step"
+        title="Add the Buildkite webhook"
+        description="With the webhook, a finished build reaches the Workspaces in about 10 minutes. To add it later, close this dialog: the connector card shows Add the webhook."
+      />
+      <SetupInstructions>
         <li>
           In Buildkite, open{" "}
           <ExternalLink
@@ -301,10 +301,17 @@ function WebhookStep(props: {
           and add a{" "}
           <strong className="font-medium text-foreground">Webhook</strong>.
         </li>
-        <li>
-          <strong className="font-medium text-foreground">Webhook URL</strong>:
-          paste this URL.
-          <CopyableUrl url={props.status.webhookUrl} label="webhook URL" />
+        <li className="space-y-pair">
+          <p className="type-body">
+            <strong className="font-medium text-foreground">Webhook URL</strong>
+            : paste this URL.
+          </p>
+          <CopyableBlock
+            value={props.status.webhookUrl}
+            wrap
+            copyAriaLabel="Copy webhook URL"
+            copiedAriaLabel="Webhook URL copied"
+          />
         </li>
         <li>
           <strong className="font-medium text-foreground">Token</strong>: select
@@ -328,7 +335,7 @@ function WebhookStep(props: {
           Then save the webhook.
         </li>
         <li>Copy the token of the webhook, and paste it here.</li>
-      </ol>
+      </SetupInstructions>
       <TextField
         label="Webhook token"
         type="password"

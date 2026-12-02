@@ -3,29 +3,21 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/Card"
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/Dialog"
+import { Card, CardContent, CardEmpty, CardHeader } from "@/components/ui/Card"
+import { Dialog } from "@/components/ui/Dialog"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Modal } from "@/components/ui/Modal"
 import {
-  Skeleton,
   SkeletonButton,
-  SkeletonText,
+  SkeletonCapLine,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { betterAuthShellClassNames } from "@/features/auth/betterAuthShellClassNames"
-import { OrganizationPicker } from "@/features/auth/OrganizationPicker"
+import {
+  OrganizationPicker,
+  OrganizationPickerSkeleton,
+} from "@/features/auth/OrganizationPicker"
 import { userClient } from "@/lib/api"
 import { readApiJson } from "@/lib/api-result"
 import { useListOrganizations } from "@/lib/auth-client"
@@ -117,21 +109,18 @@ export function ConnectedAppsCard() {
   const apps = appsQuery.data ?? []
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
+    <div className="flex w-full min-w-0 flex-col gap-related">
       <Card
         className={cn(
           betterAuthShellClassNames.card?.base,
           "ring-0 [&>span[aria-hidden]]:hidden",
         )}
       >
-        <CardHeader>
-          <CardTitle>Connected apps</CardTitle>
-          <CardDescription className="max-w-prose">
-            Apps that you connected to ctxpipe with OAuth, for example an MCP
-            client. Each app can reach only the organizations you select.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+        <CardHeader
+          title="Connected apps"
+          description="Apps that you connected to ctxpipe with OAuth, for example an MCP client. Each app can reach only the organizations you select."
+        />
+        <CardContent>
           {loading ? (
             // The box of the app list: the same card border, padding and gap.
             <div aria-hidden className="flex flex-col gap-2">
@@ -140,13 +129,13 @@ export function ConnectedAppsCard() {
                   key={row}
                   className="flex flex-col gap-3 rounded-md border border-transparent p-3 sm:flex-row sm:items-center"
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <SkeletonText
-                      className="text-sm"
+                  <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                    <SkeletonCapLine
+                      className="type-label"
                       boneClassName="w-40 max-w-full"
                     />
-                    <SkeletonText
-                      className="text-xs"
+                    <SkeletonCapLine
+                      className="type-meta"
                       boneClassName="w-56 max-w-full"
                     />
                   </div>
@@ -166,22 +155,11 @@ export function ConnectedAppsCard() {
               {errorText(appsQuery.error)}. Refresh the page and try again.
             </InlineAlert>
           ) : apps.length === 0 ? (
-            <div className="flex max-w-prose items-start gap-3">
-              <span className="ctx-node h-9 w-9 shrink-0">
-                <IconPlugConnected
-                  className="size-4 text-muted-foreground"
-                  aria-hidden
-                />
-              </span>
-              <div>
-                <p className="text-sm font-medium text-foreground">
-                  No connected apps
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  When you allow an app on the consent page, it shows here.
-                </p>
-              </div>
-            </div>
+            <CardEmpty
+              icon={IconPlugConnected}
+              title="No connected apps"
+              description="When you allow an app on the consent page, it shows here."
+            />
           ) : (
             <ul aria-label="Connected apps" className="flex flex-col gap-2">
               {apps.map((app) => {
@@ -191,9 +169,10 @@ export function ConnectedAppsCard() {
                     key={app.id}
                     className="flex flex-col gap-3 rounded-md border border-border p-3 sm:flex-row sm:items-center"
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="truncate text-sm font-medium">{name}</p>
-                      <p className="text-xs text-muted-foreground">
+                    <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                      {/* The name wraps, so that it keeps the cap trim. */}
+                      <p className="type-label wrap-anywhere">{name}</p>
+                      <p className="type-meta text-muted-foreground">
                         {scopeSummary(app.scopes)}
                         <span className="mx-1.5 text-zinc-600">·</span>
                         {app.organizations.length > 0 ? (
@@ -209,7 +188,7 @@ export function ConnectedAppsCard() {
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {app.legacy ? (
-                        <p className="max-w-48 text-xs text-muted-foreground">
+                        <p className="max-w-48 type-meta text-muted-foreground">
                           Reconnect to choose more organizations
                         </p>
                       ) : (
@@ -298,29 +277,15 @@ function EditOrganizationsModal(props: {
       }}
     >
       <Dialog>
-        <div className="flex flex-col gap-5">
-          <DialogHeader>
-            <DialogTitle>Organizations for {name}</DialogTitle>
-            <DialogDescription>
-              The app can reach only the organizations you select. The change
-              applies to its next call.
-            </DialogDescription>
-          </DialogHeader>
+        <div className="flex flex-col gap-group">
+          <TitleBlock
+            size="dialog"
+            title={<>Organizations for {name}</>}
+            description="The app can reach only the organizations you select. The change applies to its next call."
+          />
           {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
           {organizationsPending ? (
-            // The box of `OrganizationPicker`: a check box and two text lines per row.
-            <div aria-hidden className="flex flex-col gap-2">
-              <SkeletonText className="text-sm" boneClassName="h-3.5 w-24" />
-              {[0, 1].map((row) => (
-                <div key={row} className="flex items-center gap-2">
-                  <Skeleton className="size-4.5 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <SkeletonText className="text-sm" boneClassName="w-40" />
-                    <SkeletonText className="text-xs" boneClassName="w-24" />
-                  </div>
-                </div>
-              ))}
-            </div>
+            <OrganizationPickerSkeleton />
           ) : (
             <OrganizationPicker
               organizations={(organizations ?? []).map(
@@ -376,13 +341,12 @@ function RevokeModal(props: {
       }}
     >
       <Dialog role="alertdialog">
-        <div className="flex flex-col gap-5">
-          <DialogHeader>
-            <DialogTitle>Revoke {name}?</DialogTitle>
-            <DialogDescription>
-              The app loses access at once. To use it again, connect it again.
-            </DialogDescription>
-          </DialogHeader>
+        <div className="flex flex-col gap-group">
+          <TitleBlock
+            size="dialog"
+            title={<>Revoke {name}?</>}
+            description="The app loses access at once. To use it again, connect it again."
+          />
           {error ? (
             <InlineAlert variant="error" title="The app still has access">
               {asSentence(error)} Try again.

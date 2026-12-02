@@ -1,14 +1,6 @@
 import { randomUUID } from "node:crypto"
-import {
-  mkdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  statfs,
-  writeFile,
-} from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { mkdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 
 import { and, eq } from "drizzle-orm"
 
@@ -24,7 +16,11 @@ import {
 } from "../../db/client.js"
 import { repositoryCheckouts } from "../../db/schema.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
-import { type GitRemote, repositoryGitRemote } from "../../utils/git.js"
+import {
+  brokerGitEnv,
+  type GitRemote,
+  repositoryGitRemote,
+} from "../../utils/git.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
 import {
   assertScipIndex,
@@ -33,11 +29,13 @@ import {
 } from "../graph/scipProto.js"
 import type { IndexingStepKey } from "../indexingSteps.js"
 import { trySetRepositoryIndexingStep } from "../indexingSteps.js"
-import { scipLangShardPath } from "../repositories/paths.js"
+import { readJobOutputFile, scipLangShardPath } from "../repositories/paths.js"
 import { resolveRepositoryRef } from "../repositories/resolveRef.js"
+import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   ensureCheckoutWorktree,
   withSharedClone,
+  worktreeGitDir,
 } from "../repositories/worktrees.js"
 import { uploadScipIndex, withScipLock } from "../store/scipStore.js"
 import {
@@ -51,9 +49,13 @@ import {
   markShardsUploaded,
   type ZoektRepo,
 } from "../zoekt/pinManager.js"
+import { checkStagedShards } from "../zoekt/shardMetadata.js"
 import { detectLanguages, type ScipIndexerId } from "./detectLanguages.js"
-import { withIndexerGoLimits } from "./indexerChildEnv.js"
-import { withIndexerProcessSlot } from "./indexerProcessSemaphore.js"
+import { indexerChildEnv } from "./indexerChildEnv.js"
+import {
+  withGitNetworkCommand,
+  withIndexerProcessSlot,
+} from "./indexerProcessSemaphore.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
 import { selectTouchedScipIndexers } from "./scipTouchedLanguages.js"
@@ -289,26 +291,37 @@ async function ensureSharedClone(params: {
   await mkdir(dirname(params.sharedPath), { recursive: true })
   await assertFreeDiskSpace(dirname(params.sharedPath))
   if (await pathExists(join(params.sharedPath, "HEAD"))) {
-    // Use the plain remote URL; the credential comes per command.
-    await runCommand(["git", "remote", "set-url", "origin", remote.url], {
-      cwd: params.sharedPath,
-    })
+    // Use the plain remote URL; the credential comes per command. The URL
+    // is in argv, so this runs as a network command (decision 7).
+    await withGitNetworkCommand(() =>
+      runCommand(["git", "remote", "set-url", "origin", remote.url], {
+        cwd: params.sharedPath,
+        env: brokerGitEnv({ gitDir: params.sharedPath }),
+      }),
+    )
     return
   }
   await rm(params.sharedPath, { recursive: true, force: true })
-  await runCommand(
-    [
-      "git",
-      "clone",
-      "--bare",
-      "--depth",
-      "1",
-      "--no-recurse-submodules",
-      "--",
-      remote.url,
-      params.sharedPath,
-    ],
-    { env: remote.env, limits: remote.limits },
+  // The target is relative to the cwd: no tenant id in argv (decision 7).
+  await withGitNetworkCommand(() =>
+    runCommand(
+      [
+        "git",
+        "clone",
+        "--bare",
+        "--depth",
+        "1",
+        "--no-recurse-submodules",
+        "--",
+        remote.url,
+        basename(params.sharedPath),
+      ],
+      {
+        cwd: dirname(params.sharedPath),
+        env: brokerGitEnv({ remote }),
+        limits: remote.limits,
+      },
+    ),
   )
 }
 
@@ -318,23 +331,26 @@ async function ensureCommitInRepo(
   remote: GitRemote,
 ): Promise<string> {
   const trimmed = refOrSha.trim()
+  const local = { cwd: clonePath, env: brokerGitEnv({ gitDir: clonePath }) }
   try {
-    await runCommand(["git", "rev-parse", "--verify", `${trimmed}^{commit}`], {
-      cwd: clonePath,
-    })
+    await runCommand(
+      ["git", "rev-parse", "--verify", `${trimmed}^{commit}`],
+      local,
+    )
   } catch {
-    await runCommand(["git", "fetch", "origin", "--", trimmed], {
-      cwd: clonePath,
-      env: remote.env,
-      limits: remote.limits,
-    })
-    await runCommand(["git", "rev-parse", "--verify", `${trimmed}^{commit}`], {
-      cwd: clonePath,
-    })
+    await withGitNetworkCommand(() =>
+      runCommand(["git", "fetch", "origin", "--", trimmed], {
+        cwd: clonePath,
+        env: brokerGitEnv({ gitDir: clonePath, remote }),
+        limits: remote.limits,
+      }),
+    )
+    await runCommand(
+      ["git", "rev-parse", "--verify", `${trimmed}^{commit}`],
+      local,
+    )
   }
-  const out = await runCommandOutput(["git", "rev-parse", trimmed], {
-    cwd: clonePath,
-  })
+  const out = await runCommandOutput(["git", "rev-parse", trimmed], local)
   return out.trim()
 }
 
@@ -364,27 +380,32 @@ async function ensureMergeBaseAvailable(
   for (let i = 0; i < maxIterations; i++) {
     const subprocess = Bun.spawn(["git", "merge-base", fromSha, toSha], {
       cwd: clonePath,
+      env: brokerGitEnv({ gitDir: clonePath }),
       stdout: "pipe",
       stderr: "pipe",
     })
     const exitCode = await subprocess.exited
     if (exitCode === 0) return
     try {
-      await runCommand(["git", "fetch", "origin", "--deepen", "256"], {
-        cwd: clonePath,
-        env: remote.env,
-        limits: remote.limits,
-      })
+      await withGitNetworkCommand(() =>
+        runCommand(["git", "fetch", "origin", "--deepen", "256"], {
+          cwd: clonePath,
+          env: brokerGitEnv({ gitDir: clonePath, remote }),
+          limits: remote.limits,
+        }),
+      )
     } catch {
       // continue deepening / unshallow
     }
   }
   try {
-    await runCommand(["git", "fetch", "origin", "--unshallow"], {
-      cwd: clonePath,
-      env: remote.env,
-      limits: remote.limits,
-    })
+    await withGitNetworkCommand(() =>
+      runCommand(["git", "fetch", "origin", "--unshallow"], {
+        cwd: clonePath,
+        env: brokerGitEnv({ gitDir: clonePath, remote }),
+        limits: remote.limits,
+      }),
+    )
   } catch {
     // best-effort: some repos are not shallow
   }
@@ -399,6 +420,7 @@ async function isAncestor(
     ["git", "merge-base", "--is-ancestor", fromSha, toSha],
     {
       cwd: clonePath,
+      env: brokerGitEnv({ gitDir: clonePath }),
       stdout: "pipe",
       stderr: "pipe",
     },
@@ -464,7 +486,7 @@ async function diffRangeNameStatus(params: {
       "-M",
       `${params.fromSha}..${params.toSha}`,
     ],
-    { cwd: params.clonePath },
+    { cwd: params.clonePath, env: brokerGitEnv({ gitDir: params.clonePath }) },
   )
 }
 
@@ -472,12 +494,13 @@ const zoektPublishLock = keyedMutex<string>()
 
 async function indexRepository(params: {
   clonePath: string
+  sharedClonePath: string
   zoektRepoId: number
   zoektName: string
   repoUrl: string
   address: StoreAddress
 }): Promise<void> {
-  const version = await readGitHead(params.clonePath)
+  const version = await readGitHead(params.sharedClonePath, params.clonePath)
   if (!version)
     throw new Error("Cannot index a repository without an immutable Git HEAD")
   const metadata = {
@@ -512,7 +535,7 @@ async function indexRepository(params: {
         ],
         {
           outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
-          env: withIndexerGoLimits(),
+          env: indexerChildEnv(),
           heartbeat: { indexerId: "zoekt" },
         },
       ),
@@ -521,6 +544,8 @@ async function indexRepository(params: {
     // and mark at a time for each Name keeps a publish from deleting the
     // generation of another, and marks only the shards that it uploaded.
     await zoektPublishLock.run(params.zoektName, async () => {
+      // zoekt-index writes where a job can write: check before install.
+      await checkStagedShards(stagingDir, repo)
       const shardPaths = await installStagedShards(repo, stagingDir)
       await uploadShards(repo, params.address, shardPaths)
     })
@@ -562,9 +587,19 @@ async function uploadShards(
   }
 }
 
-async function readGitHead(clonePath: string): Promise<string | null> {
+/**
+ * The commit of the checkout, from its worktree folder in the shared clone,
+ * never from the `.git` file that a job can write (ADR-079, decision 4).
+ */
+async function readGitHead(
+  sharedClonePath: string,
+  checkoutPath: string,
+): Promise<string | null> {
+  const gitDir = await worktreeGitDir(sharedClonePath, checkoutPath)
+  if (!gitDir) return null
   const subprocess = Bun.spawn(["git", "rev-parse", "HEAD"], {
-    cwd: clonePath,
+    cwd: checkoutPath,
+    env: brokerGitEnv({ gitDir, workTree: checkoutPath }),
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -594,30 +629,32 @@ export async function publishMergedScipIndex(input: {
   for (const shardPath of input.shardPaths) {
     let bytes: Buffer
     try {
-      const info = await stat(shardPath)
-      if (!info.isFile() || info.size === 0) {
-        tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
-          shardPath,
-          reason: "empty",
-        })
-        await rm(shardPath, { force: true })
-        continue
-      }
-      bytes = await readFile(shardPath)
+      // A job can put a symlink or a FIFO at its output: never follow one.
+      bytes = await readJobOutputFile(shardPath)
     } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        (error as { code?: string }).code === "ENOENT"
-      ) {
+      const code = (error as { code?: string }).code
+      if (code === "ENOENT") {
         tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
           shardPath,
           reason: "missing",
         })
         continue
       }
-      throw error
+      if (code !== "ELOOP" && code !== "ENOTREG") throw error
+      tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
+        shardPath,
+        reason: "not_a_file",
+      })
+      await rm(shardPath, { force: true })
+      continue
+    }
+    if (bytes.byteLength === 0) {
+      tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
+        shardPath,
+        reason: "empty",
+      })
+      await rm(shardPath, { force: true })
+      continue
     }
     try {
       assertScipIndex(bytes)
@@ -698,11 +735,16 @@ export async function phaseCloneCheckout(
     ctx.sharedClonePath,
     async () => {
       const shared = ctx.sharedClonePath
+      // Close the folders of the repository to the jobs of other
+      // repositories before git makes them (ADR-079, decision 6).
+      await prepareRepositoryScope(ctx.orgId, ctx.repoId)
       await writeStep("cloning")
       await withPhase("clone", () =>
         ensureSharedClone({ remote, sharedPath: shared }),
       )
 
+      // git made the shared clone with its own modes.
+      await prepareRepositoryScope(ctx.orgId, ctx.repoId)
       await writeStep("checking_out")
       const resolvedTarget = await withPhase("resolve_commit", () =>
         resolveTargetCommitHash({
@@ -775,6 +817,7 @@ export async function phaseZoekt(ctx: IndexPhaseRepoContext): Promise<void> {
   await withPhase("zoekt", () =>
     indexRepository({
       clonePath: ctx.clonePath,
+      sharedClonePath: ctx.sharedClonePath,
       zoektRepoId: ctx.zoektRepoId,
       zoektName: ctx.zoektName,
       repoUrl: ctx.repoUrl,
@@ -801,7 +844,7 @@ export async function phaseDetectLanguages(
   await writeStep("detecting_languages")
 
   return withPhase("detect_languages", async () => {
-    const detected = detectLanguages(ctx.clonePath) as string[]
+    const detected = (await detectLanguages(ctx.clonePath)) as string[]
     let languagesToIndex: string[] =
       params.ingestMode === "full"
         ? detected
@@ -853,6 +896,8 @@ export async function phaseScipLanguage(
   const result = await withPhase(`scip:${params.language}`, () =>
     runScipIndexer({
       indexerId: params.language as ScipIndexerId,
+      orgId: ctx.orgId,
+      repoId: ctx.repoId,
       checkoutPath: ctx.clonePath,
       shardPath,
     }),
@@ -929,7 +974,7 @@ export async function phaseMergeScip(
 export async function phaseMarkCheckoutIndexed(
   ctx: IndexPhaseRepoContext,
 ): Promise<void> {
-  const head = await readGitHead(ctx.clonePath)
+  const head = await readGitHead(ctx.sharedClonePath, ctx.clonePath)
   await withOrgDbContext(ctx.db, ctx.orgId, async (tx) => {
     const updated = await tx
       .update(repositoryCheckouts)

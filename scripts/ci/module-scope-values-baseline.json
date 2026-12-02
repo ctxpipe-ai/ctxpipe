@@ -197,10 +197,6 @@
   "apps/backend/src/tools/globFiles.ts": ["DEFAULT_GLOB_LIMIT"],
   "apps/backend/src/tools/zoektCompact.ts": ["COMPACT_SNIPPET_CHARS"],
   "apps/codesearch/src/domain/indexing/capacityEnv.ts": ["MAX", "MIN"],
-  "apps/codesearch/src/domain/indexing/typeScriptProjects.ts": [
-    "DERIVED_CONFIG",
-    "STANDALONE_CONFIG"
-  ],
   "apps/codesearch/src/domain/repositories/checkoutGc.ts": ["SHA"],
   "apps/codesearch/src/domain/repositories/globFiles.ts": [
     "DEFAULT_LIMIT",
@@ -217,7 +213,6 @@
     "PACKAGE_VERSION"
   ],
   "apps/ui/src/components/ui/Skeleton.tsx": ["HAND_OVER_MS"],
-  "apps/ui/src/components/ui/ToastStack.tsx": ["GAP"],
   "apps/ui/src/features/chat/ConversationThread.tsx": [
     "reasoningResponseClassName"
   ],
@@ -264,8 +259,6 @@
   ],
   "apps/ui/src/routes/[.]notion.setup.tsx": ["NOTION_SETUP_RESULT_KEY"],
   "apps/ui/src/routes/onboarding.tsx": ["FINISH_ERROR"],
-  "packages/aws-cdk/src/ctxpipe.ts": ["DEFAULT_SIZE"],
-  "packages/aws-cdk/src/model-provider.ts": ["DEFAULT_BEDROCK_EMBEDDING_MODEL"],
   "packages/cli/src/auth.ts": ["KEYRING_SERVICE"],
   "packages/cli/src/memory/capture.ts": ["SUMMARY_BATCH"],
   "packages/cli/src/memory/paths.ts": ["DEFAULT_MEMORY_ROOT"],

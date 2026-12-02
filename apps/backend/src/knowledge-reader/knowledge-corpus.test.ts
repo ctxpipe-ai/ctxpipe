@@ -487,6 +487,7 @@ it.each([
   "corpora-v0.plan.json",
   "orgbench-zulip-v1.plan.json",
   "orgbench-zulip-v2.plan.json",
+  "orgbench-flink-v1.plan.json",
 ])("the committed plan %s is valid", (name) => {
   const file = new URL(
     `../../evals/knowledge/fixtures/${name}`,

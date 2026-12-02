@@ -3,6 +3,16 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Radio, RadioGroup } from "@/components/ui/RadioGroup"
+import {
+  Skeleton,
+  SKELETON_ROW_OPACITY,
+  SkeletonButton,
+  SkeletonCapLine,
+} from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
+import { cn } from "@/lib/utils"
+
+import { AuthPanel } from "./AuthPanel"
 
 type OAuthOrganizationOption = {
   id: string
@@ -30,15 +40,8 @@ export function OAuthOrganizationSelector({
 
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
-      <section className="space-y-6 rounded-md border border-border bg-card/80 p-6">
-        <div className="space-y-2">
-          <h1 className="text-xl font-medium">Choose an organization</h1>
-          <p className="text-sm text-muted-foreground">
-            Claude will use ctxpipe data from this organization. The choice is
-            bound to this connection and will not change when you switch
-            organizations later.
-          </p>
-        </div>
+      <AuthPanel>
+        <SelectorTitle />
 
         {organizations.length > 0 ? (
           <RadioGroup
@@ -52,11 +55,11 @@ export function OAuthOrganizationSelector({
                 value={organization.id}
                 className="rounded-md border border-border bg-background/35 p-3 hover:bg-foreground/[0.04]"
               >
-                <span className="min-w-0">
-                  <span className="block font-medium text-foreground">
+                <span className="flex min-w-0 flex-col gap-pair">
+                  <span className="type-label text-foreground">
                     {organization.name}
                   </span>
-                  <span className="block font-mono text-xs text-muted-foreground">
+                  <span className="type-meta font-mono text-muted-foreground">
                     {organization.slug}
                   </span>
                 </span>
@@ -101,7 +104,51 @@ export function OAuthOrganizationSelector({
             </Button>
           </div>
         ) : null}
-      </section>
+      </AuthPanel>
+    </main>
+  )
+}
+
+function SelectorTitle() {
+  return (
+    <TitleBlock
+      size="page"
+      title="Choose an organization"
+      description="Claude will use ctxpipe data from this organization. The choice is bound to this connection and will not change when you switch organizations later."
+    />
+  )
+}
+
+/**
+ * The organization choice while the organizations load: the title as text
+ * (it wraps as on the loaded page), two option rows and Continue as bones.
+ */
+export function OAuthOrganizationSelectorSkeleton() {
+  return (
+    <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
+      <AuthPanel aria-label="Loading organizations">
+        <SelectorTitle />
+        <div aria-hidden className="flex flex-col gap-2">
+          {SKELETON_ROW_OPACITY.slice(0, 2).map((opacity) => (
+            <div
+              key={opacity}
+              className={cn(
+                "flex items-center gap-2 rounded-md border border-transparent p-3",
+                opacity,
+              )}
+            >
+              <Skeleton className="size-4.5 shrink-0 rounded-full" />
+              <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                <SkeletonCapLine className="type-label" boneClassName="w-40" />
+                <SkeletonCapLine className="type-meta" boneClassName="w-24" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <div aria-hidden className="flex justify-end">
+          <SkeletonButton label="Continue" />
+        </div>
+      </AuthPanel>
     </main>
   )
 }

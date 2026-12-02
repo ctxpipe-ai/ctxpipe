@@ -1,0 +1,74 @@
+{
+  "version": "orgbench-gitlab-v1",
+  "cutoff": "2026-10-15T00:00:00Z",
+  "owner": "ctxpipe-ai",
+  "prefix": "orgbench-",
+  "corpora": [
+    {
+      "id": "gitlab",
+      "workspace": "gitlab-orgbench-v1",
+      "repositories": [
+        {
+          "source": "gitlab-org/gitlab",
+          "sha": "1d5bd42d58069fea6abf0da73275e04e9ee6dec2",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "gitlab-org/omnibus-gitlab",
+          "sha": "db0566e2d183e43964492f1a16568d230b03fdfe",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "gitlab-org/charts-gitlab",
+          "sha": "d0692bab78981e7b2b178146c86a15d9a812a1b2",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "gitlab-org/CNG",
+          "sha": "04d054419d33eb464f7f1398c3f1601fa3d43cd2",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "gitlab-org/gitlab-operator",
+          "sha": "fe0ea75c78baf9f9abe163358ccd77ec8f0e531e",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "gitlab-org/gitaly",
+          "sha": "e185bf02892ade4676be5ab7445d44502f9fbce5",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "gitlab-org/gitlab-shell",
+          "sha": "82521e361b47f761c2662abc13b98a6a6a54c58d",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "gitlab-org/container-registry",
+          "sha": "59331fc5f6e12ae48c50912371f839dd911250b4",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "gitlab-org/artifact-registry",
+          "sha": "fe7a9f009aec52a2a9a01ebd5763d8eed6275cec",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "gitlab-org/gitlab-runner",
+          "sha": "0d5ab0e6c541be315b96db2bab50026c88bca1ef",
+          "issues": 0,
+          "pulls": 0
+        }
+      ]
+    }
+  ]
+}

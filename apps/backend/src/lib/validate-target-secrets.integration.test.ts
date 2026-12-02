@@ -167,13 +167,13 @@ describe("validateTargetSecrets", () => {
 
     expect(results).toEqual([
       {
-        name: "connection secrets decrypt",
-        ok: true,
+        id: "secrets.connection_decrypt",
+        status: "pass",
         detail: "4 stored secrets decrypt",
       },
       {
-        name: "github installation token",
-        ok: true,
+        id: "secrets.github_token",
+        status: "pass",
         detail: `App ${appId}: an installation token was minted and revoked`,
       },
     ])
@@ -192,9 +192,9 @@ describe("validateTargetSecrets", () => {
       }),
     )
 
-    expect(results.map(({ name, ok }) => ({ name, ok }))).toEqual([
-      { name: "connection secrets decrypt", ok: false },
-      { name: "github installation token", ok: false },
+    expect(results.map(({ id, status }) => ({ id, status }))).toEqual([
+      { id: "secrets.connection_decrypt", status: "fail" },
+      { id: "secrets.github_token", status: "fail" },
     ])
     expect(results[0]?.detail).toContain("4 of 4 stored secrets do not decrypt")
     expect(results[1]?.detail).toContain(
@@ -212,8 +212,8 @@ describe("validateTargetSecrets", () => {
       const [decrypt] = await validateTargetSecrets(targetEnv({}))
 
       expect(decrypt).toEqual({
-        name: "connection secrets decrypt",
-        ok: false,
+        id: "secrets.connection_decrypt",
+        status: "fail",
         detail:
           "The connections of 2 organizations could not be read. Run the check again.",
       })

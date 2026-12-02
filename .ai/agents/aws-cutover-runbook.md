@@ -51,7 +51,7 @@ lines in this runbook (the scale actions, the `/data/falkordb` volume, the previ
   environment and secrets) runs `bun run src/scripts/validateTarget.ts --secrets`. It decrypts each stored connection
   secret with the target's key, and it mints and revokes one GitHub installation token with the target's App ID and
   key. The HTTP checks of `validateTarget` pass with a wrong value of either secret. Only the connector jobs fail.
-  In a rehearsal, `connection secrets decrypt` fails by design, because the rehearsal key is new.
+  In a rehearsal, `secrets.connection_decrypt` fails by design, because the rehearsal key is new.
 
 ## Prerequisites (all must be true before T-1)
 
@@ -304,10 +304,10 @@ line gives its expected output. The dry run of the copy is its preflight against
      `apps/backend/src/routes/v1/conversations.ts`, the turn in `src/domain/workspaces/tanstack-workspace-chat.ts`).
      Only its side jobs (the sandbox base build and the idle stop) wait for the worker. If prepare fails because no
      base build is there, do the smoke again after T+75.
-- **Expected:** every `validateTarget` check has `"ok": true`. The task log shows `connection secrets decrypt` and
-  `github installation token` with `"ok": true`.
+- **Expected:** every `validateTarget` check has `"status": "pass"`. The task log shows `secrets.connection_decrypt`
+  and `secrets.github_token` with `"status": "pass"`.
 - **Dry run:** the `pulumi preview` of pull request (b). Before T-1 step 2, also
-  `validateTarget https://cutover.ctxpipe.dev --no-mcp-read`: all checks pass. After that step, the OAuth metadata and
+  `validateTarget https://cutover.ctxpipe.dev --no-mcp-read`: each check passes, and `target.mcp_read` is `skip`. After that step, the OAuth metadata and
   the MCP challenge name `https://app.ctxpipe.ai`, as they must for T+55.
 - **Rollback:** the full rollback.
 

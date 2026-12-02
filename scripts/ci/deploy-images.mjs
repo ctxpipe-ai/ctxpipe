@@ -53,6 +53,7 @@ const backend = [
   // The install needs the manifest of each workspace package the backend
   // links.
   "packages/visual-review/package.json",
+  "packages/cli/package.json",
   "apps/backend/tsconfig.json",
   "apps/backend/src",
   "apps/backend/certs/rds-global-bundle.pem",
@@ -91,6 +92,7 @@ export const images = [
       "apps/ui",
       "apps/backend/package.json",
       "packages/visual-review/package.json",
+      "packages/cli/package.json",
       "apps/backend/src",
       // The `ui-imports` stage of the UI runs it to pick the backend files.
       "scripts/checks/ui-bundled-imports.mjs",
@@ -110,6 +112,11 @@ export const images = [
       "apps/codesearch/start.sh",
       "apps/codesearch/release-assets.txt",
       "apps/backend/certs/rds-global-bundle.pem",
+      // The `checkout-sandbox` stage builds the wrapper (ADR-079).
+      "packages/checkout-sandbox/Cargo.toml",
+      "packages/checkout-sandbox/Cargo.lock",
+      "packages/checkout-sandbox/rust-toolchain.toml",
+      "packages/checkout-sandbox/src",
     ],
   },
   // Workspace chat sandboxes.

@@ -5,13 +5,14 @@ import { fileURLToPath } from "node:url"
 import { parse as parseYaml } from "yaml"
 
 import { manifests } from "../ci/check-pins.mjs"
-import { logFile, logged } from "./log.mjs"
+import { logFile, loggedAsync, withSlot } from "./log.mjs"
 import { uiBundledImports } from "./ui-bundled-imports.mjs"
 
 // The project-level checks: typecheck (one for each project of
 // scripts/ci/projects.json), lint (oxlint, oxfmt, knip), the policy
 // scripts of the CI lint job, the tests of the CI scripts, the builds (each
-// production image and each package of the CI build jobs). Each one runs a
+// production image and each package of the CI build jobs), and the cargo
+// check of each Rust package under packages/. Each one runs a
 // fixed command over a whole project, so it has no trace. Its inputs are the
 // files that it reads, approximated with whole directories: a change anywhere
 // in them selects it.
@@ -29,11 +30,47 @@ const pnpm = (...args) => ["pnpm", ...args]
 
 const code = ["apps/**", "packages/**"]
 
+// The files that can change the result of the parity harness of scip-tsrs.
+const scipTsrsParityInputs = [
+  "packages/scip-tsrs/src/**",
+  "packages/scip-tsrs/bench/**",
+  "packages/scip-tsrs/Cargo.toml",
+  "packages/scip-tsrs/Cargo.lock",
+  "packages/scip-tsrs/rust-toolchain.toml",
+  "packages/scip-tsrs/scip-cli.txt",
+  "packages/scip-tsrs/scripts/install-scip.sh",
+  "packages/scip-diff/src/**",
+  "packages/scip-diff/Cargo.toml",
+  "packages/scip-diff/Cargo.lock",
+  "packages/scip-diff/rust-toolchain.toml",
+]
+
 // The directories of the ops packages of the workspace (cost-telemetry).
 const opsPackages = () =>
   parseYaml(
     readFileSync(join(root, "pnpm-workspace.yaml"), "utf8"),
   ).packages.filter((directory) => directory.startsWith("ops/"))
+
+// The directory of each Cargo package under packages/ (the cargo checks and
+// the cargo prerequisite).
+export const cargoPackages = () =>
+  readdirSync(join(root, "packages"))
+    .filter((name) => existsSync(join(root, "packages", name, "Cargo.toml")))
+    .map((name) => `packages/${name}`)
+
+// The files above a package folder that Cargo reads: the `.cargo/`
+// configuration folder and a workspace `Cargo.toml` with its `Cargo.lock`, in
+// each folder up to the repo root. A change to one selects the checks of the
+// package. None of them exists now, and the crate age check fails when one is
+// tracked.
+const cargoAncestorInputs = (directory) =>
+  directory
+    .split("/")
+    .flatMap((_, index, parts) =>
+      [".cargo/**", "Cargo.toml", "Cargo.lock"].map((name) =>
+        [...parts.slice(0, index), name].join("/"),
+      ),
+    )
 
 // The Dockerfiles and the .dockerignore of the deploy and preview images:
 // the tests ci-deploy-images and ci-preview-images check them against their
@@ -67,12 +104,21 @@ const definitions = () => [
           // The directories that a typecheck reads, other than its own.
           // The backend and codesearch import the repo-root shared/ directory.
           // Backend contract tests import the codesearch source.
-          backend: ["shared/**", "apps/codesearch/src/**"],
+          backend: [
+            "shared/**",
+            "apps/codesearch/src/**",
+            "packages/cli/src/checks/**",
+            "packages/cli/package.json",
+          ],
           codesearch: ["shared/**"],
           // apps/ui/tsconfig.json maps paths into the backend source (the RPC
           // types), and that source imports shared/.
           ui: ["apps/backend/src/**", "shared/**"],
-          "self-host": ["packages/aws-cdk/**"],
+          "self-host": [
+            "packages/aws-cdk/**",
+            "packages/cli/src/checks/**",
+            "packages/cli/package.json",
+          ],
         }[name] ?? []),
         diagnostics,
         "scripts/ci/projects.json",
@@ -84,7 +130,6 @@ const definitions = () => [
       prerequisites: [
         "bun",
         ...({
-          "aws-cdk": ["aws-cdk-image-tag"],
           "self-host": ["aws-cdk-build"],
           docs: ["docs-mdx"],
         }[name] ?? []),
@@ -226,6 +271,34 @@ const definitions = () => [
       ["apps/**", "packages/**", "plugins/**", "examples/**", "README.md"],
     ],
     [
+      "cargo-lock-age",
+      // The check reads each tracked Cargo.lock, and the manifests of its
+      // package and of the path dependencies in the package folder. It asks
+      // crates.io for each crate that a change adds. A pass stays true: a
+      // crate only gets older. A test keeps this list equal to the folders
+      // of the tracked Cargo.lock files. A new Cargo.lock or Cargo.toml in
+      // any folder also selects the check before the merge.
+      [
+        ...new Set([
+          ...["apps/backend/converter", ...cargoPackages()].flatMap(
+            (directory) => [
+              `${directory}/**`,
+              ...cargoAncestorInputs(directory),
+            ],
+          ),
+          "**/Cargo.lock",
+          "**/Cargo.toml",
+        ]),
+      ],
+      "Catches a crate version that a change adds to a Cargo.lock and that is on crates.io for less than 7 days, a crate that does not come from crates.io, and a path in a Cargo.toml outside its package. Run it when a file of a Cargo package changes; never for a change outside them.",
+    ],
+    [
+      "release-assets-age",
+      ["apps/codesearch/release-assets.txt"],
+      "Catches a release URL that a change adds to apps/codesearch/release-assets.txt when the GitHub release or its asset is less than 7 days old, the asset is missing, or its SHA-256 is not the pinned one. Run it when that file changes; never for a change outside it.",
+      "the check reads the current release and asset from GitHub; an upstream asset can be replaced or deleted after a pass",
+    ],
+    [
       "pins",
       // The package.json files that the check reads, found by its own
       // walk (so the listing runs check-pins.mjs: gate.mjs), and the
@@ -236,7 +309,7 @@ const definitions = () => [
       ],
       "Catches an exact version in a package.json dependency field that scripts/ci/pins.json does not name, and an allowlist entry whose file has no exact version of its package. Run it when a package.json or the allowlist changes; never for a change outside them.",
     ],
-  ].map(([lane, reads, intent]) => {
+  ].map(([lane, reads, intent, uncached]) => {
     const file = `scripts/ci/check-${lane}.mjs`
     return {
       family: "policy",
@@ -245,6 +318,7 @@ const definitions = () => [
       root: "",
       inputs: [...shared, file, ...reads],
       ...(intent && { intent }),
+      ...(uncached && { uncached }),
       commands: [node(file)],
     }
   }),
@@ -321,11 +395,11 @@ const definitions = () => [
   // as a test of the CI scripts (plan.mjs).
   ...[
     ...opsPackages().map((directory) => [directory]),
-    // The smoke test of the example runs the backend's validateTarget CLI.
+    // The smoke test of the example runs the target checks of ctxpipe/checks.
     [
       "examples/aws-cdk-self-host",
-      ["apps/backend/src/**", "apps/backend/package.json", "shared/**"],
-      "the backend source that its smoke test runs (validateTarget)",
+      ["packages/cli/src/checks/**", "packages/cli/package.json"],
+      "the target checks that its smoke test runs (ctxpipe/checks)",
     ],
   ].flatMap(([directory, extraInputs = [], extraReason]) => {
     const { name, scripts = {} } = JSON.parse(
@@ -393,7 +467,7 @@ const definitions = () => [
     [
       "codesearch",
       "apps/codesearch/Dockerfile",
-      ["apps/codesearch/**", "shared/**"],
+      ["apps/codesearch/**", "shared/**", "packages/checkout-sandbox/**"],
       // The layer cache of the codesearch toolchain stages (linux/arm64):
       // the Layer cache job of ci.yaml writes it on main; a reader needs no
       // login.
@@ -546,6 +620,97 @@ const definitions = () => [
       ),
     ],
   },
+  // The parity harness of scip-tsrs (ADR-077, decision 7): it indexes public
+  // repositories at fixed commits with scip-tsrs and scip-typescript 0.6.2,
+  // compares the occurrences with scip_diff and runs `scip lint`. It needs
+  // large checkouts, Node and Docker on the default Colima VM, so only a
+  // host runs it (`selectBy`), never CI. It has no `ownInputs`: the Cargo
+  // checks and the pyrefly accuracy harness read the same files, and a
+  // change must select them too. It fails when an
+  // indexer fails, a difference has no known class, the differences are not
+  // those of bench/parity-baseline.tsv, or `scip lint` finds an error of the
+  // scip-tsrs index that is not a known lint class. A host turn takes about
+  // 15 minutes.
+  {
+    family: "build",
+    lane: "scip-tsrs-parity",
+    file: "packages/scip-tsrs/bench/run.sh",
+    root: "",
+    timeoutMinutes: 90,
+    inputs: [...scipTsrsParityInputs, "scripts/checks/projects.mjs"],
+    selectBy: "inputs",
+    prerequisites: ["cargo", "docker"],
+    intent:
+      "Catches a scip-tsrs change that adds a difference from scip-typescript 0.6.2 outside the baseline or with no known class, a scip lint error, or a failed index. Run it when the indexer, its pins or the harness changes; never for other changes.",
+    commands: [["bash", "packages/scip-tsrs/bench/run.sh", "--parity"]],
+  },
+  // The pyrefly accuracy harness (ADR-078, decision 6): it indexes public
+  // Python repositories with scip-python 0.6.8, the pinned pyrefly and the
+  // candidate pyrefly of release-assets.txt, and applies the bar of a pin
+  // change. It needs large checkouts and Docker on the default Colima VM,
+  // so only a host runs it (`selectBy`), never CI. It has no `ownInputs`:
+  // release-assets.txt must still select the other checks that read it.
+  // The age check of the pins is not an input: it does not change the
+  // accuracy result, and it has its own policy check.
+  // A host turn takes some minutes; the oracle indexes come from a cache.
+  {
+    family: "build",
+    lane: "pyrefly-accuracy",
+    file: "apps/codesearch/src/scipAccuracy/harness.ts",
+    root: "",
+    timeoutMinutes: 90,
+    inputs: [
+      "apps/codesearch/release-assets.txt",
+      "apps/codesearch/src/scipAccuracy/**",
+      "apps/codesearch/src/domain/indexing/pyreflyRun.ts",
+      "scripts/checks/projects.mjs",
+      "packages/scip-diff/src/**",
+      "packages/scip-diff/Cargo.toml",
+      "packages/scip-diff/Cargo.lock",
+      "packages/scip-diff/rust-toolchain.toml",
+    ],
+    selectBy: "inputs",
+    prerequisites: ["bun", "cargo", "docker"],
+    intent:
+      "Catches a pyrefly pin or run config that loses accuracy against scip-python or the pinned pyrefly, uses more memory, or fails to index a harness repository. Run it when the pin, the run config or the harness changes; never otherwise.",
+    // The check writes its report beside its log; a person commits the
+    // report of a pin change (apps/codesearch/PYREFLY-ACCURACY.md).
+    commands: [
+      [
+        "bun",
+        "apps/codesearch/src/scipAccuracy/harness.ts",
+        "--report",
+        ".ci-results/checks/pyrefly-accuracy.md",
+      ],
+    ],
+  },
+  // The Rust packages (ADR-077, decision 2): one check for each Cargo
+  // package under packages/. Cargo runs in the package folder, so rustup
+  // takes the pin of its rust-toolchain.toml. Build scripts and procedural
+  // macros run in this check, so Cargo gets only the environment that it
+  // needs (`environment`), as in the converter prerequisite.
+  ...cargoPackages().map((directory) => ({
+    family: "cargo",
+    lane: "test",
+    file: `${directory}/Cargo.toml`,
+    root: directory,
+    inputs: [
+      `${directory}/**`,
+      ...cargoAncestorInputs(directory),
+      "scripts/checks/projects.mjs",
+    ],
+    cwd: directory,
+    environment: ["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME"],
+    // The snapshot tests of scip-tsrs check the version of `scip` themselves,
+    // with the install command.
+    prerequisites: ["cargo"],
+    intent: `Catches Rust code of ${directory} that is not formatted, has a clippy warning, or fails a test. Run it when a file of the package changes; never for a change outside it.`,
+    commands: [
+      ["cargo", "fmt", "--check"],
+      ["cargo", "clippy", "--locked", "--", "-D", "warnings"],
+      ["cargo", "test", "--locked"],
+    ],
+  })),
 ]
 
 export function listProjects() {
@@ -565,6 +730,8 @@ export function listProjects() {
       commands: _commands,
       cacheable: _cacheable,
       timeoutMinutes: _timeoutMinutes,
+      cwd: _cwd,
+      environment: _environment,
       uncached,
       prerequisites,
       runtime,
@@ -589,24 +756,40 @@ export const projectCommands = () =>
     ]),
   )
 
-// Runs each check's commands in order; the check fails at the first command
-// that fails, or at its limit (30 minutes, or its `timeoutMinutes`).
-export function runProjects(checks) {
+// A package build and the release test write into the checkout (the output of
+// the package, the stamped image tag), and other checks read these files. So
+// run.mjs runs each of them alone, before the other checks.
+export const writesCheckout = ({ family, lane }) =>
+  family === "build" && !lane.startsWith("image-")
+
+// Runs each check's commands in order, in the repo root or in its `cwd`, with
+// the environment of the runner or only the names of its `environment`; the
+// check fails at the first command that fails, or at its limit (30 minutes,
+// or its `timeoutMinutes`). Each check takes a slot of the runner (`withSlot`).
+export async function runProjects(checks) {
   const commands = projectCommands()
-  const limits = new Map(
+  const definitionOf = new Map(
     definitions().map((check) => [
       `${check.family}:${check.lane}:${check.file}`,
-      (check.timeoutMinutes ?? 30) * 60_000,
+      check,
     ]),
   )
-  const records = checks.map(({ id, family, lane }) => {
+  const runOne = async ({ id, family, lane }) => {
     const log = logFile(`${family}-${lane}`)
     const started = performance.now()
     let failure
+    const { cwd = "", environment, timeoutMinutes = 30 } = definitionOf.get(id)
     for (const [command, ...args] of commands.get(id)) {
-      const run = logged(log.path, command, args, {
-        cwd: root,
-        timeout: limits.get(id),
+      const run = await loggedAsync(log.path, command, args, {
+        cwd: join(root, cwd),
+        ...(environment && {
+          env: Object.fromEntries(
+            environment
+              .filter((name) => process.env[name])
+              .map((name) => [name, process.env[name]]),
+          ),
+        }),
+        timeout: timeoutMinutes * 60_000,
       })
       if (run.error || run.status !== 0) {
         failure = `${command === process.execPath ? "node" : command} ${args.join(" ")} failed (${run.error?.message ?? run.signal ?? `exit ${run.status}`}); see the log`
@@ -629,6 +812,20 @@ export function runProjects(checks) {
       ],
       log: log.relative,
     }
-  })
-  return { records }
+  }
+  return {
+    // An error of one check (a check id with no definition) fails only it.
+    records: await Promise.all(
+      checks.map((check) =>
+        withSlot(() => runOne(check)).catch((error) => ({
+          id: check.id,
+          status: "error",
+          durationMs: 0,
+          cases: [],
+          origin: "runner",
+          message: error.message,
+        })),
+      ),
+    ),
+  }
 }

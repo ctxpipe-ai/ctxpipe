@@ -1,10 +1,10 @@
 "use client"
 
-import { IconCheck, IconCopy } from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { TextField } from "@/components/ui/TextField"
 
@@ -15,6 +15,7 @@ import {
   saveOrgAtlassianOauth,
 } from "../queries/atlassian-connector"
 import { AtlassianOauthAppSavedSection } from "./AtlassianOauthAppSavedSection"
+import { SetupInstructions } from "./SetupInstructions"
 
 type OrgAtlassianOauthPanelProps = {
   orgSlug: string
@@ -28,28 +29,9 @@ type OrgAtlassianOauthPanelProps = {
 
 function AtlassianThreeLoSetupGuide({
   oauthCallbackUrl,
-  mutedClass,
 }: {
   oauthCallbackUrl?: string
-  mutedClass: string
 }) {
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
-    "idle",
-  )
-  const callbackDisplay = oauthCallbackUrl ?? "…"
-
-  const onCopyCallback = async () => {
-    if (!oauthCallbackUrl) return
-    try {
-      await navigator.clipboard.writeText(oauthCallbackUrl)
-      setCopyState("copied")
-      window.setTimeout(() => setCopyState("idle"), 2000)
-    } catch {
-      setCopyState("error")
-      window.setTimeout(() => setCopyState("idle"), 2000)
-    }
-  }
-
   const scopeCode = (ch: string) => (
     <code className="rounded-md bg-muted/80 px-1 py-0.5 font-mono text-sm text-foreground">
       {ch}
@@ -57,8 +39,8 @@ function AtlassianThreeLoSetupGuide({
   )
 
   return (
-    <div className="space-y-3">
-      <ol className={`list-decimal space-y-3 pl-5 ${mutedClass}`}>
+    <>
+      <SetupInstructions>
         <li>
           Go to the{" "}
           <ExternalLink href="https://developer.atlassian.com/console/myapps/create-3lo-app">
@@ -66,72 +48,37 @@ function AtlassianThreeLoSetupGuide({
           </ExternalLink>{" "}
           and create an OAuth 2.0 (3LO) app with a name you prefer.
         </li>
-        <li>
-          Open{" "}
-          <strong className="font-medium text-foreground">Authorization</strong>{" "}
-          →{" "}
-          <strong className="font-medium text-foreground">
-            OAuth 2.0 (3LO)
-          </strong>{" "}
-          → <strong className="font-medium text-foreground">Add</strong>. Paste
-          this callback URL, then save.
-          <div className="mt-2 flex w-full min-w-0 items-stretch overflow-hidden rounded-md border border-border bg-muted/50">
-            <div className="flex min-h-10 min-w-0 flex-1 items-center overflow-x-auto px-2">
-              <code className="break-all font-mono text-sm text-muted-foreground">
-                {callbackDisplay}
-              </code>
-            </div>
-            <div className="flex shrink-0 items-stretch border-l border-border">
-              <Button
-                type="button"
-                variant="quiet"
-                size="sm"
-                // The button is a cell that fills the height of the value row.
-                className={
-                  copyState === "copied"
-                    ? "h-full min-h-10 w-11 shrink-0 rounded-md px-0 text-emerald-600 transition-colors hover:bg-emerald-500/10 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400"
-                    : "h-full min-h-10 w-11 shrink-0 rounded-md px-0 text-primary transition-colors hover:bg-primary/10 hover:text-primary pressed:bg-primary/15"
-                }
-                aria-label={
-                  copyState === "copied"
-                    ? "Callback URL copied"
-                    : "Copy callback URL"
-                }
-                title={
-                  copyState === "copied"
-                    ? "Copied"
-                    : copyState === "error"
-                      ? "Copy failed"
-                      : "Copy callback URL"
-                }
-                isDisabled={!oauthCallbackUrl}
-                onPress={() => void onCopyCallback()}
-              >
-                {copyState === "copied" ? (
-                  <IconCheck className="transition-opacity" aria-hidden />
-                ) : (
-                  <IconCopy className="transition-opacity" aria-hidden />
-                )}
-              </Button>
-            </div>
-          </div>
-          {copyState === "error" ? (
-            <output
-              aria-live="polite"
-              className="mt-1 block text-xs text-destructive"
-            >
-              Could not copy — copy the URL manually.
-            </output>
-          ) : null}
+        <li className="space-y-pair">
+          <p className="type-body">
+            Open{" "}
+            <strong className="font-medium text-foreground">
+              Authorization
+            </strong>{" "}
+            →{" "}
+            <strong className="font-medium text-foreground">
+              OAuth 2.0 (3LO)
+            </strong>{" "}
+            → <strong className="font-medium text-foreground">Add</strong>.
+            Paste this callback URL, then save.
+          </p>
+          <CopyableBlock
+            value={oauthCallbackUrl}
+            wrap
+            copyAriaLabel="Copy callback URL"
+            copiedAriaLabel="Callback URL copied"
+          />
         </li>
-        <li>
-          Under{" "}
-          <strong className="font-medium text-foreground">Permissions</strong>,{" "}
-          <strong className="font-medium text-foreground">
-            Add &amp; configure
-          </strong>{" "}
-          following scopes:
-          <ul className={`mt-2 list-disc space-y-1.5 pl-5 ${mutedClass}`}>
+        <li className="space-y-pair">
+          <p className="type-body">
+            Under{" "}
+            <strong className="font-medium text-foreground">Permissions</strong>
+            ,{" "}
+            <strong className="font-medium text-foreground">
+              Add &amp; configure
+            </strong>{" "}
+            following scopes:
+          </p>
+          <ul className="list-disc space-y-related pl-5 *:type-body">
             <li>
               <span className="text-foreground">User identity:</span>{" "}
               {scopeCode("read:me")}, {scopeCode("read:account")}
@@ -154,12 +101,12 @@ function AtlassianThreeLoSetupGuide({
           <strong className="font-medium text-foreground">Secret</strong> and
           paste them into the fields below.
         </li>
-      </ol>
-      <p className={mutedClass}>
+      </SetupInstructions>
+      <p className="type-body text-muted-foreground">
         The client secret is stored encrypted and is not shown again after you
         save.
       </p>
-    </div>
+    </>
   )
 }
 
@@ -213,7 +160,6 @@ export function OrgAtlassianOauthPanel({
   const help = (
     <AtlassianThreeLoSetupGuide
       oauthCallbackUrl={displayOAuthCallbackUrl(meta.data?.oauthCallbackUrl)}
-      mutedClass="text-sm text-muted-foreground"
     />
   )
 
@@ -221,16 +167,19 @@ export function OrgAtlassianOauthPanel({
     <div
       className={
         embedded
-          ? "space-y-3"
-          : "max-w-lg space-y-3 rounded-md border border-border p-4"
+          ? "space-y-related"
+          : "max-w-lg space-y-related rounded-md border border-border p-4"
       }
     >
-      {embedded ? null : (
-        <h3 className="text-sm font-medium text-foreground">
-          Atlassian OAuth (3LO)
-        </h3>
+      {embedded ? (
+        help
+      ) : (
+        // The heading and its steps have the pair space.
+        <div className="flex flex-col gap-pair">
+          <h3 className="type-label text-foreground">Atlassian OAuth (3LO)</h3>
+          <div className="space-y-related">{help}</div>
+        </div>
       )}
-      {help}
       <TextField
         label="Client ID"
         value={clientId}
@@ -260,7 +209,7 @@ export function OrgAtlassianOauthPanel({
         Save OAuth app
       </Button>
       {save.error ? (
-        <p className="text-sm text-destructive">{save.error.message}</p>
+        <p className="type-body text-destructive">{save.error.message}</p>
       ) : null}
     </div>
   )

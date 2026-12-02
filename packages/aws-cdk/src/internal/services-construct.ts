@@ -1,4 +1,3 @@
-import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import { Construct } from "constructs"
 
@@ -33,9 +32,7 @@ export class ServicesConstruct extends Construct {
       cloudMapOptions: {
         name: "backend",
       },
-      vpcSubnets: {
-        subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-      },
+      vpcSubnets: props.networking.privateSubnets,
     })
 
     const workerService = new ecs.FargateService(this, "WorkerService", {
@@ -55,9 +52,7 @@ export class ServicesConstruct extends Construct {
       cloudMapOptions: {
         name: "worker",
       },
-      vpcSubnets: {
-        subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-      },
+      vpcSubnets: props.networking.privateSubnets,
     })
 
     const uiService = new ecs.FargateService(this, "UiService", {
@@ -73,9 +68,7 @@ export class ServicesConstruct extends Construct {
       cloudMapOptions: {
         name: "ui",
       },
-      vpcSubnets: {
-        subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-      },
+      vpcSubnets: props.networking.privateSubnets,
     })
 
     const codesearchService = new ecs.FargateService(
@@ -94,9 +87,7 @@ export class ServicesConstruct extends Construct {
         cloudMapOptions: {
           name: "codesearch",
         },
-        vpcSubnets: {
-          subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-        },
+        vpcSubnets: props.networking.privateSubnets,
       },
     )
 

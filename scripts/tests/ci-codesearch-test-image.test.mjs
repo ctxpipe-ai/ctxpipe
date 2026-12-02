@@ -65,11 +65,23 @@ const run = (env = {}) => {
 }
 
 const after = (args, flag) => args[args.indexOf(flag) + 1]
+// The build goes through buildx and loads the image (docker-build-image.sh).
+const buildCall = (calls) =>
+  calls.find((args) => args[0] === "buildx" && args[1] === "build")
+
+test("a run builds with buildx and loads the image, with the builder of BUILDX_BUILDER", () => {
+  const { result, calls } = run({ BUILDX_BUILDER: "factory-check" })
+  assert.equal(result.status, 0, result.stderr)
+  const build = buildCall(calls)
+  assert.equal(after(build, "--builder"), "factory-check")
+  assert.ok(build.includes("--load"))
+  assert.ok(!calls.some((args) => args[0] === "build"))
+})
 
 test("a run builds the image under a tag of its own, with its owner, and removes the tag at its end", () => {
   const { result, calls } = run({ CTXPIPE_TEST_OWNER: "agent-host/4242" })
   assert.equal(result.status, 0, result.stderr)
-  const build = calls.find((args) => args[0] === "build")
+  const build = buildCall(calls)
   const tag = after(build, "-t")
   assert.match(tag, /^ctxpipe-codesearch:test-\d+-\d+$/)
   assert.equal(after(build, "--label"), "ai.ctxpipe.test=agent-host/4242")
@@ -88,20 +100,12 @@ test("a run builds the image under a tag of its own, with its owner, and removes
 test("the tag of a run whose tests fail is removed too", () => {
   const { result, calls } = run({ FAKE_RUN_STATUS: "1" })
   assert.equal(result.status, 1)
-  const tag = after(
-    calls.find((args) => args[0] === "build"),
-    "-t",
-  )
+  const tag = after(buildCall(calls), "-t")
   assert.deepEqual(calls.at(-1), ["image", "rm", "--", tag])
 })
 
 test("two runs build under two tags", () => {
-  const tags = [run(), run()].map(({ calls }) =>
-    after(
-      calls.find((args) => args[0] === "build"),
-      "-t",
-    ),
-  )
+  const tags = [run(), run()].map(({ calls }) => after(buildCall(calls), "-t"))
   assert.notEqual(tags[0], tags[1])
 })
 
@@ -110,18 +114,8 @@ test("an image that the caller names has no owner label and stays", () => {
     CTXPIPE_CODESEARCH_TEST_IMAGE: "ctxpipe-codesearch:mine",
   })
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(
-    after(
-      calls.find((args) => args[0] === "build"),
-      "-t",
-    ),
-    "ctxpipe-codesearch:mine",
-  )
+  assert.equal(after(buildCall(calls), "-t"), "ctxpipe-codesearch:mine")
   assert.ok(!calls.some((args) => args[0] === "image" && args[1] === "rm"))
   // No owner label: the sweep of a later run never selects it.
-  assert.ok(
-    !calls
-      .find((args) => args[0] === "build")
-      .some((arg) => arg.startsWith("ai.ctxpipe.test=")),
-  )
+  assert.ok(!buildCall(calls).some((arg) => arg.startsWith("ai.ctxpipe.test=")))
 })

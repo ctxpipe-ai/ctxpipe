@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router"
 
+import { TitleBlock } from "@/components/ui/TitleBlock"
+
 /** Route-level error UI when workspace loaders / suspense queries fail. */
 export function WorkspaceRouteError(props: {
   error: unknown
@@ -12,16 +14,17 @@ export function WorkspaceRouteError(props: {
 
   return (
     <main className="mx-auto max-w-lg px-6 py-16">
-      <h1 className="text-xl font-medium tracking-tight">
-        Something went wrong
-      </h1>
-      <p className="mt-3 text-sm text-muted-foreground">{message}</p>
-      <p className="mt-6 flex gap-4">
+      <TitleBlock
+        size="page"
+        title="Something went wrong"
+        description={message}
+      />
+      <p className="mt-related flex gap-4">
         {props.reset ? (
           <button
             type="button"
             onClick={props.reset}
-            className="text-sm text-teal-400 hover:text-teal-300 hover:underline"
+            className="type-body text-teal-400 hover:text-teal-300 hover:underline"
           >
             Try again
           </button>
@@ -33,7 +36,7 @@ export function WorkspaceRouteError(props: {
             error_description: undefined,
             pendingAccountClaim: undefined,
           }}
-          className="text-sm text-teal-400 no-underline hover:text-teal-300 hover:underline"
+          className="type-body text-teal-400 no-underline hover:text-teal-300 hover:underline"
         >
           Go to home
         </Link>

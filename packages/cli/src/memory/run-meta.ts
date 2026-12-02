@@ -1,12 +1,36 @@
-import { existsSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
 import { join } from "node:path"
 
 import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
+import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
+import {
+  entryExists,
+  isUnreadableJson,
+  operationChanges,
+  writesOverUnreadableJson,
+} from "../fs-operations.js"
+import { createOperationContext } from "../mcp/mcp-operations.js"
+import { relativePath } from "../mcp/paths.js"
+import { commandExists, isInside, withoutHomeFiles } from "../system.js"
+import { captureRunner, storedCaptureScript } from "./capture-runner.js"
+import { openCandidates } from "./capture.js"
+import { claudeAgentsMdCheck } from "./claude-instruction-files.js"
+import { captureHookFiles, hasCaptureHook, installedHosts } from "./harness.js"
+import {
+  type CommittedSetting,
+  HOST_MEMORY,
+  type MemoryHost,
+} from "./host-memory.js"
+import { instructionSizeCheck } from "./instruction-size.js"
+import { lessonHeadingsCheck } from "./lesson-headings.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
+import { planMemoryKit } from "./run-init.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
+import { findLegacyMemoryEntries } from "./upgrade.js"
 
 export async function runMemoryStatus(opts: {
   baseUrl: string
@@ -66,12 +90,31 @@ type StatusSnapshot = {
   legacyRecords: Record<string, number>
   /** null outside a git repository. */
   uncommitted: UncommittedMemory | null
+  /** Candidates in the inbox that are not promoted or dismissed yet. */
+  openCandidates: number
+  /** The agent hosts with a memory capture hook, in the repository or the home directory. */
+  captureHosts: Client[]
+  /** The hosts of this repository that keep their own memory, and what its committed config sets. */
+  hostMemory: Array<{
+    host: MemoryHost
+    setting: CommittedSetting
+    /** The setting in the user config of the home directory. */
+    user: CommittedSetting
+    /** True when `memory init` can turn the memory off; else only the manual step can. */
+    initFixes: boolean
+  }>
   mode: "markdown-only"
+}
+
+function captureHosts(cwd: string): Client[] {
+  const files = captureHookFiles(cwd, homedir())
+  return CLIENTS.filter((host) => files[host].some(hasCaptureHook))
 }
 
 function collectStatus(baseUrl: string): StatusSnapshot {
   const cwd = resolveRepoRoot()
   const memoryRoot = resolveMemoryRoot(cwd)
+  const hosts = captureHosts(cwd)
   return {
     baseUrl,
     cwd,
@@ -81,24 +124,41 @@ function collectStatus(baseUrl: string): StatusSnapshot {
     eventsDirExists: existsSync(join(memoryRoot, "events")),
     legacyRecords: legacyRecordCounts(cwd),
     uncommitted: uncommittedMemory(cwd),
+    openCandidates: openCandidates(cwd).candidates.length,
+    captureHosts: hosts,
+    // A host counts when it has a capture hook or its config folder is in the repository.
+    hostMemory: (Object.keys(HOST_MEMORY) as MemoryHost[])
+      .filter(
+        (host) =>
+          hosts.includes(host) ||
+          existsSync(join(cwd, HOST_MEMORY[host].folder)),
+      )
+      .map((host) => ({
+        host,
+        setting: HOST_MEMORY[host].committed(cwd),
+        user: HOST_MEMORY[host].committed(homedir()),
+        initFixes: HOST_MEMORY[host].offOperation(cwd, cwd)?.type !== "manual",
+      })),
     mode: "markdown-only",
   }
 }
 
-type DoctorCheck = {
+export type DoctorCheck = {
   name: string
   status: "ok" | "warn" | "error"
   detail: string
 }
 
 function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
+  // The advice names the capture script of the repository, which pins the CLI, when it has one.
+  const runner = captureRunner(storedCaptureScript(status.cwd))
   return [
     {
       name: "memory-root",
       status: status.memoryRootExists ? "ok" : "warn",
       detail: status.memoryRootExists
         ? `${status.memoryRoot} present`
-        : `${status.memoryRoot} missing — run \`npx ctxpipe memory init\``,
+        : `${status.memoryRoot} missing — run \`${runner} memory init\``,
     },
     {
       name: "index",
@@ -114,12 +174,212 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
         ? "events/ present (gitignored candidate inbox)"
         : "events/ missing — re-run memory init",
     },
-    layoutCheck(status.legacyRecords),
+    captureHooksCheck(status.captureHosts, runner),
+    hostMemoryCheck(status.hostMemory, runner),
+    ...claudeAgentsMdCheck(status.cwd, homedir(), runner),
+    ...(status.memoryRootExists ? setupCheck(status.cwd, runner) : []),
+    layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
+    instructionSizeCheck(status.cwd),
+    ...(status.memoryRootExists
+      ? [lessonHeadingsCheck(status.memoryRoot)]
+      : []),
+    {
+      name: "candidates",
+      status: status.openCandidates === 0 ? "ok" : "warn",
+      detail:
+        status.openCandidates === 0
+          ? "no open candidates"
+          : `${status.openCandidates} open — review with \`${runner} memory capture summary\``,
+    },
   ]
 }
 
-function layoutCheck(legacyRecords: Record<string, number>): DoctorCheck {
+function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
+  if (hosts.length === 0) {
+    return {
+      name: "capture-hooks",
+      status: "warn",
+      detail: `no agent host has a memory capture hook — run \`${runner} memory init\``,
+    }
+  }
+  return {
+    name: "capture-hooks",
+    status: "ok",
+    detail: `capture hooks for ${hosts.map((host) => CLIENT_LABELS[host]).join(", ")}${
+      hosts.includes("codex")
+        ? " (Codex runs its hooks only after you approve them in /hooks)"
+        : ""
+    }`,
+  }
+}
+
+/**
+ * The doctor reads the committed config of the repository and the user
+ * settings, and the committed config takes precedence. It does not copy the
+ * other rules by which each host merges settings and environment variables
+ * (lead decision, CTX-1851), so it says that they can still change the result.
+ */
+function hostMemoryCheck(
+  hostMemory: StatusSnapshot["hostMemory"],
+  runner: string,
+): DoctorCheck {
+  if (hostMemory.length === 0) {
+    return {
+      name: "host-memory",
+      status: "ok",
+      detail: "no host in this repo keeps its own memory",
+    }
+  }
+  const override =
+    "An environment variable or another settings file on a machine can still change this."
+  // Project settings take precedence: the user setting counts only when the
+  // repository sets nothing.
+  const notOff = hostMemory.filter(
+    ({ setting, user }) =>
+      setting !== false && !(setting === undefined && user === false),
+  )
+  if (notOff.length > 0) {
+    return {
+      name: "host-memory",
+      status: "warn",
+      detail: `${notOff
+        .map(({ host, setting, user, initFixes }) => {
+          const { label, verb, file, step } = HOST_MEMORY[host]
+          if (setting === "unread") return `could not read ${file}: ${step}`
+          // init keeps a value that the user set, so only the repository setting can win over it.
+          const userOn = setting === undefined && user === true
+          const state =
+            setting === true
+              ? `on in ${file}`
+              : userOn
+                ? `on in your user settings and not set in ${file}`
+                : `not set in ${file}`
+          const fix = initFixes
+            ? `run \`${runner} memory init\`${userOn ? "" : " (with --scope both for your user settings too)"}, or ${step}`
+            : step
+          return `${label} ${verb} ${state}: ${fix}`
+        })
+        .join("; ")}. ${override}`,
+    }
+  }
+  return {
+    name: "host-memory",
+    status: "ok",
+    detail: `${[
+      offIn(
+        hostMemory.filter(({ setting }) => setting === false),
+        "the committed config",
+      ),
+      offIn(
+        hostMemory.filter(({ setting }) => setting !== false),
+        "your user settings",
+      ),
+    ]
+      .filter((line) => line !== "")
+      .join("; ")}. ${override}`,
+  }
+}
+
+function offIn(items: StatusSnapshot["hostMemory"], place: string): string {
+  if (items.length === 0) return ""
+  return `${items.map(({ host }) => HOST_MEMORY[host].label).join(", ")} off in ${place}`
+}
+
+/**
+ * An install of an older CLI: for each scope with a host that has the memory
+ * kit, the dry-run plan of `memory init` would change a file that exists. A
+ * missing file is for the other checks; a repository with no `.ai/memory` is
+ * for the memory-root check. Not the config file, which keeps only the keys
+ * of init.
+ */
+function setupCheck(cwd: string, runner: string): DoctorCheck[] {
+  const context = createOperationContext({ cwd, commandExists })
+  if (samePath(cwd, context.homeDir)) {
+    return [
+      {
+        name: "setup",
+        status: "ok",
+        detail:
+          "skipped: this repository is your home folder, so repo and home files are the same files",
+      },
+    ]
+  }
+  const kit = installedHosts(cwd, context.homeDir)
+  // A 0.2.0 memory MCP entry or hook marks its host too.
+  const legacy = withoutHomeFiles(findLegacyMemoryEntries(context))
+  // A JSON hook file that is not valid JSON hides the kit in it: count its host.
+  const hookFiles = captureHookFiles(cwd, context.homeDir)
+  const unreadable = new Set<string>()
+  const commands = (["repo", "user"] as const).flatMap((scope) => {
+    const agents = CLIENTS.filter(
+      (host) =>
+        kit[scope].includes(host) ||
+        legacy.some((entry) => entry.scope === scope && entry.host === host) ||
+        hookFiles[host].some(
+          (path) =>
+            path.endsWith(".json") &&
+            isInside(cwd, path) === (scope === "repo") &&
+            isUnreadableJson(path),
+        ),
+    )
+    if (agents.length === 0) return []
+    const plan = planMemoryKit({ agents, scope, context })
+    // A file that is not valid JSON is for the json-files check, not an older install.
+    for (const op of plan.filter(writesOverUnreadableJson)) {
+      if ("path" in op) unreadable.add(relativePath(op.path, cwd))
+    }
+    const older = plan.some(
+      (op) =>
+        "path" in op &&
+        entryExists(op.path) &&
+        !writesOverUnreadableJson(op) &&
+        operationChanges(op),
+    )
+    return older
+      ? [
+          `\`${runner} memory init --agents ${agents.join(",")} --scope ${scope}\``,
+        ]
+      : []
+  })
+  const jsonFiles: DoctorCheck[] =
+    unreadable.size === 0
+      ? []
+      : [
+          {
+            name: "json-files",
+            status: "warn",
+            detail: `could not read ${[...unreadable].join(", ")}: not valid JSON, so memory init does not change these files. Fix them, and run memory init again.`,
+          },
+        ]
+  if (commands.length === 0) {
+    return kit.repo.length + kit.user.length === 0
+      ? jsonFiles
+      : [{ name: "setup", status: "ok", detail: "current" }, ...jsonFiles]
+  }
+  return [
+    {
+      name: "setup",
+      status: "warn",
+      detail: `older than this CLI — run ${commands.join(" and ")}`,
+    },
+    ...jsonFiles,
+  ]
+}
+
+/** False when either path does not exist (a HOME that is missing, in a container for example). */
+function samePath(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
+  }
+}
+
+function layoutCheck(
+  legacyRecords: Record<string, number>,
+  runner: string,
+): DoctorCheck {
   const folders = Object.entries(legacyRecords)
   if (folders.length === 0) {
     return { name: "layout", status: "ok", detail: "no 0.2.0 record folders" }
@@ -127,7 +387,7 @@ function layoutCheck(legacyRecords: Record<string, number>): DoctorCheck {
   return {
     name: "layout",
     status: "warn",
-    detail: `0.2.0 records in ${folders.map(([dir, n]) => `${dir}/ (${n})`).join(", ")} — run \`npx ctxpipe memory init\` to move them into lessons-learned.md and decisions/`,
+    detail: `0.2.0 records in ${folders.map(([dir, n]) => `${dir}/ (${n})`).join(", ")} — run \`${runner} memory init\` to move them into lessons-learned.md and decisions/`,
   }
 }
 
@@ -166,6 +426,7 @@ function formatStatusText(state: StatusSnapshot): string {
           ? "none"
           : `${state.uncommitted.files.join(", ")} on ${state.uncommitted.branch}`
     }`,
+    `candidates:     ${state.openCandidates} open`,
   ].join("\n")
 }
 

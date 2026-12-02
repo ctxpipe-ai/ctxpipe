@@ -5,12 +5,6 @@
       {
         "command": "bash .agents/hooks/memory-capture.sh memory capture observe --host cursor --event beforeSubmitPrompt"
       }
-    ],
-    "stop": [
-      {
-        "command": "bash .agents/hooks/memory-capture.sh memory capture finalize --host cursor --event stop",
-        "loop_limit": 1
-      }
     ]
   }
 }

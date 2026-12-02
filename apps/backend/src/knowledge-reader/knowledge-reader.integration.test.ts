@@ -1848,13 +1848,14 @@ describe("the plane reader through the MCP tools", () => {
     // A hit that answers (0.9): no line.
     const strong = structured(await searchCall({ workspaces: ["ready"] }))
     expect(strong.noRelevantMatch).toBeUndefined()
-    // No hit at all.
+    // No hit at all, because the kinds filter removes each hit: the line
+    // names the kinds and sources that the query matches.
     const none = structured(
       await searchCall({ workspaces: ["ready"], kinds: ["Missing"] }),
     )
     expect(none.hits).toEqual([])
     expect(none.noRelevantMatch).toBe(
-      'No relevant match: no unit in Workspaces ready with kinds ["Missing"] matches the query. Try other words or fewer filters. If none matches, the knowledge has no answer.',
+      'No relevant match: no unit in Workspaces ready with kinds ["Missing"] matches the query. Without the kinds and sources filters, the query matches units of kinds ["Database","Decision","Note","Service","Team"] and sources ["authored"]: use these values, or send no kinds and no sources. Try other words or fewer filters.',
     )
   })
 

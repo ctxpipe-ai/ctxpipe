@@ -98,9 +98,11 @@ export function FormatUpgradeNotice(props: {
         </p>
       ) : (
         <>
-          <p>{copy.body}</p>
+          {/* Each paragraph has the role: the body is a block, and the
+              trim of the body reaches only its first and last line. */}
+          <p className="type-body">{copy.body}</p>
           {formatUpgradeStatusLine(item) ? (
-            <p className="mt-1">{formatUpgradeStatusLine(item)}</p>
+            <p className="mt-pair type-body">{formatUpgradeStatusLine(item)}</p>
           ) : null}
         </>
       )}

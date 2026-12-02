@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -56,7 +57,7 @@ const pinned = {
 // that a `json("x")` call spawns.
 function closureOf(starts) {
   // Only a tracked file can change in a pull request. A generated file that
-  // git ignores (such as the stamped aws-cdk image tag) is not a definition.
+  // git ignores is not a definition.
   const tracked = new Set(
     spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
       .stdout.split("\n")
@@ -97,8 +98,6 @@ test("a change to a file that lists, defines or runs checks gives a full run, or
   const keyed = new Set([
     // An input of each lane whose runner checks its report with it.
     "scripts/ci/check-test-report.mjs",
-    // An input of each aws-cdk check that needs the image tag.
-    "packages/aws-cdk/scripts/stamp-image-tag.mjs",
     // The deployed code that the key of the release check holds; that key
     // also holds the file itself (examples/aws-cdk-self-host/**).
     "examples/aws-cdk-self-host/scripts/lib/release/deployed-code.json",
@@ -159,12 +158,26 @@ test("a change to a file that lists, defines or runs checks gives a full run, or
       { mode: "select", reason: "shadow", runner: [file] },
       file,
     )
+  // The map of the prerequisites is a definition: the key of each check that
+  // has a prerequisite holds it (prerequisiteInputs).
+  assert.deepEqual(
+    decideMode({
+      config: pinned,
+      event: "pull_request",
+      fork: false,
+      changed: ["scripts/checks/prerequisites.mjs"],
+    }),
+    {
+      mode: "select",
+      reason: "shadow",
+      definitions: ["scripts/checks/prerequisites.mjs"],
+    },
+  )
   // The files that the listing imports and that run the checks of every
   // family stay full-run inputs: a project key does not hold them, and the
   // toolchain record is part of each key.
   for (const file of [
     "scripts/checks/families.mjs",
-    "scripts/checks/prerequisites.mjs",
     "scripts/checks/toolchain.mjs",
     "scripts/ci/vitest-launch.mjs",
   ])
@@ -220,6 +233,88 @@ test("no code that lists checks imports or reads a runner file", () => {
       undefined,
       `the listing reaches the runner file ${file}`,
     )
+})
+
+test("a change to one prerequisite selects and misses the keys of exactly the checks that need it; a change to shared code misses all of them", async () => {
+  const { prerequisites } = await import("../checks/prerequisites.mjs")
+  const { listChecks } = await import("../checks/families.mjs")
+  const folder = "scripts/checks/prerequisites"
+  const module = (name) => `${folder}/${name}.mjs`
+  const shared = module("shared")
+  // One module for each prerequisite, and the shared helpers.
+  assert.deepEqual(
+    readdirSync(join(root, folder)).sort(),
+    [
+      ...Object.keys(prerequisites).map((name) => `${name}.mjs`),
+      "shared.mjs",
+    ].sort(),
+  )
+  // A module is a runner file: the selector runs, and the plan adds the
+  // floor of a runner change, which the LLM stage cannot drop.
+  for (const name of [...Object.keys(prerequisites), "shared"])
+    assert.deepEqual(
+      decideMode({
+        config: pinned,
+        event: "pull_request",
+        fork: false,
+        changed: [module(name)],
+      }),
+      { mode: "select", reason: "shadow", runner: [module(name)] },
+      name,
+    )
+  // No code outside the modules imports or reads one: the runner starts each
+  // module as a process (prepare in prerequisites.mjs). Thus only a key that
+  // lists a module as an input holds it, and not the import closure of the
+  // runner or of the listing.
+  const outside = sources().filter((file) => !file.startsWith(`${folder}/`))
+  assert.ok(
+    outside.includes("scripts/checks/run.mjs"),
+    "the walk finds run.mjs",
+  )
+  for (const file of outside)
+    for (const path of references(file))
+      assert.ok(!path.startsWith(`${folder}/`), `${file} reaches ${path}`)
+  // Each module imports the shared helpers, so a change to them misses the
+  // key of each check that has a prerequisite. A selector selects a project
+  // check only by an input that the change matches, so each such check also
+  // lists the shared helpers.
+  for (const name of Object.keys(prerequisites))
+    assert.ok(closureOf([module(name)]).includes(shared), name)
+  // The key of a check holds the module of each prerequisite that it needs,
+  // and no other module. The global setup of the backend Vitest configs runs
+  // the converter itself, so those checks hold its module too.
+  const { checks } = await listChecks()
+  const keyed = checks.filter(
+    (check) => check.prerequisites?.length && !check.stochastic,
+  )
+  assert.ok(keyed.length > 100, "the listing has checks with prerequisites")
+  for (const check of checks) {
+    const setup = check.inputs.includes(
+      "apps/backend/src/test/global-setup-converter.ts",
+    )
+    assert.equal(
+      check.inputs.includes("scripts/checks/prerequisites.mjs"),
+      keyed.includes(check) || setup,
+      check.id,
+    )
+    assert.equal(
+      check.inputs.includes(shared),
+      keyed.includes(check) || setup,
+      check.id,
+    )
+    for (const name of Object.keys(prerequisites))
+      assert.equal(
+        check.inputs.includes(module(name)),
+        (keyed.includes(check) && check.prerequisites.includes(name)) ||
+          (name === "converter" && setup),
+        `${check.id}: ${name}`,
+      )
+  }
+  // Thus a change to one prerequisite misses the keys of only some checks.
+  const docsMdx = keyed.filter((check) =>
+    check.inputs.includes(module("docs-mdx")),
+  )
+  assert.ok(docsMdx.length > 0 && docsMdx.length < keyed.length / 10)
 })
 
 test("the base listing job runs no code of the PR, and the plan reads its listing by its id", () => {
@@ -288,7 +383,8 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
     assert.ok(at(file), file)
   // The Storybook config that buildIndex loads decides which stories exist,
   // so a change to it is a definition of checks. A committed package folder,
-  // or a link with that name, gives a full run.
+  // or a link with that name, in a folder that the listing loads a package
+  // through gives a full run.
   assert.deepEqual(
     decideMode({
       config: pinned,
@@ -304,6 +400,8 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
     "apps/node_modules/x/index.js",
     "apps/ui/node_modules/x/index.js",
     "scripts/node_modules",
+    // A package folder beside the prerequisite modules is no runner file.
+    "scripts/checks/prerequisites/node_modules/x/index.js",
   ])
     assert.equal(
       decideMode({
@@ -343,6 +441,117 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
   )
 })
 
+test("a committed node_modules folder gives a full run only in a folder that a gate step can load a package through, and elsewhere the key of each check that can load it holds it", async () => {
+  // Node loads a bare import only from the node_modules folder of the folder
+  // of the importing file and of each parent folder, by the real path of the
+  // file. Thus a node_modules folder changes only what the code below its
+  // parent folder loads. When that code is not a gate input, a PR can change
+  // it directly, and that is a lane input too. So only the folders of the
+  // gate inputs and their parents matter. The code that a gate step runs from
+  // the checkout is in them: the listing (a test above keeps its files gate
+  // inputs), toolchain.mjs and the local actions. The gate code of the base
+  // revision runs from $RUNNER_TEMP, outside the checkout.
+  const tracked = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((file) => file && !/(?:^|\/)node_modules(?:\/|$)/.test(file))
+  // `read` gives the base revision a folder at each path (`git show` of a
+  // tree), or no path at all.
+  const folderInBase = () => "tree HEAD^1:x\n\nx\n"
+  const noPathInBase = () => {
+    throw new Error("fatal: path does not exist in HEAD^1")
+  }
+  const mode = (path, read = folderInBase) =>
+    decideMode({ config: pinned, event: "pull_request", fork: false, changed: [path], read })
+  const gateInput = (path) => {
+    if (path === ciYaml) return true
+    const decided = mode(path)
+    return (
+      decided.mode === "full" ||
+      [decided.gateInputs, decided.runner, decided.definitions].some((list) =>
+        list?.includes(path),
+      )
+    )
+  }
+  const inputs = tracked.filter(gateInput)
+  assert.ok(inputs.includes("scripts/checks/list.mjs"), "the walk finds the gate inputs")
+  // The folders of these files and their parents.
+  const folders = (files) => {
+    const out = new Set()
+    for (const file of files) {
+      const parts = file.split("/").slice(0, -1)
+      for (let i = parts.length; i >= 0; i--) out.add(parts.slice(0, i).join("/"))
+    }
+    return out
+  }
+  const gateFolders = folders(inputs)
+  // No link is on the path of a gate input, so its real folders are these. A
+  // PR that puts a link there changes the path of a gate input, and that
+  // gives a full run.
+  const realRoot = realpathSync(root)
+  for (const file of inputs)
+    assert.equal(realpathSync(join(root, file)), join(realRoot, file), file)
+  // In each folder of the tree, a committed package folder, or a link with
+  // that name, gives a full run exactly when a gate step can load a package
+  // through it. Elsewhere it is a lane input when the base revision has the
+  // package folder, such as the committed test fixtures of scip-tsrs. A new
+  // package folder gives the full run once: no key holds it yet. A link named
+  // node_modules that points out of its folder (to a gate folder, or out of
+  // the checkout) is a new package folder too, and later it changes only what
+  // the code of its own folder loads. Git writes no file through a link, so a
+  // PR cannot add a file below one.
+  for (const folder of folders(tracked)) {
+    const at = folder ? `${folder}/node_modules` : "node_modules"
+    for (const path of [at, `${at}/x/index.js`, `${at}/x/node_modules/y/index.js`]) {
+      const full = { mode: "full", reason: `gate inputs changed: ${path}` }
+      assert.deepEqual(
+        mode(path),
+        gateFolders.has(folder) ? full : { mode: "select", reason: "shadow" },
+        path,
+      )
+      assert.deepEqual(mode(path, noPathInBase), full, path)
+      // A link or a file at that path in the base revision is no folder.
+      assert.deepEqual(mode(path, () => "../elsewhere"), full, path)
+    }
+    // A new package folder in a known one gives the full run too.
+    const nested = `${at}/x/node_modules/y/index.js`
+    assert.deepEqual(
+      mode(nested, (folder) => (folder === at ? folderInBase() : noPathInBase())),
+      { mode: "full", reason: `gate inputs changed: ${nested}` },
+      nested,
+    )
+  }
+  // A lane input selects only the checks whose key holds it. The selector
+  // widens a lane for an uncovered file only when the file is not code, and a
+  // trace records no node_modules path. Thus each committed package folder
+  // outside the gate folders is below a `/**` input of a check, and of each
+  // check whose file is below its parent folder (such a check can load it).
+  // A new file in the folder then matches the same inputs.
+  const { listChecks } = await import("../checks/families.mjs")
+  const { checks } = await listChecks()
+  const holds = (check, folder) =>
+    check.inputs.some(
+      (input) => input.endsWith("/**") && `${folder}/`.startsWith(input.slice(0, -2)),
+    )
+  const committed = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((file) => /(?:^|\/)node_modules\//.test(file))
+  const packageFolders = new Set(
+    committed.map((path) => /^(?:[^/]+\/)*?node_modules(?=\/)/.exec(path)[0]),
+  )
+  assert.ok(packageFolders.size, "the walk finds the committed package folders")
+  for (const packageFolder of packageFolders) {
+    const folder = packageFolder.slice(0, -"/node_modules".length)
+    if (gateFolders.has(folder)) continue
+    assert.ok(
+      checks.some((check) => holds(check, packageFolder)),
+      packageFolder,
+    )
+    for (const check of checks)
+      if (check.file.startsWith(`${folder}/`))
+        assert.ok(holds(check, packageFolder), `${check.id}: ${packageFolder}`)
+  }
+})
+
 test("a data file that only its own check reads is a lane input; one that the listing or a runner reads gives a full run", async () => {
   const mode = (path) =>
     decideMode({
@@ -376,8 +585,13 @@ test("a data file that only its own check reads is a lane input; one that the li
   for (const path of data) {
     const readers = files.filter((file) => references(file).includes(path))
     assert.ok(readers.length, `${path} has a reader`)
-    // A gate input reads it: the listing, a runner or a prerequisite.
-    const gated = readers.filter(gateInput)
+    // A gate input reads it: the listing, a runner or a prerequisite. A
+    // prerequisite module is no gate input (the key of each check that needs
+    // it holds it), but the runner runs it for checks of each family.
+    const gated = readers.filter(
+      (reader) =>
+        gateInput(reader) || reader.startsWith("scripts/checks/prerequisites/"),
+    )
     assert.equal(gateInput(path), gated.length > 0, `${path}: ${gated}`)
     if (gated.length) continue
     // Else each reader is a check that holds it in its key, so a change

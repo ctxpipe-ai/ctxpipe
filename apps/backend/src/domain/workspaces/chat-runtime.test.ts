@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -16,6 +22,7 @@ import {
 } from "./chat-runtime.js"
 import { CONVERSATION_SANDBOX_GIT_EXCLUDE_LINES } from "./conversation-files.js"
 import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
+import { WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES } from "./workspace-chat-opencode-contract.js"
 
 describe("workspace chat runtime", () => {
   it("locks TanStack chat + withSandbox + opencodeText", () => {
@@ -57,7 +64,7 @@ describe("workspace chat runtime", () => {
     expect(sandboxImage).toContain(` ${pinned("@ast-grep/cli")} `)
   })
 
-  it("writes OpenCode config under HOME and excludes harness paths from git", () => {
+  it("writes OpenCode config under HOME, the config folder files under XDG_CONFIG_HOME, and excludes harness paths from git", () => {
     const cloneSetup = [
       WORKSPACE_CHAT_SANDBOX_SETUP[1],
       WORKSPACE_CHAT_THREAD_SETUP[1],
@@ -89,6 +96,7 @@ describe("workspace chat runtime", () => {
         env: {
           ...process.env,
           HOME: home,
+          XDG_CONFIG_HOME: join(home, "config"),
           CTXPIPE_OPENCODE_JSON: '{"enabled_providers":["ctxpipe"]}',
         },
       },
@@ -98,6 +106,13 @@ describe("workspace chat runtime", () => {
     expect(readFileSync(join(home, "opencode.json"), "utf8")).toContain(
       "enabled_providers",
     )
+    // OpenCode does not npm-install its plugin package (CTX-1903).
+    const configFolder = join(home, "config", "opencode")
+    expect(readdirSync(join(configFolder, "node_modules"))).toEqual([])
+    for (const [name, text] of Object.entries(
+      WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES,
+    ))
+      expect(readFileSync(join(configFolder, name), "utf8")).toBe(`${text}\n`)
     const exclude = readFileSync(join(repo, ".git/info/exclude"), "utf8")
     for (const line of CONVERSATION_SANDBOX_GIT_EXCLUDE_LINES) {
       expect(exclude).toContain(line)

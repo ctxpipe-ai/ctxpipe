@@ -1,0 +1,7 @@
+name: fixture_app
+version: 0.1.0
+environment:
+  sdk: ^3.0.0
+dependencies:
+  fixture_core:
+    path: packages/greeter

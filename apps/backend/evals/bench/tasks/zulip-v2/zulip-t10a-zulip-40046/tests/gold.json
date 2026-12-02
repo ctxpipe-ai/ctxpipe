@@ -17,6 +17,13 @@
     "docs/documentation/api.md",
     "docs/processes/api-design.md"
   ],
+  "related": [
+    "docs/documentation/helpcenter.md",
+    "docs/documentation/integrations.md",
+    "docs/documentation/openapi.md",
+    "docs/testing/testing-with-django.md",
+    "docs/tutorials/new-feature-tutorial.md"
+  ],
   "citations": [],
   "claims": [],
   "reference": "",

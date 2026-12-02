@@ -3,6 +3,7 @@ import { useQueries } from "@tanstack/react-query"
 import { type ReactNode, useState } from "react"
 
 import { ExternalLink } from "@/components/ui/ExternalLink"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { pollWhileOk } from "@/lib/api-result"
 
 import { stableJson } from "./choose-workspaces"
@@ -74,33 +75,41 @@ export function PullRequestsToMerge(props: {
   const allMerged = props.merged.every(Boolean)
   const single = props.pullRequests.length === 1
   return (
-    <div className="min-w-0 flex-1 pt-0.5 text-sm">
-      <h3 className="font-medium text-foreground">
-        {allMerged
-          ? single
-            ? "Pull request merged"
-            : "Pull requests merged"
-          : single
-            ? "Merge the pull request"
-            : "Merge the pull requests"}
-      </h3>
-      <p className="mt-1 text-muted-foreground">
-        {allMerged
-          ? "The Workspace sources have the change now."
-          : (props.detail ?? "The source change applies after the merge.")}
-      </p>
-      <ul className="mt-3 space-y-1">
+    // The `pt-1` centers the first line (one cap high) on the 18 px step
+    // marker beside it: (18 - 10) / 2 is 4 px.
+    <div className="flex min-w-0 flex-1 flex-col gap-related pt-1">
+      <TitleBlock
+        size="step"
+        title={
+          allMerged
+            ? single
+              ? "Pull request merged"
+              : "Pull requests merged"
+            : single
+              ? "Merge the pull request"
+              : "Merge the pull requests"
+        }
+        description={
+          allMerged
+            ? "The Workspace sources have the change now."
+            : (props.detail ?? "The source change applies after the merge.")
+        }
+      />
+      <ul className="flex flex-col gap-pair">
         {props.pullRequests.map((pullRequest, index) => (
-          <li key={pullRequest.url} className="flex items-center gap-2">
+          <li
+            key={pullRequest.url}
+            className="flex items-center gap-2 text-sm *:type-body"
+          >
             <ExternalLink href={pullRequest.url}>
               {pullRequest.url
                 .replace(/^https:\/\/github\.com\//, "")
                 .replace("/pull/", "#")}
             </ExternalLink>
             {props.merged[index] ? (
-              <span className="inline-flex items-center gap-1 text-muted-foreground">
-                <IconCheck className="size-3.5" aria-hidden />
-                Merged
+              <span className="flex items-center gap-1 text-muted-foreground">
+                <IconCheck className="cap-icon" aria-hidden />
+                <span className="type-body">Merged</span>
               </span>
             ) : null}
           </li>

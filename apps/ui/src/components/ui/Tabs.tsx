@@ -13,9 +13,9 @@ import {
   Tabs as RACTabs,
   SelectionIndicator,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
 
 import { focusRing } from "@/lib/react-aria-utils"
+import { tv } from "@/lib/utils"
 
 const tabsStyles = tv({
   base: "flex gap-4 font-sans max-w-full",

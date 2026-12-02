@@ -14,6 +14,7 @@ import { Button as AriaButton } from "react-aria-components"
 import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
 import { Card } from "@/components/ui/Card"
+import { DescriptionList } from "@/components/ui/DescriptionList"
 import {
   Disclosure,
   DisclosurePanel,
@@ -68,7 +69,7 @@ function TileTrigger({
       <span aria-hidden className="ctx-node h-9 w-9 shrink-0">
         {icon}
       </span>
-      <span className="min-w-0 truncate text-sm font-medium text-foreground">
+      <span className="min-w-0 trim-none truncate type-label text-foreground">
         {name}
       </span>
     </AriaButton>
@@ -79,16 +80,23 @@ function ConnectorActionsMenu({
   ariaLabel,
   sync,
   onRemove,
+  triggerRef,
 }: {
   ariaLabel: string
   sync?: ConnectorSyncAction
   onRemove: () => void
+  triggerRef: Ref<HTMLButtonElement>
 }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button variant="quiet" size="sm" aria-label={ariaLabel}>
+          <Button
+            ref={triggerRef}
+            variant="quiet"
+            size="sm"
+            aria-label={ariaLabel}
+          >
             <IconDotsVertical aria-hidden />
           </Button>
         }
@@ -214,8 +222,22 @@ export function ConnectorListItem({
     </Button>
   ) : null
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement>(null)
   const markedHintId = useId()
   const modalOpen = useIsModalOpen()
+  // The remove dialog opens from a menu item, and the menu item is not on the
+  // page when the dialog closes. React Aria then has no element to give the
+  // focus back to, and the focus goes to the page body. Thus, after the dialog
+  // leaves the page, the actions button gets the focus.
+  const [focusMenuTrigger, setFocusMenuTrigger] = useState(false)
+  useEffect(() => {
+    if (!focusMenuTrigger || modalOpen) return
+    const frame = requestAnimationFrame(() => {
+      menuTriggerRef.current?.focus({ preventScroll: true })
+      setFocusMenuTrigger(false)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusMenuTrigger, modalOpen])
   useEffect(() => {
     if (!marked || modalOpen) return
     // A closed modal gives the focus back in the next frame; this frame
@@ -265,6 +287,7 @@ export function ConnectorListItem({
                     ariaLabel={`${name} connector actions`}
                     sync={sync}
                     onRemove={() => setRemoveOpen(true)}
+                    triggerRef={menuTriggerRef}
                   />
                 </span>
               )}
@@ -287,7 +310,7 @@ export function ConnectorListItem({
                 (DESIGN.md status rubric), and this row gives the next step. */}
             {failed ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-3 py-2.5 sm:pl-14">
-                <p className="text-sm text-muted-foreground">
+                <p className="type-body text-muted-foreground">
                   The status check of this connection failed.
                 </p>
                 {rowAction}
@@ -295,15 +318,12 @@ export function ConnectorListItem({
             ) : null}
           </div>
           <DisclosurePanel>
-            <div className="space-y-4 border-t border-white/[0.06] px-3 py-4 sm:pl-14">
+            <div className="space-y-related border-t border-white/[0.06] px-3 py-4 sm:pl-14">
               {children}
               {usedIn}
-              <dl className="grid gap-4 text-sm sm:grid-cols-2">
-                <div>
-                  <dt className="text-muted-foreground">Account</dt>
-                  <dd className="mt-1 text-foreground">{workspace}</dd>
-                </div>
-              </dl>
+              <DescriptionList
+                items={[{ label: "Account", value: workspace }]}
+              />
               {action && !pending && !failed ? (
                 <div className="flex justify-end">
                   <AriaButton
@@ -329,7 +349,10 @@ export function ConnectorListItem({
         pending={pending}
         description={remove.description}
         isOpen={removeOpen}
-        onOpenChange={setRemoveOpen}
+        onOpenChange={(open) => {
+          setRemoveOpen(open)
+          if (!open && !pending) setFocusMenuTrigger(true)
+        }}
         onConfirm={remove.onConfirm}
       />
     </>

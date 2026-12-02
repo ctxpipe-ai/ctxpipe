@@ -26,9 +26,10 @@ const models = {
       ? String(ctx("modelVision"))
       : undefined,
 }
-// Bedrock has no decision model for the knowledge plane. With
-// `decisionProvider`, the plane's decisions go to that provider, with the key
-// of the Secrets Manager secret `decisionApiKeySecretArn`.
+// Bedrock has no decision model for the knowledge plane, so the construct
+// requires one: synth fails without it. The plane's decisions go to
+// `decisionProvider`, with the key of the Secrets Manager secret
+// `decisionApiKeySecretArn`.
 const decisionProvider = ctx("decisionProvider")
 const decisionModel: CtxPipeProps["decisionModel"] =
   typeof decisionProvider === "string" && decisionProvider.length > 0
@@ -42,20 +43,6 @@ const decisionModel: CtxPipeProps["decisionModel"] =
       }
     : undefined
 
-// A version before 4.0.0 requires `orgSlug`, and 4.0.0 ignores it. The
-// release test deploys such a version (npm `latest`) with this app.
-const orgSlug = ctx("orgSlug")
-const ctxPipeProps: CtxPipeProps = {
-  ...(typeof orgSlug === "string" ? { orgSlug } : {}),
-  size,
-  modelProvider: { kind: "bedrock", models },
-  decisionModel,
-  customDomain: {
-    domainName: String(ctx("domainName") ?? ""),
-    hostedZoneId: String(ctx("hostedZoneId") ?? ""),
-  },
-}
-
 /** `CtxPipe` is a construct; AWS resources must live under a {@link cdk.Stack}. */
 const stack = new cdk.Stack(app, stackName, {
   stackName,
@@ -64,6 +51,28 @@ const stack = new cdk.Stack(app, stackName, {
     region: process.env.CDK_DEFAULT_REGION,
   },
 })
+
+// A version before 4.0.0 requires `orgSlug` and `customDomain.hostedZoneId`.
+// 4.0.0 ignores both, and takes `customDomain.hostedZone`. The release test
+// deploys such a version (npm `latest`) with this app.
+const orgSlug = ctx("orgSlug")
+const hostedZoneId = String(ctx("hostedZoneId") ?? "")
+const ctxPipeProps: CtxPipeProps = {
+  ...(typeof orgSlug === "string" ? { orgSlug } : {}),
+  size,
+  modelProvider: { kind: "bedrock", models },
+  decisionModel,
+  customDomain: {
+    domainName: String(ctx("domainName") ?? ""),
+    hostedZone: cdk.aws_route53.HostedZone.fromHostedZoneAttributes(
+      stack,
+      "HostedZone",
+      { hostedZoneId, zoneName: String(ctx("hostedZoneName") ?? "") },
+    ),
+    // A spread, so that the 4.0.0 type allows this 3.x prop.
+    ...{ hostedZoneId },
+  },
+}
 
 new CtxPipe(stack, "CtxPipe", ctxPipeProps)
 

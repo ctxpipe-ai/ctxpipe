@@ -11,13 +11,13 @@ description: Capture a lighter decision note or route to capture-adr for full AD
 
 ## Close the candidate lifecycle
 
-After durable Markdown is written (or you reject the candidate), mark ids so they
-leave the pending/surfaced sets:
+After durable Markdown is written (or you reject the candidate), close each id so it
+leaves the open candidates:
 
 ```bash
-npx -y ctxpipe memory capture promote <candidateId>
+bash .agents/hooks/memory-capture.sh memory capture promote <candidateId>
 # or
-npx -y ctxpipe memory capture dismiss <candidateId>
+bash .agents/hooks/memory-capture.sh memory capture dismiss <candidateId>
 ```
 
 Include the `.ai/memory/` change in the commit for the work it came from.
