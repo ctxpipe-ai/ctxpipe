@@ -352,9 +352,12 @@ describe("runStructuralSearch and ast-grep run", () => {
 
         // Each case but the file with no extension has a match.
         expect(runFiles.length > 0).toBe(!paths.includes("bin/script"))
+        // ast-grep walks the files in parallel: their order is not fixed.
         expect(
-          matches.map((match) => relative(checkoutPath, String(match.file))),
-        ).toEqual(runFiles)
+          matches
+            .map((match) => relative(checkoutPath, String(match.file)))
+            .sort(),
+        ).toEqual(runFiles.sort())
       } finally {
         vi.unstubAllGlobals()
         await rm(root, { recursive: true, force: true })
