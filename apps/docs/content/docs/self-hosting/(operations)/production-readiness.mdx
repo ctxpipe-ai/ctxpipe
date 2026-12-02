@@ -80,8 +80,7 @@ See [Docker: Persistent state](/docs/self-hosting/deployment/docker#persistent-s
 |---|---|
 | Postgres | Managed backups, restore test, monitoring, and storage alerts |
 | ClickHouse (`clickhouse_data` on Compose) | Backup for fast recovery, or a full rebuild from the Workspace repositories (see [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups)). Disk alerts. |
-| `repo_cache` | Persistent volume if recloning large repositories is expensive |
-| `zoekt_index_deploy` | Persistent volume if rebuilding indexes is expensive |
+| `codesearch_data_v3` | Persistent volume if recloning large repositories or rebuilding indexes is expensive |
 | Secrets | Stored in a secret manager or platform secret store, not committed files |
 
 ## Codesearch capacity

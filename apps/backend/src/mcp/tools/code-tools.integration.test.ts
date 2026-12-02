@@ -402,7 +402,8 @@ it("requires a language for structural search and converts ast-grep matches to f
         return HttpResponse.json({
           matches: [
             {
-              file: `/cache/${seed.orgId}/${repositoryId}/checkouts/default/src/index.ts`,
+              // Codesearch gives the path in the checkout.
+              file: "src/index.ts",
               text: "charge(1)",
               range: {
                 start: { line: 2, column: 0 },

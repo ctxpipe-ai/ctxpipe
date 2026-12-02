@@ -7,9 +7,9 @@
 //! ```text
 //! uid 160001
 //! group 2000001
-//! read /data/repos/<org>/<repo>/checkouts/default
-//! write /data/indexer-cache/<org>/<repo>/cache
-//! sockets /data/indexer-cache/<org>/<repo>/jobs/<job>/tmp
+//! read /data/repo-cache/<scope name>/checkouts/default
+//! write /data/indexer-cache/<scope name>/cache
+//! sockets /data/repo-cache/<scope name>/jobs/<job>/tmp
 //! env PATH=/usr/local/bin:/usr/bin:/bin
 //! ```
 //!

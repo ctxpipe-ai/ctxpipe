@@ -150,13 +150,13 @@ Each state is on a named volume. `docker compose down` keeps the volumes.
 |---|---|---|
 | Postgres data | `postgres_data` | Yes |
 | Knowledge content and graph | `clickhouse_data` | Yes, or rebuild it from the Workspace repositories |
-| Repository clone cache | `repo_cache` | No, codesearch clones again |
-| Zoekt indexes | `zoekt_index_deploy` | No, codesearch indexes again |
-| SCIP indexer caches | `indexer_cache` | No, codesearch fills it again |
+| Repository clone cache, Zoekt indexes, and SCIP indexer caches | `codesearch_data_v3` | No, codesearch clones and indexes again |
 | Agent Vault passwords and data | `agent_vault_master`, `agent_vault_owner`, `agent_vault_data` | Keep them. New passwords do not match an existing Agent Vault. |
 | ClickHouse passwords | `clickhouse_admin`, `clickhouse_reader`, `clickhouse_writer` | No. If you lose them, the next deploy generates new passwords, and `migrate` sets them on the users. |
 | Sandboxes and TLS certificates | `sandbox_docker`, `sandbox_ca`, `sandbox_client_certs` | No |
 | Secrets | `.env`, or your secret store | Yes |
+
+An upgrade can move codesearch to a new volume, which starts empty, and codesearch indexes each repository again. Then you can remove the old codesearch volumes (`repo_cache`, `zoekt_index_deploy`, `indexer_cache`, or an older `codesearch_data_v*`) with `docker volume rm`.
 
 To back up Postgres, run `docker compose exec postgres pg_dump -U ctxpipe ctxpipe > backup.sql`.
 To back up ClickHouse, see

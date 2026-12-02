@@ -155,8 +155,8 @@ Back up anything you cannot rebuild quickly.
 |---|---|---|
 | App database | Postgres. On Compose, the `postgres_data` volume (see [Docker](/docs/self-hosting/deployment/docker#persistent-state)). | Required. Contains users, sessions, repositories, connections, workflow state, and encrypted connector metadata. |
 | Knowledge content and graph | ClickHouse. On Compose, the `clickhouse_data` volume. | Back up for fast recovery. ClickHouse holds only data that ctxpipe makes from the Workspace repositories, so a full rebuild of each Workspace can make it again. |
-| Repository cache | `repo_cache` volume in Compose, EFS `/data` on AWS CDK | Rebuildable by recloning, but useful to retain. |
-| Zoekt index | `zoekt_index_deploy` volume in Compose, EFS `/data` on AWS CDK | Rebuildable by reindexing, but can be expensive for large repositories. |
+| Repository cache | `codesearch_data_v3` volume in Compose, EFS `/data` on AWS CDK | Rebuildable by recloning, but useful to retain. |
+| Zoekt index | `codesearch_data_v3` volume in Compose, EFS `/data` on AWS CDK | Rebuildable by reindexing, but can be expensive for large repositories. |
 | Chat sandboxes | `sandbox_docker` volume in Compose, Docker volume on the AWS sandbox host | No backup needed. Conversations keep their work in their git branch, and a lost sandbox is created again from it. |
 | Secrets | Deployment secret store or `.env` files | Required to decrypt sessions and connector credentials. Protect and version changes carefully. |
 

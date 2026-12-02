@@ -76,19 +76,25 @@ async function prepareUnpublishedIndex(f: NativeIndexFixture) {
   return nextSha
 }
 
+/**
+ * The checkouts of the one repository of a fixture. codesearch names its
+ * scope folder with a keyed hash of the ids, so the test finds the folder.
+ */
+async function checkoutsDir(directory: string): Promise<string> {
+  const repos = join(directory, "repos")
+  const scopes = (await readdir(repos)).filter((name) =>
+    /^[0-9a-f]{64}$/.test(name),
+  )
+  expect(scopes).toHaveLength(1)
+  return join(repos, scopes[0] as string, "checkouts")
+}
+
 async function installPublishedScipFixture(f: NativeIndexFixture) {
-  const { directory, org, repositoryId, sha } = f
+  const { directory, sha } = f
   const symbol =
     "scip-typescript npm fixture 1.0.0 sample.js/publishedHelper()."
   await writeFile(
-    join(
-      directory,
-      "repos",
-      org.id,
-      repositoryId,
-      "checkouts",
-      `rev:${sha}.scip`,
-    ),
+    join(await checkoutsDir(directory), `rev:${sha}.scip`),
     encodeScipIndex({
       documents: [
         {
@@ -334,15 +340,9 @@ it(
   { timeout: 60_000 },
   async () =>
     withNativeIndexFixture(async (f) => {
-      const { org, repositoryId, sha, directory, workspaceId } = f
+      const { org, sha, directory, workspaceId } = f
       const nextSha = await prepareUnpublishedIndex(f)
-      const checkouts = join(
-        directory,
-        "repos",
-        org.id,
-        repositoryId,
-        "checkouts",
-      )
+      const checkouts = await checkoutsDir(directory)
       expect(await readdir(checkouts)).toContain(`rev:${nextSha}`)
       expect(
         await releaseRunCheckout({

@@ -135,7 +135,7 @@ describe("phaseZoekt with a shard store", () => {
     expect(manifest.files.map((file: { name: string }) => file.name)).toEqual(
       shards.sort(),
     )
-    const prefix = `prod/v1/${ORG}/repo_up/rev:${sha}/zoekt/`
+    const prefix = `prod/v2/${ORG}/repo_up/rev:${sha}/zoekt/`
     expect(await server.keys()).toEqual(
       [
         ...shards.map((name) => `${prefix}${manifest.gen}/${name}`),
@@ -153,7 +153,7 @@ describe("phaseZoekt with a shard store", () => {
     const manifest = JSON.parse(
       await readFile(localCopy(ctx.zoektName), "utf8"),
     )
-    const prefix = `prod/v1/${ORG}/repo_twice/rev:${sha}/zoekt/`
+    const prefix = `prod/v2/${ORG}/repo_twice/rev:${sha}/zoekt/`
     const keys = await server.keys()
     for (const file of manifest.files as { name: string }[])
       expect(keys).toContain(`${prefix}${manifest.gen}/${file.name}`)

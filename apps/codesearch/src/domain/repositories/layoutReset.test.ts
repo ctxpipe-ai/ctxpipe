@@ -5,15 +5,16 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join, relative } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { resetCacheForLayout } from "./layoutReset.js"
+import { resetCacheForLayout, resetDataForLayout } from "./layoutReset.js"
 
 let root: string
 let cache: string
@@ -25,9 +26,9 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "codesearch-layout-"))
   cache = join(root, "repo-cache")
   index = join(root, "zoekt-index")
-  outside = join(root, "outside")
+  outside = mkdtempSync(join(tmpdir(), "codesearch-layout-outside-"))
   marker = join(cache, ".codesearch-layout")
-  for (const dir of [cache, index, outside]) mkdirSync(dir)
+  for (const dir of [cache, index]) mkdirSync(dir)
   mkdirSync(join(cache, "org_a", "repo_a", "checkouts", "ws:ws_one"), {
     recursive: true,
   })
@@ -37,36 +38,213 @@ beforeEach(() => {
   symlinkSync(join(outside, "keep.txt"), join(index, "link.zoekt"))
 })
 
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true })
+  rmSync(outside, { recursive: true, force: true })
+})
+
+/** Each file below `dir`, relative to it. */
+function filesBelow(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)))
+    .sort()
+}
 
 describe("resetCacheForLayout", () => {
-  it("empties only the two directories once, then writes the layout file", async () => {
-    await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: [cache, index] }),
-    ).resolves.toEqual({ reset: true })
+  // Layout 3 (CTX-1898): the clean start of all the data that a job could
+  // write before. Only the files that a running task holds or writes stay.
+  it("empties all of the data volume once at the start, then writes the layout file", async () => {
+    const staged = `${"c".repeat(64)}.${"0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098"}.tmp`
+    const planted = [
+      "repo-cache/org_a/repo_a/shared.git/config",
+      "repo-cache/org_a/repo_a/shared.git/hooks/post-checkout",
+      "repo-cache/org_a/repo_a/shared.git/objects/info/alternates",
+      "repo-cache/org_a/repo_a/shared.git/worktrees/default/commondir",
+      "repo-cache/org_a/repo_a/checkouts/default/.git",
+      "repo-cache/org_a/repo_a/jobs/job/out.scip",
+      "indexer-cache/.scope-gids/2000001",
+      "indexer-cache/.scope-gids/scopes/org_a/repo_a",
+      "indexer-cache/org_a/repo_a/cache/home/.gradle/init.d/a.gradle",
+      "zoekt-index/.store/repo_a.json",
+      "zoekt-hot/repo_a_v16.00000.zoekt",
+      "zoekt-staging/build/a.zoekt",
+      "other/file",
+      "top-level-file",
+      // A key from an earlier writer: no task of layout 3 wrote it.
+      "repo-cache/.scope-key",
+      // A folder with the name of a kept folder as its prefix.
+      "repo-cache/.checkout-locks.backup/shared.git/HEAD",
+    ]
+    // The files of a running task: the checkout locks, a staged key and a
+    // staged gid claim.
+    const kept = [
+      "repo-cache/.checkout-locks/abc",
+      "repo-cache/.scope-key.0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098.tmp",
+      `indexer-cache/.scope-gids/scopes/${staged}`,
+    ]
+    for (const path of [...planted, ...kept]) {
+      mkdirSync(dirname(join(root, path)), { recursive: true })
+      writeFileSync(join(root, path), "planted")
+    }
+    writeFileSync(marker, "2\n")
+    // The volume lock that the start holds during the reset (a flock file).
+    const lock = join(root, ".codesearch-lock")
+    writeFileSync(lock, "")
+    const lockInode = statSync(lock).ino
+    // zoekt-webserver watches the hot folder: the folders stay.
+    const zoektInodes = ["zoekt-index", "zoekt-hot"].map(
+      (dir) => statSync(join(root, dir)).ino,
+    )
+    const reset = () =>
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: index,
+        onDataVolume: true,
+      })
 
-    expect(readdirSync(cache)).toEqual([".codesearch-layout"])
-    expect(readdirSync(index)).toEqual([])
+    await expect(reset()).resolves.toEqual({ reset: true })
+    expect(filesBelow(root)).toEqual(
+      [".codesearch-lock", "repo-cache/.codesearch-layout", ...kept].sort(),
+    )
+    expect(statSync(lock).ino).toBe(lockInode)
+    expect(
+      ["zoekt-index", "zoekt-hot"].map((dir) => statSync(join(root, dir)).ino),
+    ).toEqual(zoektInodes)
+    expect(readdirSync(root).sort()).toEqual([
+      ".codesearch-lock",
+      "indexer-cache",
+      "repo-cache",
+      "zoekt-hot",
+      "zoekt-index",
+    ])
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep")
-    expect(readFileSync(marker, "utf8").trim()).toBe("2")
+    expect(readFileSync(marker, "utf8").trim()).toBe("3")
 
-    // A later start keeps what the new layout wrote.
-    mkdirSync(join(cache, "org_a"))
+    // A later start keeps what the new layout wrote, the key too.
+    writeFileSync(join(cache, ".scope-key"), Buffer.alloc(32))
+    const clone = join(cache, "a".repeat(64), "shared.git")
+    mkdirSync(clone, { recursive: true })
+    writeFileSync(join(clone, "HEAD"), "ref")
     writeFileSync(join(index, "repo_a_v16.00000.zoekt"), "new shard")
-    await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: [cache, index] }),
-    ).resolves.toEqual({ reset: false })
-    expect(existsSync(join(cache, "org_a"))).toBe(true)
+    await expect(reset()).resolves.toEqual({ reset: false })
+    expect(readFileSync(join(clone, "HEAD"), "utf8")).toBe("ref")
     expect(existsSync(join(index, "repo_a_v16.00000.zoekt"))).toBe(true)
+  })
+
+  it("empties the Zoekt folders also when they are outside the data volume", async () => {
+    const zoekt = join(outside, "zoekt-index")
+    const hot = join(outside, "zoekt-hot")
+    for (const dir of [zoekt, hot]) {
+      mkdirSync(dir)
+      writeFileSync(join(dir, "a.zoekt"), "planted")
+    }
+    await expect(
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: zoekt,
+        onDataVolume: true,
+      }),
+    ).resolves.toEqual({ reset: true })
+    expect(filesBelow(zoekt)).toEqual([])
+    expect(filesBelow(hot)).toEqual([])
+    expect(filesBelow(root)).toEqual(["repo-cache/.codesearch-layout"])
+  })
+
+  it("empties only the codesearch folders when the repository cache is an operator path", async () => {
+    // The parent of an operator path can hold the data of other programs.
+    writeFileSync(join(root, "other-program.db"), "keep")
+    mkdirSync(join(root, "indexer-cache", "org_a"), { recursive: true })
+    await expect(
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: index,
+        onDataVolume: false,
+      }),
+    ).resolves.toEqual({ reset: true })
+    expect(filesBelow(root)).toEqual([
+      "other-program.db",
+      "repo-cache/.codesearch-layout",
+    ])
+  })
+
+  it("removes at each start the entries of an older layout in the cache roots", async () => {
+    const start = () =>
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: index,
+        onDataVolume: true,
+      })
+    await start()
+    writeFileSync(join(cache, ".scope-key"), Buffer.alloc(32))
+    const scope = "c".repeat(64)
+    const kept = [
+      `repo-cache/${scope}/shared.git/HEAD`,
+      `indexer-cache/${scope}/cache/a`,
+      "indexer-cache/.scope-gids/2000001",
+      `indexer-cache/.scope-gids/scopes/${scope}`,
+      // The checkout locks of the broker (`withCheckoutLock`).
+      "repo-cache/.checkout-locks/0a1b",
+      // The staged claim and the staged key of another task that starts
+      // now.
+      `indexer-cache/.scope-gids/scopes/${scope}.0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098.tmp`,
+      "repo-cache/.scope-key.0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098.tmp",
+    ]
+    const older = [
+      "repo-cache/org_a/repo_a/shared.git/HEAD",
+      "indexer-cache/org_a/repo_a/cache/a",
+      "indexer-cache/.scope-gids/scopes/org_a/repo_a",
+      // Names with a kept name as their prefix, and a claim that is not
+      // staged.
+      "repo-cache/.checkout-locks.backup/shared.git/HEAD",
+      "repo-cache/.scope-key.old",
+      "indexer-cache/.scope-gids.old/a",
+      `indexer-cache/.scope-gids/scopes/${scope}.old`,
+    ]
+    for (const path of [...kept, ...older]) {
+      mkdirSync(dirname(join(root, path)), { recursive: true })
+      writeFileSync(join(root, path), "x")
+    }
+
+    await expect(start()).resolves.toEqual({ reset: false })
+    expect(filesBelow(root)).toEqual(
+      [
+        ...kept,
+        "repo-cache/.codesearch-layout",
+        "repo-cache/.scope-key",
+      ].sort(),
+    )
+  })
+
+  it("with a deploy token, trusts only a layout file that holds it", async () => {
+    const reset = (token: string) =>
+      resetCacheForLayout({ markerPath: marker, dirs: [root], token })
+    // A layout file of an older writer, also one above this layout: reset.
+    for (const forged of ["3\n", "3 other\n", "4\n"]) {
+      writeFileSync(join(cache, "planted"), "x")
+      writeFileSync(marker, forged)
+      await expect(reset("fsap-new")).resolves.toEqual({ reset: true })
+      expect(existsSync(join(cache, "planted"))).toBe(false)
+      expect(readFileSync(marker, "utf8")).toBe("3 fsap-new\n")
+    }
+    await expect(reset("fsap-new")).resolves.toEqual({ reset: false })
+  })
+
+  it("refuses a layout file that names a layout above the layout of the code", async () => {
+    writeFileSync(marker, "4\n")
+    await expect(
+      resetCacheForLayout({ markerPath: marker, dirs: [root] }),
+    ).rejects.toThrow(/above the layout 3/)
+    expect(existsSync(join(cache, "org_a"))).toBe(true)
   })
 
   it("empties the directories again when the layout file names an older layout", async () => {
     writeFileSync(marker, "1\n")
     await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: [cache, index] }),
+      resetCacheForLayout({ markerPath: marker, dirs: [root] }),
     ).resolves.toEqual({ reset: true })
     expect(existsSync(join(cache, "org_a"))).toBe(false)
-    expect(readFileSync(marker, "utf8").trim()).toBe("2")
+    expect(readFileSync(marker, "utf8").trim()).toBe("3")
   })
 
   it("refuses a relative or root directory and deletes nothing", async () => {
@@ -97,8 +275,8 @@ describe("resetCacheForLayout", () => {
 
   it("accepts the same directory twice", async () => {
     await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: [cache, cache] }),
+      resetCacheForLayout({ markerPath: marker, dirs: [root, root] }),
     ).resolves.toEqual({ reset: true })
-    expect(readdirSync(cache)).toEqual([".codesearch-layout"])
+    expect(filesBelow(root)).toEqual(["repo-cache/.codesearch-layout"])
   })
 })

@@ -580,10 +580,14 @@ services:
     # Loopback only: users reach this service through the backend.
     ports:
       - "127.0.0.1:${CTXPIPE_CODESEARCH_HOST_PORT:-3001}:3001"
+    # All codesearch data: the clones, the Zoekt index and the indexer
+    # caches. A data layout that must start empty gets a new volume name.
     volumes:
-      - zoekt_index_deploy:/data/zoekt-index
-      - repo_cache:/data/repo-cache
-      - indexer_cache:/data/indexer-cache
+      - codesearch_data_v3:/data
+    # Only the capabilities of the checkout sandbox and its broker
+    # (ADR-079, decision 2).
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, KILL, SETPCAP]
     # The API (it answers 401 without a token) and the Zoekt webserver. A
     # fetch fails only when nothing listens on its port. The start can clean
     # a large cache first.
@@ -624,9 +628,7 @@ volumes:
   # DinD's TLS CA, kept so restarts keep the client certificates valid.
   sandbox_ca:
   sandbox_client_certs:
-  zoekt_index_deploy:
-  repo_cache:
-  indexer_cache:
+  codesearch_data_v3:
   # The knowledge content. Derived from Git: a full hydrate rebuilds it.
   clickhouse_data:
   # The generated ClickHouse passwords, one for each user.

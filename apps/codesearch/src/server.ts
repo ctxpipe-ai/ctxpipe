@@ -4,14 +4,9 @@ import type { Serve } from "bun"
 
 import { createApp } from "./app/app.js"
 import { parseEnv } from "./config/env.js"
-import {
-  CACHE_LAYOUT_MARKER,
-  REPO_CACHE_DIR,
-  ZOEKT_INDEX_DIR,
-  zoektStagingDirFromIndexDir,
-} from "./config/paths.js"
+import { ZOEKT_INDEX_DIR, zoektStagingDirFromIndexDir } from "./config/paths.js"
 import { removeIndexerJobDirs } from "./domain/indexing/indexerCache.js"
-import { resetCacheForLayout } from "./domain/repositories/layoutReset.js"
+import { resetDataForLayout } from "./domain/repositories/layoutReset.js"
 import {
   closeRepositoryScopes,
   closeZoektDirs,
@@ -29,18 +24,14 @@ initEvlog()
 // on the data volume runs meanwhile. The first lock runs the recovery: each
 // file of a job uid that a crash left goes back to root (ADR-079, decision 2).
 await startUnderVolumeLock(async () => {
-  // Before the server takes a request: no read or index uses the cache yet.
-  await resetCacheForLayout({
-    markerPath: CACHE_LAYOUT_MARKER,
-    dirs: [REPO_CACHE_DIR, ZOEKT_INDEX_DIR],
-  })
+  // Before the server takes a request: no read or index uses the data yet.
+  await resetDataForLayout()
   // A stopped Zoekt phase leaves its staging directory behind.
   await rm(zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR), {
     recursive: true,
     force: true,
   })
-  // A crash leaves the job folders of its indexer runs behind; the folders of
-  // the shared cache layout go too.
+  // A crash leaves the job folders of its indexer runs behind.
   await removeIndexerJobDirs()
   // Close the folders of each repository, and the Zoekt folders, to the jobs of
   // the checkout sandbox (ADR-079, decision 6).

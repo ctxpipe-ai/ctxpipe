@@ -40,8 +40,9 @@ WORK_DIR="$(mktemp -d "${HOME}/.cache/ctxpipe-kubernetes-memory.XXXXXX")"
 CONTAINER_NAME="ctxpipe-kubernetes-memory-$$"
 GO_CACHE_DIR="${KUBERNETES_MEMORY_GO_CACHE:-${WORK_DIR}}"
 mkdir -p "${GO_CACHE_DIR}/go-cache" "${GO_CACHE_DIR}/go-mod"
-CHECKOUT_DIR="${WORK_DIR}/data/repo-cache/${GATE_ORG_ID}/${GATE_ORG_ID}_repo/checkouts/rev:${KUBERNETES_SHA}"
-SCIP_DIR="$(dirname "${CHECKOUT_DIR}")"
+# The scope folder of the repository has a keyed name (config/paths.ts), so
+# the checks below find the checkout after the run.
+REPO_CACHE="${WORK_DIR}/data/repo-cache"
 # Cold durable shards (zoekt-index writes here). Hot is a sibling directory of
 # symlinks only — same derivation as apps/codesearch/src/config/paths.ts.
 ZOEKT_DIR="${WORK_DIR}/data/zoekt-index"
@@ -64,7 +65,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-mkdir -p "${SCIP_DIR}" "${ZOEKT_DIR}" "${ZOEKT_HOT_DIR}" "${WORK_DIR}/go-build" "${WORK_DIR}/go-cache" "${WORK_DIR}/go-mod" "${WORK_DIR}/tmp"
+mkdir -p "${REPO_CACHE}" "${ZOEKT_DIR}" "${ZOEKT_HOT_DIR}" "${WORK_DIR}/go-build" "${WORK_DIR}/go-cache" "${WORK_DIR}/go-mod" "${WORK_DIR}/tmp"
 
 # Seed an unrelated cold shard so the gate proves ingest does not copy/load it
 # into hot (zoekt-webserver is not started here; Bun must not write real files
@@ -297,6 +298,12 @@ if [[ "${status}" -ne 0 ]]; then
   exit "${status}"
 fi
 
+CHECKOUT_DIR="$(compgen -G "${REPO_CACHE}/*/checkouts/rev:${KUBERNETES_SHA}" | head -n 1 || true)"
+if [[ -z "${CHECKOUT_DIR}" ]]; then
+  echo "manual-kubernetes-memory: FAIL: no checkout of ${KUBERNETES_SHA} under ${REPO_CACHE}" >&2
+  exit 1
+fi
+SCIP_DIR="$(dirname "${CHECKOUT_DIR}")"
 merged_scip="${CHECKOUT_DIR}.scip"
 if [[ ! -s "${merged_scip}" ]]; then
   echo "manual-kubernetes-memory: FAIL: missing non-empty ${merged_scip}" >&2

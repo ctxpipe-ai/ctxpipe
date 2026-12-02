@@ -87,13 +87,13 @@ async function publish(repoId: string, checkoutKey: string) {
 
 const keysOf = async (repoId: string) =>
   (await server.keys()).filter((key) =>
-    key.startsWith(`prod/v1/${ORG}/${repoId}/`),
+    key.startsWith(`prod/v2/${ORG}/${repoId}/`),
   )
 const checkoutKeysOf = async (repoId: string) =>
   [
     ...new Set(
       (await keysOf(repoId)).map(
-        (key) => key.slice(`prod/v1/${ORG}/${repoId}/`.length).split("/")[0],
+        (key) => key.slice(`prod/v2/${ORG}/${repoId}/`.length).split("/")[0],
       ),
     ),
   ].sort()

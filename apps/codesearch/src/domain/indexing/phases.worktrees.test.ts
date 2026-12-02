@@ -39,12 +39,18 @@ const { repoCache, zoektIndex } = await vi.hoisted(async () => {
   return { repoCache, zoektIndex }
 })
 
+import { testDataFolder } from "../../test/dataFolders.js"
 import { removeJobTree } from "../../test/jobTrees.js"
 import {
   deleteCheckoutFromDisk,
   sweepRepositoryDisk,
 } from "../repositories/checkoutGc.js"
-import { repoCheckoutPath, repoSharedClonePath } from "../repositories/paths.js"
+import { resetDataForLayout } from "../repositories/layoutReset.js"
+import {
+  repoCheckoutPath,
+  repoCheckoutsDir,
+  repoSharedClonePath,
+} from "../repositories/paths.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import { phaseCloneCheckout } from "./phases.js"
 
@@ -265,7 +271,7 @@ describe("sweepRepositoryDisk", () => {
       [fresh, shas[2]],
     ] as const)
       await phaseCloneCheckout(context(repoId, key), { targetHash: sha })
-    const checkouts = join(repoCache, ORG, repoId, "checkouts")
+    const checkouts = repoCheckoutsDir(ORG, repoId)
     const legacyWorkspace = join(checkouts, "ws:ws_old")
     await mkdir(legacyWorkspace, { recursive: true })
     await writeFile(join(checkouts, `${orphan}.scip`), "x")
@@ -349,7 +355,7 @@ describe("sweepRepositoryDisk", () => {
     const id = "repo_sweep_tmp"
     const key = rev(shas[5] as string)
     await phaseCloneCheckout(context(id, key), { targetHash: shas[5] })
-    const checkouts = join(repoCache, ORG, id, "checkouts")
+    const checkouts = repoCheckoutsDir(ORG, id)
     const leftover = join(checkouts, `${key}.1234.old.tmp`)
     await git(
       ["worktree", "add", "--force", "--detach", leftover, shas[5] as string],
@@ -390,5 +396,56 @@ describe("sweepRepositoryDisk", () => {
       deletedBytes: 0,
       publishedMissing: true,
     })
+  })
+})
+
+// Layout 3 (CTX-1898): the clean start of each shared clone. A clone of the
+// older layout, with state that a job could write before the sandbox, does
+// not survive the reset; the clone phase makes a new clone; the next start
+// keeps it.
+describe("the layout reset and the clone phase", () => {
+  it("removes an old clone with planted git state, clones again, and keeps the new clone at the next start", async () => {
+    const repoId = "repo_reset"
+    const repoCacheDir = repoCache
+    const old = join(repoCacheDir, ORG, repoId, "shared.git")
+    await mkdir(join(old, "hooks"), { recursive: true })
+    await mkdir(join(old, "objects", "info"), { recursive: true })
+    await writeFile(
+      join(old, "config"),
+      '[filter "planted"]\n\tsmudge = touch planted\n',
+    )
+    await writeFile(join(old, "hooks", "post-checkout"), "#!/bin/sh\n")
+    await writeFile(join(old, "objects", "info", "alternates"), "/elsewhere\n")
+    await writeFile(join(repoCacheDir, ".codesearch-layout"), "2\n")
+    // The siblings of the repository cache and of the Zoekt index in /data
+    // are shared with the other test files: the reset gets its own.
+    const own = testDataFolder("reset-worktree")
+    await mkdir(join(own, "zoekt-index"))
+    const start = () =>
+      resetDataForLayout({
+        repoCacheDir,
+        zoektIndexDir: join(own, "zoekt-index"),
+        indexerCacheDir: join(own, "indexer-cache"),
+        onDataVolume: false,
+      })
+
+    await expect(start()).resolves.toEqual({ reset: true })
+    await expect(stat(join(repoCacheDir, ORG))).rejects.toThrow()
+
+    const key = rev(shas[5] as string)
+    await phaseCloneCheckout(context(repoId, key), { targetHash: shas[5] })
+    const shared = repoSharedClonePath(ORG, repoId)
+    expect(await readFile(join(shared, "config"), "utf8")).not.toMatch(
+      /planted/,
+    )
+    await expect(
+      stat(join(shared, "objects", "info", "alternates")),
+    ).rejects.toThrow()
+    await expect(stat(join(shared, "hooks", "post-checkout"))).rejects.toThrow()
+
+    await expect(start()).resolves.toEqual({ reset: false })
+    const checkout = repoCheckoutPath(ORG, repoId, key)
+    expect(await git(["rev-parse", "HEAD"], checkout)).toBe(shas[5])
+    await removeJobTree(own)
   })
 })

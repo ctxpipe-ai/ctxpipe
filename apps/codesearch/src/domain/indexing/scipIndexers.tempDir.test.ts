@@ -12,8 +12,11 @@ import { runScipIndexerDirect as runScipIndexer } from "../../test/directSandbox
 const root = mkdtempSync(join(tmpdir(), "scip-temp-dir-"))
 vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
 
-const jobsDir = join(root, "repo-cache", "org_a", "repo_a", "jobs")
-const cacheDir = join(root, "indexer-cache", "org_a", "repo_a", "cache")
+const { indexerScopeDir, repositoryJobsDir } =
+  await import("../../config/paths.js")
+
+const jobsDir = repositoryJobsDir("org_a", "repo_a")
+const cacheDir = join(indexerScopeDir("org_a", "repo_a"), "cache")
 
 afterEach(() => vi.unstubAllGlobals())
 afterAll(async () => {

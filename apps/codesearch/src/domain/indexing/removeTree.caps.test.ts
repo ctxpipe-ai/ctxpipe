@@ -1,0 +1,114 @@
+import { spawnSync } from "node:child_process"
+import {
+  chmodSync,
+  chownSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs"
+import { mkdtemp, rm } from "node:fs/promises"
+import { join } from "node:path"
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+// The broker has only the capabilities of the checkout sandbox (ADR-079,
+// decision 2): SETUID, SETGID, CHOWN, FOWNER, KILL and SETPCAP, with no DAC
+// override. A failed ownership walk can leave the folders of a job uid with
+// mode 000. The purge and the bound of the indexer cache must still remove
+// them. The removal runs in a child with exactly these capabilities.
+
+const JOB_UID = 160_123
+// CHOWN (0), FOWNER (3), KILL (5), SETGID (6), SETUID (7), SETPCAP (8).
+const SIX_CAPS = "00000000000001e9"
+
+let base = ""
+
+beforeAll(async () => {
+  // A test of the capabilities of root: it runs as root on Linux, and the
+  // codesearch lanes run it in the test image.
+  if (process.platform !== "linux" || process.getuid?.() !== 0)
+    throw new Error("run this test as root on Linux (the codesearch image)")
+  base = await mkdtemp("/tmp/remove-tree-caps-")
+})
+
+afterAll(async () => {
+  await rm(base, { recursive: true, force: true })
+})
+
+/** A tree that a job left: its folders mode 000, its files mode 0600. */
+function jobTree(root: string) {
+  const deep = join(root, "home", ".gradle", "init.d")
+  mkdirSync(deep, { recursive: true })
+  writeFileSync(join(deep, "init.gradle"), "planted")
+  writeFileSync(join(root, "home", "file"), "x")
+  const files = [join(deep, "init.gradle"), join(root, "home", "file")]
+  const folders = [
+    deep,
+    join(root, "home", ".gradle"),
+    join(root, "home"),
+    root,
+  ]
+  for (const path of [...files, ...folders]) {
+    chownSync(path, JOB_UID, JOB_UID)
+    chmodSync(path, files.includes(path) ? 0o600 : 0o000)
+  }
+}
+
+describe("removeTree, boundIndexerCache and the layout reset with only the six capabilities", () => {
+  it("remove the tree of a job uid that a failed walk left closed, and empty a closed Zoekt folder", () => {
+    const purged = join(base, "repo-cache", "a".repeat(64))
+    jobTree(join(purged, "jobs", "job"))
+    const cacheRoot = join(base, "indexer-cache")
+    jobTree(join(cacheRoot, "b".repeat(64), "cache"))
+
+    // A Zoekt folder of root that an older writer closed (mode 000).
+    const data = join(base, "data")
+    mkdirSync(join(data, "repo-cache"), { recursive: true })
+    const zoekt = join(data, "zoekt-index")
+    mkdirSync(join(zoekt, "deep"), { recursive: true })
+    writeFileSync(join(zoekt, "deep", "a.zoekt"), "planted")
+    chmodSync(join(zoekt, "deep"), 0o000)
+    chmodSync(zoekt, 0o000)
+
+    const module = join(import.meta.dirname, "indexerCache.ts")
+    const reset = join(
+      import.meta.dirname,
+      "..",
+      "repositories",
+      "layoutReset.ts",
+    )
+    const child = spawnSync(
+      "setpriv",
+      [
+        "--bounding-set=-all,+chown,+fowner,+kill,+setgid,+setuid,+setpcap",
+        "--inh-caps=-all",
+        "--",
+        "bun",
+        "-e",
+        `import { readFileSync } from "node:fs"
+const { boundIndexerCache, removeTree } = await import(${JSON.stringify(module)})
+const { resetDataForLayout } = await import(${JSON.stringify(reset)})
+const caps = /CapEff:\\s*(\\S+)/.exec(readFileSync("/proc/self/status", "utf8"))[1]
+await removeTree(${JSON.stringify(purged)})
+const bound = await boundIndexerCache(${JSON.stringify(cacheRoot)}, 0)
+await resetDataForLayout({ repoCacheDir: ${JSON.stringify(join(data, "repo-cache"))}, zoektIndexDir: ${JSON.stringify(zoekt)}, onDataVolume: true })
+console.log(JSON.stringify({ caps, bound }))`,
+      ],
+      { encoding: "utf8" },
+    )
+    expect(child.stderr).toBe("")
+    expect(child.status).toBe(0)
+    // The last line: the reset logs to stdout before it.
+    const result = JSON.parse(child.stdout.trim().split("\n").at(-1) ?? "") as {
+      caps: string
+      bound: { removed: number }
+    }
+    expect(result.caps).toBe(SIX_CAPS)
+    expect(existsSync(purged)).toBe(false)
+    expect(result.bound.removed).toBe(1)
+    expect(existsSync(join(cacheRoot, "b".repeat(64), "cache"))).toBe(false)
+    // The reset took the closed folder, kept it and emptied it.
+    expect(readdirSync(zoekt)).toEqual([])
+  })
+})

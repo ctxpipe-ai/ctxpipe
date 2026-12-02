@@ -208,6 +208,11 @@ Before the first deploy of a new version, check the Aurora minor version. See
 
 This way, the codesearch memory changes (4 / 8 / 12 GiB) and the ingest behavior arrive together. An update of only the container images, or only the task memory, leaves the stack split across releases.
 
+The first upgrade to the release with the checkout sandbox moves the
+codesearch data to a new, empty EFS root directory, and codesearch indexes
+each repository again. The deploy empties the old root directory once. See
+[New codesearch data location](/docs/self-hosting/upgrades#new-codesearch-data-location).
+
 The first upgrade to a version with the [chat sandbox host](#chat-sandbox-host)
 adds it with no new required props. That deploy only adds resources and
 replaces nothing that holds data. It waits until the host reports ready.

@@ -1848,8 +1848,10 @@ describe("runScipIndexer", () => {
       read: [],
       write: [
         checkoutPath,
-        expect.stringContaining(repoId),
-        expect.stringContaining(join(repoId, "jobs")),
+        // The cache and the job folder of the repository, in its scope
+        // folders: no id in the path.
+        expect.stringMatching(/\/indexer-cache\/[0-9a-f]{64}\/cache$/),
+        expect.stringMatching(/\/repo-cache\/[0-9a-f]{64}\/jobs\/[^/]+$/),
       ],
       cwd: checkoutPath,
       env: { GOPROXY: "off", CARGO_NET_OFFLINE: "true" },

@@ -6,9 +6,11 @@ import type * as cloudwatch from "aws-cdk-lib/aws-cloudwatch"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import type * as ecs from "aws-cdk-lib/aws-ecs"
 import type * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
+import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import { Construct } from "constructs"
 
+import { CodesearchOldDataConstruct } from "./internal/codesearch-old-data-construct"
 import type {
   CtxPipeResolvedDefaults,
   CtxPipeSizeProfile,
@@ -288,6 +290,37 @@ export class CtxPipe extends Construct {
       knowledgeStore: knowledgeStore.resources,
     })
 
+    const codesearchOldData = new CodesearchOldDataConstruct(
+      this,
+      "CodesearchOldData",
+      {
+        networking: networking.resources,
+        fileSystem: dataPlane.resources.codesearchFileSystem,
+        image: `ghcr.io/ctxpipe-ai/codesearch:${defaults.defaultImageTag}`,
+      },
+    )
+    // Only the codesearch task of this release and the removal of the old
+    // root can mount the file system (CTX-1898).
+    dataPlane.resources.codesearchFileSystem.addToResourcePolicy(
+      new iam.PolicyStatement({
+        effect: iam.Effect.DENY,
+        principals: [new iam.AnyPrincipal()],
+        actions: [
+          "elasticfilesystem:ClientMount",
+          "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess",
+        ],
+        conditions: {
+          ArnNotEquals: {
+            "aws:PrincipalArn": [
+              taskDefinitions.resources.codesearchTask.taskRole.roleArn,
+              codesearchOldData.taskRole.roleArn,
+            ],
+          },
+        },
+      }),
+    )
+
     const ingress = new IngressConstruct(this, "Ingress", {
       networking: networking.resources,
       backendService: services.resources.backendService,
@@ -328,6 +361,13 @@ export class CtxPipe extends Construct {
       knowledgeStoreAutoScalingGroupName:
         knowledgeStore.resources.autoScalingGroup.autoScalingGroupName,
     })
+
+    // The removal of the old codesearch data comes last: no resource of the
+    // stack that can fail comes after it, so no rollback brings back a task
+    // that mounts the old root while the removal runs.
+    for (const child of this.node.children)
+      if (child !== codesearchOldData)
+        codesearchOldData.run.node.addDependency(child)
   }
 
   private resolveDefaults(

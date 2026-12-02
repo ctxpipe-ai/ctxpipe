@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join, relative } from "node:path"
+import { dirname, join } from "node:path"
 import { Readable } from "node:stream"
 
 import { describe, expect, it, vi } from "vitest"
@@ -200,7 +200,7 @@ describe("runStructuralSearch", () => {
           limit: 10,
         })
         expect(
-          matches.map((match) => relative(checkoutPath, String(match.file))),
+          matches.map((match) => String(match.file)),
           String(lang),
         ).toEqual(["src/secretdir/a.py"])
       }
@@ -241,9 +241,7 @@ describe("runStructuralSearch", () => {
         limit: 10,
       })
 
-      expect(
-        matches.map((match) => relative(checkoutPath, String(match.file))),
-      ).toEqual(["main.py"])
+      expect(matches.map((match) => String(match.file))).toEqual(["main.py"])
       expect(Object.keys(matches[0] ?? {}).sort()).toEqual([
         "charCount",
         "file",
@@ -353,11 +351,9 @@ describe("runStructuralSearch and ast-grep run", () => {
         // Each case but the file with no extension has a match.
         expect(runFiles.length > 0).toBe(!paths.includes("bin/script"))
         // ast-grep walks the files in parallel: their order is not fixed.
-        expect(
-          matches
-            .map((match) => relative(checkoutPath, String(match.file)))
-            .sort(),
-        ).toEqual(runFiles.sort())
+        expect(matches.map((match) => String(match.file)).sort()).toEqual(
+          runFiles.sort(),
+        )
       } finally {
         vi.unstubAllGlobals()
         await rm(root, { recursive: true, force: true })
@@ -455,9 +451,7 @@ describe("structural search path containment", () => {
         limit: 100,
       })
 
-      const files = matches.map((match) =>
-        relative(checkoutPath, String(match.file)),
-      )
+      const files = matches.map((match) => String(match.file))
       expect(files).toEqual(["main.py"])
     } finally {
       vi.unstubAllGlobals()
@@ -555,6 +549,8 @@ describe("structural search path containment", () => {
 
       const files = matches.map((match) => String(match.file))
       expect(files.some((file) => file.endsWith("run.sh"))).toBe(true)
+      // A path in the checkout: no path of the cache, so no scope folder name.
+      expect(files.filter((file) => file.startsWith("/"))).toEqual([])
       expect(files.filter((file) => file.includes(".git"))).toEqual([])
       expect(JSON.stringify(matches)).not.toContain("ghs_faketoken")
     } finally {
@@ -592,9 +588,7 @@ describe("structural search path containment", () => {
         limit: 100,
       })
 
-      const files = matches.map((match) =>
-        relative(checkoutPath, String(match.file)),
-      )
+      const files = matches.map((match) => String(match.file))
       expect(files).toContain("run.sh")
       expect(files.filter((file) => /(^|\/)\.git(\/|$)/i.test(file))).toEqual(
         [],
@@ -667,11 +661,9 @@ describe("a search of one metavariable", () => {
         paths: [checkoutPath],
         limit: 1000,
       })
-      expect(
-        new Set(
-          matches.map((match) => relative(checkoutPath, String(match.file))),
-        ),
-      ).toEqual(new Set(["in/a.sh", "out.sh"]))
+      expect(new Set(matches.map((match) => String(match.file)))).toEqual(
+        new Set(["in/a.sh", "out.sh"]),
+      )
     } finally {
       vi.unstubAllGlobals()
     }
@@ -747,9 +739,7 @@ describe("the globs and the paths of a search", () => {
         paths: paths.map((path) => join(checkoutPath, path)),
         limit: 1000,
       })
-      return matches
-        .map((match) => relative(checkoutPath, String(match.file)))
-        .sort()
+      return matches.map((match) => String(match.file)).sort()
     } finally {
       vi.unstubAllGlobals()
     }
@@ -812,9 +802,7 @@ printf '%s\n' '${line("want/y.sh").trim()}'
         paths: [join(checkoutPath, "want")],
         limit: 10,
       })
-      expect(
-        matches.map((match) => relative(checkoutPath, String(match.file))),
-      ).toEqual(["want/y.sh"])
+      expect(matches.map((match) => String(match.file))).toEqual(["want/y.sh"])
     } finally {
       vi.unstubAllGlobals()
       rmSync(fake, { recursive: true, force: true })

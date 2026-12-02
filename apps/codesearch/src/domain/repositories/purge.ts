@@ -1,6 +1,4 @@
-import { join } from "node:path"
-
-import { indexerScopeDir, REPO_CACHE_DIR } from "../../config/paths.js"
+import { indexerScopeDir, repositoryScopeDir } from "../../config/paths.js"
 import { removeTree } from "../indexing/indexerCache.js"
 import {
   deleteRepositoryArtifacts,
@@ -30,11 +28,11 @@ export async function purgeRepositoryFromDisk(params: {
 
   try {
     // The clone, the checkouts and the job folders of its indexer runs, then
-    // the indexer cache. A job folder or a Go module cache can be read-only,
-    // so `removeTree` makes it writable when codesearch is not root. The
+    // the indexer cache. A job folder or a Go module cache can be read-only
+    // or owned by a job uid, so `removeTree` takes the tree first. The
     // marker of its scope gid stays, so no other repository gets that gid
     // (scopeLayout.ts).
-    await removeTree(join(REPO_CACHE_DIR, orgId, repoId))
+    await removeTree(repositoryScopeDir(orgId, repoId))
     await removeTree(indexerScopeDir(orgId, repoId))
   } finally {
     // A failed cache removal does not keep the shards of the repository.

@@ -105,9 +105,12 @@ export class TaskDefinitionsConstruct extends Construct {
       {
         memoryLimitMiB: props.sizeProfile.tasks.codesearch.memoryLimitMiB,
         cpu: props.sizeProfile.tasks.codesearch.cpu,
+        // A new role for the data of layout 3 (CTX-1898).
+        taskRole: new iam.Role(this, "CodesearchTaskRoleV3", {
+          assumedBy: new iam.ServicePrincipal("ecs-tasks.amazonaws.com"),
+        }),
       },
     )
-
     if (
       props.resolvedModel.kind === "bedrock" &&
       props.resolvedModel.taskRolePolicy
@@ -318,6 +321,10 @@ export class TaskDefinitionsConstruct extends Construct {
         CODESEARCH_INDEX_PIPELINE_CONCURRENCY: String(
           props.sizeProfile.concurrency.codesearchIndexPipelineConcurrency,
         ),
+        // A value of the deploy that no writer before it could know: the
+        // layout reset trusts only a layout file that holds it (CTX-1898).
+        CODESEARCH_DATA_TOKEN:
+          props.dataPlane.codesearchAccessPoint.accessPointId,
         ...otelExportEnvironment(
           otelEndpoint,
           otelResourceAttributes,
@@ -337,6 +344,7 @@ export class TaskDefinitionsConstruct extends Construct {
       },
       portMappings: [{ containerPort: 3001 }],
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "ctxpipe-codesearch" }),
+      linuxParameters: codesearchLinuxParameters(this),
     })
     codesearchContainer.addMountPoints({
       sourceVolume: "codesearch-data",
@@ -442,4 +450,27 @@ export class TaskDefinitionsConstruct extends Construct {
       }
     }
   }
+}
+
+/**
+ * The codesearch container keeps only the capabilities that the checkout
+ * sandbox and its broker need (ADR-079, decision 2): SETUID, SETGID, CHOWN,
+ * FOWNER, KILL and SETPCAP. Fargate adds no capability but `SYS_PTRACE`, so
+ * the task drops each other capability of the default set by name.
+ */
+function codesearchLinuxParameters(scope: Construct): ecs.LinuxParameters {
+  const parameters = new ecs.LinuxParameters(scope, "CodesearchLinuxParameters")
+  parameters.dropCapabilities(
+    ecs.Capability.AUDIT_WRITE,
+    ecs.Capability.DAC_OVERRIDE,
+    ecs.Capability.FSETID,
+    ecs.Capability.MKNOD,
+    ecs.Capability.NET_BIND_SERVICE,
+    ecs.Capability.NET_RAW,
+    ecs.Capability.SETFCAP,
+    ecs.Capability.SYS_CHROOT,
+    // Fargate can add SYS_PTRACE to a task: drop it too.
+    ecs.Capability.SYS_PTRACE,
+  )
+  return parameters
 }
