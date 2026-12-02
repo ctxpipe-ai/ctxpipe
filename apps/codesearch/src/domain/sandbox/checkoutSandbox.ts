@@ -389,7 +389,7 @@ export async function startUnderVolumeLock<T>(
 }
 
 /** The start path of a job: `runInCheckoutSandbox`, or a test stand-in. */
-export type SandboxRunner = (job: SandboxJob) => Promise<SandboxResult>
+type SandboxRunner = (job: SandboxJob) => Promise<SandboxResult>
 
 /**
  * The one start path of each indexer, `zoekt-index` and `ast-grep`. When
