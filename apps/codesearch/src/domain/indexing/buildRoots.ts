@@ -116,45 +116,6 @@ function isBelow(dir: string, other: string): boolean {
   return dir !== other && (other === "" || dir.startsWith(`${other}/`))
 }
 
-const DOTNET_SOLUTION = /\.slnx?$/
-const DOTNET_PROJECT = /\.(cs|vb)proj$/
-
-/**
- * The checkout-relative paths of the files that scip-dotnet must index, one
- * by one: each solution (`.sln`, `.slnx`), and each C# or Visual Basic
- * project that no solution in its folder or a folder above lists. scip-dotnet
- * indexes only the projects of the solution or project that it gets, it
- * leaves out the files outside its folder, and it finds no project when its
- * folder has no solution or project file. `bin` and `obj` hold build output.
- */
-export async function findDotnetRoots(checkoutPath: string): Promise<string[]> {
-  const files = await findBuildFiles(
-    checkoutPath,
-    (name) => DOTNET_SOLUTION.test(name) || DOTNET_PROJECT.test(name),
-    (name) => name === "bin" || name === "obj",
-  )
-  const solutions = files.filter(({ name }) => DOTNET_SOLUTION.test(name))
-  const listed = new Set<string>()
-  for (const { dir, name } of solutions) {
-    const text = await readCheckoutText(checkoutPath, posix.join(dir, name))
-    // The path of a project in a `.slnx` (`<Project Path="path" />`, not in
-    // an XML comment) or a `.sln` (`Project("{type}") = "Name", "path",
-    // "{id}"`).
-    for (const match of name.endsWith(".slnx")
-      ? text
-          .replaceAll(/<!--[\s\S]*?-->/g, "")
-          .matchAll(/<Project\s[^>]*\bPath="([^"]+)"/g)
-      : text.matchAll(/^Project\("[^"]*"\)\s*=\s*"[^"]*",\s*"([^"]+)"/gm)) {
-      const path = posix.join(dir, (match[1] as string).replaceAll("\\", "/"))
-      if (dir === "" || path.startsWith(`${dir}/`)) listed.add(path)
-    }
-  }
-  return files
-    .map(({ dir, name }) => posix.join(dir, name))
-    .filter((path) => !listed.has(path))
-    .sort()
-}
-
 const pubspecSchema = z.object({
   name: z.string().regex(/^[A-Za-z_]\w*$/),
   environment: z.object({ sdk: z.string().optional() }).loose().nullish(),

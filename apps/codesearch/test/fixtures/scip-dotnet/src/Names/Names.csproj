@@ -1,8 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <!-- On Linux the condition is false, so the list below starts with an empty entry. -->
-    <TargetFrameworks Condition=" '$(OS)' == 'Windows_NT' ">net48</TargetFrameworks>
-    <TargetFrameworks>$(TargetFrameworks);net11.0</TargetFrameworks>
-    <Nullable>enable</Nullable>
-  </PropertyGroup>
-</Project>
