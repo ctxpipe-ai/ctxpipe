@@ -285,10 +285,11 @@ fn take_folder(name: &CStr) -> Result<(), String> {
     taken
 }
 
-/// The device and inode of the current folder.
+/// The device and inode of the current folder. `AT_EMPTY_PATH` reads the
+/// current folder itself, with no lookup, so it needs no permission on it.
 fn current_folder() -> Result<(libc::dev_t, libc::ino_t), String> {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::stat(c".".as_ptr(), &mut stat) } != 0 {
+    if unsafe { libc::fstatat(libc::AT_FDCWD, c"".as_ptr(), &mut stat, libc::AT_EMPTY_PATH) } != 0 {
         return Err(format!(
             "stat the current folder: {}",
             Error::last_os_error()

@@ -20,7 +20,7 @@
  * new job starts. The restart ends each process of the container, and the
  * recovery at the next lock gives each file of a job uid back to root.
  */
-import { lstat, mkdir, readdir, readFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises"
 
 import { DATA_VOLUME_DIR, VOLUME_LOCK_PATH } from "../../config/paths.js"
 import { flushEvlog, log } from "../../observability/logger.js"
@@ -158,6 +158,19 @@ async function runJob(
   // the wrapper does not start.
   const fatal = stopped()
   if (fatal) throw fatal
+  // The broker starts the wrapper as root in the cwd of the job. An earlier
+  // job can have put a symlink at that path: the cwd must be its own real
+  // path, in a grant of the job.
+  const cwd = await realpath(job.cwd).catch(() => undefined)
+  if (
+    cwd !== job.cwd ||
+    ![...job.read, ...job.write].some(
+      (grant) => cwd === grant || cwd.startsWith(`${grant}/`),
+    )
+  )
+    throw new SandboxUnavailableError(
+      "the cwd of the job is not a real folder in its grants",
+    )
   const wrapper = startWrapper(binary, job, uid)
   const status = await wrapper.exited
   if (status === undefined) {
