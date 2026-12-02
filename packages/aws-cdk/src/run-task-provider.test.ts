@@ -16,8 +16,10 @@ import {
 import { isCompleteSource, onEventSource } from "./internal/run-task-provider"
 import describedExit0 from "./recordings/ecs/describetasks-exit0.json"
 import describedRunning from "./recordings/ecs/describetasks-running.json"
+import listedRunning from "./recordings/ecs/listtasks-running.json"
 import ranExit0 from "./recordings/ecs/runtask-exit0.json"
 import ranRunning from "./recordings/ecs/runtask-running.json"
+import stopped from "./recordings/ecs/stoptask.json"
 
 // The handlers run as Lambda runs them, with the real `@aws-sdk/client-ecs`.
 // msw answers the ECS API at the HTTP level.
@@ -25,7 +27,8 @@ import ranRunning from "./recordings/ecs/runtask-running.json"
 // The ECS answers of a healthy task are recorded from real Fargate calls in
 // the self-host sandbox account (2026-12-02), then sanitized: each id,
 // account, address and name of the account is a placeholder
-// (`src/recordings/ecs/`). The failure states that a healthy stack cannot
+// (`src/recordings/ecs/`). The ListTasks and StopTask answers of a rollback
+// are recorded the same way, on a second sandbox cluster. The failure states that a healthy stack cannot
 // show are changed copies of a recorded task, and say so.
 
 const region = "us-west-2"
@@ -42,10 +45,9 @@ const server = setupServer(
     const action = request.headers.get("x-amz-target")?.split(".")[1] ?? ""
     sent.push(action)
     bodies.push((await request.json()) as Record<string, unknown>)
-    // Made from the recorded task: ListTasks names it, StopTask gives it.
-    if (action === "ListTasks") answer = { taskArns: [taskArn] }
-    if (action === "StopTask")
-      answer = { task: { ...runningTask, desiredStatus: "STOPPED" } }
+    // The rollback path: the recorded ListTasks and StopTask answers.
+    if (action === "ListTasks") answer = listedRunning
+    if (action === "StopTask") answer = stopped
     // The recordings are AWS CLI output, with ISO times. The ECS API sends
     // each time as epoch seconds.
     const wire = JSON.parse(JSON.stringify(answer), (key, value) =>
@@ -196,20 +198,28 @@ describe("the task provider of the CDK", () => {
   })
 
   it("stops the task of the provider at a delete (a rollback), and only then", async () => {
+    // Recorded on another cluster, with a running task of the provider.
+    const stopCluster = stopped.task.clusterArn
+    const [stopTask] = listedRunning.taskArns
+    expect(stopped.task.taskArn).toBe(stopTask)
     const { exports } = load(onEventSource("codesearch-old-data"))
     await expect(
       exports["onEvent"]?.({
         RequestType: "Delete",
         PhysicalResourceId: "ctxpipe-codesearch-old-data",
-        ResourceProperties: { ClusterArn: cluster, StopOnDelete: "true" },
+        ResourceProperties: { ClusterArn: stopCluster, StopOnDelete: "true" },
       }),
     ).resolves.toMatchObject({ Data: { Skipped: "true" } })
     expect(sent).toEqual(["ListTasks", "StopTask"])
     expect(bodies[0]).toMatchObject({
-      cluster,
-      startedBy: "ctxpipe-codesearch-old-data",
+      cluster: stopCluster,
+      startedBy: stopped.task.startedBy,
     })
-    expect(bodies[1]).toMatchObject({ cluster, task: taskArn })
+    expect(bodies[1]).toMatchObject({
+      cluster: stopCluster,
+      task: stopTask,
+      reason: stopped.task.stoppedReason,
+    })
 
     // migrate does not ask for it: a delete stops nothing.
     sent.length = 0
