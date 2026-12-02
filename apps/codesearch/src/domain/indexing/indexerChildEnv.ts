@@ -121,6 +121,9 @@ export function indexerChildEnv(
   merged.DOTNET_NOLOGO = "1"
   merged.DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1"
   merged.DOTNET_GENERATE_ASPNET_CERTIFICATE = "false"
+  // The checkout sandbox refuses inotify (ADR-079, decision 5): the .NET
+  // host does not watch its configuration files.
+  merged.DOTNET_hostBuilder__reloadConfigOnChange = "false"
   // No MSBuild server, no reused MSBuild nodes and no shared compiler
   // server: they live on after the indexer exits, and they add to the
   // memory of the next run.

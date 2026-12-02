@@ -83,7 +83,10 @@ RUN dotnet tool install \
 FROM dart:3.14.0@sha256:c78970229c8944bd6076caf4e5977ef569ba66750d301a2149f63b41a6725cec AS dart-tools
 ARG SCIP_DART_VERSION=1.6.2
 ENV PUB_CACHE=/opt/pub-cache
-RUN dart pub global activate scip_dart "${SCIP_DART_VERSION}"
+# pub makes the package folder 0700. The jobs of the checkout sandbox run as
+# job uids (ADR-079), so each of them must read the snapshot.
+RUN dart pub global activate scip_dart "${SCIP_DART_VERSION}" \
+  && chmod -R a+rX /opt/pub-cache
 
 # ── Stage 6: Official SCIP release binaries ─────────────────────────────────
 FROM scratch AS releases
