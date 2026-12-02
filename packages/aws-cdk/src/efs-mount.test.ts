@@ -135,6 +135,22 @@ describe("Codesearch EFS mount", () => {
     expect(codesearchContainer?.User).toBeUndefined()
   })
 
+  it("stops the old codesearch task before a deploy starts the new one", () => {
+    // The jobs of a codesearch task run as job uids on the shared volume.
+    // The next task frees those uids and gives their files back to root, so
+    // no job of an older task may still run (ADR-079).
+    const template = synthCtxPipe()
+    const codesearchService = findResourceByIdFragment(
+      template.findResources("AWS::ECS::Service"),
+      "CodesearchService",
+    )
+
+    expect(
+      (codesearchService?.[1].Properties as Record<string, unknown>)
+        .DeploymentConfiguration,
+    ).toMatchObject({ MinimumHealthyPercent: 0, MaximumPercent: 100 })
+  })
+
   it("waits for EFS mount targets before starting codesearch service", () => {
     const template = synthCtxPipe()
     const services = template.findResources("AWS::ECS::Service")

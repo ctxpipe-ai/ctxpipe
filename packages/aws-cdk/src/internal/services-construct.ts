@@ -78,7 +78,13 @@ export class ServicesConstruct extends Construct {
         cluster: props.networking.cluster,
         taskDefinition: props.tasks.codesearchTask,
         desiredCount: props.sizeProfile.services.codesearchDesiredCount,
-        minHealthyPercent: MIN_HEALTHY_PERCENT,
+        // A deploy stops the old task before it starts the new one. The
+        // jobs of a task run as job uids on the shared volume, and the next
+        // task frees those uids and gives their files back to root, so no
+        // job of the old task may still run (ADR-079). Codesearch is down
+        // for a short time at each deploy.
+        minHealthyPercent: 0,
+        maxHealthyPercent: 100,
         circuitBreaker: {
           rollback: true,
         },
