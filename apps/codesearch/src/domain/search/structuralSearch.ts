@@ -77,20 +77,29 @@ function astGrepScan(args: readonly string[]): string[] {
 }
 
 /**
- * True for a pattern of one metavariable (`$A`, `$$$ARGS`, `$$$`). It
- * matches any node, and a `scan` rule must name a node kind, so only `run`
- * takes it. It holds no text of a tenant: only `$`, capital letters, digits
- * and `_`, so it can be in argv (ADR-079, decision 7).
+ * For a pattern of one metavariable (`$NAME`, `$$$ARGS`, `$$$`): the same
+ * kind of metavariable with a fixed name, and the requested name. It matches
+ * any node, and a `scan` rule must name a node kind, so only `run` takes it,
+ * with the pattern in argv. The requester chooses the name, so argv gets the
+ * fixed name (ADR-079, decision 7), and each match gets its capture back
+ * under the requested name. Undefined for each other pattern.
  */
-function isMetavariable(pattern: string): boolean {
-  return /^(\$\$\$|\$(\$\$)?[A-Z_][A-Z0-9_]*)$/.test(pattern)
+function metavariable(
+  pattern: string,
+): { fixed: string; name: string | undefined } | undefined {
+  if (pattern === "$$$") return { fixed: "$$$", name: undefined }
+  const match = /^(\$(?:\$\$)?)([A-Z_][A-Z0-9_]*)$/.exec(pattern)
+  if (!match) return undefined
+  const [, prefix = "", name = ""] = match
+  // A name that starts with `_` captures nothing.
+  return { fixed: `${prefix}${name.startsWith("_") ? "_A" : "A"}`, name }
 }
 
 /**
  * The argv of ast-grep for one search. `paths` are relative to the
  * checkout, which is the cwd, so the argv holds no org or repository id.
- * The pattern is in argv only when it is one metavariable; else it is in the
- * rules on stdin.
+ * The pattern is in argv only when it is one metavariable, with a fixed
+ * name; else it is in the rules on stdin.
  */
 export function buildAstGrepArgv(input: {
   pattern: string
@@ -105,14 +114,15 @@ export function buildAstGrepArgv(input: {
   // A user glob skips the hidden file check. The last matching glob wins, so
   // this exclusion must come after every user glob.
   args.push("--globs", "!.git", "--", ...input.paths)
-  if (!isMetavariable(input.pattern)) return astGrepScan(args)
+  const single = metavariable(input.pattern)
+  if (!single) return astGrepScan(args)
   return [
     "ast-grep",
     "run",
     "--config",
     "/dev/null",
     "--pattern",
-    input.pattern,
+    single.fixed,
     ...(input.lang ? ["--lang", input.lang] : []),
     ...args,
   ]
@@ -121,6 +131,7 @@ export function buildAstGrepArgv(input: {
 async function parseMatch(
   line: string,
   checkoutPath: string,
+  rename: { from: string; to: string } | undefined,
 ): Promise<StructuralSearchMatch | undefined> {
   const value: unknown = JSON.parse(line)
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -146,6 +157,15 @@ async function parseMatch(
   }
   for (const key of ["ruleId", "severity", "note", "message", "labels"])
     delete match[key]
+  const captures = match["metaVariables"] as
+    | Record<string, Record<string, unknown> | undefined>
+    | undefined
+  if (rename && captures)
+    for (const kind of Object.values(captures))
+      if (kind && rename.from in kind) {
+        kind[rename.to] = kind[rename.from]
+        delete kind[rename.from]
+      }
   return match
 }
 
@@ -153,6 +173,7 @@ async function readMatches(
   stream: ReadableStream<Uint8Array> | null,
   limit: number,
   checkoutPath: string,
+  rename: { from: string; to: string } | undefined,
 ): Promise<StructuralSearchMatch[]> {
   if (!stream) return []
 
@@ -170,7 +191,7 @@ async function readMatches(
       const line = pending.slice(0, newline).trim()
       pending = pending.slice(newline + 1)
       if (line && matches.length < limit) {
-        const match = await parseMatch(line, checkoutPath)
+        const match = await parseMatch(line, checkoutPath, rename)
         if (match) matches.push(match)
       }
       newline = pending.indexOf("\n")
@@ -181,7 +202,7 @@ async function readMatches(
 
   const finalLine = pending.trim()
   if (finalLine && matches.length < limit) {
-    const match = await parseMatch(finalLine, checkoutPath)
+    const match = await parseMatch(finalLine, checkoutPath, rename)
     if (match) matches.push(match)
   }
   return matches
@@ -199,9 +220,9 @@ export async function runStructuralSearch(input: {
     input.checkoutPath,
     input.paths,
   )
-  const metavariable = isMetavariable(input.pattern)
+  const single = metavariable(input.pattern)
   let stdin: Uint8Array | "ignore" = "ignore"
-  if (!metavariable) {
+  if (!single) {
     const languages = input.lang
       ? [input.lang]
       : await patternLanguages(input.pattern)
@@ -214,22 +235,36 @@ export async function runStructuralSearch(input: {
       (path) => relative(resolved.checkoutPath, path) || ".",
     ),
   })
-  // ast-grep reads repository files: a job (ADR-079, decision 7).
-  const [matches, stderr, exitCode] = await withSandboxJob(() => {
+  const rename =
+    single?.name === undefined
+      ? undefined
+      : { from: single.fixed.replace(/^\$+/, ""), to: single.name }
+  // ast-grep reads repository files: a job (ADR-079, decision 7). The job
+  // side of the lock stays until ast-grep has ended.
+  const [matches, stderr, exitCode] = await withSandboxJob(async () => {
     const subprocess = spawnBroker(argv, {
       cwd: resolved.checkoutPath,
       stdin,
       stdout: "pipe",
       stderr: "pipe",
     })
-    return Promise.all([
-      readMatches(subprocess.stdout, input.limit, resolved.checkoutPath),
-      new Response(subprocess.stderr).text(),
-      subprocess.exited,
-    ])
+    const stderrText = new Response(subprocess.stderr).text()
+    try {
+      const found = await readMatches(
+        subprocess.stdout,
+        input.limit,
+        resolved.checkoutPath,
+        rename,
+      )
+      return [found, await stderrText, await subprocess.exited] as const
+    } catch (error) {
+      subprocess.kill("SIGKILL")
+      await subprocess.exited
+      throw error
+    }
   })
   // `run` exits with 1 when it finds nothing.
-  const noMatch = metavariable && exitCode === 1 && stderr.trim() === ""
+  const noMatch = single && exitCode === 1 && stderr.trim() === ""
   if (exitCode !== 0 && !noMatch) {
     throw new Error(
       `ast-grep failed with exit code ${exitCode}${

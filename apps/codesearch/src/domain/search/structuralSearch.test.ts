@@ -237,6 +237,89 @@ describe("the pattern check without a language", () => {
   })
 })
 
+describe("a pattern of one metavariable", () => {
+  // The requester chooses the name of the metavariable, and argv is
+  // readable by each process (ADR-079, decision 7).
+  it.each([
+    ["$PRIVATE_NAME", "$A"],
+    ["$$$PRIVATE_NAME", "$$$A"],
+    ["$_PRIVATE_NAME", "$_A"],
+    ["$$$", "$$$"],
+  ])("puts %s into argv as %s", (pattern, fixed) => {
+    const argv = buildAstGrepArgv({ pattern, paths: ["."] })
+    expect(argv[argv.indexOf("--pattern") + 1]).toBe(fixed)
+    expect(argv.join(" ")).not.toContain("PRIVATE_NAME")
+  })
+
+  it("gives each match the capture under the requested name", async () => {
+    const checkoutPath = await realpath(
+      await mkdtemp(join(tmpdir(), "structural-search-name-")),
+    )
+    await writeFile(join(checkoutPath, "run.sh"), "echo there\n")
+    const calls = stubBunSpawnWithNode()
+    try {
+      const matches = await runStructuralSearch({
+        checkoutPath,
+        pattern: "$PRIVATE_NAME",
+        lang: "bash",
+        paths: [join(checkoutPath, "run.sh")],
+        limit: 1,
+      })
+      expect(calls.flat().join(" ")).not.toContain("PRIVATE_NAME")
+      const single = (
+        matches[0]?.["metaVariables"] as { single: Record<string, unknown> }
+      ).single
+      expect(Object.keys(single)).toEqual(["PRIVATE_NAME"])
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(checkoutPath, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("the job side of the network lock", () => {
+  it("stays held until ast-grep has ended, also when a match cannot be read", async () => {
+    const checkoutPath = await realpath(
+      await mkdtemp(join(tmpdir(), "structural-search-held-")),
+    )
+    await writeFile(join(checkoutPath, "a.py"), "call(1)\n")
+    let ended = false
+    let end!: (code: number) => void
+    vi.stubGlobal("Bun", {
+      spawn: () => ({
+        // Not a JSON object: reading the match fails at once.
+        stdout: Readable.toWeb(Readable.from(["[1]\n"])),
+        stderr: Readable.toWeb(Readable.from([])),
+        exited: new Promise<number>((done) => (end = done)),
+        kill: () => {
+          ended = true
+          end(137)
+        },
+      }),
+    })
+    try {
+      const search = runStructuralSearch({
+        checkoutPath,
+        pattern: "call($A)",
+        lang: "python",
+        paths: [checkoutPath],
+        limit: 10,
+      }).catch((error: unknown) => error)
+      await new Promise((done) => setTimeout(done, 20))
+      const seen: boolean[] = []
+      const fetch = withGitNetworkCommand(async () => {
+        seen.push(ended)
+      })
+      expect(await search).toBeInstanceOf(Error)
+      await fetch
+      expect(seen).toEqual([true])
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(checkoutPath, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("runStructuralSearch and ast-grep run", () => {
   // `scan` with a rule on stdin replaces `run --pattern`; each search finds
   // the files that `run` finds. With a language, neither searches a file
@@ -362,6 +445,7 @@ describe("structural search path containment", () => {
         stdout: new Response(`${JSON.stringify({ file: escapePath })}\n`).body,
         stderr: new Response("").body,
         exited: Promise.resolve(0),
+        kill: vi.fn(),
       })),
     })
 
