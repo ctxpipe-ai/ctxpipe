@@ -122,7 +122,7 @@ describe("resetCacheForLayout", () => {
       "zoekt-index",
     ])
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep")
-    expect(readFileSync(marker, "utf8").trim()).toBe("3")
+    expect(readFileSync(marker, "utf8").trim()).toBe("layout-3")
 
     // A later start keeps what the new layout wrote, the key too.
     writeFileSync(join(cache, ".scope-key"), Buffer.alloc(32))
@@ -246,6 +246,28 @@ describe("resetCacheForLayout", () => {
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep")
   })
 
+  it("keeps the checkout lock files at a reset, and removes each other entry of their folder", async () => {
+    const locks = join(cache, ".checkout-locks")
+    mkdirSync(locks)
+    writeFileSync(join(locks, "held"), "")
+    const inode = statSync(join(locks, "held")).ino
+    symlinkSync(join(outside, "keep.txt"), join(locks, "link"))
+    mkdirSync(join(locks, "folder"))
+    writeFileSync(marker, "2\n")
+    await expect(
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: index,
+        onDataVolume: true,
+        operatorPaths: false,
+        token: undefined,
+      }),
+    ).resolves.toEqual({ reset: true })
+    expect(readdirSync(locks)).toEqual(["held"])
+    expect(statSync(join(locks, "held")).ino).toBe(inode)
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep")
+  })
+
   it("removes a checkout locks entry that is not a folder, and keeps its target", async () => {
     await resetDataForLayout({
       repoCacheDir: cache,
@@ -281,7 +303,14 @@ describe("resetCacheForLayout", () => {
     const scope = "c".repeat(64)
     // A layout file that an older writer forged: no token, a wrong one,
     // and a layout above this one.
-    for (const forged of ["3\n", "3 other-token\n", "4\n", "4 other-token\n"]) {
+    for (const forged of [
+      "layout-3\n",
+      "layout-3 other-token\n",
+      "layout-4\n",
+      "layout-4 other-token\n",
+      // The format that a release before the sandbox reads as its own.
+      "3 op-token\n",
+    ]) {
       const planted = [
         `repo-cache/${scope}/shared.git/HEAD`,
         "repo-cache/.scope-key",
@@ -297,7 +326,7 @@ describe("resetCacheForLayout", () => {
       writeFileSync(marker, forged)
       await expect(start()).resolves.toEqual({ reset: true })
       expect(filesBelow(root)).toEqual(["repo-cache/.codesearch-layout"])
-      expect(readFileSync(marker, "utf8")).toBe("3 op-token\n")
+      expect(readFileSync(marker, "utf8")).toBe("layout-3 op-token\n")
     }
     await expect(start()).resolves.toEqual({ reset: false })
   })
@@ -356,18 +385,28 @@ describe("resetCacheForLayout", () => {
     const reset = (token: string) =>
       resetCacheForLayout({ markerPath: marker, dirs: [root], token })
     // A layout file of an older writer, also one above this layout: reset.
-    for (const forged of ["3\n", "3 other\n", "4\n"]) {
+    for (const forged of [
+      "layout-3\n",
+      "layout-3 other\n",
+      "layout-4\n",
+      "3 fsap-new\n",
+    ]) {
       writeFileSync(join(cache, "planted"), "x")
       writeFileSync(marker, forged)
       await expect(reset("fsap-new")).resolves.toEqual({ reset: true })
       expect(existsSync(join(cache, "planted"))).toBe(false)
-      expect(readFileSync(marker, "utf8")).toBe("3 fsap-new\n")
+      expect(readFileSync(marker, "utf8")).toBe("layout-3 fsap-new\n")
+      // A release before the sandbox reads no layout from it, so after a
+      // rollback it empties its cache and writes its own layout (2).
+      expect(
+        Number.parseInt(readFileSync(marker, "utf8").trim(), 10) >= 2,
+      ).toBe(false)
     }
     await expect(reset("fsap-new")).resolves.toEqual({ reset: false })
   })
 
   it("refuses a layout file that names a layout above the layout of the code", async () => {
-    writeFileSync(marker, "4\n")
+    writeFileSync(marker, "layout-4\n")
     await expect(
       resetCacheForLayout({ markerPath: marker, dirs: [root] }),
     ).rejects.toThrow(/above the layout 3/)
@@ -380,7 +419,7 @@ describe("resetCacheForLayout", () => {
       resetCacheForLayout({ markerPath: marker, dirs: [root] }),
     ).resolves.toEqual({ reset: true })
     expect(existsSync(join(cache, "org_a"))).toBe(false)
-    expect(readFileSync(marker, "utf8").trim()).toBe("3")
+    expect(readFileSync(marker, "utf8").trim()).toBe("layout-3")
   })
 
   it("refuses a relative or root directory and deletes nothing", async () => {

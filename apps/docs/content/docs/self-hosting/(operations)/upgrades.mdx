@@ -519,6 +519,20 @@ A Workspace that you upgraded keeps its new format.
 A release that knows only older formats shows that Workspace as read-only
 (`format_ahead`).
 
+### Roll back codesearch to a release before the checkout sandbox
+
+A release before the checkout sandbox runs indexers that can write all of
+the codesearch data. After a rollback to such a release, that release empties
+its cache at its first start, and the next upgrade empties the data again.
+Before you upgrade again, also give codesearch a new, empty data location:
+
+- Docker Compose: change the name of the codesearch data volume (for
+  example `codesearch_data_v3` to `codesearch_data_v3b`).
+- If you set `REPO_CACHE_DIR` or `ZOEKT_INDEX_DIR`: set new, empty paths and
+  a new `CODESEARCH_DATA_TOKEN`.
+- AWS CDK: you do not do a step. The previous `@ctxpipe/aws-cdk` version
+  mounts the old EFS folder, not the new one.
+
 <Callout type="warn" title="Backups define rollback quality">
   A code rollback without a database restore is not always safe. Take a backup
   before you run migrations. Test the restore in an environment like your

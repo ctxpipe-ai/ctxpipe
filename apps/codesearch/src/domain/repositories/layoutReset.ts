@@ -117,6 +117,7 @@ export async function resetDataForLayout(
     ...zoektDirs,
   ])
   await removeIfNotFolder(checkoutLocksDir(paths.repoCacheDir))
+  await removeLockEntriesButFiles(checkoutLocksDir(paths.repoCacheDir))
   const result = await resetCacheForLayout({
     markerPath: layoutFilePath(paths.repoCacheDir),
     token,
@@ -196,6 +197,19 @@ async function removeIfNotFolder(path: string): Promise<void> {
   if (stats && !stats.isDirectory()) await removeTree(path)
 }
 
+/**
+ * Removes each entry of the checkout locks folder that is not a regular file.
+ * The reset keeps the folder as it is (another task can hold a lock in it),
+ * and root opens each lock file for its `flock`: a symlink there would make
+ * it open its target.
+ */
+async function removeLockEntriesButFiles(dir: string): Promise<void> {
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    const stats = await lstat(join(dir, name)).catch(() => undefined)
+    if (stats && !stats.isFile()) await removeTree(join(dir, name))
+  }
+}
+
 /** A staged claim (`<scope name>.<uuid>.tmp`) is a claim of another task. */
 function isStagedClaim(name: string): boolean {
   return /^[0-9a-f]{64}\.[0-9a-f-]{36}\.tmp$/.test(name)
@@ -237,8 +251,13 @@ export async function resetCacheForLayout(input: {
   within?: string[]
 }): Promise<{ reset: boolean }> {
   const marker = await readFile(input.markerPath, "utf8").catch(() => "")
-  const [number = "", markerToken] = marker.trim().split(/\s+/)
-  const layout = Number.parseInt(number, 10)
+  const [word = "", markerToken] = marker.trim().split(/\s+/)
+  // `layout-<n>`: a release before the sandbox reads the layout file with
+  // `parseInt`, which gives no number for it. After a rollback, that release
+  // thus empties its cache and writes its own layout (2), and the next start
+  // of this release does the full reset. A bare number is the format of
+  // such a release (layout 2 at most).
+  const layout = Number(/^layout-(\d+)$/.exec(word)?.[1] ?? 0)
   // With a token, a layout file without it is from an older writer: reset.
   const trusted = !input.token || markerToken === input.token
   // A layout above the layout of this code is not from a release of
@@ -291,7 +310,7 @@ export async function resetCacheForLayout(input: {
   await mkdir(dirname(input.markerPath), { recursive: true })
   await writeFile(
     input.markerPath,
-    `${[CACHE_LAYOUT, input.token].filter(Boolean).join(" ")}\n`,
+    `${[`layout-${CACHE_LAYOUT}`, input.token].filter(Boolean).join(" ")}\n`,
   )
   log.info({
     step: "codesearch.cache_layout_reset",
