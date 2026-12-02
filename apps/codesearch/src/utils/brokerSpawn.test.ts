@@ -139,7 +139,9 @@ describe("the spawn sites of codesearch", () => {
       if (!/\.ts$/.test(file)) continue
       const text = await readFile(join(src, file), "utf8")
       const test = /\.test\.ts$/.test(file) || file.startsWith(`test${"/"}`)
-      if (!test && /test\/directSandbox\.js"/.test(text))
+      // A test helper can set the start path when it loads: no production
+      // file imports one.
+      if (!test && /from "(?:\.\.?\/)+test\//.test(text))
         found.push(`${file} imports`)
       if (!test && /(?<!function )\buseSandboxRunner\(/.test(text))
         found.push(`${file} sets`)
