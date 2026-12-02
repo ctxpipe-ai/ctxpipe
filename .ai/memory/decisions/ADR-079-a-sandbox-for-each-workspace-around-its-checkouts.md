@@ -234,7 +234,7 @@ The filter of each job has an allow-list for sockets: only AF_UNIX. It refuses t
 - The codesearch image ships `rust-src` for its Rust toolchain ([CTX-1861](https://linear.app/ctxpipe/issue/CTX-1861), [#1277](https://github.com/ctxpipe-ai/ctxpipe/pull/1277)). It is part of the toolchain, not a dependency.
 - **Each indexer indexes or skips cleanly, with no network.** When an indexer cannot index without its dependencies, the phase emits the skip event `codesearch.index.scip.skipped` ([CTX-1862](https://linear.app/ctxpipe/issue/CTX-1862)) with a reason. It never reports a failure for a missing dependency, and it never tries the network:
   - scip-java: a build that cannot resolve gives the skip reason `build_failed`.
-  - scip-dotnet and scip-clang: the clean skip `sandbox_unsupported`, with no run (CTX-1891). Each needs a temp folder that all jobs share, and the sandbox gives none. [CTX-1928](https://linear.app/ctxpipe/issue/CTX-1928) can give each SCIP job a scratch grant for that folder.
+  - scip-dotnet and scip-clang: the clean skip `sandbox_unsupported`, with no run (CTX-1891). Each needs a temp folder that all jobs share, and the sandbox gives none. The image has no .NET SDK, scip-dotnet or scip-clang until then. [CTX-1928](https://linear.app/ctxpipe/issue/CTX-1928) can give each SCIP job a scratch grant for that folder, and adds them back.
   - scip-php: a repository with no `vendor/` gives a skip.
   - Dart: the package config of the own packages of the repository (CTX-1862).
   - Rust, Go, Python, TypeScript and JavaScript: they index with no network. Rust (`cargo metadata`) must not need the registry, and Go runs with `GOPROXY=off` and `GOTOOLCHAIN=local`.
