@@ -1,4 +1,3 @@
-import { readStreamTail } from "../domain/indexing/streamTail.js"
 import type {
   SandboxJob,
   SandboxResult,
@@ -21,15 +20,16 @@ export async function runDirect(job: SandboxJob): Promise<SandboxResult> {
     stderr: "pipe",
   })
   const tailBytes = job.outputTailBytes ?? 64 * 1024
+  // The output of a test job is small: read it whole, keep the tail.
   const [stdout, stderr, exitCode] = await Promise.all([
-    readStreamTail(subprocess.stdout, tailBytes),
-    readStreamTail(subprocess.stderr, tailBytes),
+    new Response(subprocess.stdout).text(),
+    new Response(subprocess.stderr).text(),
     subprocess.exited,
   ])
   return {
     exitCode,
-    stdout,
-    stderr,
+    stdout: stdout.slice(-tailBytes),
+    stderr: stderr.slice(-tailBytes),
     overMemoryLimit: false,
     peakRssMb: 0,
   }
