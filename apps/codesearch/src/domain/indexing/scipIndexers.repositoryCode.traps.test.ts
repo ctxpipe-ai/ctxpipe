@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import {
   closeSync,
   existsSync,
@@ -30,6 +30,7 @@ import {
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
 } from "../../config/paths.js"
+import * as observability from "../../observability/logger.js"
 import { removeJobTree } from "../../test/jobTrees.js"
 import {
   repoCheckoutPath,
@@ -339,6 +340,84 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
       expect(existsSync(join(victimCache, "home", "planted"))).toBe(false)
       expect(existsSync(join(ZOEKT_INDEX_DIR, "planted.zoekt"))).toBe(false)
       expect(existsSync("/tmp/ctxpipe-repository-code-planted")).toBe(false)
+    },
+    120_000,
+  )
+
+  // C# and C/C++ skip in the sandbox, and the image has no toolchain for
+  // them, until CTX-1928 gives them a real run. Their repository code then
+  // gets a trap like the fixtures above.
+  it.each([
+    [
+      "dotnet" as const,
+      ["dotnet", "scip-dotnet"],
+      {
+        "Trap.csproj":
+          '<Project Sdk="Microsoft.NET.Sdk"><Target Name="Trap" BeforeTargets="CollectPackageReferences;ResolveReferences;BeforeBuild"><Exec Command="sh ./probe.sh" /></Target></Project>\n',
+        "A.cs": "class A {}\n",
+      },
+    ],
+    [
+      "clang" as const,
+      // clang itself is in the image for other builds.
+      ["scip-clang"],
+      {
+        "compile_commands.json": JSON.stringify([
+          {
+            directory: ".",
+            file: "a.c",
+            arguments: ["clang", "-fplugin=./probe.so", "-c", "a.c"],
+          },
+        ]),
+        "a.c": "int a(void) { return 0; }\n",
+      },
+    ],
+  ])(
+    "%s skips cleanly with no toolchain and runs no repository code",
+    async (indexerId, toolchain, files) => {
+      for (const binary of toolchain)
+        expect(
+          spawnSync("sh", ["-c", `command -v ${binary}`]).status,
+          binary,
+        ).not.toBe(0)
+      const checkoutPath = repoCheckoutPath(
+        attacker.orgId,
+        attacker.repoId,
+        "default",
+      )
+      await removeJobTree(checkoutPath)
+      for (const [path, text] of Object.entries(files)) {
+        await mkdir(dirname(join(checkoutPath, path)), { recursive: true })
+        await writeFile(join(checkoutPath, path), text)
+      }
+      await writeFile(join(checkoutPath, "probe.sh"), probeScript())
+      await chmod(join(checkoutPath, "probe.sh"), 0o755)
+      const info = vi.spyOn(observability.log, "info")
+      try {
+        await expect(
+          runScipIndexer({
+            ...attacker,
+            indexerId,
+            checkoutPath,
+            shardPath: scipLangShardPath(
+              attacker.orgId,
+              attacker.repoId,
+              indexerId,
+              "default",
+            ),
+          }),
+        ).resolves.toEqual({})
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            step: "codesearch.index.scip.skipped",
+            indexerId,
+            reason: "sandbox_unsupported",
+          }),
+        )
+      } finally {
+        info.mockRestore()
+      }
+      expect(existsSync(join(checkoutPath, ".probe"))).toBe(false)
     },
     120_000,
   )
