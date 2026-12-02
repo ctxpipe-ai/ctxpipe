@@ -320,6 +320,23 @@ export class CtxPipe extends Construct {
         },
       }),
     )
+    // No principal can mount the root of the file system: each mount goes
+    // through an access point. The codesearch role may use only its own
+    // access point (its allow in the task definitions).
+    dataPlane.resources.codesearchFileSystem.addToResourcePolicy(
+      new iam.PolicyStatement({
+        effect: iam.Effect.DENY,
+        principals: [new iam.AnyPrincipal()],
+        actions: [
+          "elasticfilesystem:ClientMount",
+          "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess",
+        ],
+        conditions: {
+          Null: { "elasticfilesystem:AccessPointArn": "true" },
+        },
+      }),
+    )
 
     const ingress = new IngressConstruct(this, "Ingress", {
       networking: networking.resources,

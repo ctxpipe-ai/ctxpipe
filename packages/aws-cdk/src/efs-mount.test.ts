@@ -328,7 +328,7 @@ describe("The data token of layout 3", () => {
 })
 
 describe("The codesearch role of layout 3", () => {
-  it("denies the file system to each principal but the new codesearch role and the removal of the old root", () => {
+  it("denies the file system to each principal but the new codesearch role and the removal of the old root, and each mount without an access point", () => {
     const template = synthCtxPipe()
     const roles = template.findResources("AWS::IAM::Role")
     const role = findResourceByIdFragment(roles, "CodesearchTaskRoleV3")
@@ -352,6 +352,19 @@ describe("The codesearch role of layout 3", () => {
                   { "Fn::GetAtt": [removal?.[0], "Arn"] },
                 ],
               },
+            },
+          }),
+          // A mount of the file system root, with no access point.
+          Match.objectLike({
+            Effect: "Deny",
+            Principal: { AWS: "*" },
+            Action: [
+              "elasticfilesystem:ClientMount",
+              "elasticfilesystem:ClientWrite",
+              "elasticfilesystem:ClientRootAccess",
+            ],
+            Condition: {
+              Null: { "elasticfilesystem:AccessPointArn": "true" },
             },
           }),
         ]),
