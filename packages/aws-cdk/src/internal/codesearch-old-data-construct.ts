@@ -103,7 +103,7 @@ export class CodesearchOldDataConstruct extends Construct {
       timeout: cdk.Duration.hours(1),
       stopOnDelete: { clusterArn: props.networking.cluster.clusterArn },
     })
-    const run = (this.run = new cdk.CustomResource(this, "Run", {
+    this.run = new cdk.CustomResource(this, "Run", {
       serviceToken: provider.serviceToken,
       serviceTimeout: cdk.Duration.hours(1),
       properties: {
@@ -122,6 +122,6 @@ export class CodesearchOldDataConstruct extends Construct {
         // old root again, so the task stops.
         StopOnDelete: "true",
       },
-    }))
+    })
   }
 }

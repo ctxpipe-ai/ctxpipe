@@ -149,7 +149,7 @@ export class TaskDefinitionsConstruct extends Construct {
         },
       },
     })
-    props.dataPlane.codesearchFileSystem.grantReadWrite(codesearchTask.taskRole)
+    // Only through the access point: no grant of the file system root.
     codesearchTask.taskRole.addToPrincipalPolicy(
       new iam.PolicyStatement({
         // ClientRootAccess: the root broker changes the owners of the files

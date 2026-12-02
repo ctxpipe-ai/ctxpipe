@@ -67,7 +67,7 @@ describe("Codesearch EFS mount", () => {
     })
   })
 
-  it("grants codesearch task role EFS client permissions scoped to the access point", () => {
+  it("grants the codesearch task role EFS client permissions only through its access point", () => {
     const template = synthCtxPipe()
     const policies = template.findResources("AWS::IAM::Policy")
     const codesearchTaskPolicy = Object.values(policies).find((resource) => {
@@ -97,6 +97,14 @@ describe("Codesearch EFS mount", () => {
     })
 
     expect(accessPointScopedStatement).toBeDefined()
+    // Each EFS allow of the role holds the condition: a mount of the file
+    // system root is denied.
+    const efsStatements = (statements ?? []).filter((statement) =>
+      ([] as unknown[])
+        .concat(statement.Action)
+        .some((action) => String(action).startsWith("elasticfilesystem:")),
+    )
+    expect(efsStatements).toEqual([accessPointScopedStatement])
   })
 
   it("gives EFS root access to the codesearch task role and the one-time removal of the old data only", () => {

@@ -489,7 +489,7 @@ describe("structural search path containment", () => {
             limit: 100,
           })
         const files = (await search({ paths, globs })).map((match) =>
-          relative(checkoutPath, String(match.file)),
+          String(match.file),
         )
         const whole = await search({ paths: ["."], globs: [] })
 

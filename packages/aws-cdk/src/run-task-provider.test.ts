@@ -14,18 +14,25 @@ import {
 } from "vitest"
 
 import { isCompleteSource, onEventSource } from "./internal/run-task-provider"
+import describedExit0 from "./recordings/ecs/describetasks-exit0.json"
+import describedRunning from "./recordings/ecs/describetasks-running.json"
+import ranExit0 from "./recordings/ecs/runtask-exit0.json"
+import ranRunning from "./recordings/ecs/runtask-running.json"
 
 // The handlers run as Lambda runs them, with the real `@aws-sdk/client-ecs`.
 // msw answers the ECS API at the HTTP level.
 //
-// The task answers below are written by hand: this repository has no
-// recording of RunTask and DescribeTasks of a stack yet. Each one is
-// marked. Replace the marked healthy answers with a recording of a sandbox
-// stack (lessons-learned "AWS test fakes replay answers from a real stack").
+// The ECS answers of a healthy task are recorded from real Fargate calls in
+// the self-host sandbox account (2026-12-02), then sanitized: each id,
+// account, address and name of the account is a placeholder
+// (`src/recordings/ecs/`). The failure states that a healthy stack cannot
+// show are changed copies of a recorded task, and say so.
 
-const region = "us-east-1"
-const cluster = `arn:aws:ecs:${region}:111111111111:cluster/c`
-const taskArn = `arn:aws:ecs:${region}:111111111111:task/c/0123456789abcdef`
+const region = "us-west-2"
+const [runningTask] = describedRunning.tasks
+const [exitedTask] = describedExit0.tasks
+const cluster = runningTask?.clusterArn as string
+const taskArn = runningTask?.taskArn as string
 
 let answer: Record<string, unknown> = {}
 const sent: string[] = []
@@ -35,10 +42,18 @@ const server = setupServer(
     const action = request.headers.get("x-amz-target")?.split(".")[1] ?? ""
     sent.push(action)
     bodies.push((await request.json()) as Record<string, unknown>)
-    // Written by hand: the task of the provider that ListTasks finds.
+    // Made from the recorded task: ListTasks names it, StopTask gives it.
     if (action === "ListTasks") answer = { taskArns: [taskArn] }
-    if (action === "StopTask") answer = { task: { taskArn } }
-    return HttpResponse.json(answer, {
+    if (action === "StopTask")
+      answer = { task: { ...runningTask, desiredStatus: "STOPPED" } }
+    // The recordings are AWS CLI output, with ISO times. The ECS API sends
+    // each time as epoch seconds.
+    const wire = JSON.parse(JSON.stringify(answer), (key, value) =>
+      key.endsWith("At") && typeof value === "string"
+        ? Date.parse(value) / 1000
+        : value,
+    )
+    return HttpResponse.json(wire, {
       headers: { "content-type": "application/x-amz-json-1.1" },
     })
   }),
@@ -92,16 +107,15 @@ const waitEvent = (minutesAgo: number, limitSeconds?: number) => ({
   },
 })
 
-/** A DescribeTasks answer with one task. */
-const described = (task: Record<string, unknown>) => ({
-  tasks: [{ taskArn, clusterArn: cluster, ...task }],
+/** A failure state: the recorded stopped task, with `change` (by hand). */
+const failed = (change: Record<string, unknown>) => ({
+  tasks: [{ ...exitedTask, ...change }],
   failures: [],
 })
 
 describe("the task provider of the CDK", () => {
   it("reports success with a log line when the task still runs at the wait limit", async () => {
-    // Written by hand (healthy state): a running task.
-    answer = described({ lastStatus: "RUNNING", desiredStatus: "RUNNING" })
+    answer = describedRunning
     const { exports, log } = load(isCompleteSource("codesearch-old-data"))
     await expect(
       exports["isComplete"]?.(waitEvent(46, 45 * 60)),
@@ -118,8 +132,7 @@ describe("the task provider of the CDK", () => {
   })
 
   it("keeps waiting before the limit, and with no limit (migrate)", async () => {
-    // Written by hand (healthy state): a running task.
-    answer = described({ lastStatus: "RUNNING", desiredStatus: "RUNNING" })
+    answer = describedRunning
     const { exports } = load(isCompleteSource("migrate"))
     await expect(
       exports["isComplete"]?.(waitEvent(10, 45 * 60)),
@@ -130,26 +143,20 @@ describe("the task provider of the CDK", () => {
   })
 
   it("fails for a task that did not start, and for a container with no exit code", async () => {
-    // Written by hand (failure states that a healthy stack cannot show).
-    for (const stopped of [
+    // Failure states that a healthy stack cannot show, by hand.
+    const [container] = exitedTask?.containers ?? []
+    const { exitCode: _exit, ...noExitCode } = container ?? {}
+    for (const change of [
       {
-        lastStatus: "STOPPED",
         stopCode: "TaskFailedToStart",
         stoppedReason: "CannotPullContainerError",
-        containers: [{ name: "remove", lastStatus: "STOPPED" }],
+        containers: [noExitCode],
       },
-      {
-        lastStatus: "STOPPED",
-        containers: [{ name: "remove", lastStatus: "STOPPED" }],
-      },
-      {
-        lastStatus: "STOPPED",
-        stopCode: "EssentialContainerExited",
-        containers: [{ name: "remove", lastStatus: "STOPPED", exitCode: 1 }],
-      },
-      { lastStatus: "STOPPED", containers: [] },
+      { containers: [noExitCode] },
+      { containers: [{ ...container, exitCode: 1 }] },
+      { containers: [] },
     ]) {
-      answer = described(stopped)
+      answer = failed(change)
       const { exports } = load(isCompleteSource("x"))
       await expect(exports["isComplete"]?.(waitEvent(1))).rejects.toThrow(
         /The x task failed/,
@@ -158,13 +165,7 @@ describe("the task provider of the CDK", () => {
   })
 
   it("completes when each container exits with 0", async () => {
-    // Written by hand (healthy state): a task that ended with exit 0.
-    answer = described({
-      lastStatus: "STOPPED",
-      stopCode: "EssentialContainerExited",
-      stoppedReason: "Essential container in task exited",
-      containers: [{ name: "remove", lastStatus: "STOPPED", exitCode: 0 }],
-    })
+    answer = describedExit0
     const { exports } = load(isCompleteSource("x"))
     await expect(exports["isComplete"]?.(waitEvent(1))).resolves.toMatchObject({
       IsComplete: true,
@@ -218,5 +219,31 @@ describe("the task provider of the CDK", () => {
       ResourceProperties: { ClusterArn: cluster },
     })
     expect(sent).toEqual([])
+  })
+
+  it("starts the task with RunTask, and gives its ARN to the wait", async () => {
+    for (const ran of [ranRunning, ranExit0]) {
+      answer = ran
+      const { exports } = load(onEventSource("x"))
+      await expect(
+        exports["onEvent"]?.({
+          RequestType: "Create",
+          ResourceProperties: {
+            ClusterArn: cluster,
+            TaskDefinitionArn: ran.tasks[0]?.taskDefinitionArn,
+            SubnetIds: ["subnet-00000001"],
+            SecurityGroupIds: ["sg-00000001"],
+          },
+        }),
+      ).resolves.toMatchObject({
+        PhysicalResourceId: "ctxpipe-x",
+        Data: { ClusterArn: cluster, TaskArn: ran.tasks[0]?.taskArn },
+      })
+    }
+    expect(sent).toEqual(["RunTask", "RunTask"])
+    expect(bodies[0]).toMatchObject({
+      launchType: "FARGATE",
+      startedBy: "ctxpipe-x",
+    })
   })
 })
