@@ -309,9 +309,18 @@ The old data:
   `indexer_cache` with `docker volume rm` (`docker volume ls` shows their
   names with the project prefix).
 
-If you set `REPO_CACHE_DIR` or `ZOEKT_INDEX_DIR` yourself, give new, empty
-paths for this release. Do not use the paths of an older release: data that
-an indexer wrote there before the checkout sandbox is not trusted.
+If you set `REPO_CACHE_DIR` or `ZOEKT_INDEX_DIR` yourself, do these steps
+before you upgrade:
+
+1. Make a new random value, for example with `openssl rand -hex 16`.
+2. Set `CODESEARCH_DATA_TOKEN` to this value in the codesearch environment.
+   Keep the same value for each later deploy.
+
+Codesearch does not start when you set one of these paths without
+`CODESEARCH_DATA_TOKEN`. At the first start with the token, codesearch
+empties its folders in these paths: data that an indexer wrote there before
+the checkout sandbox is not trusted. If you change the token, codesearch
+empties them again. Give new, empty paths if you can.
 
 ## The switch to the knowledge plane
 

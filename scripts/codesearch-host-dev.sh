@@ -20,6 +20,8 @@ fi
 
 export ZOEKT_INDEX_DIR="$DATA/zoekt-index"
 export REPO_CACHE_DIR="$DATA/repo-cache"
+# Operator data paths need a data token. Only host dev writes $DATA.
+export CODESEARCH_DATA_TOKEN="host-dev"
 export ZOEKT_WEBSERVER_URL="http://127.0.0.1:6070"
 export PORT="${PORT:-3001}"
 ZOEKT_HOT="$DATA/zoekt-hot"

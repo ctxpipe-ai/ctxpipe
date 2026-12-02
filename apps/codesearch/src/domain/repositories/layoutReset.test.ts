@@ -160,12 +160,64 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: false,
+        token: "op-token",
       }),
     ).resolves.toEqual({ reset: true })
     expect(filesBelow(root)).toEqual([
       "other-program.db",
       "repo-cache/.codesearch-layout",
     ])
+  })
+
+  it("refuses to start on an operator data path without a data token", async () => {
+    writeFileSync(join(cache, "planted"), "x")
+    for (const paths of [
+      // REPO_CACHE_DIR is set.
+      { onDataVolume: false },
+      // Only ZOEKT_INDEX_DIR is set.
+      { onDataVolume: true, operatorPaths: true },
+    ])
+      await expect(
+        resetDataForLayout({
+          repoCacheDir: cache,
+          zoektIndexDir: index,
+          ...paths,
+        }),
+      ).rejects.toThrow(/CODESEARCH_DATA_TOKEN/)
+    expect(existsSync(join(cache, "planted"))).toBe(true)
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  it("on an operator data path, fully resets the data under a layout file without the data token", async () => {
+    const start = () =>
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: index,
+        onDataVolume: false,
+        token: "op-token",
+      })
+    const scope = "c".repeat(64)
+    // A layout file that an older writer forged: no token, a wrong one,
+    // and a layout above this one.
+    for (const forged of ["3\n", "3 other-token\n", "4\n", "4 other-token\n"]) {
+      const planted = [
+        `repo-cache/${scope}/shared.git/HEAD`,
+        "repo-cache/.scope-key",
+        `indexer-cache/${scope}/cache/a`,
+        `indexer-cache/.scope-gids/scopes/${scope}`,
+        "zoekt-index/repo_a_v16.00000.zoekt",
+        "zoekt-hot/repo_a_v16.00000.zoekt",
+      ]
+      for (const path of planted) {
+        mkdirSync(dirname(join(root, path)), { recursive: true })
+        writeFileSync(join(root, path), "planted")
+      }
+      writeFileSync(marker, forged)
+      await expect(start()).resolves.toEqual({ reset: true })
+      expect(filesBelow(root)).toEqual(["repo-cache/.codesearch-layout"])
+      expect(readFileSync(marker, "utf8")).toBe("3 op-token\n")
+    }
+    await expect(start()).resolves.toEqual({ reset: false })
   })
 
   it("removes at each start the entries of an older layout in the cache roots", async () => {

@@ -44,6 +44,14 @@ export const VOLUME_LOCK_PATH = volumeLockPath(REPO_CACHE_DIR)
 export const ON_DATA_VOLUME = process.env["REPO_CACHE_DIR"] === undefined
 
 /**
+ * True when the operator sets a data path (`REPO_CACHE_DIR` or
+ * `ZOEKT_INDEX_DIR`). An older release could write to that path, so the
+ * start needs `CODESEARCH_DATA_TOKEN` (`resetDataForLayout`).
+ */
+export const OPERATOR_DATA_PATHS =
+  !ON_DATA_VOLUME || process.env["ZOEKT_INDEX_DIR"] !== undefined
+
+/**
  * The caches of the SCIP indexers, one folder for each repository: sibling
  * `indexer-cache` of the repository cache, so it is on the data volume.
  */

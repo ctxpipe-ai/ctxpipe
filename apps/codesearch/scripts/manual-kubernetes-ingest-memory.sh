@@ -280,6 +280,7 @@ docker run \
   -e AUTH_SECRET \
   -e ZOEKT_INDEX_DIR=/gate/data/zoekt-index \
   -e REPO_CACHE_DIR=/gate/data/repo-cache \
+  -e CODESEARCH_DATA_TOKEN=memory-gate \
   --entrypoint /gate/run-with-memory-sampler.sh \
   "${IMAGE}"
 status=$?

@@ -13,6 +13,7 @@ import {
   indexerCacheDirOf,
   layoutFilePath,
   ON_DATA_VOLUME,
+  OPERATOR_DATA_PATHS,
   REPO_CACHE_DIR,
   scopeKeyPath,
   STAGED_SCOPE_KEY,
@@ -48,6 +49,12 @@ const CACHE_LAYOUT = 3
  * keep only the scope folders and the files of codesearch
  * (`removeForeignEntries`).
  *
+ * An operator data path (`operatorPaths`) can hold the data of an older
+ * release, and no file there can prove which release wrote it. Thus the
+ * start needs `CODESEARCH_DATA_TOKEN`, a value that no older writer knew,
+ * and refuses to start without it. A layout file without that token gets
+ * the full reset.
+ *
  * The reset keeps only the files that a running task can hold: the volume
  * lock, the checkout locks and a staged gid claim. It removes the scope key:
  * no task of layout 3 wrote a key before the reset, so a key there is from
@@ -59,6 +66,8 @@ export async function resetDataForLayout(
     repoCacheDir: string
     zoektIndexDir: string
     onDataVolume: boolean
+    /** An operator sets a data path. Default: `!onDataVolume`. */
+    operatorPaths?: boolean
     /** Default: `indexerCacheDirOf(repoCacheDir)`. */
     indexerCacheDir?: string
     /** Default: `CODESEARCH_DATA_TOKEN` (`resetCacheForLayout`). */
@@ -67,8 +76,16 @@ export async function resetDataForLayout(
     repoCacheDir: REPO_CACHE_DIR,
     zoektIndexDir: ZOEKT_INDEX_DIR,
     onDataVolume: ON_DATA_VOLUME,
+    operatorPaths: OPERATOR_DATA_PATHS,
   },
 ): Promise<{ reset: boolean }> {
+  const token = paths.token ?? process.env["CODESEARCH_DATA_TOKEN"]
+  if ((paths.operatorPaths ?? !paths.onDataVolume) && !token) {
+    const message =
+      "REPO_CACHE_DIR or ZOEKT_INDEX_DIR is set, but CODESEARCH_DATA_TOKEN is not. Set CODESEARCH_DATA_TOKEN to a value that no older release of codesearch knew (see the upgrade guide)."
+    log.error({ step: "codesearch.cache_layout_reset_refused", message })
+    throw new Error(message)
+  }
   const roots = {
     repoCacheDir: paths.repoCacheDir,
     indexerCacheDir:
@@ -86,7 +103,7 @@ export async function resetDataForLayout(
   const claims = scopeClaimsDir(roots)
   const result = await resetCacheForLayout({
     markerPath: layoutFilePath(paths.repoCacheDir),
-    token: paths.token ?? process.env["CODESEARCH_DATA_TOKEN"],
+    token,
     dirs: paths.onDataVolume
       ? [
           dataDir,

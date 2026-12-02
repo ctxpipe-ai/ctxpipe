@@ -427,6 +427,7 @@ describe("the layout reset and the clone phase", () => {
         zoektIndexDir: join(own, "zoekt-index"),
         indexerCacheDir: join(own, "indexer-cache"),
         onDataVolume: false,
+        token: "test-token",
       })
 
     await expect(start()).resolves.toEqual({ reset: true })
