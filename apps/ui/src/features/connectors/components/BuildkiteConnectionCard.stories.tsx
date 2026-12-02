@@ -222,6 +222,19 @@ export const Remove = meta.story({
       within(dialog).getByRole("button", { name: "Remove connector" }),
     )
     await waitFor(() => expect(deleted).toHaveBeenCalledWith(connectionId))
+    // The play ends on the card as a pointer user sees it: no focus ring
+    // (CTX-1619). When the dialog closes, React Aria returns focus to the
+    // element that had it when the dialog opened. That is the menu item
+    // (then the focus goes to the body) or the actions button (the Base UI
+    // menu returned focus to it first), and the order is not fixed. A focus
+    // by code can show the focus ring of the button. Thus wait until the
+    // dialog is gone and React Aria has returned focus (one animation frame
+    // later), then remove the focus.
+    await waitFor(() => expect(body.queryByRole("alertdialog")).toBeNull())
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    const focused = canvasElement.ownerDocument.activeElement
+    if (focused instanceof HTMLElement) focused.blur()
   },
 })
 
