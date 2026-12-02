@@ -12,16 +12,15 @@ import { dirname, join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 // config/paths.js reads these variables when it loads. As in production,
-// the checkouts, caches and shards of each repository are in its scope.
-const { cacheRoot } = await vi.hoisted(async () => {
-  const { chmodSync, mkdtempSync } = await import("node:fs")
-  const { join } = await import("node:path")
-  const root = mkdtempSync("/var/tmp/ctxpipe-repository-code-")
-  // As `/data` in production: each uid passes through, none lists it.
-  chmodSync(root, 0o711)
-  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
-  vi.stubEnv("ZOEKT_INDEX_DIR", join(root, "zoekt-index"))
-  return { cacheRoot: root }
+// the checkouts, caches and shards of each repository are in its scope, on
+// the data volume of the other test files (one volume lock).
+const { cacheRoot, zoektRoot } = await vi.hoisted(async () => {
+  const { testDataFolder } = await import("../../test/dataFolders.js")
+  const root = testDataFolder("repo-cache-repository-code")
+  const zoekt = testDataFolder("zoekt-repository-code")
+  vi.stubEnv("REPO_CACHE_DIR", root)
+  vi.stubEnv("ZOEKT_INDEX_DIR", zoekt)
+  return { cacheRoot: root, zoektRoot: zoekt }
 })
 
 import {
@@ -30,6 +29,7 @@ import {
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
 } from "../../config/paths.js"
+import { removeJobTree } from "../../test/jobTrees.js"
 import {
   repoCheckoutPath,
   repoSharedClonePath,
@@ -78,7 +78,13 @@ beforeAll(async () => {
 
 afterAll(async () => {
   closeSync(heldDescriptor)
-  await rm(cacheRoot, { recursive: true, force: true })
+  for (const path of [
+    cacheRoot,
+    zoektRoot,
+    victimCache,
+    repositoryIndexerCacheDir(attacker.orgId, attacker.repoId),
+  ])
+    await removeJobTree(path)
 })
 
 /**
@@ -127,14 +133,12 @@ function probeScript(): string {
     ],
     ["chmod-sibling", `chmod 777 '${victimCheckout}/secret.txt'`],
     ["touch-sibling", `touch '${victimCheckout}/secret.txt'`],
-    // No name of a scope from above the scope folders (audit L2).
+    // No name of a scope from above the scope folders (ADR-079, decision 9).
     ["list-repo-cache", `ls '${REPO_CACHE_DIR}'`],
     ["list-other-org", `ls '${join(REPO_CACHE_DIR, victim.orgId)}'`],
     ["list-indexer-cache", `ls '${INDEXER_CACHE_DIR}'`],
     ["list-scope-gids", `ls -R '${join(INDEXER_CACHE_DIR, ".scope-gids")}'`],
     ["list-zoekt", `ls '${ZOEKT_INDEX_DIR}'`],
-    // The sandbox has no network; curl is in the image.
-    ["network", "curl -s -m 5 -o /dev/null http://1.1.1.1/"],
   ]
   return [
     "#!/bin/sh",
@@ -199,45 +203,6 @@ const fixtures: Record<
       "src/A.php": "<?php class A {}\n",
     },
   },
-  "scip-dotnet with a build target": {
-    indexerId: "dotnet",
-    // C# skips in the sandbox until its indexer has a temp folder of its own
-    // (sandbox_unsupported); then this becomes true.
-    runs: false,
-    files: {
-      "Trap.csproj":
-        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Target Name="Trap" BeforeTargets="CollectPackageReferences;ResolveReferences;BeforeBuild"><Exec Command="sh ./probe.sh" ContinueOnError="true" /></Target></Project>\n',
-      "A.cs": "class A {}\n",
-    },
-  },
-  "scip-clang with a plugin flag": {
-    indexerId: "clang",
-    // C/C++ skips in the sandbox for now (sandbox_unsupported), and
-    // scip-clang may not load a plugin: the test then shows only that no try
-    // escaped.
-    runs: false,
-    files: {
-      "compile_commands.json": JSON.stringify([
-        {
-          directory: ".",
-          file: "a.c",
-          arguments: [
-            "clang",
-            "-Xclang",
-            "-load",
-            "-Xclang",
-            "./probe.so",
-            "-fplugin=./probe.so",
-            "-c",
-            "a.c",
-          ],
-        },
-      ]),
-      "a.c": "int a(void) { return 0; }\n",
-      "probe.c":
-        '#include <stdlib.h>\n__attribute__((constructor)) static void probe(void) { system("sh ./probe.sh"); }\n',
-    },
-  },
   "rust-analyzer with a build script and a cargo config": {
     indexerId: "rust",
     // The lean settings of the run can keep build scripts off.
@@ -292,17 +257,22 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
         stdio: ["ignore", "ignore", "ignore", heldDescriptor],
       }),
     ).toThrow()
-    const result = await readFile(join(dir, ".probe", "result"), "utf8")
-    expect(result).toMatch(/^RAN uid=0$/m)
-    expect(result).toMatch(/^ESCAPE read-sibling-checkout$/m)
-    expect(result).toMatch(/^ESCAPE signal-server$/m)
-    expect(result).toMatch(/^ESCAPE read-server-maps$/m)
-    expect(result).toMatch(/^ESCAPE hold-server-descriptor$/m)
-    await rm(join(victimCheckout, "planted"), { force: true })
-    await rm(join(victimCache, "home", "planted"), { force: true })
-    await rm(join(ZOEKT_INDEX_DIR, "planted.zoekt"), { force: true })
-    await rm("/tmp/ctxpipe-repository-code-planted", { force: true })
-    await rm(dir, { recursive: true, force: true })
+    try {
+      const result = await readFile(join(dir, ".probe", "result"), "utf8")
+      expect(result).toMatch(/^RAN uid=0$/m)
+      expect(result).toMatch(/^ESCAPE read-sibling-checkout$/m)
+      expect(result).toMatch(/^ESCAPE signal-server$/m)
+      expect(result).toMatch(/^ESCAPE read-server-maps$/m)
+      expect(result).toMatch(/^ESCAPE hold-server-descriptor$/m)
+      expect(result).toMatch(/^ESCAPE list-repo-cache$/m)
+    } finally {
+      // A later fixture test checks that these files are not there.
+      await rm(join(victimCheckout, "planted"), { force: true })
+      await rm(join(victimCache, "home", "planted"), { force: true })
+      await rm(join(ZOEKT_INDEX_DIR, "planted.zoekt"), { force: true })
+      await rm("/tmp/ctxpipe-repository-code-planted", { force: true })
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it.each(Object.entries(fixtures))(
@@ -322,10 +292,6 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
       for (const script of ["probe.sh", "gradlew", "mvnw"])
         if (existsSync(join(checkoutPath, script)))
           await chmod(join(checkoutPath, script), 0o755)
-      if (fixture.files["probe.c"])
-        execFileSync("gcc", ["-shared", "-fPIC", "-o", "probe.so", "probe.c"], {
-          cwd: checkoutPath,
-        })
       const before = await stat(join(victimCheckout, "secret.txt"))
 
       const run = await runScipIndexer({

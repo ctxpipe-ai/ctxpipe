@@ -1,9 +1,12 @@
 import { spawn, spawnSync } from "node:child_process"
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createConnection } from "node:net"
 import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { testDataFolder } from "../../test/dataFolders.js"
+import { removeJobTree } from "../../test/jobTrees.js"
 
 /*
  * ADR-079, decisions 8 and 9: the real start path and the real job path of
@@ -16,11 +19,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 const src = join(import.meta.dirname, "..", "..")
 let root: string
 let launcher: string
+const dataFolders: string[] = []
 
 beforeAll(async () => {
-  // As `/data` in production: each uid passes through, none lists it.
+  // The launcher and the child scripts; only root runs them.
   root = await mkdtemp("/var/tmp/ctxpipe-real-path-")
-  await chmod(root, 0o711)
   launcher = join(root, "no-landlock")
   await writeFile(
     `${launcher}.c`,
@@ -48,18 +51,32 @@ int main(int argc, char **argv) {
 })
 
 afterAll(async () => {
+  for (const path of dataFolders) await removeJobTree(path)
   await rm(root, { recursive: true, force: true })
 })
 
-/** The env of a codesearch child on the data volume `data`. */
-function childEnv(data: string, extra: Record<string, string> = {}) {
+/**
+ * The env of a codesearch child. Its data folders are in `/data`, so the
+ * child takes the volume lock of the other test files.
+ */
+function childEnv(extra: Record<string, string> = {}) {
+  const repoCache = testDataFolder("repo-cache-real-path")
+  const zoekt = testDataFolder("zoekt-real-path")
+  dataFolders.push(repoCache, zoekt)
   return {
     PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
     AUTH_SECRET: "trap-auth-secret-that-is-at-least-32-chars",
-    REPO_CACHE_DIR: join(data, "repo-cache"),
-    ZOEKT_INDEX_DIR: join(data, "zoekt-index"),
+    REPO_CACHE_DIR: repoCache,
+    ZOEKT_INDEX_DIR: zoekt,
     ...extra,
   }
+}
+
+/** The checkout that a child script of `jobScript` prints. */
+function checkoutOf(output: string): string {
+  const path = /^CHECKOUT (.+)$/m.exec(output)?.[1]
+  if (!path) throw new Error(`no checkout in the output:\n${output}`)
+  return path
 }
 
 /** Runs `argv` to its end, or stops it when `stopWhen` becomes true. */
@@ -107,7 +124,11 @@ function listens(port: number): Promise<boolean> {
   })
 }
 
-/** A child script that runs one job of `scope` in the sandbox. */
+/**
+ * Writes the child script `name`. The script prepares the scope of the org
+ * and the repository in its argv, makes the checkout, prints its path, and
+ * then runs `body`.
+ */
 async function jobScript(name: string, body: string): Promise<string> {
   const script = join(root, `${name}.ts`)
   await writeFile(
@@ -119,6 +140,7 @@ const [orgId, repoId] = process.argv.slice(2)
 const scopeGid = await prepareRepositoryScope(orgId, repoId)
 const checkout = repoCheckoutPath(orgId, repoId, "default")
 await (await import("node:fs/promises")).mkdir(checkout, { recursive: true })
+console.log("CHECKOUT " + checkout)
 ${body}
 `,
   )
@@ -127,13 +149,11 @@ ${body}
 
 describe("the start of codesearch", () => {
   async function start(prefix: string[]) {
-    const data = await mkdtemp(join(root, "data-"))
-    await chmod(data, 0o711)
     const port = 39_000 + Math.floor(Math.random() * 1000)
     let listened = false
     const result = await runChild(
       [...prefix, "bun", join(src, "server.ts")],
-      childEnv(data, { PORT: String(port) }),
+      childEnv({ PORT: String(port) }),
       async () => (listened ||= await listens(port)),
     )
     return { ...result, listened }
@@ -154,8 +174,6 @@ describe("the start of codesearch", () => {
 
 describe("a job of codesearch on a kernel without Landlock", () => {
   async function job(prefix: string[]) {
-    const data = await mkdtemp(join(root, "data-"))
-    await chmod(data, 0o711)
     const script = await jobScript(
       "closed",
       `try {
@@ -167,19 +185,9 @@ describe("a job of codesearch on a kernel without Landlock", () => {
     )
     const result = await runChild(
       [...prefix, "bun", script, "org_closed", "repo_closed"],
-      childEnv(data),
+      childEnv(),
     )
-    const ran = await stat(
-      join(
-        data,
-        "repo-cache",
-        "org_closed",
-        "repo_closed",
-        "checkouts",
-        "default",
-        "ran",
-      ),
-    ).then(
+    const ran = await stat(join(checkoutOf(result.output), "ran")).then(
       () => true,
       () => false,
     )
@@ -203,40 +211,27 @@ describe("two codesearch tasks on one data volume", () => {
   // A rolling deploy: while one task has a job uid in use, the other takes
   // no uid, so two jobs with one uid never run at the same time.
   it("never run jobs at the same time, also with the same job uid", async () => {
-    const data = await mkdtemp(join(root, "data-"))
-    await chmod(data, 0o711)
+    // Both tasks use the same data folders, as two tasks of one service.
+    const env = childEnv()
     const script = await jobScript(
       "task",
       `const result = await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["sh", "-c", "cut -d' ' -f1 /proc/uptime > start; id -u > uid; sleep 2; cut -d' ' -f1 /proc/uptime > end"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
 console.log("EXIT", result.exitCode)`,
     )
-    const first = runChild(
-      ["bun", script, "org_taska", "repo_taska"],
-      childEnv(data),
-    )
+    const first = runChild(["bun", script, "org_taska", "repo_taska"], env)
     await new Promise((done) => setTimeout(done, 300))
-    const second = runChild(
-      ["bun", script, "org_taskb", "repo_taskb"],
-      childEnv(data),
-    )
+    const second = runChild(["bun", script, "org_taskb", "repo_taskb"], env)
     const results = await Promise.all([first, second])
     for (const result of results)
       expect(result.output, result.output).toContain("EXIT 0")
-    const read = async (org: string, repo: string, file: string) =>
-      (
-        await readFile(
-          join(data, "repo-cache", org, repo, "checkouts", "default", file),
-          "utf8",
-        )
-      ).trim()
+    const checkouts = results.map((result) => checkoutOf(result.output))
+    const read = async (checkout: string, file: string) =>
+      Number((await readFile(join(checkout, file), "utf8")).trim())
     const [a, b] = await Promise.all(
-      [
-        ["org_taska", "repo_taska"],
-        ["org_taskb", "repo_taskb"],
-      ].map(async ([org, repo]) => ({
-        start: Number(await read(org as string, repo as string, "start")),
-        end: Number(await read(org as string, repo as string, "end")),
-        uid: Number(await read(org as string, repo as string, "uid")),
+      checkouts.map(async (checkout) => ({
+        start: await read(checkout, "start"),
+        end: await read(checkout, "end"),
+        uid: await read(checkout, "uid"),
       })),
     )
     if (!a || !b) throw new Error("no job record")
@@ -246,18 +241,8 @@ console.log("EXIT", result.exitCode)`,
     )
     for (const job of [a, b]) expect(job.uid).toBeGreaterThan(0)
     // Each file of the jobs went back to root.
-    const owner = await stat(
-      join(
-        data,
-        "repo-cache",
-        "org_taska",
-        "repo_taska",
-        "checkouts",
-        "default",
-        "uid",
-      ),
-    )
-    expect(owner.uid).toBe(0)
+    for (const checkout of checkouts)
+      expect((await stat(join(checkout, "uid"))).uid).toBe(0)
   }, 240_000)
 })
 
@@ -266,17 +251,12 @@ describe("a job that fights the reaper", () => {
   // a stopped process, and a loop that sends SIGCONT to each process that it
   // can signal.
   it("ends with each of its processes, and the uid is free again", async () => {
-    const data = await mkdtemp(join(root, "data-"))
-    await chmod(data, 0o711)
     const script = await jobScript(
       "fight",
       `const result = await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
-const uid = (await Bun.file(checkout + "/uid").text()).trim()
-let left = 0
-for (const pid of (await import("node:fs")).readdirSync("/proc").filter((name) => /^\\d+$/.test(name))) {
-  const status = await Bun.file("/proc/" + pid + "/status").text().catch(() => "")
-  if (new RegExp("^Uid:\\s+" + uid + "\\s", "m").test(status)) left++
-}
+const { processesOf } = await import("${src}/test/processes.ts")
+const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
+const left = (await processesOf(uid)).length
 const during = (await Bun.file(checkout + "/during").text()).trim()
 console.log("DURING", during, "EXIT", result.exitCode, "LEFT", left)
 const again = await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["id", "-u"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
@@ -284,7 +264,7 @@ console.log("NEXT UID", again.stdout.trim())`,
     )
     const result = await runChild(
       ["bun", script, "org_fight", "repo_fight"],
-      childEnv(data),
+      childEnv(),
     )
     // The job had its main shell, the loop, and the two sleeps, and more.
     const during = Number(/DURING (\d+)/.exec(result.output)?.[1])
