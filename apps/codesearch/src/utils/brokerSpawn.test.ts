@@ -128,40 +128,29 @@ describe("the spawn sites of codesearch", () => {
     ])
   })
 
-  // ADR-079: each job of codesearch starts in the checkout sandbox. Only the
-  // backend contract server, whose codesearch is not root, passes the test
-  // stand-in to `createApp`. No production file can change the start path.
-  it("let only the backend contract server change the start path of the jobs", async () => {
-    const apps = join(import.meta.dirname, "..", "..", "..")
+  // ADR-079: each job of codesearch starts in the checkout sandbox. Only
+  // `createApp` sets the start path; only tests import the stand-in. The
+  // backend test `codesearch-sandbox-policy.test.ts` checks the backend side.
+  it("let no production file change the start path of the jobs", async () => {
+    const src = join(import.meta.dirname, "..")
     const found: string[] = []
-    for (const app of ["codesearch", "backend"]) {
-      const src = join(apps, app, "src")
-      for (const file of await readdir(src, { recursive: true })) {
-        if (!/\.ts$/.test(file)) continue
-        const text = await readFile(join(src, file), "utf8")
-        const path = `${app}/src/${file}`
-        if (/test\/directSandbox\.js"/.test(text)) found.push(`${path} imports`)
-        if (/\buseSandboxRunner\(/.test(text)) found.push(`${path} sets`)
-        // A call of createApp in a file that names a sandbox option.
-        if (
-          /(?<!function )\bcreateApp\(/.test(text) &&
-          /\bsandbox\s*[:},]/.test(text)
-        )
-          found.push(`${path} passes`)
-      }
+    for (const file of await readdir(src, { recursive: true })) {
+      if (!/\.ts$/.test(file)) continue
+      const text = await readFile(join(src, file), "utf8")
+      const test = /\.test\.ts$/.test(file) || file.startsWith(`test${"/"}`)
+      if (!test && /test\/directSandbox\.js"/.test(text))
+        found.push(`${file} imports`)
+      if (/\buseSandboxRunner\(/.test(text)) found.push(`${file} sets`)
+      // A call of createApp in a file that names a sandbox option.
+      if (
+        /(?<!function )\bcreateApp\(/.test(text) &&
+        /\bsandbox\s*[:},]/.test(text)
+      )
+        found.push(`${file} passes`)
     }
-    // Tests in the codesearch image call the stand-in directly.
-    expect(
-      found
-        .filter(
-          (entry) => !/^codesearch\/src\/.*\.test\.ts imports$/.test(entry),
-        )
-        .sort(),
-    ).toEqual([
-      "backend/src/test/codesearch-contract-server.ts imports",
-      "backend/src/test/codesearch-contract-server.ts passes",
-      "codesearch/src/app/app.ts sets",
-      "codesearch/src/domain/sandbox/checkoutSandbox.ts sets",
+    expect(found.sort()).toEqual([
+      "app/app.ts sets",
+      "domain/sandbox/checkoutSandbox.ts sets",
     ])
   })
 })
