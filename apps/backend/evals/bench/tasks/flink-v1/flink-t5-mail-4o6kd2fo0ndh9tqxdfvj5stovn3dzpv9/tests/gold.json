@@ -46,18 +46,32 @@
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-38253",
-      "aliases": ["jira:FLINK-38253"]
+      "aliases": [
+        "jira:FLINK-38253"
+      ]
     }
   ],
   "citationForms": [
-    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
+      "gh:$1#$2"
+    ],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
-    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
-    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "\\bFLINK-(\\d+)\\b",
+      "jira:FLINK-$1"
+    ],
+    [
+      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+      "jira:FLINK-$1"
+    ],
+    [
+      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
+      "wiki:$1"
+    ],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -74,7 +88,10 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+    [
+      "\\.slack\\.com/archives/\\w+/p(\\d+)",
+      "mail-ts:$1"
+    ]
   ],
   "claims": [
     "Flink was pinned on OkHttp 3.14.9, the last 3.x release from 2020. It is end-of-life and bundles okio 1.17.2, which carries CVE-2023-3635 and flags on security scanners and SBOMs.",

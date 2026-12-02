@@ -7,26 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-09-30T11:37:19Z"
-sources_needed = ["jira", "mail", "tracker:flink"]
+sources_needed = ["jira","mail","tracker:flink"]
 answerable_at_t = true
 lexical_hook = false
 probe_hit = false
 unlinked_hops = 0
 repos = ["apache/flink"]
-gold_context = [
-  "linear/teams/FLINK/issues/flink-39600--13649960.md",
-  "linear/teams/FLINK/issues/flink-39623--13650374.md",
-  "github/pulls/apache/flink/28125--3644248165.md",
-  "slack/channels/flink-dev--C538F125044/threads/2026/03/1773930183.000000/thread.md",
-]
-gold_urls = [
-  "https://issues.apache.org/jira/browse/FLINK-39600",
-  "https://issues.apache.org/jira/browse/FLINK-39623",
-  "https://github.com/apache/flink/pull/28125",
-  "https://lists.apache.org/thread/wxwm52fr98ryckp0wwjbpy0v46j6omhr",
-]
+gold_context = ["linear/teams/FLINK/issues/flink-39600--13649960.md","linear/teams/FLINK/issues/flink-39623--13650374.md","github/pulls/apache/flink/28125--3644248165.md","slack/channels/flink-dev--C538F125044/threads/2026/03/1773930183.000000/thread.md"]
+gold_urls = ["https://issues.apache.org/jira/browse/FLINK-39600","https://issues.apache.org/jira/browse/FLINK-39623","https://github.com/apache/flink/pull/28125","https://lists.apache.org/thread/wxwm52fr98ryckp0wwjbpy0v46j6omhr"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://github.com/apache/flink/pull/29342"]
 
 [verifier]

@@ -7,24 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "holdout"
 base_time = "2026-10-06T07:21:26Z"
-sources_needed = ["mail", "wiki"]
+sources_needed = ["mail","wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = true
 unlinked_hops = 0
-repos = []
-gold_context = [
-  "confluence/FLINK/page--65145551/flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158.md",
-  "slack/channels/flink-dev--C538F125044/threads/2025/12/1764671429.000000/thread.md",
-  "slack/channels/flink-dev--C538F125044/threads/2026/01/1768228414.000000/thread.md",
-]
-gold_urls = [
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158",
-  "https://lists.apache.org/thread/9bv55t822w2gdy6x6o1fxfzcs9wpm9sb",
-  "https://lists.apache.org/thread/xbbnrnz6nf96y9c6nqfhjy3q98o67hgx",
-]
+repos = ["apache/flink"]
+gold_context = ["confluence/FLINK/page--65145551/flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158.md","slack/channels/flink-dev--C538F125044/threads/2025/12/1764671429.000000/thread.md","slack/channels/flink-dev--C538F125044/threads/2026/01/1768228414.000000/thread.md"]
+gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158","https://lists.apache.org/thread/9bv55t822w2gdy6x6o1fxfzcs9wpm9sb","https://lists.apache.org/thread/xbbnrnz6nf96y9c6nqfhjy3q98o67hgx"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://issues.apache.org/jira/browse/FLINK-40924"]
 
 [verifier]

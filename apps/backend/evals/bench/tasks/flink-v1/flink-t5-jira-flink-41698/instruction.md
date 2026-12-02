@@ -3,7 +3,6 @@ When a topic is removed from the subscription of a KafkaSource and the job is re
 We ran into this in production: after a topic switch with a savepoint restore, a job kept reading the old topic for several weeks. The INFO line was the only evidence, and it was easy to miss: with JobManager HA it only appears on the leader, and in one of our regions the JobManager logs were not collected at all.
 
 Proposal, without changing which partitions are read:
-
 - Add a gauge KafkaSourceEnumerator.removedPartitions in the enumerator metric group (...coordinator.enumerator.KafkaSourceEnumerator.removedPartitions): the number of partitions that are assigned to readers but were not returned by the last partition discovery.
 - Log a WARN when the set of removed partitions changes, and DEBUG while it stays the same, so a long-lasting state does not flood the log.
 

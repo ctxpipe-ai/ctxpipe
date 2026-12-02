@@ -20,7 +20,9 @@
   "citations": [
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-40389",
-      "aliases": ["jira:FLINK-40389"]
+      "aliases": [
+        "jira:FLINK-40389"
+      ]
     },
     {
       "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430408363",
@@ -31,22 +33,38 @@
     },
     {
       "ref": "https://github.com/apache/flink-kubernetes-operator/pull/1179",
-      "aliases": ["gh:flink-kubernetes-operator#1179"]
+      "aliases": [
+        "gh:flink-kubernetes-operator#1179"
+      ]
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-39299",
-      "aliases": ["jira:FLINK-39299"]
+      "aliases": [
+        "jira:FLINK-39299"
+      ]
     }
   ],
   "citationForms": [
-    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
+      "gh:$1#$2"
+    ],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
-    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
-    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "\\bFLINK-(\\d+)\\b",
+      "jira:FLINK-$1"
+    ],
+    [
+      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+      "jira:FLINK-$1"
+    ],
+    [
+      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
+      "wiki:$1"
+    ],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -63,7 +81,10 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+    [
+      "\\.slack\\.com/archives/\\w+/p(\\d+)",
+      "mail-ts:$1"
+    ]
   ],
   "claims": [
     "The cap was lost because FLIP-586 (the composable alignment modes) made the new modes never block a scale: when no aligned value is found in the search region they keep the computed target.",

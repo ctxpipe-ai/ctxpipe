@@ -7,26 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-11-15T18:13:15Z"
-sources_needed = ["jira", "mail", "wiki"]
+sources_needed = ["jira","mail","wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
-repos = []
-gold_context = [
-  "linear/teams/FLINK/issues/flink-19830--13337408.md",
-  "confluence/FLINK/page--65145551/flip-326-enhance-watermark-to-support-processing-time-temporal-join--255072996.md",
-  "confluence/FLINK/page--65145551/flip-579-lateral-snapshot-join--421958523.md",
-  "slack/channels/flink-dev--C538F125044/threads/2026/05/1778855922.000000/thread.md",
-]
-gold_urls = [
-  "https://issues.apache.org/jira/browse/FLINK-19830",
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=255072996",
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958523",
-  "https://lists.apache.org/thread/9xyjnkq4wxnmkbprskqrghyohqx85dpm",
-]
+repos = ["apache/flink"]
+gold_context = ["linear/teams/FLINK/issues/flink-19830--13337408.md","confluence/FLINK/page--65145551/flip-326-enhance-watermark-to-support-processing-time-temporal-join--255072996.md","confluence/FLINK/page--65145551/flip-579-lateral-snapshot-join--421958523.md","slack/channels/flink-dev--C538F125044/threads/2026/05/1778855922.000000/thread.md"]
+gold_urls = ["https://issues.apache.org/jira/browse/FLINK-19830","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=255072996","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958523","https://lists.apache.org/thread/9xyjnkq4wxnmkbprskqrghyohqx85dpm"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://github.com/apache/flink/pull/29957"]
 
 [verifier]

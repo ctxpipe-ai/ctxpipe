@@ -56,18 +56,32 @@
     },
     {
       "ref": "https://github.com/apache/flink-connector-kafka/pull/287",
-      "aliases": ["gh:flink-connector-kafka#287"]
+      "aliases": [
+        "gh:flink-connector-kafka#287"
+      ]
     }
   ],
   "citationForms": [
-    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
+      "gh:$1#$2"
+    ],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
-    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
-    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "\\bFLINK-(\\d+)\\b",
+      "jira:FLINK-$1"
+    ],
+    [
+      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+      "jira:FLINK-$1"
+    ],
+    [
+      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
+      "wiki:$1"
+    ],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -84,7 +98,10 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+    [
+      "\\.slack\\.com/archives/\\w+/p(\\d+)",
+      "mail-ts:$1"
+    ]
   ],
   "claims": [
     "The motivation was that when a Kafka source topic is deleted or recreated, the Flink job silently adapts. The Kafka client has no topicId-based communication, so recreation cannot be told apart from the old topic by name.",

@@ -7,26 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-10-22T10:10:35Z"
-sources_needed = ["mail", "tracker:flink-connector-kafka", "wiki"]
+sources_needed = ["mail","tracker:flink-connector-kafka","wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
 repos = ["apache/flink-connector-kafka"]
-gold_context = [
-  "confluence/FLINK/page--65145551/flip-562-topic-integrity-checks-in-kafka-connector--406619238.md",
-  "slack/channels/flink-dev--C538F125044/threads/2026/01/1768477064.000000/thread.md",
-  "slack/channels/flink-dev--C538F125044/threads/2026/06/1782409216.000000/thread.md",
-  "github/pulls/apache/flink-connector-kafka/287--4039727670.md",
-]
-gold_urls = [
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406619238",
-  "https://lists.apache.org/thread/cvt4jh3bp4cs0zn22fjq28y2csslxvx7",
-  "https://lists.apache.org/thread/oh5wht63vyghhpv96fy9mc8ykz7l6x7y",
-  "https://github.com/apache/flink-connector-kafka/pull/287",
-]
+gold_context = ["confluence/FLINK/page--65145551/flip-562-topic-integrity-checks-in-kafka-connector--406619238.md","slack/channels/flink-dev--C538F125044/threads/2026/01/1768477064.000000/thread.md","slack/channels/flink-dev--C538F125044/threads/2026/06/1782409216.000000/thread.md","github/pulls/apache/flink-connector-kafka/287--4039727670.md"]
+gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406619238","https://lists.apache.org/thread/cvt4jh3bp4cs0zn22fjq28y2csslxvx7","https://lists.apache.org/thread/oh5wht63vyghhpv96fy9mc8ykz7l6x7y","https://github.com/apache/flink-connector-kafka/pull/287"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://github.com/apache/flink-connector-kafka/pull/334"]
 
 [verifier]

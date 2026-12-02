@@ -1,0 +1,116 @@
+{
+  "task": "flink-t5-jira-flink-40806",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974259",
+      "aliases": [
+        "wiki:451974259",
+        "wiki-title:FLIP-612: Native XML Functions for Flink SQL"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/fpzc746vn5ko0cn2g25hvtrfd6b038dj",
+      "aliases": [
+        "mail:fpzc746vn5ko0cn2g25hvtrfd6b038dj",
+        "mail:8od84m6sybmfnt9ws8hh3bb134rypyhp",
+        "mail-ts:1789131299000000"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/qlnhlsvdl6blcbxff700fz1tdk6ssmqg",
+      "aliases": [
+        "mail:qlnhlsvdl6blcbxff700fz1tdk6ssmqg",
+        "mail:4xycdbdtdq5qbcxt7qntn4v17mw7znpx",
+        "mail:9md5ypvvhmj233zc3xbg3xblfvk1f46y",
+        "mail:zd3x51ozvd3k7x6j0zo4hof612bk1r66",
+        "mail:ysmvvjp8r87svvw994m5x2d4rso09o1h",
+        "mail:dtn1v5o09h32bxqkx06o9r5tnpkrfd6l",
+        "mail:5oo8q3k72nkspsvcjw2m2rsgvm4gzkyy",
+        "mail:7hr41lssyqkt33ghv0r9flzl9tpgls14",
+        "mail:lz0t3yprv6rh79bkh6qk4h38zsdgby3l",
+        "mail:qqsnp6sl1kyy3nn71bqzgd7x5ttk3z80",
+        "mail:lnj5of2p03l4zqkgfbqb89jppvlpqlpl",
+        "mail:xl31jj56g9bn7qrfjng1zd6m9p8rg2yy",
+        "mail:odh9w39c7g2hfmr072xfpht0bbzrxrtn",
+        "mail:9k6wrol9s44jgvh29tkf8kzvw9pqdnp5",
+        "mail:rqs6r9f0ph98hnysw0h215hk7rbm8j5x",
+        "mail:wv909ql66cp2hltm8xgrr2md67sg6lv9",
+        "mail:d145yh71ytbsfqgcdlvjk0wbrlclfpq8",
+        "mail:oycq567y214lbks2l51zn427lmpd1jkh",
+        "mail-ts:1744625400000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    [
+      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
+      "gh:$1#$2"
+    ],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\bFLINK-(\\d+)\\b",
+      "jira:FLINK-$1"
+    ],
+    [
+      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+      "jira:FLINK-$1"
+    ],
+    [
+      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
+      "wiki:$1"
+    ],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    [
+      "\\.slack\\.com/archives/\\w+/p(\\d+)",
+      "mail-ts:$1"
+    ]
+  ],
+  "claims": [
+    "The FLIP motivation was that Flink SQL could not work with XML natively and users needed a UDF with manual XML parsing, so PARSE_XML and TRY_PARSE_XML mirror the JSON functions PARSE_JSON and TRY_PARSE_JSON.",
+    "PARSE_XML throws on invalid XML while TRY_PARSE_XML returns NULL, and the result is queried with the normal variant accessors and a CAST.",
+    "The mapping puts attributes into @name fields, text into a $ field, and turns repeated sibling tags into arrays.",
+    "Because Variant objects store fields sorted by key, the discussion added a # field to recover the original order between differently-named siblings; Timo Walther supported the lossless design and said XML handling is the main reason users need custom functions.",
+    "The VARIANT type comes from the earlier FLIP-521 discussion, which integrated the Parquet-style compact binary Variant encoding for semi-structured data.",
+    "The FLIP as written proposed only the one-argument functions and said no Table API or Python API method was needed, so force_array and the Table API/PyFlink support are additions in the implementation."
+  ],
+  "reference": "PARSE_XML and TRY_PARSE_XML return a VARIANT because the FLIP wanted native XML support in Flink SQL instead of manual XML-parsing UDFs, mirroring PARSE_JSON/TRY_PARSE_JSON (confluence/FLINK/page--65145551/flip-612-native-xml-functions-for-flink-sql--451974259.md). The first throws on invalid XML and the second returns NULL; attributes become @ fields, text becomes $, and repeated tags become arrays. In the discussion, a # field was added to preserve sibling order since Variant objects sort fields by key, and Timo Walther endorsed the lossless design and noted XML is the top reason for custom UDFs (slack/channels/flink-dev--C538F125044/threads/2026/09/1789131299.000000/thread.md). The VARIANT type itself originates from the FLIP-521 proposal based on the compact Parquet Variant encoding (slack/channels/flink-dev--C538F125044/threads/2025/04/1744625400.000000/thread.md). The FLIP only specified one-argument functions without Table API/Python methods, so force_array and the extra API support go beyond the FLIP text.",
+  "calibration": {
+    "gold": "PARSE_XML and TRY_PARSE_XML return a VARIANT because the FLIP wanted native XML support in Flink SQL instead of manual XML-parsing UDFs, mirroring PARSE_JSON/TRY_PARSE_JSON (confluence/FLINK/page--65145551/flip-612-native-xml-functions-for-flink-sql--451974259.md). The first throws on invalid XML and the second returns NULL; attributes become @ fields, text becomes $, and repeated tags become arrays. In the discussion, a # field was added to preserve sibling order since Variant objects sort fields by key, and Timo Walther endorsed the lossless design and noted XML is the top reason for custom UDFs (slack/channels/flink-dev--C538F125044/threads/2026/09/1789131299.000000/thread.md). The VARIANT type itself originates from the FLIP-521 proposal based on the compact Parquet Variant encoding (slack/channels/flink-dev--C538F125044/threads/2025/04/1744625400.000000/thread.md). The FLIP only specified one-argument functions without Table API/Python methods, so force_array and the extra API support go beyond the FLIP text.\n\n- The FLIP motivation was that Flink SQL could not work with XML natively and users needed a UDF with manual XML parsing, so PARSE_XML and TRY_PARSE_XML mirror the JSON functions PARSE_JSON and TRY_PARSE_JSON.\n- PARSE_XML throws on invalid XML while TRY_PARSE_XML returns NULL, and the result is queried with the normal variant accessors and a CAST.\n- The mapping puts attributes into @name fields, text into a $ field, and turns repeated sibling tags into arrays.\n- Because Variant objects store fields sorted by key, the discussion added a # field to recover the original order between differently-named siblings; Timo Walther supported the lossless design and said XML handling is the main reason users need custom functions.\n- The VARIANT type comes from the earlier FLIP-521 discussion, which integrated the Parquet-style compact binary Variant encoding for semi-structured data.\n- The FLIP as written proposed only the one-argument functions and said no Table API or Python API method was needed, so force_array and the Table API/PyFlink support are additions in the implementation.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974259, https://lists.apache.org/thread/fpzc746vn5ko0cn2g25hvtrfd6b038dj, https://lists.apache.org/thread/qlnhlsvdl6blcbxff700fz1tdk6ssmqg",
+    "dump": "accessors added additions arrays attributes based because become becomes between beyond binary channels comes compact confluence could custom design differently-named discussion earlier encoding endorsed extra field fields first flink flink-dev--c538f125044 flip-521 flip-612-native-xml-functions-for-flink-sql--451974259 force_array functions handling implementation instead integrated invalid itself lossless manual mapping method methods mirror mirroring motivation native natively needed normal noted objects one-argument order original originates page--65145551 parquet parquet-style parse_json parse_xml parsing preserve proposal proposed pyflink python queried reason recover repeated result return returns second semi-structured sibling siblings since slack sorted specified store support supported table thread threads throws try_parse_json try_parse_xml turns users variant walther wanted which while without written xml-parsing\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974259\nhttps://lists.apache.org/thread/fpzc746vn5ko0cn2g25hvtrfd6b038dj\nhttps://lists.apache.org/thread/qlnhlsvdl6blcbxff700fz1tdk6ssmqg\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974259\nhttps://lists.apache.org/thread/fpzc746vn5ko0cn2g25hvtrfd6b038dj\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=446070993\nhttps://lists.apache.org/thread/o9j5wt7cmsg4cwykmqtzx2t6f6ly14nb\nhttps://lists.apache.org/thread/qlnhlsvdl6blcbxff700fz1tdk6ssmqg"
+  }
+}

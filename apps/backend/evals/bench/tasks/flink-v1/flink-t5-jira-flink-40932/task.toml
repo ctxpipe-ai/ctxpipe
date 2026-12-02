@@ -7,26 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-10-07T05:54:36Z"
-sources_needed = ["jira", "mail", "wiki"]
+sources_needed = ["jira","mail","wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
-repos = []
-gold_context = [
-  "confluence/FLINK/page--65145551/flip-527-state-schema-evolution-for-row-data--353601981.md",
-  "linear/teams/FLINK/issues/flink-40298--13660327.md",
-  "linear/teams/FLINK/issues/flink-40120--13657526.md",
-  "slack/channels/flink-dev--C538F125044/threads/2025/04/1745646332.000000/thread.md",
-]
-gold_urls = [
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=353601981",
-  "https://issues.apache.org/jira/browse/FLINK-40298",
-  "https://issues.apache.org/jira/browse/FLINK-40120",
-  "https://lists.apache.org/thread/kmljnfhnjc863cngs7mqgwhsnq0js8r3",
-]
+repos = ["apache/flink"]
+gold_context = ["confluence/FLINK/page--65145551/flip-527-state-schema-evolution-for-row-data--353601981.md","linear/teams/FLINK/issues/flink-40298--13660327.md","linear/teams/FLINK/issues/flink-40120--13657526.md","slack/channels/flink-dev--C538F125044/threads/2025/04/1745646332.000000/thread.md"]
+gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=353601981","https://issues.apache.org/jira/browse/FLINK-40298","https://issues.apache.org/jira/browse/FLINK-40120","https://lists.apache.org/thread/kmljnfhnjc863cngs7mqgwhsnq0js8r3"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://issues.apache.org/jira/browse/FLINK-40932"]
 
 [verifier]

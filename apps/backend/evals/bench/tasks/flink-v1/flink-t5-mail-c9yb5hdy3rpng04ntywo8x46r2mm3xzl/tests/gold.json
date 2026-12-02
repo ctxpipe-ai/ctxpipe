@@ -27,22 +27,38 @@
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-39754",
-      "aliases": ["jira:FLINK-39754"]
+      "aliases": [
+        "jira:FLINK-39754"
+      ]
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-39775",
-      "aliases": ["jira:FLINK-39775"]
+      "aliases": [
+        "jira:FLINK-39775"
+      ]
     }
   ],
   "citationForms": [
-    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
+      "gh:$1#$2"
+    ],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
-    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
-    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "\\bFLINK-(\\d+)\\b",
+      "jira:FLINK-$1"
+    ],
+    [
+      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+      "jira:FLINK-$1"
+    ],
+    [
+      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
+      "wiki:$1"
+    ],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -59,7 +75,10 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+    [
+      "\\.slack\\.com/archives/\\w+/p(\\d+)",
+      "mail-ts:$1"
+    ]
   ],
   "claims": [
     "FLIP-27 split sources into a SplitEnumerator, which discovers and assigns splits, runs once and not in parallel, and may run on the JobManager or in a single TaskManager task, and readers. Splits became explicit in the interface, so the enumerator's state grows with the number of splits it tracks.",

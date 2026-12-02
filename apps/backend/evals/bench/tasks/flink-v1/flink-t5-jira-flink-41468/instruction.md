@@ -1,10 +1,9 @@
 CREATE OR ALTER MATERIALIZED TABLE can turn a regular table into an MT, which keeps the old table's data, but its partition keys come only from the statement and nothing ensures that they match the old table's partition keys.
 
 If they're different, the existing data no longer match the MT's partitioning. The conversion succeeds without a warning, but afterwards:
-
-- If the partition key changes, batch reads of the MT fail.
-- If an unpartitioned table is converted with PARTITION BY, batch reads fail.
-- If a partitioned table is converted without PARTITIONED BY, reads work, but rows written before the conversion lose their partition column value (it becomes NULL).
+ * If the partition key changes, batch reads of the MT fail.
+ * If an unpartitioned table is converted with PARTITION BY, batch reads fail.
+ * If a partitioned table is converted without PARTITIONED BY, reads work, but rows written before the conversion lose their partition column value (it becomes NULL).
 
 The design proposal says that partition keys are inherited from the existing table, unless the statement overrides them, but the current impl does not inherit them.
 

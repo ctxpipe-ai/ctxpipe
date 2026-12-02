@@ -27,11 +27,15 @@
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-40171",
-      "aliases": ["jira:FLINK-40171"]
+      "aliases": [
+        "jira:FLINK-40171"
+      ]
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-40172",
-      "aliases": ["jira:FLINK-40172"]
+      "aliases": [
+        "jira:FLINK-40172"
+      ]
     },
     {
       "ref": "https://lists.apache.org/thread/go3vq64opsltz7xp7of0tq6ln5fpbfls",
@@ -51,14 +55,26 @@
     }
   ],
   "citationForms": [
-    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
+      "gh:$1#$2"
+    ],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
-    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
-    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "\\bFLINK-(\\d+)\\b",
+      "jira:FLINK-$1"
+    ],
+    [
+      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+      "jira:FLINK-$1"
+    ],
+    [
+      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
+      "wiki:$1"
+    ],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -75,7 +91,10 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+    [
+      "\\.slack\\.com/archives/\\w+/p(\\d+)",
+      "mail-ts:$1"
+    ]
   ],
   "claims": [
     "The early-fire design says an outer interval join emits intermediate results speculatively after a delay (set by the EARLY_FIRE hint, with a rowtime or proctime time mode) and uses retractions to stay correct, which can turn an append-only stream into an update stream.",

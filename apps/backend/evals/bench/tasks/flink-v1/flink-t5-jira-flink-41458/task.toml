@@ -7,26 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "holdout"
 base_time = "2026-11-12T08:56:50Z"
-sources_needed = ["jira", "tracker:flink-kubernetes-operator", "wiki"]
+sources_needed = ["jira","tracker:flink-kubernetes-operator","wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
 repos = ["apache/flink-kubernetes-operator"]
-gold_context = [
-  "linear/teams/FLINK/issues/flink-40389--13661904.md",
-  "confluence/FLINK/page--65145551/flip-586-composable-parallelism-alignment-modes-for-flink-autoscaler--430408363.md",
-  "github/pulls/apache/flink-kubernetes-operator/1179--4279733130.md",
-  "linear/teams/FLINK/issues/flink-39299--13645886.md",
-]
-gold_urls = [
-  "https://issues.apache.org/jira/browse/FLINK-40389",
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430408363",
-  "https://github.com/apache/flink-kubernetes-operator/pull/1179",
-  "https://issues.apache.org/jira/browse/FLINK-39299",
-]
+gold_context = ["linear/teams/FLINK/issues/flink-40389--13661904.md","confluence/FLINK/page--65145551/flip-586-composable-parallelism-alignment-modes-for-flink-autoscaler--430408363.md","github/pulls/apache/flink-kubernetes-operator/1179--4279733130.md","linear/teams/FLINK/issues/flink-39299--13645886.md"]
+gold_urls = ["https://issues.apache.org/jira/browse/FLINK-40389","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430408363","https://github.com/apache/flink-kubernetes-operator/pull/1179","https://issues.apache.org/jira/browse/FLINK-39299"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://issues.apache.org/jira/browse/FLINK-41458"]
 
 [verifier]

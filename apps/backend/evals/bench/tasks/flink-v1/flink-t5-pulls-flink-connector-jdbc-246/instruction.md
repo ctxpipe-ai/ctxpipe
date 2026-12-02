@@ -1,7 +1,6 @@
 Pins the Table sink's changelog behavior with tests before `JdbcDynamicTableSink` moves to Sink V2.
 
 Brief change log:
-
 - `TableBufferReducedStatementExecutorTest`: reduce by key, upserts before deletes, buffer kept for the retry
 - `JdbcOutputFormatTest`: both upsert branches, append-only, NULL key, unknown key field, object reuse, failed flush replayed, flush on a closed connection
 - `JdbcDynamicTableSinkITCase`: one buffer window with the upsert materializer off, `sink.parallelism` above the input with the key shuffle asserted; disabled for Trino like `testUpsert`

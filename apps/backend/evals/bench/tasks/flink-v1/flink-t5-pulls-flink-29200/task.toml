@@ -7,24 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-09-15T21:24:45Z"
-sources_needed = ["jira", "wiki"]
+sources_needed = ["jira","wiki"]
 answerable_at_t = true
 lexical_hook = false
 probe_hit = false
 unlinked_hops = 1
-repos = []
-gold_context = [
-  "linear/teams/FLINK/issues/flink-36808--13600199.md",
-  "linear/teams/FLINK/issues/flink-40568--13665150.md",
-  "confluence/FLINK/page--115511853/page--115511855/page--115511858/page--65874846/2-4-release--449286596.md",
-]
-gold_urls = [
-  "https://issues.apache.org/jira/browse/FLINK-36808",
-  "https://issues.apache.org/jira/browse/FLINK-40568",
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449286596",
-]
+repos = ["apache/flink"]
+gold_context = ["linear/teams/FLINK/issues/flink-36808--13600199.md","linear/teams/FLINK/issues/flink-40568--13665150.md","confluence/FLINK/page--115511853/page--115511855/page--115511858/page--65874846/2-4-release--449286596.md"]
+gold_urls = ["https://issues.apache.org/jira/browse/FLINK-36808","https://issues.apache.org/jira/browse/FLINK-40568","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449286596"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://github.com/apache/flink/pull/29200"]
 
 [verifier]

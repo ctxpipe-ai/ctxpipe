@@ -7,31 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-09-19T11:19:58Z"
-sources_needed = ["jira", "tracker:flink", "tracker:flink-connector-kafka"]
+sources_needed = ["jira","tracker:flink","tracker:flink-connector-kafka"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
-repos = [
-  "apache/flink",
-  "apache/flink-cdc",
-  "apache/flink-connector-kafka",
-  "apache/flink-web",
-]
-gold_context = [
-  "linear/teams/FLINK/issues/flink-39477--13648281.md",
-  "github/pulls/apache/flink/27776--3403941497.md",
-  "linear/teams/FLINK/issues/flink-40625--13665810.md",
-  "github/pulls/apache/flink-connector-kafka/312--4495392928.md",
-]
-gold_urls = [
-  "https://issues.apache.org/jira/browse/FLINK-39477",
-  "https://github.com/apache/flink/pull/27776",
-  "https://issues.apache.org/jira/browse/FLINK-40625",
-  "https://github.com/apache/flink-connector-kafka/pull/312",
-]
+repos = ["apache/flink","apache/flink-cdc","apache/flink-connector-kafka","apache/flink-web"]
+gold_context = ["linear/teams/FLINK/issues/flink-39477--13648281.md","github/pulls/apache/flink/27776--3403941497.md","linear/teams/FLINK/issues/flink-40625--13665810.md","github/pulls/apache/flink-connector-kafka/312--4495392928.md"]
+gold_urls = ["https://issues.apache.org/jira/browse/FLINK-39477","https://github.com/apache/flink/pull/27776","https://issues.apache.org/jira/browse/FLINK-40625","https://github.com/apache/flink-connector-kafka/pull/312"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://issues.apache.org/jira/browse/FLINK-40717"]
 
 [verifier]

@@ -7,26 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "holdout"
 base_time = "2026-11-24T10:45:09Z"
-sources_needed = ["jira", "wiki"]
+sources_needed = ["jira","wiki"]
 answerable_at_t = true
 lexical_hook = false
 probe_hit = true
 unlinked_hops = 1
-repos = []
-gold_context = [
-  "linear/teams/FLINK/issues/flink-36811--13600257.md",
-  "confluence/FLINK/page--65145551/flip-309-support-using-larger-checkpointing-interval-when-source-is-processing-backlog--255069517.md",
-  "linear/teams/FLINK/issues/flink-32514--13542280.md",
-  "linear/teams/FLINK/issues/flink-37670--13615160.md",
-]
-gold_urls = [
-  "https://issues.apache.org/jira/browse/FLINK-36811",
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=255069517",
-  "https://issues.apache.org/jira/browse/FLINK-32514",
-  "https://issues.apache.org/jira/browse/FLINK-37670",
-]
+repos = ["apache/flink-cdc"]
+gold_context = ["linear/teams/FLINK/issues/flink-36811--13600257.md","confluence/FLINK/page--65145551/flip-309-support-using-larger-checkpointing-interval-when-source-is-processing-backlog--255069517.md","linear/teams/FLINK/issues/flink-32514--13542280.md","linear/teams/FLINK/issues/flink-37670--13615160.md"]
+gold_urls = ["https://issues.apache.org/jira/browse/FLINK-36811","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=255069517","https://issues.apache.org/jira/browse/FLINK-32514","https://issues.apache.org/jira/browse/FLINK-37670"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://github.com/apache/flink-cdc/pull/4634"]
 
 [verifier]

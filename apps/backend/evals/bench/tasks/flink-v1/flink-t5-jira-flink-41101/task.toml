@@ -7,26 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-10-23T07:02:07Z"
-sources_needed = ["jira", "wiki"]
+sources_needed = ["jira","wiki"]
 answerable_at_t = true
 lexical_hook = false
 probe_hit = false
 unlinked_hops = 0
-repos = []
-gold_context = [
-  "linear/teams/FLINK/issues/flink-25421--13419033.md",
-  "confluence/FLINK/page--65145551/flip-143-unified-sink-api--158876200.md",
-  "confluence/FLINK/page--65145551/flip-239-port-jdbc-connector-to-flip-27-and-flip-143--217386271.md",
-  "confluence/FLINK/page--65145551/flip-287-extend-sink-init-context-to-expose-type-serializer-object-reuse-and-job-id--240880853.md",
-]
-gold_urls = [
-  "https://issues.apache.org/jira/browse/FLINK-25421",
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=158876200",
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=217386271",
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=240880853",
-]
+repos = ["apache/flink"]
+gold_context = ["linear/teams/FLINK/issues/flink-25421--13419033.md","confluence/FLINK/page--65145551/flip-143-unified-sink-api--158876200.md","confluence/FLINK/page--65145551/flip-239-port-jdbc-connector-to-flip-27-and-flip-143--217386271.md","confluence/FLINK/page--65145551/flip-287-extend-sink-init-context-to-expose-type-serializer-object-reuse-and-job-id--240880853.md"]
+gold_urls = ["https://issues.apache.org/jira/browse/FLINK-25421","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=158876200","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=217386271","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=240880853"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://issues.apache.org/jira/browse/FLINK-41101"]
 
 [verifier]

@@ -7,26 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-10-07T13:09:25Z"
-sources_needed = ["jira", "mail", "wiki"]
+sources_needed = ["jira","mail","wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
-repos = []
-gold_context = [
-  "confluence/FLINK/page--65145551/flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840.md",
-  "linear/teams/FLINK/issues/flink-39883--13653751.md",
-  "slack/channels/flink-dev--C538F125044/threads/2026/02/1771230912.000000/thread.md",
-  "slack/channels/flink-dev--C538F125044/threads/2026/03/1773226422.000000/thread.md",
-]
-gold_urls = [
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840",
-  "https://issues.apache.org/jira/browse/FLINK-39883",
-  "https://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9",
-  "https://lists.apache.org/thread/9bnh056msp32nkjy2smpfzwk0yxbb5xr",
-]
+repos = ["apache/flink"]
+gold_context = ["confluence/FLINK/page--65145551/flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840.md","linear/teams/FLINK/issues/flink-39883--13653751.md","slack/channels/flink-dev--C538F125044/threads/2026/02/1771230912.000000/thread.md","slack/channels/flink-dev--C538F125044/threads/2026/03/1773226422.000000/thread.md"]
+gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840","https://issues.apache.org/jira/browse/FLINK-39883","https://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9","https://lists.apache.org/thread/9bnh056msp32nkjy2smpfzwk0yxbb5xr"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://github.com/apache/flink/pull/29419"]
 
 [verifier]

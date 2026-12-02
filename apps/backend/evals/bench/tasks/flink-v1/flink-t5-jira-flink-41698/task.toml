@@ -7,24 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-11-27T07:31:05Z"
-sources_needed = ["jira", "wiki"]
+sources_needed = ["jira","wiki"]
 answerable_at_t = true
 lexical_hook = false
 probe_hit = true
 unlinked_hops = 0
-repos = []
-gold_context = [
-  "linear/teams/FLINK/issues/flink-31483--13528740.md",
-  "confluence/FLINK/page--65145551/flip-208-add-record-evaluator-to-dynamically-stop-source-based-on-de-serialized-records--199530109.md",
-  "linear/teams/FLINK/issues/flink-30490--13515322.md",
-]
-gold_urls = [
-  "https://issues.apache.org/jira/browse/FLINK-31483",
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=199530109",
-  "https://issues.apache.org/jira/browse/FLINK-30490",
-]
+repos = ["apache/flink"]
+gold_context = ["linear/teams/FLINK/issues/flink-31483--13528740.md","confluence/FLINK/page--65145551/flip-208-add-record-evaluator-to-dynamically-stop-source-based-on-de-serialized-records--199530109.md","linear/teams/FLINK/issues/flink-30490--13515322.md"]
+gold_urls = ["https://issues.apache.org/jira/browse/FLINK-31483","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=199530109","https://issues.apache.org/jira/browse/FLINK-30490"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://issues.apache.org/jira/browse/FLINK-41698"]
 
 [verifier]

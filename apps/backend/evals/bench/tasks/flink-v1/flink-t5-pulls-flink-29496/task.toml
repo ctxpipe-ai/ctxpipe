@@ -7,26 +7,16 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "holdout"
 base_time = "2026-10-16T04:29:26Z"
-sources_needed = ["jira", "wiki"]
+sources_needed = ["jira","wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
 repos = ["apache/flink"]
-gold_context = [
-  "confluence/FLINK/page--65145551/flip-485-add-udf-metrics--373885706.md",
-  "linear/teams/FLINK/issues/flink-21736--13363893.md",
-  "linear/teams/FLINK/issues/flink-40293--13660320.md",
-  "linear/teams/FLINK/issues/flink-40295--13660322.md",
-]
-gold_urls = [
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373885706",
-  "https://issues.apache.org/jira/browse/FLINK-21736",
-  "https://issues.apache.org/jira/browse/FLINK-40293",
-  "https://issues.apache.org/jira/browse/FLINK-40295",
-]
+gold_context = ["confluence/FLINK/page--65145551/flip-485-add-udf-metrics--373885706.md","linear/teams/FLINK/issues/flink-21736--13363893.md","linear/teams/FLINK/issues/flink-40293--13660320.md","linear/teams/FLINK/issues/flink-40295--13660322.md"]
+gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373885706","https://issues.apache.org/jira/browse/FLINK-21736","https://issues.apache.org/jira/browse/FLINK-40293","https://issues.apache.org/jira/browse/FLINK-40295"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://github.com/apache/flink/pull/29496"]
 
 [verifier]

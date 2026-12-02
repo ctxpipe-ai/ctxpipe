@@ -1,0 +1,37 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "flink-v1"
+snapshot = "2026-09-15T00:00:00Z"
+family = "T5"
+split = "dev"
+base_time = "2026-10-09T19:22:45Z"
+sources_needed = ["jira","wiki"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 0
+repos = ["apache/flink"]
+gold_context = ["confluence/FLINK/page--65145551/flip-527-state-schema-evolution-for-row-data--353601981.md","linear/teams/FLINK/issues/flink-40296--13660324.md","linear/teams/FLINK/issues/flink-40297--13660325.md","linear/teams/FLINK/issues/flink-40298--13660327.md"]
+gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=353601981","https://issues.apache.org/jira/browse/FLINK-40296","https://issues.apache.org/jira/browse/FLINK-40297","https://issues.apache.org/jira/browse/FLINK-40298"]
+grader = "citations-and-claims"
+expected_pass_band = [0.3,0.7]
+events = ["https://github.com/apache/flink/pull/29449"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

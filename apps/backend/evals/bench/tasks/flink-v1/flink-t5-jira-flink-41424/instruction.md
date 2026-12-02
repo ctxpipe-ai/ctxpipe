@@ -7,11 +7,10 @@ We run a Flink 2.2.1 job on ForSt with the async state API, incremental checkpoi
 h3. Existing options
 
 None of these fix it:
-
-- {{allowNonRestoredState}} only works per operator.
-- The State Processor API means stopping the job and rewriting a savepoint, and it does not support ForSt.
-- {{applyToAllKeys}} is not available on the async ForSt backend.
-- Adding a TTL to the existing state needs a state migration, which async ForSt does not support yet.
+* {{allowNonRestoredState}} only works per operator.
+* The State Processor API means stopping the job and rewriting a savepoint, and it does not support ForSt.
+* {{applyToAllKeys}} is not available on the async ForSt backend.
+* Adding a TTL to the existing state needs a state migration, which async ForSt does not support yet.
 
 h3. Current workaround
 
@@ -19,26 +18,26 @@ We re-register the removed descriptors in {{open()}} and run Flink's own rescale
 
 {code:java}
 val states = deadStateNames.map {
-runtimeContext.getState(ValueStateDescriptor(it, BYTE_PRIMITIVE_ARRAY_TYPE_INFO))
+    runtimeContext.getState(ValueStateDescriptor(it, BYTE_PRIMITIVE_ARRAY_TYPE_INFO))
 }.filterIsInstance<ForStValueState<*, *, *>>()
 
 // AsyncExecutionController#switchContextListener is the keyed backend (package-private)
 val backend = readField(
-states.first().stateRequestHandler,
-AsyncExecutionController::class.java,
-"switchContextListener",
+    states.first().stateRequestHandler,
+    AsyncExecutionController::class.java,
+    "switchContextListener",
 ) as ForStKeyedStateBackend<*>
 
 // ForStKeyedStateBackend#db is protected
 val db = readField(backend, ForStKeyedStateBackend::class.java, "db") as RocksDB
 
 ForStIncrementalCheckpointUtils.clipDBWithKeyGroupRange(
-db,
-states.map { it.columnFamilyHandle },
-KeyGroupRange.EMPTY_KEY_GROUP_RANGE,
-backend.keyGroupRange,
-computeRequiredBytesInKeyGroupPrefix(runtimeContext.taskInfo.maxNumberOfParallelSubtasks),
-true,
+    db,
+    states.map { it.columnFamilyHandle },
+    KeyGroupRange.EMPTY_KEY_GROUP_RANGE,
+    backend.keyGroupRange,
+    computeRequiredBytesInKeyGroupPrefix(runtimeContext.taskInfo.maxNumberOfParallelSubtasks),
+    true,
 )
 {code}
 
@@ -47,9 +46,7 @@ This works, but it needs two reflective field reads and depends on internal clas
 h3. Proposal
 
 A supported way to drop keyed state that no longer has a descriptor, without stopping the job to rewrite a savepoint. Two possible shapes:
-
 # An explicit API to drop a keyed state by name or descriptor.
-
 # Extend {{ignore-unclaimed-state}} to state inside an operator: column families restored from the checkpoint but not registered after {{open()}} are dropped.
 
 On ForSt both can reuse existing code: {{dropColumnFamily}}, or {{clipDBWithKeyGroupRange}} with an empty target range as above.
@@ -58,8 +55,8 @@ Checkpoints taken after the restore should no longer reference the dropped state
 
 h3. Related
 
-- An earlier proposal for the same leak, for heap and RocksDB only
-- A fix needed for {{deleteFilesInRanges}} on restored (NOT_OWNED) files
+* An earlier proposal for the same leak, for heap and RocksDB only
+* A fix needed for {{deleteFilesInRanges}} on restored (NOT_OWNED) files
 
 What was decided or proposed earlier about this leak of removed state, and what is still open or in the way for ForSt?
 

@@ -20,7 +20,9 @@
   "citations": [
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-37987",
-      "aliases": ["jira:FLINK-37987"]
+      "aliases": [
+        "jira:FLINK-37987"
+      ]
     },
     {
       "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=217386271",
@@ -31,18 +33,32 @@
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-25421",
-      "aliases": ["jira:FLINK-25421"]
+      "aliases": [
+        "jira:FLINK-25421"
+      ]
     }
   ],
   "citationForms": [
-    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
+      "gh:$1#$2"
+    ],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
-    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
-    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "\\bFLINK-(\\d+)\\b",
+      "jira:FLINK-$1"
+    ],
+    [
+      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+      "jira:FLINK-$1"
+    ],
+    [
+      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
+      "wiki:$1"
+    ],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -59,7 +75,10 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+    [
+      "\\.slack\\.com/archives/\\w+/p(\\d+)",
+      "mail-ts:$1"
+    ]
   ],
   "claims": [
     "An earlier ticket ported the JDBC Sink to the new Unified Sink API (FLIP-143, Sink API v2); it was closed in March 2024 with fix version jdbc-3.2.0.",

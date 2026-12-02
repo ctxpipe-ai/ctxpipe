@@ -5,26 +5,18 @@ artifacts = []
 twin = "flink-v1"
 snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
-split = "holdout"
+split = "dev"
 base_time = "2026-11-25T22:47:21Z"
-sources_needed = ["jira", "mail", "wiki"]
+sources_needed = ["jira","mail","wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
-repos = []
-gold_context = [
-  "confluence/FLINK/page--65145551/flip-535-introduce-rate-limiter-to-source--373886202.md",
-  "slack/channels/flink-dev--C538F125044/threads/2025/07/1752811316.000000/thread.md",
-  "linear/teams/FLINK/issues/flink-38497--13631282.md",
-]
-gold_urls = [
-  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373886202",
-  "https://lists.apache.org/thread/ym9skcsfxbgr33y37wjcbdw06tdtzfgx",
-  "https://issues.apache.org/jira/browse/FLINK-38497",
-]
+repos = ["apache/flink"]
+gold_context = ["confluence/FLINK/page--65145551/flip-535-introduce-rate-limiter-to-source--373886202.md","slack/channels/flink-dev--C538F125044/threads/2025/07/1752811316.000000/thread.md","linear/teams/FLINK/issues/flink-38497--13631282.md"]
+gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373886202","https://lists.apache.org/thread/ym9skcsfxbgr33y37wjcbdw06tdtzfgx","https://issues.apache.org/jira/browse/FLINK-38497"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3, 0.7]
+expected_pass_band = [0.3,0.7]
 events = ["https://issues.apache.org/jira/browse/FLINK-41683"]
 
 [verifier]
