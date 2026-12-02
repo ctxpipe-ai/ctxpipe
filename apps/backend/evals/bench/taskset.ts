@@ -1290,9 +1290,13 @@ async function draftStep(values: Values, twin: Twin): Promise<number> {
   const inputs = hash(
     JSON.stringify([candidatesText, corpus.sha, [...known].sort(), twin]),
   )
-  if (!existsSync(progress))
-    writeFileSync(progress, `${JSON.stringify({ inputs })}\n`)
-  const [head = "{}", ...lines] = readFileSync(progress, "utf8").split("\n")
+  const text = existsSync(progress) ? readFileSync(progress, "utf8") : ""
+  // A crash in an append can leave a torn last line: the rerun drops it.
+  const kept =
+    text.slice(0, text.lastIndexOf("\n") + 1) ||
+    `${JSON.stringify({ inputs })}\n`
+  if (kept !== text) writeFileSync(progress, kept)
+  const [head = "", ...lines] = kept.split("\n")
   if ((JSON.parse(head) as { inputs?: string }).inputs !== inputs)
     throw new SetupError(
       `${progress} holds the progress of other inputs. Delete it, or run the draft again with its inputs.`,

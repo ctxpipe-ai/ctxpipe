@@ -488,10 +488,11 @@ describe("the progress file of a draft", () => {
       ])
     // A cap of 0 stops at the first call: the progress file keeps its inputs.
     await expect(draft("0")).resolves.toBe(3)
-    // An earlier run spent $0.50 on a candidate before it stopped.
+    // An earlier run spent $0.50 on a candidate, and then a crash tore the
+    // line of the next one.
     appendFileSync(
       `${out}.progress.jsonl`,
-      `${JSON.stringify({ id: "earlier", tasks: [], dropped: [{ id: "earlier", filter: "draft", reason: "no draft" }], spentUsd: 0.5 })}\n`,
+      `${JSON.stringify({ id: "earlier", tasks: [], dropped: [{ id: "earlier", filter: "draft", reason: "no draft" }], spentUsd: 0.5 })}\n{"id":"torn","tas`,
     )
     await expect(draft("0.5")).resolves.toBe(3)
     const resumed = JSON.parse(readFileSync(out, "utf8")) as {
