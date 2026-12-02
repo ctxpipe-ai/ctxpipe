@@ -34,6 +34,27 @@ describe("assertBrokerArgv", () => {
     ).not.toThrow()
   })
 
+  it.each([
+    "scip-go",
+    "scip_dart",
+    "/opt/dotnet-tools/scip-dotnet",
+    "pyrefly",
+    "rust-analyzer",
+    "debian-lsp",
+    "zoekt-index",
+    "ast-grep",
+  ])("refuses %s as the command: it runs only in the sandbox", (command) => {
+    expect(() => assertBrokerArgv([command, "index"])).toThrow(
+      /only in the checkout sandbox/,
+    )
+  })
+
+  it("accepts the wrapper that starts a job", () => {
+    expect(() =>
+      assertBrokerArgv(["checkout-sandbox", "run", "--", "scip-go", "index"]),
+    ).not.toThrow()
+  })
+
   it("starts nothing when the argv is refused", () => {
     expect(() =>
       spawnBroker(["true", join(REPO_CACHE_DIR, "a")], { stdout: "ignore" }),

@@ -5,7 +5,7 @@ import {
   spawn,
   type SpawnOptions,
 } from "node:child_process"
-import { sep } from "node:path"
+import { basename, sep } from "node:path"
 import type { Readable, Writable } from "node:stream"
 import { promisify } from "node:util"
 
@@ -27,9 +27,21 @@ export function brokerDataRoots(): string[] {
  * codesearch holds no path below a data folder: the folder names there name
  * a scope. The child starts in the folder, with relative paths
  * (`childArgv`, which also refuses an org or repository id). Throws for the
- * first element that breaks the rule.
+ * first element that breaks the rule, and for an indexer, `zoekt-index` or
+ * `ast-grep` as the command.
  */
 export function assertBrokerArgv(argv: readonly string[]): void {
+  // Each indexer, zoekt-index and ast-grep reads repository files, so it
+  // runs only as a job of the checkout sandbox, after `checkout-sandbox run
+  // --` (ADR-079, decision 4).
+  if (
+    /^(scip[-_].+|pyrefly|rust-analyzer|debian-lsp|zoekt-index|ast-grep|sg)$/.test(
+      basename(argv[0] ?? ""),
+    )
+  )
+    throw new Error(
+      `${argv[0]} runs only in the checkout sandbox (ADR-079, decision 4)`,
+    )
   argv.forEach((part, index) => {
     if (brokerDataRoots().some((root) => part.includes(`${root}${sep}`)))
       throw new Error(
