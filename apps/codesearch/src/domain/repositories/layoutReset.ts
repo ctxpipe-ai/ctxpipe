@@ -4,6 +4,7 @@ import {
   readdir,
   readFile,
   realpath,
+  unlink,
   writeFile,
 } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, parse, relative } from "node:path"
@@ -56,7 +57,7 @@ const CACHE_LAYOUT = 3
  * the full reset.
  *
  * The reset keeps only the files that a running task can hold: the volume
- * lock, the checkout locks and a staged gid claim. It removes the scope key:
+ * lock, the checkout locks, a staged scope key and a staged gid claim. It removes the scope key:
  * no task of layout 3 wrote a key before the reset, so a key there is from
  * an earlier writer. It keeps the Zoekt folders and empties them, because
  * `zoekt-webserver` already watches the hot folder.
@@ -80,6 +81,10 @@ export async function resetDataForLayout(
   },
 ): Promise<{ reset: boolean }> {
   const token = paths.token ?? process.env["CODESEARCH_DATA_TOKEN"]
+  if (token !== undefined && !/^\S+$/.test(token))
+    throw new Error(
+      "CODESEARCH_DATA_TOKEN is empty or has whitespace. Set one word, for example from `openssl rand -hex 16`.",
+    )
   if ((paths.operatorPaths ?? !paths.onDataVolume) && !token) {
     const message =
       "REPO_CACHE_DIR or ZOEKT_INDEX_DIR is set, but CODESEARCH_DATA_TOKEN is not. Set CODESEARCH_DATA_TOKEN to a value that no older release of codesearch knew (see the upgrade guide)."
@@ -212,6 +217,16 @@ export async function resetCacheForLayout(input: {
       throw new Error(
         `Cache directory must be an absolute non-root path: ${dir}`,
       )
+  // An older writer can leave a data directory as a symlink to another
+  // folder. The reset deletes the link and never empties its target.
+  for (const dir of input.dirs)
+    if ((await lstat(dir).catch(() => undefined))?.isSymbolicLink()) {
+      log.warn({
+        step: "codesearch.cache_layout_reset_symlink",
+        message: `Deleted the symlink ${dir}: a data directory must be a folder`,
+      })
+      await unlink(dir)
+    }
   const resolved = await Promise.all(
     input.dirs.map((dir) => realpath(dir).catch(() => dir)),
   )

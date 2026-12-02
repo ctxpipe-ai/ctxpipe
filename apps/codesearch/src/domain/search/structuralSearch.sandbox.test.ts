@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises"
-import { join, relative } from "node:path"
+import { join } from "node:path"
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
@@ -49,6 +49,7 @@ it.each([
   })
 
   expect(
-    matches.map((match) => relative(checkoutPath, String(match.file))).sort(),
+    // The paths are relative to the checkout.
+    matches.map((match) => String(match.file)).sort(),
   ).toEqual(search.paths[0] === "sub" ? ["sub/b.py"] : ["a.py", "sub/b.py"])
 })

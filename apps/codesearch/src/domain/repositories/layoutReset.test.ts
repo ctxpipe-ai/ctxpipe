@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -186,6 +187,38 @@ describe("resetCacheForLayout", () => {
       ).rejects.toThrow(/CODESEARCH_DATA_TOKEN/)
     expect(existsSync(join(cache, "planted"))).toBe(true)
     expect(existsSync(marker)).toBe(false)
+  })
+
+  it("refuses a data token that is empty or has whitespace", async () => {
+    for (const token of ["", " ", "a b", "tok\n"])
+      await expect(
+        resetDataForLayout({
+          repoCacheDir: cache,
+          zoektIndexDir: index,
+          onDataVolume: false,
+          token,
+        }),
+      ).rejects.toThrow(/CODESEARCH_DATA_TOKEN is empty or has whitespace/)
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  it("deletes a data directory that is a symlink, and keeps its target", async () => {
+    // An older writer left the indexer cache as a link to another folder.
+    symlinkSync(outside, join(root, "indexer-cache"))
+    await expect(
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: index,
+        onDataVolume: false,
+        token: "op-token",
+      }),
+    ).resolves.toEqual({ reset: true })
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep")
+    expect(
+      lstatSync(join(root, "indexer-cache"), {
+        throwIfNoEntry: false,
+      })?.isSymbolicLink(),
+    ).not.toBe(true)
   })
 
   it("on an operator data path, fully resets the data under a layout file without the data token", async () => {
