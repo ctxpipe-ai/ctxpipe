@@ -286,17 +286,40 @@ export async function askJson<T>(input: {
       provider: evalProvider(input.model),
     }),
   )
-  const send = () =>
-    fetch(`${base}/chat/completions`, {
-      method: "POST",
-      signal: AbortSignal.timeout(300_000),
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        "content-type": "application/json",
-      },
-      // The model gets the scrubbed text, as each model of the product does.
-      body,
-    })
+  // A connection that fails or closes before the whole answer comes (for
+  // example ECONNRESET) is tried again, at most 3 times in all: one reset must
+  // not stop a step of many calls.
+  const send = async () => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const response = await fetch(`${base}/chat/completions`, {
+          method: "POST",
+          signal: AbortSignal.timeout(300_000),
+          headers: {
+            authorization: `Bearer ${apiKey}`,
+            "content-type": "application/json",
+          },
+          // The model gets the scrubbed text, as each model of the product does.
+          body,
+        })
+        return {
+          status: response.status,
+          headers: response.headers,
+          text: await response.text(),
+        }
+      } catch (error) {
+        if (
+          attempt >= 3 ||
+          (error instanceof Error && error.name === "TimeoutError")
+        )
+          throw error
+        process.stderr.write(
+          `The call to OpenRouter for ${input.model} failed (${error instanceof Error ? error.message : String(error)}): try ${attempt + 1} of 3.\n`,
+        )
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2_000))
+      }
+    }
+  }
   let response = await send()
   // A rate limit names its wait: wait that long, at most 3 times and at
   // most 60 s each, then fail. A 429 with no wait fails at once.
@@ -309,13 +332,12 @@ export async function askJson<T>(input: {
     await new Promise((resolve) => setTimeout(resolve, seconds * 1_000))
     response = await send()
   }
-  if (response.status === 403)
-    throw forbiddenError(await response.text(), input.model)
-  if (!response.ok)
+  if (response.status === 403) throw forbiddenError(response.text, input.model)
+  if (response.status < 200 || response.status > 299)
     throw new Error(
       `OpenRouter answered ${response.status} for ${input.model}.`,
     )
-  const reply = replySchema.safeParse(await response.json())
+  const reply = replySchema.safeParse(JSON.parse(response.text))
   if (
     isClaude(input.model) &&
     (reply.data?.provider !== "Anthropic" || reply.data.usage?.is_byok !== true)

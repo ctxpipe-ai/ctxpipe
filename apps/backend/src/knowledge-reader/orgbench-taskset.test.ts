@@ -620,7 +620,7 @@ describe("the claims rubric of the judge panel", () => {
   }
   /** The provider of each Claude answer: Anthropic with the key of the account, unless a test changes it. */
   let claudeRoute: Record<string, unknown> | null = null
-  useMswServer(
+  const server = useMswServer(
     http.post(`${BASE}/chat/completions`, async ({ request }) => {
       const body = (await request.json()) as {
         model: string
@@ -671,6 +671,34 @@ describe("the claims rubric of the judge panel", () => {
       )
       expect(body).not.toMatch(/ctxpipe|mcp__|\/app\/org/)
     }
+  })
+
+  it("tries a call again when its connection fails", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
+    vi.stubEnv("MODEL_PROVIDER_URL", BASE)
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
+    bodies.length = 0
+    // The first call of each model loses its connection, as an ECONNRESET.
+    const failed = new Set<string>()
+    server.use(
+      http.post(`${BASE}/chat/completions`, async ({ request }) => {
+        const { model } = (await request.clone().json()) as { model: string }
+        if (failed.has(model)) return undefined
+        failed.add(model)
+        return HttpResponse.error()
+      }),
+    )
+    const result = await judgeClaims({
+      twin: zulip,
+      question: "Which discussion decided the setting?",
+      claims: [
+        "The api design channel decided it.",
+        "It is a channel setting.",
+      ],
+      answer: "The api design channel decided it.",
+    })
+    expect(result.perClaim).toEqual([1, 0.5])
+    expect(bodies).toHaveLength(3)
   })
 
   it("blinds the arm tools: its chat links go to the realm, and its GitHub tools have no names", async () => {
