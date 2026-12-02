@@ -12,6 +12,10 @@ import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import { encodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
+import {
+  runInCheckoutSandbox,
+  useSandboxRunner,
+} from "../sandbox/checkoutSandbox.js"
 import { JOB_UID_PARTS } from "../sandbox/jobUidPool.js"
 import { CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
@@ -239,39 +243,32 @@ printf index > "$output"
   )
 })
 
-// The sandbox stops a job above its memory limit: a share of the memory of
-// the container, which the test sets.
+// The sandbox stops a job above its memory limit. In production the limit is
+// a share of the memory of the container, and this container has no limit:
+// the test sets the limit of the job on the real sandbox.
 it("fails with the memory-fit error when the sandbox stops the job above its memory limit", async () => {
   const { checkoutPath, env } = await checkoutWith(
     "repo_overmemory",
-    "scip-tsrs",
+    "debian-lsp",
     `python3 -c 'import time; b = bytearray(256 * 1024 * 1024); time.sleep(30)'
 `,
   )
-  await writeFile(join(checkoutPath, "package.json"), "{}\n")
-  await writeFile(join(checkoutPath, "tsconfig.json"), "{}\n")
-  await writeFile(join(checkoutPath, "a.ts"), "export const a = 1\n")
-  const shardPath = `${dirname(checkoutPath)}/main.typescript.scip`
-  // 2160 MiB: 80% less 1024 MiB less 640 MiB for the other slot gives a
-  // limit of 64 MiB for each indexer job.
-  vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "2")
-  const memory = vi
-    .spyOn(process, "constrainedMemory")
-    .mockReturnValue(2160 * 1024 * 1024)
+  const shardPath = `${dirname(checkoutPath)}/main.debian.scip`
+  useSandboxRunner((job) => runInCheckoutSandbox({ ...job, rssLimitMb: 64 }))
 
   try {
     await expect(
       runScipIndexer({
         orgId: "org_setsid",
         repoId: "repo_overmemory",
-        indexerId: "typescript",
+        indexerId: "debian",
         checkoutPath,
         shardPath,
         env,
       }),
     ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
   } finally {
-    memory.mockRestore()
+    useSandboxRunner(runInCheckoutSandbox)
   }
   expect(
     await access(shardPath).then(
