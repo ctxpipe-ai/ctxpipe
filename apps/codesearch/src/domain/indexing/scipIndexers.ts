@@ -214,6 +214,13 @@ async function runIndexerProcess(input: {
   checkoutPath: string
   /** The argv, or a function that makes it in the temp folder of the job. */
   argv: string[] | ((tempDir: string) => Promise<string[]>)
+  /**
+   * The paths of the argv that the job writes outside its grants (the shard
+   * beside the checkout), and the files that the broker wrote there for the
+   * job to read (a config file beside the shard).
+   */
+  outputs?: string[]
+  inputs?: string[]
   env?: Record<string, string | undefined>
   /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
@@ -311,7 +318,8 @@ async function runIndexerSubprocess(
     input.cacheDir,
     jobDir,
   ]
-  const { argv, outputs, inputs } = await redirectOutputs(input.argv, {
+  const { argv, outputs } = redirectOutputs(input.argv, {
+    outputs: input.outputs ?? [],
     // The folder of the repository: its checkouts, shards and job folders.
     outputRoot: dirname(repoCheckoutsDir(input.orgId, input.repoId)),
     granted: write,
@@ -326,7 +334,7 @@ async function runIndexerSubprocess(
         kind: "scip",
         orgId: input.orgId,
         scopeGid: input.scopeGid,
-        read: inputs,
+        read: input.inputs ?? [],
         write,
         sockets: input.tempDir,
         argv: childArgv(argv, { ...input, cwd: input.checkoutPath }),
@@ -524,7 +532,7 @@ async function runScipIndexerInCheckout(
     const argv = [...SCIP_INDEXER_ARGV[indexerId], outputFlag, shardPath]
     await rm(shardPath, { force: true })
     try {
-      await runIndexerProcess({ ...input, argv })
+      await runIndexerProcess({ ...input, argv, outputs: [shardPath] })
       await verifyShard(input.indexerId, shardPath)
     } catch (error) {
       await removeFileBestEffort(shardPath)
@@ -610,6 +618,7 @@ async function runPythonIndexer(input: {
       sandbox: input.sandbox,
       // pyrefly has no heap flag: the RSS watch keeps it inside its share.
       rssLimitMb: indexerProcessMemoryMb(),
+      outputs: [input.shardPath],
       argv: async (runDir) =>
         preparePyreflyRun({
           checkoutPath: input.checkoutPath,
@@ -875,6 +884,7 @@ async function indexTypeScriptProject(input: {
           heapMb,
           rssLimitMb,
           argv: [...argv, "--output", shard, input.configPath],
+          outputs: [shard],
         })
         await verifyShard("typescript", shard)
         span.setAttribute("scip.outcome", "indexed")
@@ -1085,6 +1095,7 @@ async function runRustIndexer(input: {
       issueLabel: "Rust code intelligence",
       rootsLabel: "Cargo workspace roots",
       rssLimitMb: indexerProcessMemoryMb(),
+      inputs: [configPath, noDepsConfigPath],
       argv: (root, shard) => argv(root, shard, configPath),
       withoutDependenciesArgv: (root, shard) =>
         argv(root, shard, noDepsConfigPath),
@@ -1305,6 +1316,8 @@ async function runRootIndexer(input: {
   }
   rssLimitMb?: number
   argv: (root: string, shard: string) => string[]
+  /** The files that the broker wrote beside the shard for the job to read. */
+  inputs?: string[]
   /**
    * The command of a second run without the dependencies of the root, when
    * its first run does not fit in memory. Its index has less detail, but the
@@ -1413,6 +1426,8 @@ async function indexRoot(
             sandbox: input.sandbox,
             rssLimitMb: input.rssLimitMb,
             argv,
+            outputs: [input.shard],
+            inputs: input.inputs,
           })
         try {
           try {

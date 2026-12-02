@@ -23,24 +23,34 @@ beforeEach(async () => {
 afterEach(() => rm(root, { recursive: true, force: true }))
 
 describe("redirectOutputs", () => {
-  it("sends each missing path beside the grants to the job folder, also after a --flag=, gives each existing one to read, and keeps the others", async () => {
+  it("sends each output that the broker names beside the grants to the job folder, also after a --flag=, and keeps each other part, also one from repository content", async () => {
     const scope = root
-    await mkdir(join(scope, "checkouts"))
-    // An input that the broker wrote beside the shard.
-    await writeFile(join(scope, "checkouts", "main.rust.json"), "{}")
-    const { argv, outputs, inputs } = await redirectOutputs(
+    const goShard = `${scope}/checkouts/main.go.scip`
+    const rustShard = `${scope}/checkouts/main.rust.scip`
+    const { argv, outputs } = redirectOutputs(
       [
         "indexer",
+        // A folder name of the checkout that holds a path of the repository.
+        `./a${scope}/shared.git/info/grafts`,
+        `./b${goShard}`,
         "--output",
-        `${scope}/checkouts/main.go.scip`,
-        `--out=${scope}/checkouts/main.rust.scip`,
+        goShard,
+        `--out=${rustShard}`,
         `--config-path=${scope}/checkouts/main.rust.json`,
-        `${scope}/checkouts/main/src`,
-        `${scope}/jobs/1/tmp/x`,
-        "/usr/bin/tool",
         `${scope}/checkouts/main-other`,
+        "/usr/bin/tool",
+        // Named outputs that the job can write itself, or that are not of
+        // this repository.
+        `${scope}/checkouts/main/out.scip`,
+        "/elsewhere/out.scip",
       ],
       {
+        outputs: [
+          goShard,
+          rustShard,
+          `${scope}/checkouts/main/out.scip`,
+          "/elsewhere/out.scip",
+        ],
         outputRoot: scope,
         granted: [`${scope}/checkouts/main`, `${scope}/jobs/1`],
         outputDir: `${scope}/jobs/1`,
@@ -48,30 +58,21 @@ describe("redirectOutputs", () => {
     )
     expect(argv).toEqual([
       "indexer",
+      `./a${scope}/shared.git/info/grafts`,
+      `./b${goShard}`,
       "--output",
       `${scope}/jobs/1/0-main.go.scip`,
       `--out=${scope}/jobs/1/1-main.rust.scip`,
       `--config-path=${scope}/checkouts/main.rust.json`,
-      `${scope}/checkouts/main/src`,
-      `${scope}/jobs/1/tmp/x`,
+      `${scope}/checkouts/main-other`,
       "/usr/bin/tool",
-      `${scope}/jobs/1/2-main-other`,
+      `${scope}/checkouts/main/out.scip`,
+      "/elsewhere/out.scip",
     ])
     expect(outputs).toEqual([
-      {
-        jobPath: `${scope}/jobs/1/0-main.go.scip`,
-        realPath: `${scope}/checkouts/main.go.scip`,
-      },
-      {
-        jobPath: `${scope}/jobs/1/1-main.rust.scip`,
-        realPath: `${scope}/checkouts/main.rust.scip`,
-      },
-      {
-        jobPath: `${scope}/jobs/1/2-main-other`,
-        realPath: `${scope}/checkouts/main-other`,
-      },
+      { jobPath: `${scope}/jobs/1/0-main.go.scip`, realPath: goShard },
+      { jobPath: `${scope}/jobs/1/1-main.rust.scip`, realPath: rustShard },
     ])
-    expect(inputs).toEqual([`${scope}/checkouts/main.rust.json`])
   })
 })
 
