@@ -912,7 +912,7 @@ describe("pyrefly trap: no program from the checkout, no file outside it", () =>
         folder: "pkg\\.git\\assets",
       },
     ])(
-      "fails the run when a symlink leaves the checkout: $name",
+      "skips the run, with an empty index, when a symlink leaves the checkout: $name",
       { timeout: 60_000 },
       async ({ name, folder }) => {
         const checkoutPath = await checkout(name.replaceAll(/\W+/g, "-"))
@@ -927,9 +927,10 @@ describe("pyrefly trap: no program from the checkout, no file outside it", () =>
 
         expect(await plainRun(checkoutPath)).toContain("SYMLINK_DOC")
 
-        await expect(codesearchRun(checkoutPath)).rejects.toThrow(
-          `symlinks to paths outside it (${folder}/linked.py)`,
-        )
+        expect(JSON.parse(await codesearchRun(checkoutPath))).toEqual({
+          documents: [],
+          externalSymbols: [],
+        })
       },
     )
   })
