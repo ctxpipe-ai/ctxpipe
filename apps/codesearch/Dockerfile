@@ -69,8 +69,8 @@ RUN cargo build --release --locked \
 # SDK 11 restores net8 to net11 projects. Microsoft publishes it on no
 # Debian image; the SDK is portable and runs on the Debian runtime below.
 # scip-dotnet has no net11 build: --allow-roll-forward runs its net10 build
-# on runtime 11. A global.json that pins an older SDK rolls forward for the
-# run (src/domain/indexing/dotnetProjects.ts).
+# on runtime 11. scip-dotnet does not run in the checkout sandbox yet (the
+# clean skip sandbox_unsupported); the stage stays for CTX-1928.
 FROM mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:2794448a07118a6eaf00f29ab5d2bf44928517ce5ff86505a63a69230374f599 AS dotnet-tools
 ARG SCIP_DOTNET_VERSION=0.2.16
 RUN dotnet tool install \
