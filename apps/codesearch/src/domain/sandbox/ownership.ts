@@ -17,10 +17,17 @@ export const CHECKOUT_SANDBOX_BINARY = "/usr/local/bin/checkout-sandbox"
 /** The job uids and gids of the wrapper (`grants.rs`). */
 export const JOB_IDS = { first: 100_000, last: 999_999 }
 
-/** Runs a tree command of the wrapper on `paths`, and returns its stdout. */
-function treeCommand(args: string[], paths: string[]): Promise<string> {
+/**
+ * Runs a command to its end, with no env and with `stdin` as its input, and
+ * returns its output.
+ */
+export function runToEnd(
+  binary: string,
+  args: string[],
+  stdin = "",
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawnBrokerChild([CHECKOUT_SANDBOX_BINARY, ...args], {
+    const child = spawnBrokerChild([binary, ...args], {
       env: {},
       stdio: ["pipe", "pipe", "pipe"],
     })
@@ -29,18 +36,22 @@ function treeCommand(args: string[], paths: string[]): Promise<string> {
     child.stdout?.on("data", (data) => (stdout += data))
     child.stderr?.on("data", (data) => (stderr += data))
     child.on("error", reject)
-    child.on("close", (code) =>
-      code === 0
-        ? resolve(stdout)
-        : reject(
-            new Error(
-              stderr.trim() ||
-                `checkout-sandbox ${args[0]} exited with ${code}`,
-            ),
-          ),
-    )
-    child.stdin?.end(paths.map((path) => `${path}\0`).join(""))
+    child.on("close", (code) => resolve({ code, stdout, stderr }))
+    child.stdin?.end(stdin)
   })
+}
+
+/** Runs a tree command of the wrapper on `paths`, and returns its stdout. */
+async function treeCommand(args: string[], paths: string[]): Promise<string> {
+  const { code, stdout, stderr } = await runToEnd(
+    CHECKOUT_SANDBOX_BINARY,
+    args,
+    paths.map((path) => `${path}\0`).join(""),
+  )
+  if (code === 0) return stdout
+  throw new Error(
+    stderr.trim() || `checkout-sandbox ${args[0]} exited with ${code}`,
+  )
 }
 
 /** Gives each entry below each path to the job uid (also its gid). */

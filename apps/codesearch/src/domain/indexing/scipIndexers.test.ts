@@ -27,7 +27,7 @@ import {
 } from "vitest"
 
 import * as observability from "../../observability/logger.js"
-import { runDirect } from "../../test/directSandbox.js"
+import { runScipIndexerDirect as runScipIndexer } from "../../test/directSandbox.js"
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
 import {
@@ -36,16 +36,10 @@ import {
 } from "../sandbox/checkoutSandbox.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import {
-  runScipIndexer as runScipIndexerIn,
   SCIP_INDEXER_ARGV,
   SCIP_INDEXER_OUTPUT_FLAG,
   slotCpuShare,
 } from "./scipIndexers.js"
-
-// The indexers of these tests run directly, not in the checkout sandbox:
-// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
-const runScipIndexer = (input: Parameters<typeof runScipIndexerIn>[0]) =>
-  runScipIndexerIn({ sandbox: runDirect, ...input })
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the checkouts, job
 // folders and caches of these tests are in a temp root.

@@ -50,10 +50,15 @@ pub struct Grants {
     pub env: Vec<(String, String)>,
 }
 
-/// The reaper uid of a job uid. A job uid is from 100000, so that no user or
-/// group of the image has it, and below the range of the reaper uids.
+/// Whether `id` is a job uid or gid. A job id is from 100000, so that no
+/// user or group of the image has it, and below the range of the reaper uids.
+pub fn is_job_id(id: u32) -> bool {
+    (100_000..REAPER_UID_OFFSET).contains(&id)
+}
+
+/// The reaper uid of a job uid.
 pub fn reaper_uid(job_uid: u32) -> Result<u32, String> {
-    if !(100_000..REAPER_UID_OFFSET).contains(&job_uid) {
+    if !is_job_id(job_uid) {
         return Err(format!(
             "the job uid {job_uid} must be from 100000 and below {REAPER_UID_OFFSET}"
         ));

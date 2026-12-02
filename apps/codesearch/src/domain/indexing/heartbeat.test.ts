@@ -14,13 +14,7 @@ import {
 } from "vitest"
 
 import * as observability from "../../observability/logger.js"
-import { runDirect } from "../../test/directSandbox.js"
-import { runScipIndexer as runScipIndexerIn } from "./scipIndexers.js"
-
-// The indexers of these tests run directly, not in the checkout sandbox:
-// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
-const runScipIndexer = (input: Parameters<typeof runScipIndexerIn>[0]) =>
-  runScipIndexerIn({ sandbox: runDirect, ...input })
+import { runScipIndexerDirect as runScipIndexer } from "../../test/directSandbox.js"
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
 // these tests are in a temp root.

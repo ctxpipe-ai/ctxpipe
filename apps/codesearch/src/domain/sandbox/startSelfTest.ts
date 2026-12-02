@@ -13,9 +13,8 @@
 import { readFile } from "node:fs/promises"
 
 import { DATA_VOLUME_DIR } from "../../config/paths.js"
-import { runToEnd } from "./checkoutSandbox.js"
 import { JOB_UID_PARTS } from "./jobUidPool.js"
-import { CHECKOUT_SANDBOX_BINARY, JOB_IDS } from "./ownership.js"
+import { CHECKOUT_SANDBOX_BINARY, JOB_IDS, runToEnd } from "./ownership.js"
 
 export class SandboxSelfTestError extends Error {
   constructor(reason: string) {

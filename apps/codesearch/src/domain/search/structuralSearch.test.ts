@@ -465,6 +465,50 @@ describe("structural search path containment", () => {
     }
   })
 
+  // A request that names a hidden file or folder, by path or by a glob,
+  // searches it. A search of the whole checkout leaves hidden files out.
+  it.each([
+    { name: "a path", paths: [".github/workflows/ci.yaml"], globs: [] },
+    { name: "a glob", paths: ["."], globs: [".github/**"] },
+  ])(
+    "searches a hidden file that the request names by $name",
+    async ({ paths, globs }) => {
+      const checkoutPath = newCheckout()
+      await mkdir(join(checkoutPath, ".github", "workflows"), {
+        recursive: true,
+      })
+      await writeFile(
+        join(checkoutPath, ".github", "workflows", "ci.yaml"),
+        "name: ci\n",
+      )
+      stubBunSpawnWithNode()
+
+      try {
+        const search = (request: { paths: string[]; globs: string[] }) =>
+          runStructuralSearch({
+            ...repo,
+            checkoutPath,
+            pattern: "name: $A",
+            lang: "yaml",
+            paths: request.paths.map((path) => join(checkoutPath, path)),
+            globs: request.globs,
+            limit: 100,
+          })
+        const files = (await search({ paths, globs })).map((match) =>
+          relative(checkoutPath, String(match.file)),
+        )
+        const whole = await search({ paths: ["."], globs: [] })
+
+        expect({ files, whole }).toEqual({
+          files: [".github/workflows/ci.yaml"],
+          whole: [],
+        })
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
   // A user glob is a whitelist override in ast-grep, so it skips the hidden
   // file check. With a committed sgconfig.yml that maps "config" to bash,
   // the glob "*" would print .git/config and its clone token.

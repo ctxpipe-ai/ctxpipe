@@ -113,12 +113,15 @@ function metavariable(
  * process can read the argv of each other process (ADR-079, decision 7), so
  * it holds no text of the request: the pattern, the globs and the paths are
  * in the rules file `rules`. Only a pattern of one metavariable goes to
- * `run` in argv, with a fixed name.
+ * `run` in argv, with a fixed name. `hidden` also scans the hidden files and
+ * folders, for a request that names a path or a positive glob: the rules and
+ * the paths file then select the files.
  */
 export function buildAstGrepArgv(input: {
   pattern: string
   lang?: string
   rules: string
+  hidden?: boolean
 }): string[] {
   // Use an empty config. Without --config, ast-grep reads an sgconfig.yml
   // from the checkout, and codesearch uses only its own config.
@@ -132,6 +135,7 @@ export function buildAstGrepArgv(input: {
       "--rule",
       input.rules,
       "--json=stream",
+      ...(input.hidden ? ["--no-ignore", "hidden"] : []),
       ".",
     ]
   return [
@@ -369,6 +373,9 @@ export async function runStructuralSearch(input: {
     const argv = buildAstGrepArgv({
       ...input,
       rules: join(jobDir, "rules.yml"),
+      hidden:
+        filter !== "" ||
+        (input.globs ?? []).some((glob) => !glob.startsWith("!")),
     })
     // `run` exits with 1 when it finds nothing. A search at the file size
     // limit ends with SIGXFSZ: its matches up to the limit count.

@@ -76,7 +76,6 @@ import { withJobHeartbeat } from "./jobHeartbeat.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
 import { selectTouchedScipIndexers } from "./scipTouchedLanguages.js"
-import { INDEX_CHILD_LOG_TAIL_BYTES } from "./streamTail.js"
 
 export type IndexPhaseRepoContext = {
   db: Db
@@ -559,7 +558,6 @@ async function indexRepository(params: {
               ),
               cwd: params.clonePath,
               env: indexerChildEnv(),
-              outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
               // The job wrote these files: check them, copy them (no
               // symlink, hard link or FIFO), and install them, while the job
               // still holds the volume lock.

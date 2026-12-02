@@ -21,7 +21,7 @@ export async function runDirect(job: SandboxJob): Promise<SandboxResult> {
     stdout: "pipe",
     stderr: "pipe",
   })
-  const tailBytes = job.outputTailBytes ?? 64 * 1024
+  const tailBytes = 128 * 1024
   // The output of a test job is small: read it whole, keep the tail.
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(subprocess.stdout).text(),
@@ -37,4 +37,21 @@ export async function runDirect(job: SandboxJob): Promise<SandboxResult> {
   }
   await job.collect?.(result)
   return result
+}
+
+/**
+ * `runScipIndexer` with {@link runDirect}: the indexer runs directly, not in
+ * the checkout sandbox, which needs root in the codesearch image
+ * (`scipIndexers.sandbox.test.ts`). It imports the indexers at the first
+ * call, after the test has set the env that `config/paths.ts` reads.
+ */
+export async function runScipIndexerDirect(
+  input: Parameters<
+    typeof import("../domain/indexing/scipIndexers.js").runScipIndexer
+  >[0],
+): ReturnType<
+  typeof import("../domain/indexing/scipIndexers.js").runScipIndexer
+> {
+  const { runScipIndexer } = await import("../domain/indexing/scipIndexers.js")
+  return runScipIndexer({ sandbox: runDirect, ...input })
 }
