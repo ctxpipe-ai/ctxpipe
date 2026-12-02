@@ -1,0 +1,77 @@
+{
+  "task": "flink-t5-jira-flink-41079",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40028",
+      "aliases": ["jira:FLINK-40028"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/28593",
+      "aliases": ["gh:flink#28593"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/28000",
+      "aliases": ["gh:flink#28000"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39516",
+      "aliases": ["jira:FLINK-39516"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The Angular 21 upgrade (Angular 20.1.3 to 21.2.17, ng-zorro-antd 20.1.0 to 21.3.2, TypeScript 5.9) was tracked in FLINK-40028 and merged in PR 28593 on 2026-07-01.",
+    "Earlier, FLINK-39516 and PR 28000 (by spuru9) tried to address 55 npm security advisories in the web-dashboard by upgrading Angular from 18.x to 20.1.3; that PR was closed without merging and FLINK-39516 was closed as a duplicate.",
+    "Martijn Visser overlooked that earlier work, then chose the Angular 21 LTS path in a separate PR. He adopted the secure dependency floors from PR 28000 and credited spuru9.",
+    "PR 28593 was scoped to a dependency upgrade only: it kept *ngIf/*ngFor templates, disabled prefer-control-flow and kept prettier pinned at 2.6.2. The control-flow migration, prettier 3 and eslint 9 were deferred to follow-ups.",
+    "PR 28593 made only the required Angular 21 code migrations: provideZoneChangeDetection() in main.ts, the tsconfig lib default and a HostListener('window:resize') type fix. It also regenerated the lockfile and the stale NOTICE."
+  ],
+  "reference": "The dashboard reached Angular 21 / ng-zorro-antd 21 through FLINK-40028 and its PR 28593, merged 2026-07-01, which moved from Angular 20.1.3 / ng-zorro 20.1.0 to Angular 21.2.17 / ng-zorro 21.3.2 with TypeScript 5.9 (jira FLINK-40028; PR 28593). Before that, FLINK-39516 and PR 28000 by spuru9 had tried to fix 55 npm security advisories by moving Angular 18.x to 20.1.3; Martijn Visser missed it, and that PR was closed unmerged while FLINK-39516 was closed as a duplicate (FLINK-39516; PR 28000). Martijn chose the Angular 21 LTS path instead. He adopted the secure dependency floors from PR 28000, kept the scope to a dependency upgrade with only the required Angular 21 migrations, and deferred control-flow, prettier 3 and eslint 9 to follow-ups (FLINK-40028; PR 28593).",
+  "calibration": {
+    "gold": "The dashboard reached Angular 21 / ng-zorro-antd 21 through FLINK-40028 and its PR 28593, merged 2026-07-01, which moved from Angular 20.1.3 / ng-zorro 20.1.0 to Angular 21.2.17 / ng-zorro 21.3.2 with TypeScript 5.9 (jira FLINK-40028; PR 28593). Before that, FLINK-39516 and PR 28000 by spuru9 had tried to fix 55 npm security advisories by moving Angular 18.x to 20.1.3; Martijn Visser missed it, and that PR was closed unmerged while FLINK-39516 was closed as a duplicate (FLINK-39516; PR 28000). Martijn chose the Angular 21 LTS path instead. He adopted the secure dependency floors from PR 28000, kept the scope to a dependency upgrade with only the required Angular 21 migrations, and deferred control-flow, prettier 3 and eslint 9 to follow-ups (FLINK-40028; PR 28593).\n\n- The Angular 21 upgrade (Angular 20.1.3 to 21.2.17, ng-zorro-antd 20.1.0 to 21.3.2, TypeScript 5.9) was tracked in FLINK-40028 and merged in PR 28593 on 2026-07-01.\n- Earlier, FLINK-39516 and PR 28000 (by spuru9) tried to address 55 npm security advisories in the web-dashboard by upgrading Angular from 18.x to 20.1.3; that PR was closed without merging and FLINK-39516 was closed as a duplicate.\n- Martijn Visser overlooked that earlier work, then chose the Angular 21 LTS path in a separate PR. He adopted the secure dependency floors from PR 28000 and credited spuru9.\n- PR 28593 was scoped to a dependency upgrade only: it kept *ngIf/*ngFor templates, disabled prefer-control-flow and kept prettier pinned at 2.6.2. The control-flow migration, prettier 3 and eslint 9 were deferred to follow-ups.\n- PR 28593 made only the required Angular 21 code migrations: provideZoneChangeDetection() in main.ts, the tsconfig lib default and a HostListener('window:resize') type fix. It also regenerated the lockfile and the stale NOTICE.\n\nSources: https://issues.apache.org/jira/browse/FLINK-40028, https://github.com/apache/flink/pull/28593, https://github.com/apache/flink/pull/28000, https://issues.apache.org/jira/browse/FLINK-39516",
+    "dump": "address adopted advisories angular before chose closed control-flow credited dashboard default deferred dependency disabled duplicate earlier eslint flink-39516 flink-40028 floors follow-ups hostlistener instead lockfile martijn merged merging migration migrations missed moved moving ng-zorro ng-zorro-antd ngfor notice overlooked pinned prefer-control-flow prettier providezonechangedetection reached regenerated required resize scope scoped secure security separate spuru9 stale templates through tracked tried tsconfig typescript unmerged upgrade upgrading visser web-dashboard which while window without\n\nhttps://issues.apache.org/jira/browse/FLINK-40028\nhttps://github.com/apache/flink/pull/28593\nhttps://github.com/apache/flink/pull/28000\nhttps://issues.apache.org/jira/browse/FLINK-39516\nhttps://github.com/apache/flink/pull/28593\nhttps://github.com/apache/flink/pull/28610\nhttps://github.com/apache/flink/pull/28617\nhttps://github.com/apache/flink/pull/28710\nhttps://issues.apache.org/jira/browse/FLINK-40028"
+  }
+}

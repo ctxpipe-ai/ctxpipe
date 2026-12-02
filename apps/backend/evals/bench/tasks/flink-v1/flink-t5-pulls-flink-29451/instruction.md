@@ -1,0 +1,3 @@
+The Scale column in the job overview only checks the cluster-level `web-rescale` flag. On a cluster with the adaptive scheduler, batch jobs are switched to the `AdaptiveBatchScheduler`, which doesn't support resource requirement updates. The column still shows up for them, and clicking the buttons ends in a 500 ("Internal server error.") from `GET /jobs/:jobid/resource-requirements`. Why does the Scale column show for batch jobs, and which earlier work does the check that hides it for non-rescalable jobs build on?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

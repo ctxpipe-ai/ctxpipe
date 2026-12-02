@@ -1,0 +1,93 @@
+{
+  "task": "flink-t5-pulls-flink-29196",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430409184",
+      "aliases": [
+        "wiki:430409184",
+        "wiki-title:FLIP-591: Introducing Python DataFrame API in PyFlink"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40435",
+      "aliases": ["jira:FLINK-40435"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40658",
+      "aliases": ["jira:FLINK-40658"]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/c36wmd5y3crqwvr10z6700tsxhw4x721",
+      "aliases": [
+        "mail:c36wmd5y3crqwvr10z6700tsxhw4x721",
+        "mail:kz1q0m3wh6oz90kmj7b2ng1x4z6vy1qm",
+        "mail:zjqsx5r2nq2h14ldj5fjhqm4wkxwhchq",
+        "mail:olz95tcqw4rozr487c018qdbpwmr844x",
+        "mail:tkxos6ztxp0593m9jn154y6jv8cttw2c",
+        "mail:5v0ctc2sdxfdh29sfpofbntbwwhrqh0m",
+        "mail:ywx9zqb6k5rx4qgjwksq3lx52hmb7k1z",
+        "mail:4nrpykxmho2zgkbm0n30gy032vvvz5bn",
+        "mail:o7hlodbhpzzsjc2yzr0gsh7gptddd2bh",
+        "mail:6ynojj31ypkhn95dgr3mzwx6z3oyh0l0",
+        "mail-ts:1781669473000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The explode method comes from the accepted FLIP for a Python DataFrame API in PyFlink, a new pyflink.dataframe module built as a Python-facing layer on top of the existing Table API.",
+    "That FLIP states DataFrame operations delegate to the existing Table API and Flink runtime and do not introduce a new execution model, optimizer or runtime semantics, which is why explode reuses the existing UNNEST execution.",
+    "The explode work is a sub-task of the umbrella DataFrame API issue; its ticket specifies explode(column, output_column=None, ignore_empty_and_null=False) returning a DataFrame, and it was assigned to the contributor Bettle after he asked for it.",
+    "While implementing explode, the contributor found that UNNEST silently drops null ROW elements from a nonempty ARRAY for both CROSS JOIN and LEFT JOIN, reproducible through direct Table API/SQL without the new DataFrame code, so it was filed as a separate bug ticket.",
+    "That bug ticket is still open and unassigned. Its expected result is two rows, (NULL, NULL) and (1, 'a'), and it says no runtime fix is included in the explode work, which is why the PR leaves the behavior unchanged.",
+    "The FLIP was proposed on the dev list by Dian Fu as a sub-FLIP of the AI-native umbrella FLIP for multimodal data processing, framed as a Python-friendly entry point on top of the existing PyFlink Table API rather than a new execution model."
+  ],
+  "reference": "The explode API comes from the accepted FLIP-591 on a Python DataFrame API (confluence/FLINK/page--65145551/flip-591-introducing-python-data-frame-api-in-py-flink--430409184.md). It adds pyflink.dataframe as a layer on top of the Table API, and operations delegate to the existing Table API and runtime without a new execution model. The dev-list discussion (slack/channels/flink-dev--C538F125044/threads/2026/06/1781669473.000000/thread.md) shows Dian Fu presenting it as a sub-FLIP of the AI-native umbrella FLIP-577 that preserves Flink semantics. The explode sub-task (linear/teams/FLINK/issues/flink-40435--13662421.md) specifies explode(column, output_column=None, ignore_empty_and_null=False) -> DataFrame and was assigned to Bettle. While implementing it, the contributor found that UNNEST drops null ROW elements from an ARRAY for both CROSS JOIN and LEFT JOIN, and filed it separately as an open bug (linear/teams/FLINK/issues/flink-40658--13666400.md). That ticket expects (NULL, NULL) and (1, 'a') and says no runtime fix is included in the explode work, so the PR delegates to UNNEST and leaves that behavior unfixed.",
+  "calibration": {
+    "gold": "The explode API comes from the accepted FLIP-591 on a Python DataFrame API (confluence/FLINK/page--65145551/flip-591-introducing-python-data-frame-api-in-py-flink--430409184.md). It adds pyflink.dataframe as a layer on top of the Table API, and operations delegate to the existing Table API and runtime without a new execution model. The dev-list discussion (slack/channels/flink-dev--C538F125044/threads/2026/06/1781669473.000000/thread.md) shows Dian Fu presenting it as a sub-FLIP of the AI-native umbrella FLIP-577 that preserves Flink semantics. The explode sub-task (linear/teams/FLINK/issues/flink-40435--13662421.md) specifies explode(column, output_column=None, ignore_empty_and_null=False) -> DataFrame and was assigned to Bettle. While implementing it, the contributor found that UNNEST drops null ROW elements from an ARRAY for both CROSS JOIN and LEFT JOIN, and filed it separately as an open bug (linear/teams/FLINK/issues/flink-40658--13666400.md). That ticket expects (NULL, NULL) and (1, 'a') and says no runtime fix is included in the explode work, so the PR delegates to UNNEST and leaves that behavior unfixed.\n\n- The explode method comes from the accepted FLIP for a Python DataFrame API in PyFlink, a new pyflink.dataframe module built as a Python-facing layer on top of the existing Table API.\n- That FLIP states DataFrame operations delegate to the existing Table API and Flink runtime and do not introduce a new execution model, optimizer or runtime semantics, which is why explode reuses the existing UNNEST execution.\n- The explode work is a sub-task of the umbrella DataFrame API issue; its ticket specifies explode(column, output_column=None, ignore_empty_and_null=False) returning a DataFrame, and it was assigned to the contributor Bettle after he asked for it.\n- While implementing explode, the contributor found that UNNEST silently drops null ROW elements from a nonempty ARRAY for both CROSS JOIN and LEFT JOIN, reproducible through direct Table API/SQL without the new DataFrame code, so it was filed as a separate bug ticket.\n- That bug ticket is still open and unassigned. Its expected result is two rows, (NULL, NULL) and (1, 'a'), and it says no runtime fix is included in the explode work, which is why the PR leaves the behavior unchanged.\n- The FLIP was proposed on the dev list by Dian Fu as a sub-FLIP of the AI-native umbrella FLIP for multimodal data processing, framed as a Python-friendly entry point on top of the existing PyFlink Table API rather than a new execution model.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430409184, https://issues.apache.org/jira/browse/FLINK-40435, https://issues.apache.org/jira/browse/FLINK-40658, https://lists.apache.org/thread/c36wmd5y3crqwvr10z6700tsxhw4x721",
+    "dump": "accepted after ai-native array asked assigned behavior bettle built channels column comes confluence contributor cross dataframe delegate delegates dev-list direct discussion drops elements entry execution existing expected expects explode false filed flink flink-40435--13662421 flink-40658--13666400 flink-dev--c538f125044 flip-577 flip-591 flip-591-introducing-python-data-frame-api-in-py-flink--430409184 found framed ignore_empty_and_null implementing included introduce issue issues layer leaves linear method model module multimodal nonempty operations optimizer output_column page--65145551 point presenting preserves processing proposed pyflink python python-facing python-friendly rather reproducible result returning reuses runtime semantics separate separately shows silently slack specifies states still sub-flip sub-task table teams thread threads through ticket umbrella unassigned unchanged unfixed unnest which while without\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430409184\nhttps://issues.apache.org/jira/browse/FLINK-40435\nhttps://issues.apache.org/jira/browse/FLINK-40658\nhttps://lists.apache.org/thread/c36wmd5y3crqwvr10z6700tsxhw4x721\nhttps://github.com/apache/flink/pull/29033\nhttps://github.com/apache/flink/pull/29029\nhttps://github.com/apache/flink/pull/29036"
+  }
+}

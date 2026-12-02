@@ -1,0 +1,108 @@
+{
+  "task": "flink-t5-jira-flink-41679",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=387648095",
+      "aliases": [
+        "wiki:387648095",
+        "wiki-title:FLIP-550: Add similar support for CREATE/ALTER operations for MATERIALIZED TABLEs as for TABLEs"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/3kdwk4d7q3bz9g4j56snroyn83gbnjch",
+      "aliases": [
+        "mail:3kdwk4d7q3bz9g4j56snroyn83gbnjch",
+        "mail:xph9zbmpldjm9gr3zm0pko65yo7b2jg8",
+        "mail:nnlm8zn98p3kzdjq2ljgdrrrkpdjor71",
+        "mail:3wnoynt14f9ntkz2z03zkdsf38kwz303",
+        "mail:sjdbsd48k5k2mklft7jsmoo0c55jm0d0",
+        "mail:vgjsy4dg873l2j0pc6ccw7llsspsqhb8",
+        "mail:hfnbnthoz0ftzfmzlrjbf8mrr3x09ydm",
+        "mail:jf6rkjo9971p5zy3qsdh3ndwmfgnvd2x",
+        "mail:hzzho1hotd75l41t1h36gzj4cllohznc",
+        "mail:4lp09yp3t3sjs8ld686x7wwq7747pjss",
+        "mail:xq5rf2q9vhrvgk9677wgmw87vvm6lrsh",
+        "mail:7f995rf6tzcp1p42c4nm02dphmbkbj14",
+        "mail:98z03kyms41nb8r3crzwcz5slcwrb5tn",
+        "mail:jc21b3b2pq12s9phjqh5qnnzsqp31hky",
+        "mail:p81pvzfw6zvsfp6sbv4d5jnrszbzkdvh",
+        "mail:50vcnc90bzl98bky63rjvsw63zq0j6zs",
+        "mail:mzbltkpzlptw07fzrhzp8h4bjdk61d5k",
+        "mail:hlk7qon3qq9z7s2jzo6lvcp01wvhlr6s",
+        "mail:k1vzhjtnl75m982vk1nv5t94mojgnwcs",
+        "mail-ts:1758716019000000"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=309497063",
+      "aliases": [
+        "wiki:309497063",
+        "wiki-title:FLIP-463: Schema Definition in CREATE TABLE AS Statement"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760393",
+      "aliases": [
+        "wiki:334760393",
+        "wiki-title:FLIP-492: Support Query Modifications for Materialized Tables"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The schema-definition FLIP aims to make materialized tables more consistent with regular tables, giving CREATE MATERIALIZED TABLE a schema definition (physical, metadata and computed columns, watermarks, primary keys) like CTAS got via the earlier CTAS schema FLIP, and to mature ALTER support.",
+    "The CTAS schema FLIP (FLIP-463) already allowed schema definition in CREATE TABLE AS with physical, computed and metadata columns, watermarks and primary keys, which is the precedent the materialized-table FLIP copies.",
+    "In the discussion thread Lincoln Lee objected that a materialized table derives its schema from its defining query, and its column data is tightly coupled to that query, so a plain ALTER ... ADD column cannot simply be interpreted like for a regular table.",
+    "Lincoln Lee also noted that supporting such column alters likely needs default values and raises compatibility concerns for historical data, so the ALTER behaviour was still being discussed after the first approvals.",
+    "The earlier query-modification FLIP (FLIP-492) made ALTER MATERIALIZED TABLE ... AS the way to change query logic, with the schema adjusted automatically and a new refresh task created, so physical columns follow the query rather than a schema-only ALTER.",
+    "Reordering physical columns by a schema-only ALTER would leave the stored schema out of step with the query, which is why such reordering is rejected in validation while metadata and computed columns may be moved."
+  ],
+  "reference": "Physical columns of a materialized table are tied to the defining query, so schema-only reordering is rejected. FLIP-550 (confluence/FLINK/page--65145551/flip-550-add-similar-support-for-create-alter-operations-for-materialized-tables-as-for-tables--387648095.md) aims to bring CREATE/ALTER for materialized tables closer to regular tables, following the schema-definition support CTAS got in FLIP-463 (confluence/FLINK/page--65145551/flip-463-schema-definition-in-create-table-as-statement--309497063.md), which allowed physical, computed and metadata columns, watermarks and primary keys. In the FLIP-550 discussion thread (slack/channels/flink-dev--C538F125044/threads/2025/09/1758716019.000000/thread.md) Lincoln Lee raised that a materialized table derives its schema from its query, with data tightly coupled to it, so a single ALTER ADD column cannot simply be interpreted and would need default values and handling of historical data. FLIP-492 (confluence/FLINK/page--65145551/flip-492-support-query-modifications-for-materialized-tables--334760393.md) made ALTER ... AS the route for changing the query, adjusting the schema automatically and creating a new refresh task. A schema-only reorder of physical columns would therefore desynchronise schema and query and swap data in the positional refresh.",
+  "calibration": {
+    "gold": "Physical columns of a materialized table are tied to the defining query, so schema-only reordering is rejected. FLIP-550 (confluence/FLINK/page--65145551/flip-550-add-similar-support-for-create-alter-operations-for-materialized-tables-as-for-tables--387648095.md) aims to bring CREATE/ALTER for materialized tables closer to regular tables, following the schema-definition support CTAS got in FLIP-463 (confluence/FLINK/page--65145551/flip-463-schema-definition-in-create-table-as-statement--309497063.md), which allowed physical, computed and metadata columns, watermarks and primary keys. In the FLIP-550 discussion thread (slack/channels/flink-dev--C538F125044/threads/2025/09/1758716019.000000/thread.md) Lincoln Lee raised that a materialized table derives its schema from its query, with data tightly coupled to it, so a single ALTER ADD column cannot simply be interpreted and would need default values and handling of historical data. FLIP-492 (confluence/FLINK/page--65145551/flip-492-support-query-modifications-for-materialized-tables--334760393.md) made ALTER ... AS the route for changing the query, adjusting the schema automatically and creating a new refresh task. A schema-only reorder of physical columns would therefore desynchronise schema and query and swap data in the positional refresh.\n\n- The schema-definition FLIP aims to make materialized tables more consistent with regular tables, giving CREATE MATERIALIZED TABLE a schema definition (physical, metadata and computed columns, watermarks, primary keys) like CTAS got via the earlier CTAS schema FLIP, and to mature ALTER support.\n- The CTAS schema FLIP (FLIP-463) already allowed schema definition in CREATE TABLE AS with physical, computed and metadata columns, watermarks and primary keys, which is the precedent the materialized-table FLIP copies.\n- In the discussion thread Lincoln Lee objected that a materialized table derives its schema from its defining query, and its column data is tightly coupled to that query, so a plain ALTER ... ADD column cannot simply be interpreted like for a regular table.\n- Lincoln Lee also noted that supporting such column alters likely needs default values and raises compatibility concerns for historical data, so the ALTER behaviour was still being discussed after the first approvals.\n- The earlier query-modification FLIP (FLIP-492) made ALTER MATERIALIZED TABLE ... AS the way to change query logic, with the schema adjusted automatically and a new refresh task created, so physical columns follow the query rather than a schema-only ALTER.\n- Reordering physical columns by a schema-only ALTER would leave the stored schema out of step with the query, which is why such reordering is rejected in validation while metadata and computed columns may be moved.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=387648095, https://lists.apache.org/thread/3kdwk4d7q3bz9g4j56snroyn83gbnjch, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=309497063, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760393",
+    "dump": "adjusted adjusting after allowed already alter alters approvals automatically behaviour being bring cannot change changing channels closer column columns compatibility computed concerns confluence consistent copies coupled create created creating default defining definition derives desynchronise discussed discussion earlier first flink flink-dev--c538f125044 flip-463 flip-463-schema-definition-in-create-table-as-statement--309497063 flip-492 flip-492-support-query-modifications-for-materialized-tables--334760393 flip-550 flip-550-add-similar-support-for-create-alter-operations-for-materialized-tables-as-for-tables--387648095 follow following giving handling historical interpreted leave likely lincoln logic materialized materialized-table mature metadata moved needs noted objected page--65145551 physical plain positional precedent primary query query-modification raised raises rather refresh regular rejected reorder reordering route schema schema-definition schema-only simply single slack still stored support supporting table tables therefore thread threads tightly validation values watermarks which while would\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=387648095\nhttps://lists.apache.org/thread/3kdwk4d7q3bz9g4j56snroyn83gbnjch\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=309497063\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760393\nhttps://github.com/apache/flink/pull/28194\nhttps://github.com/apache/flink/pull/29034\nhttps://issues.apache.org/jira/browse/FLINK-40496\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=309497063"
+  }
+}

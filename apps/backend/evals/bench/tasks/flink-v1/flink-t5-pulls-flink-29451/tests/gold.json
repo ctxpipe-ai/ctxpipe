@@ -1,0 +1,80 @@
+{
+  "task": "flink-t5-pulls-flink-29451",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-31737",
+      "aliases": ["jira:FLINK-31737"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-31316",
+      "aliases": ["jira:FLINK-31316"]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=327979197",
+      "aliases": [
+        "wiki:327979197",
+        "wiki-title:FLIP-487: Show history of rescales in Web UI for AdaptiveScheduler"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-38901",
+      "aliases": ["jira:FLINK-38901"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The rescale buttons were introduced under the FLIP-291 umbrella (Externalized Declarative Resource Management), which lets users manually adjust job parallelism through the REST API on clusters using the AdaptiveScheduler.",
+    "The sub-task of that umbrella noted that when rescaling is enabled and the user submits a batch job, Flink falls back to the AdaptiveBatchScheduler, which does not support rescaling, yet the Web UI still shows the rescaling buttons; it was filed as an open starter issue to hide them.",
+    "FLIP-487 (umbrella FLINK-22258, show history of rescales in the Web UI) defined the condition for showing the new Rescales tab: the scheduler type is AdaptiveScheduler and the job type is STREAMING (plus the job being RUNNING), using scheduler_type and job_type from the /jobs/overview response.",
+    "The Rescales tab itself was delivered by the FLINK-38901 sub-task of FLINK-22258, merged for 2.3, which is the existing check the fix reuses (a streaming plan on the Adaptive scheduler).",
+    "So the earlier Scale column gating only on the cluster-level flag was never aligned with the job-level streaming and adaptive condition that FLIP-487 later defined, which is why batch jobs still got the buttons."
+  ],
+  "reference": "The Scale column was added under FLIP-291 (FLINK-31316), which exposed manual rescaling via REST on the AdaptiveScheduler. FLINK-31737, a sub-task of it, records the gap: with rescaling enabled, batch jobs fall back to the AdaptiveBatchScheduler, which cannot rescale, but the Web UI still shows the buttons. FLIP-487 (confluence page 327979197, umbrella FLINK-22258) later defined when rescale UI should appear: only for the AdaptiveScheduler and STREAMING jobs, based on scheduler_type and job_type from /jobs/overview. FLINK-38901 implemented the Rescales tab with that check (merged for 2.3), so the Scale column fix reuses it. Sources: linear/teams/FLINK/issues/flink-31737--13531585.md, linear/teams/FLINK/issues/flink-31316--13527017.md, confluence/FLINK/page--65145551/flip-487-show-history-of-rescales-in-web-ui-for-adaptive-scheduler--327979197.md, linear/teams/FLINK/issues/flink-38901--13638762.md.",
+  "calibration": {
+    "gold": "The Scale column was added under FLIP-291 (FLINK-31316), which exposed manual rescaling via REST on the AdaptiveScheduler. FLINK-31737, a sub-task of it, records the gap: with rescaling enabled, batch jobs fall back to the AdaptiveBatchScheduler, which cannot rescale, but the Web UI still shows the buttons. FLIP-487 (confluence page 327979197, umbrella FLINK-22258) later defined when rescale UI should appear: only for the AdaptiveScheduler and STREAMING jobs, based on scheduler_type and job_type from /jobs/overview. FLINK-38901 implemented the Rescales tab with that check (merged for 2.3), so the Scale column fix reuses it. Sources: linear/teams/FLINK/issues/flink-31737--13531585.md, linear/teams/FLINK/issues/flink-31316--13527017.md, confluence/FLINK/page--65145551/flip-487-show-history-of-rescales-in-web-ui-for-adaptive-scheduler--327979197.md, linear/teams/FLINK/issues/flink-38901--13638762.md.\n\n- The rescale buttons were introduced under the FLIP-291 umbrella (Externalized Declarative Resource Management), which lets users manually adjust job parallelism through the REST API on clusters using the AdaptiveScheduler.\n- The sub-task of that umbrella noted that when rescaling is enabled and the user submits a batch job, Flink falls back to the AdaptiveBatchScheduler, which does not support rescaling, yet the Web UI still shows the rescaling buttons; it was filed as an open starter issue to hide them.\n- FLIP-487 (umbrella FLINK-22258, show history of rescales in the Web UI) defined the condition for showing the new Rescales tab: the scheduler type is AdaptiveScheduler and the job type is STREAMING (plus the job being RUNNING), using scheduler_type and job_type from the /jobs/overview response.\n- The Rescales tab itself was delivered by the FLINK-38901 sub-task of FLINK-22258, merged for 2.3, which is the existing check the fix reuses (a streaming plan on the Adaptive scheduler).\n- So the earlier Scale column gating only on the cluster-level flag was never aligned with the job-level streaming and adaptive condition that FLIP-487 later defined, which is why batch jobs still got the buttons.\n\nSources: https://issues.apache.org/jira/browse/FLINK-31737, https://issues.apache.org/jira/browse/FLINK-31316, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=327979197, https://issues.apache.org/jira/browse/FLINK-38901",
+    "dump": "adaptive adaptivebatchscheduler adaptivescheduler added adjust aligned appear based batch being buttons cannot check cluster-level clusters column condition confluence declarative defined delivered earlier enabled existing exposed externalized falls filed flink flink-22258 flink-31316 flink-31316--13527017 flink-31737 flink-31737--13531585 flink-38901 flink-38901--13638762 flip-291 flip-487 flip-487-show-history-of-rescales-in-web-ui-for-adaptive-scheduler--327979197 gating history implemented introduced issue issues itself job-level job_type later linear management manual manually merged never noted overview page--65145551 parallelism records rescale rescales rescaling resource response reuses running scale scheduler scheduler_type should showing shows sources starter still streaming sub-task submits support teams through umbrella under users using which\n\nhttps://issues.apache.org/jira/browse/FLINK-31737\nhttps://issues.apache.org/jira/browse/FLINK-31316\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=327979197\nhttps://issues.apache.org/jira/browse/FLINK-38901\nhttps://github.com/apache/flink/pull/28044\nhttps://github.com/apache/flink/pull/27974\nhttps://github.com/apache/flink/pull/29135"
+  }
+}

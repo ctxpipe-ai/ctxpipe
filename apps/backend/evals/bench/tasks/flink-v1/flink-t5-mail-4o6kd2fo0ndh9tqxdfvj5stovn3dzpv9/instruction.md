@@ -1,0 +1,3 @@
+I'm happy to announce that the FLIP has been accepted with 7 votes, including 4 binding votes: P Sinha (non-binding), Gustavo de Morais (binding), Efrat Levitan (non-binding), Zhe Wang (non-binding), Samrat Deb (binding), Ferenc Csaky (binding), Sergey Nuyanzin (binding). There are no disapproving votes. What exactly was decided, why was it needed, and what earlier work led to it?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

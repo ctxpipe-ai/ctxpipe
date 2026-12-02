@@ -1,0 +1,81 @@
+{
+  "task": "flink-t5-jira-flink-41458",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40389",
+      "aliases": ["jira:FLINK-40389"]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430408363",
+      "aliases": [
+        "wiki:430408363",
+        "wiki-title:FLIP-586: Composable Parallelism Alignment Modes for Flink Autoscaler"
+      ]
+    },
+    {
+      "ref": "https://github.com/apache/flink-kubernetes-operator/pull/1179",
+      "aliases": ["gh:flink-kubernetes-operator#1179"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39299",
+      "aliases": ["jira:FLINK-39299"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The cap was lost because FLIP-586 (the composable alignment modes) made the new modes never block a scale: when no aligned value is found in the search region they keep the computed target.",
+    "In the new modes the partition-count cap bounded only the search region, not the result, so a target already above the region was kept unaligned and uncapped.",
+    "The legacy modes were affected by the direction guard added in FLINK-39299, which exists to stop the alignment search from silently inverting a scale up into a scale down or the reverse.",
+    "That guard could not tell a legitimate drop to the partition-count ceiling from an inversion, so it blocked the correct downward scale when current parallelism was already above the partition count.",
+    "The restoring fix bounds the kept target by the cap in the built-in modes and no longer treats landing exactly on the cap as an inversion, but only in the downward direction.",
+    "The restored cap only covers sources whose partition count the autoscaler can detect, Kafka and Pulsar; other sources still have only the job-wide vertex max parallelism."
+  ],
+  "reference": "The cap was lost through two combined defects, described in the Source parallelism cap issue (linear/teams/FLINK/issues/flink-40389--13661904.md) and its pull request (github/pulls/apache/flink-kubernetes-operator/1179--4279733130.md). First, FLIP-586 (confluence/FLINK/page--65145551/flip-586-composable-parallelism-alignment-modes-for-flink-autoscaler--430408363.md) made the new modes never block a scale and keep the computed target when no aligned value is found, so the cap bounded only the search region. Second, the direction guard added by the alignment-inconsistency issue (linear/teams/FLINK/issues/flink-39299--13645886.md) to prevent scale inversion blocked the legitimate downward correction in the legacy modes. The fix bounds the kept target by the cap and allows landing exactly on the cap, only downwards. It restores the cap for sources with a detectable partition count, so other sources still have only the job-wide vertex max parallelism.",
+  "calibration": {
+    "gold": "The cap was lost through two combined defects, described in the Source parallelism cap issue (linear/teams/FLINK/issues/flink-40389--13661904.md) and its pull request (github/pulls/apache/flink-kubernetes-operator/1179--4279733130.md). First, FLIP-586 (confluence/FLINK/page--65145551/flip-586-composable-parallelism-alignment-modes-for-flink-autoscaler--430408363.md) made the new modes never block a scale and keep the computed target when no aligned value is found, so the cap bounded only the search region. Second, the direction guard added by the alignment-inconsistency issue (linear/teams/FLINK/issues/flink-39299--13645886.md) to prevent scale inversion blocked the legitimate downward correction in the legacy modes. The fix bounds the kept target by the cap and allows landing exactly on the cap, only downwards. It restores the cap for sources with a detectable partition count, so other sources still have only the job-wide vertex max parallelism.\n\n- The cap was lost because FLIP-586 (the composable alignment modes) made the new modes never block a scale: when no aligned value is found in the search region they keep the computed target.\n- In the new modes the partition-count cap bounded only the search region, not the result, so a target already above the region was kept unaligned and uncapped.\n- The legacy modes were affected by the direction guard added in FLINK-39299, which exists to stop the alignment search from silently inverting a scale up into a scale down or the reverse.\n- That guard could not tell a legitimate drop to the partition-count ceiling from an inversion, so it blocked the correct downward scale when current parallelism was already above the partition count.\n- The restoring fix bounds the kept target by the cap in the built-in modes and no longer treats landing exactly on the cap as an inversion, but only in the downward direction.\n- The restored cap only covers sources whose partition count the autoscaler can detect, Kafka and Pulsar; other sources still have only the job-wide vertex max parallelism.\n\nSources: https://issues.apache.org/jira/browse/FLINK-40389, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430408363, https://github.com/apache/flink-kubernetes-operator/pull/1179, https://issues.apache.org/jira/browse/FLINK-39299",
+    "dump": "above added affected aligned alignment alignment-inconsistency allows already apache autoscaler because block blocked bounded bounds built-in ceiling combined composable computed confluence correct correction could count covers current defects described detect detectable direction downward downwards exactly exists first flink flink-39299 flink-39299--13645886 flink-40389--13661904 flink-kubernetes-operator flip-586 flip-586-composable-parallelism-alignment-modes-for-flink-autoscaler--430408363 found github guard inversion inverting issue issues job-wide kafka landing legacy legitimate linear longer modes never other page--65145551 parallelism partition partition-count prevent pulls pulsar region request restored restores restoring result reverse scale search second silently source sources still target teams through treats unaligned uncapped value vertex which whose\n\nhttps://issues.apache.org/jira/browse/FLINK-40389\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430408363\nhttps://github.com/apache/flink-kubernetes-operator/pull/1179\nhttps://issues.apache.org/jira/browse/FLINK-39299\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=231117250\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430408363\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421956875\nhttps://lists.apache.org/thread/vk6j8793rx2y78vhh1yvfjf4qntpfkm9\nhttps://issues.apache.org/jira/browse/FLINK-40389"
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "task": "flink-t5-pulls-flink-connector-kafka-335",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158",
+      "aliases": [
+        "wiki:399279158",
+        "wiki-title:FLIP-558: Improvements to SinkUpsertMaterializer and changelog disorder"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-17224",
+      "aliases": ["jira:FLINK-17224"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40121",
+      "aliases": ["jira:FLINK-40121"]
+    },
+    {
+      "ref": "https://github.com/apache/flink-connector-kafka/pull/284",
+      "aliases": ["gh:flink-connector-kafka#284"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The sink upsert materializer is needed when the upsert key differs from the sink primary key, and a Flink improvement proposal (FLIP-558) reworked it because its rollback state is costly and changelog disorder is a problem; it was discussed and voted on the dev list.",
+    "Under FLIP-558, Flink 2.3 requires an explicit ON CONFLICT clause when the upsert key differs from the sink primary key, so the upsert and changelog ITCases had to add ON CONFLICT DO DEDUPLICATE, which keeps the previous materializer behaviour.",
+    "The TIME precision bug (FLINK-17224, a sub-task of the type system rework FLINK-12251) was fixed in 2.3.0 so that precision is no longer ignored, which is why TIME casts to string now render precision and the test casts TIME(3) to TIME(0).",
+    "The connector ticket FLINK-40121 asked to update the Kafka connector to Flink 2.3.0, and the first pull request for it (bumping flink.version to 2.3.0 only, with the same test adaptations) was closed unmerged.",
+    "The author of the first pull request said that local testing found flaky tests and other issues, so they opened separate pull requests first and would open a new pull request for the ticket afterwards."
+  ],
+  "reference": "Flink 2.3 changed behaviour in two ways that the Kafka connector tests hit. FLIP-558 (confluence/FLINK/page--65145551/flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158.md, with its discussion and vote in slack/channels/flink-dev--C538F125044/threads/2025/12/1764671429.000000/thread.md) reworked the SinkUpsertMaterializer. It is needed when the upsert key differs from the sink primary key, and 2.3 now requires an explicit ON CONFLICT clause, so the connector tests use ON CONFLICT DO DEDUPLICATE on 2.3+ to keep the old behaviour. FLINK-17224 (linear/teams/FLINK/issues/flink-17224--13299152.md, fixed in 2.3.0) made TIME precision work correctly, so string casts of TIME now show precision and the test casts TIME(3) to TIME(0). The connector ticket FLINK-40121 (linear/teams/FLINK/issues/flink-40121--13657555.md) asked for the 2.3.0 update. The first pull request (github/pulls/apache/flink-connector-kafka/284--4036388269.md) bumped the build to 2.3.0 only, adapting the same four tests, and was closed unmerged. The author then said they had found flaky tests and issues while testing locally and would open separate pull requests first.",
+  "calibration": {
+    "gold": "Flink 2.3 changed behaviour in two ways that the Kafka connector tests hit. FLIP-558 (confluence/FLINK/page--65145551/flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158.md, with its discussion and vote in slack/channels/flink-dev--C538F125044/threads/2025/12/1764671429.000000/thread.md) reworked the SinkUpsertMaterializer. It is needed when the upsert key differs from the sink primary key, and 2.3 now requires an explicit ON CONFLICT clause, so the connector tests use ON CONFLICT DO DEDUPLICATE on 2.3+ to keep the old behaviour. FLINK-17224 (linear/teams/FLINK/issues/flink-17224--13299152.md, fixed in 2.3.0) made TIME precision work correctly, so string casts of TIME now show precision and the test casts TIME(3) to TIME(0). The connector ticket FLINK-40121 (linear/teams/FLINK/issues/flink-40121--13657555.md) asked for the 2.3.0 update. The first pull request (github/pulls/apache/flink-connector-kafka/284--4036388269.md) bumped the build to 2.3.0 only, adapting the same four tests, and was closed unmerged. The author then said they had found flaky tests and issues while testing locally and would open separate pull requests first.\n\n- The sink upsert materializer is needed when the upsert key differs from the sink primary key, and a Flink improvement proposal (FLIP-558) reworked it because its rollback state is costly and changelog disorder is a problem; it was discussed and voted on the dev list.\n- Under FLIP-558, Flink 2.3 requires an explicit ON CONFLICT clause when the upsert key differs from the sink primary key, so the upsert and changelog ITCases had to add ON CONFLICT DO DEDUPLICATE, which keeps the previous materializer behaviour.\n- The TIME precision bug (FLINK-17224, a sub-task of the type system rework FLINK-12251) was fixed in 2.3.0 so that precision is no longer ignored, which is why TIME casts to string now render precision and the test casts TIME(3) to TIME(0).\n- The connector ticket FLINK-40121 asked to update the Kafka connector to Flink 2.3.0, and the first pull request for it (bumping flink.version to 2.3.0 only, with the same test adaptations) was closed unmerged.\n- The author of the first pull request said that local testing found flaky tests and other issues, so they opened separate pull requests first and would open a new pull request for the ticket afterwards.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158, https://issues.apache.org/jira/browse/FLINK-17224, https://issues.apache.org/jira/browse/FLINK-40121, https://github.com/apache/flink-connector-kafka/pull/284",
+    "dump": "adaptations adapting afterwards apache asked author because behaviour build bumped bumping casts changed changelog channels clause closed conflict confluence connector correctly costly deduplicate differs discussed discussion disorder explicit first fixed flaky flink flink-12251 flink-17224 flink-17224--13299152 flink-40121 flink-40121--13657555 flink-connector-kafka flink-dev--c538f125044 flip-558 flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158 found github ignored improvement issues itcases kafka keeps linear local locally longer materializer needed opened other page--65145551 precision previous primary problem proposal pulls render request requests requires rework reworked rollback separate sinkupsertmaterializer slack state string sub-task system teams testing tests thread threads ticket under unmerged update upsert version voted which while would\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158\nhttps://issues.apache.org/jira/browse/FLINK-17224\nhttps://issues.apache.org/jira/browse/FLINK-40121\nhttps://github.com/apache/flink-connector-kafka/pull/284\nhttps://github.com/apache/flink-connector-kafka/pull/284\nhttps://github.com/apache/flink-connector-kafka/pull/312\nhttps://github.com/apache/flink/pull/28918\nhttps://github.com/apache/flink-connector-kafka/pull/291"
+  }
+}

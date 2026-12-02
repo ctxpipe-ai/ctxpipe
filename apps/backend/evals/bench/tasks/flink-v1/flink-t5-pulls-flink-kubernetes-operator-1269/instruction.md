@@ -1,0 +1,3 @@
+What is the purpose of the change: this adds two examples illustrating how to use the new `FlinkMiniCluster` kind: 1) A streaming job, based on Flink's standard StateMachineExample. 2) A batch job, based on a new simple SQL script, run using the normal SQL runner. Why is MiniCluster exposed in the operator as a new `FlinkMiniCluster` kind, what was discussed about that design, and what is still open?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

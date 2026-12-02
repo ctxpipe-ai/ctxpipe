@@ -1,0 +1,47 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "flink-v1"
+snapshot = "2026-09-15T00:00:00Z"
+family = "T5"
+split = "dev"
+base_time = "2026-10-22T15:39:51Z"
+sources_needed = ["jira", "tracker:flink-connector-kafka", "wiki"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 1
+repos = ["apache/flink-connector-kafka"]
+gold_context = [
+  "confluence/FLINK/page--65145551/flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158.md",
+  "linear/teams/FLINK/issues/flink-17224--13299152.md",
+  "linear/teams/FLINK/issues/flink-40121--13657555.md",
+  "github/pulls/apache/flink-connector-kafka/284--4036388269.md",
+]
+gold_urls = [
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158",
+  "https://issues.apache.org/jira/browse/FLINK-17224",
+  "https://issues.apache.org/jira/browse/FLINK-40121",
+  "https://github.com/apache/flink-connector-kafka/pull/284",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://github.com/apache/flink-connector-kafka/pull/335"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

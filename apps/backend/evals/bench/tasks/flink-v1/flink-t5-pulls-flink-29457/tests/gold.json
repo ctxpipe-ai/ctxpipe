@@ -1,0 +1,97 @@
+{
+  "task": "flink-t5-pulls-flink-29457",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430409184",
+      "aliases": [
+        "wiki:430409184",
+        "wiki-title:FLIP-591: Introducing Python DataFrame API in PyFlink"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/c36wmd5y3crqwvr10z6700tsxhw4x721",
+      "aliases": [
+        "mail:c36wmd5y3crqwvr10z6700tsxhw4x721",
+        "mail:kz1q0m3wh6oz90kmj7b2ng1x4z6vy1qm",
+        "mail:zjqsx5r2nq2h14ldj5fjhqm4wkxwhchq",
+        "mail:olz95tcqw4rozr487c018qdbpwmr844x",
+        "mail:tkxos6ztxp0593m9jn154y6jv8cttw2c",
+        "mail:5v0ctc2sdxfdh29sfpofbntbwwhrqh0m",
+        "mail:ywx9zqb6k5rx4qgjwksq3lx52hmb7k1z",
+        "mail:4nrpykxmho2zgkbm0n30gy032vvvz5bn",
+        "mail:o7hlodbhpzzsjc2yzr0gsh7gptddd2bh",
+        "mail:6ynojj31ypkhn95dgr3mzwx6z3oyh0l0",
+        "mail-ts:1781669473000000"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/hnn7nwk663x1v3q6vjw5rx81l536nfl7",
+      "aliases": [
+        "mail:hnn7nwk663x1v3q6vjw5rx81l536nfl7",
+        "mail:rzcmj8j7lr8qjtm7k3plzd295m7b8v0q",
+        "mail:qrycbo1jv338wzd9fs834wq956twrbm3",
+        "mail:fz8smltxqjdozz16q0m9p1f3pofgryyq",
+        "mail:soqf1rn3ztbpgxz3ltzy8gywbwlbbvds",
+        "mail:mz0p6o5lmf8187jz72842tqx6qjo02xq",
+        "mail:bp8knchmy3od3jny94m29r2m3q9sjn0t",
+        "mail-ts:1782934210000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The DataFrame API proposal introduces the new module pyflink.dataframe as a DataFrame-style layer on top of the existing PyFlink Table API, not as a new execution model.",
+    "DataFrame operations compile to the existing Table API and run through Flink's optimizer and runtime. The non-goals rule out a new execution model, optimizer, connector abstraction or runtime semantics, so operations delegate to the Table API.",
+    "The proposal was started on the dev list by Dian Fu as a sub-FLIP of the AI-native Flink umbrella (FLIP-577). Its aim is a natural Python-facing entry point that preserves Flink semantics.",
+    "The FLIP's status is Accepted, but it was revised during and after the mailing-list discussion, for example filter(*predicates, **constraints), added iter_rows/iter_batches/take, and read_custom renamed to read_generic. It is a living document that tracks API changes.",
+    "Still open: the FLIP has not yet been updated with the multi-column explode extension and its semantics. That Confluence update is pending and is not part of the repository change."
+  ],
+  "reference": "The DataFrame API is a Python-facing layer over the Table API: its operations compile to the existing Table API and Flink runtime, with no new execution model or runtime semantics (confluence/FLINK/page--65145551/flip-591-introducing-python-data-frame-api-in-py-flink--430409184.md). The discussion thread opened by Dian Fu presents it as a sub-FLIP of the FLIP-577 AI-native umbrella that preserves Flink semantics (slack/channels/flink-dev--C538F125044/threads/2026/06/1781669473.000000/thread.md). The later thread shows the FLIP being updated after feedback, for example the filter signature, iter_rows/take and the read_generic rename (slack/channels/flink-dev--C538F125044/threads/2026/07/1782934210.000000/thread.md). The explode extension therefore builds on the Table API by design, and what remains open is adding the API extension and semantics to the FLIP.",
+  "calibration": {
+    "gold": "The DataFrame API is a Python-facing layer over the Table API: its operations compile to the existing Table API and Flink runtime, with no new execution model or runtime semantics (confluence/FLINK/page--65145551/flip-591-introducing-python-data-frame-api-in-py-flink--430409184.md). The discussion thread opened by Dian Fu presents it as a sub-FLIP of the FLIP-577 AI-native umbrella that preserves Flink semantics (slack/channels/flink-dev--C538F125044/threads/2026/06/1781669473.000000/thread.md). The later thread shows the FLIP being updated after feedback, for example the filter signature, iter_rows/take and the read_generic rename (slack/channels/flink-dev--C538F125044/threads/2026/07/1782934210.000000/thread.md). The explode extension therefore builds on the Table API by design, and what remains open is adding the API extension and semantics to the FLIP.\n\n- The DataFrame API proposal introduces the new module pyflink.dataframe as a DataFrame-style layer on top of the existing PyFlink Table API, not as a new execution model.\n- DataFrame operations compile to the existing Table API and run through Flink's optimizer and runtime. The non-goals rule out a new execution model, optimizer, connector abstraction or runtime semantics, so operations delegate to the Table API.\n- The proposal was started on the dev list by Dian Fu as a sub-FLIP of the AI-native Flink umbrella (FLIP-577). Its aim is a natural Python-facing entry point that preserves Flink semantics.\n- The FLIP's status is Accepted, but it was revised during and after the mailing-list discussion, for example filter(*predicates, **constraints), added iter_rows/iter_batches/take, and read_custom renamed to read_generic. It is a living document that tracks API changes.\n- Still open: the FLIP has not yet been updated with the multi-column explode extension and its semantics. That Confluence update is pending and is not part of the repository change.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430409184, https://lists.apache.org/thread/c36wmd5y3crqwvr10z6700tsxhw4x721, https://lists.apache.org/thread/hnn7nwk663x1v3q6vjw5rx81l536nfl7",
+    "dump": "abstraction accepted added adding after ai-native being builds change changes channels compile confluence connector constraints dataframe dataframe-style delegate design discussion document during entry example execution existing explode extension feedback filter flink flink-dev--c538f125044 flip-577 flip-591-introducing-python-data-frame-api-in-py-flink--430409184 introduces iter_batches iter_rows later layer living mailing-list model module multi-column natural non-goals opened operations optimizer page--65145551 pending point predicates presents preserves proposal pyflink python-facing read_custom read_generic remains rename renamed repository revised runtime semantics shows signature slack started status still sub-flip table therefore thread threads through tracks umbrella update updated\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430409184\nhttps://lists.apache.org/thread/c36wmd5y3crqwvr10z6700tsxhw4x721\nhttps://lists.apache.org/thread/hnn7nwk663x1v3q6vjw5rx81l536nfl7\nhttps://github.com/apache/flink/pull/29078\nhttps://github.com/apache/flink/pull/29033\nhttps://github.com/apache/flink/pull/29029\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430409184"
+  }
+}

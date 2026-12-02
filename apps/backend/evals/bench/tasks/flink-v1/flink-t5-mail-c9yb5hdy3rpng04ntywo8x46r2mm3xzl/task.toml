@@ -1,0 +1,45 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "flink-v1"
+snapshot = "2026-09-15T00:00:00Z"
+family = "T5"
+split = "dev"
+base_time = "2026-09-29T01:07:10Z"
+sources_needed = ["jira", "wiki"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 3
+repos = []
+gold_context = [
+  "confluence/FLINK/page--65145551/flip-27-refactor-source-interface--95653746.md",
+  "linear/teams/FLINK/issues/flink-39754--13652303.md",
+  "linear/teams/FLINK/issues/flink-39775--13652486.md",
+]
+gold_urls = [
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=95653746",
+  "https://issues.apache.org/jira/browse/FLINK-39754",
+  "https://issues.apache.org/jira/browse/FLINK-39775",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://lists.apache.org/thread/c9yb5hdy3rpng04ntywo8x46r2mm3xzl"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

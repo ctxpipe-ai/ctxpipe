@@ -1,0 +1,76 @@
+{
+  "task": "flink-t5-pulls-flink-29954",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=95653746",
+      "aliases": [
+        "wiki:95653746",
+        "wiki-title:FLIP-27: Refactor Source Interface"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-35051",
+      "aliases": ["jira:FLINK-35051"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-34704",
+      "aliases": ["jira:FLINK-34704"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "FLIP-27 moves split discovery/assignment into a SplitEnumerator that hands splits to readers, and it aims at a lock-free mailbox-style threading model instead of the checkpoint lock, so source events are processed as mailbox work.",
+    "The earlier change made handling of an unaligned checkpoint barrier a high-priority (urgent) mail, because the checkpoint trigger and start delay were being needlessly delayed by other mailbox actions such as processing-time timers and AsyncWaitOperator results.",
+    "The motivation also came from the AsyncWaitOperator ticket about processing a barrier while the element queue is full: Piotr Nowojski argued a new low-priority yield would not help because checkpointing during a yield can leave chained upstream operators in an inconsistent state.",
+    "He instead proposed that StreamTask prioritise network priority events and execute out-of-order urgent mails, such as timing out aligned barriers to unaligned ones or triggerCheckpoint RPCs, and proposed closing the AsyncWaitOperator ticket in favour of it.",
+    "Because urgent mails run out of order, the checkpoint trigger could overtake already-queued FLIP-27 operator events such as split assignments, so those splits were not in the checkpoint and could never be read."
+  ],
+  "reference": "The FLIP-27 page (confluence/FLINK/page--65145551/flip-27-refactor-source-interface--95653746.md) moves split assignment into a SplitEnumerator that sends splits to readers, and it targets a lock-free mailbox-style threading model. FLINK-35051 (linear/teams/FLINK/issues/flink-35051--13574981.md) made unaligned checkpoint barrier handling a high-priority mail, since checkpoint triggering was needlessly delayed by timers and AsyncWaitOperator results. FLINK-34704 (linear/teams/FLINK/issues/flink-34704--13572181.md) shows the reasoning: a low-priority yield cannot allow checkpointing mid-yield, so Piotr Nowojski proposed prioritising network priority events and out-of-order urgent mails (barrier timeout, triggerCheckpoint RPC) and closing that ticket in favour of FLINK-35051. Since urgent mails run out of order, the checkpoint trigger could overtake queued FLIP-27 operator events such as split assignments, and those splits were lost.",
+  "calibration": {
+    "gold": "The FLIP-27 page (confluence/FLINK/page--65145551/flip-27-refactor-source-interface--95653746.md) moves split assignment into a SplitEnumerator that sends splits to readers, and it targets a lock-free mailbox-style threading model. FLINK-35051 (linear/teams/FLINK/issues/flink-35051--13574981.md) made unaligned checkpoint barrier handling a high-priority mail, since checkpoint triggering was needlessly delayed by timers and AsyncWaitOperator results. FLINK-34704 (linear/teams/FLINK/issues/flink-34704--13572181.md) shows the reasoning: a low-priority yield cannot allow checkpointing mid-yield, so Piotr Nowojski proposed prioritising network priority events and out-of-order urgent mails (barrier timeout, triggerCheckpoint RPC) and closing that ticket in favour of FLINK-35051. Since urgent mails run out of order, the checkpoint trigger could overtake queued FLIP-27 operator events such as split assignments, and those splits were lost.\n\n- FLIP-27 moves split discovery/assignment into a SplitEnumerator that hands splits to readers, and it aims at a lock-free mailbox-style threading model instead of the checkpoint lock, so source events are processed as mailbox work.\n- The earlier change made handling of an unaligned checkpoint barrier a high-priority (urgent) mail, because the checkpoint trigger and start delay were being needlessly delayed by other mailbox actions such as processing-time timers and AsyncWaitOperator results.\n- The motivation also came from the AsyncWaitOperator ticket about processing a barrier while the element queue is full: Piotr Nowojski argued a new low-priority yield would not help because checkpointing during a yield can leave chained upstream operators in an inconsistent state.\n- He instead proposed that StreamTask prioritise network priority events and execute out-of-order urgent mails, such as timing out aligned barriers to unaligned ones or triggerCheckpoint RPCs, and proposed closing the AsyncWaitOperator ticket in favour of it.\n- Because urgent mails run out of order, the checkpoint trigger could overtake already-queued FLIP-27 operator events such as split assignments, so those splits were not in the checkpoint and could never be read.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=95653746, https://issues.apache.org/jira/browse/FLINK-35051, https://issues.apache.org/jira/browse/FLINK-34704",
+    "dump": "about actions aligned allow already-queued argued assignment assignments asyncwaitoperator barrier barriers because being cannot chained change checkpoint checkpointing closing confluence could delay delayed discovery during earlier element events execute favour flink flink-34704 flink-34704--13572181 flink-35051 flink-35051--13574981 flip-27 flip-27-refactor-source-interface--95653746 handling hands high-priority inconsistent instead issues leave linear lock-free low-priority mailbox mailbox-style mails mid-yield model motivation moves needlessly network never nowojski operator operators order other out-of-order overtake page--65145551 piotr prioritise prioritising priority processed processing processing-time proposed queue queued readers reasoning results sends shows since source split splitenumerator splits start state streamtask targets teams those threading ticket timeout timers timing trigger triggercheckpoint triggering unaligned upstream urgent while would yield\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=95653746\nhttps://issues.apache.org/jira/browse/FLINK-35051\nhttps://issues.apache.org/jira/browse/FLINK-34704\nhttps://github.com/apache/flink/pull/28431\nhttps://github.com/apache/flink/pull/27244\nhttps://github.com/apache/flink/pull/26572"
+  }
+}

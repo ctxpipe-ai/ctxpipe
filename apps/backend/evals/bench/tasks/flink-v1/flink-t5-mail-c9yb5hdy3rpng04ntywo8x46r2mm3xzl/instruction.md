@@ -1,0 +1,3 @@
+Operator coordinator state, such as a source's split enumerator state, is always stored inline in the checkpoint's _metadata file, whatever its size. The JobManager also keeps a copy of it in memory for every retained checkpoint, and with high availability it is written a second time into HA storage on every checkpoint. As sources track more splits, this state has grown large: an Iceberg user reports enumerator state past 1 GB. Why has enumerator state grown this large, and what problems with large coordinator state are still open?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

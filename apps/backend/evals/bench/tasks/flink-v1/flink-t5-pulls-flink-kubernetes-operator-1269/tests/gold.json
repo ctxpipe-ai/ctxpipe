@@ -1,0 +1,99 @@
+{
+  "task": "flink-t5-pulls-flink-kubernetes-operator-1269",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974246",
+      "aliases": [
+        "wiki:451974246",
+        "wiki-title:FLIP-611: Running Flink jobs in MiniCluster using the Kubernetes Operator"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods",
+      "aliases": [
+        "mail:drz68pn4c7nd6tmojmoypvn39gtxdods",
+        "mail:pq1r610wtfcm59ch3wnf510c8n34t8gz",
+        "mail:d04osvwj80r18l1v8vqdc9t2b84m6cqg",
+        "mail:m501bwr6cng1wpfp6tp4b531vrydhsw8",
+        "mail:y6brn99ccn0ynkdmgho41rqpjh5fknh7",
+        "mail:0qq54pxgchlhqjn9zxjlf93jgxxjnh6p",
+        "mail:8jx1xyj41djcrsw2fpkrrdjqg7oc02hw",
+        "mail:vppqmylsc5swbf92htq2rwt119rrdqdq",
+        "mail:j8gv5zwgt27w5tscg7jchn9p35j6jmcm",
+        "mail:rmz3fodovqmf09dnx4v8lmkfzv0xmyjz",
+        "mail:41hb1yppg5ht6rxkc7f9hgwnctnxkh6f",
+        "mail:g3j7fhnmhy81sd11yb5yl9b49zn000bz",
+        "mail:ov072t32dfbrf6dnmwk3fxhpnc2dhgwo",
+        "mail:hvopofwf21x393qzmoltkxhfqj8k5rc5",
+        "mail:7t80ycs4yjzqjbv9p3j4758488b48vg5",
+        "mail:w5d6vcwrhsxtfobstq25w4ygfw8f7gp0",
+        "mail:gmnh8cc3c3hzgko9do3fl3zjlj1r6mgz",
+        "mail:13j8jt168rpzrnyhorwdk7yht748qtg6",
+        "mail-ts:1785942175000000"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=386272238",
+      "aliases": [
+        "wiki:386272238",
+        "wiki-title:FLIP-549: Support Application Management"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The proposal motivates a single-pod, lightweight way to run small or intermittent Flink jobs through the operator, using MiniCluster, which runs the JobManager and TaskManagers merged in one JVM, instead of the multi-pod FlinkDeployment or FlinkSessionJob.",
+    "It proposes a new `FlinkMiniCluster` kind alongside the existing kinds, rather than adding a third MiniCluster mode to FlinkDeployment. The FLIP is still marked Under Discussion with no vote.",
+    "In the mailing-list discussion, Robert Metzger questioned whether the `jobManagerDeploymentStatus` field name still fits a `FlinkMiniCluster` and suggested a name like miniClusterPodDeploymentStatus.",
+    "Robert Metzger also asked for the launcher to be provided as example code for versions before Flink 2.4 and added to core Flink from 2.4. He raised autoscaler integration, where extending FlinkDeployment might help but would blur the meaning of the jobManager/taskManager resources.",
+    "The related FLIP-549 on application management, which is Accepted, covers how a user main method runs in Flink's application and session modes, including blocking and multi-job behavior that differs between modes. It is background for how a job launcher runs user code, not a MiniCluster decision."
+  ],
+  "reference": "The FLIP-611 wiki page (confluence/FLINK/page--65145551/flip-611-running-flink-jobs-in-mini-cluster-using-the-kubernetes-operator--451974246.md) motivates a single-pod MiniCluster topology and proposes a new FlinkMiniCluster kind next to the existing kinds instead of a third FlinkDeployment mode. Its status is Under Discussion. The FLIP-611 discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/08/1785942175.000000/thread.md) shows Robert Metzger's open points: the status field naming, shipping the launcher as example code before Flink 2.4 and in core from 2.4, and the autoscaler and FlinkDeployment-semantics trade-off. The FLIP-549 page (confluence/FLINK/page--65145551/flip-549-support-application-management--386272238.md) and its discussion thread (slack/channels/flink-dev--C538F125044/threads/2025/09/1758597820.000000/thread.md) give the related, accepted application-management background on how Flink runs the user main method across modes.",
+  "calibration": {
+    "gold": "The FLIP-611 wiki page (confluence/FLINK/page--65145551/flip-611-running-flink-jobs-in-mini-cluster-using-the-kubernetes-operator--451974246.md) motivates a single-pod MiniCluster topology and proposes a new FlinkMiniCluster kind next to the existing kinds instead of a third FlinkDeployment mode. Its status is Under Discussion. The FLIP-611 discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/08/1785942175.000000/thread.md) shows Robert Metzger's open points: the status field naming, shipping the launcher as example code before Flink 2.4 and in core from 2.4, and the autoscaler and FlinkDeployment-semantics trade-off. The FLIP-549 page (confluence/FLINK/page--65145551/flip-549-support-application-management--386272238.md) and its discussion thread (slack/channels/flink-dev--C538F125044/threads/2025/09/1758597820.000000/thread.md) give the related, accepted application-management background on how Flink runs the user main method across modes.\n\n- The proposal motivates a single-pod, lightweight way to run small or intermittent Flink jobs through the operator, using MiniCluster, which runs the JobManager and TaskManagers merged in one JVM, instead of the multi-pod FlinkDeployment or FlinkSessionJob.\n- It proposes a new `FlinkMiniCluster` kind alongside the existing kinds, rather than adding a third MiniCluster mode to FlinkDeployment. The FLIP is still marked Under Discussion with no vote.\n- In the mailing-list discussion, Robert Metzger questioned whether the `jobManagerDeploymentStatus` field name still fits a `FlinkMiniCluster` and suggested a name like miniClusterPodDeploymentStatus.\n- Robert Metzger also asked for the launcher to be provided as example code for versions before Flink 2.4 and added to core Flink from 2.4. He raised autoscaler integration, where extending FlinkDeployment might help but would blur the meaning of the jobManager/taskManager resources.\n- The related FLIP-549 on application management, which is Accepted, covers how a user main method runs in Flink's application and session modes, including blocking and multi-job behavior that differs between modes. It is background for how a job launcher runs user code, not a MiniCluster decision.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974246, https://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=386272238",
+    "dump": "accepted across added adding alongside application application-management asked autoscaler background before behavior between blocking channels confluence covers decision differs discussion example existing extending field flink flink-dev--c538f125044 flinkdeployment flinkdeployment-semantics flinkminicluster flinksessionjob flip-549 flip-549-support-application-management--386272238 flip-611 flip-611-running-flink-jobs-in-mini-cluster-using-the-kubernetes-operator--451974246 including instead integration intermittent jobmanager jobmanagerdeploymentstatus kinds launcher lightweight mailing-list management marked meaning merged method metzger might minicluster miniclusterpoddeploymentstatus modes motivates multi-job multi-pod naming operator page--65145551 points proposal proposes provided questioned raised rather related resources robert session shipping shows single-pod slack small status still suggested taskmanager taskmanagers third thread threads through topology trade-off under using versions where whether which would\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974246\nhttps://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=386272238\nhttps://github.com/apache/flink-kubernetes-operator/pull/1183\nhttps://github.com/apache/flink-kubernetes-operator/pull/1196\nhttps://github.com/apache/flink-kubernetes-operator/pull/1205"
+  }
+}

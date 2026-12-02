@@ -1,0 +1,74 @@
+{
+  "task": "flink-t5-jira-flink-40834",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/apache/flink/pull/28694",
+      "aliases": ["gh:flink#28694"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-17662",
+      "aliases": ["jira:FLINK-17662"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40099",
+      "aliases": ["jira:FLINK-40099"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The flaky test is YARNSessionFIFOSecuredITCase.testDetachedMode; it began failing intermittently on master after FLINK-40099 changed the Kerberos keytab log check.",
+    "FLINK-40099 moved the keytab log verification into a callback that runs before the YARN application is killed, to avoid reading a short-lived TaskManager's log right after teardown (the old FLINK-17662 symptom, closed Cannot Reproduce), and polled the logs.",
+    "The new check polled with waitUntilCondition(condition, 500). The int literal 500 bound to the retryAttempts overload (500 attempts x 100ms, then \"Exhausted retry attempts.\") rather than a millisecond interval.",
+    "Reading the JobManager log while the application is still alive is racy: the bootstrap output with the keytab login line and the running-JobManager output land in different log files, and the pre-kill content is not durably readable, so the check times out.",
+    "FLINK-40109 and its PR reverted the pre-kill callback and verify after the application is killed, using a bounded post-kill CommonTestUtils.waitUtil poll with a message naming the log file and expected strings.",
+    "The original FLINK-17662 failure was the same assertion (\"The JobManager and the TaskManager should both run with Kerberos\") in the earlier secure detached-mode test."
+  ],
+  "reference": "The failing test is YARNSessionFIFOSecuredITCase.testDetachedMode, flaky since FLINK-40099 (linear/teams/FLINK/issues/flink-40099--13657145.md). That change tried to fix the old FLINK-17662 failure (linear/teams/FLINK/issues/flink-17662--13304637.md), where the keytab login assertion was false, apparently because a short-lived TaskManager's log was not yet readable after the kill. It moved the keytab check to before the application kill and polled with waitUntilCondition(condition, 500). That 500 was taken as a retry-attempt count, not milliseconds, and reading the JobManager log while the application is alive is racy because the login line and running output sit in different files. This produced \"Exhausted retry attempts\" failures (linear/teams/FLINK/issues/flink-40109--13657300.md). The follow-up PR (github/pulls/apache/flink/28694--4021839247.md) reverted the pre-kill callback and verifies after the kill with a bounded waitUtil poll, which absorbs the FLINK-17662 durability lag.",
+  "calibration": {
+    "gold": "The failing test is YARNSessionFIFOSecuredITCase.testDetachedMode, flaky since FLINK-40099 (linear/teams/FLINK/issues/flink-40099--13657145.md). That change tried to fix the old FLINK-17662 failure (linear/teams/FLINK/issues/flink-17662--13304637.md), where the keytab login assertion was false, apparently because a short-lived TaskManager's log was not yet readable after the kill. It moved the keytab check to before the application kill and polled with waitUntilCondition(condition, 500). That 500 was taken as a retry-attempt count, not milliseconds, and reading the JobManager log while the application is alive is racy because the login line and running output sit in different files. This produced \"Exhausted retry attempts\" failures (linear/teams/FLINK/issues/flink-40109--13657300.md). The follow-up PR (github/pulls/apache/flink/28694--4021839247.md) reverted the pre-kill callback and verifies after the kill with a bounded waitUtil poll, which absorbs the FLINK-17662 durability lag.\n\n- The flaky test is YARNSessionFIFOSecuredITCase.testDetachedMode; it began failing intermittently on master after FLINK-40099 changed the Kerberos keytab log check.\n- FLINK-40099 moved the keytab log verification into a callback that runs before the YARN application is killed, to avoid reading a short-lived TaskManager's log right after teardown (the old FLINK-17662 symptom, closed Cannot Reproduce), and polled the logs.\n- The new check polled with waitUntilCondition(condition, 500). The int literal 500 bound to the retryAttempts overload (500 attempts x 100ms, then \"Exhausted retry attempts.\") rather than a millisecond interval.\n- Reading the JobManager log while the application is still alive is racy: the bootstrap output with the keytab login line and the running-JobManager output land in different log files, and the pre-kill content is not durably readable, so the check times out.\n- FLINK-40109 and its PR reverted the pre-kill callback and verify after the application is killed, using a bounded post-kill CommonTestUtils.waitUtil poll with a message naming the log file and expected strings.\n- The original FLINK-17662 failure was the same assertion (\"The JobManager and the TaskManager should both run with Kerberos\") in the earlier secure detached-mode test.\n\nSources: https://github.com/apache/flink/pull/28694, https://issues.apache.org/jira/browse/FLINK-17662, https://issues.apache.org/jira/browse/FLINK-40099",
+    "dump": "absorbs after alive apache apparently application assertion attempts avoid because before began bootstrap bound bounded callback cannot change changed check closed commontestutils condition content count detached-mode different durability durably earlier exhausted expected failing failure failures false files flaky flink flink-17662 flink-17662--13304637 flink-40099 flink-40099--13657145 flink-40109 flink-40109--13657300 follow-up github intermittently interval issues jobmanager kerberos keytab killed linear literal login master message millisecond milliseconds moved naming original output overload polled post-kill pre-kill produced pulls rather readable reading reproduce retry retry-attempt retryattempts reverted right running running-jobmanager secure short-lived should since still strings symptom taken taskmanager teams teardown testdetachedmode times tried using verification verifies verify waituntilcondition waitutil where which while yarnsessionfifosecureditcase\n\nhttps://github.com/apache/flink/pull/28694\nhttps://issues.apache.org/jira/browse/FLINK-17662\nhttps://issues.apache.org/jira/browse/FLINK-40099\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=97552147\nhttps://github.com/apache/flink/pull/29177\nhttps://github.com/apache/flink/pull/29179"
+  }
+}

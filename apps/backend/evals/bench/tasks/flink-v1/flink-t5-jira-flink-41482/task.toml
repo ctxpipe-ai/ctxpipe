@@ -1,0 +1,47 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "flink-v1"
+snapshot = "2026-09-15T00:00:00Z"
+family = "T5"
+split = "holdout"
+base_time = "2026-11-13T01:20:34Z"
+sources_needed = ["jira", "wiki"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 0
+repos = []
+gold_context = [
+  "confluence/FLINK/page--65145551/flip-400-async-scalar-function-for-asynchronous-scalar-function-support--282102368.md",
+  "confluence/FLINK/page--65145551/flip-498-async-table-function-for-async-table-function-support--334761114.md",
+  "linear/teams/FLINK/issues/flink-37927--13620452.md",
+  "linear/teams/FLINK/issues/flink-37723--13616283.md",
+]
+gold_urls = [
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=282102368",
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334761114",
+  "https://issues.apache.org/jira/browse/FLINK-37927",
+  "https://issues.apache.org/jira/browse/FLINK-37723",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://issues.apache.org/jira/browse/FLINK-41482"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

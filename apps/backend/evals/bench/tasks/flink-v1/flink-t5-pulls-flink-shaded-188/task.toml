@@ -1,0 +1,45 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "flink-v1"
+snapshot = "2026-09-15T00:00:00Z"
+family = "T5"
+split = "holdout"
+base_time = "2026-11-24T13:51:06Z"
+sources_needed = ["jira", "tracker:flink", "tracker:flink-shaded"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 0
+repos = ["apache/flink", "apache/flink-shaded"]
+gold_context = [
+  "linear/teams/FLINK/issues/flink-40090--13657014.md",
+  "github/pulls/apache/flink-shaded/163--4007907097.md",
+  "github/pulls/apache/flink/28677--4007854766.md",
+]
+gold_urls = [
+  "https://issues.apache.org/jira/browse/FLINK-40090",
+  "https://github.com/apache/flink-shaded/pull/163",
+  "https://github.com/apache/flink/pull/28677",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://github.com/apache/flink-shaded/pull/188"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"
