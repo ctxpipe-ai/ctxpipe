@@ -36,11 +36,11 @@ afterAll(() => removeJobTree(repoCache))
 it("ends a job that outlived a crash of codesearch before the recovery touches its files", async () => {
   const uid = 170_050
   const jobDir = join(repoCache, "org_reap", "repo_reap", "jobs", "1")
+  // The job of the crashed codesearch: a new file each 10 ms. No recovery or
+  // reap of another test file may touch its folder or end it before the start.
+  const release = await holdVolumeLock()
   await mkdir(jobDir, { recursive: true, mode: 0o711 })
   await chown(jobDir, uid, uid)
-  // The job of the crashed codesearch: a new file each 10 ms. No reap of
-  // another test file may end it before the start.
-  const release = await holdVolumeLock()
   const survivor = spawn(
     "setpriv",
     [

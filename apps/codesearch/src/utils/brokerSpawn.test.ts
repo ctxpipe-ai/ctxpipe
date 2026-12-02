@@ -88,8 +88,8 @@ describe("the spawn sites of codesearch", () => {
 
   // ADR-079: each SCIP indexer, each `zoekt-index` run and each `ast-grep`
   // search starts with `runInCheckoutSandbox`. A broker command runs only
-  // git, `tar`, `chmod`, `du`, `flock` or the wrapper. A new file with a broker command fails this
-  // test until it is reviewed.
+  // git, `tar`, `chmod`, `du`, `flock` or the wrapper. A new file with a
+  // broker command fails this test until it is reviewed.
   it("start no indexer, zoekt-index or ast-grep outside the checkout sandbox", async () => {
     const src = join(import.meta.dirname, "..")
     const files = (await readdir(src, { recursive: true })).filter(
