@@ -646,30 +646,38 @@ describe("a search of one metavariable", () => {
     expect(argv.join(" ")).not.toContain("PRIVATE_NAME")
   })
 
-  it("gives each match the capture under the requested name", async () => {
-    const checkoutPath = newCheckout()
-    await mkdir(checkoutPath)
-    await writeFile(join(checkoutPath, "run.sh"), "echo there\n")
-    const calls = stubBunSpawnWithNode()
-    try {
-      const matches = await runStructuralSearch({
-        ...repo,
-        checkoutPath,
-        pattern: "$PRIVATE_NAME",
-        lang: "bash",
-        paths: [checkoutPath],
-        limit: 1,
-      })
-      expect(calls.flat().join(" ")).not.toContain("PRIVATE_NAME")
-      expect(matches).toHaveLength(1)
-      const captures = matches[0]?.["metaVariables"] as {
-        single: Record<string, unknown>
+  it.each([
+    ["$PRIVATE_NAME", "single", "PRIVATE_NAME"],
+    // The requested name is the fixed name: the capture stays.
+    ["$A", "single", "A"],
+  ])(
+    "gives each match of %s the capture under the requested name",
+    async (pattern, kind, name) => {
+      const checkoutPath = newCheckout()
+      await mkdir(checkoutPath)
+      await writeFile(join(checkoutPath, "run.sh"), "echo there\n")
+      const calls = stubBunSpawnWithNode()
+      try {
+        const matches = await runStructuralSearch({
+          ...repo,
+          checkoutPath,
+          pattern,
+          lang: "bash",
+          paths: [checkoutPath],
+          limit: 1,
+        })
+        expect(calls.flat().join(" ")).not.toContain("PRIVATE_NAME")
+        expect(matches).toHaveLength(1)
+        const captures = matches[0]?.["metaVariables"] as Record<
+          string,
+          Record<string, unknown>
+        >
+        expect(Object.keys(captures[kind] ?? {})).toEqual([name])
+      } finally {
+        vi.unstubAllGlobals()
       }
-      expect(Object.keys(captures.single)).toEqual(["PRIVATE_NAME"])
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
+    },
+  )
 })
 
 describe("the globs and the paths of a search", () => {
