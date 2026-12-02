@@ -344,7 +344,7 @@ async function runIndexerSubprocess(
     )
   } catch (error) {
     throw new Error(
-      `SCIP indexer "${input.indexerId}" failed to start (${input.argv.join(" ")}): ${
+      `SCIP indexer "${input.indexerId}" failed in the checkout sandbox (${input.argv.join(" ")}): ${
         error instanceof Error ? error.message : String(error)
       }`,
       { cause: error },

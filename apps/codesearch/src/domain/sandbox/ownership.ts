@@ -14,9 +14,6 @@ import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
 
 export const CHECKOUT_SANDBOX_BINARY = "/usr/local/bin/checkout-sandbox"
 
-/** The job uids and gids of the wrapper (`grants.rs`). */
-export const JOB_IDS = { first: 100_000, last: 999_999 }
-
 /**
  * Runs a command to its end, with no env and with `stdin` as its input, and
  * returns its output.
@@ -29,7 +26,7 @@ export function runToEnd(
   return new Promise((resolve, reject) => {
     const child = spawnBrokerChild([binary, ...args], {
       env: {},
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: [stdin ? "pipe" : "ignore", "pipe", "pipe"],
     })
     let stdout = ""
     let stderr = ""
@@ -37,6 +34,8 @@ export function runToEnd(
     child.stderr?.on("data", (data) => (stderr += data))
     child.on("error", reject)
     child.on("close", (code) => resolve({ code, stdout, stderr }))
+    // A child that ends early closes stdin: its exit code tells why.
+    child.stdin?.on("error", () => undefined)
     child.stdin?.end(stdin)
   })
 }

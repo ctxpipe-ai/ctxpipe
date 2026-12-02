@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 use super::{check, confine, proc_status_field};
-use crate::grants::reaper_uid;
+use crate::grants::{is_job_id, reaper_uid};
 use crate::{EXIT_REAPER_TIMEOUT, EXIT_UNAVAILABLE};
 
 pub fn main(uid: &str) -> i32 {
@@ -38,10 +38,7 @@ pub fn main_all() -> i32 {
     for _ in 0..3 {
         let uids = match job_uids_with_processes() {
             Ok(uids) => uids,
-            Err(e) => {
-                eprintln!("checkout sandbox reaper: {e}");
-                return EXIT_REAPER_TIMEOUT;
-            }
+            Err(e) => return super::unavailable(e),
         };
         if uids.is_empty() {
             return 0;
@@ -59,10 +56,7 @@ pub fn main_all() -> i32 {
     }
     let left = match job_uids_with_processes() {
         Ok(left) => left,
-        Err(e) => {
-            eprintln!("checkout sandbox reaper: {e}");
-            return EXIT_REAPER_TIMEOUT;
-        }
+        Err(e) => return super::unavailable(e),
     };
     if left.is_empty() {
         return 0;
@@ -95,7 +89,7 @@ fn job_uids_with_processes() -> Result<std::collections::BTreeSet<u32>, String> 
                 .split_whitespace()
                 .take(3)
                 .filter_map(|uid| uid.parse::<u32>().ok())
-                .filter(|uid| reaper_uid(*uid).is_ok()),
+                .filter(|uid| is_job_id(*uid)),
         );
     }
     Ok(uids)

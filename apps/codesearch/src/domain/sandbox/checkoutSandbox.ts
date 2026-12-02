@@ -155,10 +155,6 @@ async function runJob(
   // the job got its uid: fail the job, never run it without its folder.
   for (const path of job.write) await lstat(path)
   await giveToJob(job.write, uid)
-  // A fatal error can come while the job waits for its uid or its walk: then
-  // the wrapper does not start.
-  const fatal = stopped()
-  if (fatal) throw fatal
   // The broker starts the wrapper as root in the cwd of the job. An earlier
   // job can have put a symlink at that path: the cwd must be its own real
   // path, in a grant of the job.
@@ -172,6 +168,11 @@ async function runJob(
     throw new SandboxUnavailableError(
       "the cwd of the job is not a real folder in its grants",
     )
+  // A fatal error can come while the job waits for its uid, its walk or its
+  // cwd check: then the wrapper does not start. No await comes between this
+  // check and the start.
+  const fatal = stopped()
+  if (fatal) throw fatal
   const wrapper = startWrapper(binary, job, uid)
   const status = await wrapper.exited
   if (status === undefined) {

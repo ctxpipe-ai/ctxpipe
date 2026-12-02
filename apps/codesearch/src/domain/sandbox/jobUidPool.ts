@@ -19,6 +19,9 @@ export type SandboxJobKind = "scip" | "zoekt" | "astgrep"
 
 type Part = { first: number; size: number; perOrg?: number }
 
+/** The job uids and gids of the wrapper (`grants.rs`). */
+export const JOB_IDS = { first: 100_000, last: 999_999 }
+
 /** The job uids: from 100000, and no user or group of the image has one. */
 export const JOB_UID_PARTS: Record<SandboxJobKind, Part> = {
   scip: { first: 100_000, size: 1 },

@@ -1398,7 +1398,9 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).rejects.toThrow(`SCIP indexer "${indexerId}" failed to start`)
+        ).rejects.toThrow(
+          `SCIP indexer "${indexerId}" failed in the checkout sandbox`,
+        )
         expect(existsSync(shardPath)).toBe(false)
       } finally {
         await rm(directory, { recursive: true, force: true })

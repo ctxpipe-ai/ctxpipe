@@ -1,6 +1,6 @@
 # file  sha256  url   (pinned by version and checksum; read by scripts/fetch-releases.sh)
 # A name with -amd64 or -arm64 is for that Docker TARGETARCH; scip-java is a script for both.
-# scip-clang v0.4.0, scip-ruby v0.4.7 and scip-tsrs (packages/scip-tsrs at the commit of the release) come from
+# scip-ruby v0.4.7 and scip-tsrs (packages/scip-tsrs at the commit of the release) come from
 # releases of .github/workflows/indexer-binaries.yaml (built on Debian Bookworm for both platforms; see
 # apps/codesearch/indexers/Dockerfile).
 # pyrefly is the Python SCIP indexer (ADR-078). Move its pin only with a pass of the accuracy
@@ -13,8 +13,6 @@ scip-arm64.tar.gz	e97aaf597ab6a6b6fbb1bbc43993e6efb596284aaea9c3fa5b20d75186367c
 pyrefly-amd64.tar.gz	9ed9fe93a035c94aaf0934ec4246955b340d13031b01731b4d30091a19a5138c	https://github.com/pyrefly-org/pyrefly/releases/download/1.5.0/pyrefly-linux-x86_64.tar.gz
 pyrefly-arm64.tar.gz	352e46f708963b23545a009a23c2f4e471e14f8d1bf08c0900e1e08b346893b5	https://github.com/pyrefly-org/pyrefly/releases/download/1.5.0/pyrefly-linux-arm64.tar.gz
 scip-java	a694cae143c32c5b6226362fb4bd268a8d13d3cd9b482819b3b0029a9a97b8fe	https://github.com/scip-code/scip-java/releases/download/v0.13.1/scip-java-v0.13.1
-scip-clang-amd64	4198d59f9e14839d182c04d89690725b61022fea222c869f2462636932fc869d	https://github.com/ctxpipe-ai/ctxpipe/releases/download/codesearch-indexers-d5b2121c7a9c/scip-clang-linux-amd64
-scip-clang-arm64	bc8704c4401073a04bae0a980e592ff21f8d0f8ba761c26e62fc1a3a6353ce18	https://github.com/ctxpipe-ai/ctxpipe/releases/download/codesearch-indexers-d5b2121c7a9c/scip-clang-linux-arm64
 scip-ruby-amd64	2e44436928b07f6af61098e7add568f7f1f451d0a12967283735794636906cbc	https://github.com/ctxpipe-ai/ctxpipe/releases/download/codesearch-indexers-d5b2121c7a9c/scip-ruby-linux-amd64
 scip-ruby-arm64	6a9a843fdd6f8eb136213f35f114e988a43618d2269d46006fd195414c677ec6	https://github.com/ctxpipe-ai/ctxpipe/releases/download/codesearch-indexers-d5b2121c7a9c/scip-ruby-linux-arm64
 scip-tsrs-amd64	a9940386b1609ebafcb77df2a61439fdfc24bc11589d8e3f4658e9862907218c	https://github.com/ctxpipe-ai/ctxpipe/releases/download/codesearch-indexers-03bface828d8/scip-tsrs-linux-amd64
