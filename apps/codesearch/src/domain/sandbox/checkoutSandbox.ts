@@ -35,6 +35,7 @@ import {
   giveBackToRoot,
   giveToJob,
   recoverJobFiles,
+  runToEnd,
 } from "./ownership.js"
 import { createVolumeLock } from "./volumeLock.js"
 
@@ -73,8 +74,6 @@ export type SandboxJob = {
   env: Record<string, string | undefined>
   /** Stop the job above this RSS, summed over the processes of its uid. */
   rssLimitMb?: number
-  /** Keep at most this many bytes of the end of stdout and of stderr. */
-  outputTailBytes?: number
   /**
    * Reads the outputs of the job after the walk back to root, while the job
    * still holds its uid and so the volume lock. A start of another task on
@@ -106,8 +105,10 @@ type Dependencies = {
 }
 
 export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
+  // A fatal error of this sandbox. In production, `onFatal` also sets
+  // `processFatal`, which a lost volume lock sets too. A test gives its own
+  // `onFatal`, and this value then stops only the sandbox of that test.
   let fatal: SandboxFatalError | undefined
-  // A fatal error of this sandbox, or of the process (a lost volume lock).
   const stopped = () => fatal ?? processFatal
   return async function run(job: SandboxJob): Promise<SandboxResult> {
     // After a fatal error, no new job starts.
@@ -246,7 +247,8 @@ type Wrapper = {
 }
 
 function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
-  const tailBytes = job.outputTailBytes ?? 64 * 1024
+  // Keep only the end of stdout and of stderr.
+  const tailBytes = 128 * 1024
   const child = spawnBrokerChild([binary, "run", "--", ...job.argv], {
     cwd: job.cwd,
     // The wrapper needs no env, and it clears it for the job.
@@ -326,25 +328,6 @@ async function rssOfUid(uid: number): Promise<number> {
     kb += Number(/^VmRSS:\s+(\d+) kB/m.exec(status)?.[1] ?? 0)
   }
   return kb / 1024
-}
-
-/** Runs a command to its end, with no env, and returns its output. */
-export function runToEnd(
-  binary: string,
-  args: string[],
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawnBrokerChild([binary, ...args], {
-      env: {},
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-    let stdout = ""
-    let stderr = ""
-    child.stdout?.on("data", (data) => (stdout += data))
-    child.stderr?.on("data", (data) => (stderr += data))
-    child.on("error", reject)
-    child.on("close", (code) => resolve({ code, stdout, stderr }))
-  })
 }
 
 let defaultSandbox: ReturnType<typeof createCheckoutSandbox> | undefined

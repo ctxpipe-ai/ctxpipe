@@ -72,7 +72,6 @@ import {
   isMemoryFitFailure,
 } from "./memoryFitError.js"
 import { preparePyreflyRun } from "./pyreflyRun.js"
-import { INDEX_CHILD_LOG_TAIL_BYTES } from "./streamTail.js"
 import {
   prepareTypeScriptWorkspace,
   scanTypeScriptWorkspace,
@@ -340,7 +339,6 @@ async function runIndexerSubprocess(
             : {}),
         },
         rssLimitMb: input.rssLimitMb,
-        outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
         collect: () => moveOutputsBack(outputs),
       }),
     )

@@ -18,10 +18,9 @@ use std::ffi::{CStr, CString, OsStr};
 use std::io::{Error, Read};
 use std::os::unix::ffi::OsStrExt;
 
-const USAGE: &str = "usage: checkout-sandbox chown-tree <uid> | recover | remove-tree (absolute paths on stdin, each ends with NUL)";
+use crate::grants::is_job_id;
 
-/// The job uids and gids (`grants.rs`): the recovery gives back only these.
-const JOB_IDS: std::ops::RangeInclusive<u32> = 100_000..=999_999;
+const USAGE: &str = "usage: checkout-sandbox chown-tree <uid> | recover | remove-tree (absolute paths on stdin, each ends with NUL)";
 
 pub fn main(args: &[String]) -> i32 {
     let paths = match read_paths() {
@@ -91,8 +90,7 @@ fn chown_tree(path: &CStr, uid: u32) -> Result<(), String> {
 /// root, and returns their count. Each other entry keeps its owner, and the
 /// walk goes into a folder of another owner only when root can open it.
 fn recover(path: &CStr) -> Result<u64, String> {
-    let of_job =
-        |stat: &libc::stat| JOB_IDS.contains(&stat.st_uid) || JOB_IDS.contains(&stat.st_gid);
+    let of_job = |stat: &libc::stat| is_job_id(stat.st_uid) || is_job_id(stat.st_gid);
     let mut count = 0;
     walk(
         path,

@@ -90,7 +90,7 @@ describe("the spawn sites of codesearch", () => {
   // search starts with `runInCheckoutSandbox`. A broker command runs only
   // git, `tar`, `chmod`, `du`, `flock` or the wrapper. A new file with a
   // broker command fails this test until it is reviewed.
-  it("start no indexer, zoekt-index or ast-grep outside the checkout sandbox", async () => {
+  it("starts no indexer, zoekt-index or ast-grep outside the checkout sandbox", async () => {
     const src = join(import.meta.dirname, "..")
     const files = (await readdir(src, { recursive: true })).filter(
       (file) =>
@@ -131,7 +131,7 @@ describe("the spawn sites of codesearch", () => {
   // ADR-079: each job of codesearch starts in the checkout sandbox. Only
   // `createApp` sets the start path; only tests import the stand-in. The
   // backend test `codesearch-sandbox-policy.test.ts` checks the backend side.
-  it("let no production file change the start path of the jobs", async () => {
+  it("lets no production file change the start path of the jobs", async () => {
     const src = join(import.meta.dirname, "..")
     const found: string[] = []
     for (const file of await readdir(src, { recursive: true })) {

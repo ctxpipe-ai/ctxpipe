@@ -11,15 +11,9 @@ import {
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
-import { runDirect } from "../../test/directSandbox.js"
+import { runScipIndexerDirect as runScipIndexer } from "../../test/directSandbox.js"
 import type { SandboxRunner } from "../sandbox/checkoutSandbox.js"
 import { CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY } from "./memoryFitError.js"
-import { runScipIndexer as runScipIndexerIn } from "./scipIndexers.js"
-
-// The indexers of these tests run directly, not in the checkout sandbox:
-// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
-const runScipIndexer = (input: Parameters<typeof runScipIndexerIn>[0]) =>
-  runScipIndexerIn({ sandbox: runDirect, ...input })
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
 // these tests are in a temp root.
