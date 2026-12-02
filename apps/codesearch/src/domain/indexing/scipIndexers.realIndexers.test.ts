@@ -431,7 +431,9 @@ describe("the Maven wrapper (CTX-1921)", () => {
         // `-bin.tar.gz` at a file URL, with the hash of the zip pinned, as a
         // repository does. Without unzip, the wrapper gets the tar.gz, and
         // its hash does not agree.
-        const directory = dirname(checkoutPath)
+        // In the checkout: the job reads nothing out of its grants.
+        const directory = join(checkoutPath, ".dist")
+        await mkdir(directory)
         const version = readdirSync("/usr/share/maven/lib")
           .map((file) => /^maven-core-(.+)\.jar$/.exec(file)?.[1])
           .find(Boolean)
@@ -465,31 +467,28 @@ describe("the Maven wrapper (CTX-1921)", () => {
     "downloads the wrapper jar of a repository that does not commit it, with a pinned hash",
     { timeout: 300_000 },
     async () => {
-      const jar = join(tmpdir(), `ctxpipe-maven-wrapper-${process.pid}.jar`)
-      // Any file: the download and the hash check do not read it. Java then
-      // cannot start it, and the indexer skips.
-      await writeFile(jar, "not a real jar\n")
-      try {
-        const { checkoutFiles } = await indexFixture(
-          "scip-java-mvnw",
-          "java",
-          async (checkoutPath) => {
-            await cp(
-              join(checkoutPath, "wrapper-script-type", "mvnw"),
-              join(checkoutPath, "mvnw"),
-            )
-            const wrapperDirectory = join(checkoutPath, ".mvn", "wrapper")
-            await mkdir(wrapperDirectory, { recursive: true })
-            await writeFile(
-              join(wrapperDirectory, "maven-wrapper.properties"),
-              `wrapperUrl=file://${jar}\nwrapperSha256Sum=${sha256(jar)}\n`,
-            )
-          },
-        )
-        expect(checkoutFiles).toContain(".mvn/wrapper/maven-wrapper.jar")
-      } finally {
-        await rm(jar, { force: true })
-      }
+      const { checkoutFiles } = await indexFixture(
+        "scip-java-mvnw",
+        "java",
+        async (checkoutPath) => {
+          await cp(
+            join(checkoutPath, "wrapper-script-type", "mvnw"),
+            join(checkoutPath, "mvnw"),
+          )
+          // Any file in the checkout (the job reads nothing out of its
+          // grants): the download and the hash check do not read it. Java
+          // then cannot start it, and the indexer skips.
+          const jar = join(checkoutPath, "source.jar")
+          await writeFile(jar, "not a real jar\n")
+          const wrapperDirectory = join(checkoutPath, ".mvn", "wrapper")
+          await mkdir(wrapperDirectory, { recursive: true })
+          await writeFile(
+            join(wrapperDirectory, "maven-wrapper.properties"),
+            `wrapperUrl=file://${jar}\nwrapperSha256Sum=${sha256(jar)}\n`,
+          )
+        },
+      )
+      expect(checkoutFiles).toContain(".mvn/wrapper/maven-wrapper.jar")
     },
   )
 })
