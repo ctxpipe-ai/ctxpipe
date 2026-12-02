@@ -188,7 +188,8 @@ async function parseMatch(
   const captures = match["metaVariables"] as
     | Record<string, Record<string, unknown> | undefined>
     | undefined
-  if (rename && captures)
+  // `$A` has the fixed name already: nothing to rename.
+  if (rename && rename.from !== rename.to && captures)
     for (const kind of Object.values(captures))
       if (kind && rename.from in kind) {
         kind[rename.to] = kind[rename.from]
