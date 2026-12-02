@@ -25,14 +25,23 @@ import {
   repositoryScopes,
   type ScopeRoots,
 } from "../repositories/scopeLayout.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 
 /**
- * Remove a tree. A Go module cache keeps its files and directories
- * read-only, so a process that is not root must make them writable first.
- * The tree is the cwd of `chmod`, because its path holds the org and
- * repository ids, and each process can read the argv (ADR-079, decision 7).
+ * Remove a tree. A job can make a tree deeper than `PATH_MAX`, which a
+ * removal by full path cannot remove or removes only in quadratic time. Thus
+ * a root broker lets the wrapper remove each tree by name from folder to
+ * folder. The wrapper also takes each folder, because root has no
+ * `DAC_OVERRIDE`.
+ *
+ * Off the codesearch image, codesearch is not root and runs no job. A Go
+ * module cache keeps its files and directories read-only, so it must make
+ * them writable first. The tree is the cwd of `chmod`, because its path
+ * holds the org and repository ids, and each process can read the argv
+ * (ADR-079, decision 7).
  */
 export async function removeTree(path: string): Promise<void> {
+  if (process.getuid?.() === 0) return removeJobTrees([path])
   try {
     await rm(path, { recursive: true, force: true })
   } catch (error) {

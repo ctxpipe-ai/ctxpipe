@@ -1,11 +1,12 @@
-//! The Linux side of the wrapper: the job setup, the reaper and the
-//! self-test.
+//! The Linux side of the wrapper: the job setup, the reaper, the tree walks
+//! and the self-test.
 
 mod confine;
 mod probe;
 mod reap;
 mod run;
 mod self_test;
+mod tree;
 
 use std::io::Error;
 
@@ -19,6 +20,7 @@ pub fn dispatch(args: &[String]) -> i32 {
         Some("reap") if args.len() == 2 => reap::main(&args[1]),
         Some("self-test") if args.len() == 3 && args[1] == "--uid" => self_test::main(&args[2]),
         Some("probe") => probe::main(&args[1..]),
+        Some("chown-tree" | "recover" | "remove-tree") => tree::main(args),
         _ => {
             eprintln!("{USAGE}");
             2

@@ -31,10 +31,13 @@ import {
   type JobUidPool,
   type SandboxJobKind,
 } from "./jobUidPool.js"
-import { giveBackToRoot, giveToJob, recoverJobFiles } from "./ownership.js"
+import {
+  CHECKOUT_SANDBOX_BINARY,
+  giveBackToRoot,
+  giveToJob,
+  recoverJobFiles,
+} from "./ownership.js"
 import { createVolumeLock } from "./volumeLock.js"
-
-export const CHECKOUT_SANDBOX_BINARY = "/usr/local/bin/checkout-sandbox"
 
 /** The job did not run: a step of the wrapper before the exec failed. */
 export class SandboxUnavailableError extends Error {
@@ -384,6 +387,23 @@ export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
     pool: createJobUidPool(volumeLock()),
   })
   return defaultSandbox(job)
+}
+
+/** The start path of each job of this process: see `useSandboxRunner`. */
+let startPath: SandboxRunner = runInCheckoutSandbox
+
+/**
+ * Sets the start path of each job of this process. Only `createApp` calls
+ * it: with `runInCheckoutSandbox`, or with the test stand-in of a backend
+ * contract server, whose codesearch is not root and cannot start a sandbox.
+ */
+export function useSandboxRunner(runner: SandboxRunner): void {
+  startPath = runner
+}
+
+/** Starts a job on the start path of this process. */
+export function startSandboxJob(job: SandboxJob): Promise<SandboxResult> {
+  return startPath(job)
 }
 
 /**

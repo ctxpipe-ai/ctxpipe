@@ -15,7 +15,9 @@ import type {
 export async function runDirect(job: SandboxJob): Promise<SandboxResult> {
   const subprocess = Bun.spawn(job.argv, {
     cwd: job.cwd,
-    env: job.env,
+    // A job with no PATH (a structural search) finds its tools on the PATH
+    // of the image; here, on the PATH of the test.
+    env: { PATH: process.env.PATH, ...job.env },
     stdout: "pipe",
     stderr: "pipe",
   })

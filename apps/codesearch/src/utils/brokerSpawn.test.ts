@@ -121,8 +121,47 @@ describe("the spawn sites of codesearch", () => {
       "domain/repositories/worktrees.ts",
       // The checkout-sandbox wrapper, and its `reap` and `self-test`.
       "domain/sandbox/checkoutSandbox.ts",
+      // The tree walks of the wrapper: `chown-tree`, `recover`, `remove-tree`.
+      "domain/sandbox/ownership.ts",
       // `flock` holds the volume lock of the sandbox.
       "domain/sandbox/volumeLock.ts",
+    ])
+  })
+
+  // ADR-079: each job of codesearch starts in the checkout sandbox. Only the
+  // backend contract server, whose codesearch is not root, passes the test
+  // stand-in to `createApp`. No production file can change the start path.
+  it("let only the backend contract server change the start path of the jobs", async () => {
+    const apps = join(import.meta.dirname, "..", "..", "..")
+    const found: string[] = []
+    for (const app of ["codesearch", "backend"]) {
+      const src = join(apps, app, "src")
+      for (const file of await readdir(src, { recursive: true })) {
+        if (!/\.ts$/.test(file)) continue
+        const text = await readFile(join(src, file), "utf8")
+        const path = `${app}/src/${file}`
+        if (/test\/directSandbox\.js"/.test(text)) found.push(`${path} imports`)
+        if (/\buseSandboxRunner\(/.test(text)) found.push(`${path} sets`)
+        // A call of createApp in a file that names a sandbox option.
+        if (
+          /(?<!function )\bcreateApp\(/.test(text) &&
+          /\bsandbox\s*[:},]/.test(text)
+        )
+          found.push(`${path} passes`)
+      }
+    }
+    // Tests in the codesearch image call the stand-in directly.
+    expect(
+      found
+        .filter(
+          (entry) => !/^codesearch\/src\/.*\.test\.ts imports$/.test(entry),
+        )
+        .sort(),
+    ).toEqual([
+      "backend/src/test/codesearch-contract-server.ts imports",
+      "backend/src/test/codesearch-contract-server.ts passes",
+      "codesearch/src/app/app.ts sets",
+      "codesearch/src/domain/sandbox/checkoutSandbox.ts sets",
     ])
   })
 })

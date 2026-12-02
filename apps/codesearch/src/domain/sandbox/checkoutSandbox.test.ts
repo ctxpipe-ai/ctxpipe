@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import {
   chmod,
   chown,
@@ -15,12 +16,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import {
-  CHECKOUT_SANDBOX_BINARY,
   createCheckoutSandbox,
   type SandboxJob,
   SandboxUnavailableError,
 } from "./checkoutSandbox.js"
 import { createJobUidPool } from "./jobUidPool.js"
+import { CHECKOUT_SANDBOX_BINARY } from "./ownership.js"
 import { createVolumeLock } from "./volumeLock.js"
 
 // The start path with the real wrapper of the codesearch image, as root, in
@@ -128,6 +129,33 @@ describe("runInCheckoutSandbox", () => {
       join(paths.job, "out.txt"),
     ])
       expect(await owner(path)).toBe("0:0")
+    expect(await pool.take("scip", "org_b")).toBe(170_000)
+    await pool.give(170_000)
+  })
+
+  // A walk by full path fails on a tree deeper than PATH_MAX: codesearch
+  // would exit after the job, and the recovery would fail at each start.
+  it("gives each entry of a tree deeper than PATH_MAX that the job made back to root, with no fatal error", async () => {
+    const paths = await scope("deep")
+    const { pool, run, fatal } = sandbox()
+    const result = await run(
+      job(paths, [
+        "python3",
+        "-c",
+        `import os\nos.chdir("../job")\nfor _ in range(1400):\n    os.mkdir("ddd", 0o700)\n    os.chdir("ddd")\nopen("f", "w").write("x")`,
+      ]),
+    )
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    expect(fatal).toEqual([])
+    // One character for each entry: the full paths are too long for the
+    // output buffer of spawnSync.
+    const entries = (...test: string[]) =>
+      spawnSync("find", [paths.job, ...test, "-printf", "."], {
+        encoding: "utf8",
+      }).stdout.length
+    expect(entries()).toBe(1400 + 3)
+    expect(entries("(", "!", "-uid", "0", "-o", "!", "-gid", "0", ")")).toBe(0)
     expect(await pool.take("scip", "org_b")).toBe(170_000)
     await pool.give(170_000)
   })

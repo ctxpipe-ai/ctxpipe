@@ -1,6 +1,4 @@
-import { rm } from "node:fs/promises"
-
-import { recoverJobFiles } from "../domain/sandbox/ownership.js"
+import { recoverJobFiles, removeJobTrees } from "../domain/sandbox/ownership.js"
 
 /**
  * Removes a test tree that holds files of job uids. The test container has
@@ -9,5 +7,5 @@ import { recoverJobFiles } from "../domain/sandbox/ownership.js"
  */
 export async function removeJobTree(path: string): Promise<void> {
   await recoverJobFiles(path)
-  await rm(path, { recursive: true, force: true })
+  await removeJobTrees([path])
 }

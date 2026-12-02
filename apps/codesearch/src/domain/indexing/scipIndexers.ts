@@ -43,7 +43,7 @@ import {
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
-  runInCheckoutSandbox,
+  startSandboxJob,
   type SandboxResult,
   type SandboxRunner,
 } from "../sandbox/checkoutSandbox.js"
@@ -216,7 +216,7 @@ async function runIndexerProcess(input: {
   /** The argv, or a function that makes it in the temp folder of the job. */
   argv: string[] | ((tempDir: string) => Promise<string[]>)
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
   /** Node heap for Node-based indexers; set after the env allowlist. */
   heapMb?: number
@@ -323,7 +323,7 @@ async function runIndexerSubprocess(
   let result: SandboxResult
   try {
     result = await withJobHeartbeat(input.indexerId, () =>
-      (input.sandbox ?? runInCheckoutSandbox)({
+      (input.sandbox ?? startSandboxJob)({
         kind: "scip",
         orgId: input.orgId,
         scopeGid: input.scopeGid,
@@ -452,7 +452,7 @@ export async function runScipIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
@@ -578,7 +578,7 @@ async function runPythonIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
 }): Promise<void> {
   await mkdir(dirname(input.shardPath), { recursive: true })
@@ -707,7 +707,7 @@ async function runTypeScriptIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const workspace = await scanTypeScriptWorkspace(input.checkoutPath)
@@ -824,7 +824,7 @@ async function indexTypeScriptProject(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
   configPath: string
   svelte: boolean
@@ -1031,7 +1031,7 @@ async function runRustIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const { roots, unreadable } = await findCargoRoots(input.checkoutPath)
@@ -1097,7 +1097,7 @@ async function runJavaIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const roots = await findJavaRoots(input.checkoutPath)
@@ -1152,7 +1152,7 @@ async function runDartIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const { packages, unreadable } = await findDartPackages(input.checkoutPath)
@@ -1212,7 +1212,7 @@ async function runGoIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const runs = await findGoRuns(input.checkoutPath)
@@ -1276,7 +1276,7 @@ async function runRootIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
   roots: readonly string[]
   /** Roots whose build file does not parse: failures. */
