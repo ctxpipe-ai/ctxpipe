@@ -15,6 +15,10 @@ import type { Db } from "../../db/client.js"
 import { git } from "../../test/gitHttpServer.js"
 import { startS3Server } from "../../test/s3Server.js"
 
+// The image lane runs test files in parallel, and the data volume lock lets
+// one of them run jobs at a time: a test can wait for it.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
+
 // config/paths.js reads this variable when it loads.
 // The zoekt-index jobs run in the real checkout sandbox: data folders in
 // /data.

@@ -21,6 +21,10 @@ import {
   startGitHttpServer,
 } from "../../test/gitHttpServer.js"
 
+// The image lane runs test files in parallel, and the data volume lock lets
+// one of them run jobs at a time: a test can wait for it.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
+
 // config/paths.js reads these variables when it loads.
 const { repoCache, zoektIndex } = await vi.hoisted(async () => {
   // The jobs run in the real checkout sandbox: data folders in /data.
