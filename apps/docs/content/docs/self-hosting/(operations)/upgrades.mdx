@@ -320,7 +320,9 @@ Codesearch does not start when you set one of these paths without
 `CODESEARCH_DATA_TOKEN`. At the first start with the token, codesearch
 empties its folders in these paths: data that an indexer wrote there before
 the checkout sandbox is not trusted. If you change the token, codesearch
-empties them again. Give new, empty paths if you can.
+empties them again. Give new, empty paths if you can. Set each path to the
+folder itself, not to a symlink: codesearch does not start when a data
+folder is a symlink.
 
 ## The switch to the knowledge plane
 

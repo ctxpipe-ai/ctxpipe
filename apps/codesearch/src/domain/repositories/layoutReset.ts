@@ -4,13 +4,13 @@ import {
   readdir,
   readFile,
   realpath,
-  unlink,
   writeFile,
 } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, parse, relative } from "node:path"
 
 import {
   checkoutLocksDir,
+  DATA_TOKEN,
   indexerCacheDirOf,
   layoutFilePath,
   ON_DATA_VOLUME,
@@ -67,25 +67,26 @@ export async function resetDataForLayout(
     repoCacheDir: string
     zoektIndexDir: string
     onDataVolume: boolean
-    /** An operator sets a data path. Default: `!onDataVolume`. */
-    operatorPaths?: boolean
+    /** An operator sets a data path (`OPERATOR_DATA_PATHS`). */
+    operatorPaths: boolean
     /** Default: `indexerCacheDirOf(repoCacheDir)`. */
     indexerCacheDir?: string
-    /** Default: `CODESEARCH_DATA_TOKEN` (`resetCacheForLayout`). */
-    token?: string
+    /** `CODESEARCH_DATA_TOKEN` (`resetCacheForLayout`). */
+    token: string | undefined
   } = {
     repoCacheDir: REPO_CACHE_DIR,
     zoektIndexDir: ZOEKT_INDEX_DIR,
     onDataVolume: ON_DATA_VOLUME,
     operatorPaths: OPERATOR_DATA_PATHS,
+    token: DATA_TOKEN,
   },
 ): Promise<{ reset: boolean }> {
-  const token = paths.token ?? process.env["CODESEARCH_DATA_TOKEN"]
+  const { token } = paths
   if (token !== undefined && !/^\S+$/.test(token))
     throw new Error(
       "CODESEARCH_DATA_TOKEN is empty or has whitespace. Set one word, for example from `openssl rand -hex 16`.",
     )
-  if ((paths.operatorPaths ?? !paths.onDataVolume) && !token) {
+  if (paths.operatorPaths && !token) {
     const message =
       "REPO_CACHE_DIR or ZOEKT_INDEX_DIR is set, but CODESEARCH_DATA_TOKEN is not. Set CODESEARCH_DATA_TOKEN to a value that no older release of codesearch knew (see the upgrade guide)."
     log.error({ step: "codesearch.cache_layout_reset_refused", message })
@@ -106,6 +107,7 @@ export async function resetDataForLayout(
     checkoutLocksDir(paths.repoCacheDir),
   ]
   const claims = scopeClaimsDir(roots)
+  await removeIfNotFolder(checkoutLocksDir(paths.repoCacheDir))
   const result = await resetCacheForLayout({
     markerPath: layoutFilePath(paths.repoCacheDir),
     token,
@@ -140,6 +142,7 @@ async function removeForeignEntries(roots: {
   repoCacheDir: string
   indexerCacheDir: string
 }): Promise<void> {
+  await removeIfNotFolder(checkoutLocksDir(roots.repoCacheDir))
   await removeEntriesExcept(
     roots.repoCacheDir,
     (name) =>
@@ -158,6 +161,16 @@ async function removeForeignEntries(roots: {
   for (const name of await readdir(claims).catch(() => [] as string[]))
     if (!isScopeName(name) && !isStagedClaim(name))
       await removeTree(join(claims, name))
+}
+
+/**
+ * Removes a kept folder of codesearch that is not a real folder: an older
+ * writer can leave a symlink there, and the root `flock` of a checkout lock
+ * would then make files in its target.
+ */
+async function removeIfNotFolder(path: string): Promise<void> {
+  const stats = await lstat(path).catch(() => undefined)
+  if (stats && !stats.isDirectory()) await removeTree(path)
 }
 
 /** A staged claim (`<scope name>.<uuid>.tmp`) is a claim of another task. */
@@ -218,14 +231,13 @@ export async function resetCacheForLayout(input: {
         `Cache directory must be an absolute non-root path: ${dir}`,
       )
   // An older writer can leave a data directory as a symlink to another
-  // folder. The reset deletes the link and never empties its target.
+  // folder, and an operator can set one. The reset never follows it: it
+  // refuses to start, and it deletes nothing.
   for (const dir of input.dirs)
     if ((await lstat(dir).catch(() => undefined))?.isSymbolicLink()) {
-      log.warn({
-        step: "codesearch.cache_layout_reset_symlink",
-        message: `Deleted the symlink ${dir}: a data directory must be a folder`,
-      })
-      await unlink(dir)
+      const message = `The data directory ${dir} is a symlink. Set the path of the folder itself (see the upgrade guide).`
+      log.error({ step: "codesearch.cache_layout_reset_refused", message })
+      throw new Error(message)
     }
   const resolved = await Promise.all(
     input.dirs.map((dir) => realpath(dir).catch(() => dir)),

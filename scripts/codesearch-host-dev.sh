@@ -10,7 +10,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DATA="$ROOT/apps/codesearch/.data"
+# v3: a new folder for the cache layout of the checkout sandbox (ADR-079,
+# decision 9). No run of an older codesearch wrote it.
+DATA="$ROOT/apps/codesearch/.data/v3"
 export PATH="$(go env GOPATH 2>/dev/null)/bin:$PATH"
 
 if [[ -z "${AUTH_SECRET:-}" && -f "$ROOT/apps/backend/.env.local" ]]; then

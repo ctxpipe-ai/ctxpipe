@@ -52,6 +52,13 @@ export const OPERATOR_DATA_PATHS =
   !ON_DATA_VOLUME || process.env["ZOEKT_INDEX_DIR"] !== undefined
 
 /**
+ * A value of the deploy that no older writer of the data knew: the CDK gives
+ * the ID of the access point of the data location, hosted the name of its
+ * data folder (`resetDataForLayout`).
+ */
+export const DATA_TOKEN = process.env["CODESEARCH_DATA_TOKEN"]
+
+/**
  * The caches of the SCIP indexers, one folder for each repository: sibling
  * `indexer-cache` of the repository cache, so it is on the data volume.
  */

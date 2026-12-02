@@ -60,7 +60,9 @@ else
 fi
 CONTAINER_NAME="ctxpipe-codesearch-${_HASH}"
 
-CODESEARCH_DATA="$REPO_ROOT/apps/codesearch/.data"
+# v3: a new folder for the cache layout of the checkout sandbox (ADR-079,
+# decision 9). No run of an older codesearch mounted it.
+CODESEARCH_DATA="$REPO_ROOT/apps/codesearch/.data/v3"
 mkdir -p "$CODESEARCH_DATA/zoekt-index" "$CODESEARCH_DATA/repo-cache"
 
 ENV_FILE="$REPO_ROOT/apps/backend/.env.local"

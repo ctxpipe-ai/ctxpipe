@@ -102,6 +102,8 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: true,
+        operatorPaths: false,
+        token: undefined,
       })
 
     await expect(reset()).resolves.toEqual({ reset: true })
@@ -145,6 +147,8 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: zoekt,
         onDataVolume: true,
+        operatorPaths: false,
+        token: undefined,
       }),
     ).resolves.toEqual({ reset: true })
     expect(filesBelow(zoekt)).toEqual([])
@@ -161,6 +165,7 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: false,
+        operatorPaths: true,
         token: "op-token",
       }),
     ).resolves.toEqual({ reset: true })
@@ -176,12 +181,14 @@ describe("resetCacheForLayout", () => {
       // REPO_CACHE_DIR is set.
       { onDataVolume: false },
       // Only ZOEKT_INDEX_DIR is set.
-      { onDataVolume: true, operatorPaths: true },
+      { onDataVolume: true },
     ])
       await expect(
         resetDataForLayout({
           repoCacheDir: cache,
           zoektIndexDir: index,
+          operatorPaths: true,
+          token: undefined,
           ...paths,
         }),
       ).rejects.toThrow(/CODESEARCH_DATA_TOKEN/)
@@ -196,29 +203,53 @@ describe("resetCacheForLayout", () => {
           repoCacheDir: cache,
           zoektIndexDir: index,
           onDataVolume: false,
+          operatorPaths: true,
           token,
         }),
       ).rejects.toThrow(/CODESEARCH_DATA_TOKEN is empty or has whitespace/)
     expect(existsSync(marker)).toBe(false)
   })
 
-  it("deletes a data directory that is a symlink, and keeps its target", async () => {
+  it("refuses to start when a data directory is a symlink, and deletes nothing", async () => {
     // An older writer left the indexer cache as a link to another folder.
-    symlinkSync(outside, join(root, "indexer-cache"))
+    const link = join(root, "indexer-cache")
+    symlinkSync(outside, link)
+    writeFileSync(join(cache, "planted"), "x")
     await expect(
       resetDataForLayout({
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: false,
+        operatorPaths: true,
         token: "op-token",
       }),
-    ).resolves.toEqual({ reset: true })
+    ).rejects.toThrow(`The data directory ${link} is a symlink`)
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep")
-    expect(
-      lstatSync(join(root, "indexer-cache"), {
-        throwIfNoEntry: false,
-      })?.isSymbolicLink(),
-    ).not.toBe(true)
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(existsSync(join(cache, "planted"))).toBe(true)
+  })
+
+  it("removes a checkout locks entry that is not a folder, and keeps its target", async () => {
+    await resetDataForLayout({
+      repoCacheDir: cache,
+      zoektIndexDir: index,
+      onDataVolume: true,
+      operatorPaths: false,
+      token: undefined,
+    })
+    // An older writer left the folder of the checkout locks as a link.
+    symlinkSync(outside, join(cache, ".checkout-locks"))
+    await expect(
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: index,
+        onDataVolume: true,
+        operatorPaths: false,
+        token: undefined,
+      }),
+    ).resolves.toEqual({ reset: false })
+    expect(existsSync(join(cache, ".checkout-locks"))).toBe(false)
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep")
   })
 
   it("on an operator data path, fully resets the data under a layout file without the data token", async () => {
@@ -227,6 +258,7 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: false,
+        operatorPaths: true,
         token: "op-token",
       })
     const scope = "c".repeat(64)
@@ -259,6 +291,8 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: true,
+        operatorPaths: false,
+        token: undefined,
       })
     await start()
     writeFileSync(join(cache, ".scope-key"), Buffer.alloc(32))
