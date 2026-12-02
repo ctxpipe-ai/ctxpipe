@@ -83,6 +83,11 @@ describe("removeTree, boundIndexerCache and the layout reset with only the six c
     chownSync(join(external, "c.zoekt"), 1234, 1234)
     chownSync(external, 1234, 1234)
     chmodSync(external, 0o755)
+    // A hot folder that a start empties, closed (mode 000) with a pin in it.
+    const closedHot = join(base, "closed", "zoekt-hot")
+    mkdirSync(closedHot, { recursive: true })
+    writeFileSync(join(closedHot, "d.zoekt"), "pin")
+    chmodSync(closedHot, 0o000)
 
     const module = join(import.meta.dirname, "indexerCache.ts")
     const reset = join(
@@ -107,6 +112,8 @@ await removeTree(${JSON.stringify(purged)})
 const bound = await boundIndexerCache(${JSON.stringify(cacheRoot)}, 0)
 await resetDataForLayout({ repoCacheDir: ${JSON.stringify(join(data, "repo-cache"))}, zoektIndexDir: ${JSON.stringify(zoekt)}, onDataVolume: true, operatorPaths: false, token: undefined })
 await resetDataForLayout({ repoCacheDir: ${JSON.stringify(join(base, "op-cache", "repo-cache"))}, zoektIndexDir: ${JSON.stringify(external)}, onDataVolume: false, operatorPaths: true, token: "op-token" })
+const { emptyZoektHotDir } = await import(${JSON.stringify(reset)})
+await emptyZoektHotDir(${JSON.stringify(closedHot)})
 console.log(JSON.stringify({ caps, bound }))`,
       ],
       { encoding: "utf8" },
@@ -126,5 +133,6 @@ console.log(JSON.stringify({ caps, bound }))`,
     expect(readdirSync(zoekt)).toEqual([])
     expect(readdirSync(hot)).toEqual([])
     expect(readdirSync(external)).toEqual([])
+    expect(readdirSync(closedHot)).toEqual([])
   })
 })

@@ -6,7 +6,10 @@ import { createApp } from "./app/app.js"
 import { parseEnv } from "./config/env.js"
 import { ZOEKT_INDEX_DIR, zoektStagingDirFromIndexDir } from "./config/paths.js"
 import { removeIndexerJobDirs } from "./domain/indexing/indexerCache.js"
-import { resetDataForLayout } from "./domain/repositories/layoutReset.js"
+import {
+  emptyZoektHotDir,
+  resetDataForLayout,
+} from "./domain/repositories/layoutReset.js"
 import {
   closeRepositoryScopes,
   closeZoektDirs,
@@ -26,6 +29,8 @@ initEvlog()
 await startUnderVolumeLock(async () => {
   // Before the server takes a request: no read or index uses the data yet.
   await resetDataForLayout()
+  // zoekt-webserver starts with no stale pin.
+  await emptyZoektHotDir()
   // A stopped Zoekt phase leaves its staging directory behind.
   await rm(zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR), {
     recursive: true,

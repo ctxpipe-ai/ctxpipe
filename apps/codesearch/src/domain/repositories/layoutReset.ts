@@ -190,6 +190,21 @@ async function refuseSymlinks(dirs: string[]): Promise<void> {
 }
 
 /**
+ * Empties the Zoekt hot folder at each start, so that zoekt-webserver loads
+ * no stale pin. Root has no DAC override (ADR-079, decision 2): it takes the
+ * folder first, as the reset does, and removes each entry through the
+ * wrapper. The folder stays: zoekt-webserver watches it.
+ */
+export async function emptyZoektHotDir(
+  dir = zoektHotDirFromIndexDir(ZOEKT_INDEX_DIR),
+): Promise<void> {
+  await refuseSymlinks([dir])
+  const names = await readFolder(dir)
+  if (names.length > 0) await openForRemoval(dir)
+  for (const name of names) await removeTree(join(dir, name))
+}
+
+/**
  * Removes a kept folder of codesearch that is not a real folder: an older
  * writer can leave a symlink there, and the root `flock` of a checkout lock
  * would then make files in its target.
