@@ -122,7 +122,7 @@ A check lists its `prerequisites` by name. Before the checks run, the runner mak
 | `storybook-build` | builds Storybook; with `SKIP_STORYBOOK_BUILD=1` (CI downloads the build), verifies only that it exists |
 | `converter` | builds the file converter of the knowledge plane (`apps/backend/converter`) with Cargo; the global setup of the backend Vitest config runs it before any test file; with `SKIP_CONVERTER_BUILD=1` (the CI job restores or builds it), verifies only that it runs |
 | `cargo` | verifies that rustup has the Rust pin of the `rust-toolchain.toml` of each Cargo package under `packages/`, with `rustfmt` and `clippy`; it installs nothing and gives the `rustup` command |
-| `previous-release` | verifies `RELEASE_TREE`, a checkout of the previous release with its dependencies |
+| `previous-release` | verifies `RELEASE_TREE`, a checkout of the previous release with its dependencies. Only the CI job `upgrade-from-previous-release` makes it, so the upgrade lane is `ciOnly`: `factory check` on a host leaves it to CI, and does not report an error |
 | `aws-cdk-build`, `docs-mdx` | makes the generated files that a typecheck needs |
 
 ## Cost
