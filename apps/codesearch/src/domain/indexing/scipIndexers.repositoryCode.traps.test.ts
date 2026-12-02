@@ -233,11 +233,32 @@ function outcomes(result: string): Record<string, string> {
   )
 }
 
+/**
+ * Run the indexer on the checkout, and expect a clean skip: an empty shard,
+ * and no probe ran.
+ */
+async function expectCleanSkip(
+  indexerId: ScipIndexerId,
+  checkoutPath: string,
+): Promise<void> {
+  const shardPath = scipLangShardPath(
+    attacker.orgId,
+    attacker.repoId,
+    indexerId,
+    "default",
+  )
+  await expect(
+    runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
+  ).resolves.toEqual({})
+  expect(decodeScipIndex(await readFile(shardPath))).toEqual({
+    documents: [],
+    externalSymbols: [],
+  })
+  expect(existsSync(join(checkoutPath, ".probe"))).toBe(false)
+}
+
 /** The files of a fixture that makes the indexer run `./probe.sh`. */
-const fixtures: Record<
-  string,
-  { indexerId: ScipIndexerId; files: Record<string, string> }
-> = {
+const fixtures = {
   "scip-java with a Gradle wrapper": {
     indexerId: "java",
     files: {
@@ -279,7 +300,10 @@ const fixtures: Record<
       "src/A.php": "<?php class A {}\n",
     },
   },
-}
+} satisfies Record<
+  string,
+  { indexerId: ScipIndexerId; files: Record<string, string> }
+>
 
 describe("the container of the image lane", () => {
   // ADR-079, decision 2: codesearch keeps only these capabilities in each
@@ -427,22 +451,7 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
           spawnSync("sh", ["-c", `command -v ${binary}`]).status,
           binary,
         ).not.toBe(0)
-      const checkoutPath = await writeFixture(files)
-      const shardPath = scipLangShardPath(
-        attacker.orgId,
-        attacker.repoId,
-        indexerId,
-        "default",
-      )
-      await expect(
-        runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
-      ).resolves.toEqual({})
-      // The skip writes an empty shard, and no repository code ran.
-      expect(decodeScipIndex(await readFile(shardPath))).toEqual({
-        documents: [],
-        externalSymbols: [],
-      })
-      expect(existsSync(join(checkoutPath, ".probe"))).toBe(false)
+      await expectCleanSkip(indexerId, await writeFixture(files))
     },
     120_000,
   )
@@ -516,18 +525,15 @@ describe("symlinks of a checkout into another scope", () => {
       go: "go",
       typescript: "ts",
       python: "python",
-      java: fixtures["scip-java with a Gradle wrapper"]?.files,
+      java: fixtures["scip-java with a Gradle wrapper"].files,
       rust: "rust",
       clang: "clang",
       ruby: "ruby",
       dotnet: "dotnet",
       dart: "dart",
-      php: fixtures["scip-php with an autoload file"]?.files,
+      php: fixtures["scip-php with an autoload file"].files,
       debian: "debian",
-    } satisfies Record<ScipIndexerId, unknown>) as [
-      ScipIndexerId,
-      string | Record<string, string>,
-    ][],
+    } satisfies Record<ScipIndexerId, string | Record<string, string>>),
   )(
     "%s skips the linked checkout cleanly and runs none of its code",
     async (indexerId, project) => {
@@ -545,22 +551,7 @@ describe("symlinks of a checkout into another scope", () => {
           checkoutPath,
           { recursive: true },
         )
-      const shardPath = scipLangShardPath(
-        attacker.orgId,
-        attacker.repoId,
-        indexerId,
-        "default",
-      )
-
-      await expect(
-        runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
-      ).resolves.toEqual({})
-
-      expect(decodeScipIndex(await readFile(shardPath))).toEqual({
-        documents: [],
-        externalSymbols: [],
-      })
-      expect(existsSync(join(checkoutPath, ".probe"))).toBe(false)
+      await expectCleanSkip(indexerId as ScipIndexerId, checkoutPath)
     },
     120_000,
   )
