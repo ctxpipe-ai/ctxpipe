@@ -27,10 +27,10 @@ import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go,
-// pyrefly, scip-tsrs, scip-typescript, scip_dart and scip-dotnet of the
-// codesearch image (release-assets.txt pins the first six for amd64 and arm64,
-// the Dockerfile the others). The image has the
+// These tests run the real scip-ruby, rust-analyzer, scip-go, pyrefly,
+// scip-tsrs, scip-typescript and scip_dart of the codesearch image
+// (release-assets.txt and the Dockerfile pin them for amd64 and arm64).
+// The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
 // the image has, fails here.
@@ -115,36 +115,6 @@ async function indexFixture(
     await rm(dirname(checkoutPath), { recursive: true, force: true })
   }
 }
-
-it(
-  "indexes a C++ project with the real scip-clang",
-  { timeout: 60_000 },
-  async () => {
-    const { paths, symbols } = await indexFixture(
-      "scip-cpp",
-      "clang",
-      // A compilation database needs absolute paths, so the test writes it
-      // for the temporary checkout.
-      async (checkoutPath) => {
-        const command = (file: string) => ({
-          directory: checkoutPath,
-          file,
-          arguments: ["clang++", "-std=c++17", "-c", file, "-o", "/dev/null"],
-        })
-        await writeFile(
-          join(checkoutPath, "compile_commands.json"),
-          JSON.stringify([command("src/greeter.cpp"), command("src/main.cpp")]),
-        )
-      },
-    )
-    expect(paths).toEqual(
-      expect.arrayContaining(["src/greeter.cpp", "src/main.cpp"]),
-    )
-    expect(symbols).toContainEqual(
-      expect.stringContaining("fixture/Greeter#greet("),
-    )
-  },
-)
 
 it.each([
   ["a Ruby gem", "fixture 0.1.0", async () => {}],
@@ -434,39 +404,6 @@ it(
       "Go code intelligence is incomplete: 1 of 2 Go modules could not be indexed (tools)",
     )
     expect(paths).toEqual(["lib/greet/greet.go"])
-  },
-)
-
-it(
-  // The fixture's global.json pins SDK 8.0.100 (roll-forward latestPatch),
-  // which the SDK of the image does not satisfy. The checkout root has no
-  // solution or project: src has a solution, and tools a project that only
-  // the solution in src lists (scip-dotnet leaves out files outside its
-  // folder, so the project is a root of its own).
-  // One project's TargetFrameworks starts with an empty entry.
-  "indexes each solution and each other project of a net11.0 checkout with the real scip-dotnet, also when global.json pins an older SDK",
-  { timeout: 300_000 },
-  async () => {
-    const { result, paths, symbols } = await indexFixture(
-      "scip-dotnet",
-      "dotnet",
-    )
-    expect(result).toEqual({})
-    expect(paths).toEqual(
-      expect.arrayContaining([
-        "src/Greeter/Greeter.cs",
-        "tools/Stamp/Stamp.cs",
-        // Names.csproj's TargetFrameworks starts with an empty entry on Linux.
-        "src/Names/Names.cs",
-      ]),
-    )
-    expect(symbols).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("Fixture/Greeter#Greet()."),
-        expect.stringContaining("Tools/Stamp#Now()."),
-      ]),
-    )
-    expect(symbols).toContainEqual(expect.stringContaining("Fixture/Names#"))
   },
 )
 
@@ -1024,47 +961,26 @@ describe("each real indexer with no network and a dependency that is not on disk
     { fixture: "ruby", indexerId: "ruby", expected: { symbol: /greet/ } },
     // No vendor/ folder: a clean skip.
     { fixture: "php", indexerId: "php", expected: "empty" },
-    { fixture: "clang", indexerId: "clang", expected: { symbol: /greet/ } },
     { fixture: "debian", indexerId: "debian", expected: { symbol: /fx/ } },
-    // scip-dotnet runs a restore, which looks up the NuGet feed, and the
-    // .NET CLI sends telemetry. CTX-1888 turns the telemetry off, and on top
-    // of it scip-dotnet runs with --skip-dotnet-restore (CTX-1918).
-    // It is the last case: its telemetry process can make a lookup after
-    // the case ends.
-    {
-      fixture: "dotnet",
-      indexerId: "dotnet",
-      expected: { symbol: /Greet/ },
-      allowedLookups: /nuget|applicationinsights/,
-    },
+    // The sandbox cannot run scip-clang and scip-dotnet: a clean skip, with
+    // no run (CTX-1928).
+    { fixture: "clang", indexerId: "clang", expected: "empty" },
+    { fixture: "dotnet", indexerId: "dotnet", expected: "empty" },
   ])(
     "$indexerId indexes or skips cleanly, with no name lookup",
     { timeout: 300_000 },
-    async ({ fixture, indexerId, expected, allowedLookups }) => {
+    async ({ fixture, indexerId, expected }) => {
       lookups.length = 0
       const { result, paths, symbols } = await indexFixture(
         `offline/${fixture}`,
         indexerId,
-        async (checkoutPath) => {
-          if (indexerId !== "clang") return
-          await writeFile(
-            join(checkoutPath, "compile_commands.json"),
-            JSON.stringify([
-              {
-                directory: checkoutPath,
-                command: "cc -c main.c -o main.o",
-                file: "main.c",
-              },
-            ]),
-          )
-        },
       )
 
       expect(result).toEqual({})
       if (expected === "empty") expect(paths).toEqual([])
       else
         expect(symbols).toContainEqual(expect.stringMatching(expected.symbol))
-      for (const name of lookups) expect(name).toMatch(allowedLookups ?? /^$/)
+      expect(lookups).toEqual([])
     },
   )
 })

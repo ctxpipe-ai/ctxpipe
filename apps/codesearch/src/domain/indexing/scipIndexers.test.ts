@@ -106,14 +106,14 @@ afterEach(() => {
 })
 
 describe("SCIP_INDEXER_ARGV", () => {
-  it.each<[Exclude<ScipIndexerId, "python">, readonly string[]]>([
+  it.each<
+    [Exclude<ScipIndexerId, "python" | "dotnet" | "clang">, readonly string[]]
+  >([
     ["go", ["scip-go", "index"]],
     ["typescript", ["scip-tsrs", "index"]],
     ["java", ["scip-java", "index"]],
     ["rust", ["rust-analyzer", "scip"]],
-    ["clang", ["scip-clang", "--compdb-path=compile_commands.json"]],
     ["ruby", ["scip-ruby", "--no-config", "."]],
-    ["dotnet", ["scip-dotnet", "index"]],
     ["dart", ["scip_dart"]],
     ["php", ["scip-php"]],
     ["debian", ["debian-lsp", "scip", "--offline", "."]],
@@ -121,15 +121,13 @@ describe("SCIP_INDEXER_ARGV", () => {
     expect(SCIP_INDEXER_ARGV[indexerId]).toEqual(expectedArgv)
   })
 
-  it("contains every detected indexer family except Python", () => {
+  it("contains every detected indexer family except Python, and C# and C/C++, which skip in the sandbox", () => {
     expect(Object.keys(SCIP_INDEXER_ARGV)).toEqual([
       "go",
       "typescript",
       "java",
       "rust",
-      "clang",
       "ruby",
-      "dotnet",
       "dart",
       "php",
       "debian",
@@ -142,9 +140,7 @@ describe("SCIP_INDEXER_ARGV", () => {
       typescript: "--output",
       java: "--output",
       rust: "--output",
-      clang: "--index-output-path",
       ruby: "--index-file",
-      dotnet: "--output",
       dart: "--output",
       php: null,
       debian: "-o",
@@ -1473,44 +1469,54 @@ describe("runScipIndexer", () => {
     }
   })
 
-  it("skips scip-clang cleanly when the checkout has no compilation database", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
-    const shardPath = join(directory, "shards", "clang.scip")
-    writeFiles(checkoutPath, { "CMakeLists.txt": "project(app)\n" })
-    const info = vi
-      .spyOn(observability.log, "info")
-      .mockImplementation(() => undefined)
-    const spawn = vi.fn()
-    vi.stubGlobal("Bun", { spawn })
+  // CTX-1928 gives them the shared temp folder that they need.
+  it.each([
+    ["clang" as const, { "compile_commands.json": "[]\n", "a.c": "int a;\n" }],
+    [
+      "dotnet" as const,
+      { "App.csproj": "<Project />\n", "A.cs": "class A {}\n" },
+    ],
+  ])(
+    "skips %s cleanly, with no run: the sandbox cannot run it",
+    async (indexerId, files) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      const shardPath = join(directory, "shards", `${indexerId}.scip`)
+      writeFiles(checkoutPath, files)
+      const info = vi
+        .spyOn(observability.log, "info")
+        .mockImplementation(() => undefined)
+      const spawn = vi.fn()
+      vi.stubGlobal("Bun", { spawn })
 
-    try {
-      await expect(
-        runScipIndexer({
-          orgId: "org_test",
-          repoId: "repo_test",
-          indexerId: "clang",
-          checkoutPath,
-          shardPath,
-        }),
-      ).resolves.toEqual({})
-      expect(spawn).not.toHaveBeenCalled()
-      expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
-        documents: [],
-        externalSymbols: [],
-      })
-      expect(info).toHaveBeenCalledWith(
-        expect.objectContaining({
-          step: "codesearch.index.scip.skipped",
-          indexerId: "clang",
-          reason: "no_compilation_database",
-        }),
-      )
-    } finally {
-      vi.restoreAllMocks()
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
+      try {
+        await expect(
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId,
+            checkoutPath,
+            shardPath,
+          }),
+        ).resolves.toEqual({})
+        expect(spawn).not.toHaveBeenCalled()
+        expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
+          documents: [],
+          externalSymbols: [],
+        })
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            step: "codesearch.index.scip.skipped",
+            indexerId,
+            reason: "sandbox_unsupported",
+          }),
+        )
+      } finally {
+        vi.restoreAllMocks()
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   const installed = (rootReference: string, packages = "") =>
     `<?php return array(
@@ -1691,147 +1697,6 @@ describe("runScipIndexer", () => {
         }),
       ).resolves.toEqual({})
       expect(spawn).toHaveBeenCalledOnce()
-    } finally {
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
-
-  it("runs scip-dotnet for each solution or project in its folder, and skips a checkout with none", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
-    const shardPath = join(directory, "shards", "dotnet.scip")
-    writeFiles(checkoutPath, {
-      "global.json": '{ "sdk": { "version": "8.0.100" } }',
-      "src/App.sln":
-        'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "App\\App.csproj", "{0}"\nEndProject\n',
-      "src/App/App.csproj": "<Project/>",
-      "tests/fixtures/Sample/Sample.csproj": "<Project/>",
-    })
-    const globalJson: string[] = []
-    const spawn = vi.fn((argv: string[], _options?: { cwd?: string }) => {
-      globalJson.push(readFileSync(join(checkoutPath, "global.json"), "utf8"))
-      writeFileSync(
-        outputOf(argv),
-        encodeScipIndex({ documents: [{ relativePath: "Program.cs" }] }),
-      )
-      return fakeSubprocess(Promise.resolve(0))
-    })
-    vi.stubGlobal("Bun", { spawn })
-    const info = vi
-      .spyOn(observability.log, "info")
-      .mockImplementation(() => undefined)
-
-    try {
-      await expect(
-        runScipIndexer({
-          orgId: "org_test",
-          repoId: "repo_test",
-          indexerId: "dotnet",
-          checkoutPath,
-          shardPath,
-        }),
-      ).resolves.toEqual({})
-      expect(
-        spawn.mock.calls.map(([argv, options]) => [
-          relative(checkoutPath, options?.cwd as string),
-          argv,
-        ]),
-      ).toEqual([
-        [
-          "src",
-          [
-            "scip-dotnet",
-            "index",
-            "App.sln",
-            "--output",
-            expect.stringMatching(/\.dotnet\.scip\..+\.tmp$/),
-          ],
-        ],
-        [
-          "tests/fixtures/Sample",
-          [
-            "scip-dotnet",
-            "index",
-            "Sample.csproj",
-            "--output",
-            expect.stringMatching(/\.dotnet\.scip\..+\.tmp$/),
-          ],
-        ],
-      ])
-      // The SDK pin rolls forward during each run, and is back after.
-      expect(globalJson.every((text) => text.includes("latestMajor"))).toBe(
-        true,
-      )
-      expect(readFileSync(join(checkoutPath, "global.json"), "utf8")).toBe(
-        '{ "sdk": { "version": "8.0.100" } }',
-      )
-      expect(
-        decodeScipIndex(readFileSync(shardPath)).documents?.map(
-          (document) => (document as { relativePath: string }).relativePath,
-        ),
-      ).toEqual(["src/Program.cs", "tests/fixtures/Sample/Program.cs"])
-
-      await rm(checkoutPath, { recursive: true, force: true })
-      writeFiles(checkoutPath, { "scripts/build.cs": "class A {}" })
-      spawn.mockClear()
-      await expect(
-        runScipIndexer({
-          orgId: "org_test",
-          repoId: "repo_test",
-          indexerId: "dotnet",
-          checkoutPath,
-          shardPath,
-        }),
-      ).resolves.toEqual({})
-      expect(spawn).not.toHaveBeenCalled()
-      expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
-        documents: [],
-        externalSymbols: [],
-      })
-      expect(info).toHaveBeenCalledWith(
-        expect.objectContaining({
-          step: "codesearch.index.scip.skipped",
-          indexerId: "dotnet",
-          reason: "no_build_root",
-        }),
-      )
-    } finally {
-      vi.restoreAllMocks()
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
-
-  it("runs scip-dotnet with the .NET SDK telemetry, first-run steps and build servers off", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
-    writeFiles(checkoutPath, { "App.csproj": "<Project/>" })
-    const spawn = vi.fn((argv: string[], _options?: object) => {
-      writeFileSync(outputOf(argv), "index")
-      return fakeSubprocess(Promise.resolve(0))
-    })
-    vi.stubGlobal("Bun", { spawn })
-
-    try {
-      await runScipIndexer({
-        orgId: "org_test",
-        repoId: "repo_test",
-        indexerId: "dotnet",
-        checkoutPath,
-        shardPath: join(directory, "shards", "dotnet.scip"),
-        env: { DOTNET_CLI_TELEMETRY_OPTOUT: "0" },
-      })
-      expect(spawn.mock.calls[0]?.[1]).toMatchObject({
-        env: {
-          DOTNET_CLI_TELEMETRY_OPTOUT: "1",
-          DOTNET_NOLOGO: "1",
-          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1",
-          DOTNET_GENERATE_ASPNET_CERTIFICATE: "false",
-          // No MSBuild server, reused node or compiler server lives on.
-          DOTNET_CLI_USE_MSBUILD_SERVER: "0",
-          MSBUILDDISABLENODEREUSE: "1",
-          UseSharedCompilation: "false",
-        },
-      })
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

@@ -50,7 +50,6 @@ import {
 import { moveOutputsBack, redirectOutputs } from "../sandbox/jobOutputs.js"
 import {
   findDartPackages,
-  findDotnetRoots,
   findJavaRoots,
   writeDartPackageConfigs,
 } from "./buildRoots.js"
@@ -58,7 +57,6 @@ import { getIndexerProcessConcurrency } from "./capacityEnv.js"
 import { findCargoRoots } from "./cargoRoots.js"
 import { childArgv } from "./childArgv.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
-import { prepareDotnetCheckout } from "./dotnetProjects.js"
 import { findGoRuns } from "./goModules.js"
 import {
   boundIndexerCache,
@@ -81,6 +79,12 @@ import {
 } from "./typeScriptProjects.js"
 
 /**
+ * Python runs pyrefly with a run config (`runPythonIndexer`). C# and C/C++
+ * skip in the checkout sandbox (`runScipIndexer`).
+ */
+type Unsupported = "python" | "dotnet" | "clang"
+
+/**
  * Direct upstream SCIP indexer CLIs. These commands run from the checkout root.
  *
  * - Go, Java, Clang, Ruby, and .NET are the scip-code / Sourcegraph
@@ -93,20 +97,18 @@ import {
  * - Dart, PHP, and Debian use the executables published by scip-dart,
  *   scip-php, and debian-lsp respectively.
  *
- * scip-clang has no `index` subcommand and requires a compilation database.
  * rust-analyzer and debian-lsp require an explicit source-root argument:
  * debian-lsp gets `.`, and rust-analyzer gets each Cargo workspace root.
  * scip-java runs in each Maven or Gradle root, scip_dart in each Dart
  * package, and scip-go once for each Go module.
  */
 export const SCIP_INDEXER_ARGV: Readonly<
-  Record<Exclude<ScipIndexerId, "python">, readonly string[]>
+  Record<Exclude<ScipIndexerId, Unsupported>, readonly string[]>
 > = {
   go: ["scip-go", "index"],
   typescript: ["scip-tsrs", "index"],
   java: ["scip-java", "index"],
   rust: ["rust-analyzer", "scip"],
-  clang: ["scip-clang", "--compdb-path=compile_commands.json"],
   // Sorbet needs a path: a repository seldom has a sorbet/config. scip-ruby
   // ignores the Sorbet config of the repository (--no-config). Thus it also
   // ignores the --ignore lines of the repository; we accept that cost. No
@@ -114,7 +116,6 @@ export const SCIP_INDEXER_ARGV: Readonly<
   // version "latest" when it cannot read it. With no gemspec, the name is
   // the folder name, which is enough inside one index.
   ruby: ["scip-ruby", "--no-config", "."],
-  dotnet: ["scip-dotnet", "index"],
   dart: ["scip_dart"],
   php: ["scip-php"],
   // --offline: no bug queries to Debian's servers. The index is the same.
@@ -122,15 +123,13 @@ export const SCIP_INDEXER_ARGV: Readonly<
 }
 
 export const SCIP_INDEXER_OUTPUT_FLAG: Readonly<
-  Record<Exclude<ScipIndexerId, "python">, string | null>
+  Record<Exclude<ScipIndexerId, Unsupported>, string | null>
 > = {
   go: "--output",
   typescript: "--output",
   java: "--output",
   rust: "--output",
-  clang: "--index-output-path",
   ruby: "--index-file",
-  dotnet: "--output",
   dart: "--output",
   php: null,
   debian: "-o",
@@ -458,6 +457,16 @@ export async function runScipIndexer(input: {
 }): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
 
+  // scip-dotnet (its MSBuild build host) and scip-clang (its worker queues)
+  // need a temp folder that all jobs share, and the checkout sandbox gives
+  // none (ADR-079, decisions 5 and 6). They skip until CTX-1928.
+  if (input.indexerId === "dotnet" || input.indexerId === "clang") {
+    await mkdir(dirname(shardPath), { recursive: true })
+    skipIndexer({ indexerId: input.indexerId }, "sandbox_unsupported")
+    await writeEmptyShard(shardPath)
+    return {}
+  }
+
   // Join the checkout queue before any await, so runs on one checkout start
   // in the order they were requested.
   if (input.indexerId === "typescript") {
@@ -474,10 +483,6 @@ export async function runScipIndexer(input: {
     await mkdir(dirname(shardPath), { recursive: true })
     return runJavaIndexer({ ...input, shardPath })
   }
-  if (input.indexerId === "dotnet") {
-    await mkdir(dirname(shardPath), { recursive: true })
-    return runDotnetIndexer({ ...input, shardPath })
-  }
   if (input.indexerId === "go") {
     await mkdir(dirname(shardPath), { recursive: true })
     return runGoIndexer({ ...input, shardPath })
@@ -487,18 +492,6 @@ export async function runScipIndexer(input: {
       await mkdir(dirname(shardPath), { recursive: true })
       return runDartIndexer({ ...input, shardPath })
     })
-  }
-  if (
-    input.indexerId === "clang" &&
-    !(await stat(join(input.checkoutPath, "compile_commands.json")).then(
-      () => true,
-      () => false,
-    ))
-  ) {
-    await mkdir(dirname(shardPath), { recursive: true })
-    skipIndexer({ indexerId: "clang" }, "no_compilation_database")
-    await writeEmptyShard(shardPath)
-    return {}
   }
 
   // The TypeScript run adds workspace links to the checkout while it runs.
@@ -905,7 +898,7 @@ async function indexTypeScriptProject(input: {
  * reads them; apps/codesearch/AGENTS.md points here.
  */
 type SkipReason =
-  | "no_compilation_database"
+  | "sandbox_unsupported"
   | "no_vendor_directory"
   | "vendor_without_reference"
   | "php_parser_conflict"
@@ -1143,48 +1136,6 @@ async function runJavaIndexer(input: {
       return undefined
     },
   })
-}
-
-/**
- * Run scip-dotnet in the folder of each solution or project
- * (`findDotnetRoots`), in a checkout that `prepareDotnetCheckout` prepares. A
- * checkout with no solution or project is a clean skip. A root that does not
- * restore or build is a failure.
- */
-async function runDotnetIndexer(input: {
-  orgId: string
-  repoId: string
-  checkoutPath: string
-  shardPath: string
-  env?: Record<string, string | undefined>
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
-  sandbox?: SandboxRunner
-}): Promise<{ issue?: string }> {
-  const roots = await findDotnetRoots(input.checkoutPath)
-  if (roots.length === 0) {
-    skipIndexer({ indexerId: "dotnet" }, "no_build_root")
-    await writeEmptyShard(input.shardPath)
-    return {}
-  }
-  const restoreCheckout = await prepareDotnetCheckout(input.checkoutPath)
-  try {
-    return await runRootIndexer({
-      ...input,
-      indexerId: "dotnet",
-      roots,
-      issueLabel: "C# code intelligence",
-      rootsLabel: "solutions or projects",
-      runIn: (root) => ({ dir: posix.dirname(root).replace(/^\.$/, "") }),
-      argv: (root, shard) => [
-        ...SCIP_INDEXER_ARGV.dotnet,
-        posix.basename(root),
-        SCIP_INDEXER_OUTPUT_FLAG.dotnet as string,
-        shard,
-      ],
-    })
-  } finally {
-    await restoreCheckout()
-  }
 }
 
 /**
