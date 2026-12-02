@@ -11,7 +11,9 @@
  *    job could reach a service that listens there.
  */
 import { readFile } from "node:fs/promises"
+import { dirname } from "node:path"
 
+import { REPO_CACHE_DIR } from "../../config/paths.js"
 import { CHECKOUT_SANDBOX_BINARY, runToEnd } from "./checkoutSandbox.js"
 import { JOB_UID_PARTS } from "./jobUidPool.js"
 import { JOB_IDS } from "./ownership.js"
@@ -25,7 +27,9 @@ export class SandboxSelfTestError extends Error {
 /**
  * The files below `root`, on its file system only, whose owner or group is a
  * job id (`JOB_IDS`). `/tmp` is left out: no job may write it, and the
- * self-test of the wrapper makes its own files there.
+ * self-test of the wrapper makes its own files there. The data folder is
+ * left out too: a file of a job uid there is one that a crash left, and the
+ * recovery gives it back to root.
  */
 export async function filesOwnedByJobIds(root: string): Promise<string[]> {
   const above = `+${JOB_IDS.first - 1}`
@@ -36,8 +40,11 @@ export async function filesOwnedByJobIds(root: string): Promise<string[]> {
     "(",
     "-path",
     "/tmp",
-    "-prune",
+    "-o",
+    "-path",
+    dirname(REPO_CACHE_DIR),
     ")",
+    "-prune",
     "-o",
     "(",
     "-uid",
