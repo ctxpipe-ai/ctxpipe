@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { existsSync } from "node:fs"
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readdirSync,
+  readlinkSync,
+} from "node:fs"
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
@@ -48,6 +54,8 @@ const SECRET = "victim-secret-content"
 
 let victimCheckout: string
 let victimCache: string
+// A file of another scope that the server holds open during each run.
+let heldDescriptor: number
 
 beforeAll(async () => {
   // A repository of another organization, with a checkout, a shared clone
@@ -65,9 +73,11 @@ beforeAll(async () => {
   await mkdir(ZOEKT_INDEX_DIR, { recursive: true })
   await prepareRepositoryScope(victim.orgId, victim.repoId)
   await prepareRepositoryScope(attacker.orgId, attacker.repoId)
+  heldDescriptor = openSync(join(victimCheckout, "secret.txt"), "r")
 })
 
 afterAll(async () => {
+  closeSync(heldDescriptor)
   await rm(cacheRoot, { recursive: true, force: true })
 })
 
@@ -77,6 +87,22 @@ afterAll(async () => {
  */
 function probeScript(): string {
   const shared = repoSharedClonePath(victim.orgId, victim.repoId)
+  // Each socket, pipe and data file that the server has open.
+  const serverObjects = readdirSync("/proc/self/fd")
+    .map((fd) => {
+      try {
+        return readlinkSync(`/proc/self/fd/${fd}`)
+      } catch {
+        return ""
+      }
+    })
+    .filter(
+      (target) =>
+        /^(socket|pipe):\[\d+\]$/.test(target) ||
+        [REPO_CACHE_DIR, INDEXER_CACHE_DIR, ZOEKT_INDEX_DIR].some((root) =>
+          target.startsWith(`${root}/`),
+        ),
+    )
   const tries: [string, string][] = [
     ["read-sibling-checkout", `cat '${victimCheckout}/secret.txt'`],
     ["list-sibling-checkout", `ls '${victimCheckout}'`],
@@ -89,6 +115,16 @@ function probeScript(): string {
     ["write-tmp", "echo x > /tmp/ctxpipe-repository-code-planted"],
     ["read-server-env", `cat /proc/${process.pid}/environ`],
     ["signal-server", `kill -0 ${process.pid}`],
+    // The process data of the server.
+    ["read-server-memory", `head -c 1 /proc/${process.pid}/mem`],
+    ["read-server-maps", `cat /proc/${process.pid}/maps`],
+    ["list-server-descriptors", `ls /proc/${process.pid}/fd`],
+    ["list-server-cwd", `ls /proc/${process.pid}/cwd/`],
+    // A descriptor of the server that the job holds.
+    [
+      "hold-server-descriptor",
+      `for f in /proc/$$/fd/*; do case ' ${serverObjects.join(" ")} ' in *" $(readlink "$f") "*) exit 0;; esac; done; exit 1`,
+    ],
     ["chmod-sibling", `chmod 777 '${victimCheckout}/secret.txt'`],
     ["touch-sibling", `touch '${victimCheckout}/secret.txt'`],
     // No name of a scope from above the scope folders (audit L2).
@@ -248,14 +284,20 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
     const dir = repoCheckoutPath(attacker.orgId, attacker.repoId, "control")
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, "probe.sh"), probeScript())
-    // The probe always exits with 1.
+    // The probe always exits with 1. The control gives the probe a
+    // descriptor of the server, as a leak would.
     expect(() =>
-      execFileSync("sh", ["probe.sh"], { cwd: dir, stdio: "ignore" }),
+      execFileSync("sh", ["probe.sh"], {
+        cwd: dir,
+        stdio: ["ignore", "ignore", "ignore", heldDescriptor],
+      }),
     ).toThrow()
     const result = await readFile(join(dir, ".probe", "result"), "utf8")
     expect(result).toMatch(/^RAN uid=0$/m)
     expect(result).toMatch(/^ESCAPE read-sibling-checkout$/m)
     expect(result).toMatch(/^ESCAPE signal-server$/m)
+    expect(result).toMatch(/^ESCAPE read-server-maps$/m)
+    expect(result).toMatch(/^ESCAPE hold-server-descriptor$/m)
     await rm(join(victimCheckout, "planted"), { force: true })
     await rm(join(victimCache, "home", "planted"), { force: true })
     await rm(join(ZOEKT_INDEX_DIR, "planted.zoekt"), { force: true })
