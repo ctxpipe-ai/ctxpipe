@@ -8,13 +8,18 @@ import {
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
-import { INDEXER_CACHE_DIR } from "../../config/paths.js"
+import {
+  INDEXER_CACHE_DIR,
+  repositoryIndexerCacheDir,
+  repositoryJobsDir,
+} from "../../config/paths.js"
 import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import { encodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
 import {
   runInCheckoutSandbox,
+  type SandboxJob,
   useSandboxRunner,
 } from "../sandbox/checkoutSandbox.js"
 import { JOB_UID_PARTS } from "../sandbox/jobUidPool.js"
@@ -126,10 +131,12 @@ exit 100
   expect(await readFile(shardPath, "utf8")).toBe("index")
 })
 
-// What the job sees. Its arguments hold no tenant id; the fake indexer is in
-// the checkout, so its own path does. Its env turns off the network of the
-// package managers. It writes its checkout, its cache and its job folder. It
-// cannot write beside its checkout, where the shard goes.
+// What the job gets and sees. Its grants are exactly its checkout, its cache
+// and its job folder to write, and nothing more to read. Its arguments hold
+// no tenant id; the fake indexer is in the checkout, so its own path does.
+// Its env turns off the network of the package managers. It writes its
+// checkout, its cache and its job folder. It cannot write beside its
+// checkout, where the shard goes.
 it("runs each indexer as a job that writes only its checkout, its cache and its job folder", async () => {
   const { checkoutPath, env } = await checkoutWith(
     "repo_sandboxjob",
@@ -144,16 +151,45 @@ exit 0
 `,
   )
   const shardPath = `${dirname(checkoutPath)}/main.debian.scip`
-
-  await runScipIndexer({
-    orgId: "org_sandbox",
-    repoId: "repo_sandboxjob",
-    indexerId: "debian",
-    checkoutPath,
-    shardPath,
-    env,
+  const grants: Array<Pick<SandboxJob, "orgId" | "cwd" | "read" | "write">> = []
+  useSandboxRunner((job) => {
+    grants.push({
+      orgId: job.orgId,
+      cwd: job.cwd,
+      read: job.read,
+      write: job.write,
+    })
+    return runInCheckoutSandbox(job)
   })
+  try {
+    await runScipIndexer({
+      orgId: "org_sandbox",
+      repoId: "repo_sandboxjob",
+      indexerId: "debian",
+      checkoutPath,
+      shardPath,
+      env,
+    })
+  } finally {
+    useSandboxRunner(runInCheckoutSandbox)
+  }
 
+  expect(grants).toEqual([
+    {
+      orgId: "org_sandbox",
+      cwd: checkoutPath,
+      read: [],
+      write: [
+        checkoutPath,
+        repositoryIndexerCacheDir("org_sandbox", "repo_sandboxjob"),
+        expect.stringMatching(
+          new RegExp(
+            `^${repositoryJobsDir("org_sandbox", "repo_sandboxjob")}/[0-9a-f-]+$`,
+          ),
+        ),
+      ],
+    },
+  ])
   const seen = await readFile(shardPath, "utf8")
   const argv = seen.split("\n")[0] ?? ""
   expect({
