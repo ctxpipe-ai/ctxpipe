@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
 import { removeJobTree } from "../../test/jobTrees.js"
+import { holdVolumeLock } from "../../test/volumeLockHold.js"
 import { removeIndexerJobDirs } from "../indexing/indexerCache.js"
 import { startUnderVolumeLock } from "./checkoutSandbox.js"
 import { giveToJob } from "./ownership.js"
@@ -32,10 +33,14 @@ afterAll(() => removeJobTree(repoCache))
 // removals can remove them only after the recovery gave them back to root.
 it("runs the start removals after each file of a job uid is root's again", async () => {
   const jobDir = join(repoCache, "org_start", "jobs", "1")
+  // The fixture holds the volume lock: in production, no recovery runs while
+  // a job writes. The recovery of another test file then waits for it.
+  const release = await holdVolumeLock()
   await mkdir(jobDir, { recursive: true, mode: 0o700 })
   await writeFile(join(jobDir, "left"), "x")
   await chown(join(jobDir, "left"), 170_000, 170_000)
   await chown(jobDir, 170_000, 170_000)
+  await release()
 
   const owners: number[] = []
   await startUnderVolumeLock(async () => {
@@ -51,6 +56,7 @@ it("runs the start removals after each file of a job uid is root's again", async
 // fails on it, so codesearch would exit at each start, for each organization.
 it("recovers and removes a tree deeper than PATH_MAX that a job left, so the next start does not fail", async () => {
   const jobDir = join(repoCache, "org_start", "repo_deep", "jobs", "2")
+  const release = await holdVolumeLock()
   await mkdir(jobDir, { recursive: true })
   const made = spawnSync(
     "python3",
@@ -68,6 +74,7 @@ it("recovers and removes a tree deeper than PATH_MAX that a job left, so the nex
   })
   // The files of a job uid, as a crash leaves them.
   await giveToJob([jobDir], 170_001)
+  await release()
 
   await startUnderVolumeLock(() => removeIndexerJobDirs())
   await startUnderVolumeLock(() => removeIndexerJobDirs())
