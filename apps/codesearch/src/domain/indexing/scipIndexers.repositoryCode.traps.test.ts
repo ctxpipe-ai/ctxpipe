@@ -283,7 +283,8 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
         attacker.repoId,
         "default",
       )
-      await rm(checkoutPath, { recursive: true, force: true })
+      // A run before can leave files of a job uid.
+      await removeJobTree(checkoutPath)
       for (const [path, text] of Object.entries(fixture.files)) {
         await mkdir(dirname(join(checkoutPath, path)), { recursive: true })
         await writeFile(join(checkoutPath, path), text)
