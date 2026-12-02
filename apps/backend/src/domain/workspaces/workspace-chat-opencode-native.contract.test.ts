@@ -871,10 +871,11 @@ it.each([
 )
 
 /**
- * A stand-in npm registry that records the request paths and answers 404.
+ * An HTTP server that records the request paths and answers 404: a stand-in
+ * npm registry, or another address that OpenCode must not call.
  * OpenCode's npm reads its registry from `npm_config_registry`.
  */
-async function recordingNpmRegistry() {
+async function recordingHttpServer() {
   const requests: string[] = []
   const server = createServer((request, response) => {
     requests.push(request.url ?? "")
@@ -910,7 +911,7 @@ it(
       await mkdtemp(join(tmpdir(), "ctxpipe-opencode-plugin-")),
     )
     const home = join(directory, "home")
-    const registry = await recordingNpmRegistry()
+    const registry = await recordingHttpServer()
     const model = syntheticModelServer(
       [
         completionChunk({ role: "assistant", content: "done" }),
@@ -979,7 +980,7 @@ it(
   "warms OpenCode with no npm install of its plugin package (CTX-1903)",
   { timeout: 60_000 },
   async () => {
-    const registry = await recordingNpmRegistry()
+    const registry = await recordingHttpServer()
     try {
       const exitCode = await new Promise<number | null>((resolve, reject) => {
         const warmup = spawn("sh", ["-c", OPENCODE_WARMUP_COMMAND], {
@@ -1014,7 +1015,7 @@ it(
       await mkdtemp(join(tmpdir(), "ctxpipe-opencode-clone-")),
     )
     const home = join(directory, "home")
-    const outside = await recordingNpmRegistry()
+    const outside = await recordingHttpServer()
     await mkdir(join(directory, ".opencode", "plugins"), { recursive: true })
     await writeFile(
       join(directory, ".opencode", "plugins", "probe.js"),
