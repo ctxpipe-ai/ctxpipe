@@ -73,10 +73,19 @@ function workspaceChatOpenCodeModel(modelBase: string): string {
  * grep tools work without them). Measured with OpenCode 1.18.34 (CTX-848),
  * these two and `snapshot: false` cut the time from the prompt to the first
  * model call by about half.
+ *
+ * OpenCode also reads no config from the Workspace clone: no opencode.json,
+ * no .opencode/ folder, and no AGENTS.md or CLAUDE.md prompt file (the
+ * orientation names the Workspace map). With a local plugin in the
+ * .opencode/ folder, OpenCode npm-installs its plugin package there and waits
+ * for the install before the first model call. Through Agent Vault on a
+ * self-hosted sandbox, that took about 140 s (CTX-1930). Ingest sets the same
+ * flag (`ingestOpenCodeEnv`).
  */
 export const WORKSPACE_CHAT_OPENCODE_START_ENV = {
   OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: "1",
   OPENCODE_DISABLE_FFF: "1",
+  OPENCODE_DISABLE_PROJECT_CONFIG: "1",
 } as const
 
 const OPENCODE_PLUGIN_DEPENDENCY = {
