@@ -160,13 +160,14 @@ while True:
   it("makes a second process wait until the first gives the lock back", async () => {
     const path = join(root, "two-processes", "checkouts", "default")
     let release: () => void = () => {}
-    const held = withCheckoutLock(
-      path,
-      () => new Promise<void>((done) => (release = done)),
-    )
-    await sleep(100)
+    let holding = false
+    const held = withCheckoutLock(path, () => {
+      holding = true
+      return new Promise<void>((done) => (release = done))
+    })
+    await until(() => holding)
     const second = otherProcess(path, 0)
-    await sleep(1500)
+    await sleep(500)
     expect(second.locked()).toBe(false)
     release()
     await held
@@ -187,7 +188,7 @@ while True:
     // codesearch ends, but the jobs of its container can still run.
     first.child.kill("SIGKILL")
     await first.exited
-    await sleep(1500)
+    await sleep(500)
     expect(locked).toBe(false)
     // The container ends: each of its processes ends.
     process.kill(-(first.child.pid ?? 0), "SIGKILL")

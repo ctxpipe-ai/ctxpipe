@@ -127,7 +127,7 @@ export async function resolveContainedRealPath(
  * `d/../x` after a symlink `d` is not read as `x`. A `..` after a part that
  * does not exist counts as outside: a link that appears later (for example
  * a workspace link of the TypeScript run) can decide where it goes. The
- * caller holds the checkout mutex, so no other indexer changes the checkout
+ * caller holds the checkout lock (`withCheckoutLock`), so no other indexer changes the checkout
  * between this scan and its run. The walk does not follow
  * symlinks and skips the `.git` folder. The result holds repo-relative
  * paths, sorted.
