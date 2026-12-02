@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { removeJobTree } from "../../test/jobTrees.js"
+import { removeTree } from "../indexing/indexerCache.js"
 import { giveBackToRoot, giveToJob, recoverJobFiles } from "./ownership.js"
 
 // The walks change owners, so this file runs as root in the codesearch
@@ -111,5 +112,70 @@ describe("the ownership walks", () => {
     )
     expect(await owner(join(data, "repo", "group.txt"))).toBe("0:2000001")
     expect(await recoverJobFiles(join(base, "missing"))).toBe(0)
+  })
+
+  describe("a tree deeper than PATH_MAX that a job made", () => {
+    // 1,400 folders of mode 0700 of the job uid, each with a name of 3
+    // bytes: the path of the file at the end has about 5,600 bytes.
+    const depth = 1400
+    async function deepTree(folder: string, uid: number) {
+      // The job uid passes through the temp folders to its own folder.
+      await chmod(base, 0o711)
+      await mkdir(folder)
+      await chown(folder, uid, uid)
+      const made = spawnSync(
+        "setpriv",
+        [
+          `--reuid=${uid}`,
+          `--regid=${uid}`,
+          "--clear-groups",
+          "python3",
+          "-c",
+          // chdir by name: a shell cd fails above PATH_MAX.
+          `import os, sys\nos.chdir(sys.argv[1])\nfor _ in range(${depth}):\n    os.mkdir("ddd", 0o700)\n    os.chdir("ddd")\nopen("f", "w").write("x")`,
+          folder,
+        ],
+        { encoding: "utf8" },
+      )
+      expect(made.stderr).toBe("")
+      expect({ status: made.status, stderr: made.stderr }).toEqual({
+        status: 0,
+        stderr: "",
+      })
+    }
+    /** The entries below `folder` and `folder`, and those not of root. */
+    function census(folder: string) {
+      // One character for each entry: the full paths are too long for the
+      // output buffer of spawnSync.
+      const find = (...test: string[]) =>
+        spawnSync("find", [folder, ...test, "-printf", "."], {
+          encoding: "utf8",
+        }).stdout.length
+      return {
+        all: find(),
+        notRoot: find("(", "!", "-uid", "0", "-o", "!", "-gid", "0", ")"),
+      }
+    }
+
+    it("the walk back gives each entry back to root, and the tree can be removed", async () => {
+      const folder = join(base, "job")
+      await deepTree(folder, 160_004)
+
+      await giveBackToRoot([folder])
+
+      expect(census(folder)).toEqual({ all: depth + 2, notRoot: 0 })
+      await removeTree(folder)
+      expect(spawnSync("test", ["-e", folder]).status).toBe(1)
+    })
+
+    it("the recovery gives each entry back to root", async () => {
+      const data = join(base, "data")
+      await mkdir(data)
+      await deepTree(join(data, "job"), 160_005)
+
+      expect(await recoverJobFiles(data)).toBe(depth + 2)
+
+      expect(census(data)).toEqual({ all: depth + 3, notRoot: 0 })
+    })
   })
 })

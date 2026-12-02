@@ -48,7 +48,7 @@ import {
   withSharedClone,
   worktreeGitDir,
 } from "../repositories/worktrees.js"
-import { runInCheckoutSandbox } from "../sandbox/checkoutSandbox.js"
+import { startSandboxJob } from "../sandbox/checkoutSandbox.js"
 import { moveOutputsBack } from "../sandbox/jobOutputs.js"
 import { uploadScipIndex, withScipLock } from "../store/scipStore.js"
 import {
@@ -535,7 +535,7 @@ async function indexRepository(params: {
       const result = await withSandboxJob(() =>
         withIndexerProcessSlot(() =>
           withJobHeartbeat("zoekt", () =>
-            runInCheckoutSandbox({
+            startSandboxJob({
               kind: "zoekt",
               orgId,
               scopeGid,

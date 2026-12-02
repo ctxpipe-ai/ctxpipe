@@ -7,6 +7,11 @@ import { cors } from "hono/cors"
 import { verifyCodesearchJwt } from "../auth/jwt.js"
 import type { Env } from "../config/env.js"
 import { createDb } from "../db/client.js"
+import {
+  runInCheckoutSandbox,
+  type SandboxRunner,
+  useSandboxRunner,
+} from "../domain/sandbox/checkoutSandbox.js"
 import { httpWideEventMessage } from "../observability/http-wide-event-message.js"
 import {
   applyCodesearchLogContract,
@@ -39,7 +44,18 @@ export function useObservability(app: OpenAPIHono<AppEnv>, env?: Env) {
   )
 }
 
-export function createApp(env: Env) {
+/**
+ * The codesearch app. Each job starts in the checkout sandbox
+ * (`runInCheckoutSandbox`). Only the backend contract server passes
+ * `sandbox`: its codesearch is not root, so it runs the test stand-in. Those
+ * contracts test the HTTP contract; the codesearch image lane proves the
+ * sandbox.
+ */
+export function createApp(
+  env: Env,
+  { sandbox }: { sandbox?: SandboxRunner } = {},
+) {
+  useSandboxRunner(sandbox ?? runInCheckoutSandbox)
   const app = new OpenAPIHono<AppEnv>()
   const db = env.DATABASE_URL ? createDb(env) : null
 

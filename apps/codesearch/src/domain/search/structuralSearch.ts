@@ -13,7 +13,7 @@ import {
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
-  runInCheckoutSandbox,
+  startSandboxJob,
   type SandboxResult,
   type SandboxRunner,
 } from "../sandbox/checkoutSandbox.js"
@@ -304,7 +304,7 @@ async function pathFilter(
 export async function runStructuralSearch(input: {
   orgId: string
   repoId: string
-  /** The start path of the job: `runInCheckoutSandbox`, or a test stand-in. */
+  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
   checkoutPath: string
   pattern: string
@@ -378,7 +378,7 @@ export async function runStructuralSearch(input: {
     let matches: StructuralSearchMatch[] = []
     // ast-grep reads repository files: a job (ADR-079, decision 7).
     const result = await withSandboxJob(() =>
-      (input.sandbox ?? runInCheckoutSandbox)({
+      (input.sandbox ?? startSandboxJob)({
         kind: "astgrep",
         orgId: input.orgId,
         scopeGid,
