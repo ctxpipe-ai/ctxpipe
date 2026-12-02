@@ -142,14 +142,21 @@ while True:
     })
     await started
     // The broker switches the checkout between the two commits.
+    let switches = 0
     const broker = (async () => {
       for (let round = 0; round < 150; round++)
         for (const sha of [c2, c1])
-          await ensureCheckoutWorktree({ sharedPath, checkoutPath, sha }).catch(
+          await ensureCheckoutWorktree({ sharedPath, checkoutPath, sha }).then(
+            () => switches++,
             () => undefined,
           )
     })()
     await Promise.all([job, broker])
+
+    // The broker did switch the checkout: it waited for the job, and each
+    // switch then ended at its commit.
+    expect(switches).toBe(300)
+    expect(git(checkoutPath, "rev-parse", "HEAD").trim()).toBe(c1)
 
     const otherAfter = readdirSync(other)
       .sort()
