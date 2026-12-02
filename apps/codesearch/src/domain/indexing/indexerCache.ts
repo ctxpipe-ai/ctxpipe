@@ -54,7 +54,7 @@ export async function removeTree(path: string): Promise<void> {
 
 /**
  * The cache and temp variables of an indexer child. The caches, the Cargo
- * home and the home folder (`~/.nuget`, `~/.dotnet`, `~/.gradle`, `~/.m2`)
+ * home and the home folder (`~/.gradle`, `~/.m2`)
  * are in the cache of the repository. Each temp setting is the temp folder of the job: no indexer
  * writes to a shared `/tmp`. Each indexer runs in the checkout sandbox,
  * which has no network (ADR-079, decision 5): Go, Cargo and Maven make no
