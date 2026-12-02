@@ -1825,13 +1825,15 @@ describe("runScipIndexer", () => {
     const sandbox: SandboxRunner = async (given) => {
       job = given
       writeFileSync(resolve(given.cwd, given.argv.at(-1) as string), "index")
-      return {
+      const result = {
         exitCode: 0,
         stdout: "",
         stderr: "",
         overMemoryLimit: false,
         peakRssMb: 1,
       }
+      await given.collect?.(result)
+      return result
     }
 
     await runScipIndexer({
@@ -1882,13 +1884,15 @@ describe("runScipIndexer", () => {
         resolve(given.cwd, outputOf(given.argv)),
         encodeScipIndex({ documents: [{ relativePath: "main.go" }] }),
       )
-      return {
+      const result = {
         exitCode: 0,
         stdout: "",
         stderr: "",
         overMemoryLimit: false,
         peakRssMb: 1,
       }
+      await given.collect?.(result)
+      return result
     }
     await runScipIndexer({
       orgId,

@@ -526,60 +526,66 @@ async function indexRepository(params: {
   try {
     await writeFile(metaPath, JSON.stringify(metadata), { mode: 0o640 })
     if (scopeGid !== undefined) await chown(metaPath, 0, scopeGid)
-    // zoekt-index reads repository files: a job (ADR-079, decision 7).
-    const result = await withSandboxJob(() =>
-      withIndexerProcessSlot(() =>
-        withJobHeartbeat("zoekt", () =>
-          runInCheckoutSandbox({
-            kind: "zoekt",
-            orgId,
-            scopeGid,
-            read: [params.clonePath, metaPath],
-            write: [jobDir],
-            argv: childArgv(
-              [
-                "zoekt-index",
-                "-index",
-                jobDir,
-                "-parallelism",
-                "1",
-                "-meta",
-                metaPath,
-                // The checkout is the cwd: its path holds the org and repository
-                // ids, and each process can read this argv (ADR-079, decision 7).
-                ".",
-              ],
-              { ...params.address, cwd: params.clonePath },
-            ),
-            cwd: params.clonePath,
-            env: indexerChildEnv(),
-            outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
-          }),
-        ),
-      ),
-    )
-    if (result.exitCode !== 0)
-      throw errorFromIndexerExit({
-        exitCode: result.exitCode,
-        stderr: result.stderr,
-        stdout: result.stdout,
-        headline: `zoekt-index failed with exit code ${result.exitCode}`,
-      })
-    // Index operations of one repository can overlap. One install, upload
-    // and mark at a time for each Name keeps a publish from deleting the
-    // generation of another, and marks only the shards that it uploaded.
+    // Index operations of one repository can overlap. One build, install,
+    // upload and mark at a time for each Name keeps a publish from deleting
+    // the generation of another, and marks only the shards that it uploaded.
     await zoektPublishLock.run(params.zoektName, async () => {
-      // The job wrote these files: check them before the install. The copy
-      // follows no symlink and reads no hard link or FIFO.
-      await checkStagedShards(jobDir, repo)
-      await mkdir(stagingDir, { recursive: true, mode: 0o700 })
-      await moveOutputsBack(
-        (await readdir(jobDir)).map((name) => ({
-          jobPath: join(jobDir, name),
-          realPath: join(stagingDir, name),
-        })),
+      let shardPaths: string[] = []
+      // zoekt-index reads repository files: a job (ADR-079, decision 7).
+      const result = await withSandboxJob(() =>
+        withIndexerProcessSlot(() =>
+          withJobHeartbeat("zoekt", () =>
+            runInCheckoutSandbox({
+              kind: "zoekt",
+              orgId,
+              scopeGid,
+              read: [params.clonePath, metaPath],
+              write: [jobDir],
+              argv: childArgv(
+                [
+                  "zoekt-index",
+                  "-index",
+                  jobDir,
+                  "-parallelism",
+                  "1",
+                  "-meta",
+                  metaPath,
+                  // The checkout is the cwd: its path holds the org and
+                  // repository ids, and each process can read this argv
+                  // (ADR-079, decision 7).
+                  ".",
+                ],
+                { ...params.address, cwd: params.clonePath },
+              ),
+              cwd: params.clonePath,
+              env: indexerChildEnv(),
+              outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
+              // The job wrote these files: check them, copy them (no
+              // symlink, hard link or FIFO), and install them, while the job
+              // still holds the volume lock.
+              collect: async ({ exitCode }) => {
+                if (exitCode !== 0) return
+                await checkStagedShards(jobDir, repo)
+                await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+                await moveOutputsBack(
+                  (await readdir(jobDir)).map((name) => ({
+                    jobPath: join(jobDir, name),
+                    realPath: join(stagingDir, name),
+                  })),
+                )
+                shardPaths = await installStagedShards(repo, stagingDir)
+              },
+            }),
+          ),
+        ),
       )
-      const shardPaths = await installStagedShards(repo, stagingDir)
+      if (result.exitCode !== 0)
+        throw errorFromIndexerExit({
+          exitCode: result.exitCode,
+          stderr: result.stderr,
+          stdout: result.stdout,
+          headline: `zoekt-index failed with exit code ${result.exitCode}`,
+        })
       await uploadShards(repo, params.address, shardPaths)
     })
     // The disk grows only by index builds and fetches; each makes room after.
