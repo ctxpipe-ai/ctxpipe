@@ -62,12 +62,12 @@ function childEnv(data: string, extra: Record<string, string> = {}) {
   }
 }
 
-/** Runs `bun <script>` (under `prefix`) to its end, with a time limit. */
+/** Runs `argv` to its end, or stops it when `stopWhen` becomes true. */
 function runChild(
   argv: string[],
   env: Record<string, string>,
-  timeoutMs = 120_000,
-): Promise<{ code: number | null; output: string }> {
+  stopWhen?: () => Promise<boolean>,
+): Promise<{ code: number | null; output: string; stopped: boolean }> {
   return new Promise((resolve) => {
     const child = spawn(argv[0] as string, argv.slice(1), {
       cwd: join(src, ".."),
@@ -75,13 +75,35 @@ function runChild(
       stdio: ["ignore", "pipe", "pipe"],
     })
     let output = ""
+    let stopped = false
     child.stdout.on("data", (data) => (output += data))
     child.stderr.on("data", (data) => (output += data))
-    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs)
+    const timer = setTimeout(() => child.kill("SIGKILL"), 120_000)
+    const poll = setInterval(() => {
+      void stopWhen?.().then((stop) => {
+        if (stop && !stopped) {
+          stopped = true
+          child.kill("SIGKILL")
+        }
+      })
+    }, 250)
     child.on("close", (code) => {
       clearTimeout(timer)
-      resolve({ code, output })
+      clearInterval(poll)
+      resolve({ code, output, stopped })
     })
+  })
+}
+
+/** True when a process listens on `port` of the loopback address. */
+function listens(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: "127.0.0.1", port })
+    socket.on("connect", () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.on("error", () => resolve(false))
   })
 }
 
@@ -104,31 +126,34 @@ ${body}
 }
 
 describe("the start of codesearch", () => {
-  it("stops when the self-test of the sandbox fails, before it takes a request", async () => {
+  async function start(prefix: string[]) {
     const data = await mkdtemp(join(root, "data-"))
     await chmod(data, 0o711)
-    const port = String(39_000 + Math.floor(Math.random() * 1000))
+    const port = 39_000 + Math.floor(Math.random() * 1000)
+    let listened = false
     const result = await runChild(
-      [launcher, "bun", join(src, "server.ts")],
-      childEnv(data, { PORT: port }),
+      [...prefix, "bun", join(src, "server.ts")],
+      childEnv(data, { PORT: String(port) }),
+      async () => (listened ||= await listens(port)),
     )
+    return { ...result, listened }
+  }
+
+  it("takes requests when the self-test passes (control)", async () => {
+    const result = await start([])
+    expect(result.listened, result.output).toBe(true)
+  }, 180_000)
+
+  it("stops when the self-test of the sandbox fails, before it takes a request", async () => {
+    const result = await start([launcher])
     expect(result.code, result.output).toBe(1)
     expect(result.output).toContain("codesearch.sandbox.self_test_failed")
-    // Nothing listens on the port.
-    const connected = await new Promise<boolean>((resolve) => {
-      const socket = createConnection({ host: "127.0.0.1", port: Number(port) })
-      socket.on("connect", () => {
-        socket.destroy()
-        resolve(true)
-      })
-      socket.on("error", () => resolve(false))
-    })
-    expect(connected).toBe(false)
-  })
+    expect(result.listened).toBe(false)
+  }, 180_000)
 })
 
 describe("a job of codesearch on a kernel without Landlock", () => {
-  it("fails closed: the job does not run, and the result says unavailable", async () => {
+  async function job(prefix: string[]) {
     const data = await mkdtemp(join(root, "data-"))
     await chmod(data, 0o711)
     const script = await jobScript(
@@ -141,23 +166,36 @@ describe("a job of codesearch on a kernel without Landlock", () => {
 }`,
     )
     const result = await runChild(
-      [launcher, "bun", script, "org_closed", "repo_closed"],
+      [...prefix, "bun", script, "org_closed", "repo_closed"],
       childEnv(data),
     )
-    expect(result.output).toMatch(/JOB REFUSED .*unavailable/)
-    await expect(
-      stat(
-        join(
-          data,
-          "repo-cache",
-          "org_closed",
-          "repo_closed",
-          "checkouts",
-          "default",
-          "ran",
-        ),
+    const ran = await stat(
+      join(
+        data,
+        "repo-cache",
+        "org_closed",
+        "repo_closed",
+        "checkouts",
+        "default",
+        "ran",
       ),
-    ).rejects.toThrow()
+    ).then(
+      () => true,
+      () => false,
+    )
+    return { output: result.output, ran }
+  }
+
+  it("runs the job when Landlock is there (control)", async () => {
+    const result = await job([])
+    expect(result.output, result.output).toContain("JOB RAN")
+    expect(result.ran).toBe(true)
+  })
+
+  it("fails closed: the job does not run, and the result says unavailable", async () => {
+    const result = await job([launcher])
+    expect(result.output, result.output).toMatch(/JOB REFUSED .*unavailable/)
+    expect(result.ran).toBe(false)
   })
 })
 
@@ -232,14 +270,15 @@ describe("a job that fights the reaper", () => {
     await chmod(data, 0o711)
     const script = await jobScript(
       "fight",
-      `const result = await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
+      `const result = await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
 const uid = (await Bun.file(checkout + "/uid").text()).trim()
 let left = 0
 for (const pid of (await import("node:fs")).readdirSync("/proc").filter((name) => /^\\d+$/.test(name))) {
   const status = await Bun.file("/proc/" + pid + "/status").text().catch(() => "")
   if (new RegExp("^Uid:\\s+" + uid + "\\s", "m").test(status)) left++
 }
-console.log("EXIT", result.exitCode, "LEFT", left)
+const during = (await Bun.file(checkout + "/during").text()).trim()
+console.log("DURING", during, "EXIT", result.exitCode, "LEFT", left)
 const again = await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["id", "-u"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
 console.log("NEXT UID", again.stdout.trim())`,
     )
@@ -247,6 +286,9 @@ console.log("NEXT UID", again.stdout.trim())`,
       ["bun", script, "org_fight", "repo_fight"],
       childEnv(data),
     )
+    // The job had its main shell, the loop, and the two sleeps, and more.
+    const during = Number(/DURING (\d+)/.exec(result.output)?.[1])
+    expect(during, result.output).toBeGreaterThanOrEqual(4)
     expect(result.output, result.output).toContain("EXIT 0 LEFT 0")
     expect(result.output).toMatch(/NEXT UID \d+/)
   }, 120_000)
