@@ -38,6 +38,8 @@ const cluster = runningTask?.clusterArn as string
 const taskArn = runningTask?.taskArn as string
 
 let answer: Record<string, unknown> = {}
+/** ListTasks answers before the recorded one, in order. */
+const listPages: Record<string, unknown>[] = []
 const sent: string[] = []
 const bodies: Record<string, unknown>[] = []
 const server = setupServer(
@@ -46,7 +48,7 @@ const server = setupServer(
     sent.push(action)
     bodies.push((await request.json()) as Record<string, unknown>)
     // The rollback path: the recorded ListTasks and StopTask answers.
-    if (action === "ListTasks") answer = listedRunning
+    if (action === "ListTasks") answer = listPages.shift() ?? listedRunning
     if (action === "StopTask") answer = stopped
     // The recordings are AWS CLI output, with ISO times. The ECS API sends
     // each time as epoch seconds.
@@ -70,6 +72,7 @@ beforeAll(() => {
 afterEach(() => {
   sent.length = 0
   bodies.length = 0
+  listPages.length = 0
 })
 afterAll(() => {
   server.close()
@@ -229,6 +232,27 @@ describe("the task provider of the CDK", () => {
       ResourceProperties: { ClusterArn: cluster },
     })
     expect(sent).toEqual([])
+  })
+
+  it("stops the tasks of each ListTasks page at a delete", async () => {
+    // By hand: a first page with a next token (a sandbox stack has only one
+    // task of the provider, so it cannot show two pages). The second page is
+    // the recorded answer.
+    const stopCluster = stopped.task.clusterArn
+    const firstTask = stopped.task.taskArn.replace(/\d$/, "9")
+    listPages.push({ taskArns: [firstTask], nextToken: "page-2" })
+    const { exports } = load(onEventSource("codesearch-old-data"))
+    await exports["onEvent"]?.({
+      RequestType: "Delete",
+      PhysicalResourceId: "ctxpipe-codesearch-old-data",
+      ResourceProperties: { ClusterArn: stopCluster, StopOnDelete: "true" },
+    })
+    expect(sent).toEqual(["ListTasks", "ListTasks", "StopTask", "StopTask"])
+    expect(bodies[1]).toMatchObject({ nextToken: "page-2" })
+    expect([bodies[2]?.["task"], bodies[3]?.["task"]]).toEqual([
+      firstTask,
+      ...listedRunning.taskArns,
+    ])
   })
 
   it("starts the task with RunTask, and gives its ARN to the wait", async () => {

@@ -1,6 +1,8 @@
+import { constants } from "node:fs"
 import {
   lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   realpath,
@@ -291,6 +293,7 @@ export async function resetCacheForLayout(input: {
     })
   const empty = async (dir: string): Promise<number> => {
     const names = await readFolder(dir)
+    if (names.length > 0) await openForRemoval(dir)
     for (const name of names) {
       const path = join(dir, name)
       if (keep(path)) continue
@@ -322,6 +325,28 @@ export async function resetCacheForLayout(input: {
     layout: CACHE_LAYOUT,
   })
   return { reset: true }
+}
+
+/**
+ * Gives root write and search access to a folder that the reset empties: an
+ * older writer can leave a folder of root with mode 0500, which root can read
+ * but not change without DAC override. It changes the mode through a
+ * descriptor opened with no symlink followed, and only for a folder of root
+ * (`readFolder` and the recovery gave each other folder back to root).
+ */
+async function openForRemoval(dir: string): Promise<void> {
+  if (process.getuid?.() !== 0) return
+  const handle = await open(
+    dir,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  )
+  try {
+    const stats = await handle.stat()
+    if (stats.uid === 0 && (stats.mode & 0o700) !== 0o700)
+      await handle.chmod((stats.mode & 0o777) | 0o700)
+  } finally {
+    await handle.close()
+  }
 }
 
 /**

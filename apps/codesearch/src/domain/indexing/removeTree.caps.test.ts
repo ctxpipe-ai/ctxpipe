@@ -56,7 +56,7 @@ function jobTree(root: string) {
 }
 
 describe("removeTree, boundIndexerCache and the layout reset with only the six capabilities", () => {
-  it("remove the tree of a job uid that a failed walk left closed, and empty a closed Zoekt folder", () => {
+  it("remove the tree of a job uid that a failed walk left closed, and empty a closed or read-only Zoekt folder", () => {
     const purged = join(base, "repo-cache", "a".repeat(64))
     jobTree(join(purged, "jobs", "job"))
     const cacheRoot = join(base, "indexer-cache")
@@ -70,6 +70,11 @@ describe("removeTree, boundIndexerCache and the layout reset with only the six c
     writeFileSync(join(zoekt, "deep", "a.zoekt"), "planted")
     chmodSync(join(zoekt, "deep"), 0o000)
     chmodSync(zoekt, 0o000)
+    // A Zoekt hot folder of root that root can read but not change.
+    const hot = join(data, "zoekt-hot")
+    mkdirSync(hot)
+    writeFileSync(join(hot, "b.zoekt"), "planted")
+    chmodSync(hot, 0o500)
 
     const module = join(import.meta.dirname, "indexerCache.ts")
     const reset = join(
@@ -110,5 +115,6 @@ console.log(JSON.stringify({ caps, bound }))`,
     expect(existsSync(join(cacheRoot, "b".repeat(64), "cache"))).toBe(false)
     // The reset took the closed folder, kept it and emptied it.
     expect(readdirSync(zoekt)).toEqual([])
+    expect(readdirSync(hot)).toEqual([])
   })
 })

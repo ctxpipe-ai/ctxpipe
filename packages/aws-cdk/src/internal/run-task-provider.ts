@@ -125,13 +125,21 @@ exports.onEvent = async (event) => {
   if (event.RequestType === "Delete" && properties.StopOnDelete === "true") {
     // A rollback: the task must not go on with its work.
     const ecs = new ECSClient({});
-    const listed = await ecs.send(
-      new ListTasksCommand({
-        cluster: properties.ClusterArn,
-        startedBy: "ctxpipe-${name}",
-      }),
-    );
-    for (const task of listed.taskArns || []) {
+    // Each page of ListTasks: no task of the provider goes on.
+    const tasks = [];
+    let nextToken;
+    do {
+      const listed = await ecs.send(
+        new ListTasksCommand({
+          cluster: properties.ClusterArn,
+          startedBy: "ctxpipe-${name}",
+          nextToken,
+        }),
+      );
+      tasks.push(...(listed.taskArns || []));
+      nextToken = listed.nextToken;
+    } while (nextToken);
+    for (const task of tasks) {
       await ecs.send(
         new StopTaskCommand({
           cluster: properties.ClusterArn,
