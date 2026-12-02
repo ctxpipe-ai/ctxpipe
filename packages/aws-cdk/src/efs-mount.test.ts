@@ -305,6 +305,28 @@ describe("Codesearch data of the older layout", () => {
     expect(users).toHaveLength(1)
     expect(users[0]).toContain("CodesearchOldData")
   })
+
+  it("stops at a delete only the task that the removal started, by its tag", () => {
+    const template = synthCtxPipe()
+    const stops = Object.values(template.findResources("AWS::IAM::Policy"))
+      .flatMap(
+        (policy) =>
+          (
+            policy as {
+              Properties: {
+                PolicyDocument: {
+                  Statement: Array<{ Action: unknown; Condition?: unknown }>
+                }
+              }
+            }
+          ).Properties.PolicyDocument.Statement,
+      )
+      .filter((statement) => statement.Action === "ecs:StopTask")
+    expect(stops).toHaveLength(1)
+    expect(stops[0]?.Condition).toMatchObject({
+      StringEquals: { "aws:ResourceTag/ctxpipe-run": "codesearch-old-data" },
+    })
+  })
 })
 
 describe("The data token of layout 3", () => {

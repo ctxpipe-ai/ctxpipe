@@ -254,6 +254,7 @@ describe("the task provider of the CDK", () => {
     expect(bodies[0]).toMatchObject({
       launchType: "FARGATE",
       startedBy: "ctxpipe-x",
+      tags: [{ key: "ctxpipe-run", value: "x" }],
     })
   })
 })

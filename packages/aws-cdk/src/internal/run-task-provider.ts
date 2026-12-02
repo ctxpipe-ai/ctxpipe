@@ -56,6 +56,13 @@ export function runTaskProvider(
   )
   onEventHandler.addToRolePolicy(
     new iam.PolicyStatement({
+      actions: ["ecs:TagResource"],
+      resources: ["*"],
+      conditions: { StringEquals: { "ecs:CreateAction": "RunTask" } },
+    }),
+  )
+  onEventHandler.addToRolePolicy(
+    new iam.PolicyStatement({
       actions: ["iam:PassRole"],
       resources: [
         props.taskDefinition.taskRole.roleArn,
@@ -79,8 +86,11 @@ export function runTaskProvider(
       new iam.PolicyStatement({
         actions: ["ecs:StopTask"],
         resources: ["*"],
+        // Only the task that this provider started, not the other tasks of
+        // the cluster.
         conditions: {
           ArnEquals: { "ecs:cluster": props.stopOnDelete.clusterArn },
+          StringEquals: { "aws:ResourceTag/ctxpipe-run": props.name },
         },
       }),
     )
@@ -148,6 +158,8 @@ exports.onEvent = async (event) => {
       taskDefinition: properties.TaskDefinitionArn,
       launchType: "FARGATE",
       startedBy: "ctxpipe-${name}",
+      // The stop at a delete may stop only a task with this tag.
+      tags: [{ key: "ctxpipe-run", value: "${name}" }],
       networkConfiguration: {
         awsvpcConfiguration: {
           subnets: properties.SubnetIds,
