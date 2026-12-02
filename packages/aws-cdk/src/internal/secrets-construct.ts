@@ -31,6 +31,99 @@ export class SecretsConstruct extends Construct {
       },
     })
 
+    // The Ed25519 key pair of the codesearch tokens. The backend and the worker
+    // sign with the private key. codesearch reads only the public keys, so a
+    // process that reads its env cannot sign a token. A deploy makes the pair
+    // once and keeps it.
+    const codesearchTokenPrivateKeySecret = new secretsmanager.Secret(
+      this,
+      "CodesearchTokenPrivateKeySecret",
+      {
+        description:
+          "Ed25519 private key that signs the codesearch tokens (written at deploy time)",
+      },
+    )
+    const codesearchTokenPublicKeysSecret = new secretsmanager.Secret(
+      this,
+      "CodesearchTokenPublicKeysSecret",
+      {
+        description:
+          "Ed25519 public keys that verify the codesearch tokens (written at deploy time)",
+      },
+    )
+    const codesearchTokenKeysFunction = new lambda.Function(
+      this,
+      "CodesearchTokenKeysFunction",
+      {
+        runtime: lambda.Runtime.NODEJS_24_X,
+        handler: "index.handler",
+        timeout: cdk.Duration.seconds(30),
+        code: lambda.Code.fromInline(`
+          const { generateKeyPairSync } = require("node:crypto");
+          const {
+            SecretsManagerClient,
+            PutSecretValueCommand,
+          } = require("@aws-sdk/client-secrets-manager");
+
+          exports.handler = async (event) => {
+            const physicalId =
+              event.RequestType === "Create"
+                ? "codesearch-token-keys"
+                : event.PhysicalResourceId;
+            // CloudFormation sends Create once for each resource, so a deploy
+            // keeps the pair. The secrets start with a value that CDK
+            // generates; the pair replaces it before any task reads it.
+            if (event.RequestType !== "Create") {
+              return { PhysicalResourceId: physicalId };
+            }
+            const properties = event.ResourceProperties;
+            const client = new SecretsManagerClient({});
+            // The public keys first: when the private key exists, codesearch
+            // can verify its tokens.
+            const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+            await client.send(
+              new PutSecretValueCommand({
+                SecretId: properties.PublicKeysSecretArn,
+                SecretString: JSON.stringify({
+                  CODESEARCH_TOKEN_PUBLIC_KEYS: publicKey.export({
+                    format: "pem",
+                    type: "spki",
+                  }),
+                }),
+              }),
+            );
+            await client.send(
+              new PutSecretValueCommand({
+                SecretId: properties.PrivateKeySecretArn,
+                SecretString: JSON.stringify({
+                  CODESEARCH_TOKEN_PRIVATE_KEY: privateKey.export({
+                    format: "pem",
+                    type: "pkcs8",
+                  }),
+                }),
+              }),
+            );
+            return { PhysicalResourceId: physicalId };
+          };
+        `),
+      },
+    )
+    codesearchTokenPrivateKeySecret.grantWrite(codesearchTokenKeysFunction)
+    codesearchTokenPublicKeysSecret.grantWrite(codesearchTokenKeysFunction)
+    const codesearchTokenKeysWriter = new cdk.CustomResource(
+      this,
+      "CodesearchTokenKeysWriter",
+      {
+        serviceToken: new cr.Provider(this, "CodesearchTokenKeysProvider", {
+          onEventHandler: codesearchTokenKeysFunction,
+        }).serviceToken,
+        properties: {
+          PrivateKeySecretArn: codesearchTokenPrivateKeySecret.secretArn,
+          PublicKeysSecretArn: codesearchTokenPublicKeysSecret.secretArn,
+        },
+      },
+    )
+
     // The main-era secret keeps the owner URL. Task definitions from before
     // the app role read it, so an ECS circuit breaker or a CloudFormation
     // rollback starts them on a URL that sees every row.
@@ -505,6 +598,9 @@ export class SecretsConstruct extends Construct {
 
     this.resources = {
       authSecret,
+      codesearchTokenPrivateKeySecret,
+      codesearchTokenPublicKeysSecret,
+      codesearchTokenKeysWriter,
       databaseUrlSecret,
       runtimeDatabaseUrlSecret,
       appDatabaseCredentialsSecret,

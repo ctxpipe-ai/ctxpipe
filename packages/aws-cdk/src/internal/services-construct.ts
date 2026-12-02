@@ -91,6 +91,11 @@ export class ServicesConstruct extends Construct {
       },
     )
 
+    // codesearch starts before the backend and the worker, so that it
+    // accepts the tokens of their new key.
+    backendService.node.addDependency(codesearchService)
+    workerService.node.addDependency(codesearchService)
+
     if (props.migrateDependency) {
       backendService.node.addDependency(props.migrateDependency)
       workerService.node.addDependency(props.migrateDependency)

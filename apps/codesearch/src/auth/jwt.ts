@@ -1,9 +1,15 @@
 import { HTTPException } from "hono/http-exception"
-import { jwtVerify } from "jose"
+import {
+  calculateJwkThumbprint,
+  decodeProtectedHeader,
+  exportJWK,
+  importSPKI,
+  jwtVerify,
+} from "jose"
 import { z } from "zod"
 
 import { repositoryRevisionCheckoutKey } from "../../../../shared/workspace-checkout.js"
-import type { Env } from "../config/env.js"
+import { type Env, publicKeyPems } from "../config/env.js"
 import { DEFAULT_CHECKOUT_KEY } from "../domain/repositories/paths.js"
 
 export type VerifiedToken = {
@@ -77,11 +83,45 @@ function readBearerToken(authHeader: string | undefined): string | null {
   return token
 }
 
-function getSecret(env: Env): Uint8Array {
-  if (!env.AUTH_SECRET) {
-    throw new Error("AUTH_SECRET is required for codesearch JWT verification")
+/** The public keys of `CODESEARCH_TOKEN_PUBLIC_KEYS`, by `kid`. */
+const publicKeySets = new Map<string, Promise<Map<string, CryptoKey>>>()
+
+function publicKeysByKid(value: string): Promise<Map<string, CryptoKey>> {
+  let keys = publicKeySets.get(value)
+  if (!keys) {
+    keys = Promise.all(
+      publicKeyPems(value).map(async (pem) => {
+        const key = await importSPKI(pem, "EdDSA", { extractable: true })
+        return [
+          await calculateJwkThumbprint(await exportJWK(key)),
+          key,
+        ] as const
+      }),
+    ).then((entries) => new Map(entries))
+    publicKeySets.set(value, keys)
   }
-  return new TextEncoder().encode(env.AUTH_SECRET)
+  return keys
+}
+
+/**
+ * The key and the one algorithm that verify `token`. An EdDSA token needs a
+ * `kid` of a configured public key. An HS256 token needs AUTH_SECRET, which
+ * only release 1 of the move to public keys gives codesearch.
+ */
+async function verificationKey(
+  env: Env,
+  token: string,
+): Promise<{ key: CryptoKey | Uint8Array; algorithm: string }> {
+  const { alg, kid } = decodeProtectedHeader(token)
+  if (alg === "EdDSA" && kid && env.CODESEARCH_TOKEN_PUBLIC_KEYS) {
+    const key = (await publicKeysByKid(env.CODESEARCH_TOKEN_PUBLIC_KEYS)).get(
+      kid,
+    )
+    if (key) return { key, algorithm: alg }
+  }
+  if (alg === "HS256" && env.AUTH_SECRET)
+    return { key: new TextEncoder().encode(env.AUTH_SECRET), algorithm: alg }
+  throw new Error("No configured key verifies the token")
 }
 
 export async function verifyCodesearchJwt(input: {
@@ -91,7 +131,9 @@ export async function verifyCodesearchJwt(input: {
   const token = readBearerToken(input.authorizationHeader)
   if (!token) return null
 
-  const { payload } = await jwtVerify(token, getSecret(input.env), {
+  const { key, algorithm } = await verificationKey(input.env, token)
+  const { payload } = await jwtVerify(token, key, {
+    algorithms: [algorithm],
     issuer: input.env.AUTH_ISSUER,
     audience: input.env.AUTH_TOKEN_AUDIENCE_CODESEARCH ?? "codesearch",
   })

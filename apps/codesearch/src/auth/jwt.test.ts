@@ -1,4 +1,6 @@
-import { SignJWT } from "jose"
+import { generateKeyPairSync } from "node:crypto"
+
+import { calculateJwkThumbprint, exportJWK, importPKCS8, SignJWT } from "jose"
 import { describe, expect, it } from "vitest"
 
 import { createApp } from "../app/app.js"
@@ -181,5 +183,133 @@ describe("checkoutKeyFromAuth", () => {
       `rev:${sha}`,
     )
     expect(indexCheckoutFromAuth(auth, "repo_run", sha)).toBe(`rev:${sha}`)
+  })
+})
+
+function ed25519Pem(): { privatePem: string; publicPem: string } {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519")
+  return {
+    privatePem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+    publicPem: publicKey.export({ format: "pem", type: "spki" }).toString(),
+  }
+}
+
+async function signEdDsa(
+  privatePem: string,
+  header: { kid?: string } = {},
+): Promise<string> {
+  const key = await importPKCS8(privatePem, "EdDSA", { extractable: true })
+  const kid = header.kid ?? (await calculateJwkThumbprint(await exportJWK(key)))
+  return new SignJWT({ orgId: "org_test", principal: "service" })
+    .setProtectedHeader({ alg: "EdDSA", kid })
+    .setSubject("repo:repo_test")
+    .setIssuer("ctxpipe-test")
+    .setAudience("codesearch")
+    .setExpirationTime("5m")
+    .sign(key)
+}
+
+describe("verifyCodesearchJwt with the public keys", () => {
+  const current = ed25519Pem()
+  const next = ed25519Pem()
+  const keyEnv: Env = {
+    NODE_ENV: "test",
+    PORT: 3001,
+    AUTH_ISSUER: "ctxpipe-test",
+    AUTH_TOKEN_AUDIENCE_CODESEARCH: "codesearch",
+    CODESEARCH_TOKEN_PUBLIC_KEYS: `${next.publicPem}\n${current.publicPem}`,
+  }
+
+  it("accepts an EdDSA token whose kid names a configured public key", async () => {
+    for (const { privatePem } of [current, next]) {
+      const auth = await verifyCodesearchJwt({
+        env: keyEnv,
+        authorizationHeader: `Bearer ${await signEdDsa(privatePem)}`,
+      })
+      expect(auth).toMatchObject({ sub: "repo:repo_test", orgId: "org_test" })
+    }
+  })
+
+  it("accepts public keys whose line breaks are written as \\n", async () => {
+    const auth = await verifyCodesearchJwt({
+      env: {
+        ...keyEnv,
+        CODESEARCH_TOKEN_PUBLIC_KEYS: current.publicPem.replaceAll("\n", "\\n"),
+      },
+      authorizationHeader: `Bearer ${await signEdDsa(current.privatePem)}`,
+    })
+    expect(auth).not.toBeNull()
+  })
+
+  it("rejects an EdDSA token from a key that is not configured", async () => {
+    await expect(
+      verifyCodesearchJwt({
+        env: keyEnv,
+        authorizationHeader: `Bearer ${await signEdDsa(ed25519Pem().privatePem)}`,
+      }),
+    ).rejects.toThrow()
+  })
+
+  it("rejects an EdDSA token whose kid names another configured key", async () => {
+    const kid = await calculateJwkThumbprint(
+      await exportJWK(
+        await importPKCS8(next.privatePem, "EdDSA", { extractable: true }),
+      ),
+    )
+    await expect(
+      verifyCodesearchJwt({
+        env: keyEnv,
+        authorizationHeader: `Bearer ${await signEdDsa(current.privatePem, { kid })}`,
+      }),
+    ).rejects.toThrow()
+  })
+
+  it("rejects an HS256 token signed with the public key as its secret", async () => {
+    const token = await new SignJWT({ orgId: "org_test", principal: "service" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject("repo:repo_test")
+      .setIssuer("ctxpipe-test")
+      .setAudience("codesearch")
+      .setExpirationTime("5m")
+      .sign(new TextEncoder().encode(current.publicPem))
+    await expect(
+      verifyCodesearchJwt({
+        env: keyEnv,
+        authorizationHeader: `Bearer ${token}`,
+      }),
+    ).rejects.toThrow()
+  })
+
+  it("rejects an HS256 token signed with AUTH_SECRET when codesearch has no AUTH_SECRET", async () => {
+    await expect(
+      verifyCodesearchJwt({
+        env: keyEnv,
+        authorizationHeader: `Bearer ${await signToken()}`,
+      }),
+    ).rejects.toThrow()
+  })
+
+  it("accepts both token kinds while codesearch has AUTH_SECRET and the public keys", async () => {
+    const both = { ...keyEnv, AUTH_SECRET: env.AUTH_SECRET }
+    for (const token of [
+      await signToken(),
+      await signEdDsa(current.privatePem),
+    ]) {
+      await expect(
+        verifyCodesearchJwt({
+          env: both,
+          authorizationHeader: `Bearer ${token}`,
+        }),
+      ).resolves.not.toBeNull()
+    }
+  })
+
+  it("rejects an EdDSA token when codesearch has only AUTH_SECRET", async () => {
+    await expect(
+      verifyCodesearchJwt({
+        env,
+        authorizationHeader: `Bearer ${await signEdDsa(current.privatePem)}`,
+      }),
+    ).rejects.toThrow()
   })
 })

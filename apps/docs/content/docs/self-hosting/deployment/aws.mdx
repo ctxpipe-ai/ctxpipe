@@ -643,6 +643,7 @@ for (const alarm of ctxPipe.sandboxHostAlarms) {
 
 - Internal service routing (`UI_PROXY_URL`, `CODESEARCH_URL`) so only backend is public
 - Generated `AUTH_SECRET` and managed `DATABASE_URL` (runtime `ctxpipe_app`) secrets
+- A generated Ed25519 key pair for the codesearch tokens: the backend and the worker get the private key, and codesearch gets only the public key
 - A `CLICKHOUSE_URL` for each of backend, worker, and migrate, each with its own ClickHouse user
 - Public app URL output and secret ARN outputs for operations
 

@@ -1,3 +1,5 @@
+import { createPrivateKey } from "node:crypto"
+
 import { z } from "zod"
 
 import {
@@ -5,6 +7,14 @@ import {
   modelNameShape,
 } from "../retrieval/services/modelTierSpecs.js"
 import { allowlistSettingsProblem } from "../retrieval/services/openRouterProvider.js"
+
+function isEd25519PrivateKey(pem: string): boolean {
+  try {
+    return createPrivateKey(pem).asymmetricKeyType === "ed25519"
+  } catch {
+    return false
+  }
+}
 
 /**
  * `AGENT_VAULT_SANDBOX_PROXY_HOST`: the host that sandboxes connect to for
@@ -48,6 +58,19 @@ const envSchema = z
     /** Better Auth dashboard (`dash()`). Unset: the plugin is off and nothing is sent to dash.better-auth.com. */
     BETTER_AUTH_API_KEY: z.string().min(1).optional(),
     AUTH_TOKEN_AUDIENCE_CODESEARCH: z.string().min(1).optional(),
+    /**
+     * The Ed25519 private key (PKCS8 PEM) that signs the codesearch tokens.
+     * codesearch holds only its public key. Without it, the backend signs
+     * HS256 with AUTH_SECRET (release 1 of the move to public keys).
+     */
+    CODESEARCH_TOKEN_PRIVATE_KEY: z
+      .string()
+      .transform((value) => value.replaceAll("\\n", "\n"))
+      .refine(isEd25519PrivateKey, {
+        message:
+          "CODESEARCH_TOKEN_PRIVATE_KEY must be an Ed25519 private key (PKCS8 PEM)",
+      })
+      .optional(),
     /** Optional 32-byte AES key as 64 hex chars. When unset, derived from AUTH_SECRET. */
     CONNECTION_SECRETS_ENCRYPTION_KEY: z.preprocess(
       (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),

@@ -426,6 +426,7 @@ Runtime defaults injected by the construct include:
 - `UI_PROXY_URL=http://ui.ctxpipe.local:3002`
 - `CODESEARCH_URL=http://codesearch.ctxpipe.local:3001`
 - `AUTH_SECRET` generated in Secrets Manager and injected into backend/worker/codesearch/migrate tasks
+- An Ed25519 key pair for the codesearch tokens, generated once in Secrets Manager: `CODESEARCH_TOKEN_PRIVATE_KEY` for backend/worker, and only `CODESEARCH_TOKEN_PUBLIC_KEYS` for codesearch. The codesearch service updates before the backend and the worker.
 - `DATABASE_URL` secret injected into backend/worker/codesearch tasks (rewritten to the `ctxpipe_app` role during migrate; you do not add a second connection string or `CtxPipe` prop)
 - `CLICKHOUSE_URL` for backend (`ctxpipe_reader`), worker (`ctxpipe_writer`), and migrate (admin), each from its own Secrets Manager secret
 - `EMAIL_TRANSPORT=ses` and `EMAIL_FROM_ADDRESS` for the backend
