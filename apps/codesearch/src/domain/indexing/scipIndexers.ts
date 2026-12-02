@@ -440,14 +440,17 @@ async function verifyShard(
 
 /**
  * Run one SCIP indexer fail-closed and write its index to the requested shard.
- * Indexers with output flags write there directly. A checkout-scoped mutex
- * serializes indexers that can only write `index.scip`. TypeScript returns
- * an `issue` when only some of its projects could be indexed.
+ * Indexers with output flags write there directly. TypeScript returns an
+ * `issue` when only some of its projects could be indexed.
  *
  * Each indexer runs as root, and it can follow a symlink of the repository
- * to the files of another scope. So a checkout with a symlink to a path
- * outside it is skipped for each indexer, with an empty shard. Zoekt still
- * indexes it: zoekt-index does not follow symlinks.
+ * to the files of another scope. So `runScipIndexer` skips each indexer for
+ * a checkout with a symlink to a path outside it, and writes an empty shard.
+ * Zoekt still indexes that checkout: zoekt-index does not follow symlinks.
+ * The checkout mutex holds from the scan to the end of the run, so no other
+ * run on the checkout (its TypeScript workspace links, or a job that writes
+ * the checkout) adds a link between them. The runs on one checkout start
+ * in the order they were requested.
  */
 export async function runScipIndexer(input: {
   indexerId: ScipIndexerId
@@ -458,33 +461,32 @@ export async function runScipIndexer(input: {
   env?: Record<string, string | undefined>
   offline?: boolean
 }): Promise<{ issue?: string }> {
+  return withCheckoutMutex(input.checkoutPath, () =>
+    runScipIndexerInCheckout(input),
+  )
+}
+
+async function runScipIndexerInCheckout(
+  input: Parameters<typeof runScipIndexer>[0],
+): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
 
-  // In the checkout queue, before any await: runs on one checkout start in
-  // the order they were requested, and the TypeScript run of the checkout
-  // does not add or remove its workspace links during the scan.
-  const outside = await withCheckoutMutex(input.checkoutPath, () =>
-    findSymlinksOutsideCheckout(input.checkoutPath),
-  )
+  const outside = await findSymlinksOutsideCheckout(input.checkoutPath)
   if (outside.length > 0) {
-    await mkdir(dirname(shardPath), { recursive: true })
     const more = outside.length > 3 ? ` and ${outside.length - 3} more` : ""
-    skipIndexer(
-      { indexerId: input.indexerId },
+    return skipWithEmptyShard(
+      input.indexerId,
+      shardPath,
       "symlink_outside_checkout",
       new Error(
         `The repository has symlinks to paths outside it (${outside.slice(0, 3).join(", ")}${more})`,
       ),
     )
-    await writeEmptyShard(shardPath)
-    return {}
   }
 
   if (input.indexerId === "typescript") {
-    return withCheckoutMutex(input.checkoutPath, async () => {
-      await mkdir(dirname(shardPath), { recursive: true })
-      return runTypeScriptIndexer({ ...input, shardPath })
-    })
+    await mkdir(dirname(shardPath), { recursive: true })
+    return runTypeScriptIndexer({ ...input, shardPath })
   }
   if (input.indexerId === "rust") {
     await mkdir(dirname(shardPath), { recursive: true })
@@ -503,10 +505,8 @@ export async function runScipIndexer(input: {
     return runGoIndexer({ ...input, shardPath })
   }
   if (input.indexerId === "dart") {
-    return withCheckoutMutex(input.checkoutPath, async () => {
-      await mkdir(dirname(shardPath), { recursive: true })
-      return runDartIndexer({ ...input, shardPath })
-    })
+    await mkdir(dirname(shardPath), { recursive: true })
+    return runDartIndexer({ ...input, shardPath })
   }
   if (
     input.indexerId === "clang" &&
@@ -515,19 +515,12 @@ export async function runScipIndexer(input: {
       () => false,
     ))
   ) {
-    await mkdir(dirname(shardPath), { recursive: true })
-    skipIndexer({ indexerId: "clang" }, "no_compilation_database")
-    await writeEmptyShard(shardPath)
-    return {}
+    return skipWithEmptyShard("clang", shardPath, "no_compilation_database")
   }
 
-  // The TypeScript run adds workspace links to the checkout while it runs.
-  // The mutex keeps them away from the symlink scan and the pyrefly run.
   if (input.indexerId === "python") {
-    return withCheckoutMutex(input.checkoutPath, async () => {
-      await runPythonIndexer({ ...input, shardPath })
-      return {}
-    })
+    await runPythonIndexer({ ...input, shardPath })
+    return {}
   }
 
   const indexerId = input.indexerId
@@ -546,50 +539,55 @@ export async function runScipIndexer(input: {
     return {}
   }
 
-  // In the checkout queue, so runs on one checkout start in the order they
-  // were requested.
-  await withCheckoutMutex(input.checkoutPath, async () => {
-    await mkdir(dirname(shardPath), { recursive: true })
-    const skipReason =
-      input.indexerId === "php"
-        ? await phpSkipReason(input.checkoutPath)
-        : undefined
-    if (skipReason) {
-      skipIndexer({ indexerId: input.indexerId }, skipReason)
-      await writeEmptyShard(shardPath)
-      return
-    }
-    const generatedPath = join(resolve(input.checkoutPath), "index.scip")
-    const temporaryPath = join(
-      dirname(shardPath),
-      `.${basename(shardPath)}.${randomUUID()}.tmp`,
-    )
-    await rm(generatedPath, { force: true })
-    await rm(shardPath, { force: true })
+  const skipReason =
+    input.indexerId === "php"
+      ? await phpSkipReason(input.checkoutPath)
+      : undefined
+  if (skipReason) return skipWithEmptyShard(indexerId, shardPath, skipReason)
+  await mkdir(dirname(shardPath), { recursive: true })
+  const generatedPath = join(resolve(input.checkoutPath), "index.scip")
+  const temporaryPath = join(
+    dirname(shardPath),
+    `.${basename(shardPath)}.${randomUUID()}.tmp`,
+  )
+  await rm(generatedPath, { force: true })
+  await rm(shardPath, { force: true })
 
-    try {
-      await runIndexerProcess({
-        ...input,
-        argv: [...SCIP_INDEXER_ARGV[indexerId]],
-      })
-      await moveIndexerOutput(generatedPath, temporaryPath)
-      await rename(temporaryPath, shardPath)
-      await verifyShard(input.indexerId, shardPath)
-    } catch (error) {
-      await Promise.all([
-        removeFileBestEffort(generatedPath),
-        removeFileBestEffort(temporaryPath),
-        removeFileBestEffort(shardPath),
-      ])
-      if (isErrorWithCode(error, "ENOENT")) {
-        throw new Error(
-          `SCIP indexer "${input.indexerId}" exited successfully but did not produce ${generatedPath}`,
-          { cause: error },
-        )
-      }
-      throw error
+  try {
+    await runIndexerProcess({
+      ...input,
+      argv: [...SCIP_INDEXER_ARGV[indexerId]],
+    })
+    await moveIndexerOutput(generatedPath, temporaryPath)
+    await rename(temporaryPath, shardPath)
+    await verifyShard(input.indexerId, shardPath)
+  } catch (error) {
+    await Promise.all([
+      removeFileBestEffort(generatedPath),
+      removeFileBestEffort(temporaryPath),
+      removeFileBestEffort(shardPath),
+    ])
+    if (isErrorWithCode(error, "ENOENT")) {
+      throw new Error(
+        `SCIP indexer "${input.indexerId}" exited successfully but did not produce ${generatedPath}`,
+        { cause: error },
+      )
     }
-  })
+    throw error
+  }
+  return {}
+}
+
+/** A clean skip of the whole checkout, with an empty shard. */
+async function skipWithEmptyShard(
+  indexerId: ScipIndexerId,
+  shardPath: string,
+  reason: SkipReason,
+  error?: unknown,
+): Promise<{ issue?: string }> {
+  await mkdir(dirname(shardPath), { recursive: true })
+  skipIndexer({ indexerId }, reason, error)
+  await writeEmptyShard(shardPath)
   return {}
 }
 

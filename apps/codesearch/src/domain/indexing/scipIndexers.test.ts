@@ -495,6 +495,62 @@ describe("runScipIndexer", () => {
     },
   )
 
+  // The scan and the run of an indexer hold the checkout mutex together: a
+  // job of an earlier run on the checkout that adds a link that leaves it
+  // ends before the next scan, so the next indexer sees the link and skips.
+  it("skips the next indexer on a checkout when the job of an earlier run added a symlink that leaves it", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "org_a", "checkout")
+    const firstShard = join(directory, "shards", "first.scip")
+    const nextShard = join(directory, "shards", "next.scip")
+    writeFiles(directory, {
+      "org_b/checkout/secret.py": "SECRET = 1\n",
+      "org_a/checkout/app/main.py": "x = 1\n",
+    })
+    const spawn = vi.fn((argv: string[]) =>
+      fakeSubprocess(
+        new Promise<number>((done) => {
+          setTimeout(() => {
+            symlinkSync(
+              join(directory, "org_b/checkout/secret.py"),
+              join(checkoutPath, "app/link.py"),
+            )
+            writeFileSync(outputOf(argv), "index")
+            done(0)
+          }, 50)
+        }),
+      ),
+    )
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await Promise.all([
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "debian",
+          checkoutPath,
+          shardPath: firstShard,
+        }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "debian",
+          checkoutPath,
+          shardPath: nextShard,
+        }),
+      ])
+
+      expect(spawn).toHaveBeenCalledTimes(1)
+      expect(decodeScipIndex(readFileSync(nextShard))).toEqual({
+        documents: [],
+        externalSymbols: [],
+      })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it("runs Python after the TypeScript run of the same checkout, not between its projects", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = repoCheckoutPath(
