@@ -24,7 +24,13 @@
  */
 import { execFileSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs"
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import {
   mkdir,
   mkdtemp,
@@ -1252,9 +1258,10 @@ const stops = (error: unknown, calls: ModelCalls) =>
 async function draftStep(values: Values, twin: Twin): Promise<number> {
   if (!values.candidates || !values.context)
     throw new SetupError("draft needs --candidates and --context.")
+  const candidatesText = await readFile(values.candidates, "utf8")
   const mined = z
     .object({ candidates: z.array(candidateSchema) })
-    .parse(JSON.parse(await readFile(values.candidates, "utf8")))
+    .parse(JSON.parse(candidatesText))
   const corpus = corpusIndex(twin, values.context)
   const out: StepFile = { tasks: [], dropped: [], spentUsd: {} }
   // With --base, the draft adds to an earlier set: two tasks of one event
@@ -1276,24 +1283,40 @@ async function draftStep(values: Values, twin: Twin): Promise<number> {
   })
   // The progress file: a line for each finished candidate, with the spend so
   // far. A crash then loses only the call in flight, and a rerun skips the
-  // finished candidates. The file goes when the step ends.
+  // finished candidates and gets only the rest of the cap. The first line is
+  // a hash of the inputs: a rerun with other inputs stops. The file goes
+  // when the step ends.
   const progress = `${values.out}.progress.jsonl`
+  const inputs = hash(
+    JSON.stringify([
+      candidatesText,
+      corpus.sha,
+      [...known].sort(),
+      twin.drafts,
+    ]),
+  )
+  if (!existsSync(progress))
+    writeFileSync(progress, `${JSON.stringify({ inputs })}\n`)
+  const [head = "{}", ...lines] = readFileSync(progress, "utf8").split("\n")
+  if ((JSON.parse(head) as { inputs?: string }).inputs !== inputs)
+    throw new SetupError(
+      `${progress} holds the progress of other inputs. Delete it, or run the draft again with its inputs.`,
+    )
   const done = new Set<string>()
   let earlier = 0
-  if (existsSync(progress))
-    for (const line of readFileSync(progress, "utf8").split("\n")) {
-      if (!line) continue
-      const record = JSON.parse(line) as Pick<StepFile, "tasks" | "dropped"> & {
-        id: string
-        spentUsd: number
-      }
-      out.tasks.push(...record.tasks)
-      out.dropped.push(...record.dropped)
-      done.add(record.id)
-      earlier = record.spentUsd
+  for (const line of lines) {
+    if (!line) continue
+    const record = JSON.parse(line) as Pick<StepFile, "tasks" | "dropped"> & {
+      id: string
+      spentUsd: number
     }
+    out.tasks.push(...record.tasks)
+    out.dropped.push(...record.dropped)
+    done.add(record.id)
+    earlier = record.spentUsd
+  }
   let stopped = false
-  await withCalls(values.capUsd, async (calls) => {
+  await withCalls(Math.max(0, values.capUsd - earlier), async (calls) => {
     for (const candidate of pickCandidates(unseen, twin.drafts)) {
       if (done.has(candidate.id)) continue
       const before = { tasks: out.tasks.length, dropped: out.dropped.length }
