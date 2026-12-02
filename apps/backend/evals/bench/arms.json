@@ -78,6 +78,7 @@
         "paths": ["github", "linear", "confluence", "slack"]
       },
       "store": "~/.cache/ctxpipe-bench/flink/store",
+      "sealed": "~/.cache/ctxpipe-bench/sealed/flink-v1",
       "ctxOrg": "orgbench-flink",
       "ctxWorkspace": "flink",
       "codesearchPort": 7690,
