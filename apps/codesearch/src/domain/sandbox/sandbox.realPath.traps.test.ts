@@ -119,7 +119,7 @@ const scopeGid = await prepareRepositoryScope(orgId, repoId)
 const checkout = repoCheckoutPath(orgId, repoId, "default")
 await (await import("node:fs/promises")).mkdir(checkout, { recursive: true })
 console.log("CHECKOUT " + checkout)
-const job = (argv: string[]) => runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv, cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
+const job = (argv: string[], collect?: () => Promise<void>) => runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv, cwd: checkout, env: { PATH: "/usr/bin:/bin" }, collect })
 ${body}
 `,
   )
@@ -258,10 +258,13 @@ describe("a job that fights the reaper", () => {
   it("ends with each of its processes, and the uid is free again", async () => {
     const script = await jobScript(
       "fight",
-      `const result = await job(["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"])
-const { processesOf } = await import("${src}/test/processes.ts")
-const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
-const left = (await processesOf(uid)).length
+      `const { processesOf } = await import("${src}/test/processes.ts")
+let left = -1
+const result = await job(["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"], async () => {
+  // Counted while the job still holds its uid.
+  const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
+  left = (await processesOf(uid)).length
+})
 const during = (await Bun.file(checkout + "/during").text()).trim()
 console.log("DURING", during, "EXIT", result.exitCode, "LEFT", left)
 const again = await job(["id", "-u"])
@@ -281,11 +284,15 @@ console.log("NEXT UID", again.stdout.trim())`,
   it("ends a process that the job leaves stopped", async () => {
     const script = await jobScript(
       "stopped",
-      `const result = await job(["sh", "-c", "id -u > uid; sleep 300 & kill -STOP $!; sleep 0.2; grep '^State:' /proc/$!/status > state"])
-const { processesOf } = await import("${src}/test/processes.ts")
-const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
+      `const { processesOf } = await import("${src}/test/processes.ts")
+let left = -1
+const result = await job(["sh", "-c", "id -u > uid; sleep 300 & kill -STOP $!; sleep 0.2; grep '^State:' /proc/$!/status > state"], async () => {
+  // Counted while the job still holds its uid.
+  const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
+  left = (await processesOf(uid)).length
+})
 const state = (await Bun.file(checkout + "/state").text()).trim()
-console.log("STATE", state, "EXIT", result.exitCode, "LEFT", (await processesOf(uid)).length)`,
+console.log("STATE", state, "EXIT", result.exitCode, "LEFT", left)`,
     )
     const result = await runChild(
       ["bun", script, "org_stopped", "repo_stopped"],
