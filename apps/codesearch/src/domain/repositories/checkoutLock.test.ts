@@ -1,16 +1,14 @@
 import { execFileSync, spawn } from "node:child_process"
 import {
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it, vi } from "vitest"
 
 import { withCheckoutLock } from "./checkoutLock.js"
 import { ensureCheckoutWorktree } from "./worktrees.js"
@@ -20,12 +18,12 @@ import { ensureCheckoutWorktree } from "./worktrees.js"
 // across two processes on one volume. The `flock` part needs Linux: this
 // file runs in the codesearch image.
 
-let root = ""
-let lockDir = ""
-
-beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "checkout-lock-"))
-  lockDir = join(root, "locks")
+// The lock files go to `<REPO_CACHE_DIR>/.checkout-locks`: a temporary repo
+// cache, set before the modules read it. The other processes inherit it.
+const root = vi.hoisted(() => {
+  const path = `${process.env["TMPDIR"] ?? "/tmp"}/checkout-lock-${process.pid}-${Date.now()}`
+  process.env["REPO_CACHE_DIR"] = path
+  return path
 })
 
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -44,7 +42,10 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, env: gitEnv, encoding: "utf8" })
 }
 
-/** A process that waits for the lock of `path` and prints when it has it. */
+/**
+ * A process that waits for the lock of `path` and prints when it has it. It
+ * has its own process group, as the processes of a container.
+ */
 function otherProcess(path: string, holdMs: number) {
   const module = join(import.meta.dirname, "checkoutLock.ts")
   const child = spawn(
@@ -55,9 +56,9 @@ function otherProcess(path: string, holdMs: number) {
 await withCheckoutLock(${JSON.stringify(path)}, async () => {
   console.log("locked")
   await new Promise((done) => setTimeout(done, ${holdMs}))
-}, ${JSON.stringify(lockDir)})`,
+})`,
     ],
-    { stdio: ["ignore", "pipe", "inherit"] },
+    { stdio: ["ignore", "pipe", "inherit"], detached: true },
   )
   let output = ""
   child.stdout.on("data", (data) => (output += data))
@@ -77,8 +78,8 @@ async function until(condition: () => boolean, ms = 20_000) {
 
 describe("withCheckoutLock", () => {
   it("keeps the broker git commands of a checkout out of a job of that checkout", async () => {
-    // Commit 1 has src/f*.txt, commit 2 has src/g*.txt. The folder of
-    // another scope holds its own src/f*.txt.
+    // Commit 1 has src/f*.txt, commit 2 has src/g*.txt. A folder outside
+    // the checkout holds its own f*.txt.
     const source = join(root, "race", "source")
     mkdirSync(join(source, "src"), { recursive: true })
     git(source, "init", "-q", "-b", "main")
@@ -94,7 +95,7 @@ describe("withCheckoutLock", () => {
     git(source, "add", ".")
     git(source, "commit", "-qm", "c2")
     const c2 = git(source, "rev-parse", "HEAD").trim()
-    const other = join(root, "race", "other-scope", "src")
+    const other = join(root, "race", "outside", "src")
     mkdirSync(other, { recursive: true })
     for (let i = 1; i <= 200; i++)
       writeFileSync(join(other, `f${i}.txt`), `B${i}\n`)
@@ -107,9 +108,8 @@ describe("withCheckoutLock", () => {
     mkdirSync(join(root, "race", "checkouts"))
     await ensureCheckoutWorktree({ sharedPath, checkoutPath, sha: c1 })
 
-    // The job swaps the folder src of its checkout with a symlink to the
-    // other scope in a loop. It ends (its process is killed) before it
-    // gives the lock back, as the reaper ends a job.
+    // The job changes its checkout in a loop. It ends (its process is
+    // killed) before it gives the lock back, as the reaper ends a job.
     const swapper = `
 import os, sys
 co = sys.argv[1]
@@ -163,7 +163,6 @@ while True:
     const held = withCheckoutLock(
       path,
       () => new Promise<void>((done) => (release = done)),
-      lockDir,
     )
     await sleep(100)
     const second = otherProcess(path, 0)
@@ -175,21 +174,23 @@ while True:
     await second.exited
   }, 30_000)
 
-  it("frees the lock when the process that holds it is killed", async () => {
+  it("keeps the lock after the process that holds it is killed, until its container ends", async () => {
     const path = join(root, "killed", "checkouts", "default")
     const first = otherProcess(path, 60_000)
     await until(first.locked)
     let locked = false
-    const second = withCheckoutLock(
-      path,
-      async () => {
-        locked = true
-      },
-      lockDir,
-    )
+    const second = withCheckoutLock(path, async () => {
+      locked = true
+    })
     await sleep(500)
     expect(locked).toBe(false)
+    // codesearch ends, but the jobs of its container can still run.
     first.child.kill("SIGKILL")
+    await first.exited
+    await sleep(1500)
+    expect(locked).toBe(false)
+    // The container ends: each of its processes ends.
+    process.kill(-(first.child.pid ?? 0), "SIGKILL")
     await second
     expect(locked).toBe(true)
   }, 30_000)
