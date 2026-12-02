@@ -263,7 +263,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Source:** migrated from patterns.md (two entries)
 
 ### Codesearch gets the org from a signed backend JWT claim, never from a mock or a request field
-- **Rule:** backend signs short-lived HS256 bearer JWTs for codesearch; codesearch validates signature + issuer + audience, scopes repo access by `orgId` claim (no `MOCK_ORG_ID`)
+- **Rule:** backend signs short-lived EdDSA bearer JWTs for codesearch with its private key and a `kid` ([ADR-080](decisions/ADR-080-codesearch-tokens-signed-with-an-ed25519-key.md)); codesearch validates signature (public keys only) + issuer + audience, scopes repo access by `orgId` claim (no `MOCK_ORG_ID`)
 - **Category:** convention
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md
