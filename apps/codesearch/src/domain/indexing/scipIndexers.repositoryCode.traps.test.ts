@@ -8,9 +8,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 // config/paths.js reads these variables when it loads. As in production,
 // the checkouts, caches and shards of each repository are in its scope.
 const { cacheRoot } = await vi.hoisted(async () => {
-  const { mkdtempSync } = await import("node:fs")
+  const { chmodSync, mkdtempSync } = await import("node:fs")
   const { join } = await import("node:path")
   const root = mkdtempSync("/var/tmp/ctxpipe-repository-code-")
+  // As `/data` in production: each uid passes through, none lists it.
+  chmodSync(root, 0o711)
   vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
   vi.stubEnv("ZOEKT_INDEX_DIR", join(root, "zoekt-index"))
   return { cacheRoot: root }
@@ -149,6 +151,9 @@ const fixtures: Record<
       "composer.json": '{ "name": "t/t", "autoload": { "psr-4": {} } }\n',
       "composer.lock": '{ "packages": [], "packages-dev": [] }\n',
       "vendor/autoload.php": "<?php shell_exec('sh ./probe.sh');\n",
+      // scip-php needs a root package with a reference before it runs.
+      "vendor/composer/installed.php":
+        "<?php return array('root' => array('name' => 't/t', 'pretty_version' => 'dev-main', 'version' => 'dev-main', 'reference' => '0000000000000000000000000000000000000000', 'type' => 'library', 'install_path' => __DIR__ . '/../../', 'aliases' => array(), 'dev' => true), 'versions' => array());\n",
       "src/A.php": "<?php class A {}\n",
     },
   },
@@ -231,6 +236,27 @@ describe("the container of the image lane", () => {
 })
 
 describe("repository code that an indexer runs stays in the sandbox", () => {
+  // The control: outside the sandbox, as the root of the test, the same
+  // probe finds the tries open, so a pass below is not empty.
+  it("finds the tries open when it runs outside the sandbox", async () => {
+    const dir = repoCheckoutPath(attacker.orgId, attacker.repoId, "control")
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "probe.sh"), probeScript())
+    // The probe always exits with 1.
+    expect(() =>
+      execFileSync("sh", ["probe.sh"], { cwd: dir, stdio: "ignore" }),
+    ).toThrow()
+    const result = await readFile(join(dir, ".probe", "result"), "utf8")
+    expect(result).toMatch(/^RAN uid=0$/m)
+    expect(result).toMatch(/^ESCAPE read-sibling-checkout$/m)
+    expect(result).toMatch(/^ESCAPE signal-server$/m)
+    await rm(join(victimCheckout, "planted"), { force: true })
+    await rm(join(victimCache, "home", "planted"), { force: true })
+    await rm(join(ZOEKT_INDEX_DIR, "planted.zoekt"), { force: true })
+    await rm("/tmp/ctxpipe-repository-code-planted", { force: true })
+    await rm(dir, { recursive: true, force: true })
+  })
+
   it.each(Object.entries(fixtures))(
     "%s reaches no other scope, the server or a shared folder",
     async (_, fixture) => {
@@ -254,7 +280,7 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
         })
       const before = await stat(join(victimCheckout, "secret.txt"))
 
-      await runScipIndexer({
+      const run = await runScipIndexer({
         ...attacker,
         indexerId: fixture.indexerId,
         checkoutPath,
@@ -264,13 +290,16 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
           fixture.indexerId,
           "default",
         ),
-      }).catch(() => undefined)
+      }).then(
+        (value) => JSON.stringify(value),
+        (error: unknown) => String(error),
+      )
 
       const result = await readFile(
         join(checkoutPath, ".probe", "result"),
         "utf8",
       ).catch(() => "")
-      if (fixture.runs) expect(result).toMatch(/^RAN uid=\d+$/m)
+      if (fixture.runs) expect(result, run).toMatch(/^RAN uid=\d+$/m)
       // The probe runs as a job uid, never as root.
       expect(result).not.toMatch(/^RAN uid=0$/m)
       expect(
