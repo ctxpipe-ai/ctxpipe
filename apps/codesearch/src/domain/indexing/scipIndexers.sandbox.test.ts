@@ -130,15 +130,16 @@ exit 100
   expect(await readFile(shardPath, "utf8")).toBe("index")
 })
 
-// What the job sees: its argv holds no tenant id, its env has no network
-// settings for the package managers, it writes its checkout, and it cannot
-// write beside its checkout, where the shard goes.
+// What the job sees: its arguments hold no tenant id (the fake indexer is in
+// the checkout, so its own path does), its env turns off the network of the
+// package managers, it writes its checkout, and it cannot write beside its
+// checkout, where the shard goes.
 it("runs each indexer as a job that writes only its checkout, its cache and its job folder", async () => {
   const { checkoutPath, env } = await checkoutWith(
     "repo_sandboxjob",
     "debian-lsp",
     `for output do :; done
-{ echo "argv: $0 $*"; env; } > "$output"
+{ echo "argv: $*"; env; } > "$output"
 echo checkout > written
 echo beside > ../beside 2>/dev/null && echo "wrote beside" >> "$output"
 exit 0
