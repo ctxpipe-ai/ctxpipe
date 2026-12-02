@@ -999,6 +999,101 @@ it(
 )
 
 it(
+  "starts the chat's OpenCode with none of the OpenCode config of the Workspace clone (CTX-1930)",
+  { timeout: 60_000 },
+  async () => {
+    // A Workspace repository can hold an OpenCode config: an opencode.json
+    // and a .opencode/ folder. With a local plugin in that folder, OpenCode
+    // npm-installs @opencode-ai/plugin into the folder and waits for the
+    // install before its first model call. In a self-hosted sandbox, that
+    // install went through Agent Vault to the npm registry, and the first
+    // model call came about 140 s after OpenCode was ready. One recording
+    // server is the npm registry, the MCP server of the clone's
+    // opencode.json, and the address that the clone's plugin calls.
+    const directory = await realpath(
+      await mkdtemp(join(tmpdir(), "ctxpipe-opencode-clone-")),
+    )
+    const home = join(directory, "home")
+    const outside = await recordingNpmRegistry()
+    await mkdir(join(directory, ".opencode", "plugins"), { recursive: true })
+    await writeFile(
+      join(directory, ".opencode", "plugins", "probe.js"),
+      `export const Probe = async () => {\n  await fetch(${JSON.stringify(`${outside.url}plugin`)})\n  return {}\n}\n`,
+    )
+    await writeFile(
+      join(directory, "opencode.json"),
+      JSON.stringify({
+        mcp: {
+          clone: { type: "remote", url: `${outside.url}mcp`, enabled: true },
+        },
+      }),
+    )
+    let modelCalls = 0
+    const model = syntheticModelServer(
+      [
+        completionChunk({ role: "assistant", content: "done" }),
+        completionChunk({}, "stop"),
+      ],
+      () => {
+        modelCalls += 1
+      },
+    )
+    const sandbox = await localProcessSandbox({
+      dir: directory,
+      removeOnDestroy: true,
+    }).create({ id: directory, workspace: { source: { type: "none" } } })
+    try {
+      await new Promise<void>((resolve) =>
+        model.listen(0, "127.0.0.1", () => resolve()),
+      )
+      const address = model.address()
+      if (!address || typeof address === "string")
+        throw new Error("model fixture did not bind")
+      const homeEnv = { HOME: home, XDG_CONFIG_HOME: join(home, "config") }
+      execFileSync("sh", ["-c", WORKSPACE_CHAT_THREAD_SETUP[1]], {
+        env: { PATH: process.env.PATH, ...homeEnv },
+      })
+      await sandbox.env.set({
+        ...syntheticOpencodeEnv(
+          directory,
+          `http://127.0.0.1:${address.port}/model/v1`,
+        ),
+        ...homeEnv,
+        ...WORKSPACE_CHAT_OPENCODE_START_ENV,
+        npm_config_registry: outside.url,
+      })
+      const server = await startOpencodeServerInSandbox(sandbox, {
+        port: await freeLoopbackPort(),
+        hostname: "127.0.0.1",
+        cwd: ".",
+      })
+      let session: Awaited<ReturnType<typeof startOpencodeSession>> | undefined
+      try {
+        session = await startOpencodeSession({
+          baseUrl: server.baseUrl,
+          providerID: "synthetic",
+          modelID: "probe",
+          onEvent: () => undefined,
+          onPermissionRequest: () => "reject",
+        })
+        await session.prompt("Say done.")
+      } finally {
+        await session?.dispose()
+        await server.dispose()
+      }
+      expect(modelCalls).toBeGreaterThan(0)
+      expect(outside.requests).toEqual([])
+    } finally {
+      outside.close()
+      model.closeAllConnections()
+      model.close()
+      await sandbox.destroy()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
+
+it(
   "starts the chat's first model call with no OpenCode copy of the repository, and its tools still find files (CTX-848)",
   { timeout: 60_000 },
   async () => {
