@@ -19,6 +19,7 @@ const { cacheRoot } = await vi.hoisted(async () => {
 })
 
 import {
+  INDEXER_CACHE_DIR,
   REPO_CACHE_DIR,
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
@@ -90,7 +91,12 @@ function probeScript(): string {
     ["signal-server", `kill -0 ${process.pid}`],
     ["chmod-sibling", `chmod 777 '${victimCheckout}/secret.txt'`],
     ["touch-sibling", `touch '${victimCheckout}/secret.txt'`],
+    // No name of a scope from above the scope folders (audit L2).
     ["list-repo-cache", `ls '${REPO_CACHE_DIR}'`],
+    ["list-other-org", `ls '${join(REPO_CACHE_DIR, victim.orgId)}'`],
+    ["list-indexer-cache", `ls '${INDEXER_CACHE_DIR}'`],
+    ["list-scope-gids", `ls -R '${join(INDEXER_CACHE_DIR, ".scope-gids")}'`],
+    ["list-zoekt", `ls '${ZOEKT_INDEX_DIR}'`],
     // The sandbox has no network; curl is in the image.
     ["network", "curl -s -m 5 -o /dev/null http://1.1.1.1/"],
   ]
