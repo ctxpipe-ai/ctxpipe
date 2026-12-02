@@ -244,7 +244,7 @@ describe("startTar", () => {
         encoding: "buffer",
       },
     )
-    const tar = startTar(["-xkvf", "-", "-C", join(dir, "out")], "stdout")
+    const tar = startTar(["-xkvf", "-"], join(dir, "out"), "stdout")
 
     tar.child.stdin.end(archive.stdout)
 

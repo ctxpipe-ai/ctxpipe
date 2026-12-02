@@ -14,24 +14,23 @@
  *   least recently used repositories are removed. Only one SCIP indexer runs
  *   at a time, so no run uses a cache then.
  */
-import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdir, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
-import { promisify } from "node:util"
 
 import { repositoryJobsDir } from "../../config/paths.js"
+import { runBrokerCommand } from "../../utils/brokerSpawn.js"
 import {
   DEFAULT_ROOTS,
   repositoryScopes,
   type ScopeRoots,
 } from "../repositories/scopeLayout.js"
 
-const execFileAsync = promisify(execFile)
-
 /**
  * Remove a tree. A Go module cache keeps its files and directories
  * read-only, so a process that is not root must make them writable first.
+ * The tree is the cwd of `chmod`, because its path holds the org and
+ * repository ids, and each process can read the argv (ADR-079, decision 7).
  */
 export async function removeTree(path: string): Promise<void> {
   try {
@@ -39,7 +38,7 @@ export async function removeTree(path: string): Promise<void> {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code !== "EACCES" && code !== "EPERM") throw error
-    await execFileAsync("chmod", ["-R", "u+w", path])
+    await runBrokerCommand(["chmod", "-R", "u+w", "."], path)
     await rm(path, { recursive: true, force: true })
   }
 }
@@ -146,7 +145,8 @@ export async function boundIndexerCache(
     )
     if (usedMs === undefined) continue
     // `du` is much faster than a walk in JavaScript over a large module cache.
-    const { stdout } = await execFileAsync("du", ["-sk", path])
+    // The cache is its cwd: no id in argv (ADR-079, decision 7).
+    const stdout = await runBrokerCommand(["du", "-sk", "."], path)
     caches.push({ path, bytes: Number.parseInt(stdout, 10) * 1024, usedMs })
   }
   const bytes = caches.reduce((sum, cache) => sum + cache.bytes, 0)

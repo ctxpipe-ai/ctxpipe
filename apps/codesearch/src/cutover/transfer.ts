@@ -1,4 +1,4 @@
-import { type ChildProcessByStdio, spawn } from "node:child_process"
+import type { ChildProcessByStdio } from "node:child_process"
 import { createHash } from "node:crypto"
 import { once } from "node:events"
 import { basename } from "node:path"
@@ -20,6 +20,7 @@ import { z } from "zod"
 import { parseS3Url, s3Client } from "../domain/store/shardStore.js"
 import { parseZoektShardBasename } from "../domain/zoekt/shardPrefix.js"
 import { flushEvlog, initEvlog, log } from "../observability/logger.js"
+import { spawnBrokerStreams } from "../utils/brokerSpawn.js"
 
 /*
  * The transfer prefix of the cutover index copy (CTX-1217): `export-indexes`
@@ -223,16 +224,18 @@ export async function downloadChecked(
  * when it reads one. The names start with `./`. `done` fails when tar exits
  * with an error. The error gives the exit code and the known kinds of the
  * tar messages, not the messages: a member name can hold ids or the private
- * file names of a customer.
+ * file names of a customer. tar starts in `cwd`, the folder of the archive:
+ * no data path in argv (ADR-079, decision 7).
  */
 export function startTar(
   args: string[],
+  cwd: string,
   listing: "stdout" | "stderr",
 ): {
   child: ChildProcessByStdio<Writable, Readable, Readable>
   done: Promise<{ files: number; shards: number }>
 } {
-  const child = spawn("tar", args, { stdio: ["pipe", "pipe", "pipe"] })
+  const child = spawnBrokerStreams(["tar", ...args], cwd)
   // A tar that stops early closes its input. `done` reports why.
   child.stdin.on("error", () => undefined)
   const kinds = new Set<string>()

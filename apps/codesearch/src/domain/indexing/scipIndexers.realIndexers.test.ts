@@ -17,10 +17,11 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { repositoryIndexerCacheDir } from "../../config/paths.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
+import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
@@ -43,14 +44,32 @@ function documentsOf(index: Uint8Array): Document[] {
   return (decodeScipIndex(index).documents ?? []) as Document[]
 }
 
+// config/paths.js reads REPO_CACHE_DIR when it loads. As in production,
+// each checkout, its shards and its job folders are in the folder of its
+// repository (ADR-079), here in a temp root, so the indexers get relative
+// paths (ADR-079, decision 7).
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const root = mkdtempSync(join(tmpdir(), "ctxpipe-real-scip-"))
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  return { cacheRoot: root }
+})
+afterAll(async () => {
+  await rm(cacheRoot, { recursive: true, force: true })
+})
+
+const repo = { orgId: "org_realindexers", repoId: "repo_realindexers" }
+
 async function indexFixture(
   fixture: string,
   indexerId: ScipIndexerId,
   prepare: (checkoutPath: string) => Promise<void> = async () => {},
 ) {
-  const directory = await mkdtemp(join(tmpdir(), "ctxpipe-real-scip-"))
+  // scip-ruby names the gem after the checkout folder.
+  const checkoutPath = repoCheckoutPath(repo.orgId, repo.repoId, "checkout")
   try {
-    const checkoutPath = join(directory, "checkout")
     await cp(
       fileURLToPath(
         new URL(`../../../test/fixtures/${fixture}/`, import.meta.url),
@@ -59,10 +78,14 @@ async function indexFixture(
       { recursive: true },
     )
     await prepare(checkoutPath)
-    const shardPath = join(directory, `${indexerId}.scip`)
+    const shardPath = scipLangShardPath(
+      repo.orgId,
+      repo.repoId,
+      indexerId,
+      "checkout",
+    )
     const result = await runScipIndexer({
-      orgId: "org_test",
-      repoId: "repo_test",
+      ...repo,
       indexerId,
       checkoutPath,
       shardPath,
@@ -88,7 +111,7 @@ async function indexFixture(
       ),
     }
   } finally {
-    await rm(directory, { recursive: true, force: true })
+    await rm(dirname(checkoutPath), { recursive: true, force: true })
   }
 }
 
@@ -450,7 +473,7 @@ describe("the Maven wrapper (CTX-1921)", () => {
   // The wrapper installs Maven in the home of the indexer run: the indexer
   // cache of the repository of indexFixture.
   const dists = join(
-    repositoryIndexerCacheDir("org_test", "repo_test"),
+    repositoryIndexerCacheDir(repo.orgId, repo.repoId),
     "home",
     ".m2",
     "wrapper",
@@ -649,9 +672,15 @@ describe("pyrefly trap: no program from the checkout, no file outside it", () =>
 
   const env = () => ({ PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` })
 
-  /** A new checkout with one module, in its own parent folder. */
+  const trapRepoIds = new Map<string, string>()
+
+  /**
+   * A new checkout with one module, in its own repository folder, so in its
+   * own parent folder (`checkouts`), as in production.
+   */
   async function checkout(name: string): Promise<string> {
-    const path = join(root, name, "checkout")
+    const path = repoCheckoutPath(repo.orgId, `repo_${name}`, "checkout")
+    trapRepoIds.set(path, `repo_${name}`)
     await writeFiles(path, {
       "app/main.py": "def main() -> int:\n    return 1\n",
     })
@@ -690,8 +719,8 @@ describe("pyrefly trap: no program from the checkout, no file outside it", () =>
   async function codesearchRun(checkoutPath: string): Promise<string> {
     const shard = join(dirname(checkoutPath), "codesearch.scip")
     await runScipIndexer({
-      orgId: "org_test",
-      repoId: "repo_test",
+      orgId: repo.orgId,
+      repoId: trapRepoIds.get(checkoutPath) as string,
       indexerId: "python",
       checkoutPath,
       shardPath: shard,

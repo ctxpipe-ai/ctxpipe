@@ -16,6 +16,7 @@ import {
 } from "../../db/client.js"
 import { repositoryCheckouts } from "../../db/schema.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
+import { spawnBroker } from "../../utils/brokerSpawn.js"
 import {
   brokerGitEnv,
   type GitRemote,
@@ -50,11 +51,13 @@ import {
   type ZoektRepo,
 } from "../zoekt/pinManager.js"
 import { checkStagedShards } from "../zoekt/shardMetadata.js"
+import { childArgv } from "./childArgv.js"
 import { detectLanguages, type ScipIndexerId } from "./detectLanguages.js"
 import { indexerChildEnv } from "./indexerChildEnv.js"
 import {
   withGitNetworkCommand,
   withIndexerProcessSlot,
+  withSandboxJob,
 } from "./indexerProcessSemaphore.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
@@ -148,7 +151,7 @@ async function runCommand(
   // `ulimit -f` counts 512-byte blocks; `exec` leaves one process. Each
   // file that git writes (the pack, a checkout file) stays below the limit:
   // git then dies of SIGXFSZ.
-  const subprocess = Bun.spawn(
+  const subprocess = spawnBroker(
     limits
       ? [
           "sh",
@@ -236,7 +239,7 @@ async function runCommandOutput(
     env?: Record<string, string | undefined>
   },
 ): Promise<string> {
-  const subprocess = Bun.spawn(cmd, {
+  const subprocess = spawnBroker(cmd, {
     cwd: options?.cwd,
     env: options?.env,
     stdout: "pipe",
@@ -378,7 +381,7 @@ async function ensureMergeBaseAvailable(
 ): Promise<void> {
   const maxIterations = 24
   for (let i = 0; i < maxIterations; i++) {
-    const subprocess = Bun.spawn(["git", "merge-base", fromSha, toSha], {
+    const subprocess = spawnBroker(["git", "merge-base", fromSha, toSha], {
       cwd: clonePath,
       env: brokerGitEnv({ gitDir: clonePath }),
       stdout: "pipe",
@@ -416,7 +419,7 @@ async function isAncestor(
   fromSha: string,
   toSha: string,
 ): Promise<boolean> {
-  const subprocess = Bun.spawn(
+  const subprocess = spawnBroker(
     ["git", "merge-base", "--is-ancestor", fromSha, toSha],
     {
       cwd: clonePath,
@@ -521,23 +524,32 @@ async function indexRepository(params: {
   await mkdir(stagingDir, { recursive: true })
   try {
     await writeFile(metaPath, JSON.stringify(metadata))
-    await withIndexerProcessSlot(() =>
-      runCommand(
-        [
-          "zoekt-index",
-          "-index",
-          stagingDir,
-          "-parallelism",
-          "1",
-          "-meta",
-          metaPath,
-          params.clonePath,
-        ],
-        {
-          outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
-          env: indexerChildEnv(),
-          heartbeat: { indexerId: "zoekt" },
-        },
+    // zoekt-index reads repository files: a job (ADR-079, decision 7).
+    await withSandboxJob(() =>
+      withIndexerProcessSlot(() =>
+        runCommand(
+          childArgv(
+            [
+              "zoekt-index",
+              "-index",
+              stagingDir,
+              "-parallelism",
+              "1",
+              "-meta",
+              metaPath,
+              // The checkout is the cwd: its path holds the org and repository
+              // ids, and each process can read this argv (ADR-079, decision 7).
+              ".",
+            ],
+            { ...params.address, cwd: params.clonePath },
+          ),
+          {
+            cwd: params.clonePath,
+            outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
+            env: indexerChildEnv(),
+            heartbeat: { indexerId: "zoekt" },
+          },
+        ),
       ),
     )
     // Index operations of one repository can overlap. One install, upload
@@ -597,7 +609,7 @@ async function readGitHead(
 ): Promise<string | null> {
   const gitDir = await worktreeGitDir(sharedClonePath, checkoutPath)
   if (!gitDir) return null
-  const subprocess = Bun.spawn(["git", "rev-parse", "HEAD"], {
+  const subprocess = spawnBroker(["git", "rev-parse", "HEAD"], {
     cwd: checkoutPath,
     env: brokerGitEnv({ gitDir, workTree: checkoutPath }),
     stdout: "pipe",

@@ -88,9 +88,10 @@ function createKindLock<Kind extends string>() {
 
 // ADR-079, decision 7: git gives the remote URL to its HTTPS helper in argv,
 // and each process can read the argv of each other process. So a git network
-// command and a SCIP job (repository code) never run at the same time in
+// command and a job (a SCIP indexer, `zoekt-index` or ast-grep: each reads
+// repository files and runs in the sandbox) never run at the same time in
 // this container.
-const networkOrScip = createKindLock<"network" | "scip">()
+const networkOrJob = createKindLock<"network" | "job">()
 
 /**
  * One SCIP indexer process at a time, inside a process slot. It waits until
@@ -99,22 +100,30 @@ const networkOrScip = createKindLock<"network" | "scip">()
  * `zoekt-index` does not wait behind it.
  */
 export function withScipIndexerSlot<T>(fn: () => Promise<T>): Promise<T> {
-  return scipIndexerSlots.run(() =>
-    networkOrScip.run("scip", () => processSlots.run(fn)),
-  )
+  return scipIndexerSlots.run(() => withSandboxJob(() => processSlots.run(fn)))
 }
 
 /**
  * A git command with the remote URL in its argv (`clone`, `fetch`,
  * `ls-remote`, `remote set-url`): it runs beside
- * other network commands, but never while a SCIP indexer runs.
+ * other network commands, but never while a job runs ({@link withSandboxJob}).
  */
 export function withGitNetworkCommand<T>(fn: () => Promise<T>): Promise<T> {
-  return networkOrScip.run("network", fn)
+  return networkOrJob.run("network", fn)
+}
+
+/**
+ * A job: a SCIP indexer, `zoekt-index` or ast-grep. It runs beside other
+ * jobs, but never while a git network command runs
+ * ({@link withGitNetworkCommand}). Take it before a process slot, so that a
+ * waiting job holds no slot.
+ */
+export function withSandboxJob<T>(fn: () => Promise<T>): Promise<T> {
+  return networkOrJob.run("job", fn)
 }
 
 export function resetIndexerProcessSemaphoreForTests(): void {
   processSlots.reset()
   scipIndexerSlots.reset()
-  networkOrScip.reset()
+  networkOrJob.reset()
 }

@@ -1,6 +1,7 @@
 import { readdir, realpath, rm, stat } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
+import { spawnBroker } from "../../utils/brokerSpawn.js"
 import { brokerGitEnv } from "../../utils/git.js"
 import { readJobOutputFile } from "./paths.js"
 import { resetSharedCloneConfig } from "./sharedCloneConfig.js"
@@ -100,7 +101,7 @@ async function runGit(
   args: string[],
   where: { cwd: string; gitDir: string; workTree?: string },
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const subprocess = Bun.spawn(["git", ...args], {
+  const subprocess = spawnBroker(["git", ...args], {
     cwd: where.cwd,
     stdout: "pipe",
     stderr: "pipe",

@@ -1,4 +1,5 @@
 import { log } from "../../observability/logger.js"
+import { spawnBroker } from "../../utils/brokerSpawn.js"
 import { brokerGitEnv, type GitRemote } from "../../utils/git.js"
 import { withGitNetworkCommand } from "../indexing/indexerProcessSemaphore.js"
 
@@ -6,7 +7,7 @@ async function runCommand(cmd: string[], remote: GitRemote): Promise<string> {
   // A network command: never beside a SCIP job (ADR-079, decision 7).
   const [stdout, stderr, exitCode] = await withGitNetworkCommand(() => {
     // A plain git remote has a time limit; Bun kills git after it.
-    const subprocess = Bun.spawn(cmd, {
+    const subprocess = spawnBroker(cmd, {
       env: brokerGitEnv({ remote }),
       stdout: "pipe",
       stderr: "pipe",
