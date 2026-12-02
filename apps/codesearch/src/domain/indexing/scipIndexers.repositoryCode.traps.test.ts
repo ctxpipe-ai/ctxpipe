@@ -8,6 +8,7 @@ import {
 } from "node:fs"
 import {
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -18,6 +19,7 @@ import {
 } from "node:fs/promises"
 import { createServer, type Server } from "node:net"
 import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -471,8 +473,10 @@ describe("symlinks of a checkout into another scope", () => {
    * and a link to a file that the file modes let each user read, so that only
    * Landlock can refuse it.
    */
-  async function linkedCheckout(): Promise<string> {
-    const checkoutPath = await writeFixture({ "README.md": "links\n" })
+  async function linkedCheckout(
+    files: Record<string, string> = { "README.md": "links\n" },
+  ): Promise<string> {
+    const checkoutPath = await writeFixture(files)
     await symlink(
       join(victimCheckout, "secret.txt"),
       join(checkoutPath, "file-link"),
@@ -503,8 +507,66 @@ describe("symlinks of a checkout into another scope", () => {
     ])
   })
 
-  // The skip of the indexers is the first layer. This job runs with no skip,
-  // as a SCIP job of the attacker scope, so only the sandbox stops the reads.
+  // The first layer: each indexer skips the checkout before it runs. Without
+  // the skip, each project gives its indexer a file to index (a document in
+  // the shard) or a probe to run (`.probe`). C# and C/C++ skip in the sandbox
+  // until CTX-1928 gives them a real run.
+  it.each(
+    Object.entries({
+      go: "go",
+      typescript: "ts",
+      python: "python",
+      java: fixtures["scip-java with a Gradle wrapper"]?.files,
+      rust: "rust",
+      clang: "clang",
+      ruby: "ruby",
+      dotnet: "dotnet",
+      dart: "dart",
+      php: fixtures["scip-php with an autoload file"]?.files,
+      debian: "debian",
+    } satisfies Record<ScipIndexerId, unknown>) as [
+      ScipIndexerId,
+      string | Record<string, string>,
+    ][],
+  )(
+    "%s skips the linked checkout cleanly and runs none of its code",
+    async (indexerId, project) => {
+      const checkoutPath = await linkedCheckout(
+        typeof project === "string" ? undefined : project,
+      )
+      if (typeof project === "string")
+        await cp(
+          fileURLToPath(
+            new URL(
+              `../../../test/fixtures/offline/${project}/`,
+              import.meta.url,
+            ),
+          ),
+          checkoutPath,
+          { recursive: true },
+        )
+      const shardPath = scipLangShardPath(
+        attacker.orgId,
+        attacker.repoId,
+        indexerId,
+        "default",
+      )
+
+      await expect(
+        runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
+      ).resolves.toEqual({})
+
+      expect(decodeScipIndex(await readFile(shardPath))).toEqual({
+        documents: [],
+        externalSymbols: [],
+      })
+      expect(existsSync(join(checkoutPath, ".probe"))).toBe(false)
+    },
+    120_000,
+  )
+
+  // The second layer. This job runs with no skip, as a SCIP job of the
+  // attacker scope, so only the sandbox stops the reads.
   it("refuses each read through the links in a SCIP job of the sandbox", async () => {
     const checkoutPath = await linkedCheckout()
     const scopeGid = await prepareRepositoryScope(
