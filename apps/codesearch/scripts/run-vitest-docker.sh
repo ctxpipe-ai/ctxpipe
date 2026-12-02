@@ -25,7 +25,9 @@ fi
 
 # --trace <dir> writes <dir>/trace.json.gz (scripts/checks/README.md), and
 # --records <dir> writes <dir>/records.ndjson (one result record for each test
-# file). The container writes them to the mounted directories.
+# file). The container writes them to the mounted directories. Root in the
+# container has no DAC_OVERRIDE (the capabilities below), so it can write only
+# to a directory that all users can write: the CI runner user owns these.
 args=()
 mount=()
 selected=0
@@ -35,11 +37,13 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --trace)
       mkdir -p "$2"
+      chmod a+rwx "$2"
       mount+=(-v "$(cd "$2" && pwd):/trace")
       args+=(--trace /trace --commit "$(git -C "${ROOT}" rev-parse HEAD)")
       ;;
     --records)
       mkdir -p "$2"
+      chmod a+rwx "$2"
       mount+=(-v "$(cd "$2" && pwd):/records")
       args+=(--records /records)
       ;;
