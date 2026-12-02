@@ -36,7 +36,7 @@ import * as paths from "../config/paths.js"
 import { JobUidPoolFullError } from "../domain/sandbox/jobUidPool.js"
 import { registerStructuralSearchRoutes } from "./structuralSearch.js"
 
-function createTestApp() {
+function createTestApp(scope: Partial<AppEnv["Variables"]["auth"]> = {}) {
   const app = new OpenAPIHono<AppEnv>()
   app.use("*", async (c, next) => {
     c.set("db", {} as AppEnv["Variables"]["db"])
@@ -45,6 +45,7 @@ function createTestApp() {
       sub: "user_test",
       orgId: "org_mock123",
       principal: "user",
+      ...scope,
     } as AppEnv["Variables"]["auth"])
     await next()
   })
@@ -116,6 +117,29 @@ describe("POST /{repoId}/structural-search", () => {
       paths: [join(checkoutDir, "src"), join(checkoutDir, "packages", "api")],
       limit: 25,
     })
+  })
+
+  it("answers 403 to a Workspace that does not link the repository, without spawning ast-grep", async () => {
+    getAccessibleRepositoryMock.mockResolvedValue({
+      id: "repo_abcdef27",
+      orgId: "org_mock123",
+      publishedCheckoutKey: "default",
+    })
+    const request = (linked: string) =>
+      createTestApp({
+        workspaceId: "ws_alpha",
+        workspaceRepositoryIds: [linked],
+      }).request("/repo_abcdef27/structural-search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pattern: "$F($A)" }),
+      })
+
+    expect((await request("repo_other")).status).toBe(403)
+    expect(runStructuralSearchMock).not.toHaveBeenCalled()
+    // The control: the same token shape that links the repository searches.
+    expect((await request("repo_abcdef27")).status).toBe(200)
+    expect(runStructuralSearchMock).toHaveBeenCalledOnce()
   })
 
   it("rejects path traversal without spawning ast-grep", async () => {
