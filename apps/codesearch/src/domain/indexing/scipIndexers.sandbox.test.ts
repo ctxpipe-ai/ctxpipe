@@ -8,6 +8,7 @@ import {
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
+import { INDEXER_CACHE_DIR } from "../../config/paths.js"
 import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import { encodeScipIndex } from "../graph/scipProto.js"
@@ -25,14 +26,13 @@ import { runScipIndexer } from "./scipIndexers.js"
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
-// this test are in data folders in /data.
-const { repoCache, indexerCache } = await vi.hoisted(async () => {
+// this test are in a data folder in /data. The indexer caches are in the
+// sibling `indexer-cache` of it, which the test files share.
+const { repoCache } = await vi.hoisted(async () => {
   const { testDataFolder } = await import("../../test/dataFolders.js")
-  const repoCache = testDataFolder("repo-cache-setsid")
-  const indexerCache = testDataFolder("indexer-cache-setsid")
+  const repoCache = testDataFolder("repo-cache-sandbox")
   vi.stubEnv("REPO_CACHE_DIR", repoCache)
-  vi.stubEnv("INDEXER_CACHE_DIR", indexerCache)
-  return { repoCache, indexerCache }
+  return { repoCache }
 })
 
 const exporter = new InMemorySpanExporter()
@@ -50,7 +50,7 @@ afterEach(() => exporter.reset())
 afterAll(async () => {
   await provider.shutdown()
   await removeJobTree(repoCache)
-  await removeJobTree(indexerCache)
+  await removeJobTree(join(INDEXER_CACHE_DIR, "org_sandbox"))
 })
 
 /**
