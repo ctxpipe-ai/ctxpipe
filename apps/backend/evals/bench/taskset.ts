@@ -1284,16 +1284,11 @@ async function draftStep(values: Values, twin: Twin): Promise<number> {
   // The progress file: a line for each finished candidate, with the spend so
   // far. A crash then loses only the call in flight, and a rerun skips the
   // finished candidates and gets only the rest of the cap. The first line is
-  // a hash of the inputs: a rerun with other inputs stops. The file goes
-  // when the step ends.
+  // a hash of the inputs (with the config of the twin): a rerun with other
+  // inputs stops. The file goes when the step ends.
   const progress = `${values.out}.progress.jsonl`
   const inputs = hash(
-    JSON.stringify([
-      candidatesText,
-      corpus.sha,
-      [...known].sort(),
-      twin.drafts,
-    ]),
+    JSON.stringify([candidatesText, corpus.sha, [...known].sort(), twin]),
   )
   if (!existsSync(progress))
     writeFileSync(progress, `${JSON.stringify({ inputs })}\n`)
