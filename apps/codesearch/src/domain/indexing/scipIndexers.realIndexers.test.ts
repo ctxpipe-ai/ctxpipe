@@ -19,7 +19,10 @@ import { fileURLToPath } from "node:url"
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { repositoryIndexerCacheDir } from "../../config/paths.js"
+import {
+  INDEXER_CACHE_DIR,
+  repositoryIndexerCacheDir,
+} from "../../config/paths.js"
 import { removeJobTree } from "../../test/jobTrees.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
@@ -50,20 +53,21 @@ function documentsOf(index: Uint8Array): Document[] {
 // repository (ADR-079), here in a test data folder, so the indexers get
 // relative paths (ADR-079, decision 7). The indexers run in the real
 // checkout sandbox.
-const { cacheRoot, indexerCache } = await vi.hoisted(async () => {
+// The indexer caches are in the sibling `indexer-cache` of the data folder,
+// which the test files share.
+const { cacheRoot } = await vi.hoisted(async () => {
   const { testDataFolder } = await import("../../test/dataFolders.js")
   const root = testDataFolder("repo-cache-real-indexers")
-  const indexers = testDataFolder("indexer-cache-real-indexers")
   vi.stubEnv("REPO_CACHE_DIR", root)
-  vi.stubEnv("INDEXER_CACHE_DIR", indexers)
-  return { cacheRoot: root, indexerCache: indexers }
-})
-afterAll(async () => {
-  await removeJobTree(cacheRoot)
-  await removeJobTree(indexerCache)
+  return { cacheRoot: root }
 })
 
 const repo = { orgId: "org_realindexers", repoId: "repo_realindexers" }
+
+afterAll(async () => {
+  await removeJobTree(cacheRoot)
+  await removeJobTree(join(INDEXER_CACHE_DIR, repo.orgId))
+})
 
 async function indexFixture(
   fixture: string,

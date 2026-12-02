@@ -26,7 +26,6 @@ const { cacheRoot } = await vi.hoisted(async () => {
   const { join } = await import("node:path")
   const root = mkdtempSync(join(tmpdir(), "scip-cache-"))
   vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
-  vi.stubEnv("INDEXER_CACHE_DIR", join(root, "indexer-cache"))
   return { cacheRoot: root }
 })
 
