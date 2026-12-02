@@ -107,6 +107,15 @@ export async function resetDataForLayout(
     checkoutLocksDir(paths.repoCacheDir),
   ]
   const claims = scopeClaimsDir(roots)
+  // At each start, also when the layout file is current: the removals below
+  // walk these folders.
+  await refuseSymlinks([
+    roots.repoCacheDir,
+    roots.indexerCacheDir,
+    scopeGidDir(roots),
+    claims,
+    ...zoektDirs,
+  ])
   await removeIfNotFolder(checkoutLocksDir(paths.repoCacheDir))
   const result = await resetCacheForLayout({
     markerPath: layoutFilePath(paths.repoCacheDir),
@@ -161,6 +170,20 @@ async function removeForeignEntries(roots: {
   for (const name of await readdir(claims).catch(() => [] as string[]))
     if (!isScopeName(name) && !isStagedClaim(name))
       await removeTree(join(claims, name))
+}
+
+/**
+ * An older writer can leave a data directory as a symlink to another folder,
+ * and an operator can set one. Codesearch never follows it: it refuses to
+ * start, and it deletes nothing.
+ */
+async function refuseSymlinks(dirs: string[]): Promise<void> {
+  for (const dir of dirs)
+    if ((await lstat(dir).catch(() => undefined))?.isSymbolicLink()) {
+      const message = `The data directory ${dir} is a symlink. Set the path of the folder itself (see the upgrade guide).`
+      log.error({ step: "codesearch.cache_layout_reset_refused", message })
+      throw new Error(message)
+    }
 }
 
 /**
@@ -230,15 +253,7 @@ export async function resetCacheForLayout(input: {
       throw new Error(
         `Cache directory must be an absolute non-root path: ${dir}`,
       )
-  // An older writer can leave a data directory as a symlink to another
-  // folder, and an operator can set one. The reset never follows it: it
-  // refuses to start, and it deletes nothing.
-  for (const dir of input.dirs)
-    if ((await lstat(dir).catch(() => undefined))?.isSymbolicLink()) {
-      const message = `The data directory ${dir} is a symlink. Set the path of the folder itself (see the upgrade guide).`
-      log.error({ step: "codesearch.cache_layout_reset_refused", message })
-      throw new Error(message)
-    }
+  await refuseSymlinks(input.dirs)
   const resolved = await Promise.all(
     input.dirs.map((dir) => realpath(dir).catch(() => dir)),
   )

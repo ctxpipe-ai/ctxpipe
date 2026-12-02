@@ -229,6 +229,23 @@ describe("resetCacheForLayout", () => {
     expect(existsSync(join(cache, "planted"))).toBe(true)
   })
 
+  it("refuses to start when a cache root became a symlink after a good start", async () => {
+    const start = () =>
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: index,
+        onDataVolume: false,
+        operatorPaths: true,
+        token: "op-token",
+      })
+    await expect(start()).resolves.toEqual({ reset: true })
+    // The layout file is current, and the indexer cache is now a link.
+    rmSync(join(root, "indexer-cache"), { recursive: true, force: true })
+    symlinkSync(outside, join(root, "indexer-cache"))
+    await expect(start()).rejects.toThrow("is a symlink")
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep")
+  })
+
   it("removes a checkout locks entry that is not a folder, and keeps its target", async () => {
     await resetDataForLayout({
       repoCacheDir: cache,
