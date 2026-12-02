@@ -302,8 +302,7 @@ export class TaskDefinitionsConstruct extends Construct {
     })
 
     // Root: the checkout sandbox changes the uid of each job (ADR-079,
-    // decision 2). Git gets an explicit GIT_DIR, so it accepts the clones that
-    // an earlier release wrote as uid 1000.
+    // decision 2).
     const codesearchContainer = codesearchTask.addContainer("codesearch", {
       image: ecs.ContainerImage.fromRegistry(
         `ghcr.io/ctxpipe-ai/codesearch:${props.defaultImageTag}`,
