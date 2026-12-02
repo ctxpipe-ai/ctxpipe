@@ -145,6 +145,9 @@ enum Take {
 /// A folder that the walk is in, with the entries that it did not visit yet.
 struct Frame {
     name: CString,
+    /// The folder that holds this one: the walk checks that `..` is still
+    /// that folder, so a folder that moves during the walk stops it.
+    parent: (libc::dev_t, libc::ino_t),
     /// The stat before the walk took the folder.
     stat: libc::stat,
     rest: Vec<CString>,
@@ -188,9 +191,15 @@ fn walk(
                 next = frames.last_mut().and_then(|frame| frame.rest.pop());
                 continue;
             };
-            if is_dir(&stat) && enter(&name, &stat, take(&stat))? {
+            let parent = current_folder()?;
+            if is_dir(&stat) && enter(&name, take(&stat))? {
                 let rest = names()?;
-                frames.push(Frame { name, stat, rest });
+                frames.push(Frame {
+                    name,
+                    parent,
+                    stat,
+                    rest,
+                });
             } else {
                 visit(&name, &stat)?;
                 if frames.is_empty() {
@@ -206,6 +215,12 @@ fn walk(
                     Error::last_os_error()
                 ));
             }
+            if current_folder()? != frame.parent {
+                return Err(format!(
+                    "the folder of {:?} moved during the walk",
+                    frame.name
+                ));
+            }
             visit(&frame.name, &frame.stat)?;
             if frames.is_empty() {
                 return Ok(());
@@ -217,9 +232,9 @@ fn walk(
 
 /// Goes into the folder `name`. It returns false when root cannot go in and
 /// `take` does not let the walk take the folder.
-fn enter(name: &CStr, stat: &libc::stat, take: Take) -> Result<bool, String> {
+fn enter(name: &CStr, take: Take) -> Result<bool, String> {
     if take == Take::Always {
-        take_folder(name, stat)?;
+        take_folder(name)?;
     }
     match go_into(name) {
         Ok(()) => Ok(true),
@@ -227,7 +242,7 @@ fn enter(name: &CStr, stat: &libc::stat, take: Take) -> Result<bool, String> {
             if take == Take::Never {
                 return Ok(false);
             }
-            take_folder(name, stat)?;
+            take_folder(name)?;
             go_into(name)
                 .map(|()| true)
                 .map_err(|e| format!("go into {name:?}: {e}"))
@@ -236,16 +251,50 @@ fn enter(name: &CStr, stat: &libc::stat, take: Take) -> Result<bool, String> {
     }
 }
 
-/// Makes root the owner of the folder, with full access for root.
-fn take_folder(name: &CStr, stat: &libc::stat) -> Result<(), String> {
-    chown(name, 0)?;
-    // The walk checked that `name` is a folder, and no job runs: no symlink
-    // is at `name` now.
-    let mode = (stat.st_mode & 0o7777) | 0o700;
-    if unsafe { libc::fchmodat(libc::AT_FDCWD, name.as_ptr(), mode, 0) } != 0 {
-        return Err(format!("chmod {name:?}: {}", Error::last_os_error()));
+/// Makes root the owner of the folder, with full access for root. It acts
+/// on a descriptor that it opened with `O_NOFOLLOW`, never on a name that a
+/// symlink could replace, and it drops the setuid, setgid and sticky bits.
+fn take_folder(name: &CStr) -> Result<(), String> {
+    let fd = unsafe {
+        libc::openat(
+            libc::AT_FDCWD,
+            name.as_ptr(),
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(format!("open {name:?}: {}", Error::last_os_error()));
     }
-    Ok(())
+    let taken = (|| {
+        if unsafe { libc::fchownat(fd, c"".as_ptr(), 0, 0, libc::AT_EMPTY_PATH) } != 0 {
+            return Err(format!("chown {name:?}: {}", Error::last_os_error()));
+        }
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(fd, &mut stat) } != 0 {
+            return Err(format!("stat {name:?}: {}", Error::last_os_error()));
+        }
+        // An O_PATH descriptor takes no fchmod: its /proc link names the
+        // same folder, not a path that can change.
+        let link = CString::new(format!("/proc/self/fd/{fd}")).expect("no NUL");
+        if unsafe { libc::chmod(link.as_ptr(), (stat.st_mode & 0o777) | 0o700) } != 0 {
+            return Err(format!("chmod {name:?}: {}", Error::last_os_error()));
+        }
+        Ok(())
+    })();
+    unsafe { libc::close(fd) };
+    taken
+}
+
+/// The device and inode of the current folder.
+fn current_folder() -> Result<(libc::dev_t, libc::ino_t), String> {
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::stat(c".".as_ptr(), &mut stat) } != 0 {
+        return Err(format!(
+            "stat the current folder: {}",
+            Error::last_os_error()
+        ));
+    }
+    Ok((stat.st_dev, stat.st_ino))
 }
 
 /// Opens the folder `name` with no symlink followed, and makes it the

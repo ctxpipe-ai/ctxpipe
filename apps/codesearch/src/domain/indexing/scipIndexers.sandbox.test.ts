@@ -9,6 +9,10 @@ import { repoCheckoutPath } from "../repositories/paths.js"
 import { JOB_UID_PARTS } from "../sandbox/jobUidPool.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
+// The image lane runs test files in parallel, and the data volume lock lets
+// one of them run jobs at a time: a test can wait for it.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
+
 // config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
 // this test are in data folders in /data.
 const { repoCache, indexerCache } = await vi.hoisted(async () => {

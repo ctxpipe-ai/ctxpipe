@@ -11,11 +11,16 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { removeJobTree } from "../../test/jobTrees.js"
+import { holdVolumeLock } from "../../test/volumeLockHold.js"
 import { removeTree } from "../indexing/indexerCache.js"
 import { giveBackToRoot, giveToJob, recoverJobFiles } from "./ownership.js"
+
+// The image lane runs test files in parallel, and the data volume lock lets
+// one of them run jobs at a time: a test can wait for it.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
 // The walks change owners, so this file runs as root in the codesearch
 // image lane.
@@ -115,6 +120,14 @@ describe("the ownership walks", () => {
   })
 
   describe("a tree deeper than PATH_MAX that a job made", () => {
+    // The fixture runs as a job uid: no reap of another test file may end it.
+    let release: (() => Promise<void>) | undefined
+    beforeEach(async () => {
+      release = await holdVolumeLock()
+    })
+    afterEach(async () => {
+      await release?.()
+    })
     // 1,400 folders of mode 0700 of the job uid, each with a name of 3
     // bytes: the path of the file at the end has about 5,600 bytes.
     const depth = 1400

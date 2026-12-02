@@ -12,10 +12,24 @@ import {
 } from "node:fs/promises"
 import { join, relative } from "node:path"
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
+import { holdVolumeLock } from "../../test/volumeLockHold.js"
+
+// The image lane runs test files in parallel, and the data volume lock lets
+// one of them run jobs at a time: a test can wait for it.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
 // The traps of the `checkout-sandbox` wrapper alone (ADR-079, decisions 2, 3,
 // 5 and 8). They run the binary of the codesearch image as root, as the
@@ -64,6 +78,16 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await removeJobTree(base)
+})
+
+// Each test starts processes of job uids: no reap of another test file may
+// end them meanwhile.
+let release: (() => Promise<void>) | undefined
+beforeEach(async () => {
+  release = await holdVolumeLock()
+})
+afterEach(async () => {
+  await release?.()
 })
 
 /** A job uid of its own for each test, and a job folder that it owns. */
@@ -634,6 +658,7 @@ describe("checkout-sandbox in the broker layout of the repository scopes", () =>
     await chown(ownJob, jobUid, jobUid)
     const probe = `
 import json, os, sys
+
 ops = {
     "stat": os.stat,
     "lstat": os.lstat,

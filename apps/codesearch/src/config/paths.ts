@@ -16,11 +16,20 @@ export const ZOEKT_INDEX_DIR =
 export const REPO_CACHE_DIR =
   process.env["REPO_CACHE_DIR"] ?? "/data/repo-cache"
 
+/** The data volume: the parent of the repository cache. */
+export const DATA_VOLUME_DIR = dirname(REPO_CACHE_DIR)
+
+/**
+ * The volume lock of the checkout sandbox (ADR-079, decision 2): one task on
+ * the data volume has job uids in use or runs the recovery at a time.
+ */
+export const VOLUME_LOCK_PATH = join(DATA_VOLUME_DIR, ".codesearch-lock")
+
 /**
  * The caches of the SCIP indexers, one folder for each repository: sibling
  * `indexer-cache` of the repository cache, so it is on the data volume.
  */
-export const INDEXER_CACHE_DIR = join(dirname(REPO_CACHE_DIR), "indexer-cache")
+export const INDEXER_CACHE_DIR = join(DATA_VOLUME_DIR, "indexer-cache")
 
 /**
  * The job folders of the indexer runs of a repository, beside its checkouts

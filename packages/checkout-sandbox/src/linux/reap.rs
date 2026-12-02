@@ -27,6 +27,69 @@ pub fn main(uid: &str) -> i32 {
     }
 }
 
+/// `reap-all`: the first step of the recovery at a start (ADR-079, decision
+/// 2). A crash of codesearch frees the volume lock, but processes of a job
+/// uid can still run. So before the recovery walks any file, this ends the
+/// processes of each job uid that has one, and then checks that no process
+/// of the job uid range is left.
+pub fn main_all() -> i32 {
+    // A job can fork while its uid is reaped, but only as its own uid: a few
+    // rounds end each uid that a scan found.
+    for _ in 0..3 {
+        let uids = job_uids_with_processes();
+        if uids.is_empty() {
+            return 0;
+        }
+        for uid in uids {
+            match reap(uid, super::run::REAP_LIMIT) {
+                Ok(()) => {}
+                Err(Failure::Left(e)) => {
+                    eprintln!("checkout sandbox reaper: {e}");
+                    return EXIT_REAPER_TIMEOUT;
+                }
+                Err(Failure::Setup(e)) => return super::unavailable(e),
+            }
+        }
+    }
+    let left = job_uids_with_processes();
+    if left.is_empty() {
+        return 0;
+    }
+    eprintln!("checkout sandbox reaper: processes of the job uids {left:?} are left");
+    EXIT_REAPER_TIMEOUT
+}
+
+/// The job uids (100000 to 999999) that are the real, effective or saved
+/// uid of a process that is not a zombie.
+fn job_uids_with_processes() -> std::collections::BTreeSet<u32> {
+    let mut uids = std::collections::BTreeSet::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return uids;
+    };
+    for pid in entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
+    {
+        let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
+            continue;
+        };
+        if matches!(
+            proc_status_field(&status, "State:").chars().next(),
+            Some('Z' | 'X')
+        ) {
+            continue;
+        }
+        uids.extend(
+            proc_status_field(&status, "Uid:")
+                .split_whitespace()
+                .take(3)
+                .filter_map(|uid| uid.parse::<u32>().ok())
+                .filter(|uid| reaper_uid(*uid).is_ok()),
+        );
+    }
+    uids
+}
+
 /// Why the reaper failed.
 #[derive(Debug)]
 pub enum Failure {
