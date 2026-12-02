@@ -223,8 +223,8 @@ ClickHouse tables and users, and the deploy rolls the services.
 The first upgrade to a version with the code indexer sandbox runs the
 codesearch task as root, and gives only the codesearch task role EFS root
 access. CloudFormation replaces the codesearch EFS access point, because it
-has no fixed POSIX user now. The file system and its data stay. You do not
-need to do anything.
+has no fixed POSIX user now. The file system stays. You do not need to do
+anything.
 
 Version 4.0.0 removes the Neptune cluster of earlier versions. CloudFormation
 keeps a final snapshot of it, but ctxpipe does not use that data. ClickHouse
