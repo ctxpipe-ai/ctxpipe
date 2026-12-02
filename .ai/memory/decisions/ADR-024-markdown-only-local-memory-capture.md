@@ -85,6 +85,20 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
 **Consequences.** A rule that only an orchestrator relays, or that only the assistant restates, is not captured in that session. The person's own prompt captures it in the session where the person typed it.
 
+## Amendment 2026-12-02: messages between agents ([CTX-1910](https://linear.app/ctxpipe/issue/CTX-1910))
+
+**Context.** On 2026-12-01, Paseo changed its envelope. A message from another agent or from a schedule now starts with the plain text, and a tag such as `<paseo-message kind="agent-message" message-id=… source-agent-id=… />` ends it. The hook payload of `UserPromptSubmit` holds that tag in `prompt`. Item 2 of the second amendment skipped only a prompt that starts with a tag. In the lead's worktree, capture then saved 6 candidates in one day, and all of them were messages between agents: a lead's orders to its builders and a builder's report. A replay of the 15,093 messages between agents in the local Claude Code sessions of one developer host (2026-10-26 to 2026-12-01) kept 118.
+
+**Decision.**
+
+1. A prompt that ends with an orchestrator tag is an envelope too. The tag name ends in `-message`, `-system` or `-notification`, the tag has attributes, and it closes itself (`… />`) at the end of the prompt. The match is on the shape, not on one product name.
+2. Capture uses no other sign of the sender. The `UserPromptSubmit` payload of Claude Code holds `session_id`, `transcript_path`, `cwd`, `prompt_id`, `permission_mode`, `hook_event_name` and `prompt`, and none of them tells an agent from a person. The environment of a Paseo agent holds `PASEO_AGENT_ID` and `CLAUDE_CODE_ENTRYPOINT=Paseo` for a lead and for its builders alike, and no host documents a parent-agent variable. Capture does not guess the sender from words of the text.
+3. `scripts/memory/score.mjs --replay` replays labeled prompts through the capture code and adds precision, recall and the count of kept messages between agents to the score. `packages/cli/test/memory/fixtures/agent-prompts.jsonl` holds 105 real messages between agents, each with a rule cue; their ids are made up, and only their cued sentences and the tag are kept. A test requires 0 candidates from them.
+
+**Measure.** On all 17,505 replayed prompts (the 2,412 of the baseline window and the 15,093 messages between agents), capture keeps 82, and none is a message between agents (was 118). Precision is 60% (was 25%), and recall on the 61 rule statements of the person stays 80%. On the 105 messages of the fixture, capture keeps 0 (was 104).
+
+**Consequences.** An orchestrator that sends a message as plain text, with no tag, looks the same as a person to the hook. Capture can save a rule cue in such a message. An envelope that wraps the message (`<x-message …>…</x-message>`) after other text is not skipped either; no replayed message has this form. A person who pastes an agent's message with its closing tag gets no candidate from that prompt.
+
 ## Alternatives considered
 
 - Keep hybrid search runtime — rejected (split brain, ops cost, weaker Git review story).

@@ -118,6 +118,62 @@ describe("memory/capture", () => {
     }
   })
 
+  it("does not record a message that an orchestrator sends from another agent", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-agent-message-"))
+    const rule = "Never run two leads for one epic."
+    for (const prompt of [
+      // Paseo puts its envelope after the text of the message.
+      `${rule}\n\n<paseo-message kind="agent-message" message-id="00000000-0000-4000-8000-000000000001" source-agent-id="00000000-0000-4000-8000-000000000002" length="33"/>`,
+      `${rule}\n<acme-notification kind="schedule"/>\n`,
+      `${rule}\n\n<paseo-message kind="agent-message" source-agent-title="Lead -> Builder" length="33"/>`,
+      `<cross-session-message from="lead">\n${rule}\n</cross-session-message>`,
+    ]) {
+      expect(
+        observeCapture({
+          host: "claude",
+          eventType: "UserPromptSubmit",
+          cwd,
+          payload: { prompt },
+        }).wrote,
+      ).toBe(false)
+    }
+    // A person's rule can end with a tag of their own code.
+    expect(
+      observeCapture({
+        host: "claude",
+        eventType: "UserPromptSubmit",
+        cwd,
+        payload: {
+          prompt: `From now on always use <Button variant="primary"/>`,
+        },
+      }).wrote,
+    ).toBe(true)
+  })
+
+  it("records no candidate from the replay set of real messages between agents", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-agent-replay-"))
+    const prompts = readFileSync(
+      join(import.meta.dirname, "fixtures/agent-prompts.jsonl"),
+      "utf8",
+    )
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => (JSON.parse(line) as { text: string }).text)
+    expect(prompts.length).toBeGreaterThan(100)
+    for (const prompt of prompts) {
+      // Each message holds a rule cue, so only its envelope stops it.
+      expect(classifyText(prompt)).toBeDefined()
+      expect(
+        observeCapture({
+          host: "claude",
+          eventType: "UserPromptSubmit",
+          cwd,
+          payload: { prompt },
+        }).wrote,
+      ).toBe(false)
+    }
+  })
+
   it("classifies a person's rule or correction, not a task, a retry, or a question", () => {
     for (const rule of [
       "From now on always colocate Zod with routes",

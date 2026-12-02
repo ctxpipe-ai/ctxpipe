@@ -39,8 +39,11 @@ memory keeps those lessons:
 
 1. **The agent notices.** When you tell an agent something that sounds lasting
    ("from now on…", "we decided…"), a small hook saves it as a *candidate* in
-   `.ai/memory/events/`. Only your own prompts count: the agent's replies, tool
-   output, and messages that another program sends as a prompt are never saved.
+   `.ai/memory/events/`. Only your own prompts count: the agent's replies and
+   tool output are never saved. A message that an orchestrator sends from
+   another agent is not saved when the orchestrator marks it with a tag, as
+   Paseo does. An orchestrator that sends plain text with no tag looks the same
+   as you to the hook, so capture can save its message.
    Candidates stay on your machine. That folder is gitignored.
 2. **The agent decides, when you ask.** Ask an agent to review the memory
    candidates. It lists them with `memory capture summary`, writes the ones worth

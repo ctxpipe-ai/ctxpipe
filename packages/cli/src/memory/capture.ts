@@ -274,6 +274,15 @@ function isMachineText(prompt: string): boolean {
     // with a tag; a person's prompt does not. Envelopes were 33% of all
     // candidates in the CTX-1852 baseline.
     /^\s*<[A-Za-z][\w-]*[\s/>]/.test(prompt) ||
+    // An orchestrator envelope after the text: since 2026-12-01, Paseo ends
+    // each message from an agent or a schedule with `<paseo-message kind=… />`.
+    // The tag name ends in -message, -system or -notification, and it has
+    // attributes. The hook payload has no other sign of the sender (ADR-024).
+    // An attribute value is free text, such as the title of an agent, and can
+    // hold a ">".
+    /(?:^|\n)\s*<[A-Za-z][\w-]*-(?:message|system|notification)\s+[\w-]+=(?:[^<>"]|"[^"]*")*\/>\s*$/.test(
+      prompt,
+    ) ||
     // Claude Code sends a subagent's final report as a prompt, also after other text.
     /^<agent-message\b/m.test(prompt) ||
     // The text that `memory capture summary` prints; an agent may echo it.
