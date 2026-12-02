@@ -4,8 +4,9 @@
  * Before a job, the broker gives the paths that the job writes to the job
  * uid. After the job, it gives them back to root, and only then does the uid
  * go back to the pool. The walks use `lchown` and never follow a symlink.
- * The container has no `DAC_OVERRIDE` or `DAC_READ_SEARCH`, so root reads
- * a folder of another owner only through its permission bits. Before a walk
+ * From the go-live (CTX-1898), the container has no `DAC_OVERRIDE` or
+ * `DAC_READ_SEARCH`, so root reads a folder of another owner only through
+ * its permission bits. Before a walk
  * descends into a folder that root cannot read, it makes root the owner
  * (`CHOWN`) and gives root full access (`FOWNER`). Thus a job cannot block
  * the walk back with a folder of mode 000.

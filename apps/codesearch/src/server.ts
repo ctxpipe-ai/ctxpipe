@@ -16,7 +16,7 @@ import {
   closeRepositoryScopes,
   closeZoektDirs,
 } from "./domain/repositories/scopeLayout.js"
-import { cleanDataAtStart } from "./domain/sandbox/checkoutSandbox.js"
+import { startUnderVolumeLock } from "./domain/sandbox/checkoutSandbox.js"
 import { runSandboxStartSelfTest } from "./domain/sandbox/startSelfTest.js"
 import { isShardStoreReadOnly, shardStore } from "./domain/store/shardStore.js"
 import { flushEvlog, initEvlog, log } from "./observability/logger.js"
@@ -25,9 +25,10 @@ import { initOtel, shutdownOtel } from "./observability/otel.js"
 const env = parseEnv(process.env as Record<string, string | undefined>)
 initOtel()
 initEvlog()
-// The start removals run under the volume lock, after the recovery gave each
-// file of a job uid that a crash left back to root (ADR-079, decision 2).
-await cleanDataAtStart(async () => {
+// The start steps run under the volume lock, so that no job of another task
+// on the data volume runs meanwhile. The first lock runs the recovery: each
+// file of a job uid that a crash left goes back to root (ADR-079, decision 2).
+await startUnderVolumeLock(async () => {
   // Before the server takes a request: no read or index uses the cache yet.
   await resetCacheForLayout({
     markerPath: CACHE_LAYOUT_MARKER,
@@ -45,22 +46,24 @@ await cleanDataAtStart(async () => {
   // the checkout sandbox (ADR-079, decision 6).
   await closeRepositoryScopes()
   await closeZoektDirs()
+  // Each indexer, zoekt-index and ast-grep runs in the checkout sandbox. When
+  // its self-test fails, codesearch does not start (ADR-079, decision 8). The
+  // self-test runs jobs as the SCIP job uid, and its reaper ends each process
+  // of that uid.
+  try {
+    log.info({
+      step: "codesearch.sandbox.self_test_passed",
+      message: await runSandboxStartSelfTest(),
+    })
+  } catch (error) {
+    log.error({
+      step: "codesearch.sandbox.self_test_failed",
+      error: error instanceof Error ? error.message : String(error),
+    })
+    await flushEvlog()
+    process.exit(1)
+  }
 })
-// Each indexer, zoekt-index and ast-grep runs in the checkout sandbox. When
-// its self-test fails, codesearch does not start (ADR-079, decision 8).
-try {
-  log.info({
-    step: "codesearch.sandbox.self_test_passed",
-    message: await runSandboxStartSelfTest(),
-  })
-} catch (error) {
-  log.error({
-    step: "codesearch.sandbox.self_test_failed",
-    error: error instanceof Error ? error.message : String(error),
-  })
-  await flushEvlog()
-  process.exit(1)
-}
 // Fails the start on a malformed CODESEARCH_SHARD_STORE or
 // CODESEARCH_SHARD_STORE_READ_ONLY.
 shardStore()

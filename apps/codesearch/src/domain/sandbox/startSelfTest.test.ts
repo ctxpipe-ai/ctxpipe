@@ -3,12 +3,18 @@ import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { startUnderVolumeLock } from "./checkoutSandbox.js"
 import {
   abstractUnixSockets,
   filesOwnedByJobIds,
-  runSandboxStartSelfTest,
+  runSandboxStartSelfTest as runUnlocked,
   SandboxSelfTestError,
 } from "./startSelfTest.js"
+
+// The self-test reaps the SCIP job uid. As at the start of codesearch, it runs
+// under the volume lock, so no job of another test file uses that uid then.
+const runSandboxStartSelfTest = (options?: Parameters<typeof runUnlocked>[0]) =>
+  startUnderVolumeLock(() => runUnlocked(options))
 
 // The start self-test with the real wrapper, as root, in the codesearch
 // image lane (ADR-079, decision 8).

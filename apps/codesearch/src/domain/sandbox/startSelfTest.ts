@@ -27,10 +27,7 @@ export class SandboxSelfTestError extends Error {
  * job id (`JOB_IDS`). `/tmp` is left out: no job may write it, and the
  * self-test of the wrapper makes its own files there.
  */
-export async function filesOwnedByJobIds(
-  root: string,
-  limit = 10,
-): Promise<string[]> {
+export async function filesOwnedByJobIds(root: string): Promise<string[]> {
   const above = `+${JOB_IDS.first - 1}`
   const below = `-${JOB_IDS.last + 1}`
   const { code, stdout, stderr } = await runToEnd("/usr/bin/find", [
@@ -67,7 +64,8 @@ export async function filesOwnedByJobIds(
     throw new SandboxSelfTestError(
       `the owner scan of ${root} failed (exit ${code}): ${stderr.trim()}`,
     )
-  return stdout.split("\n").filter(Boolean).slice(0, limit)
+  // The error names the first ten.
+  return stdout.split("\n").filter(Boolean).slice(0, 10)
 }
 
 /** The abstract unix sockets in a `/proc/net/unix` table (a path with `@`). */
