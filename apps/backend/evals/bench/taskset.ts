@@ -1942,17 +1942,21 @@ os = "linux"
  * of records with no repository (Jira, wiki and mail) gets the repository of
  * its event: a pull request or an issue gets its own, and another event
  * gets the first repository of the plan. So the checkout of the arms holds
- * the code that the question asks about.
+ * the code that the question asks about. An empty list of gold
+ * repositories (a T5 draft writes `repos: []`) is no list: the sources give
+ * the repositories.
  */
 function reposOf(twin: Twin, task: Task, sources: readonly string[]) {
   const gold = (
-    task.gold.repos ?? [
-      ...new Set(
-        sources
-          .filter((system) => system !== "chat")
-          .flatMap((system) => system.split(":")[1] ?? []),
-      ),
-    ]
+    task.gold.repos?.length
+      ? task.gold.repos
+      : [
+          ...new Set(
+            sources
+              .filter((system) => system !== "chat")
+              .flatMap((system) => system.split(":")[1] ?? []),
+          ),
+        ]
   ).map((name) => `${twin.owner}/${name}`)
   if (gold.length > 0 || task.family !== "T5") return gold
   const repo =

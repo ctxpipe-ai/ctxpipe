@@ -618,6 +618,26 @@ describe("the build of T5 trails", () => {
           trail(104, "https://github.com/zulip/zulip/issues/8"),
           trail(105, "https://github.com/zulip/zulip/issues/9"),
           trail(106, "https://github.com/zulip/zulip/issues/10"),
+          // The drafter names no gold repository (`repos: []`), but a gold
+          // pull request is in another repository: that one is checked out.
+          {
+            ...task(
+              "zulip-t5-zulip-107",
+              "T5",
+              [...shared, "github/pulls/zulip/zulip-flutter/9--1.md"],
+              { repos: [] },
+            ),
+            evidence: [
+              ...trail(107, "").evidence,
+              {
+                ref: "github/pulls/zulip/zulip-flutter/9--1.md",
+                kind: "pulls",
+                url: "https://github.com/zulip/zulip-flutter/pull/9",
+                text: "Evidence text.",
+              },
+            ],
+            events: ["https://github.com/zulip/zulip/issues/11"],
+          },
         ],
         dropped: [],
         spentUsd: {},
@@ -641,7 +661,7 @@ describe("the build of T5 trails", () => {
       readFileSync(join(out, "dataset.json"), "utf8"),
     ) as { tasks: { id: string; split: string; repos: string[] }[] }
     expect(manifest.tasks.map(({ split }) => split)).toEqual(
-      Array(6).fill("dev"),
+      Array(7).fill("dev"),
     )
     expect(
       Object.fromEntries(manifest.tasks.map(({ id, repos }) => [id, repos])),
@@ -649,6 +669,7 @@ describe("the build of T5 trails", () => {
       "zulip-t5-zulip-101": ["zulip/zulip-flutter"],
       "zulip-t5-zulip-102": ["zulip/zulip"],
       "zulip-t5-zulip-103": ["zulip/zulip"],
+      "zulip-t5-zulip-107": ["zulip/zulip-flutter"],
     })
   })
 })
