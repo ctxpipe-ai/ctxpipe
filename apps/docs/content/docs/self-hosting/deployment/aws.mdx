@@ -224,7 +224,9 @@ The first upgrade to a version with the code indexer sandbox runs the
 codesearch task as root, and gives only the codesearch task role EFS root
 access. CloudFormation replaces the codesearch EFS access point, because it
 has no fixed POSIX user now. The file system stays. You do not need to do
-anything.
+anything. From this version, each deploy stops the old codesearch task before
+it starts the new one, so two codesearch tasks never share the volume. Code
+search and indexing are down for a short time at each deploy.
 
 Version 4.0.0 removes the Neptune cluster of earlier versions. CloudFormation
 keeps a final snapshot of it, but ctxpipe does not use that data. ClickHouse

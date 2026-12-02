@@ -67,3 +67,34 @@ printf index > "$output"
   const scipUid = JOB_UID_PARTS.scip.first
   expect(await processesOf(scipUid)).toEqual([])
 })
+
+// The job writes an output beside the checkout in its job folder, and the
+// broker moves it back before the run returns. scip-ruby exits with 100 when
+// it found errors in the code but wrote the full index: the moved index
+// counts.
+it("accepts exit 100 of scip-ruby when its index came back from the job folder", async () => {
+  const checkoutPath = repoCheckoutPath("org_setsid", "repo_ruby", "main")
+  const bin = join(checkoutPath, ".bin")
+  await mkdir(bin, { recursive: true })
+  await writeFile(
+    join(bin, "scip-ruby"),
+    `#!/bin/sh
+for output do :; done
+printf index > "$output"
+exit 100
+`,
+  )
+  await chmod(join(bin, "scip-ruby"), 0o755)
+  const shardPath = `${dirname(checkoutPath)}/main.ruby.scip`
+
+  await runScipIndexer({
+    orgId: "org_setsid",
+    repoId: "repo_ruby",
+    indexerId: "ruby",
+    checkoutPath,
+    shardPath,
+    env: { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin` },
+  })
+
+  expect(await readFile(shardPath, "utf8")).toBe("index")
+})
