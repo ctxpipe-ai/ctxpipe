@@ -251,7 +251,11 @@ describe("the task provider of the CDK", () => {
     // task of the provider, so it cannot show two pages). The second page is
     // the recorded answer.
     const stopCluster = stopped.task.clusterArn
-    const firstTask = stopped.task.taskArn.replace(/\d$/, "9")
+    const firstTask = stopped.task.taskArn.replace(
+      /[^/]+$/,
+      "ffffffffffffffffffffffffffffffff",
+    )
+    expect(firstTask).not.toBe(stopped.task.taskArn)
     listPages.push({ taskArns: [firstTask], nextToken: "page-2" })
     const { exports } = load(onEventSource("codesearch-old-data", stopping))
     await exports["onEvent"]?.({
