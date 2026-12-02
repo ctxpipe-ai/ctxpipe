@@ -54,13 +54,15 @@ it("records the peak memory of each indexer job on a span", async () => {
   await mkdir(join(directory, "shards"))
   const sandbox: SandboxRunner = async (job) => {
     writeFileSync(job.argv.at(-1) as string, "index")
-    return {
+    const result = {
       exitCode: 0,
       stdout: "",
       stderr: "",
       overMemoryLimit: false,
       peakRssMb: 3072,
     }
+    await job.collect?.(result)
+    return result
   }
   try {
     await runScipIndexer({

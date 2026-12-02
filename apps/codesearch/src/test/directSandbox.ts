@@ -26,11 +26,13 @@ export async function runDirect(job: SandboxJob): Promise<SandboxResult> {
     new Response(subprocess.stderr).text(),
     subprocess.exited,
   ])
-  return {
+  const result = {
     exitCode,
     stdout: stdout.slice(-tailBytes),
     stderr: stderr.slice(-tailBytes),
     overMemoryLimit: false,
     peakRssMb: 0,
   }
+  await job.collect?.(result)
+  return result
 }

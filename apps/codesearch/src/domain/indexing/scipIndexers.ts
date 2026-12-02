@@ -82,13 +82,13 @@ import {
  * Python runs pyrefly with a run config (`runPythonIndexer`). C# and C/C++
  * skip in the checkout sandbox (`runScipIndexer`).
  */
-type Unsupported = "python" | "dotnet" | "clang"
+type NoDirectArgv = "python" | "dotnet" | "clang"
 
 /**
  * Direct upstream SCIP indexer CLIs. These commands run from the checkout root.
  *
- * - Go, Java, Clang, Ruby, and .NET are the scip-code / Sourcegraph
- *   indexers.
+ * - Go, Java and Ruby are the scip-code / Sourcegraph indexers. Clang and
+ *   .NET skip in the checkout sandbox (`runScipIndexer`).
  * - TypeScript uses scip-tsrs (packages/scip-tsrs, ADR-077). A project with
  *   `.svelte` files uses scip-typescript (`indexTypeScriptProject`).
  * - Python uses `pyrefly check --report-scip`, with a run config that
@@ -103,7 +103,7 @@ type Unsupported = "python" | "dotnet" | "clang"
  * package, and scip-go once for each Go module.
  */
 export const SCIP_INDEXER_ARGV: Readonly<
-  Record<Exclude<ScipIndexerId, Unsupported>, readonly string[]>
+  Record<Exclude<ScipIndexerId, NoDirectArgv>, readonly string[]>
 > = {
   go: ["scip-go", "index"],
   typescript: ["scip-tsrs", "index"],
@@ -123,7 +123,7 @@ export const SCIP_INDEXER_ARGV: Readonly<
 }
 
 export const SCIP_INDEXER_OUTPUT_FLAG: Readonly<
-  Record<Exclude<ScipIndexerId, Unsupported>, string | null>
+  Record<Exclude<ScipIndexerId, NoDirectArgv>, string | null>
 > = {
   go: "--output",
   typescript: "--output",
@@ -341,6 +341,7 @@ async function runIndexerSubprocess(
         },
         rssLimitMb: input.rssLimitMb,
         outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
+        collect: () => moveOutputsBack(outputs),
       }),
     )
   } catch (error) {
@@ -351,13 +352,12 @@ async function runIndexerSubprocess(
       { cause: error },
     )
   }
-  await moveOutputsBack(outputs)
 
   const { exitCode, stdout, stderr } = result
   span.setAttributes({
     "process.exit.code": exitCode,
     // The peak memory of the job, for the ingestion profile.
-    "scip.process.max_rss_mb": result.peakRssMb,
+    "scip.process.max_rss_mb": Math.round(result.peakRssMb),
   })
   if (result.overMemoryLimit) {
     tryEmitIndexEvent("codesearch.index.memory_exceeded", {

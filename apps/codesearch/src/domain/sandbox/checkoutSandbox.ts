@@ -20,7 +20,7 @@
  * new job starts. The restart ends each process of the container, and the
  * recovery at the next lock gives each file of a job uid back to root.
  */
-import { mkdir, readdir, readFile } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { REPO_CACHE_DIR } from "../../config/paths.js"
@@ -73,6 +73,13 @@ export type SandboxJob = {
   rssLimitMb?: number
   /** Keep at most this many bytes of the end of stdout and of stderr. */
   outputTailBytes?: number
+  /**
+   * Reads the outputs of the job after the walk back to root, while the job
+   * still holds its uid and so the volume lock. A start of another task on
+   * the volume removes job folders under that lock, so it cannot remove the
+   * outputs before the broker has read them.
+   */
+  collect?: (result: SandboxResult) => Promise<void>
 }
 
 export type SandboxResult = {
@@ -121,9 +128,13 @@ export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
       fatal = result
       return onFatal(result)
     }
-    await pool.give(uid)
-    if (result instanceof Error) throw result
-    return result
+    try {
+      if (result instanceof Error) throw result
+      await job.collect?.(result)
+      return result
+    } finally {
+      await pool.give(uid)
+    }
   }
 }
 
@@ -132,6 +143,9 @@ async function runJob(
   job: SandboxJob,
   uid: number,
 ): Promise<SandboxResult> {
+  // A start of another task on the volume can remove a job folder before
+  // the job got its uid: fail the job, never run it without its folder.
+  for (const path of job.write) await lstat(path)
   await giveToJob(job.write, uid)
   const wrapper = startWrapper(binary, job, uid)
   const status = await wrapper.exited
@@ -238,20 +252,25 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
 
   let overMemoryLimit = false
   let peakRssMb = 0
-  const watch = setInterval(() => {
-    void rssOfUid(uid).then((mb) => {
-      peakRssMb = Math.max(peakRssMb, mb)
-      if (
-        job.rssLimitMb !== undefined &&
-        mb > job.rssLimitMb &&
-        !overMemoryLimit
-      ) {
-        overMemoryLimit = true
-        // The wrapper ends the job and runs its reaper.
-        child.kill("SIGTERM")
-      }
-    })
-  }, 200)
+  // Only a SCIP job has a memory limit and reports its peak memory: the
+  // other jobs do not scan /proc.
+  const watch =
+    job.kind !== "scip"
+      ? undefined
+      : setInterval(() => {
+          void rssOfUid(uid).then((mb) => {
+            peakRssMb = Math.max(peakRssMb, mb)
+            if (
+              job.rssLimitMb !== undefined &&
+              mb > job.rssLimitMb &&
+              !overMemoryLimit
+            ) {
+              overMemoryLimit = true
+              // The wrapper ends the job and runs its reaper.
+              child.kill("SIGTERM")
+            }
+          })
+        }, 200)
 
   const exit = new Promise<void>((resolve, reject) => {
     child.on("error", reject)
@@ -380,7 +399,12 @@ function exitOnSandboxFatal(error: SandboxFatalError): Promise<never> {
       message: "checkout sandbox: codesearch exits",
       error: error.message,
     })
-    await flushEvlog().catch(() => {})
+    // Bounded: running jobs keep their uids until the exit, and another task
+    // on the volume can take the lost volume lock meanwhile.
+    await Promise.race([
+      flushEvlog().catch(() => {}),
+      new Promise((done) => setTimeout(done, 2_000)),
+    ])
     process.exit(1)
   })()
   return exiting
