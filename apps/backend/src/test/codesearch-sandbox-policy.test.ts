@@ -15,7 +15,8 @@ describe("the codesearch sandbox in the backend", () => {
     for (const file of await readdir(src, { recursive: true })) {
       if (!/\.ts$/.test(file)) continue
       const text = await readFile(join(src, file), "utf8")
-      if (/test\/directSandbox\.js"/.test(text)) found.push(`${file} imports`)
+      // A codesearch test helper can set the start path when it loads.
+      if (/codesearch\/src\/test\//.test(text)) found.push(`${file} imports`)
       if (/\buseSandboxRunner\(/.test(text)) found.push(`${file} sets`)
     }
     expect(found.sort()).toEqual([
