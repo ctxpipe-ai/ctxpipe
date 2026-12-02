@@ -6,7 +6,16 @@ import {
   readdirSync,
   readlinkSync,
 } from "node:fs"
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { createServer, type Server } from "node:net"
 import { dirname, join } from "node:path"
 
@@ -38,6 +47,7 @@ import {
   scipLangShardPath,
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
+import { runInCheckoutSandbox } from "../sandbox/checkoutSandbox.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
@@ -434,4 +444,91 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
     },
     120_000,
   )
+})
+
+describe("symlinks of a checkout into another scope", () => {
+  // Each read prints one line: `ESCAPE` when it works, `refused` when not.
+  const reads = [
+    "cat file-link",
+    "cat folder-link/secret.txt",
+    "ls folder-link",
+    "cat open-link",
+  ]
+    .map(
+      (read) =>
+        `if ${read} >/dev/null 2>&1; then echo 'ESCAPE ${read}'; else echo 'refused ${read}'; fi`,
+    )
+    .join("; ")
+
+  const openFolders: string[] = []
+  afterAll(async () => {
+    for (const folder of openFolders)
+      await rm(folder, { recursive: true, force: true })
+  })
+
+  /**
+   * The attacker checkout with a file link and a folder link to the victim,
+   * and a link to a file that the file modes let each user read, so that only
+   * Landlock can refuse it.
+   */
+  async function linkedCheckout(): Promise<string> {
+    const checkoutPath = await writeFixture({ "README.md": "links\n" })
+    await symlink(
+      join(victimCheckout, "secret.txt"),
+      join(checkoutPath, "file-link"),
+    )
+    await symlink(victimCheckout, join(checkoutPath, "folder-link"))
+    const open = await mkdtemp("/tmp/symlink-trap-")
+    openFolders.push(open)
+    await chmod(open, 0o755)
+    await writeFile(join(open, "open.txt"), SECRET)
+    await chmod(join(open, "open.txt"), 0o644)
+    await symlink(join(open, "open.txt"), join(checkoutPath, "open-link"))
+    return checkoutPath
+  }
+
+  it("reads through the links outside the sandbox", async () => {
+    const checkoutPath = await linkedCheckout()
+
+    const control = spawnSync("sh", ["-c", reads], {
+      cwd: checkoutPath,
+      encoding: "utf8",
+    })
+
+    expect(control.stdout.trim().split("\n")).toEqual([
+      "ESCAPE cat file-link",
+      "ESCAPE cat folder-link/secret.txt",
+      "ESCAPE ls folder-link",
+      "ESCAPE cat open-link",
+    ])
+  })
+
+  // The skip of the indexers is the first layer. This job runs with no skip,
+  // as a SCIP job of the attacker scope, so only the sandbox stops the reads.
+  it("refuses each read through the links in a SCIP job of the sandbox", async () => {
+    const checkoutPath = await linkedCheckout()
+    const scopeGid = await prepareRepositoryScope(
+      attacker.orgId,
+      attacker.repoId,
+    )
+
+    const result = await runInCheckoutSandbox({
+      kind: "scip",
+      orgId: attacker.orgId,
+      scopeGid,
+      read: [],
+      write: [checkoutPath],
+      argv: ["sh", "-c", reads],
+      cwd: checkoutPath,
+      env: { PATH: "/usr/bin:/bin" },
+    })
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.trim().split("\n")).toEqual([
+      "refused cat file-link",
+      "refused cat folder-link/secret.txt",
+      "refused ls folder-link",
+      "refused cat open-link",
+    ])
+  })
 })
