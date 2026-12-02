@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -382,7 +383,8 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
     assert.ok(at(file), file)
   // The Storybook config that buildIndex loads decides which stories exist,
   // so a change to it is a definition of checks. A committed package folder,
-  // or a link with that name, gives a full run.
+  // or a link with that name, in a folder that the listing loads a package
+  // through gives a full run.
   assert.deepEqual(
     decideMode({
       config: pinned,
@@ -437,6 +439,117 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
     jobs["merge-gate-llm"].if,
     /needs\.merge-gate-manifest\.outputs\.definitions != 'true'/,
   )
+})
+
+test("a committed node_modules folder gives a full run only in a folder that a gate step can load a package through, and elsewhere the key of each check that can load it holds it", async () => {
+  // Node loads a bare import only from the node_modules folder of the folder
+  // of the importing file and of each parent folder, by the real path of the
+  // file. Thus a node_modules folder changes only what the code below its
+  // parent folder loads. When that code is not a gate input, a PR can change
+  // it directly, and that is a lane input too. So only the folders of the
+  // gate inputs and their parents matter. The code that a gate step runs from
+  // the checkout is in them: the listing (a test above keeps its files gate
+  // inputs), toolchain.mjs and the local actions. The gate code of the base
+  // revision runs from $RUNNER_TEMP, outside the checkout.
+  const tracked = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((file) => file && !/(?:^|\/)node_modules(?:\/|$)/.test(file))
+  // `read` gives the base revision a folder at each path (`git show` of a
+  // tree), or no path at all.
+  const folderInBase = () => "tree HEAD^1:x\n\nx\n"
+  const noPathInBase = () => {
+    throw new Error("fatal: path does not exist in HEAD^1")
+  }
+  const mode = (path, read = folderInBase) =>
+    decideMode({ config: pinned, event: "pull_request", fork: false, changed: [path], read })
+  const gateInput = (path) => {
+    if (path === ciYaml) return true
+    const decided = mode(path)
+    return (
+      decided.mode === "full" ||
+      [decided.gateInputs, decided.runner, decided.definitions].some((list) =>
+        list?.includes(path),
+      )
+    )
+  }
+  const inputs = tracked.filter(gateInput)
+  assert.ok(inputs.includes("scripts/checks/list.mjs"), "the walk finds the gate inputs")
+  // The folders of these files and their parents.
+  const folders = (files) => {
+    const out = new Set()
+    for (const file of files) {
+      const parts = file.split("/").slice(0, -1)
+      for (let i = parts.length; i >= 0; i--) out.add(parts.slice(0, i).join("/"))
+    }
+    return out
+  }
+  const gateFolders = folders(inputs)
+  // No link is on the path of a gate input, so its real folders are these. A
+  // PR that puts a link there changes the path of a gate input, and that
+  // gives a full run.
+  const realRoot = realpathSync(root)
+  for (const file of inputs)
+    assert.equal(realpathSync(join(root, file)), join(realRoot, file), file)
+  // In each folder of the tree, a committed package folder, or a link with
+  // that name, gives a full run exactly when a gate step can load a package
+  // through it. Elsewhere it is a lane input when the base revision has the
+  // package folder, such as the committed test fixtures of scip-tsrs. A new
+  // package folder gives the full run once: no key holds it yet. A link named
+  // node_modules that points out of its folder (to a gate folder, or out of
+  // the checkout) is a new package folder too, and later it changes only what
+  // the code of its own folder loads. Git writes no file through a link, so a
+  // PR cannot add a file below one.
+  for (const folder of folders(tracked)) {
+    const at = folder ? `${folder}/node_modules` : "node_modules"
+    for (const path of [at, `${at}/x/index.js`, `${at}/x/node_modules/y/index.js`]) {
+      const full = { mode: "full", reason: `gate inputs changed: ${path}` }
+      assert.deepEqual(
+        mode(path),
+        gateFolders.has(folder) ? full : { mode: "select", reason: "shadow" },
+        path,
+      )
+      assert.deepEqual(mode(path, noPathInBase), full, path)
+      // A link or a file at that path in the base revision is no folder.
+      assert.deepEqual(mode(path, () => "../elsewhere"), full, path)
+    }
+    // A new package folder in a known one gives the full run too.
+    const nested = `${at}/x/node_modules/y/index.js`
+    assert.deepEqual(
+      mode(nested, (folder) => (folder === at ? folderInBase() : noPathInBase())),
+      { mode: "full", reason: `gate inputs changed: ${nested}` },
+      nested,
+    )
+  }
+  // A lane input selects only the checks whose key holds it. The selector
+  // widens a lane for an uncovered file only when the file is not code, and a
+  // trace records no node_modules path. Thus each committed package folder
+  // outside the gate folders is below a `/**` input of a check, and of each
+  // check whose file is below its parent folder (such a check can load it).
+  // A new file in the folder then matches the same inputs.
+  const { listChecks } = await import("../checks/families.mjs")
+  const { checks } = await listChecks()
+  const holds = (check, folder) =>
+    check.inputs.some(
+      (input) => input.endsWith("/**") && `${folder}/`.startsWith(input.slice(0, -2)),
+    )
+  const committed = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((file) => /(?:^|\/)node_modules\//.test(file))
+  const packageFolders = new Set(
+    committed.map((path) => /^(?:[^/]+\/)*?node_modules(?=\/)/.exec(path)[0]),
+  )
+  assert.ok(packageFolders.size, "the walk finds the committed package folders")
+  for (const packageFolder of packageFolders) {
+    const folder = packageFolder.slice(0, -"/node_modules".length)
+    if (gateFolders.has(folder)) continue
+    assert.ok(
+      checks.some((check) => holds(check, packageFolder)),
+      packageFolder,
+    )
+    for (const check of checks)
+      if (check.file.startsWith(`${folder}/`))
+        assert.ok(holds(check, packageFolder), `${check.id}: ${packageFolder}`)
+  }
 })
 
 test("a data file that only its own check reads is a lane input; one that the listing or a runner reads gives a full run", async () => {
