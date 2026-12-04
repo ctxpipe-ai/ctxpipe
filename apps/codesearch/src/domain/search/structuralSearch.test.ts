@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join, relative } from "node:path"
+import { dirname, join } from "node:path"
 import { Readable } from "node:stream"
 
 import { afterAll, describe, expect, it, vi } from "vitest"
@@ -588,11 +588,9 @@ describe("a search of one metavariable", () => {
         paths: [join(checkoutPath, "in")],
         limit: 1000,
       })
-      expect(
-        new Set(
-          matches.map((match) => relative(checkoutPath, String(match.file))),
-        ),
-      ).toEqual(new Set(["in/a.sh"]))
+      expect(new Set(matches.map((match) => String(match.file)))).toEqual(
+        new Set(["in/a.sh"]),
+      )
     } finally {
       vi.unstubAllGlobals()
     }
@@ -898,9 +896,7 @@ printf '%s\n' '${line("want/y.sh").trim()}'
         paths: [checkoutPath],
         limit: 10,
       })
-      expect(
-        matches.map((match) => relative(checkoutPath, String(match.file))),
-      ).toEqual(["want/y.sh"])
+      expect(matches.map((match) => String(match.file))).toEqual(["want/y.sh"])
     } finally {
       vi.unstubAllGlobals()
       rmSync(fake, { recursive: true, force: true })
@@ -939,9 +935,7 @@ printf '%s\n' '${line("want/y.sh").trim()}'
         paths: [checkoutPath],
         limit: 10,
       })
-      expect(
-        matches.map((match) => relative(checkoutPath, String(match.file))),
-      ).toEqual(["want/y.sh"])
+      expect(matches.map((match) => String(match.file))).toEqual(["want/y.sh"])
     } finally {
       vi.unstubAllGlobals()
       rmSync(fake, { recursive: true, force: true })
@@ -979,9 +973,9 @@ printf '%s\n' '${line("want/y.sh").trim()}'
         paths: [checkoutPath],
         limit: 10,
       })
-      expect(
-        matches.map((match) => relative(checkoutPath, String(match.file))),
-      ).toEqual(Array.from({ length: 10 }, () => "big/x.sh"))
+      expect(matches.map((match) => String(match.file))).toEqual(
+        Array.from({ length: 10 }, () => "big/x.sh"),
+      )
     } finally {
       vi.unstubAllGlobals()
       rmSync(fake, { recursive: true, force: true })
