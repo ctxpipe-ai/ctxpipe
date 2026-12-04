@@ -153,7 +153,8 @@ export class TaskDefinitionsConstruct extends Construct {
     codesearchTask.taskRole.addToPrincipalPolicy(
       new iam.PolicyStatement({
         // ClientRootAccess: the root broker changes the owners of the files
-        // of the sandbox jobs (ADR-079, decision 2).
+        // of the sandbox jobs (ADR-079, decision 2). Without it, EFS maps
+        // root to an anonymous user, and no owner change works.
         actions: [
           "elasticfilesystem:ClientMount",
           "elasticfilesystem:ClientWrite",

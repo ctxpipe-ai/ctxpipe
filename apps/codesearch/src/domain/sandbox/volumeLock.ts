@@ -1,11 +1,12 @@
 /**
  * The volume lock of the checkout sandbox (ADR-079, decision 2).
  *
- * Two codesearch tasks can share one data volume during a rolling deploy,
- * and each has its own job uid pool. A task holds an exclusive `flock` on
- * `<data>/.codesearch-lock` while it has a pool uid in use or runs the
- * recovery, so the pools of two tasks are never in use at the same time.
- * EFS supports the lock (NFSv4.1).
+ * A deploy never runs two codesearch tasks on one data volume: it stops the
+ * old task first. The lock is a second guard, for a host that starts a
+ * second task by mistake, and each task has its own job uid pool. A task
+ * holds an exclusive `flock` on `<data>/.codesearch-lock` while it has a
+ * pool uid in use or runs the recovery, so the pools of two tasks are never
+ * in use at the same time. EFS supports the lock (NFSv4.1).
  *
  * A `flock` child process holds the lock. It ends when its stdin closes, also
  * when codesearch itself ends, and the kernel frees the lock with it.

@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { afterAll, afterEach, expect, it, vi } from "vitest"
 
-import { runScipIndexerDirect as runScipIndexer } from "../../test/directSandbox.js"
+import { runDirect } from "../../test/directSandbox.js"
 
 // The indexer cache is the sibling `indexer-cache` of REPO_CACHE_DIR, which
 // paths.ts reads when it is imported.
@@ -14,6 +14,11 @@ vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
 
 const { indexerScopeDir, repositoryJobsDir } =
   await import("../../config/paths.js")
+const { runScipIndexer } = await import("./scipIndexers.js")
+const { useSandboxRunner } = await import("../sandbox/checkoutSandbox.js")
+// The indexers of these tests run directly, not in the checkout sandbox:
+// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
+useSandboxRunner(runDirect)
 
 const jobsDir = repositoryJobsDir("org_a", "repo_a")
 const cacheDir = join(indexerScopeDir("org_a", "repo_a"), "cache")

@@ -13,7 +13,13 @@ import { join } from "node:path"
 
 import { expect, it } from "vitest"
 
-import { runScipIndexerDirect as runScipIndexer } from "../../test/directSandbox.js"
+import { runDirect } from "../../test/directSandbox.js"
+import { useSandboxRunner } from "../sandbox/checkoutSandbox.js"
+import { runScipIndexer } from "./scipIndexers.js"
+
+// The indexers of these tests run directly, not in the checkout sandbox:
+// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
+useSandboxRunner(runDirect)
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const exists = async (path: string) =>
