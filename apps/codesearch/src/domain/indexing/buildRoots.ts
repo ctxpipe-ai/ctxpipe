@@ -5,6 +5,7 @@ import { parse } from "yaml"
 import { z } from "zod"
 
 import {
+  inCheckoutFolder,
   readCheckoutText,
   readContainedDirectory,
   replaceCheckoutFile,
@@ -192,11 +193,20 @@ export async function writeDartPackageConfigs(
   const written: Array<{ toolDir: string; madeToolDir: boolean }> = []
   const cleanup = async () => {
     for (const { toolDir, madeToolDir } of written) {
+      // A job wrote the checkout: each removal stays in it.
       if (madeToolDir) {
-        await rm(toolDir, { recursive: true, force: true })
+        await inCheckoutFolder(checkoutPath, toolDir, (path) =>
+          rm(path, { recursive: true, force: true }),
+        )
       } else {
-        await rm(join(toolDir, "package_config.json"), { force: true })
-        await rmdir(toolDir).catch(() => undefined)
+        await inCheckoutFolder(
+          checkoutPath,
+          join(toolDir, "package_config.json"),
+          (path) => rm(path, { force: true }),
+        )
+        await inCheckoutFolder(checkoutPath, toolDir, (path) =>
+          rmdir(path).catch(() => undefined),
+        )
       }
     }
   }

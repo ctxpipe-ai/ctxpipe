@@ -120,6 +120,26 @@ export async function resolveContainedRealPath(
 }
 
 /**
+ * Runs `change` on a path that the broker made in a checkout, after a job
+ * wrote the checkout. The job can replace a folder on the path with a
+ * symlink, and a change by root would follow it out of the checkout. So
+ * `change` runs only when the real path of the parent folder is that folder
+ * itself, in the checkout. The caller holds the checkout lock, so no job
+ * writes the checkout meanwhile.
+ */
+export async function inCheckoutFolder(
+  checkoutPath: string,
+  path: string,
+  change: (path: string) => Promise<unknown>,
+): Promise<void> {
+  const base = await realpath(checkoutPath)
+  const parent = join(base, relative(checkoutPath, dirname(path)))
+  if (parent !== base && !parent.startsWith(`${base}${sep}`)) return
+  if ((await realpath(parent).catch(() => undefined)) !== parent) return
+  await change(join(parent, basename(path)))
+}
+
+/**
  * Finds each symlink in the checkout whose target is outside the checkout,
  * with the rule of `resolveContainedRealPath`. A symlink whose target does
  * not exist is checked with its target as the kernel would resolve it: each

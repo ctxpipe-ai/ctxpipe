@@ -10,6 +10,7 @@ import {
 import { dirname, join, posix, relative, resolve, sep } from "node:path"
 
 import {
+  inCheckoutFolder,
   readCheckoutText,
   readContainedDirectory,
   readContainedFile,
@@ -198,7 +199,11 @@ export async function prepareTypeScriptWorkspace(
   const created: string[] = []
   const cleanup = async () => {
     await Promise.all(
-      created.map((path) => rm(path, { recursive: true, force: true })),
+      created.map((path) =>
+        inCheckoutFolder(checkoutPath, path, (real) =>
+          rm(real, { recursive: true, force: true }),
+        ),
+      ),
     )
   }
   try {
