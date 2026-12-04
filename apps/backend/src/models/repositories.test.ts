@@ -90,7 +90,6 @@ describe("pruneGithubConnectionRepositoriesNotInGitUrls", () => {
       {
         orgId,
         repositoryId: "repo_drop_a",
-        repoName: "repo_drop_a",
         zoektRepoId: 1,
       },
       expect.any(Object),
@@ -99,7 +98,6 @@ describe("pruneGithubConnectionRepositoriesNotInGitUrls", () => {
       {
         orgId,
         repositoryId: "repo_drop_b",
-        repoName: "repo_drop_b",
         zoektRepoId: 1,
       },
       expect.any(Object),
@@ -167,7 +165,6 @@ describe("deleteRepository", () => {
     expect(notifyCodesearchRepositoryDeletedMock).toHaveBeenCalledWith({
       orgId,
       repositoryId,
-      repoName: "ctxpipe",
       zoektRepoId: 9,
     })
     const codesearchCallOrder =

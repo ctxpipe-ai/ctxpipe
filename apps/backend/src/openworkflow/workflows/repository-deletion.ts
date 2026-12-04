@@ -16,7 +16,6 @@ const repositoryDeletionInputSchema = z.object({
   repositoryId: z.string().min(1),
   orgId: z.string().min(1),
   /** Optional hints so codesearch purge can run if prepare resumes as not-found. */
-  repoName: z.string().min(1).optional(),
   zoektRepoId: z.number().int().positive().optional(),
 })
 
@@ -111,16 +110,14 @@ export const repositoryDeletion = defineWorkflow(
             deleted,
           })
 
-          const repoName = prepared.name ?? input.repoName ?? null
           const zoektRepoId = prepared.zoektRepoId ?? input.zoektRepoId ?? null
 
-          if (repoName != null && zoektRepoId != null && zoektRepoId > 0) {
+          if (zoektRepoId != null && zoektRepoId > 0) {
             await step.run({ name: "purge-codesearch" }, () =>
               wls("purge-codesearch", () =>
                 notifyCodesearchRepositoryDeleted({
                   orgId: input.orgId,
                   repositoryId: input.repositoryId,
-                  repoName,
                   zoektRepoId,
                 }),
               ),
@@ -134,7 +131,7 @@ export const repositoryDeletion = defineWorkflow(
               "repository-deletion.purge-codesearch.skipped",
               {
                 repositoryId: input.repositoryId,
-                reason: "missing repoName or zoektRepoId",
+                reason: "missing zoektRepoId",
               },
             )
           }

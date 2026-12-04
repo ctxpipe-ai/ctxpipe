@@ -66,7 +66,6 @@ function logDeletionPhase(
 export async function notifyCodesearchRepositoryDeleted(params: {
   orgId: string
   repositoryId: string
-  repoName: string
   zoektRepoId: number
 }): Promise<void> {
   assertNotInOrgDbContext()
@@ -87,7 +86,6 @@ export async function notifyCodesearchRepositoryDeleted(params: {
           },
           body: JSON.stringify({
             zoektRepoId: params.zoektRepoId,
-            repoName: params.repoName,
           }),
         })
         if ([502, 503, 504].includes(response.status)) {
@@ -128,7 +126,6 @@ export async function notifyCodesearchRepositoryDeleted(params: {
 
 type RepositoryDeletionPrepareResult = {
   found: boolean
-  name: string | null
   zoektRepoId: number | null
   stats: RetractionStats
 }
@@ -136,7 +133,6 @@ type RepositoryDeletionPrepareResult = {
 type RepositoryPostgresPurgeResult = {
   deleted: boolean
   alreadyGone: boolean
-  name: string | null
   zoektRepoId: number | null
   stats: RetractionStats
 }
@@ -165,7 +161,6 @@ export async function prepareRepositoryDeletionPostgres(params: {
   const [row] = await db
     .select({
       id: repositories.id,
-      name: repositories.name,
       zoektRepoId: repositoryCheckouts.zoektRepoId,
     })
     .from(repositories)
@@ -193,7 +188,6 @@ export async function prepareRepositoryDeletionPostgres(params: {
     })
     return {
       found: false,
-      name: null,
       zoektRepoId: null,
       stats: emptyStats(),
     }
@@ -217,7 +211,6 @@ export async function prepareRepositoryDeletionPostgres(params: {
 
   return {
     found: true,
-    name: row.name,
     zoektRepoId: row.zoektRepoId,
     stats,
   }
@@ -272,7 +265,6 @@ export async function purgeRepositoryPostgres(params: {
     return {
       deleted: false,
       alreadyGone: true,
-      name: null,
       zoektRepoId: null,
       stats: prepared.stats,
     }
@@ -282,7 +274,6 @@ export async function purgeRepositoryPostgres(params: {
   return {
     deleted,
     alreadyGone: false,
-    name: prepared.name,
     zoektRepoId: prepared.zoektRepoId,
     stats: prepared.stats,
   }
@@ -314,7 +305,6 @@ export async function purgeOrgDataBeforeAuthDelete(
     const repoRows = await db
       .select({
         id: repositories.id,
-        name: repositories.name,
         zoektRepoId: repositoryCheckouts.zoektRepoId,
       })
       .from(repositories)
@@ -354,7 +344,6 @@ export async function purgeOrgDataBeforeAuthDelete(
     await notifyCodesearchRepositoryDeleted({
       orgId,
       repositoryId: r.id,
-      repoName: r.name,
       zoektRepoId: r.zoektRepoId,
     })
   }
