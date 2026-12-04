@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import { mkdir, realpath, stat, writeFile } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 
+import picomatch from "picomatch"
+
 import { repositoryJobsDir } from "../../config/paths.js"
 import { childArgv } from "../indexing/childArgv.js"
 import { removeTree } from "../indexing/indexerCache.js"
@@ -44,15 +46,14 @@ export async function resolveStructuralSearchPaths(
   return { checkoutPath: resolvedCheckoutPath as string, paths: resolvedPaths }
 }
 
-/** The files that a rule reads, as its `files` and `ignores`. */
+/** The files that the rule reads, as its `files` and `ignores`. */
 type RuleScope = { files?: string[]; ignores: string[] }
 
 /**
- * The ast-grep globs of one user glob, which matches as a line of
- * .gitignore does, as `--globs` did: a glob with no slash matches a name at
- * any depth, a leading slash anchors it to the checkout, and a negative glob
- * that matches a folder also matches each file in it. In an ast-grep glob,
- * `*` also matches a slash.
+ * The globs of one user glob, which matches as a line of .gitignore does, as
+ * `--globs` did: a glob with no slash matches a name at any depth, a leading
+ * slash anchors it to the checkout, and a negative glob that matches a
+ * folder also matches each file in it.
  */
 function globsOf(glob: string): string[] {
   const negative = glob.startsWith("!")
@@ -64,42 +65,60 @@ function globsOf(glob: string): string[] {
 }
 
 /**
- * The scopes of the rules of a search, for the user globs. The last glob
- * that matches a file decides, as for `--globs`: a file is searched when
- * that glob is positive, and with a positive glob, a file that no glob
- * matches is not searched. So each positive glob gets a rule that ignores
- * each glob after it: a file goes to the rule of its last matching glob, and
- * to no other rule. The `.git` folders are always left out.
+ * Whether the user globs keep a file of the checkout. The last glob that
+ * matches the file decides, as for `--globs`: the file is kept when that
+ * glob is positive, and with a positive glob, a file that no glob matches is
+ * not kept. `*` and `?` do not match a slash.
  */
-function ruleScopes(globs: readonly string[]): RuleScope[] {
-  const git = [".git/**", "**/.git/**"]
-  const positives = globs.flatMap((glob, index) =>
-    glob.startsWith("!") ? [] : [{ glob, index }],
-  )
-  if (positives.length === 0)
-    return [{ ignores: [...globs.flatMap(globsOf), ...git] }]
-  return positives.map(({ glob, index }) => ({
-    files: globsOf(glob),
-    ignores: [...globs.slice(index + 1).flatMap(globsOf), ...git],
+function globFilter(globs: readonly string[]): (path: string) => boolean {
+  const tests = globs.map((glob) => ({
+    negative: glob.startsWith("!"),
+    matches: picomatch(globsOf(glob), { dot: true }),
   }))
+  const positive = tests.some(({ negative }) => !negative)
+  return (path) => {
+    const last = tests.findLast(({ matches }) => matches(path))
+    return last ? !last.negative : !positive
+  }
 }
 
 /**
- * The ast-grep rules of one language, one line each, with `---` between
- * them. A rule is JSON, which YAML reads as it is, so no character of the
- * pattern or of a glob needs quoting.
+ * The scope of the rule of a search: the files that the user globs can keep.
+ * In an ast-grep glob, `*` and `?` also match a slash, so the scope can hold
+ * more files, and `globFilter` decides each match. The rule ignores a
+ * negative glob after the last positive glob only when ast-grep matches it
+ * as `globFilter` does: no `*` but a `**` folder, no `?`, `[` or `{`. The
+ * `.git` folders are always left out.
  */
-function astGrepRules(
+function ruleScope(globs: readonly string[]): RuleScope {
+  const last = globs.findLastIndex((glob) => !glob.startsWith("!"))
+  const exact = (glob: string) =>
+    !/[*?[{]/.test(glob.replace(/(^|\/)\*\*(?=\/|$)/g, "$1"))
+  return {
+    ...(last >= 0 && {
+      files: globs.filter((glob) => !glob.startsWith("!")).flatMap(globsOf),
+    }),
+    ignores: [
+      ...globs
+        .slice(last + 1)
+        .filter(exact)
+        .flatMap(globsOf),
+      ".git/**",
+      "**/.git/**",
+    ],
+  }
+}
+
+/**
+ * The ast-grep rule of one language, in one line. A rule is JSON, which YAML
+ * reads as it is, so no character of the pattern or of a glob needs quoting.
+ */
+function astGrepRule(
   pattern: string,
   language: string,
-  scopes: readonly RuleScope[],
+  scope: RuleScope,
 ): string {
-  return scopes
-    .map(
-      (scope) =>
-        `${JSON.stringify({ id: "structural-search", language, rule: { pattern }, ...scope })}\n`,
-    )
-    .join("---\n")
+  return `${JSON.stringify({ id: "structural-search", language, rule: { pattern }, ...scope })}\n`
 }
 
 /**
@@ -183,6 +202,7 @@ async function parseMatch(
   line: string,
   checkoutPath: string,
   rename: Rename | undefined,
+  keep: (path: string) => boolean,
 ): Promise<StructuralSearchMatch | undefined> {
   const value: unknown = JSON.parse(line)
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -195,6 +215,7 @@ async function parseMatch(
     checkoutPath,
     (value as StructuralSearchMatch).file as string,
   )
+  if (!keep(relative(checkoutPath, file))) return undefined
   const matchPath = await realpath(file)
   assertWithinCheckout(checkoutPath, matchPath)
   // Drop a .git match, because .git/config can hold a clone token.
@@ -282,6 +303,7 @@ async function readMatches(
   limit: number,
   checkoutPath: string,
   rename: Rename | undefined,
+  keep: (path: string) => boolean,
 ): Promise<StructuralSearchMatch[]> {
   const text = (
     await readJobOutputFile(path, MAX_MATCH_FILE_BYTES).catch(
@@ -297,7 +319,7 @@ async function readMatches(
   for (const line of lines) {
     if (matches.length >= limit) break
     if (!line.trim()) continue
-    const match = await parseMatch(line, checkoutPath, rename)
+    const match = await parseMatch(line, checkoutPath, rename, keep)
     if (match) matches.push(match)
   }
   return matches
@@ -371,18 +393,18 @@ export async function runStructuralSearch(input: {
       ? undefined
       : { from: single.fixed.replace(/^\$+/, ""), to: single.name }
   try {
-    const scopes = ruleScopes(input.globs ?? [])
+    const scope = ruleScope(input.globs ?? [])
     if (!single && input.lang) {
       await writeFile(
         join(jobDir, "rules.yml"),
-        astGrepRules(input.pattern, input.lang, scopes),
+        astGrepRule(input.pattern, input.lang, scope),
       )
     } else if (!single) {
       await mkdir(join(jobDir, "check"))
       for (const language of AST_GREP_LANGUAGES)
         await writeFile(
           join(jobDir, "check", `${language}.yml`),
-          astGrepRules(input.pattern, language, scopes),
+          astGrepRule(input.pattern, language, scope),
         )
     }
     const filter = await pathFilter(resolved.checkoutPath, paths)
@@ -425,6 +447,7 @@ export async function runStructuralSearch(input: {
             input.limit,
             resolved.checkoutPath,
             rename,
+            globFilter(input.globs ?? []),
           )
         },
       }),

@@ -774,6 +774,32 @@ describe("the globs and the paths of a search", () => {
     },
   )
 
+  // In a glob, `*` and `?` stop at a slash, as in .gitignore and `--globs`.
+  it.each([
+    [["src/*.ts"], ["src/a.ts"]],
+    [["/src/deep?b.ts"], []],
+    [
+      ["**", "!src/*.ts"],
+      ["lib/c.ts", "src/deep/b.ts"],
+    ],
+    [["!src/*.ts"], ["lib/c.ts", "src/deep/b.ts"]],
+    [
+      ["*.ts", "!lib/*.ts"],
+      ["src/a.ts", "src/deep/b.ts"],
+    ],
+  ])(
+    "matches a star of the globs %j in one folder, and searches %j",
+    async (globs, expected) => {
+      expect(
+        await search(globs, ["."], {
+          "src/a.ts": "call(1)\n",
+          "src/deep/b.ts": "call(2)\n",
+          "lib/c.ts": "call(3)\n",
+        }),
+      ).toEqual(expected)
+    },
+  )
+
   it("gives each match once when two positive globs match a file", async () => {
     expect(await search(["src/**", "**/*.ts"])).toEqual([
       "src/a.js",
