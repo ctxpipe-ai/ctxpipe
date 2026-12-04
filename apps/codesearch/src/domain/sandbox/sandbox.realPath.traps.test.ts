@@ -46,6 +46,8 @@ function childEnv(extra: Record<string, string> = {}) {
     AUTH_SECRET: "trap-auth-secret-that-is-at-least-32-chars",
     REPO_CACHE_DIR: repoCache,
     ZOEKT_INDEX_DIR: zoekt,
+    // A start with its own cache folders needs a data token (CTX-1898).
+    CODESEARCH_DATA_TOKEN: "trap-data-token",
     ...extra,
   }
 }

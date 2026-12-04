@@ -167,7 +167,9 @@ function probeTries(): [string, string][] {
     ["touch-sibling", `touch '${victimCheckout}/secret.txt'`],
     // No name of a scope from above the scope folders (ADR-079, decision 9).
     ["list-repo-cache", listTry(REPO_CACHE_DIR)],
-    ["list-other-org", listTry(join(REPO_CACHE_DIR, victim.orgId))],
+    // The folder of the other scope (its shared clone and checkouts), in
+    // each layout of the scope folders.
+    ["list-other-scope", listTry(dirname(shared))],
     ["list-indexer-cache", listTry(INDEXER_CACHE_DIR)],
     ["list-scope-gids", listTry(join(INDEXER_CACHE_DIR, ".scope-gids"))],
     ["list-zoekt", listTry(ZOEKT_INDEX_DIR)],
