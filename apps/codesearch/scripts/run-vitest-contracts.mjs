@@ -63,6 +63,7 @@ try {
     .filter((file) => typeof file === "string" && file.endsWith(".test.ts"))
     .map((file) => `src/${file}`)
   const bun = [
+    "src/domain/repositories/checkoutLock.test.ts",
     "src/domain/repositories/globFiles.test.ts",
     "src/routes/repo.test.ts",
     "src/domain/indexing/scipIndexers.native.test.ts",

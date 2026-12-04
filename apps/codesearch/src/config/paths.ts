@@ -71,6 +71,13 @@ export function repositoryIndexerCacheDir(
  */
 export const CACHE_LAYOUT_MARKER = join(REPO_CACHE_DIR, ".codesearch-layout")
 
+/**
+ * The lock files of the checkouts (`withCheckoutLock`), in the repository
+ * cache, so that each task on the same volume uses the same files. No org id
+ * starts with `.`, so no repository path uses this name.
+ */
+export const CHECKOUT_LOCKS_DIR = join(REPO_CACHE_DIR, ".checkout-locks")
+
 /** Hot symlink dir for zoekt-webserver: sibling `zoekt-hot` of the cold index. */
 export function zoektHotDirFromIndexDir(indexDir: string): string {
   return join(dirname(indexDir), "zoekt-hot")

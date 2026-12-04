@@ -495,7 +495,7 @@ describe("runScipIndexer", () => {
     },
   )
 
-  // The scan and the run of an indexer hold the checkout mutex together: a
+  // The scan and the run of an indexer hold the checkout lock together: a
   // job of an earlier run on the checkout that adds a link that leaves it
   // ends before the next scan, so the next Python run sees the link and
   // skips.

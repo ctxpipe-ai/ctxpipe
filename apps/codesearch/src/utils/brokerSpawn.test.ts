@@ -116,6 +116,8 @@ describe("the spawn sites of codesearch", () => {
       "domain/indexing/indexerCache.ts",
       // git of the broker, on the shared clone and the checkouts.
       "domain/indexing/phases.ts",
+      // `flock` holds the lock of a checkout.
+      "domain/repositories/checkoutLock.ts",
       "domain/repositories/resolveRef.ts",
       "domain/repositories/sharedCloneConfig.ts",
       "domain/repositories/worktrees.ts",
