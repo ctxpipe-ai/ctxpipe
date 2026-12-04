@@ -65,29 +65,40 @@ function globsOf(glob: string): string[] {
 }
 
 /**
- * Whether the user globs keep a file of the checkout. The last glob that
- * matches the file decides, as for `--globs`: the file is kept when that
- * glob is positive, and with a positive glob, a file that no glob matches is
- * not kept. `*` and `?` do not match a slash.
+ * The program of the job that keeps the matches of the files that the user
+ * globs keep (`<job>/globs.cjs`, see SEARCH_SCRIPT). The last glob that
+ * matches a file decides, as for `--globs`: the file is kept when that glob
+ * is positive, and with a positive glob, a file that no glob matches is not
+ * kept. picomatch compiles the globs here, so `*` and `?` do not match a
+ * slash. A line that is not a match with a file goes through.
  */
-function globFilter(globs: readonly string[]): (path: string) => boolean {
-  const tests = globs.map((glob) => ({
-    negative: glob.startsWith("!"),
-    matches: picomatch(globsOf(glob), { dot: true }),
-  }))
-  const positive = tests.some(({ negative }) => !negative)
-  return (path) => {
-    const last = tests.findLast(({ matches }) => matches(path))
-    return last ? !last.negative : !positive
-  }
+function globFilterProgram(globs: readonly string[]): string {
+  const tests = globs.map((glob) => [
+    glob.startsWith("!"),
+    globsOf(glob).map((path) => picomatch.makeRe(path, { dot: true }).source),
+  ])
+  return [
+    `const tests = ${JSON.stringify(tests)}.map(([negative, sources]) => [negative, sources.map((source) => new RegExp(source))])`,
+    "const positive = tests.some(([negative]) => !negative)",
+    "const keep = (path) => {",
+    "  const last = tests.findLast(([, res]) => res.some((re) => re.test(path)))",
+    "  return last ? !last[0] : !positive",
+    "}",
+    'require("node:readline").createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {',
+    "  let file",
+    "  try { file = JSON.parse(line).file } catch {}",
+    '  if (typeof file !== "string" || keep(file.replace(/^\\.\\//, ""))) process.stdout.write(line + "\\n")',
+    "})",
+    "",
+  ].join("\n")
 }
 
 /**
  * The scope of the rule of a search: the files that the user globs can keep.
  * In an ast-grep glob, `*` and `?` also match a slash, so the scope can hold
- * more files, and `globFilter` decides each match. The rule ignores a
+ * more files, and `globFilterProgram` decides each match. The rule ignores a
  * negative glob after the last positive glob only when ast-grep matches it
- * as `globFilter` does: no `*` but a `**` folder, no `?`, `[` or `{`. The
+ * as `globFilterProgram` does: no `*` but a `**` folder, no `?`, `[` or `{`. The
  * `.git` folders are always left out.
  */
 function ruleScope(globs: readonly string[]): RuleScope {
@@ -202,7 +213,6 @@ async function parseMatch(
   line: string,
   checkoutPath: string,
   rename: Rename | undefined,
-  keep: (path: string) => boolean,
 ): Promise<StructuralSearchMatch | undefined> {
   const value: unknown = JSON.parse(line)
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -215,7 +225,6 @@ async function parseMatch(
     checkoutPath,
     (value as StructuralSearchMatch).file as string,
   )
-  if (!keep(relative(checkoutPath, file))) return undefined
   const matchPath = await realpath(file)
   assertWithinCheckout(checkoutPath, matchPath)
   // Drop a .git match, because .git/config can hold a clone token.
@@ -257,8 +266,10 @@ const MAX_MATCH_FILE_BYTES = 64 * 1024 * 1024
  * `<job>/paths`, only the matches in the requested paths go there: each line
  * of it is the start of the `file` field of a match (`"file":"src/` for a
  * folder, `"file":"src/a.ts"` for a file). Thus the matches outside the
- * paths do not fill the file. The exit code is the one of the search, or
- * 128 + SIGXFSZ when the file is full.
+ * paths do not fill the file. With `<job>/globs.cjs`, node keeps only the
+ * matches of the files that the user globs keep (`globFilterProgram`), for
+ * the same reason. The exit code is the one of the search, or 128 + SIGXFSZ
+ * when the file is full.
  */
 const SEARCH_SCRIPT = `set -u
 job=$1
@@ -289,8 +300,10 @@ if [ -d "$job/check" ]; then
   [ -s "$job/rules.yml" ] || exit 0
 fi
 ulimit -f ${MAX_MATCH_FILE_BYTES / 512}
-if [ -s "$job/paths" ]; then
-  { "$@"; echo $? >"$job/search.code"; } | grep -F -f "$job/paths" >"$job/matches.json"
+if [ -s "$job/paths" ] || [ -s "$job/globs.cjs" ]; then
+  { "$@"; echo $? >"$job/search.code"; } |
+    if [ -s "$job/paths" ]; then grep -F -f "$job/paths"; else cat; fi |
+    if [ -s "$job/globs.cjs" ]; then node "$job/globs.cjs"; else cat; fi >"$job/matches.json"
   code=$?
   if [ "$code" -gt 128 ]; then exit "$code"; fi
   exit "$(cat "$job/search.code")"
@@ -303,7 +316,6 @@ async function readMatches(
   limit: number,
   checkoutPath: string,
   rename: Rename | undefined,
-  keep: (path: string) => boolean,
 ): Promise<StructuralSearchMatch[]> {
   const text = (
     await readJobOutputFile(path, MAX_MATCH_FILE_BYTES).catch(
@@ -319,7 +331,7 @@ async function readMatches(
   for (const line of lines) {
     if (matches.length >= limit) break
     if (!line.trim()) continue
-    const match = await parseMatch(line, checkoutPath, rename, keep)
+    const match = await parseMatch(line, checkoutPath, rename)
     if (match) matches.push(match)
   }
   return matches
@@ -409,6 +421,8 @@ export async function runStructuralSearch(input: {
     }
     const filter = await pathFilter(resolved.checkoutPath, paths)
     if (filter) await writeFile(join(jobDir, "paths"), filter)
+    if (input.globs?.length)
+      await writeFile(join(jobDir, "globs.cjs"), globFilterProgram(input.globs))
     const argv = buildAstGrepArgv({
       ...input,
       rules: join(jobDir, "rules.yml"),
@@ -447,7 +461,6 @@ export async function runStructuralSearch(input: {
             input.limit,
             resolved.checkoutPath,
             rename,
-            globFilter(input.globs ?? []),
           )
         },
       }),
