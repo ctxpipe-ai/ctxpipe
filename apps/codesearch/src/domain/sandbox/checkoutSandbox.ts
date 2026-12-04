@@ -389,7 +389,7 @@ export async function startUnderVolumeLock<T>(
 }
 
 /** The start path of a job: `runInCheckoutSandbox`, or a test stand-in. */
-export type SandboxRunner = (job: SandboxJob) => Promise<SandboxResult>
+type SandboxRunner = (job: SandboxJob) => Promise<SandboxResult>
 
 /**
  * The one start path of each indexer, `zoekt-index` and `ast-grep`. When
@@ -408,9 +408,11 @@ export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
 let startPath: SandboxRunner = runInCheckoutSandbox
 
 /**
- * Sets the start path of each job of this process. Only `createApp` calls
- * it: with `runInCheckoutSandbox`, or with the test stand-in of a backend
- * contract server, whose codesearch is not root and cannot start a sandbox.
+ * Sets the start path of each job of this process: the one test seam of the
+ * sandbox. Only a test calls it, with the stand-in `runDirect` or with a
+ * runner of its own. A process that does not call it starts each job with
+ * `runInCheckoutSandbox`. The policy test in `brokerSpawn.test.ts` refuses a
+ * call outside the tests.
  */
 export function useSandboxRunner(runner: SandboxRunner): void {
   startPath = runner
