@@ -12,7 +12,8 @@
  *
  * A SCIP job and a `zoekt-index` run wait for a free uid of their part.
  * While a uid is in use, the pool holds the volume lock, so that two tasks on
- * one data volume never use their pools at the same time.
+ * one data volume never use their pools at the same time. No deploy runs two
+ * tasks on one volume; the lock guards a host that starts one by mistake.
  */
 
 export type SandboxJobKind = "scip" | "zoekt" | "astgrep"
