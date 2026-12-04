@@ -578,6 +578,9 @@ services:
       DATABASE_URL: postgresql://ctxpipe_app:${POSTGRES_PASSWORD:-ctxpipe}@postgres:5432/${POSTGRES_DB:-ctxpipe}
       AUTH_SECRET: ${AUTH_SECRET:-}
       CODESEARCH_TOKEN_PUBLIC_KEYS: ${CODESEARCH_TOKEN_PUBLIC_KEYS:-}
+      # `pnpm start` writes a random value into .env once (ADR-079, decision
+      # 9). codesearch does not start without it.
+      CODESEARCH_DATA_TOKEN: ${CODESEARCH_DATA_TOKEN:-}
       ZOEKT_WEBSERVER_URL: http://127.0.0.1:6070
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       PORT: "3001"

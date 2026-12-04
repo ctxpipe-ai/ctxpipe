@@ -3,16 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "packageManager": "pnpm@11.28.13",
-  "engines": {
-    "bun": "^1.4.4",
-    "node": "^26"
-  },
   "scripts": {
     "dev": "bash scripts/dev-apps.sh",
     "dev:docs": "pnpm --filter @ctxpipe/docs dev",
     "dev:infra": "docker compose --profile infra up -d",
-    "start": "docker compose --profile deploy up -d",
+    "start": "node scripts/ensure-codesearch-data-token.mjs && docker compose --profile deploy up -d",
     "dev:backend": "pnpm --filter @ctxpipe/backend dev",
     "db:migrate": "pnpm --filter @ctxpipe/backend db:migrate",
     "build": "turbo build",
@@ -53,5 +48,10 @@
     "typescript": "^6.0.3",
     "undici": "^8.13.1",
     "yaml": "^2.8.2"
-  }
+  },
+  "engines": {
+    "bun": "^1.4.4",
+    "node": "^26"
+  },
+  "packageManager": "pnpm@11.28.13"
 }

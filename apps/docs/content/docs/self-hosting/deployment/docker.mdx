@@ -39,7 +39,15 @@ awk '{printf "%s\\n", $0}' codesearch-token.pem
 openssl pkey -in codesearch-token.pem -pubout | awk '{printf "%s\\n", $0}'
 ```
 
-Keep `codesearch-token.pem` out of the repository. Then start the deploy profile:
+Keep `codesearch-token.pem` out of the repository.
+
+codesearch also needs `CODESEARCH_DATA_TOKEN`, a random value of this deploy.
+`pnpm start` runs `node scripts/ensure-codesearch-data-token.mjs`, which
+writes one into `.env` when it has none, and never changes it. Keep it for
+each later deploy. If you start Compose another way, run that script first. codesearch does not start
+without it.
+
+Then start the deploy profile:
 
 ```bash
 pnpm start

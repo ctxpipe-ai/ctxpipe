@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { openSync } from "node:fs"
 import {
   chmod,
@@ -123,6 +124,8 @@ function run(
     onStart?: (pid: number) => void
     // A program that starts the wrapper (its path and the wrapper path come first).
     launcher?: string
+    // More env of the wrapper, as the env of the server holds it.
+    env?: Record<string, string>
   } = {},
 ): Promise<Result> {
   return new Promise((resolve, reject) => {
@@ -138,7 +141,7 @@ function run(
     const spawnOptions = {
       cwd: checkout,
       stdio,
-      env: { ...process.env, DATABASE_URL: secret },
+      env: { ...process.env, DATABASE_URL: secret, ...options.env },
     }
     const child = options.launcher
       ? spawn(options.launcher, [binary, ...args], spawnOptions)
@@ -889,6 +892,108 @@ print(json.dumps({"found": found, "walked": walked}))
       walked: number
     }
     expect(walked).toBeGreaterThan(100)
+    expect(found).toEqual([])
+  }, 300_000)
+
+  it("finds the data token nowhere that it can read", async () => {
+    // The data token (`CODESEARCH_DATA_TOKEN`) lets the layout file of the
+    // start trust the data. A job that learns it can forge that file. The
+    // server keeps it in its env, and the layout file holds it. The probe
+    // looks in its own env and argv, in the environ and cmdline of each
+    // process, in its mount tables, and in each file that it can open below
+    // the paths that it can reach. It gets the token in hex, so that its own
+    // argv does not hold it.
+    const { resetCacheForLayout } =
+      await import("../repositories/layoutReset.js")
+    const { layoutFilePath, scopeKeyPath } =
+      await import("../../config/paths.js")
+    for (const entry of await readdir(ownCheckout))
+      if (entry.startsWith("escape-")) await unlink(join(ownCheckout, entry))
+    const token = `data-token-${randomUUID()}`
+    const layoutFile = layoutFilePath(roots.repoCacheDir)
+    await resetCacheForLayout({ markerPath: layoutFile, dirs: [], token })
+    expect(await readFile(layoutFile, "utf8")).toContain(token)
+    const { uid: jobUid } = await nextJob()
+    await chown(ownJob, jobUid, jobUid)
+    const probe = `
+import json, os, sys
+token = bytes.fromhex(sys.argv[1])
+found = []
+counts = {"processes": 0, "files": 0}
+def check(where, data):
+    if token in data:
+        found.append(where)
+def read(path):
+    with open(path, "rb") as f:
+        return f.read(1 << 20)
+check("env", json.dumps(dict(os.environ)).encode())
+check("argv", json.dumps(sys.argv).encode())
+for pid in os.listdir("/proc"):
+    if not pid.isdigit():
+        continue
+    for name in ("environ", "cmdline"):
+        try:
+            check(name + " " + pid, read("/proc/" + pid + "/" + name))
+            counts["processes"] += 1
+        except OSError:
+            pass
+for name in ("mountinfo", "mounts"):
+    try:
+        check(name, read("/proc/self/" + name))
+    except OSError:
+        pass
+for path in json.loads(sys.argv[2]):
+    try:
+        check("file " + path, read(path))
+    except OSError:
+        pass
+for root in json.loads(sys.argv[3]):
+    for top, dirs, files in os.walk(root, onerror=lambda e: None):
+        for entry in files:
+            path = os.path.join(top, entry)
+            try:
+                if os.path.islink(path):
+                    check("link " + path, os.readlink(path).encode())
+                    continue
+                check("file " + path, read(path))
+                counts["files"] += 1
+            except OSError:
+                pass
+print(json.dumps({"found": found, **counts}))
+`
+    const result = await run(
+      `uid ${jobUid}\ngroup ${own.gid}\nread ${ownCheckout}\nwrite ${ownJob}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`,
+      python(
+        probe,
+        Buffer.from(token).toString("hex"),
+        JSON.stringify([layoutFile, scopeKeyPath(roots.repoCacheDir)]),
+        // /usr, /lib and /opt hold the toolchains of the image, which the
+        // server never writes.
+        JSON.stringify([
+          "/etc",
+          "/run",
+          "/tmp",
+          "/var",
+          "/data",
+          "/root",
+          "/home",
+          roots.repoCacheDir,
+          roots.indexerCacheDir,
+          ownCheckout,
+          ownJob,
+        ]),
+      ),
+      { env: { CODESEARCH_DATA_TOKEN: token } },
+    )
+    expect(result.status).toBe("exit 0\n")
+    const { found, processes, files } = JSON.parse(result.stdout) as {
+      found: string[]
+      processes: number
+      files: number
+    }
+    // The probe reads at least its own environ and cmdline.
+    expect(processes).toBeGreaterThanOrEqual(2)
+    expect(files).toBeGreaterThan(20)
     expect(found).toEqual([])
   }, 300_000)
 })
