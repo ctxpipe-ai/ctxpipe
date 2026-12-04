@@ -66,14 +66,9 @@ async function listDirBasenamesForRepo(
   zoektName: string,
   dir: string,
 ): Promise<string[]> {
-  let entries: string[]
-  try {
-    entries = await readdir(dir)
-  } catch (error) {
-    if (isErrnoException(error) && error.code === "ENOENT") return []
-    throw error
-  }
-  return entries.filter((name) => isZoektShardBasenameForName(name, zoektName))
+  return (await readFolderNames(dir)).filter((name) =>
+    isZoektShardBasenameForName(name, zoektName),
+  )
 }
 
 /** Create or reuse an already-correct symlink (normal pin path). */

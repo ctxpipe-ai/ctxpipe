@@ -7,7 +7,6 @@ import { config } from "dotenv"
 import { and, eq, inArray } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { http, HttpResponse } from "msw"
-import { setupServer } from "msw/node"
 import {
   afterAll,
   beforeAll,
@@ -18,6 +17,7 @@ import {
   vi,
 } from "vitest"
 
+import { useMswServer } from "../../test/msw.js"
 import { signUpstreamJwt } from "../auth/upstreamJwt.js"
 import { parseEnv } from "../config/env.js"
 import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
@@ -138,7 +138,7 @@ function readRepository(org: string, id: string) {
   })
 }
 
-const codesearch = setupServer(
+const codesearch = useMswServer(
   http.post("http://codesearch.test/:repoId/purge", ({ request }) =>
     app.request(new URL(request.url).pathname, {
       method: "POST",
@@ -154,7 +154,6 @@ beforeAll(async () => {
   if (!databaseUrl) throw new Error("DATABASE_URL is required")
   if (!process.env.AUTH_SECRET) throw new Error("AUTH_SECRET is required")
   initDb(databaseUrl)
-  codesearch.listen({ onUnhandledFrame: "error" })
   await getSystemDb()
     .insert(organizations)
     .values({
@@ -210,7 +209,6 @@ beforeEach(async () => {
 })
 
 afterAll(async () => {
-  codesearch.close()
   await withOrgDbContext(orgId, (db) =>
     db.delete(repositories).where(eq(repositories.orgId, orgId)),
   )

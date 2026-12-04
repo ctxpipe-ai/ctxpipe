@@ -1,13 +1,12 @@
-import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { http, HttpResponse } from "msw"
-import { setupServer } from "msw/node"
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
 import { zoektStoreDirFromIndexDir } from "../../config/paths.js"
+import { startS3Server } from "../../test/s3Server.js"
+import { publishArtifact, shardStore } from "../store/shardStore.js"
 import {
   isRepoPinned,
   pinRepos,
@@ -17,63 +16,57 @@ import {
 import { zoektRepositoryName, zoektShardFilePrefix } from "./shardPrefix.js"
 
 // A repository purge while the first S3 fetch of one of its checkouts runs:
-// that checkout has no pin, cold shard or manifest copy yet.
+// that checkout has no pin, cold shard or manifest copy yet. The store is the
+// real S3 server of the tests; a middleware of the S3 client only holds the
+// shard download until the purge has started, and then sends it on.
 const orgId = "org_purge"
 const repoId = "repo_fetching"
-const zoektName = zoektRepositoryName({
-  orgId,
-  repoId,
-  checkoutKey: `rev:${"b".repeat(40)}`,
-})
+const checkoutKey = `rev:${"b".repeat(40)}`
+const zoektName = zoektRepositoryName({ orgId, repoId, checkoutKey })
 const shard = `${zoektShardFilePrefix(zoektName)}v16.00000.zoekt`
-const body = Buffer.from("shard")
-const manifest = {
-  gen: "gen-1",
-  files: [
-    {
-      name: shard,
-      size: body.length,
-      sha256: createHash("sha256").update(body).digest("hex"),
-    },
-  ],
-}
 
 let downloadStarted!: () => void
 const started = new Promise<void>((resolve) => (downloadStarted = resolve))
 let finishDownload!: () => void
 const finished = new Promise<void>((resolve) => (finishDownload = resolve))
 
-const s3 = setupServer(
-  http.get("http://s3.test/bucket/*", async ({ request }) => {
-    const key = decodeURIComponent(new URL(request.url).pathname)
-    if (key.endsWith("/zoekt/manifest.json")) return HttpResponse.json(manifest)
-    if (key.endsWith(`/zoekt/gen-1/${shard}`)) {
-      downloadStarted()
-      await finished
-      return new HttpResponse(body)
-    }
-    return new HttpResponse(null, { status: 404 })
-  }),
-)
-
+let server: Awaited<ReturnType<typeof startS3Server>>
 let root: string
 
 beforeAll(async () => {
-  vi.stubEnv("CODESEARCH_SHARD_STORE", "s3://bucket")
-  vi.stubEnv("AWS_ENDPOINT_URL_S3", "http://s3.test")
-  vi.stubEnv("AWS_REGION", "us-east-1")
-  vi.stubEnv("AWS_ACCESS_KEY_ID", "test")
-  vi.stubEnv("AWS_SECRET_ACCESS_KEY", "test")
-  s3.listen({ onUnhandledFrame: "error" })
+  server = await startS3Server()
+  server.stubEnv("purge")
   resetPinManagerForTests()
   root = await mkdtemp(join(tmpdir(), "pin-purge-"))
+  const published = join(root, "published")
+  await mkdir(published)
+  await writeFile(join(published, shard), "shard")
+  const store = shardStore()
+  if (!store) throw new Error("shard store is not set")
+  await publishArtifact(store, { orgId, repoId, checkoutKey, kind: "zoekt" }, [
+    join(published, shard),
+  ])
+  store.client.middlewareStack.add(
+    (next, context) => async (args) => {
+      const key = (args.input as { Key?: string }).Key ?? ""
+      if (
+        context.commandName === "GetObjectCommand" &&
+        key.endsWith(".zoekt")
+      ) {
+        downloadStarted()
+        await finished
+      }
+      return next(args)
+    },
+    { step: "initialize", name: "holdShardDownload" },
+  )
 })
 
-afterEach(() => resetPinManagerForTests())
-
 afterAll(async () => {
-  s3.close()
+  shardStore()?.client.middlewareStack.remove("holdShardDownload")
+  resetPinManagerForTests()
   vi.unstubAllEnvs()
+  await server?.stop()
   await rm(root, { recursive: true, force: true })
 })
 
