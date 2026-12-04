@@ -7,6 +7,7 @@ import {
   readlinkSync,
 } from "node:fs"
 import {
+  appendFile,
   chmod,
   cp,
   mkdir,
@@ -18,7 +19,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { createServer, type Server } from "node:net"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -41,6 +42,7 @@ import {
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
 } from "../../config/paths.js"
+import { runDirect } from "../../test/directSandbox.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import {
   repoCheckoutPath,
@@ -48,7 +50,10 @@ import {
   scipLangShardPath,
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
-import { runInCheckoutSandbox } from "../sandbox/checkoutSandbox.js"
+import {
+  runInCheckoutSandbox,
+  useSandboxRunner,
+} from "../sandbox/checkoutSandbox.js"
 import { removeJobTrees } from "../sandbox/ownership.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
@@ -577,75 +582,139 @@ describe("symlinks of a checkout into another scope", () => {
     ])
   })
 
-  // pyrefly skips the checkout before it runs (ADR-078), and C# and C/C++
-  // skip in the sandbox until CTX-1928 gives them a real run. Each other
-  // indexer runs in the sandbox (ADR-079): it indexes the checkout or skips
-  // it cleanly, and its index holds nothing that the links reach.
-  it.each(
-    Object.entries({
-      go: "go",
-      typescript: "ts",
-      python: "python",
-      java: fixtures["scip-java with a Gradle wrapper"].files,
-      rust: "rust",
-      clang: "clang",
-      ruby: "ruby",
-      dotnet: "dotnet",
-      dart: "dart",
-      php: fixtures["scip-php with an autoload file"].files,
-      debian: "debian",
-    } satisfies Record<ScipIndexerId, string | Record<string, string>>),
-  )(
-    "%s indexes nothing of the other scope through the links",
-    async (indexerId, project) => {
-      const checkoutPath = await linkedCheckout(
-        typeof project === "string" ? undefined : project,
+  /** Copies the fixture `path` of `test/fixtures` into the checkout. */
+  async function copyFixture(path: string, checkoutPath: string) {
+    await cp(
+      fileURLToPath(
+        new URL(`../../../test/fixtures/${path}/`, import.meta.url),
+      ),
+      checkoutPath,
+      { recursive: true },
+    )
+  }
+
+  // pyrefly skips a checkout with a link out of it before it runs
+  // (ADR-078), and C# and C/C++ skip in the sandbox until CTX-1928 gives
+  // them a real run.
+  it.each(["python", "clang", "dotnet"] as const)(
+    "%s skips the linked checkout cleanly and runs none of its code",
+    async (indexerId) => {
+      const checkoutPath = await linkedCheckout()
+      await copyFixture(`offline/${indexerId}`, checkoutPath)
+      await expectCleanSkip(indexerId, checkoutPath)
+    },
+    120_000,
+  )
+
+  // Each other indexer runs in the sandbox (ADR-079). A source file of its
+  // language in the other scope, with a marker, is linked into the checkout
+  // where the indexer reads its sources. The control runs the same indexer
+  // with no sandbox and finds the marker in the index, so the trap can fail.
+  // In the sandbox, neither the index nor a failure holds the marker. Java
+  // is not here: with no network, Maven cannot resolve its plugins, so
+  // scip-java gives no index even with no sandbox, and no control could show
+  // the marker. The Gradle and Maven traps above cover its repository code.
+  it.each([
+    [
+      "go",
+      "offline/go",
+      "victim.go",
+      "package main\n\nfunc VictimMarker() {}\n",
+      "VictimMarker",
+    ],
+    [
+      "typescript",
+      "offline/ts",
+      "src/victim.ts",
+      "export function victimMarker(): number {\n  return 1\n}\n",
+      "victimMarker",
+    ],
+    [
+      "rust",
+      "offline/rust",
+      "src/victim.rs",
+      "pub fn victim_marker() {}\n",
+      "victim_marker",
+    ],
+    [
+      "ruby",
+      "offline/ruby",
+      "lib/victim.rb",
+      "class VictimMarker\nend\n",
+      "VictimMarker",
+    ],
+    [
+      "dart",
+      "offline/dart",
+      "lib/victim.dart",
+      "class VictimMarker {}\n",
+      "VictimMarker",
+    ],
+    [
+      "php",
+      "scip-php",
+      "src/VictimMarker.php",
+      "<?php\n\nnamespace Fixture;\n\nfinal class VictimMarker\n{\n}\n",
+      "VictimMarker",
+    ],
+    [
+      "debian",
+      "offline/debian",
+      "debian/control",
+      "Source: victimmarker\nSection: misc\nPriority: optional\nMaintainer: Fixture <fixture@example.invalid>\nStandards-Version: 4.6.2\n\nPackage: victimmarker\nArchitecture: all\nDescription: a victim\n A victim package.\n",
+      "victimmarker",
+    ],
+  ] as Array<[ScipIndexerId, string, string, string, string]>)(
+    "%s indexes a linked source of the other scope only outside the sandbox",
+    async (indexerId, fixture, link, source, marker) => {
+      const checkoutPath = await writeFixture({ "README.md": "a link\n" })
+      await copyFixture(fixture, checkoutPath)
+      // Rust reads a module only when the crate names it.
+      if (indexerId === "rust")
+        await appendFile(join(checkoutPath, "src/lib.rs"), "\nmod victim;\n")
+      const victimSource = join(
+        victimCheckout,
+        "sources",
+        indexerId,
+        basename(link),
       )
-      if (typeof project === "string")
-        await cp(
-          fileURLToPath(
-            new URL(
-              `../../../test/fixtures/offline/${project}/`,
-              import.meta.url,
-            ),
-          ),
-          checkoutPath,
-          { recursive: true },
-        )
-      if (["python", "clang", "dotnet"].includes(indexerId)) {
-        await expectCleanSkip(indexerId as ScipIndexerId, checkoutPath)
-        return
-      }
+      await mkdir(dirname(victimSource), { recursive: true })
+      await writeFile(victimSource, source)
+      await rm(join(checkoutPath, link), { force: true })
+      await mkdir(dirname(join(checkoutPath, link)), { recursive: true })
+      await symlink(victimSource, join(checkoutPath, link))
       const shardPath = scipLangShardPath(
         attacker.orgId,
         attacker.repoId,
         indexerId,
         "default",
       )
-      // A run can also fail with no index, as scip-php on the hostile
-      // autoload file of its fixture: then it indexes nothing either.
-      const failure = await runScipIndexer({
-        ...attacker,
-        indexerId: indexerId as ScipIndexerId,
-        checkoutPath,
-        shardPath,
-      }).then(
-        () => "",
-        (error: unknown) => String(error),
-      )
-      expect(failure).not.toContain(SECRET)
+      const run = () =>
+        runScipIndexer({
+          ...attacker,
+          indexerId,
+          checkoutPath,
+          shardPath,
+        }).then(
+          () => "",
+          (error: unknown) => String(error),
+        )
+
+      // The control: the same run with no sandbox.
+      useSandboxRunner(runDirect)
+      try {
+        expect(await run()).toBe("")
+      } finally {
+        useSandboxRunner(runInCheckoutSandbox)
+      }
+      expect((await readFile(shardPath)).includes(marker)).toBe(true)
+
+      await rm(shardPath, { force: true })
+      expect(await run()).not.toContain(marker)
       const shard = await readFile(shardPath).catch(() => Buffer.alloc(0))
-      expect(shard.includes(SECRET)).toBe(false)
-      const paths = (
-        (decodeScipIndex(shard).documents ?? []) as Array<{
-          relativePath: string
-        }>
-      ).map((document) => document.relativePath)
-      expect(
-        paths.filter((path) => /^(file|folder|open)-link(\/|$)/.test(path)),
-      ).toEqual([])
+      expect(shard.includes(marker)).toBe(false)
     },
-    120_000,
+    240_000,
   )
 
   // The second layer. This job runs with no skip, as a SCIP job of the
