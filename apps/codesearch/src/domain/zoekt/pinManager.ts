@@ -354,7 +354,11 @@ export async function purgeZoektName(
       }
     await removeHotEntries(zoektName, hotDir)
     await rm(localManifestPath(coldDir, zoektName), { force: true })
-    await removeColdEntries(zoektName, coldDir)
+    // Its cold shards, and a temporary shard that a stopped build or fetch
+    // left: it holds content too.
+    for (const file of await readFolderNames(coldDir))
+      if (parseZoektShardBasename(file)?.zoektName === zoektName)
+        await rm(join(coldDir, file), { force: true })
   })
 }
 

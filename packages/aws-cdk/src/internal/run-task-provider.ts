@@ -17,7 +17,7 @@ import type { Construct } from "constructs"
  * `stopWaitingAfter` ends the wait with success while the task still runs
  * (a log line says so), and the task then runs to its end alone;
  * `stopOnDelete` stops the task at a delete of the resource (a rollback),
- * and gives the handler the rights for it. Each option sets the handler
+ * waits until it has stopped, and gives the handlers the rights for it. Each option sets the handler
  * source and its rights in one place.
  */
 export function runTaskProvider(
@@ -165,6 +165,16 @@ exports.onEvent = async (event) => {
         }),
       );
     }
+    // StopTask only asks for the stop: the wait goes on until each task
+    // has stopped.
+    if (tasks.length > 0)
+      return {
+        PhysicalResourceId: event.PhysicalResourceId || "ctxpipe-${name}",
+        Data: {
+          ClusterArn: properties.ClusterArn,
+          StoppedTasks: JSON.stringify(tasks),
+        },
+      };
   }
   if (
     event.RequestType === "Delete" ||
@@ -230,7 +240,29 @@ export function isCompleteSource(
 const { ECSClient, DescribeTasksCommand } = require("@aws-sdk/client-ecs");
 
 exports.isComplete = async (event) => {
-  if (event.RequestType === "Delete" || (event.Data && event.Data.Skipped)) {
+  if (event.RequestType === "Delete") {
+    // The tasks that a delete stopped: it ends when each has stopped.
+    const stopped = JSON.parse((event.Data && event.Data.StoppedTasks) || "[]");
+    const ecs = new ECSClient({});
+    for (let start = 0; start < stopped.length; start += 100) {
+      const described = await ecs.send(
+        new DescribeTasksCommand({
+          cluster: event.Data.ClusterArn,
+          tasks: stopped.slice(start, start + 100),
+        }),
+      );
+      // ECS forgets a task some time after it stopped: MISSING.
+      const failures = (described.failures || []).filter((failure) => failure.reason !== "MISSING");
+      if (failures.length > 0) {
+        throw new Error("Failed to describe the stopped ${name} tasks: " + JSON.stringify(failures));
+      }
+      if ((described.tasks || []).some((task) => task.lastStatus !== "STOPPED")) {
+        return { IsComplete: false };
+      }
+    }
+    return { IsComplete: true };
+  }
+  if (event.Data && event.Data.Skipped) {
     return { IsComplete: true };
   }
 

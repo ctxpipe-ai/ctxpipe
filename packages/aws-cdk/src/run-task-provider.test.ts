@@ -223,7 +223,14 @@ describe("the task provider of the CDK", () => {
         PhysicalResourceId: "ctxpipe-codesearch-old-data",
         ResourceProperties: { ClusterArn: stopCluster },
       }),
-    ).resolves.toMatchObject({ Data: { Skipped: "true" } })
+    ).resolves.toEqual({
+      PhysicalResourceId: "ctxpipe-codesearch-old-data",
+      // The wait goes on until the stopped task has stopped.
+      Data: {
+        ClusterArn: stopCluster,
+        StoppedTasks: JSON.stringify([stopTask]),
+      },
+    })
     expect(sent).toEqual(["ListTasks", "StopTask"])
     expect(bodies[0]).toMatchObject({
       cluster: stopCluster,
@@ -243,6 +250,48 @@ describe("the task provider of the CDK", () => {
       PhysicalResourceId: "ctxpipe-migrate",
       ResourceProperties: { ClusterArn: cluster },
     })
+    expect(sent).toEqual([])
+  })
+
+  it("ends a delete only when each stopped task has stopped", async () => {
+    const { exports } = load(isCompleteSource("codesearch-old-data", noLimit))
+    const deleted = {
+      RequestType: "Delete",
+      ResourceProperties: {},
+      Data: { ClusterArn: cluster, StoppedTasks: JSON.stringify([taskArn]) },
+    }
+    // The recorded task while it runs, and after it stopped.
+    answer = describedRunning
+    await expect(exports["isComplete"]?.(deleted)).resolves.toEqual({
+      IsComplete: false,
+    })
+    expect(bodies[0]).toMatchObject({ cluster, tasks: [taskArn] })
+    answer = describedExit0
+    await expect(exports["isComplete"]?.(deleted)).resolves.toEqual({
+      IsComplete: true,
+    })
+    // By hand (failure states): ECS forgot the stopped task, or another
+    // failure.
+    answer = { tasks: [], failures: [{ arn: taskArn, reason: "MISSING" }] }
+    await expect(exports["isComplete"]?.(deleted)).resolves.toEqual({
+      IsComplete: true,
+    })
+    answer = {
+      tasks: [],
+      failures: [{ arn: taskArn, reason: "ACCESS_DENIED" }],
+    }
+    await expect(exports["isComplete"]?.(deleted)).rejects.toThrow(
+      /Failed to describe the stopped codesearch-old-data tasks/,
+    )
+    // A delete that stopped no task ends at once.
+    sent.length = 0
+    await expect(
+      exports["isComplete"]?.({
+        RequestType: "Delete",
+        ResourceProperties: {},
+        Data: { Skipped: "true" },
+      }),
+    ).resolves.toEqual({ IsComplete: true })
     expect(sent).toEqual([])
   })
 

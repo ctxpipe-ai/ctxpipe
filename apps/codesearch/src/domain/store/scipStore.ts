@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path"
 
 import { log } from "../../observability/logger.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
+import { withRepositoryIndexOperation } from "../indexing/indexConcurrency.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   downloadArtifact,
@@ -69,6 +70,11 @@ export async function uploadScipIndex(
  * is set, fetches it from S3 (a preview, or a disk after a host loss). A
  * missing manifest or a fetch error leaves it missing: the graph tools then
  * report no index, as before. The file moves into place in one rename.
+ *
+ * The fetch runs as an index operation of the repository, so a purge waits
+ * for it and then removes what it wrote. It reads the manifest before it
+ * makes the scope folders: after a purge, the S3 copies are gone, and a
+ * later read makes no folder of the deleted repository.
  */
 export async function ensureScipIndex(
   checkout: Checkout,
@@ -97,27 +103,29 @@ async function fetchScipIndex(
   scipPath: string,
 ): Promise<void> {
   try {
-    await scipLock.run(scipPath, async () => {
-      if (await exists(scipPath)) return
-      // The folders of a new scope are closed before they are made.
-      await prepareRepositoryScope(checkout.orgId, checkout.repoId)
-      const address = { ...checkout, kind: "scip" as const }
-      const manifest = await readManifest(store, address)
-      const file = manifest?.files[0]
-      if (!manifest || !file) return
-      if (manifest.files.length !== 1 || file.name !== basename(scipPath))
-        throw new Error(`The S3 manifest names a foreign file: ${file.name}`)
-      // A `.tmp` name, so the checkout sweep deletes what a crash leaves.
-      const stagingDir = `${scipPath}.${randomUUID()}.tmp`
-      await mkdir(stagingDir, { recursive: true })
-      try {
-        await downloadArtifact(store, address, manifest, stagingDir)
-        await mkdir(dirname(scipPath), { recursive: true })
-        await rename(join(stagingDir, file.name), scipPath)
-      } finally {
-        await rm(stagingDir, { recursive: true, force: true })
-      }
-    })
+    await withRepositoryIndexOperation(checkout.repoId, () =>
+      scipLock.run(scipPath, async () => {
+        if (await exists(scipPath)) return
+        const address = { ...checkout, kind: "scip" as const }
+        const manifest = await readManifest(store, address)
+        const file = manifest?.files[0]
+        if (!manifest || !file) return
+        if (manifest.files.length !== 1 || file.name !== basename(scipPath))
+          throw new Error(`The S3 manifest names a foreign file: ${file.name}`)
+        // The folders of a new scope are closed before they are made.
+        await prepareRepositoryScope(checkout.orgId, checkout.repoId)
+        // A `.tmp` name, so the checkout sweep deletes what a crash leaves.
+        const stagingDir = `${scipPath}.${randomUUID()}.tmp`
+        await mkdir(stagingDir, { recursive: true })
+        try {
+          await downloadArtifact(store, address, manifest, stagingDir)
+          await mkdir(dirname(scipPath), { recursive: true })
+          await rename(join(stagingDir, file.name), scipPath)
+        } finally {
+          await rm(stagingDir, { recursive: true, force: true })
+        }
+      }),
+    )
   } catch (error) {
     log.warn({
       step: "codesearch.store.scip_fetch_failed",

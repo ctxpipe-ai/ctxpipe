@@ -228,6 +228,14 @@ describe("purgeRepositoryFromDisk", () => {
         join(zoektIndexDir, `${zoektShardFilePrefix(name)}v16.00000.zoekt`),
         "cold",
       )
+      // A temporary shard that a stopped build left.
+      await writeFile(
+        join(
+          zoektIndexDir,
+          `${zoektShardFilePrefix(name)}v16.00001.zoekt.1.tmp`,
+        ),
+        "partial",
+      )
       await writeFile(localManifestPath(zoektIndexDir, name), "{}")
     }
     await pinRepos(
@@ -242,7 +250,13 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({ orgId: "org_1", repoId: "repo_abc" })
 
     const otherShard = `${zoektShardFilePrefix(other)}v16.00000.zoekt`
-    expect(await readdir(zoektIndexDir)).toEqual([".store", otherShard].sort())
+    expect(await readdir(zoektIndexDir)).toEqual(
+      [
+        ".store",
+        otherShard,
+        `${zoektShardFilePrefix(other)}v16.00001.zoekt.1.tmp`,
+      ].sort(),
+    )
     expect(await readdir(zoektHotDir)).toEqual([otherShard])
     expect(await readdir(zoektStoreDirFromIndexDir(zoektIndexDir))).toEqual([
       `${encodeURIComponent(other)}.json`,
