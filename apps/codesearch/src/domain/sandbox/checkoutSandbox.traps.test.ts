@@ -334,7 +334,9 @@ for name, flags in [("read", os.O_RDONLY | os.O_TRUNC), ("write", os.O_WRONLY | 
     expect(await readFile(join(checkout, "open.txt"), "utf8")).toBe("open")
   })
 
-  it("opens only unix sockets", async () => {
+  // No job makes a socket of any family: a UNIX socket could reach a socket
+  // of another job or of the server. A connected pair of the job stays.
+  it("opens no socket, only a unix socket pair", async () => {
     const { uid: jobUid, folder } = await nextJob()
     const result = await run(
       grants(jobUid, folder),
@@ -346,10 +348,13 @@ for name, family, kind in [("inet", socket.AF_INET, socket.SOCK_STREAM), ("inet-
         print(name, "open")
     except OSError as error:
         print(name, "refused", error.errno)
+a, b = socket.socketpair()
+a.sendall(b"pair")
+print("pair", b.recv(4).decode())
 `),
     )
     expect(result.stdout).toBe(
-      "inet refused 13\ninet-udp refused 13\ninet6 refused 13\nnetlink refused 13\nunix open\n",
+      "inet refused 13\ninet-udp refused 13\ninet6 refused 13\nnetlink refused 13\nunix refused 13\npair pair\n",
     )
   })
 

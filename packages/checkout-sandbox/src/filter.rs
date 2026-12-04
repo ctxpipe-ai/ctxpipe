@@ -83,7 +83,10 @@ enum Rule {
 /// The refused system calls, with their numbers on x86_64 and aarch64 (None:
 /// the architecture has no such call).
 const RULES: &[(&str, Option<u32>, Option<u32>, Rule)] = &[
-    ("socket", Some(41), Some(198), Rule::UnixOnly),
+    // No job makes a socket: a socket of a path or an abstract name could
+    // reach a socket of another job or of the server. A connected pair of
+    // the job itself stays.
+    ("socket", Some(41), Some(198), Rule::Always(EACCES)),
     ("socketpair", Some(53), Some(199), Rule::UnixOnly),
     ("io_uring_setup", Some(425), Some(425), Rule::Always(ENOSYS)),
     ("io_uring_enter", Some(426), Some(426), Rule::Always(ENOSYS)),
@@ -269,13 +272,13 @@ mod tests {
     // (arch/x86/entry/syscalls/syscall_64.tbl and
     // include/uapi/asm-generic/unistd.h), not from RULES.
     #[test]
-    fn x86_64_refuses_inet_sockets_and_allows_unix_sockets() {
+    fn x86_64_refuses_each_socket_and_allows_a_unix_socketpair() {
         let p = program(Arch::X86_64);
         assert_eq!(eval(&p, X86_64, 41, 2), RET_ERRNO | EACCES); // socket(AF_INET)
         assert_eq!(eval(&p, X86_64, 41, 10), RET_ERRNO | EACCES); // socket(AF_INET6)
         assert_eq!(eval(&p, X86_64, 41, 16), RET_ERRNO | EACCES); // socket(AF_NETLINK)
         assert_eq!(eval(&p, X86_64, 41, 40), RET_ERRNO | EACCES); // socket(AF_VSOCK)
-        assert_eq!(eval(&p, X86_64, 41, 1), RET_ALLOW); // socket(AF_UNIX)
+        assert_eq!(eval(&p, X86_64, 41, 1), RET_ERRNO | EACCES); // socket(AF_UNIX)
         assert_eq!(eval(&p, X86_64, 53, 2), RET_ERRNO | EACCES); // socketpair(AF_INET)
         assert_eq!(eval(&p, X86_64, 53, 1), RET_ALLOW);
         // The high word of the family does not hide an inet family.
@@ -283,11 +286,12 @@ mod tests {
     }
 
     #[test]
-    fn aarch64_refuses_inet_sockets_and_allows_unix_sockets() {
+    fn aarch64_refuses_each_socket_and_allows_a_unix_socketpair() {
         let p = program(Arch::Aarch64);
         assert_eq!(eval(&p, AARCH64, 198, 2), RET_ERRNO | EACCES);
-        assert_eq!(eval(&p, AARCH64, 198, 1), RET_ALLOW);
+        assert_eq!(eval(&p, AARCH64, 198, 1), RET_ERRNO | EACCES);
         assert_eq!(eval(&p, AARCH64, 199, 10), RET_ERRNO | EACCES);
+        assert_eq!(eval(&p, AARCH64, 199, 1), RET_ALLOW); // socketpair(AF_UNIX)
     }
 
     #[test]

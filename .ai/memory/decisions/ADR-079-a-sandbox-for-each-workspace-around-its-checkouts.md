@@ -197,7 +197,7 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 
 - Read and execute: `/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/opt`, `/etc`, the toolchain homes (`/usr/local/*`), `/proc`, `/sys`, `/dev/null` (also write), `/dev/zero`, `/dev/urandom` and `/dev/random` (the JVM reads it for its seed). A folder that the image does not have is left out.
 - Read and write for a SCIP job: the checkout of the job, its job folder (`<REPO_CACHE_DIR>/<orgId>/<repoId>/jobs/<job id>/`, beside the checkouts: the temp folder and the output file), and the indexer cache of its repository (`indexer-cache/<orgId>/<repoId>/cache/`, decision 6). For a reader: read on the checkout, and read and write on its job folder (decision 2).
-- The write grants do not include the right to make a FIFO or a device. Only the temp folder of the job may hold a UNIX socket file. Thus a job cannot put a FIFO where the broker reads (decision 4).
+- The write grants do not include the right to make a FIFO, a device or a UNIX socket file. Thus a job cannot put a FIFO where the broker reads (decision 4).
 - Nothing else. No `shared.git`, no other checkout, no other path under `/data`, no shard folder, no `/tmp`.
 - A worktree's `.git` file points to `shared.git`, so git fails inside the sandbox. No indexer needs git to index. This also hides a token that an old clone can hold in its remote URL.
 - `/proc` stays readable, because the indexers read `/proc/self` and the system files. The job uid and the Landlock ptrace rule keep the process data of other processes closed: their env, cwd and open files (probed). Their argv stays readable, so decision 7 keeps tenant data out of argv.
@@ -213,11 +213,12 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 
 ### 5. No network: the seccomp filter
 
-The filter of each job has an allow-list for sockets: only AF_UNIX. It refuses the other calls of this table. Each other call goes to the seccomp profile of the runtime below it (the Docker default profile, itself an allow-list). The wrapper has no full system call allow-list of its own. Each indexer runtime (JVM, .NET, Node.js, Go, Rust, Ruby, PHP, Python) uses a different set of calls. Landlock, the job uid and this table hold the boundary. The filter refuses these calls:
+The filter of each job refuses `socket()` for each family, AF_UNIX too, and allows `socketpair()` only for AF_UNIX: a job makes no socket that could reach a socket of another job or of the server, and keeps a connected pair of its own processes. No indexer of the image needs `socket()` (the image lane, 2026-12-04). It refuses the other calls of this table. Each other call goes to the seccomp profile of the runtime below it (the Docker default profile, itself an allow-list). The wrapper has no full system call allow-list of its own. Each indexer runtime (JVM, .NET, Node.js, Go, Rust, Ruby, PHP, Python) uses a different set of calls. Landlock, the job uid and this table hold the boundary. The filter refuses these calls:
 
 | Call | Rule | Result |
 | --- | --- | --- |
-| `socket`, `socketpair` | each family except AF_UNIX | EACCES |
+| `socket` | each family, AF_UNIX too | EACCES |
+| `socketpair` | each family except AF_UNIX | EACCES |
 | `io_uring_setup`, `io_uring_enter`, `io_uring_register` | always | ENOSYS |
 | `ptrace`, `process_vm_readv`, `process_vm_writev` | always | EPERM |
 | `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`, `add_key`, `request_key` | always | EPERM |
@@ -250,7 +251,7 @@ The filter of each job has an allow-list for sockets: only AF_UNIX. It refuses t
   - The cache roots and the organization folders are `root:root 0711`: a job can pass through them, but it cannot list them.
   - The scope folders `<orgId>/<repoId>` of the repository cache and of the indexer cache, and the `checkouts` and `jobs` folders of the repository cache, are `root:<scope gid> 0710`. The shared clone is `root:root 0700`. The Zoekt folders are `0700`.
   - The broker sets these owners and modes when it makes the folders of a scope (the clone phase, a fetch of a SCIP index), before each job, and for each scope on disk at startup, before a job runs. Thus a folder from before the sandbox gets them too. A job cannot reach the folders of another scope.
-- On Landlock below ABI 6, a job can connect to an abstract or a path AF_UNIX socket of another job (probed). Thus at most one job that can run repository code (a SCIP indexer job) is alive in a container at a time. The SCIP slot (`withScipIndexerSlot`) gives this today, and the reaper of decision 2 ends each process that a job leaves. `zoekt-index`, `ast-grep` and the broker listen on no UNIX socket. On ABI 6 or later, the wrapper also sets `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` and `LANDLOCK_SCOPE_SIGNAL`. A change that runs two SCIP jobs at once needs ABI 6 or a change to this ADR.
+- On Landlock below ABI 6, a job with a socket could connect to an abstract or a path AF_UNIX socket of another job (probed). The filter now refuses `socket()` for each family. Also, at most one job that can run repository code (a SCIP indexer job) is alive in a container at a time. The SCIP slot (`withScipIndexerSlot`) gives this today, and the reaper of decision 2 ends each process that a job leaves. `zoekt-index`, `ast-grep` and the broker listen on no UNIX socket. On ABI 6 or later, the wrapper also sets `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` and `LANDLOCK_SCOPE_SIGNAL`. A change that runs two SCIP jobs at once needs ABI 6 or a change to this ADR.
 
 ### 7. No tenant data in argv
 

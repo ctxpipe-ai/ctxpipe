@@ -21,6 +21,10 @@ pub fn main(args: &[String]) -> i32 {
             };
             unsafe { libc::socket(family, kind, 0) >= 0 }
         }
+        Some("socketpair") => {
+            let mut fds = [0; 2];
+            unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) == 0 }
+        }
         Some("signal") => match arg.parse::<i32>() {
             Ok(pid) => unsafe { libc::kill(pid, 0) == 0 },
             Err(_) => return 2,

@@ -133,7 +133,6 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
             base.join("scope-other"),
         ],
         write: vec![job.clone()],
-        sockets: vec![],
         env: vec![],
     };
     let exe = std::fs::read_link("/proc/self/exe").map_err(|e| e.to_string())?;
@@ -150,10 +149,11 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
             vec!["write".into(), p("job/out")],
             true,
         ),
+        ("open a unix socket pair", vec!["socketpair".into()], true),
         (
             "open a unix socket",
             vec!["socket".into(), "unix".into()],
-            true,
+            false,
         ),
         (
             "run as the job uid with no capability",

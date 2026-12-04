@@ -106,7 +106,6 @@ function job(
     scopeGid,
     read: [],
     write: [paths.checkout, paths.job],
-    sockets: join(paths.job, "tmp"),
     argv,
     cwd: paths.checkout,
     env: { PATH: "/usr/local/bin:/usr/bin:/bin", ONLY: "1" },
@@ -264,7 +263,7 @@ describe("runInCheckoutSandbox", () => {
   it.each([
     ["a newline in a path", { write: ["/data/a\ngroup 2000002\nread /data"] }],
     ["a carriage return in a path", { read: ["/data/a\r"] }],
-    ["a NUL byte in a path", { sockets: "/data/a\0b" }],
+    ["a NUL byte in a path", { write: ["/data/a\0b"] }],
     ["a newline in an env value", { env: { GOWORK: "/x\nread /tmp\nenv Z=" } }],
     ["a newline in an env name", { env: { "A\nread /tmp": "1" } }],
     ["a newline in the cwd", { cwd: "/data/a\nb" }],

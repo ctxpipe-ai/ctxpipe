@@ -333,7 +333,6 @@ async function runIndexerSubprocess(
         scopeGid: input.scopeGid,
         read: input.inputs ?? [],
         write,
-        sockets: input.tempDir,
         argv: childArgv(argv, { ...input, cwd: input.checkoutPath }),
         cwd: input.checkoutPath,
         env: {

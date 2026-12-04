@@ -65,8 +65,6 @@ export type SandboxJob = {
   read: string[]
   /** Paths that the job writes. They belong to the job uid while it runs. */
   write: string[]
-  /** A folder inside a write path where the job may make UNIX sockets. */
-  sockets?: string
   argv: string[]
   /** The cwd of the job: tenant paths go here, not into argv (decision 7). */
   cwd: string
@@ -215,7 +213,6 @@ function refuseControlCharacters(job: SandboxJob): void {
   const values = [
     ...job.read,
     ...job.write,
-    job.sockets ?? "",
     job.cwd,
     ...Object.entries(job.env).flatMap(([name, value]) => [name, value ?? ""]),
   ]
@@ -230,7 +227,6 @@ function grantsText(job: SandboxJob, uid: number): string {
   const lines = [`uid ${uid}`, `group ${job.scopeGid}`]
   for (const path of job.read) lines.push(`read ${path}`)
   for (const path of job.write) lines.push(`write ${path}`)
-  if (job.sockets) lines.push(`sockets ${job.sockets}`)
   for (const [name, value] of Object.entries(job.env))
     if (value !== undefined) lines.push(`env ${name}=${value}`)
   return `${lines.join("\n")}\n`
