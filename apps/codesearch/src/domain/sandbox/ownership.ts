@@ -14,16 +14,47 @@ import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
 
 export const CHECKOUT_SANDBOX_BINARY = "/usr/local/bin/checkout-sandbox"
 
+export class SandboxStoppingError extends Error {
+  constructor() {
+    super("codesearch is stopping: no new sandbox job or root helper starts")
+  }
+}
+
+/** Each root helper that runs now: the stop waits for them. */
+const helpers = new Set<Promise<unknown>>()
+let closed = false
+
+/**
+ * At the stop: no new root helper starts, but one with `duringStop` does (the
+ * walk back to root of a running job, and the reaps). Each folder that a
+ * refused removal leaves goes at the next start (ADR-079, decision 2).
+ */
+export function closeRootHelpers(): void {
+  closed = true
+}
+
+/** Resolves when no root helper runs: none changes the volume after it. */
+export async function rootHelpersEnded(): Promise<void> {
+  while (helpers.size > 0) await Promise.allSettled([...helpers])
+}
+
 /**
  * Runs a command to its end, with no env and with `stdin` as its input, and
- * returns its output.
+ * returns its output. After `closeRootHelpers`, only a command with
+ * `duringStop` starts.
  */
 export function runToEnd(
   binary: string,
   args: string[],
   stdin = "",
+  { duringStop = false } = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
+  if (closed && !duringStop) return Promise.reject(new SandboxStoppingError())
+  const run = new Promise<{
+    code: number | null
+    stdout: string
+    stderr: string
+  }>((resolve, reject) => {
     const child = spawnBrokerChild([binary, ...args], {
       env: {},
       stdio: [stdin ? "pipe" : "ignore", "pipe", "pipe"],
@@ -38,14 +69,25 @@ export function runToEnd(
     child.stdin?.on("error", () => undefined)
     child.stdin?.end(stdin)
   })
+  helpers.add(run)
+  run.then(
+    () => helpers.delete(run),
+    () => helpers.delete(run),
+  )
+  return run
 }
 
 /** Runs a tree command of the wrapper on `paths`, and returns its stdout. */
-async function treeCommand(args: string[], paths: string[]): Promise<string> {
+async function treeCommand(
+  args: string[],
+  paths: string[],
+  duringStop = false,
+): Promise<string> {
   const { code, stdout, stderr } = await runToEnd(
     CHECKOUT_SANDBOX_BINARY,
     args,
     paths.map((path) => `${path}\0`).join(""),
+    { duringStop },
   )
   if (code === 0) return stdout
   throw new Error(
@@ -58,9 +100,9 @@ export async function giveToJob(paths: string[], uid: number): Promise<void> {
   await treeCommand(["chown-tree", String(uid)], paths)
 }
 
-/** Gives each entry below each path back to root. */
+/** Gives each entry below each path back to root, also during the stop. */
 export async function giveBackToRoot(paths: string[]): Promise<void> {
-  await treeCommand(["chown-tree", "0"], paths)
+  await treeCommand(["chown-tree", "0"], paths, true)
 }
 
 /**
@@ -69,7 +111,7 @@ export async function giveBackToRoot(paths: string[]): Promise<void> {
  * keeps its owner.
  */
 export async function recoverJobFiles(root: string): Promise<number> {
-  return Number(await treeCommand(["recover"], [root]))
+  return Number(await treeCommand(["recover"], [root], true))
 }
 
 /** Removes each tree. A missing path is no error. */
