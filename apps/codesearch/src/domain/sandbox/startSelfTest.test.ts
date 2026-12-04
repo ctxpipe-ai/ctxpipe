@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process"
 import { chmod, chown, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -59,6 +60,34 @@ describe("the start self-test of the checkout sandbox", () => {
       join(root, "usr", "lib", "job-group"),
       join(root, "usr", "lib", "job-owner"),
     ])
+  })
+
+  // Other processes of the container (the Bun cache, for example) remove
+  // their files while the scan walks the image. A removed file has no
+  // owner, so its "No such file or directory" error does not fail the start.
+  it("does not fail when files go away during the scan", async () => {
+    const root = join(base, "churn")
+    for (let round = 0; round < 5; round++) {
+      await mkdir(join(root, "cache"), { recursive: true })
+      await Promise.all(
+        Array.from({ length: 20 }, (_, folder) =>
+          mkdir(join(root, "cache", String(folder))).then(() =>
+            Promise.all(
+              Array.from({ length: 500 }, (_, file) =>
+                writeFile(
+                  join(root, "cache", String(folder), String(file)),
+                  "",
+                ),
+              ),
+            ),
+          ),
+        ),
+      )
+      const remover = spawn("rm", ["-rf", join(root, "cache")])
+      const removed = new Promise((resolve) => remover.on("close", resolve))
+      await expect(filesOwnedByJobIds(root)).resolves.toEqual([])
+      await removed
+    }
   })
 
   it("fails when a file of the image has a job id", async () => {
