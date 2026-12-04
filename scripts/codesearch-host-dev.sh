@@ -17,6 +17,15 @@ if [[ -z "${AUTH_SECRET:-}" && -f "$ROOT/apps/backend/.env.local" ]]; then
   AUTH_SECRET="$(sed -n 's/^AUTH_SECRET=//p' "$ROOT/apps/backend/.env.local")"
   export AUTH_SECRET
 fi
+# codesearch gets only the public key of the backend's token key.
+if [[ -z "${CODESEARCH_TOKEN_PRIVATE_KEY:-}" && -f "$ROOT/apps/backend/.env.local" ]]; then
+  CODESEARCH_TOKEN_PRIVATE_KEY="$(sed -n 's/^CODESEARCH_TOKEN_PRIVATE_KEY="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$ROOT/apps/backend/.env.local")"
+fi
+if [[ -n "${CODESEARCH_TOKEN_PRIVATE_KEY:-}" ]]; then
+  CODESEARCH_TOKEN_PUBLIC_KEYS="$(printf '%b' "$CODESEARCH_TOKEN_PRIVATE_KEY" | openssl pkey -pubout)"
+  export CODESEARCH_TOKEN_PUBLIC_KEYS
+fi
+unset CODESEARCH_TOKEN_PRIVATE_KEY
 
 export ZOEKT_INDEX_DIR="$DATA/zoekt-index"
 export REPO_CACHE_DIR="$DATA/repo-cache"

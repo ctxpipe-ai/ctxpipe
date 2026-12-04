@@ -405,6 +405,13 @@ If the chat image changed, it builds the new image inside `dind`. Then each
 conversation gets a new sandbox at its next turn, and continues from its git
 branch.
 
+Before you upgrade, set `CODESEARCH_TOKEN_PRIVATE_KEY` and
+`CODESEARCH_TOKEN_PUBLIC_KEYS` in `.env` (see
+[Docker deployment](/docs/self-hosting/deployment/docker)). Without them,
+the backend signs its codesearch tokens with `AUTH_SECRET`. A later release
+requires the key pair and removes `AUTH_SECRET` from codesearch. AWS CDK
+makes the key pair at `cdk deploy`.
+
 The `deploy` profile runs the `migrate` service before app services. Migrate
 connects as the Postgres owner (`ctxpipe` by default) and provisions
 `ctxpipe_app`. Backend, worker, and codesearch use the app-role `DATABASE_URL`.

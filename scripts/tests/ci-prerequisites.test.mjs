@@ -383,3 +383,17 @@ test("auth-secret: the runner gets the test AUTH_SECRET of CI from the process o
     else process.env.AUTH_SECRET = before
   }
 })
+
+// The bench CLI runs with Bun. A Bun child process has a stdin stream with no
+// unref(), so a call to it threw in the result handler, and the run waited
+// forever for a prerequisite.
+test("a run under Bun gets the result of a prerequisite and exits", () => {
+  const result = spawnSync(
+    "bun",
+    ["scripts/checks/prerequisites.mjs", "auth-secret"],
+    { encoding: "utf8", timeout: 30_000 },
+  )
+  assert.equal(result.error, undefined)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, "ready auth-secret\n")
+})

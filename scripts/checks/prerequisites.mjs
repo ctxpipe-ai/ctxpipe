@@ -84,7 +84,8 @@ const startPrerequisite = (name) =>
     let out = ""
     const end = (error) => {
       child.unref()
-      child.stdin.unref()
+      // Bun gives the stdin stream of a child process no unref().
+      child.stdin.unref?.()
       child.stdout.destroy()
       resolve(error)
     }

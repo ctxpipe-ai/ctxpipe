@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from "node:crypto"
+
 import {
   JEV_PROVIDER,
   knowledgePlaneSettingsProblem,
@@ -47,6 +49,7 @@ const SERVICE_SETTINGS: Record<
     all: [
       "DATABASE_URL",
       "AUTH_SECRET",
+      "CODESEARCH_TOKEN_PRIVATE_KEY",
       "AUTH_BASE_URL",
       "CODESEARCH_URL",
       "CLICKHOUSE_URL",
@@ -75,6 +78,7 @@ const SERVICE_SETTINGS: Record<
     all: [
       "DATABASE_URL",
       "AUTH_SECRET",
+      "CODESEARCH_TOKEN_PRIVATE_KEY",
       "CLICKHOUSE_URL",
       "MODEL_PROVIDER_ALLOWLIST",
       // Only the worker reads images (the knowledge plane projection).
@@ -95,7 +99,9 @@ const SERVICE_SETTINGS: Record<
       "CLICKHOUSE_WRITER_PASSWORD",
     ],
   },
-  codesearch: { all: ["DATABASE_URL", "AUTH_SECRET"] },
+  codesearch: {
+    all: ["DATABASE_URL", "AUTH_SECRET", "CODESEARCH_TOKEN_PUBLIC_KEYS"],
+  },
 }
 
 /**
@@ -129,8 +135,21 @@ export function knownFindings(deployment: Deployment): string[] {
     .sort()
 }
 
+/**
+ * One Ed25519 key pair for the two token key settings, each on one line with
+ * `\n` for a line break, as an operator writes it in the Compose `.env` file.
+ */
+const tokenKeys = generateKeyPairSync("ed25519")
+const oneLine = (pem: string | Buffer) => pem.toString().replaceAll("\n", "\\n")
+
 /** A valid sample value of a setting, for a value that the test cannot know. */
 export function sampleValue(name: string): string {
+  if (name === "CODESEARCH_TOKEN_PRIVATE_KEY")
+    return oneLine(
+      tokenKeys.privateKey.export({ format: "pem", type: "pkcs8" }),
+    )
+  if (name === "CODESEARCH_TOKEN_PUBLIC_KEYS")
+    return oneLine(tokenKeys.publicKey.export({ format: "pem", type: "spki" }))
   if (name === "EMAIL_FROM_ADDRESS") return "noreply@example.com"
   if (name === "MODEL_PROVIDER_ALLOWLIST") return `azure,${JEV_PROVIDER}`
   if (/_(URL|URI)$/.test(name)) return "https://set.example.com/"
