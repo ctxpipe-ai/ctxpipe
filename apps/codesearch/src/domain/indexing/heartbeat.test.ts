@@ -79,10 +79,6 @@ describe("SCIP indexer heartbeat", () => {
           exited,
           stdout: null,
           stderr: null,
-          resourceUsage: () => ({
-            maxRSS: 0,
-            cpuTime: { user: 0n, system: 0n, total: 0n },
-          }),
         }
       }),
     })
@@ -148,10 +144,6 @@ describe("SCIP indexer heartbeat", () => {
           exited: Promise.resolve(0),
           stdout: null,
           stderr: null,
-          resourceUsage: () => ({
-            maxRSS: 0,
-            cpuTime: { user: 0n, system: 0n, total: 0n },
-          }),
         }
       }),
     })

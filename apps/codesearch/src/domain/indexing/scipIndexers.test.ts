@@ -65,10 +65,6 @@ function fakeSubprocess(
     exited,
     stdout: stdout === undefined ? null : new Response(stdout).body,
     stderr: null,
-    resourceUsage: () => ({
-      maxRSS: 0,
-      cpuTime: { user: 0n, system: 0n, total: 0n },
-    }),
   } as unknown as ReturnType<typeof Bun.spawn>
 }
 
@@ -428,18 +424,13 @@ describe("runScipIndexer", () => {
     }
   })
 
-  // Each indexer: the argv table has a row for each indexer but pyrefly.
-  const SCIP_INDEXER_IDS = [
-    "python",
-    ...Object.keys(SCIP_INDEXER_ARGV),
-  ] as ScipIndexerId[]
-
-  // Each indexer runs as root and can follow a symlink of the repository.
-  // A file link and a folder link that leave the checkout (here into the
-  // checkout of another scope) make each indexer skip cleanly: no indexer
-  // starts, and the shard is empty. A link inside the checkout is fine.
-  it.each(SCIP_INDEXER_IDS)(
-    "skips %s, and starts no indexer, when a symlink leaves the checkout",
+  // pyrefly follows a symlink of the repository (ADR-078, decision 3). A
+  // file link and a folder link that leave the checkout (here into the
+  // checkout of another scope) make the Python run skip cleanly: no indexer
+  // starts, and the shard is empty. A link inside the checkout is fine. The
+  // other indexers run in the checkout sandbox (ADR-079): they still start.
+  it.each(["python", "debian"] as ScipIndexerId[])(
+    "skips only the Python run when a symlink leaves the checkout: %s",
     async (indexerId) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "org_a", "checkout")
@@ -464,7 +455,10 @@ describe("runScipIndexer", () => {
       const info = vi
         .spyOn(observability.log, "info")
         .mockImplementation(() => undefined)
-      const spawn = vi.fn()
+      const spawn = vi.fn((argv: string[]) => {
+        writeFileSync(outputOf(argv), "index")
+        return fakeSubprocess(Promise.resolve(0))
+      })
       vi.stubGlobal("Bun", { spawn })
 
       try {
@@ -477,6 +471,10 @@ describe("runScipIndexer", () => {
             shardPath,
           }),
         ).resolves.toEqual({})
+        if (indexerId !== "python") {
+          expect(spawn).toHaveBeenCalledTimes(1)
+          return
+        }
         expect(spawn).not.toHaveBeenCalled()
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
@@ -499,8 +497,9 @@ describe("runScipIndexer", () => {
 
   // The scan and the run of an indexer hold the checkout lock together: a
   // job of an earlier run on the checkout that adds a link that leaves it
-  // ends before the next scan, so the next indexer sees the link and skips.
-  it("skips the next indexer on a checkout when the job of an earlier run added a symlink that leaves it", async () => {
+  // ends before the next scan, so the next Python run sees the link and
+  // skips.
+  it("skips the next Python run on a checkout when the job of an earlier run added a symlink that leaves it", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "org_a", "checkout")
     const firstShard = join(directory, "shards", "first.scip")
@@ -537,7 +536,7 @@ describe("runScipIndexer", () => {
         runScipIndexer({
           orgId: "org_test",
           repoId: "repo_test",
-          indexerId: "debian",
+          indexerId: "python",
           checkoutPath,
           shardPath: nextShard,
         }),

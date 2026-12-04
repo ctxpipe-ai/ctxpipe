@@ -589,6 +589,10 @@ services:
     ports:
       - "127.0.0.1:${CTXPIPE_CODESEARCH_HOST_PORT:-3001}:3001"
     volumes:
+      # /data itself is a volume too: the volume lock (/data/.codesearch-lock)
+      # and the hot Zoekt folder are on it, so that a second codesearch
+      # container on these volumes waits for the lock (ADR-079, decision 2).
+      - codesearch_shared:/data
       - zoekt_index_deploy:/data/zoekt-index
       - repo_cache:/data/repo-cache
       - indexer_cache:/data/indexer-cache
@@ -635,6 +639,7 @@ volumes:
   zoekt_index_deploy:
   repo_cache:
   indexer_cache:
+  codesearch_shared:
   # The knowledge content. Derived from Git: a full hydrate rebuilds it.
   clickhouse_data:
   # The generated ClickHouse passwords, one for each user.

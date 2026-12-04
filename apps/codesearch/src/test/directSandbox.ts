@@ -35,6 +35,5 @@ export async function runDirect(job: SandboxJob): Promise<SandboxResult> {
     overMemoryLimit: false,
     peakRssMb: 0,
   }
-  await job.collect?.(result)
   return result
 }

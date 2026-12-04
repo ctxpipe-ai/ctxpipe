@@ -42,11 +42,6 @@ afterAll(async () => {
   await rm(cacheRoot, { recursive: true, force: true })
 })
 
-const usage = () => ({
-  maxRSS: 1024 * 1024,
-  cpuTime: { user: 1000n, system: 0n, total: 1000n },
-})
-
 async function processSpanOf(spawn: () => unknown) {
   const directory = await mkdtemp(join(tmpdir(), "scip-resources-"))
   const checkoutPath = join(directory, "checkout")
@@ -75,7 +70,6 @@ it("marks the process span as an error when the indexer runs out of memory", asy
     exited: Promise.resolve(137),
     stdout: null,
     stderr: null,
-    resourceUsage: usage,
   }))
   expect(span?.status.code).toBe(SpanStatusCode.ERROR)
   expect(span?.attributes["process.exit.code"]).toBe(137)

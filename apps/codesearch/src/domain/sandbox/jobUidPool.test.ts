@@ -2,20 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { createJobUidPool, JobUidPoolFullError } from "./jobUidPool.js"
 
-function lockLog() {
-  const events: string[] = []
-  return {
-    events,
-    hooks: {
-      lock: async () => {
-        events.push("lock")
-      },
-      unlock: async () => {
-        events.push("unlock")
-      },
-    },
-  }
-}
+const held = async () => {}
 
 const parts = {
   scip: { first: 100_000, size: 1 },
@@ -25,7 +12,7 @@ const parts = {
 
 describe("the job uid pool", () => {
   it("gives each running job its own uid, from the part of its kind", async () => {
-    const pool = createJobUidPool(lockLog().hooks, parts)
+    const pool = createJobUidPool(held, parts)
     const scip = await pool.take("scip", "org_a")
     const zoekt = [
       await pool.take("zoekt", "org_a"),
@@ -39,7 +26,7 @@ describe("the job uid pool", () => {
   })
 
   it("refuses a structural search when its part is full, and one organization gets at most half of it", async () => {
-    const pool = createJobUidPool(lockLog().hooks, parts)
+    const pool = createJobUidPool(held, parts)
     await pool.take("astgrep", "org_a")
     await pool.take("astgrep", "org_a")
 
@@ -55,7 +42,7 @@ describe("the job uid pool", () => {
   })
 
   it("lets a SCIP job and a zoekt-index run start while structural searches fill their part", async () => {
-    const pool = createJobUidPool(lockLog().hooks, parts)
+    const pool = createJobUidPool(held, parts)
     for (const org of ["org_a", "org_a", "org_b", "org_b"])
       await pool.take("astgrep", org)
 
@@ -64,7 +51,7 @@ describe("the job uid pool", () => {
   })
 
   it("makes a SCIP job or a zoekt-index run wait for a free uid of its part", async () => {
-    const pool = createJobUidPool(lockLog().hooks, parts)
+    const pool = createJobUidPool(held, parts)
     const first = await pool.take("scip", "org_a")
     let second: number | undefined
     const waiting = pool.take("scip", "org_b").then((uid) => (second = uid))
@@ -76,33 +63,11 @@ describe("the job uid pool", () => {
     expect(second).toBe(first)
   })
 
-  it("holds the volume lock while a uid is in use, and frees it when the last uid goes back", async () => {
-    const { events, hooks } = lockLog()
-    const pool = createJobUidPool(hooks, parts)
-    const a = await pool.take("zoekt", "org_a")
-    const b = await pool.take("astgrep", "org_b")
-    expect(events).toEqual(["lock"])
-
-    await pool.give(a)
-    expect(events).toEqual(["lock"])
-    await pool.give(b)
-    expect(events).toEqual(["lock", "unlock"])
-
-    await pool.give(await pool.take("scip", "org_a"))
-    expect(events).toEqual(["lock", "unlock", "lock", "unlock"])
-  })
-
-  it("takes no uid when the volume lock fails", async () => {
+  it("gives a uid only when codesearch holds the volume lock, and takes no uid when the lock fails", async () => {
     let fail = true
-    const pool = createJobUidPool(
-      {
-        lock: async () => {
-          if (fail) throw new Error("no lock")
-        },
-        unlock: async () => {},
-      },
-      parts,
-    )
+    const pool = createJobUidPool(async () => {
+      if (fail) throw new Error("no lock")
+    }, parts)
     await expect(pool.take("scip", "org_a")).rejects.toThrow("no lock")
 
     fail = false
@@ -110,7 +75,7 @@ describe("the job uid pool", () => {
   })
 
   it("refuses to give back a uid that is not in use", async () => {
-    const pool = createJobUidPool(lockLog().hooks, parts)
-    await expect(pool.give(100_000)).rejects.toThrow("not in use")
+    const pool = createJobUidPool(held, parts)
+    expect(() => pool.give(100_000)).toThrow("not in use")
   })
 })

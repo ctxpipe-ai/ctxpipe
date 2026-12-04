@@ -17,8 +17,7 @@ import { openJobOutputFile } from "../repositories/paths.js"
 type JobOutput = { jobPath: string; realPath: string }
 
 /**
- * Replaces each argument that is one of `outputs`, or a `--flag=` and one of
- * them, with a path in `outputDir`, when the output is below `outputRoot` and
+ * Replaces each argument that is one of `outputs` with a path in `outputDir`, when the output is below `outputRoot` and
  * not below a granted folder. The broker makes each output path, so a part
  * that comes from repository content (a folder name) is never one. The job
  * must not be able to replace `outputDir` (its parent is not the job's),
@@ -41,18 +40,16 @@ export function redirectOutputs(
   const below = (path: string, folder: string) =>
     path === folder || path.startsWith(`${folder}${sep}`)
   const moved: JobOutput[] = []
-  const redirected = argv.map((part) => {
-    const flag = /^--[\w-]+=/.exec(part)?.[0] ?? ""
-    const path = part.slice(flag.length)
+  const redirected = argv.map((path) => {
     if (
       !outputs.includes(path) ||
       !below(path, outputRoot) ||
       granted.some((dir) => below(path, dir))
     )
-      return part
+      return path
     const jobPath = join(outputDir, `${moved.length}-${basename(path)}`)
     moved.push({ jobPath, realPath: path })
-    return `${flag}${jobPath}`
+    return jobPath
   })
   return { argv: redirected, outputs: moved }
 }

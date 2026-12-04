@@ -86,6 +86,13 @@ export function zoektHotDirFromIndexDir(indexDir: string): string {
 export const ZOEKT_HOT_DIR = zoektHotDirFromIndexDir(ZOEKT_INDEX_DIR)
 
 /**
+ * The file that tells `start.sh` that the start steps under the volume lock
+ * have ended, so that it starts zoekt-webserver. Only root can write its
+ * folder, which `start.sh` makes. Off the image, the folder is missing.
+ */
+export const START_DONE_PATH = "/run/codesearch/started"
+
+/**
  * Staging directories of Zoekt builds and shard store fetches, in
  * `<cold>/.build`: on the cold volume, so the move into cold is a rename.
  */

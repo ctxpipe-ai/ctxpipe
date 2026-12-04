@@ -11,9 +11,9 @@
  *   `perOrg` of them, and a full part refuses the search (HTTP 429).
  *
  * A SCIP job and a `zoekt-index` run wait for a free uid of their part.
- * While a uid is in use, the pool holds the volume lock, so that two tasks on
- * one data volume never use their pools at the same time. No deploy runs two
- * tasks on one volume; the lock guards a host that starts one by mistake.
+ * Before it gives a uid, the pool waits until codesearch holds the volume
+ * lock, which it holds until it exits: two tasks on one data volume never use
+ * their pools at the same time.
  */
 
 export type SandboxJobKind = "scip" | "zoekt" | "astgrep"
@@ -41,47 +41,17 @@ export type JobUidPool = {
   /** A free uid of the part of `kind`, for a job of `orgId`. */
   take(kind: SandboxJobKind, orgId: string): Promise<number>
   /** Gives a uid back, after the reaper and the ownership walk back. */
-  give(uid: number): Promise<void>
+  give(uid: number): void
 }
 
 export function createJobUidPool(
-  volumeLock: { lock(): Promise<void>; unlock(): Promise<void> },
+  /** Resolves when codesearch holds the volume lock. */
+  holdVolume: () => Promise<void>,
   parts: Record<SandboxJobKind, Part> = JOB_UID_PARTS,
 ): JobUidPool {
   // uid -> the organization of its job.
   const inUse = new Map<number, string>()
   const waiters: Array<() => void> = []
-  // The lock and unlock calls run one after the other, in order.
-  let transition = Promise.resolve()
-  let users = 0
-  let locked = false
-
-  const enter = () => {
-    users += 1
-    const step = transition.then(async () => {
-      if (!locked) {
-        await volumeLock.lock()
-        locked = true
-      }
-    })
-    transition = step.catch(() => {})
-    return step.catch((error: unknown) => {
-      users -= 1
-      throw error
-    })
-  }
-
-  const leave = () => {
-    users -= 1
-    const step = transition.then(async () => {
-      if (locked && users === 0) {
-        locked = false
-        await volumeLock.unlock()
-      }
-    })
-    transition = step.catch(() => {})
-    return step
-  }
 
   const free = (kind: SandboxJobKind, orgId: string): number | undefined => {
     const { first, size, perOrg } = parts[kind]
@@ -96,26 +66,19 @@ export function createJobUidPool(
 
   return {
     async take(kind, orgId) {
+      await holdVolume()
       for (;;) {
         const uid = free(kind, orgId)
         if (uid !== undefined) {
           inUse.set(uid, orgId)
-          try {
-            await enter()
-          } catch (error) {
-            inUse.delete(uid)
-            waiters.shift()?.()
-            throw error
-          }
           return uid
         }
         if (kind === "astgrep") throw new JobUidPoolFullError(kind)
         await new Promise<void>((resolve) => waiters.push(resolve))
       }
     },
-    async give(uid) {
+    give(uid) {
       if (!inUse.delete(uid)) throw new Error(`job uid ${uid} is not in use`)
-      await leave()
       // Each waiter checks its part again; the others wait on.
       for (const wake of waiters.splice(0)) wake()
     },

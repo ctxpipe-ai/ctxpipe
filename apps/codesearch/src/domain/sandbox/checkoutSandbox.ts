@@ -3,8 +3,8 @@
  * SCIP indexer, each `zoekt-index` run and each `ast-grep` request starts
  * here, as a job of the `checkout-sandbox` wrapper:
  *
- * 1. A job uid from the pool (the pool holds the volume lock while a uid is
- *    in use).
+ * 1. A job uid from the pool. codesearch holds the volume lock from its
+ *    start until it exits.
  * 2. The ownership walk: the paths that the job writes go to the job uid.
  * 3. `checkout-sandbox run -- <argv>`, with the grants on fd 3 and the status
  *    pipe on fd 4. Above the memory limit, the broker sends SIGTERM to the
@@ -15,11 +15,12 @@
  *    uid go back to the pool.
  *
  * When processes of a job uid can be left, or a walk back fails, the uid
- * stays out of the pool (so the volume lock stays held), and the run calls
- * `onFatal`: in production, codesearch exits, and the run never settles. No
- * new job starts. The restart ends each process of the container, and the
- * recovery at the next lock gives each file of a job uid back to root.
+ * stays out of the pool, and the run calls `onFatal`: in production,
+ * codesearch stops its jobs (`stopSandbox`) and exits, and the run never
+ * settles. No new job starts. The recovery at the start of the next task
+ * gives each file of a job uid back to root.
  */
+import type { ChildProcess } from "node:child_process"
 import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises"
 
 import { DATA_VOLUME_DIR, VOLUME_LOCK_PATH } from "../../config/paths.js"
@@ -52,6 +53,13 @@ export class SandboxUnavailableError extends Error {
  */
 class SandboxFatalError extends Error {}
 
+/** codesearch stops (`stopSandbox`): no new job starts. */
+export class SandboxStoppingError extends Error {
+  constructor() {
+    super("codesearch is stopping: no new sandbox job starts")
+  }
+}
+
 export type SandboxJob = {
   kind: SandboxJobKind
   /** The organization of the job: the pool limits structural searches. */
@@ -65,8 +73,6 @@ export type SandboxJob = {
   read: string[]
   /** Paths that the job writes. They belong to the job uid while it runs. */
   write: string[]
-  /** A folder inside a write path where the job may make UNIX sockets. */
-  sockets?: string
   argv: string[]
   /** The cwd of the job: tenant paths go here, not into argv (decision 7). */
   cwd: string
@@ -74,13 +80,6 @@ export type SandboxJob = {
   env: Record<string, string | undefined>
   /** Stop the job above this RSS, summed over the processes of its uid. */
   rssLimitMb?: number
-  /**
-   * Reads the outputs of the job after the walk back to root, while the job
-   * still holds its uid and so the volume lock. A start of another task on
-   * the volume removes job folders under that lock, so it cannot remove the
-   * outputs before the broker has read them.
-   */
-  collect?: (result: SandboxResult) => Promise<void>
 }
 
 export type SandboxResult = {
@@ -111,9 +110,10 @@ export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
   let fatal: SandboxFatalError | undefined
   const stopped = () => fatal ?? processFatal
   return async function run(job: SandboxJob): Promise<SandboxResult> {
-    // After a fatal error, no new job starts.
+    // After a fatal error or the stop, no new job starts.
     const before = stopped()
     if (before) return onFatal(before)
+    if (stopRequested) throw new SandboxStoppingError()
     if (job.scopeGid === undefined)
       throw new SandboxUnavailableError(
         "the repository has no scope gid: codesearch must run as root",
@@ -135,13 +135,9 @@ export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
       fatal = result
       return onFatal(result)
     }
-    try {
-      if (result instanceof Error) throw result
-      await job.collect?.(result)
-      return result
-    } finally {
-      await pool.give(uid)
-    }
+    pool.give(uid)
+    if (result instanceof Error) throw result
+    return result
   }
 }
 
@@ -173,6 +169,7 @@ async function runJob(
   // check and the start.
   const fatal = stopped()
   if (fatal) throw fatal
+  if (stopRequested) throw new SandboxStoppingError()
   const wrapper = startWrapper(binary, job, uid)
   const status = await wrapper.exited
   if (status === undefined) {
@@ -215,7 +212,6 @@ function refuseControlCharacters(job: SandboxJob): void {
   const values = [
     ...job.read,
     ...job.write,
-    job.sockets ?? "",
     job.cwd,
     ...Object.entries(job.env).flatMap(([name, value]) => [name, value ?? ""]),
   ]
@@ -230,7 +226,6 @@ function grantsText(job: SandboxJob, uid: number): string {
   const lines = [`uid ${uid}`, `group ${job.scopeGid}`]
   for (const path of job.read) lines.push(`read ${path}`)
   for (const path of job.write) lines.push(`write ${path}`)
-  if (job.sockets) lines.push(`sockets ${job.sockets}`)
   for (const [name, value] of Object.entries(job.env))
     if (value !== undefined) lines.push(`env ${name}=${value}`)
   return `${lines.join("\n")}\n`
@@ -256,6 +251,10 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
     env: {},
     stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
   })
+  // `stopSandbox` stops each running wrapper. No await comes between the
+  // stop check of `runJob` and this line.
+  wrappers.add(child)
+  child.once("exit", () => wrappers.delete(child))
   const tail = (stream: NodeJS.ReadableStream | null | undefined) => {
     let text = ""
     stream?.setEncoding("utf8")
@@ -332,60 +331,117 @@ async function rssOfUid(uid: number): Promise<number> {
 }
 
 let defaultSandbox: ReturnType<typeof createCheckoutSandbox> | undefined
-let dataVolumeLock: ReturnType<typeof createVolumeLock> | undefined
+/** Set at the first lock: the process holds the lock until it exits. */
+let volumeHeld: Promise<void> | undefined
+/** The wrappers that run now. */
+const wrappers = new Set<ChildProcess>()
+/** Set by `stopSandbox`: no new job starts. */
+let stopRequested = false
+let stopping: Promise<void> | undefined
 /** Set at the first fatal error: codesearch exits. */
 let exiting: Promise<never> | undefined
 /** The first fatal error of the process: no new job starts after it. */
 let processFatal: SandboxFatalError | undefined
 
 /**
- * The volume lock of the data volume. Its first lock runs the recovery. A
- * crash of codesearch frees the lock, but a process of a job uid can still
- * run. So the recovery first ends each process of the job uid range, and only
- * then gives each file of a job uid back to root. When a process is left,
- * codesearch exits, and no file is walked.
+ * Takes the volume lock, once: codesearch holds it until it exits. So a new
+ * task on the volume waits at its start until the old codesearch has ended
+ * its jobs and exited (`stopSandbox`).
  */
-function volumeLock() {
-  dataVolumeLock ??= createVolumeLock(
-    VOLUME_LOCK_PATH,
-    async () => {
-      const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"])
-      if (reaped.code !== 0)
-        return exitOnSandboxFatal(
-          new SandboxFatalError(
-            `the reap of the job uids before the recovery failed (exit ${reaped.code}): ${reaped.stderr.trim()}`,
-          ),
-        )
-      const recovered = await recoverJobFiles(DATA_VOLUME_DIR)
-      if (recovered > 0)
-        log.warn({
-          step: "codesearch.sandbox.recovered",
-          message: `checkout sandbox: ${recovered} files of job uids went back to root`,
-        })
-    },
-    (reason) => exitOnSandboxFatal(new SandboxFatalError(reason)),
-  )
-  return dataVolumeLock
+function holdVolume(): Promise<void> {
+  volumeHeld ??= takeVolume().catch((error: unknown) => {
+    volumeHeld = undefined
+    throw error
+  })
+  return volumeHeld
+}
+
+/**
+ * Takes the volume lock, then runs the recovery. A crash of codesearch frees
+ * the lock, but a process of a job uid can still run. So the recovery first
+ * ends each process of the job uid range, and only then gives each file of a
+ * job uid back to root. When it fails, codesearch exits, and no file is
+ * walked.
+ */
+async function takeVolume(): Promise<void> {
+  await mkdir(DATA_VOLUME_DIR, { recursive: true })
+  await createVolumeLock(VOLUME_LOCK_PATH, (reason) => {
+    void exitOnSandboxFatal(new SandboxFatalError(reason))
+  }).lock()
+  try {
+    const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"])
+    if (reaped.code !== 0)
+      throw new Error(
+        `the reap of the job uids before the recovery failed (exit ${reaped.code}): ${reaped.stderr.trim()}`,
+      )
+    const recovered = await recoverJobFiles(DATA_VOLUME_DIR)
+    if (recovered > 0)
+      log.warn({
+        step: "codesearch.sandbox.recovered",
+        message: `checkout sandbox: ${recovered} files of job uids went back to root`,
+      })
+  } catch (error) {
+    return exitOnSandboxFatal(
+      new SandboxFatalError(
+        error instanceof Error ? error.message : String(error),
+      ),
+    )
+  }
 }
 
 /**
  * Runs the start steps of codesearch under the volume lock, after the
  * recovery gave each file of a job uid back to root. Root has no
  * `DAC_OVERRIDE`, so the start removals see only files of root. No job of
- * another task on the volume runs meanwhile, so the start self-test can use
- * the SCIP job uid.
+ * another task on the volume runs, so the start self-test can use the SCIP
+ * job uid.
  */
 export async function startUnderVolumeLock<T>(
   steps: () => Promise<T>,
 ): Promise<T> {
-  await mkdir(DATA_VOLUME_DIR, { recursive: true })
-  const lock = volumeLock()
-  await lock.lock()
-  try {
-    return await steps()
-  } finally {
-    await lock.unlock()
-  }
+  await holdVolume()
+  return steps()
+}
+
+/**
+ * Stops the jobs of this process before codesearch exits: at SIGTERM, and
+ * after a fatal error. A deploy can start the new task while this one
+ * stops; the volume lock keeps the new task waiting until this process
+ * exits. No new job starts after this call. It stops each running wrapper,
+ * which ends its job, waits until each wrapper has exited, and then ends each
+ * process of the job uid range that is left (`reap-all`). It returns only
+ * when none is left. Else it does not return: codesearch keeps the lock until
+ * the container ends.
+ */
+export function stopSandbox(): Promise<void> {
+  stopRequested = true
+  stopping ??= (async () => {
+    const running = [...wrappers]
+    for (const child of running) child.kill("SIGTERM")
+    await Promise.all(
+      running.map(
+        (child) =>
+          new Promise<void>((resolve) => {
+            if (child.exitCode !== null || child.signalCode !== null) resolve()
+            else child.once("exit", () => resolve())
+          }),
+      ),
+    )
+    // A process that never took the lock ran no job.
+    if (volumeHeld === undefined) return
+    const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"]).catch(
+      (error: Error) => ({ code: null, stderr: error.message }),
+    )
+    if (reaped.code === 0) return
+    log.error({
+      step: "codesearch.sandbox.stop_reap_failed",
+      message: `checkout sandbox: a job process is left at the stop (exit ${reaped.code}); codesearch keeps the volume lock until the container ends`,
+      error: reaped.stderr.trim(),
+    })
+    await flushEvlog().catch(() => {})
+    await new Promise<never>(() => {})
+  })()
+  return stopping
 }
 
 /** The start path of a job: `runInCheckoutSandbox`, or a test stand-in. */
@@ -399,7 +455,7 @@ export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
   defaultSandbox ??= createCheckoutSandbox({
     binary: CHECKOUT_SANDBOX_BINARY,
     onFatal: exitOnSandboxFatal,
-    pool: createJobUidPool(volumeLock()),
+    pool: createJobUidPool(holdVolume),
   })
   return defaultSandbox(job)
 }
@@ -425,9 +481,8 @@ export function startSandboxJob(job: SandboxJob): Promise<SandboxResult> {
 
 /**
  * Processes or files of a job uid can be left (ADR-079, decision 2): log the
- * reason and exit. The runtime restarts the container, which ends each
- * process in it, and the recovery at the next lock gives each file of a job
- * uid back to root.
+ * reason, stop the jobs (`stopSandbox`) and exit. The recovery at the start
+ * of the next task gives each file of a job uid back to root.
  */
 function exitOnSandboxFatal(error: SandboxFatalError): Promise<never> {
   processFatal ??= error
@@ -437,8 +492,8 @@ function exitOnSandboxFatal(error: SandboxFatalError): Promise<never> {
       message: "checkout sandbox: codesearch exits",
       error: error.message,
     })
-    // Bounded: running jobs keep their uids until the exit, and another task
-    // on the volume can take the lost volume lock meanwhile.
+    // The jobs end before the exit frees the volume lock.
+    await stopSandbox()
     await Promise.race([
       flushEvlog().catch(() => {}),
       new Promise((done) => setTimeout(done, 2_000)),
