@@ -596,6 +596,10 @@ services:
       - zoekt_index_deploy:/data/zoekt-index
       - repo_cache:/data/repo-cache
       - indexer_cache:/data/indexer-cache
+    # Only the capabilities of the checkout sandbox and its broker
+    # (ADR-079, decision 2).
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, KILL, SETPCAP]
     # The API (it answers 401 without a token) and the Zoekt webserver. A
     # fetch fails only when nothing listens on its port. The start can clean
     # a large cache first.

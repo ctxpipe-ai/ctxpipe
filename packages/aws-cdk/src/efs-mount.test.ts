@@ -170,4 +170,43 @@ describe("Codesearch EFS mount", () => {
     const dependsOnList = Array.isArray(dependsOn) ? dependsOn : [dependsOn]
     expect(dependsOnList).toEqual(expect.arrayContaining(mountTargets))
   })
+
+  it("keeps only the capabilities of the checkout sandbox in the codesearch container", () => {
+    const template = synthCtxPipe()
+    const [, codesearch] = Object.entries(
+      template.findResources("AWS::ECS::TaskDefinition"),
+    ).find(([, resource]) =>
+      JSON.stringify(resource).includes('"Name":"codesearch"'),
+    ) as [
+      string,
+      {
+        Properties: {
+          ContainerDefinitions: Array<{
+            Name: string
+            LinuxParameters?: {
+              Capabilities?: { Add?: string[]; Drop?: string[] }
+            }
+          }>
+        }
+      },
+    ]
+    const container = codesearch.Properties.ContainerDefinitions.find(
+      (definition) => definition.Name === "codesearch",
+    )
+    // The default set of the runtime, less SETUID, SETGID, CHOWN, FOWNER,
+    // KILL and SETPCAP (ADR-079, decision 2), and SYS_PTRACE, which Fargate
+    // can add.
+    expect(container?.LinuxParameters?.Capabilities?.Drop?.toSorted()).toEqual([
+      "AUDIT_WRITE",
+      "DAC_OVERRIDE",
+      "FSETID",
+      "MKNOD",
+      "NET_BIND_SERVICE",
+      "NET_RAW",
+      "SETFCAP",
+      "SYS_CHROOT",
+      "SYS_PTRACE",
+    ])
+    expect(container?.LinuxParameters?.Capabilities?.Add).toBeUndefined()
+  })
 })

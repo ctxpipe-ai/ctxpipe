@@ -352,6 +352,7 @@ export class TaskDefinitionsConstruct extends Construct {
       },
       portMappings: [{ containerPort: 3001 }],
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "ctxpipe-codesearch" }),
+      linuxParameters: codesearchLinuxParameters(this),
     })
     codesearchContainer.addMountPoints({
       sourceVolume: "codesearch-data",
@@ -460,4 +461,27 @@ export class TaskDefinitionsConstruct extends Construct {
       }
     }
   }
+}
+
+/**
+ * The codesearch container keeps only the capabilities that the checkout
+ * sandbox and its broker need (ADR-079, decision 2): SETUID, SETGID, CHOWN,
+ * FOWNER, KILL and SETPCAP. Fargate adds no capability but `SYS_PTRACE`, so
+ * the task drops each other capability of the default set by name.
+ */
+function codesearchLinuxParameters(scope: Construct): ecs.LinuxParameters {
+  const parameters = new ecs.LinuxParameters(scope, "CodesearchLinuxParameters")
+  parameters.dropCapabilities(
+    ecs.Capability.AUDIT_WRITE,
+    ecs.Capability.DAC_OVERRIDE,
+    ecs.Capability.FSETID,
+    ecs.Capability.MKNOD,
+    ecs.Capability.NET_BIND_SERVICE,
+    ecs.Capability.NET_RAW,
+    ecs.Capability.SETFCAP,
+    ecs.Capability.SYS_CHROOT,
+    // Fargate can add SYS_PTRACE to a task: drop it too.
+    ecs.Capability.SYS_PTRACE,
+  )
+  return parameters
 }

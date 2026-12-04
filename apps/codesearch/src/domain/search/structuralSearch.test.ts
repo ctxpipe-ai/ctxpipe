@@ -621,14 +621,16 @@ describe("a search of one metavariable", () => {
 
   // ast-grep takes aliases such as `js` and `py`, in any letter case.
   it.each([
-    ["js", "javascript"],
-    ["Py", "python"],
-    ["yml", "yaml"],
+    ["js", "javascript", "a.js"],
+    ["Py", "python", "a.py"],
+    ["yml", "yaml", "a.yml"],
   ])(
     "takes the alias %s of ast-grep, and gives ast-grep the name %s",
-    async (alias, name) => {
+    async (alias, name, file) => {
       const checkoutPath = newCheckout()
       await mkdir(checkoutPath)
+      // A match, so ast-grep exits with 0.
+      await writeFile(join(checkoutPath, file), "x\n")
       const calls = stubBunSpawnWithNode()
       try {
         await runStructuralSearch({
