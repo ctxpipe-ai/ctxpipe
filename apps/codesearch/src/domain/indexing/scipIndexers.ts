@@ -317,9 +317,6 @@ async function runIndexerSubprocess(
   ]
   const { argv, outputs } = redirectOutputs(input.argv, {
     outputs: input.outputs ?? [],
-    // The folder of the repository: its checkouts, shards and job folders.
-    outputRoot: dirname(repoCheckoutsDir(input.orgId, input.repoId)),
-    granted: write,
     // The job cannot replace the job folder itself: its parent is root's.
     outputDir: jobDir,
   })

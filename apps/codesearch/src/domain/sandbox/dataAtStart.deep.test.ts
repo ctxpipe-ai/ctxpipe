@@ -4,11 +4,10 @@ import { join } from "node:path"
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
-import { removeJobTree } from "../../test/jobTrees.js"
 import { holdVolumeLock } from "../../test/volumeLockHold.js"
 import { removeIndexerJobDirs } from "../indexing/indexerCache.js"
 import { startUnderVolumeLock } from "./checkoutSandbox.js"
-import { giveToJob } from "./ownership.js"
+import { giveToJob, removeJobTrees } from "./ownership.js"
 
 // The recovery runs at the first lock of a process, so this test has a
 // file of its own.
@@ -29,7 +28,7 @@ beforeAll(() => {
   if (process.getuid?.() !== 0)
     throw new Error("Run this test in the codesearch image, as root")
 })
-afterAll(() => removeJobTree(repoCache))
+afterAll(() => removeJobTrees([repoCache]))
 
 // A job can make a tree deeper than PATH_MAX. A walk or a removal by path
 // fails on it, so codesearch would exit at each start, for each organization.

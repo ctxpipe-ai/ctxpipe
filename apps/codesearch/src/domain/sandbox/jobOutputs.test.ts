@@ -23,55 +23,31 @@ beforeEach(async () => {
 afterEach(() => rm(root, { recursive: true, force: true }))
 
 describe("redirectOutputs", () => {
-  it("sends each output that the broker names beside the grants to the job folder, also after a --flag=, and keeps each other part, also one from repository content", async () => {
+  it("sends each output that the broker names to the job folder, and keeps each other part, also one from repository content", async () => {
     const scope = root
     const goShard = `${scope}/checkouts/main.go.scip`
-    const rustShard = `${scope}/checkouts/main.rust.scip`
     const { argv, outputs } = redirectOutputs(
       [
         "indexer",
         // A folder name of the checkout that holds a path of the repository.
-        `./a${scope}/shared.git/info/grafts`,
         `./b${goShard}`,
         "--output",
         goShard,
-        `--out=${rustShard}`,
-        `--config-path=${scope}/checkouts/main.rust.json`,
-        `${scope}/checkouts/main-other`,
+        `--config-path=${goShard}`,
         "/usr/bin/tool",
-        // Named outputs that the job can write itself, or that are not of
-        // this repository.
-        `${scope}/checkouts/main/out.scip`,
-        "/elsewhere/out.scip",
       ],
-      {
-        outputs: [
-          goShard,
-          rustShard,
-          `${scope}/checkouts/main/out.scip`,
-          "/elsewhere/out.scip",
-        ],
-        outputRoot: scope,
-        granted: [`${scope}/checkouts/main`, `${scope}/jobs/1`],
-        outputDir: `${scope}/jobs/1`,
-      },
+      { outputs: [goShard], outputDir: `${scope}/jobs/1` },
     )
     expect(argv).toEqual([
       "indexer",
-      `./a${scope}/shared.git/info/grafts`,
       `./b${goShard}`,
       "--output",
       `${scope}/jobs/1/0-main.go.scip`,
-      `--out=${scope}/jobs/1/1-main.rust.scip`,
-      `--config-path=${scope}/checkouts/main.rust.json`,
-      `${scope}/checkouts/main-other`,
+      `--config-path=${goShard}`,
       "/usr/bin/tool",
-      `${scope}/checkouts/main/out.scip`,
-      "/elsewhere/out.scip",
     ])
     expect(outputs).toEqual([
       { jobPath: `${scope}/jobs/1/0-main.go.scip`, realPath: goShard },
-      { jobPath: `${scope}/jobs/1/1-main.rust.scip`, realPath: rustShard },
     ])
   })
 })

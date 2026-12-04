@@ -4,7 +4,6 @@ import { join } from "node:path"
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
-import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import {
   runInCheckoutSandbox,
@@ -13,6 +12,7 @@ import {
   stopSandbox,
 } from "./checkoutSandbox.js"
 import { JOB_UID_PARTS } from "./jobUidPool.js"
+import { removeJobTrees } from "./ownership.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
 // one of them run jobs at a time: a test can wait for it.
@@ -32,7 +32,7 @@ beforeAll(() => {
   if (process.getuid?.() !== 0)
     throw new Error("Run this test in the codesearch image, as root")
 })
-afterAll(() => removeJobTree(repoCache))
+afterAll(() => removeJobTrees([repoCache]))
 
 // A deploy can start the new task while the old one stops. The old
 // codesearch holds the volume lock until it exits, so the new task waits for

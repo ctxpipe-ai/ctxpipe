@@ -36,9 +36,9 @@ const { repoCache, zoektIndex } = await vi.hoisted(async () => {
   return { repoCache, zoektIndex }
 })
 
-import { removeJobTree } from "../../test/jobTrees.js"
 import { repoCheckoutPath, repoSharedClonePath } from "../repositories/paths.js"
 import { ensureCheckoutWorktree } from "../repositories/worktrees.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import { phaseCloneCheckout, phaseZoekt } from "./phases.js"
 
@@ -118,8 +118,8 @@ exec '${realGit}' "$@"
 afterAll(async () => {
   await server?.stop()
   await rm(root, { recursive: true, force: true })
-  await removeJobTree(repoCache)
-  await removeJobTree(zoektIndex)
+  await removeJobTrees([repoCache])
+  await removeJobTrees([zoektIndex])
 })
 
 function context(repoId: string, repository = "team/app.git") {

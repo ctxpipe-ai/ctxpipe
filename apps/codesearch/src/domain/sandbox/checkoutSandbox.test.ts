@@ -15,7 +15,6 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { VOLUME_LOCK_PATH } from "../../config/paths.js"
-import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import {
   createCheckoutSandbox,
@@ -23,7 +22,7 @@ import {
   SandboxUnavailableError,
 } from "./checkoutSandbox.js"
 import { createJobUidPool } from "./jobUidPool.js"
-import { CHECKOUT_SANDBOX_BINARY } from "./ownership.js"
+import { CHECKOUT_SANDBOX_BINARY, removeJobTrees } from "./ownership.js"
 import { createVolumeLock } from "./volumeLock.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
@@ -42,7 +41,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await removeJobTree(base)
+  await removeJobTrees([base])
 })
 
 /** The volume locks of this file: each is held until the file ends. */
@@ -62,13 +61,9 @@ function sandbox(
   const hold = () => {
     let lock = held.get(lockPath)
     if (!lock) {
-      lock = createVolumeLock(
-        lockPath,
-        async () => {},
-        (reason) => {
-          throw new Error(reason)
-        },
-      ).lock()
+      lock = createVolumeLock(lockPath, (reason) => {
+        throw new Error(reason)
+      }).lock()
       held.set(lockPath, lock)
     }
     return lock

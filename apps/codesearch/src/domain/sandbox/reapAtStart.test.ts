@@ -5,10 +5,10 @@ import { setTimeout as sleep } from "node:timers/promises"
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
-import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import { holdVolumeLock } from "../../test/volumeLockHold.js"
 import { startUnderVolumeLock } from "./checkoutSandbox.js"
+import { removeJobTrees } from "./ownership.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
 // one of them run jobs at a time: a test can wait for it.
@@ -27,7 +27,7 @@ beforeAll(() => {
   if (process.getuid?.() !== 0)
     throw new Error("Run this test in the codesearch image, as root")
 })
-afterAll(() => removeJobTree(repoCache))
+afterAll(() => removeJobTrees([repoCache]))
 
 // A crash of codesearch frees the volume lock, but a job process can still
 // run. If the recovery walked the files first, the job could write a new file

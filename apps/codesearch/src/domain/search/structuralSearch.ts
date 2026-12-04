@@ -212,10 +212,7 @@ export function buildAstGrepArgv(input: {
   ]
 }
 
-/**
- * A search of one metavariable with globs, paths or an unknown language:
- * they would be in argv.
- */
+/** A search of one metavariable with an unknown language: it would be in argv. */
 export class StructuralSearchInputError extends Error {}
 
 /** The fixed capture name of a metavariable search, and the requested one. */

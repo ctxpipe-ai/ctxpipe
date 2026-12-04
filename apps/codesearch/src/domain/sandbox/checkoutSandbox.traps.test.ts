@@ -25,9 +25,9 @@ import {
   vi,
 } from "vitest"
 
-import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import { holdVolumeLock } from "../../test/volumeLockHold.js"
+import { removeJobTrees } from "./ownership.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
 // one of them run jobs at a time: a test can wait for it.
@@ -79,7 +79,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await removeJobTree(base)
+  await removeJobTrees([base])
 })
 
 // Each test starts processes of job uids: no reap of another test file may

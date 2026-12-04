@@ -23,9 +23,9 @@ import {
   INDEXER_CACHE_DIR,
   repositoryIndexerCacheDir,
 } from "../../config/paths.js"
-import { removeJobTree } from "../../test/jobTrees.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
@@ -65,8 +65,8 @@ const { cacheRoot } = await vi.hoisted(async () => {
 const repo = { orgId: "org_realindexers", repoId: "repo_realindexers" }
 
 afterAll(async () => {
-  await removeJobTree(cacheRoot)
-  await removeJobTree(join(INDEXER_CACHE_DIR, repo.orgId))
+  await removeJobTrees([cacheRoot])
+  await removeJobTrees([join(INDEXER_CACHE_DIR, repo.orgId)])
 })
 
 async function indexFixture(
