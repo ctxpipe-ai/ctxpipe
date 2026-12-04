@@ -3,6 +3,7 @@ import { lstat, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { join, posix, relative, resolve, sep } from "node:path"
 
 import {
+  ignoreNotFound,
   inCheckoutFolder,
   readCheckoutText,
   readContainedDirectory,
@@ -202,9 +203,7 @@ export async function prepareTypeScriptWorkspace(
       created.map((path) =>
         inFolderOf(path, (entry) =>
           rm(entry, { recursive: true, force: true }),
-        ).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error
-        }),
+        ).catch(ignoreNotFound),
       ),
     )
   }
