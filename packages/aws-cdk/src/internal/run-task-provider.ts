@@ -57,6 +57,7 @@ export function runTaskProvider(
       code: lambda.Code.fromInline(
         isCompleteSource(props.name, {
           stopWaitingAfterSeconds: props.stopWaitingAfter?.toSeconds() ?? 0,
+          stopOnDelete: props.stopOnDelete !== undefined,
         }),
       ),
     },
@@ -115,6 +116,18 @@ export function runTaskProvider(
       resources: ["*"],
     }),
   )
+  if (props.stopOnDelete) {
+    // The wait at a delete lists the tasks of the provider.
+    isCompleteHandler.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["ecs:ListTasks"],
+        resources: ["*"],
+        conditions: {
+          ArnEquals: { "ecs:cluster": props.stopOnDelete.clusterArn },
+        },
+      }),
+    )
+  }
 
   return new cr.Provider(scope, `${idPrefix}Provider`, {
     onEventHandler,
@@ -224,12 +237,50 @@ exports.onEvent = async (event) => {
 /** The source of the handler that waits for the task (exported for tests). */
 export function isCompleteSource(
   name: string,
-  options: { stopWaitingAfterSeconds: number },
+  options: { stopWaitingAfterSeconds: number; stopOnDelete: boolean },
 ): string {
   return `
-const { ECSClient, DescribeTasksCommand } = require("@aws-sdk/client-ecs");
+const {
+  ECSClient,
+  DescribeTasksCommand,
+  ListTasksCommand,
+} = require("@aws-sdk/client-ecs");
 
 exports.isComplete = async (event) => {
+  if (event.RequestType === "Delete" && ${options.stopOnDelete}) {
+    // A rollback: the delete is complete only when each task of the provider
+    // has stopped, also a task that ECS already stops (desired STOPPED).
+    const ecs = new ECSClient({});
+    const clusterArn = event.ResourceProperties.ClusterArn;
+    const tasks = [];
+    for (const desiredStatus of ["RUNNING", "STOPPED"]) {
+      let nextToken;
+      do {
+        const listed = await ecs.send(
+          new ListTasksCommand({
+            cluster: clusterArn,
+            startedBy: "ctxpipe-${name}",
+            desiredStatus,
+            nextToken,
+          }),
+        );
+        tasks.push(...(listed.taskArns || []));
+        nextToken = listed.nextToken;
+      } while (nextToken);
+    }
+    for (let start = 0; start < tasks.length; start += 100) {
+      const described = await ecs.send(
+        new DescribeTasksCommand({
+          cluster: clusterArn,
+          tasks: tasks.slice(start, start + 100),
+        }),
+      );
+      if ((described.tasks || []).some((task) => task.lastStatus !== "STOPPED")) {
+        return { IsComplete: false };
+      }
+    }
+    return { IsComplete: true };
+  }
   if (event.RequestType === "Delete" || (event.Data && event.Data.Skipped)) {
     return { IsComplete: true };
   }

@@ -481,6 +481,27 @@ describe("the delete paths of a repository", () => {
   })
 })
 
+describe("a delete that replays the records of an older run", () => {
+  it("does not take an old record of the mark as the mark: it marks and purges", async () => {
+    const repo = await seedRepository(orgId)
+    // A durable workflow replays each recorded step by its name. An older run
+    // recorded a truthy result under the old name of the mark.
+    const records: Record<string, unknown> = {
+      "mark-unindexing": { found: true, zoektRepoId: null },
+    }
+    const result = await deleteRepositoryWithCodesearchData(
+      { orgId, repositoryId: repo.id },
+      async (name, run) =>
+        name in records
+          ? (records[name] as Awaited<ReturnType<typeof run>>)
+          : run(),
+    )
+    expect(result).toEqual({ found: true, deleted: true })
+    expect(await readRepository(orgId, repo.id)).toBeNull()
+    expect(existsSync(repo.file)).toBe(false)
+  })
+})
+
 describe("an ingestion that activates during a delete", () => {
   it("leaves the mark of the delete, and the delete removes the row and the data", async () => {
     const repo = await seedRepository(orgId)

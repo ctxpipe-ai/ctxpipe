@@ -47,12 +47,17 @@ const server = setupServer(
     const action = request.headers.get("x-amz-target")?.split(".")[1] ?? ""
     sent.push(action)
     bodies.push((await request.json()) as Record<string, unknown>)
-    // The rollback path: the recorded ListTasks and StopTask answers.
-    if (action === "ListTasks") answer = listPages.shift() ?? listedRunning
-    if (action === "StopTask") answer = stopped
+    // The rollback path: the recorded ListTasks and StopTask answers. The
+    // other calls get `answer`.
+    const body =
+      action === "ListTasks"
+        ? (listPages.shift() ?? listedRunning)
+        : action === "StopTask"
+          ? stopped
+          : answer
     // The recordings are AWS CLI output, with ISO times. The ECS API sends
     // each time as epoch seconds.
-    const wire = JSON.parse(JSON.stringify(answer), (key, value) =>
+    const wire = JSON.parse(JSON.stringify(body), (key, value) =>
       key.endsWith("At") && typeof value === "string"
         ? Date.parse(value) / 1000
         : value,
@@ -110,7 +115,7 @@ const waitEvent = (minutesAgo: number) => ({
   },
 })
 
-const noLimit = { stopWaitingAfterSeconds: 0 }
+const noLimit = { stopWaitingAfterSeconds: 0, stopOnDelete: false }
 const plain = { createOnly: false, stopOnDelete: false }
 const stopping = { createOnly: true, stopOnDelete: true }
 
@@ -126,6 +131,7 @@ describe("the task provider of the CDK", () => {
     const { exports, log } = load(
       isCompleteSource("codesearch-old-data", {
         stopWaitingAfterSeconds: 45 * 60,
+        stopOnDelete: true,
       }),
     )
     await expect(exports["isComplete"]?.(waitEvent(46))).resolves.toEqual({
@@ -143,13 +149,19 @@ describe("the task provider of the CDK", () => {
   it("keeps waiting before the limit, and with no limit (migrate)", async () => {
     answer = describedRunning
     const limited = load(
-      isCompleteSource("x", { stopWaitingAfterSeconds: 45 * 60 }),
+      isCompleteSource("x", {
+        stopWaitingAfterSeconds: 45 * 60,
+        stopOnDelete: false,
+      }),
     ).exports
     await expect(limited["isComplete"]?.(waitEvent(10))).resolves.toEqual({
       IsComplete: false,
     })
     const { exports } = load(
-      isCompleteSource("migrate", { stopWaitingAfterSeconds: 0 }),
+      isCompleteSource("migrate", {
+        stopWaitingAfterSeconds: 0,
+        stopOnDelete: false,
+      }),
     )
     await expect(exports["isComplete"]?.(waitEvent(600))).resolves.toEqual({
       IsComplete: false,
@@ -269,6 +281,60 @@ describe("the task provider of the CDK", () => {
       firstTask,
       ...listedRunning.taskArns,
     ])
+  })
+
+  it("completes a delete only when each task of the provider has stopped, also one that ECS already stops", async () => {
+    // The recorded StopTask answer is the task while ECS stops it: desired
+    // STOPPED, last status RUNNING. ListTasks finds it only with desired
+    // STOPPED: the first page (desired RUNNING) is empty, by hand; the second
+    // is the recorded ListTasks answer of the same task.
+    const stopCluster = stopped.task.clusterArn
+    const event = {
+      RequestType: "Delete",
+      PhysicalResourceId: "ctxpipe-codesearch-old-data",
+      ResourceProperties: { ClusterArn: stopCluster },
+      Data: { Skipped: "true" },
+    }
+    const { exports } = load(
+      isCompleteSource("codesearch-old-data", {
+        stopWaitingAfterSeconds: 45 * 60,
+        stopOnDelete: true,
+      }),
+    )
+    listPages.push({ taskArns: [] })
+    answer = { tasks: [stopped.task], failures: [] }
+    await expect(exports["isComplete"]?.(event)).resolves.toEqual({
+      IsComplete: false,
+    })
+    expect(sent).toEqual(["ListTasks", "ListTasks", "DescribeTasks"])
+    expect(bodies.map((body) => body["desiredStatus"])).toEqual([
+      "RUNNING",
+      "STOPPED",
+      undefined,
+    ])
+    expect(bodies[1]).toMatchObject({
+      cluster: stopCluster,
+      startedBy: stopped.task.startedBy,
+    })
+    expect(bodies[2]).toMatchObject({ tasks: listedRunning.taskArns })
+
+    // By hand: the same task once it has stopped.
+    listPages.push({ taskArns: [] })
+    answer = {
+      tasks: [{ ...stopped.task, lastStatus: "STOPPED" }],
+      failures: [],
+    }
+    await expect(exports["isComplete"]?.(event)).resolves.toEqual({
+      IsComplete: true,
+    })
+
+    // migrate does not ask for the stop: its delete waits for nothing.
+    sent.length = 0
+    const migrate = load(isCompleteSource("migrate", noLimit)).exports
+    await expect(migrate["isComplete"]?.(event)).resolves.toEqual({
+      IsComplete: true,
+    })
+    expect(sent).toEqual([])
   })
 
   it("starts the task with RunTask, and gives its ARN to the wait", async () => {
