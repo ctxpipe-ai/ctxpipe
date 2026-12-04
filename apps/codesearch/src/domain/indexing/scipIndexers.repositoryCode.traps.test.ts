@@ -225,7 +225,7 @@ async function writeFixture(files: Record<string, string>): Promise<string> {
     await writeFile(join(checkoutPath, path), text)
   }
   await writeFile(join(checkoutPath, "probe.sh"), probeScript())
-  for (const script of ["probe.sh", "gradlew", "mvnw", "probe.so"])
+  for (const script of ["probe.sh", "gradlew", "mvnw"])
     if (existsSync(join(checkoutPath, script)))
       await chmod(join(checkoutPath, script), 0o755)
   return checkoutPath
@@ -343,6 +343,32 @@ describe("the container of the image lane", () => {
   })
 })
 
+/**
+ * Removes the folder of a control, and each file that its probe planted
+ * outside the sandbox: a later fixture test checks that they are not there.
+ */
+async function removePlanted(dir: string): Promise<void> {
+  await rm(join(victimCheckout, "planted"), { force: true })
+  await rm(join(victimCache, "home", "planted"), { force: true })
+  await rm(join(ZOEKT_INDEX_DIR, "planted.zoekt"), { force: true })
+  await rm("/tmp/ctxpipe-repository-code-planted", { force: true })
+  await rm(dir, { recursive: true, force: true })
+}
+
+/** A clang plugin whose load runs `./probe.sh`. */
+const PROBE_PLUGIN =
+  '#include <stdlib.h>\n__attribute__((constructor)) static void probe(void) { system("sh ./probe.sh"); }\n'
+
+/** Builds `probe.c` of `dir` into the shared library `probe.so`. */
+function plugin(dir: string): void {
+  const built = spawnSync(
+    "clang",
+    ["-shared", "-fPIC", "-o", "probe.so", "probe.c"],
+    { cwd: dir, encoding: "utf8" },
+  )
+  expect(built.status, built.stderr).toBe(0)
+}
+
 describe("repository code that an indexer runs stays in the sandbox", () => {
   // The control: outside the sandbox, as the root of the test, the same
   // probe finds the tries open, so a pass below is not empty.
@@ -371,12 +397,7 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
         result,
       ).toEqual([])
     } finally {
-      // A later fixture test checks that these files are not there.
-      await rm(join(victimCheckout, "planted"), { force: true })
-      await rm(join(victimCache, "home", "planted"), { force: true })
-      await rm(join(ZOEKT_INDEX_DIR, "planted.zoekt"), { force: true })
-      await rm("/tmp/ctxpipe-repository-code-planted", { force: true })
-      await rm(dir, { recursive: true, force: true })
+      await removePlanted(dir)
     }
   }, 60_000)
 
@@ -454,9 +475,8 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
             arguments: ["clang", "-fplugin=./probe.so", "-c", "a.c"],
           },
         ]),
-        // The plugin runs the probe when anything executes it. The image has
-        // no compiler to build a real plugin; CTX-1928 makes it one.
-        "probe.so": '#!/bin/sh\nexec sh "$(dirname "$0")/probe.sh"\n',
+        // The source of the plugin: `plugin` builds it into `probe.so`.
+        "probe.c": PROBE_PLUGIN,
         "a.c": "int a(void) { return 0; }\n",
       },
     ],
@@ -468,10 +488,34 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
           spawnSync("sh", ["-c", `command -v ${binary}`]).status,
           binary,
         ).not.toBe(0)
-      await expectCleanSkip(indexerId, await writeFixture(files))
+      const checkoutPath = await writeFixture(files)
+      if ("probe.c" in files) plugin(checkoutPath)
+      await expectCleanSkip(indexerId, checkoutPath)
     },
     120_000,
   )
+
+  // The control of the plugin: clang loads it, and it runs the probe.
+  it("runs the probe when clang loads the plugin outside the sandbox", async () => {
+    const dir = repoCheckoutPath(attacker.orgId, attacker.repoId, "plugin")
+    await mkdir(dir, { recursive: true })
+    try {
+      await writeFile(join(dir, "probe.sh"), probeScript())
+      await writeFile(join(dir, "probe.c"), PROBE_PLUGIN)
+      await writeFile(join(dir, "a.c"), "int a(void) { return 0; }\n")
+      plugin(dir)
+      const run = spawnSync("clang", ["-fplugin=./probe.so", "-c", "a.c"], {
+        cwd: dir,
+        encoding: "utf8",
+      })
+      expect(run.status, run.stderr).toBe(0)
+      expect(await readFile(join(dir, ".probe", "result"), "utf8")).toMatch(
+        /^RAN uid=0$/m,
+      )
+    } finally {
+      await removePlanted(dir)
+    }
+  }, 60_000)
 })
 
 describe("symlinks of a checkout into another scope", () => {
