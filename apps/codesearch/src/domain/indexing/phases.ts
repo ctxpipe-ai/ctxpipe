@@ -43,6 +43,7 @@ import { trySetRepositoryIndexingStep } from "../indexingSteps.js"
 import { readJobOutputFile, scipLangShardPath } from "../repositories/paths.js"
 import { resolveRepositoryRef } from "../repositories/resolveRef.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
+import { getIndexableRepository } from "../repositories/service.js"
 import {
   ensureCheckoutWorktree,
   withSharedClone,
@@ -753,6 +754,24 @@ function monotonicWriteStep(ctx: IndexPhaseRepoContext): WriteStep {
     trySetRepositoryIndexingStep(db, orgId, repoId, key, scipLanguages, {
       monotonic: true,
     })
+}
+
+/**
+ * Throws when the repository is gone or marked for deletion. Call it under
+ * the index lock of the repository, when the row was read before the lock:
+ * a purge can run between the read and the lock, and no index may write
+ * after it.
+ */
+export async function requireIndexableRepository(
+  ctx: Pick<IndexPhaseRepoContext, "db" | "orgId" | "repoId" | "checkoutKey">,
+): Promise<void> {
+  const repository = await getIndexableRepository(
+    ctx.db,
+    ctx.repoId,
+    ctx.orgId,
+    ctx.checkoutKey,
+  )
+  if (!repository) throw new Error("Repository not found")
 }
 
 export async function phaseCloneCheckout(

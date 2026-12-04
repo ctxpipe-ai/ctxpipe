@@ -7,7 +7,6 @@ import { repositoryDeletion } from "./workflows/repository-deletion.js"
 type RepositoryDeletionEnqueueInput = {
   repositoryId: string
   orgId: string
-  zoektRepoId?: number
 }
 
 type RepositoryDeletionEnqueueResult = {
@@ -56,9 +55,6 @@ export async function enqueueRepositoryDeletionWorkflow(
       {
         repositoryId: input.repositoryId,
         orgId: input.orgId,
-        ...(input.zoektRepoId !== undefined
-          ? { zoektRepoId: input.zoektRepoId }
-          : {}),
       },
       {
         idempotencyKey: repositoryDeletionIdempotencyKey(

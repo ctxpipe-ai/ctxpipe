@@ -4,8 +4,7 @@ import { withOrgIdContext } from "../../auth/withAuth.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { formatUnknownError } from "../../db/transientDbRetry.js"
 import {
-  deleteRepositoryRowPostgres,
-  notifyCodesearchRepositoryDeleted,
+  deleteRepositoryWithCodesearchData,
   prepareRepositoryDeletionPostgres,
 } from "../../domain/repositoryDeletion.js"
 import { flushWorkflowLog, getLogger } from "../../observability/logger.js"
@@ -15,8 +14,6 @@ import { withLoggedStepAttempt } from "../withLoggedStepAttempt.js"
 const repositoryDeletionInputSchema = z.object({
   repositoryId: z.string().min(1),
   orgId: z.string().min(1),
-  /** Optional hints so codesearch purge can run if prepare resumes as not-found. */
-  zoektRepoId: z.number().int().positive().optional(),
 })
 
 function logWorkflowMilestone(
@@ -73,9 +70,6 @@ export const repositoryDeletion = defineWorkflow(
       return await withOrgIdContext(
         { id: org.id, slug: org.slug },
         async () => {
-          // Persist the lookup in this step *before* deleting the row, so
-          // that a crash between row delete and step-ack keeps the name and
-          // the index id for the codesearch purge.
           const prepared = await step.run({ name: "prepare-purge" }, () =>
             wls("prepare-purge", () =>
               withOrgDbContext(input.orgId, () =>
@@ -94,47 +88,13 @@ export const repositoryDeletion = defineWorkflow(
             claimsDeleted: prepared.stats.claimsDeleted,
           })
 
-          const deleted = await step.run({ name: "delete-row" }, () =>
-            wls("delete-row", () =>
-              withOrgDbContext(input.orgId, () =>
-                deleteRepositoryRowPostgres({
-                  orgId: input.orgId,
-                  repositoryId: input.repositoryId,
-                }),
-              ),
-            ),
+          // Mark, purge codesearch while the row exists, delete the row:
+          // each one a durable step. A retry after a crash runs the same
+          // order, and the row stays until the purge succeeds.
+          const { deleted } = await deleteRepositoryWithCodesearchData(
+            { orgId: input.orgId, repositoryId: input.repositoryId },
+            (name, run) => step.run({ name }, () => wls(name, run)),
           )
-
-          logWorkflowMilestone("repository-deletion.delete-row.done", {
-            repositoryId: input.repositoryId,
-            deleted,
-          })
-
-          const zoektRepoId = prepared.zoektRepoId ?? input.zoektRepoId ?? null
-
-          if (zoektRepoId != null && zoektRepoId > 0) {
-            await step.run({ name: "purge-codesearch" }, () =>
-              wls("purge-codesearch", () =>
-                notifyCodesearchRepositoryDeleted({
-                  orgId: input.orgId,
-                  repositoryId: input.repositoryId,
-                  zoektRepoId,
-                }),
-              ),
-            )
-            logWorkflowMilestone("repository-deletion.purge-codesearch.done", {
-              repositoryId: input.repositoryId,
-              zoektRepoId,
-            })
-          } else {
-            logWorkflowMilestone(
-              "repository-deletion.purge-codesearch.skipped",
-              {
-                repositoryId: input.repositoryId,
-                reason: "missing zoektRepoId",
-              },
-            )
-          }
 
           logWorkflowMilestone("repository-deletion.complete", {
             repositoryId: input.repositoryId,

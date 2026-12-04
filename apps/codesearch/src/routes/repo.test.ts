@@ -577,6 +577,11 @@ describe("POST /{repoId}/purge", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks()
+    // The backend marks the row `unindexing` before it purges.
+    getAccessibleRepositoryMock.mockResolvedValue({
+      ...MOCK_REPO,
+      indexingStatus: "unindexing",
+    })
     await mkdir(join(repoRoot, "checkouts", "default"), { recursive: true })
     await writeFile(join(repoRoot, "checkouts", "default", "a.ts"), "a\n")
   })

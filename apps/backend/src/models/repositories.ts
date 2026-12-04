@@ -24,10 +24,6 @@ import {
   resolveIndexingStep,
 } from "../domain/indexingSteps.js"
 import {
-  notifyCodesearchRepositoryDeleted,
-  purgeRepositoryPostgres,
-} from "../domain/repositoryDeletion.js"
-import {
   normalizeWorkspaceRepositoryUrl,
   repositoryKeyFromGitUrl,
 } from "../domain/workspaces/slug.js"
@@ -272,8 +268,6 @@ export async function pruneGithubConnectionRepositoriesNotInGitUrls(
       .select({
         id: repositories.id,
         gitUrl: repositories.gitUrl,
-        name: repositories.name,
-        zoektRepoId: repositoryCheckouts.zoektRepoId,
       })
       .from(repositories)
       .innerJoin(
@@ -298,7 +292,6 @@ export async function pruneGithubConnectionRepositoriesNotInGitUrls(
       {
         orgId,
         repositoryId: row.id,
-        zoektRepoId: row.zoektRepoId,
       },
       {
         error: (err) =>
@@ -1056,35 +1049,4 @@ export const bulkCreateRepositoriesForOrg = async (
   return withOrgDbContext(orgId, () =>
     bulkCreateRepositoriesWithDb(orgId, input, opts),
   )
-}
-
-/**
- * Synchronous phased delete (tests / scripts). Prefer
- * {@link enqueueRepositoryDeletionWorkflow} for API/prune paths so cleanup
- * survives process restarts and does not hold a PG txn across HTTP.
- *
- * Postgres purge runs in a short `withOrgDbContext`; codesearch runs after
- * that transaction commits.
- */
-export async function deleteRepository(params: {
-  orgId: string
-  repositoryId: string
-}): Promise<boolean> {
-  const pg = await withOrgDbContext(params.orgId, () =>
-    purgeRepositoryPostgres({
-      orgId: params.orgId,
-      repositoryId: params.repositoryId,
-    }),
-  )
-  if (pg.alreadyGone) return false
-
-  if (pg.zoektRepoId != null && pg.zoektRepoId > 0) {
-    await notifyCodesearchRepositoryDeleted({
-      orgId: params.orgId,
-      repositoryId: params.repositoryId,
-      zoektRepoId: pg.zoektRepoId,
-    })
-  }
-
-  return pg.deleted
 }

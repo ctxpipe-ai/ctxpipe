@@ -23,6 +23,7 @@ import {
   phaseMergeScip,
   phaseScipLanguage,
   phaseZoekt,
+  requireIndexableRepository,
 } from "../domain/indexing/phases.js"
 import {
   repoCheckoutPath,
@@ -424,18 +425,23 @@ async function runDetachedScipPhase(input: {
   detectedLanguages: string[]
 }): Promise<void> {
   try {
-    const result = await withRepositoryIndexOperation(input.repoId, () =>
-      withLogger(
-        createLogger({
-          repositoryId: input.ctx.repoId,
-          phase: `scip:${input.lang}`,
-        }),
-        () =>
-          phaseScipLanguage(input.ctx, {
-            language: input.lang,
-            detectedLanguages: input.detectedLanguages,
+    const result = await withRepositoryIndexOperation(
+      input.repoId,
+      async () => {
+        // The route read the row before this run held the lock.
+        await requireIndexableRepository(input.ctx)
+        return withLogger(
+          createLogger({
+            repositoryId: input.ctx.repoId,
+            phase: `scip:${input.lang}`,
           }),
-      ),
+          () =>
+            phaseScipLanguage(input.ctx, {
+              language: input.lang,
+              detectedLanguages: input.detectedLanguages,
+            }),
+        )
+      },
     )
     const issue = result?.issue
     scipPhaseRuns.set(input.key, {

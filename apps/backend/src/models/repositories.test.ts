@@ -6,8 +6,6 @@ const getSystemDbMock = vi.hoisted(() => vi.fn())
 const withOrgDbContextMock = vi.hoisted(() =>
   vi.fn((_orgId: string, fn: () => unknown) => fn()),
 )
-const purgeRepositoryPostgresMock = vi.hoisted(() => vi.fn())
-const notifyCodesearchRepositoryDeletedMock = vi.hoisted(() => vi.fn())
 const enqueueDeletionMock = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ jobId: "run_1", status: "queued" }),
 )
@@ -26,17 +24,11 @@ vi.mock("../db/client.js", () => ({
   withOrgDbContext: withOrgDbContextMock,
 }))
 
-vi.mock("../domain/repositoryDeletion.js", () => ({
-  purgeRepositoryPostgres: purgeRepositoryPostgresMock,
-  notifyCodesearchRepositoryDeleted: notifyCodesearchRepositoryDeletedMock,
-}))
-
 vi.mock("../openworkflow/enqueue-repository-deletion.js", () => ({
   enqueueRepositoryDeletionWorkflow: enqueueDeletionMock,
 }))
 
 import {
-  deleteRepository,
   pruneGithubConnectionRepositoriesNotInGitUrls,
   setRepositoryIndexingStep,
 } from "./repositories.js"
@@ -90,7 +82,6 @@ describe("pruneGithubConnectionRepositoriesNotInGitUrls", () => {
       {
         orgId,
         repositoryId: "repo_drop_a",
-        zoektRepoId: 1,
       },
       expect.any(Object),
     )
@@ -98,7 +89,6 @@ describe("pruneGithubConnectionRepositoriesNotInGitUrls", () => {
       {
         orgId,
         repositoryId: "repo_drop_b",
-        zoektRepoId: 1,
       },
       expect.any(Object),
     )
@@ -132,62 +122,6 @@ describe("pruneGithubConnectionRepositoriesNotInGitUrls", () => {
     )
 
     expect(enqueueDeletionMock).not.toHaveBeenCalled()
-  })
-})
-
-describe("deleteRepository", () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    withOrgDbContextMock.mockImplementation(
-      (_orgId: string, fn: () => unknown) => fn(),
-    )
-    purgeRepositoryPostgresMock.mockResolvedValue({
-      deleted: true,
-      alreadyGone: false,
-      name: "ctxpipe",
-      zoektRepoId: 9,
-      stats: {},
-    })
-    notifyCodesearchRepositoryDeletedMock.mockResolvedValue(undefined)
-  })
-
-  it("runs the Postgres purge inside withOrgDbContext, then tells codesearch", async () => {
-    await deleteRepository({ orgId, repositoryId })
-
-    expect(withOrgDbContextMock).toHaveBeenCalledWith(
-      orgId,
-      expect.any(Function),
-    )
-    expect(purgeRepositoryPostgresMock).toHaveBeenCalledWith({
-      orgId,
-      repositoryId,
-    })
-    expect(notifyCodesearchRepositoryDeletedMock).toHaveBeenCalledWith({
-      orgId,
-      repositoryId,
-      zoektRepoId: 9,
-    })
-    const codesearchCallOrder =
-      notifyCodesearchRepositoryDeletedMock.mock.invocationCallOrder[0]
-    if (codesearchCallOrder === undefined)
-      throw new Error("Codesearch was not told")
-    expect(withOrgDbContextMock.mock.invocationCallOrder[0]).toBeLessThan(
-      codesearchCallOrder,
-    )
-  })
-
-  it("skips codesearch when the repository is already gone", async () => {
-    purgeRepositoryPostgresMock.mockResolvedValue({
-      deleted: false,
-      alreadyGone: true,
-      name: null,
-      zoektRepoId: null,
-      stats: {},
-    })
-
-    await expect(deleteRepository({ orgId, repositoryId })).resolves.toBe(false)
-
-    expect(notifyCodesearchRepositoryDeletedMock).not.toHaveBeenCalled()
   })
 })
 
