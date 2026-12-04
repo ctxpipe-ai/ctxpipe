@@ -23,6 +23,7 @@ import {
   closeZoektDirs,
 } from "./domain/repositories/scopeLayout.js"
 import {
+  SandboxStoppingError,
   stopSandbox,
   startUnderVolumeLock,
 } from "./domain/sandbox/checkoutSandbox.js"
@@ -78,6 +79,8 @@ await startUnderVolumeLock(async () => {
       message: await runSandboxStartSelfTest(),
     })
   } catch (error) {
+    // A SIGTERM came: the stop ends codesearch.
+    if (error instanceof SandboxStoppingError) throw error
     log.error({
       step: "codesearch.sandbox.self_test_failed",
       error: error instanceof Error ? error.message : String(error),

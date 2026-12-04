@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdir, readdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
@@ -10,7 +10,6 @@ import {
   startUnderVolumeLock,
   stopSandbox,
 } from "./checkoutSandbox.js"
-import { removeJobTrees } from "./ownership.js"
 
 // The stop is once for each process, so this test has a file of its own.
 // The image lane runs test files in parallel, and the data volume lock lets
@@ -30,9 +29,11 @@ beforeAll(() => {
   if (process.getuid?.() !== 0)
     throw new Error("Run this test in the codesearch image, as root")
 })
-afterAll(() => removeJobTrees([repoCache]))
+// The stop refuses new root helpers. Each file here is root's again, so a
+// plain removal works.
+afterAll(() => rm(repoCache, { recursive: true, force: true }))
 
-/** The pids of the `checkout-sandbox chown-tree` walks that run now. */
+/** The pids of the `checkout-sandbox chown-tree` walks that this file started. */
 async function walks(): Promise<number[]> {
   const pids: number[] = []
   for (const entry of await readdir("/proc")) {
@@ -40,7 +41,11 @@ async function walks(): Promise<number[]> {
     const argv = await readFile(`/proc/${entry}/cmdline`, "utf8").catch(
       () => "",
     )
-    if (argv.split("\0").includes("chown-tree")) pids.push(Number(entry))
+    // Only a child of this test file: the lane runs other files in parallel.
+    const stat = await readFile(`/proc/${entry}/stat`, "utf8").catch(() => "")
+    const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1])
+    if (argv.split("\0").includes("chown-tree") && parent === process.pid)
+      pids.push(Number(entry))
   }
   return pids
 }
