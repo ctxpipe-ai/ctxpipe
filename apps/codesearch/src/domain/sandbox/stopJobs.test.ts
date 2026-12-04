@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process"
-import { mkdir } from "node:fs/promises"
+import { mkdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
@@ -12,7 +12,6 @@ import {
   stopSandbox,
 } from "./checkoutSandbox.js"
 import { JOB_UID_PARTS } from "./jobUidPool.js"
-import { removeJobTrees } from "./ownership.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
 // one of them run jobs at a time: a test can wait for it.
@@ -32,7 +31,9 @@ beforeAll(() => {
   if (process.getuid?.() !== 0)
     throw new Error("Run this test in the codesearch image, as root")
 })
-afterAll(() => removeJobTrees([repoCache]))
+// The stop refuses new root helpers. Each file here is root's again, so a
+// plain removal works.
+afterAll(() => rm(repoCache, { recursive: true, force: true }))
 
 // A deploy can start the new task while the old one stops. The old
 // codesearch holds the volume lock until it exits, so the new task waits for

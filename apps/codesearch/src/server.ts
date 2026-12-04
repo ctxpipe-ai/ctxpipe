@@ -19,6 +19,7 @@ import {
   closeZoektDirs,
 } from "./domain/repositories/scopeLayout.js"
 import {
+  SandboxStoppingError,
   stopSandbox,
   startUnderVolumeLock,
 } from "./domain/sandbox/checkoutSandbox.js"
@@ -30,6 +31,15 @@ import { initOtel, shutdownOtel } from "./observability/otel.js"
 const env = parseEnv(process.env as Record<string, string | undefined>)
 initOtel()
 initEvlog()
+// The stop also drains the start steps below: a SIGTERM during the recovery
+// or the start removals waits for their root helpers (ADR-079, decision 2).
+process.once("SIGINT", () => {
+  void shutdownResources()
+})
+
+process.once("SIGTERM", () => {
+  void shutdownResources()
+})
 // The start steps run under the volume lock, so that no job of another task
 // on the data volume runs meanwhile. The first lock runs the recovery: each
 // file of a job uid that a crash left goes back to root (ADR-079, decision 2).
@@ -59,6 +69,8 @@ await startUnderVolumeLock(async () => {
       message: await runSandboxStartSelfTest(),
     })
   } catch (error) {
+    // A SIGTERM came: the stop ends codesearch.
+    if (error instanceof SandboxStoppingError) throw error
     log.error({
       step: "codesearch.sandbox.self_test_failed",
       error: error instanceof Error ? error.message : String(error),
@@ -86,14 +98,6 @@ async function shutdownResources() {
     process.exit(0)
   }
 }
-
-process.once("SIGINT", () => {
-  void shutdownResources()
-})
-
-process.once("SIGTERM", () => {
-  void shutdownResources()
-})
 
 export default {
   port: env.PORT,

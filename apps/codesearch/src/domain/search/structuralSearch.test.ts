@@ -613,6 +613,37 @@ describe("a search of one metavariable", () => {
     ).rejects.toBeInstanceOf(StructuralSearchInputError)
   })
 
+  // ast-grep takes aliases such as `js` and `py`, in any letter case.
+  it.each([
+    ["js", "javascript", "a.js"],
+    ["Py", "python", "a.py"],
+    ["yml", "yaml", "a.yml"],
+  ])(
+    "takes the alias %s of ast-grep, and gives ast-grep the name %s",
+    async (alias, name, file) => {
+      const checkoutPath = newCheckout()
+      await mkdir(checkoutPath)
+      // A match, so ast-grep exits with 0.
+      await writeFile(join(checkoutPath, file), "x\n")
+      const calls = stubBunSpawnWithNode()
+      try {
+        await runStructuralSearch({
+          ...repo,
+          checkoutPath,
+          pattern: "$A",
+          lang: alias,
+          paths: [checkoutPath],
+          limit: 10,
+        })
+        const argv = calls.flat()
+        expect(argv[argv.indexOf("--lang") + 1]).toBe(name)
+        expect(argv).not.toContain(alias)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
   it("searches the whole checkout with a language of ast-grep", async () => {
     const checkoutPath = newCheckout()
     await mkdir(join(checkoutPath, "in"), { recursive: true })
@@ -832,6 +863,44 @@ printf '%s\n' '${line("want/y.sh").trim()}'
         limit: 10,
       })
       expect(matches.map((match) => String(match.file))).toEqual(["want/y.sh"])
+    } finally {
+      vi.unstubAllGlobals()
+      rmSync(fake, { recursive: true, force: true })
+    }
+  })
+
+  // A positive glob makes `run` search hidden folders too. The `.git`
+  // folders stay out in the job, before the match file is full.
+  it("leaves the matches in a .git folder out in the job, so they cannot fill the match file", async () => {
+    const checkoutPath = newCheckout()
+    await mkdir(join(checkoutPath, "want"), { recursive: true })
+    const line = (file: string) =>
+      `${JSON.stringify({ file, text: "x".repeat(1000) })}\n`
+    const fake = mkdtempSync(join(tmpdir(), "fake-ast-grep-"))
+    writeFileSync(
+      join(fake, "ast-grep"),
+      `#!/bin/sh
+i=0
+while [ $i -lt 35000 ]; do printf '%s' '${line(".git/x.sh").trim()}'; echo; printf '%s' '${line("sub/.GIT/y.sh").trim()}'; echo; i=$((i + 1)); done
+printf '%s\n' '${line("want/y.sh").trim()}'
+`,
+      { mode: 0o755 },
+    )
+    await writeFile(join(checkoutPath, "want", "y.sh"), "echo\n")
+    stubBunSpawnWithNode(fake)
+    try {
+      const matches = await runStructuralSearch({
+        ...repo,
+        checkoutPath,
+        pattern: "$A",
+        lang: "bash",
+        globs: ["**/*.sh"],
+        paths: [checkoutPath],
+        limit: 10,
+      })
+      expect(
+        matches.map((match) => relative(checkoutPath, String(match.file))),
+      ).toEqual(["want/y.sh"])
     } finally {
       vi.unstubAllGlobals()
       rmSync(fake, { recursive: true, force: true })

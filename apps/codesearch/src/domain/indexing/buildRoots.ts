@@ -5,6 +5,7 @@ import { parse } from "yaml"
 import { z } from "zod"
 
 import {
+  ignoreNotFound,
   inCheckoutFolder,
   readCheckoutText,
   readContainedDirectory,
@@ -238,16 +239,12 @@ export async function writeDartPackageConfigs(
             const configStat = await lstat(
               join(real, "package_config.json"),
             ).catch(() => undefined)
-            if (
-              configStat &&
-              !(
-                configStat.isFile() &&
-                (await isOwnConfig(checkoutPath, configPath))
-              )
+            // `replaceCheckoutFile` renames the new config over the entry.
+            return (
+              !configStat ||
+              (configStat.isFile() &&
+                (await isOwnConfig(checkoutPath, configPath)))
             )
-              return false
-            await rm(join(real, "package_config.json"), { force: true })
-            return true
           },
         ).catch(ignoreNotFound)
         if (!replace) continue
@@ -283,12 +280,6 @@ export async function writeDartPackageConfigs(
     throw error
   }
   return cleanup
-}
-
-/** A refusal of {@link inCheckoutFolder}: a symlink at a segment, or no folder. */
-function ignoreNotFound(error: unknown): undefined {
-  if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
-  throw error
 }
 
 /** A config that an earlier run of this code wrote. */
