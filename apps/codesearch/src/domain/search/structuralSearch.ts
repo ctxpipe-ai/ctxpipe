@@ -70,8 +70,10 @@ function globsOf(glob: string): string[] {
  * SEARCH_SCRIPT). A path is a file, or a folder with each file below it. The
  * last glob that matches a file decides, as for `--globs`: the file is kept
  * when that glob is positive, and with a positive glob, a file that no glob
- * matches is not kept. picomatch compiles the globs here, so `*` and `?` do
- * not match a slash. A line that is not a match with a file goes through.
+ * matches is not kept. A match in a `.git` folder, in any letter case, is
+ * never kept, so such matches cannot fill the match file. picomatch compiles
+ * the globs here, so `*` and `?` do not match a slash. A line that is not a
+ * match with a file goes through.
  * Undefined when the request names the whole checkout and no glob.
  */
 function matchFilterProgram(
@@ -88,6 +90,7 @@ function matchFilterProgram(
     `const tests = ${JSON.stringify(tests)}.map(([negative, sources]) => [negative, sources.map((source) => new RegExp(source))])`,
     "const positive = tests.some(([negative]) => !negative)",
     "const keep = (path) => {",
+    '  if (path.split("/").some((part) => part.toLowerCase() === ".git")) return false',
     '  if (paths.length > 0 && !paths.some((p) => (p.folder ? path.startsWith(p.path + "/") : path === p.path))) return false',
     "  const last = tests.findLast(([, res]) => res.some((re) => re.test(path)))",
     "  return last ? !last[0] : !positive",
