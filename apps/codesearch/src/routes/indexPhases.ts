@@ -7,7 +7,7 @@ import {
   indexCheckoutFromAuth,
   requireRepositoryOperation,
 } from "../auth/jwt.js"
-import { DATA_VOLUME_DIR, ZOEKT_INDEX_DIR } from "../config/paths.js"
+import { DATA_VOLUME_DIR } from "../config/paths.js"
 import { isTransientDbConnectionError } from "../db/transient.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
 import {
@@ -41,6 +41,7 @@ import {
   getLogger,
   withLogger,
 } from "../observability/logger.js"
+import { brokerDataRoots } from "../utils/brokerSpawn.js"
 import {
   repositoryNotFoundBody,
   repositoryNotFoundResponse,
@@ -419,8 +420,9 @@ type ScipPhaseRun =
 const scipPhaseRuns = new Map<string, ScipPhaseRun>()
 
 /**
- * The organization is part of the key: a repository id is not unique across organizations. A Workspace revision
- * indexes into its own checkout, so the checkout is part of it too.
+ * The organization is part of the key, so that a token of another organization never reads, starts or clears this
+ * run, also with the same repository id. A Workspace revision indexes into its own checkout, so the checkout is part
+ * of it too.
  */
 function scipPhaseKey(
   orgId: string,
@@ -437,7 +439,7 @@ function scipPhaseKey(
  */
 function withoutDataPaths(text: string): string {
   let result = text
-  for (const root of new Set([DATA_VOLUME_DIR, ZOEKT_INDEX_DIR])) {
+  for (const root of new Set([DATA_VOLUME_DIR, ...brokerDataRoots()])) {
     const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     result = result.replace(
       new RegExp(`${escaped}(?![\\w-])[^\\s'"\`]*`, "g"),

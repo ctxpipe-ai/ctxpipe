@@ -35,7 +35,7 @@ import {
 import { withCheckoutLock } from "../repositories/checkoutLock.js"
 import {
   findSymlinksOutsideCheckout,
-  inCheckoutFolder,
+  isCheckoutFile,
   openJobOutputFile,
   readContainedFile,
   readJobOutputFile,
@@ -933,10 +933,7 @@ function skipIndexer(
 async function phpSkipReason(
   checkoutPath: string,
 ): Promise<SkipReason | undefined> {
-  // lstat in the contained vendor folder: a symlink is not followed.
-  const hasAutoload = await inCheckoutFolder(checkoutPath, "vendor", (dir) =>
-    lstat(join(dir, "autoload.php")).then((stats) => stats.isFile()),
-  ).catch(() => false)
+  const hasAutoload = await isCheckoutFile(checkoutPath, "vendor/autoload.php")
   const installed = hasAutoload
     ? await readContainedFile(
         checkoutPath,

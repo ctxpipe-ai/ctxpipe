@@ -13,10 +13,13 @@
  * codesearch opens the lock file and keeps the descriptor. A short `flock`
  * child locks that inherited descriptor and exits, so the lock belongs to
  * the open file of codesearch: it goes only when codesearch closes it
- * (`unlock`) or ends. No other process can end it early.
+ * (`unlock`) or ends. No other process can end it early. The descriptor is a
+ * number, not a `FileHandle`, which the garbage collector would close. It is
+ * close-on-exec, so no later child of codesearch gets it.
  */
-import { constants } from "node:fs"
-import { type FileHandle, lstat, open } from "node:fs/promises"
+import { close, constants, open } from "node:fs"
+import { lstat } from "node:fs/promises"
+import { promisify } from "node:util"
 
 import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
 
@@ -24,10 +27,11 @@ type VolumeLock = { lock(): Promise<void>; unlock(): Promise<void> }
 
 /** A lock on `path`, held by this process from `lock` to `unlock`. */
 export function createVolumeLock(path: string): VolumeLock {
-  let held: FileHandle | undefined
+  let held: number | undefined
   return {
     async lock() {
-      if (held) throw new Error(`the volume lock ${path} is already held`)
+      if (held !== undefined)
+        throw new Error(`the volume lock ${path} is already held`)
       // An older writer can leave the lock file as a symlink to a file that
       // only one task sees: two tasks would then each hold a lock, and use
       // their uid pools at the same time. Only a regular file (or none) is a
@@ -37,7 +41,7 @@ export function createVolumeLock(path: string): VolumeLock {
         throw new Error(
           `the volume lock ${path} is not a regular file: remove it, and give codesearch a new data location (see the upgrade guide)`,
         )
-      const file = await open(
+      const fd = await promisify(open)(
         path,
         constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW,
         0o600,
@@ -45,7 +49,7 @@ export function createVolumeLock(path: string): VolumeLock {
       try {
         // The child gets the descriptor as its fd 3, and locks it.
         const child = spawnBrokerChild(["flock", "--exclusive", "3"], {
-          stdio: ["ignore", "ignore", "pipe", file.fd],
+          stdio: ["ignore", "ignore", "pipe", fd],
         })
         let stderr = ""
         child.stderr?.on("data", (data) => (stderr += data))
@@ -58,15 +62,15 @@ export function createVolumeLock(path: string): VolumeLock {
             `the volume lock ${path} failed (exit ${code}): ${stderr.trim()}`,
           )
       } catch (error) {
-        await file.close()
+        await promisify(close)(fd)
         throw error
       }
-      held = file
+      held = fd
     },
     async unlock() {
-      const file = held
+      const fd = held
       held = undefined
-      await file?.close()
+      if (fd !== undefined) await promisify(close)(fd)
     },
   }
 }

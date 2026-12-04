@@ -4,6 +4,7 @@ import { join, posix, relative, resolve, sep } from "node:path"
 import {
   ignoreNotFound,
   inCheckoutFolder,
+  isCheckoutFile,
   readCheckoutText,
   readContainedDirectory,
   readContainedFile,
@@ -135,15 +136,9 @@ export async function scanTypeScriptWorkspace(
   }
 
   const rootManifest = await readJson(checkoutPath, "package.json")
-  // lstat in the contained root folder: a symlink of the repository is not
-  // followed out of the checkout.
-  const rootFile = (name: string) =>
-    inCheckoutFolder(checkoutPath, "", async (dir) =>
-      Boolean((await lstat(join(dir, name)).catch(() => null))?.isFile()),
-    )
   const monorepo =
-    (await rootFile("pnpm-workspace.yaml")) ||
-    (await rootFile("lerna.json")) ||
+    (await isCheckoutFile(checkoutPath, "pnpm-workspace.yaml")) ||
+    (await isCheckoutFile(checkoutPath, "lerna.json")) ||
     rootManifest?.workspaces !== undefined
   const dirs = [...configs.keys()]
   const depth = (dir: string) => (dir === "" ? 0 : dir.split("/").length)

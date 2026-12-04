@@ -555,6 +555,12 @@ describe("the read routes of a repository", () => {
       principal: "service",
       repositoryRevisions: [{ repositoryId: repo.id, sha }],
     })
-    expect((await get(`/${repo.id}/tree`, own)).status).not.toBe(403)
+    // The checkout of the organization of the repository answers with its files.
+    const ownCheckout = repoCheckoutPath(orgId, repo.id, `rev:${sha}`)
+    await mkdir(ownCheckout, { recursive: true })
+    await writeFile(join(ownCheckout, "own.ts"), "x")
+    const ownTree = await get(`/${repo.id}/tree`, own)
+    expect(ownTree.status).toBe(200)
+    expect(await ownTree.json()).toEqual({ paths: ["own.ts"] })
   })
 })

@@ -104,7 +104,7 @@ type Dependencies = {
 
 export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
   // A fatal error of this sandbox. In production, `onFatal` also sets
-  // `processFatal`, which a lost volume lock sets too. A test gives its own
+  // `processFatal`. A test gives its own
   // `onFatal`, and this value then stops only the sandbox of that test.
   let fatal: SandboxFatalError | undefined
   const stopped = () => fatal ?? processFatal
@@ -357,6 +357,7 @@ function track<T>(work: Promise<T>): Promise<T> {
 }
 /** Set when this process holds the volume lock: root helpers can run. */
 let volumeLocked = false
+let volumeLock: ReturnType<typeof createVolumeLock> | undefined
 /** Set by `stopSandbox`: no new job starts. */
 let stopRequested = false
 let stopping: Promise<void> | undefined
@@ -387,7 +388,9 @@ function holdVolume(): Promise<void> {
  */
 async function takeVolume(): Promise<void> {
   await mkdir(DATA_VOLUME_DIR, { recursive: true })
-  await createVolumeLock(VOLUME_LOCK_PATH).lock()
+  // Held in module state until the exit, which frees it.
+  volumeLock = createVolumeLock(VOLUME_LOCK_PATH)
+  await volumeLock.lock()
   // A stop while this process waited for the lock: no root helper starts,
   // and the exit frees the lock.
   if (stopRequested) return new Promise<never>(() => {})

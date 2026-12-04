@@ -815,8 +815,7 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const db = c.get("db")
     if (!db) return c.json({ error: "Database not configured" }, 503)
     const repository = await getAccessibleRepository(db, repoId, auth.orgId)
-    if (!repository)
-      return c.json({ error: "Repository not found or access denied" }, 404)
+    if (!repository) return c.json(repositoryNotFoundBody, 404)
     const checkoutRoot = repoCheckoutPath(
       auth.orgId,
       repoId,

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { constants, type Dirent } from "node:fs"
 import {
   type FileHandle,
+  lstat,
   mkdir,
   open,
   readdir,
@@ -178,6 +179,20 @@ export async function inCheckoutFolder<T>(
   } finally {
     await handle.close()
   }
+}
+
+/**
+ * Whether `relativePath` is a regular file of the checkout: `lstat` in its
+ * contained folder ({@link inCheckoutFolder}), so no symlink of the
+ * repository is followed out of the checkout. A missing file is not one.
+ */
+export async function isCheckoutFile(
+  checkoutPath: string,
+  relativePath: string,
+): Promise<boolean> {
+  return inCheckoutFolder(checkoutPath, dirname(relativePath), async (dir) =>
+    (await lstat(join(dir, basename(relativePath)))).isFile(),
+  ).catch(() => false)
 }
 
 /** A refusal of {@link inCheckoutFolder}, or a missing folder: nothing to change. */

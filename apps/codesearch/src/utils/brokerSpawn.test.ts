@@ -125,7 +125,7 @@ describe("the spawn sites of codesearch", () => {
       "domain/sandbox/checkoutSandbox.ts",
       // The tree walks of the wrapper: `chown-tree`, `recover`, `remove-tree`.
       "domain/sandbox/ownership.ts",
-      // `flock` holds the volume lock of the sandbox.
+      // The short `flock` that takes the volume lock of the sandbox.
       "domain/sandbox/volumeLock.ts",
     ])
   })

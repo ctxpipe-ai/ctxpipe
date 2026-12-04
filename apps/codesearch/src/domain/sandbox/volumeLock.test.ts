@@ -1,6 +1,10 @@
+import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
@@ -75,5 +79,38 @@ describe("the volume lock", () => {
     await waiting
     expect(secondLocked).toBe(true)
     await second.unlock()
+  })
+
+  it("keeps the lock after a garbage collection, when the caller keeps no reference", async () => {
+    const path = join(base, ".codesearch-lock")
+    await createVolumeLock(path).lock()
+    setFlagsFromString("--expose-gc")
+    const gc = runInNewContext("gc") as () => void
+    for (let round = 0; round < 3; round += 1) {
+      gc()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+
+    const second = createVolumeLock(path)
+    let secondLocked = false
+    void second.lock().then(() => (secondLocked = true))
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(secondLocked).toBe(false)
+  })
+
+  it("gives the descriptor of the lock to no later child of the holder", async () => {
+    const path = join(base, ".codesearch-lock")
+    const lock = createVolumeLock(path)
+    await lock.lock()
+    try {
+      const { stdout } = await promisify(execFile)("sh", [
+        "-c",
+        // ls has the descriptors that the child of the holder gave it.
+        "ls -l /proc/self/fd/",
+      ])
+      expect(stdout).not.toContain(path)
+    } finally {
+      await lock.unlock()
+    }
   })
 })
