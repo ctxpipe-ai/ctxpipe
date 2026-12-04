@@ -83,7 +83,11 @@ describe("the volume lock", () => {
 
   it("keeps the lock after a garbage collection, when the caller keeps no reference", async () => {
     const path = join(base, ".codesearch-lock")
+    // No reference to the lock stays, as at the start of codesearch before it
+    // kept the lock in module state. So nothing can unlock it: its descriptor
+    // stays open until this worker ends, and the folder of the test goes.
     await createVolumeLock(path).lock()
+    // Vitest starts no worker with --expose-gc: this turns it on, and gives the gc function.
     setFlagsFromString("--expose-gc")
     const gc = runInNewContext("gc") as () => void
     for (let round = 0; round < 3; round += 1) {

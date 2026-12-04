@@ -97,6 +97,7 @@ const MOCK_REPO = {
 function createTreeTestApp() {
   const app = new OpenAPIHono<AppEnv>()
   app.use("*", async (c, next) => {
+    c.set("db", {} as AppEnv["Variables"]["db"])
     c.set("env", { NODE_ENV: "test", PORT: 3001 } as AppEnv["Variables"]["env"])
     c.set("log", {
       error: (error: Error | string) => loggedErrors.push(String(error)),
@@ -392,6 +393,8 @@ describe("GET /{repoId}/tree", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks()
+    // The token of an ingestion run needs the row in its organization too.
+    getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "list-tree-route-"))
     checkoutDir = join(
       repositoryScopeDir("org_mock123", "repo_abcdef27"),
@@ -404,7 +407,7 @@ describe("GET /{repoId}/tree", () => {
     await rm(tmpDir, { recursive: true, force: true })
   })
 
-  it("lists captured revision files without querying Postgres", async () => {
+  it("lists the files of a captured revision", async () => {
     await mkdir(join(checkoutDir, ".git", "objects"), { recursive: true })
     await mkdir(join(checkoutDir, "src"), { recursive: true })
     await writeFile(join(checkoutDir, "README.md"), "# root\n")
@@ -416,7 +419,20 @@ describe("GET /{repoId}/tree", () => {
     expect(res.status).toBe(200)
     const body = (await res.json()) as { paths: string[] }
     expect(body.paths.sort()).toEqual(["README.md", "src/a.ts"])
-    expect(getAccessibleRepositoryMock).not.toHaveBeenCalled()
+    expect(getAccessibleRepositoryMock).toHaveBeenCalledWith(
+      expect.anything(),
+      "repo_abcdef27",
+      "org_mock123",
+    )
+  })
+
+  it("refuses the token of an ingestion run when the repository is not in its organization", async () => {
+    await mkdir(checkoutDir, { recursive: true })
+    await writeFile(join(checkoutDir, "README.md"), "# root\n")
+    getAccessibleRepositoryMock.mockResolvedValue(null)
+
+    const res = await createTreeTestApp().request("/repo_abcdef27/tree")
+    expect(res.status).toBe(404)
   })
 
   it("returns a fixed message for a failed listing and logs the detail", async () => {
@@ -440,7 +456,6 @@ describe("GET /{repoId}/tree", () => {
     const res = await app.request("/repo_abcdef27/tree")
     expect(res.status).toBe(404)
     expect(performance.now() - started).toBeLessThan(200)
-    expect(getAccessibleRepositoryMock).not.toHaveBeenCalled()
   })
 })
 
