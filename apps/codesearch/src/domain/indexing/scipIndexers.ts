@@ -446,14 +446,14 @@ async function verifyShard(
  * Indexers with output flags write there directly. TypeScript returns an
  * `issue` when only some of its projects could be indexed.
  *
- * Each indexer runs as root, and it can follow a symlink of the repository
- * to the files of another scope. So `runScipIndexer` skips each indexer for
- * a checkout with a symlink to a path outside it, and writes an empty shard.
- * Zoekt still indexes that checkout: zoekt-index does not follow symlinks.
- * The checkout mutex holds from the scan to the end of the run, so no other
- * run on the checkout (its TypeScript workspace links, or a job that writes
- * the checkout) adds a link between them. The runs on one checkout start
- * in the order they were requested.
+ * Each indexer runs in the checkout sandbox, which reads only its checkout
+ * (ADR-079), and each write of the root broker into the checkout is contained
+ * (`inCheckoutFolder`). Python keeps the check of ADR-078 until CTX-1899: it
+ * skips a checkout with a symlink to a path outside it, and writes an empty
+ * shard. The checkout mutex holds from the scan to the end of the run, so no
+ * other run on the checkout (its TypeScript workspace links, or a job that
+ * writes the checkout) adds a link between them. The runs on one checkout
+ * start in the order they were requested.
  */
 export async function runScipIndexer(input: {
   indexerId: ScipIndexerId
@@ -473,7 +473,10 @@ async function runScipIndexerInCheckout(
 ): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
 
-  const outside = await findSymlinksOutsideCheckout(input.checkoutPath)
+  const outside =
+    input.indexerId === "python"
+      ? await findSymlinksOutsideCheckout(input.checkoutPath)
+      : []
   if (outside.length > 0) {
     const more = outside.length > 3 ? ` and ${outside.length - 3} more` : ""
     return skipWithEmptyShard(

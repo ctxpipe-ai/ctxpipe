@@ -1,5 +1,5 @@
 import { lstat, mkdir, realpath, rm, rmdir } from "node:fs/promises"
-import { join, posix, relative } from "node:path"
+import { join, posix } from "node:path"
 
 import { parse } from "yaml"
 import { z } from "zod"
@@ -190,49 +190,69 @@ export async function writeDartPackageConfigs(
   checkoutPath: string,
   packages: readonly DartPackage[],
 ): Promise<() => Promise<void>> {
-  const written: Array<{ toolDir: string; madeToolDir: boolean }> = []
+  const written: Array<{ dir: string; madeToolDir: boolean }> = []
+  const toolDir = (dir: string) => posix.join(dir, ".dart_tool")
   const cleanup = async () => {
-    for (const { toolDir, madeToolDir } of written) {
-      // A job wrote the checkout: each removal stays in it.
+    // A job wrote the checkout: each removal stays in it.
+    for (const { dir, madeToolDir } of written) {
       if (madeToolDir) {
-        await inCheckoutFolder(checkoutPath, toolDir, (path) =>
-          rm(path, { recursive: true, force: true }),
-        )
+        await inCheckoutFolder(checkoutPath, dir, (real) =>
+          rm(join(real, ".dart_tool"), { recursive: true, force: true }),
+        ).catch(ignoreNotFound)
       } else {
-        await inCheckoutFolder(
-          checkoutPath,
-          join(toolDir, "package_config.json"),
-          (path) => rm(path, { force: true }),
-        )
-        await inCheckoutFolder(checkoutPath, toolDir, (path) =>
-          rmdir(path).catch(() => undefined),
-        )
+        await inCheckoutFolder(checkoutPath, toolDir(dir), (real) =>
+          rm(join(real, "package_config.json"), { force: true }),
+        ).catch(ignoreNotFound)
+        await inCheckoutFolder(checkoutPath, dir, (real) =>
+          rmdir(join(real, ".dart_tool")).catch(() => undefined),
+        ).catch(ignoreNotFound)
       }
     }
   }
   try {
     for (const own of packages) {
-      const toolDir = join(checkoutPath, own.dir, ".dart_tool")
-      const configPath = join(toolDir, "package_config.json")
-      // `lstat`: a symlink that the repository commits must not move the
-      // write out of the checkout. The package folder itself is no symlink
-      // (`findBuildFiles` does not follow them).
-      const toolStat = await lstat(toolDir).catch(() => undefined)
-      if (toolStat && !toolStat.isDirectory()) continue
-      const configStat = toolStat
-        ? await lstat(configPath).catch(() => undefined)
-        : undefined
-      if (
-        configStat &&
-        !(
-          configStat.isFile() &&
-          (await isOwnConfig(checkoutPath, relative(checkoutPath, configPath)))
-        )
-      )
-        continue
-      if (toolStat) await rm(configPath, { force: true })
-      else await mkdir(toolDir)
-      written.push({ toolDir, madeToolDir: !toolStat })
+      // Each write is contained (`inCheckoutFolder`): a symlink at a segment
+      // of the package folder, at `.dart_tool` or at the config is never
+      // followed, and the package gets no config.
+      const state = await inCheckoutFolder(
+        checkoutPath,
+        own.dir,
+        async (real) => {
+          const toolStat = await lstat(join(real, ".dart_tool")).catch(
+            () => undefined,
+          )
+          if (!toolStat) {
+            await mkdir(join(real, ".dart_tool"))
+            return "made" as const
+          }
+          return toolStat.isDirectory() ? ("kept" as const) : undefined
+        },
+      ).catch(ignoreNotFound)
+      if (state === undefined) continue
+      if (state === "kept") {
+        const configPath = posix.join(toolDir(own.dir), "package_config.json")
+        const replace = await inCheckoutFolder(
+          checkoutPath,
+          toolDir(own.dir),
+          async (real) => {
+            const configStat = await lstat(
+              join(real, "package_config.json"),
+            ).catch(() => undefined)
+            if (
+              configStat &&
+              !(
+                configStat.isFile() &&
+                (await isOwnConfig(checkoutPath, configPath))
+              )
+            )
+              return false
+            await rm(join(real, "package_config.json"), { force: true })
+            return true
+          },
+        ).catch(ignoreNotFound)
+        if (!replace) continue
+      }
+      written.push({ dir: own.dir, madeToolDir: state === "made" })
       const names = new Set<string>()
       const entries = [own, ...packages].flatMap((pkg) => {
         if (names.has(pkg.name)) return []
@@ -240,7 +260,7 @@ export async function writeDartPackageConfigs(
         return [
           {
             name: pkg.name,
-            rootUri: `${posix.relative(posix.join(own.dir, ".dart_tool"), pkg.dir)}/`,
+            rootUri: `${posix.relative(toolDir(own.dir), pkg.dir)}/`,
             packageUri: "lib/",
             ...(pkg.languageVersion
               ? { languageVersion: pkg.languageVersion }
@@ -248,11 +268,9 @@ export async function writeDartPackageConfigs(
           },
         ]
       })
-      // A contained write: a symlink that appeared since the `lstat` is
-      // replaced, not followed.
       await replaceCheckoutFile(
         checkoutPath,
-        relative(checkoutPath, configPath),
+        posix.join(toolDir(own.dir), "package_config.json"),
         JSON.stringify({
           configVersion: 2,
           generator: GENERATOR,
@@ -265,6 +283,12 @@ export async function writeDartPackageConfigs(
     throw error
   }
   return cleanup
+}
+
+/** A refusal of {@link inCheckoutFolder}: a symlink at a segment, or no folder. */
+function ignoreNotFound(error: unknown): undefined {
+  if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+  throw error
 }
 
 /** A config that an earlier run of this code wrote. */

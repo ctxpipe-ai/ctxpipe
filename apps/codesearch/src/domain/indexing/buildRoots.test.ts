@@ -176,6 +176,30 @@ describe("writeDartPackageConfigs", () => {
     ).toBe("outside\n")
   })
 
+  // An earlier job on the checkout can replace a folder above a package with
+  // a symlink before this run of the root broker.
+  it("writes nothing out of the checkout when a folder above a package is a symlink", async () => {
+    const outside = checkout({ "a/pubspec.yaml": "name: a\n" })
+    const root = checkout({ "b/pubspec.yaml": "name: b\n" })
+    symlinkSync(outside, join(root, "packages"))
+
+    const cleanup = await writeDartPackageConfigs(root, [
+      { dir: "packages/a", name: "a" },
+      { dir: "b", name: "b" },
+    ])
+
+    expect(readdirSync(outside, { recursive: true }).sort()).toEqual([
+      "a",
+      join("a", "pubspec.yaml"),
+    ])
+    // The other package still gets its config.
+    expect(existsSync(join(root, "b/.dart_tool/package_config.json"))).toBe(
+      true,
+    )
+    await cleanup()
+    expect(existsSync(join(root, "b/.dart_tool"))).toBe(false)
+  })
+
   it("writes a package config for each package from the packages of the repository, and removes it", async () => {
     const root = checkout({
       ".gitignore": ".dart_tool/\n",

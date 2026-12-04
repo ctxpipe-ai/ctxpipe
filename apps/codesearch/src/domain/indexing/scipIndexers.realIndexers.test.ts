@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import {
   chmod,
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -322,6 +323,135 @@ it(
     )
   },
 )
+
+/** Each entry of a folder with its mode, owner, size, time and content. */
+async function treeOf(root: string): Promise<Record<string, string>> {
+  const tree: Record<string, string> = {}
+  for (const name of ["", ...(await readdir(root, { recursive: true }))]) {
+    const path = join(root, name)
+    const stats = await lstat(path)
+    const content = stats.isFile()
+      ? createHash("sha256")
+          .update(await readFile(path))
+          .digest("hex")
+      : ""
+    tree[name] =
+      `${stats.mode} ${stats.uid} ${stats.size} ${stats.mtimeMs} ${content}`
+  }
+  return tree
+}
+
+// The root broker writes package configs, workspace links and derived
+// configs into the checkout before the job. No such write follows a symlink
+// of the repository out of the checkout (ADR-079, decision 4), and the
+// indexer still gives its index: only pyrefly skips such a checkout.
+describe("the root broker writes nothing out of the checkout", () => {
+  it(
+    "indexes a Dart workspace with a package folder and a .dart_tool that are symlinks out of it",
+    { timeout: 120_000 },
+    async () => {
+      const outside = await mkdtemp(join(tmpdir(), "outside-"))
+      try {
+        await mkdir(join(outside, "lib"))
+        await writeFile(join(outside, "pubspec.yaml"), "name: outside\n")
+        await writeFile(join(outside, "lib/outside.dart"), "class Outside {}\n")
+        const before = await treeOf(outside)
+        const { result, paths } = await indexFixture(
+          "scip-dart",
+          "dart",
+          async (checkoutPath) => {
+            await symlink(outside, join(checkoutPath, "packages/a"))
+            await mkdir(join(checkoutPath, "packages/b/lib"), {
+              recursive: true,
+            })
+            await writeFile(
+              join(checkoutPath, "packages/b/pubspec.yaml"),
+              "name: b\n",
+            )
+            await writeFile(
+              join(checkoutPath, "packages/b/lib/b.dart"),
+              "class B {}\n",
+            )
+            await symlink(outside, join(checkoutPath, "packages/b/.dart_tool"))
+          },
+        )
+        // The sandbox refuses the symlinked `.dart_tool`, and scip_dart
+        // stops on each package whose analysis reaches it: those packages
+        // are a clean skip. The root package keeps its index.
+        expect(result).toEqual({})
+        expect(paths).toContain("lib/main.dart")
+        expect(paths.filter((path) => path.includes("outside"))).toEqual([])
+        expect(await treeOf(outside)).toEqual(before)
+      } finally {
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it(
+    "indexes a TypeScript workspace with a package folder and a tsconfig that are symlinks out of it",
+    { timeout: 120_000 },
+    async () => {
+      const outside = await mkdtemp(join(tmpdir(), "outside-"))
+      try {
+        await mkdir(join(outside, "src"))
+        await writeFile(
+          join(outside, "package.json"),
+          '{"name":"@fixture/outside","version":"0.1.0"}',
+        )
+        await writeFile(join(outside, "tsconfig.json"), '{"include":["src"]}')
+        await writeFile(
+          join(outside, "src/outside.ts"),
+          "export const outside = 1\n",
+        )
+        const before = await treeOf(outside)
+        const { result, paths } = await indexFixture(
+          "scip-typescript",
+          "typescript",
+          async (checkoutPath) => {
+            await writeFile(
+              join(checkoutPath, "pnpm-workspace.yaml"),
+              'packages:\n  - "packages/*"\n',
+            )
+            const real = join(checkoutPath, "packages/real")
+            await mkdir(join(real, "src"), { recursive: true })
+            await writeFile(
+              join(real, "package.json"),
+              '{"name":"@fixture/real","version":"0.1.0"}',
+            )
+            await writeFile(join(real, "tsconfig.json"), '{"include":["src"]}')
+            await writeFile(
+              join(real, "src/real.ts"),
+              "export const real = 1\n",
+            )
+            await symlink(outside, join(checkoutPath, "packages/a"))
+            await mkdir(join(checkoutPath, "packages/linked"))
+            await writeFile(
+              join(checkoutPath, "packages/linked/index.ts"),
+              "export const linked = 1\n",
+            )
+            await symlink(
+              join(outside, "tsconfig.json"),
+              join(checkoutPath, "packages/linked/tsconfig.json"),
+            )
+          },
+        )
+        expect(result).toEqual({})
+        expect(paths).toEqual(
+          expect.arrayContaining([
+            "packages/real/src/real.ts",
+            "src/greeter.ts",
+            "src/main.ts",
+          ]),
+        )
+        expect(paths.filter((path) => path.includes("outside"))).toEqual([])
+        expect(await treeOf(outside)).toEqual(before)
+      } finally {
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
+})
 
 it(
   "indexes each module of a go.work in its own run of the real scip-go, with checkout paths",
