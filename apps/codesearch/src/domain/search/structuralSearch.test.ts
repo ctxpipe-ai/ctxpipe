@@ -731,12 +731,19 @@ describe("the globs and the paths of a search", () => {
     "src/a.js": "call(3)\n",
     "lib/b.js": "call(4)\n",
   }
-  async function search(globs: string[], paths: string[] = ["."]) {
+  async function search(
+    globs: string[],
+    paths: string[] = ["."],
+    tree: Record<string, string> = files,
+  ) {
     const checkoutPath = newCheckout()
-    for (const [path, text] of Object.entries(files)) {
+    for (const [path, text] of Object.entries(tree)) {
       await mkdir(dirname(join(checkoutPath, path)), { recursive: true })
       await writeFile(join(checkoutPath, path), text)
     }
+    // A checkout is a git working tree: only then does ast-grep read its
+    // .gitignore.
+    execFileSync("git", ["init", "-q"], { cwd: checkoutPath, stdio: "ignore" })
     stubBunSpawnWithNode()
     try {
       const matches = await runStructuralSearch({
@@ -767,6 +774,35 @@ describe("the globs and the paths of a search", () => {
   ])("with the globs %j, searches %j", async (globs, expected) => {
     expect(await search(globs)).toEqual(expected)
   })
+
+  // `--globs` matched as .gitignore does: a glob with no slash matches a name
+  // at any depth, a positive glob also reaches a file that .gitignore leaves
+  // out, and a negative glob that matches a folder leaves out what it holds.
+  it.each([
+    [["dist/**"], ["dist/out.js"]],
+    [["*.ts"], ["src/deep/x.ts"]],
+    [["!*.js"], ["src/deep/x.ts"]],
+    [
+      ["**", "!deep"],
+      ["dist/out.js", "src/a.js"],
+    ],
+    [
+      ["**/*.js", "!src/**", "src/a.js"],
+      ["dist/out.js", "src/a.js"],
+    ],
+  ])(
+    "matches the globs %j as .gitignore does, and searches %j",
+    async (globs, expected) => {
+      expect(
+        await search(globs, ["."], {
+          ".gitignore": "dist/\n",
+          "dist/out.js": "call(5)\n",
+          "src/deep/x.ts": "call(6)\n",
+          "src/a.js": "call(3)\n",
+        }),
+      ).toEqual(expected)
+    },
+  )
 
   it("gives each match once when two positive globs match a file", async () => {
     expect(await search(["src/**", "**/*.ts"])).toEqual([
