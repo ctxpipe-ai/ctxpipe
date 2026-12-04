@@ -17,7 +17,7 @@ import {
   closeZoektDirs,
 } from "./domain/repositories/scopeLayout.js"
 import {
-  endJobsBeforeExit,
+  stopSandbox,
   startUnderVolumeLock,
 } from "./domain/sandbox/checkoutSandbox.js"
 import { runSandboxStartSelfTest } from "./domain/sandbox/startSelfTest.js"
@@ -75,7 +75,7 @@ const app = createApp(env)
 
 async function shutdownResources() {
   try {
-    await endJobsBeforeExit()
+    await stopSandbox()
     await Promise.all([flushEvlog(), shutdownOtel()])
   } finally {
     process.exit(0)

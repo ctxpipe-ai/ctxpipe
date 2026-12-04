@@ -45,30 +45,39 @@ afterAll(async () => {
   await removeJobTree(base)
 })
 
+/** The volume locks of this file: each is held until the file ends. */
+const held = new Map<string, Promise<void>>()
+
 /**
- * A sandbox with its own pool. Its lock is the lock of the data volume, so no
- * reap of another test file ends a job of this pool. After a fatal error, the
- * pool keeps its uid and its lock, as codesearch does until it exits: a test
- * of a fatal error gives a lock of its own, and starts no job process.
+ * A sandbox with its own pool. Its lock is the lock of the data volume, which
+ * this file then holds until it ends, as codesearch does: no reap of another
+ * test file ends a job of this pool. After a fatal error, the pool keeps its
+ * uid, as codesearch does until it exits: a test of a fatal error gives a
+ * lock of its own, and starts no job process.
  */
 function sandbox(
   binary = CHECKOUT_SANDBOX_BINARY,
   lockPath = VOLUME_LOCK_PATH,
 ) {
-  const pool = createJobUidPool(
-    createVolumeLock(
-      lockPath,
-      async () => {},
-      (reason) => {
-        throw new Error(reason)
-      },
-    ),
-    {
-      scip: { first: 170_000, size: 1 },
-      zoekt: { first: 170_010, size: 1 },
-      astgrep: { first: 170_100, size: 2, perOrg: 1 },
-    },
-  )
+  const hold = () => {
+    let lock = held.get(lockPath)
+    if (!lock) {
+      lock = createVolumeLock(
+        lockPath,
+        async () => {},
+        (reason) => {
+          throw new Error(reason)
+        },
+      ).lock()
+      held.set(lockPath, lock)
+    }
+    return lock
+  }
+  const pool = createJobUidPool(hold, {
+    scip: { first: 170_000, size: 1 },
+    zoekt: { first: 170_010, size: 1 },
+    astgrep: { first: 170_100, size: 2, perOrg: 1 },
+  })
   const fatal: Error[] = []
   const run = createCheckoutSandbox({
     pool,

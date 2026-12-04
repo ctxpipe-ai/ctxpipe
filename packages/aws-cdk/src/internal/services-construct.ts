@@ -82,9 +82,9 @@ export class ServicesConstruct extends Construct {
         // jobs of a task run as job uids on the shared volume, and the next
         // task frees those uids and gives their files back to root, so no
         // job of the old task may still run (ADR-079). ECS can start the new
-        // task while the old one still stops, so the old codesearch ends its
-        // jobs at SIGTERM while it holds the volume lock, and exits only
-        // then. Codesearch is down for a short time at each deploy.
+        // task while the old one still stops: it waits for the volume lock,
+        // which the old codesearch holds until it has ended its jobs and
+        // exits. Codesearch is down for a short time at each deploy.
         minHealthyPercent: 0,
         maxHealthyPercent: 100,
         circuitBreaker: {
