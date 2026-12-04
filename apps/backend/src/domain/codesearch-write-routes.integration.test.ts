@@ -474,3 +474,87 @@ describe("the delete paths of a repository", () => {
     expect(existsSync(repo.file)).toBe(false)
   })
 })
+
+describe("the read routes of a repository", () => {
+  function get(path: string, bearer: string) {
+    return app.request(path, {
+      headers: { Authorization: `Bearer ${bearer}` },
+    })
+  }
+
+  const indexToken = (org: string, id: string) =>
+    token({ sub: `repo-index:${id}`, orgId: org, principal: "service" })
+
+  /** The status of a SCIP run, when it is no longer running. */
+  async function settled(id: string, bearer: string) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const response = await get(`/${id}/index/scip/typescript`, bearer)
+      const body = (await response.json()) as { status?: string }
+      if (body.status !== "running") return { status: response.status, body }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    throw new Error("the SCIP run did not settle")
+  }
+
+  it("keeps the status of a SCIP run in the organization of the run", async () => {
+    const repo = await seedRepository(orgId)
+    const started = await post(
+      `/${repo.id}/index/scip/typescript`,
+      await indexToken(orgId, repo.id),
+      { detectedLanguages: ["typescript"] },
+    )
+    expect(started.status).toBe(202)
+    // The run has no checkout, so it fails. Its error holds no path in the data of codesearch.
+    const own = await settled(repo.id, await indexToken(orgId, repo.id))
+    expect(own).toMatchObject({ status: 200, body: { status: "failed" } })
+    expect(JSON.stringify(own.body)).not.toContain(data)
+
+    for (const bearer of [
+      // A token that can only read the repository.
+      await token({ sub: `repo:${repo.id}`, orgId, principal: "service" }),
+      // A user of the organization.
+      await token({ sub: "user_reader", orgId, principal: "user" }),
+    ]) {
+      const response = await get(`/${repo.id}/index/scip/typescript`, bearer)
+      expect(response.status).toBe(403)
+    }
+
+    // The index token of another organization for the same repository id: it learns nothing of the run, and it
+    // cannot start or clear a run in the place of the run of this organization.
+    const other = await indexToken(otherOrgId, repo.id)
+    const read = await get(`/${repo.id}/index/scip/typescript`, other)
+    expect(read.status).toBe(404)
+    expect(await read.text()).not.toContain("failed")
+    const start = await post(`/${repo.id}/index/scip/typescript`, other, {
+      detectedLanguages: ["typescript"],
+    })
+    expect(start.status).toBe(404)
+    expect(await settled(repo.id, await indexToken(orgId, repo.id))).toEqual(
+      own,
+    )
+  })
+
+  it("answers the tree of a repository only for its organization, also to the token of an ingestion run", async () => {
+    const repo = await seedRepository(orgId)
+    const { repoCheckoutPath } =
+      await import("../../../codesearch/src/domain/repositories/paths.js")
+    // A checkout of that repository id under the other organization.
+    const checkout = repoCheckoutPath(otherOrgId, repo.id, `rev:${sha}`)
+    await mkdir(checkout, { recursive: true })
+    await writeFile(join(checkout, "file.ts"), "x")
+    const other = await token({
+      sub: `repo:${repo.id}`,
+      orgId: otherOrgId,
+      principal: "service",
+      repositoryRevisions: [{ repositoryId: repo.id, sha }],
+    })
+    expect((await get(`/${repo.id}/tree`, other)).status).toBe(404)
+    const own = await token({
+      sub: `repo:${repo.id}`,
+      orgId,
+      principal: "service",
+      repositoryRevisions: [{ repositoryId: repo.id, sha }],
+    })
+    expect((await get(`/${repo.id}/tree`, own)).status).not.toBe(403)
+  })
+})

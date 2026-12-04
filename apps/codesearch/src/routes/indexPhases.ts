@@ -7,6 +7,7 @@ import {
   indexCheckoutFromAuth,
   requireRepositoryOperation,
 } from "../auth/jwt.js"
+import { DATA_VOLUME_DIR, ZOEKT_INDEX_DIR } from "../config/paths.js"
 import { isTransientDbConnectionError } from "../db/transient.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
 import {
@@ -286,6 +287,9 @@ const scipLangStatusRoute = createRoute({
       content: { "application/json": { schema: scipLangStatusSchema } },
       description: "In-flight or settled SCIP language phase",
     },
+    403: {
+      description: "Access denied: not the index token of the repository",
+    },
     404: { description: "SCIP language phase has not been started" },
   },
 })
@@ -414,13 +418,33 @@ type ScipPhaseRun =
 
 const scipPhaseRuns = new Map<string, ScipPhaseRun>()
 
-/** A Workspace revision indexes into its own checkout, so it is part of the key. */
+/**
+ * The organization is part of the key: a repository id is not unique across organizations. A Workspace revision
+ * indexes into its own checkout, so the checkout is part of it too.
+ */
 function scipPhaseKey(
+  orgId: string,
   repoId: string,
   checkoutKey: string,
   lang: string,
 ): string {
-  return `${repoId}:${checkoutKey}:${lang}`
+  return JSON.stringify([orgId, repoId, checkoutKey, lang])
+}
+
+/**
+ * The error text without an absolute path in the data of codesearch: such a path holds the scope folder name of a
+ * repository.
+ */
+function withoutDataPaths(text: string): string {
+  let result = text
+  for (const root of new Set([DATA_VOLUME_DIR, ZOEKT_INDEX_DIR])) {
+    const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    result = result.replace(
+      new RegExp(`${escaped}(?![\\w-])[^\\s'"\`]*`, "g"),
+      "<data>",
+    )
+  }
+  return result
 }
 
 export function resetScipPhaseRunsForTests(): void {
@@ -468,7 +492,9 @@ async function runDetachedScipPhase(input: {
   } catch (error) {
     scipPhaseRuns.set(input.key, {
       status: "failed",
-      error: userFacingIndexingError(error, "SCIP indexing failed"),
+      error: withoutDataPaths(
+        userFacingIndexingError(error, "SCIP indexing failed"),
+      ),
     })
   } finally {
     releaseIndexPipelineReference(input.repoId)
@@ -657,7 +683,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     const checkoutKey = checkoutKeyFromAuth(auth, repoId)
-    const key = scipPhaseKey(repoId, checkoutKey, lang)
+    const key = scipPhaseKey(auth.orgId, repoId, checkoutKey, lang)
     if (scipPhaseRuns.get(key)?.status === "running") {
       return c.json({ ok: true as const, status: "running" as const }, 202)
     }
@@ -688,8 +714,10 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
+    // The same check as the POST that starts the run.
+    requireRepositoryOperation(auth, "repo-index", repoId)
     const run = scipPhaseRuns.get(
-      scipPhaseKey(repoId, checkoutKeyFromAuth(auth, repoId), lang),
+      scipPhaseKey(auth.orgId, repoId, checkoutKeyFromAuth(auth, repoId), lang),
     )
     if (!run) {
       return c.json({ error: "SCIP index has not been started" }, 404)
