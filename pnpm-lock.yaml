@@ -405,6 +405,9 @@ importers:
       pg:
         specifier: ^8.18.0
         version: 8.23.1
+      picomatch:
+        specifier: ^4.0.7
+        version: 4.0.7
       protobufjs:
         specifier: ^8.7.1
         version: 8.8.1
@@ -427,6 +430,9 @@ importers:
       '@types/pg':
         specifier: ^8.16.0
         version: 8.23.1
+      '@types/picomatch':
+        specifier: ^4.0.2
+        version: 4.0.3
       msw:
         specifier: ^3.0.7
         version: 3.0.7(@types/node@26.6.6)(graphql@17.1.0)(supports-color@10.2.2)(typescript@6.0.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -8035,6 +8041,9 @@ packages:
 
   '@types/pg@8.23.1':
     resolution: {integrity: sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==}
+
+  '@types/picomatch@4.0.3':
+    resolution: {integrity: sha512-iG0T6+nYJ9FAPmx9SsUlnwcq1ZVRuCXcVEvWnntoPlrOpwtSTKNDC9uVAxTsC3PUvJ+99n4RpAcNgBbHX3JSnQ==}
 
   '@types/qs@6.15.0':
     resolution: {integrity: sha512-JawvT8iBVWpzTrz3EGw9BTQFg3BQNmwERdKE22vlTxawwtbyUSlMppvZYKLZzB5zgACXdXxbD3m1bXaMqP/9ow==}
@@ -23004,6 +23013,8 @@ snapshots:
       '@types/node': 26.6.6
       pg-protocol: 1.11.0
       pg-types: 2.2.0
+
+  '@types/picomatch@4.0.3': {}
 
   '@types/qs@6.15.0': {}
 

@@ -1,6 +1,13 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -54,7 +61,11 @@ export async function createNativeIndexFixture(
   const databaseUrl = process.env.DATABASE_URL
   if (!databaseUrl)
     throw new Error("DATABASE_URL is required for native index proof")
-  const directory = await mkdtemp(join(tmpdir(), "ctxpipe-index-workflow-"))
+  // The real path: codesearch resolves each checkout with realpath, and the
+  // temp folder of macOS is behind a symlink.
+  const directory = await realpath(
+    await mkdtemp(join(tmpdir(), "ctxpipe-index-workflow-")),
+  )
   const namespace = `index_${Date.now()}_${Math.random().toString(36).slice(2)}`
   const org = {
     id: generateObjectId("org"),

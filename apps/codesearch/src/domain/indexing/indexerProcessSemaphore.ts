@@ -1,8 +1,8 @@
 /**
  * Fixed, in-memory admission for memory-heavy indexer child processes.
  *
- * This lives at the Bun.spawn boundary so direct phase API calls and the
- * legacy composer share the same process limit.
+ * This lives at the start of each indexer job, so direct phase API calls
+ * and the legacy composer share the same process limit.
  */
 import { getIndexerProcessConcurrency } from "./capacityEnv.js"
 

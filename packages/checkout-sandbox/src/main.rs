@@ -4,7 +4,9 @@
 //! ```text
 //! checkout-sandbox run -- <command> [args...]   grants on fd 3, status pipe on fd 4
 //! checkout-sandbox reap <job uid>
+//! checkout-sandbox reap-all
 //! checkout-sandbox self-test --uid <job uid>
+//! checkout-sandbox chown-tree <uid> | recover | remove-tree   paths on stdin
 //! ```
 //!
 //! `run` writes its result as one line on the status pipe: `exit <code>`,
@@ -28,7 +30,9 @@ pub const EXIT_REAPER_TIMEOUT: i32 = 124;
 const USAGE: &str =
     "usage: checkout-sandbox run -- <command> [args...] (grants on fd 3, status pipe on fd 4)
        checkout-sandbox reap <job uid>
-       checkout-sandbox self-test --uid <job uid>";
+       checkout-sandbox reap-all
+       checkout-sandbox self-test --uid <job uid>
+       checkout-sandbox chown-tree <uid> | recover | remove-tree (absolute paths on stdin, each ends with NUL)";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

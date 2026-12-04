@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import {
   chmod,
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -19,17 +20,21 @@ import { fileURLToPath } from "node:url"
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { repositoryIndexerCacheDir } from "../../config/paths.js"
+import {
+  INDEXER_CACHE_DIR,
+  repositoryIndexerCacheDir,
+} from "../../config/paths.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go,
-// pyrefly, scip-tsrs, scip-typescript, scip_dart and scip-dotnet of the
-// codesearch image (release-assets.txt pins the first six for amd64 and arm64,
-// the Dockerfile the others). The image has the
+// These tests run the real scip-ruby, rust-analyzer, scip-go, pyrefly,
+// scip-tsrs, scip-typescript and scip_dart of the codesearch image
+// (release-assets.txt and the Dockerfile pin them for amd64 and arm64).
+// The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
 // the image has, fails here.
@@ -46,21 +51,24 @@ function documentsOf(index: Uint8Array): Document[] {
 
 // config/paths.js reads REPO_CACHE_DIR when it loads. As in production,
 // each checkout, its shards and its job folders are in the folder of its
-// repository (ADR-079), here in a temp root, so the indexers get relative
-// paths (ADR-079, decision 7).
+// repository (ADR-079), here in a test data folder, so the indexers get
+// relative paths (ADR-079, decision 7). The indexers run in the real
+// checkout sandbox.
+// The indexer caches are in the sibling `indexer-cache` of the data folder,
+// which the test files share.
 const { cacheRoot } = await vi.hoisted(async () => {
-  const { mkdtempSync } = await import("node:fs")
-  const { tmpdir } = await import("node:os")
-  const { join } = await import("node:path")
-  const root = mkdtempSync(join(tmpdir(), "ctxpipe-real-scip-"))
-  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  const { testDataFolder } = await import("../../test/dataFolders.js")
+  const root = testDataFolder("repo-cache-real-indexers")
+  vi.stubEnv("REPO_CACHE_DIR", root)
   return { cacheRoot: root }
-})
-afterAll(async () => {
-  await rm(cacheRoot, { recursive: true, force: true })
 })
 
 const repo = { orgId: "org_realindexers", repoId: "repo_realindexers" }
+
+afterAll(async () => {
+  await removeJobTrees([cacheRoot])
+  await removeJobTrees([join(INDEXER_CACHE_DIR, repo.orgId)])
+})
 
 async function indexFixture(
   fixture: string,
@@ -89,8 +97,6 @@ async function indexFixture(
       indexerId,
       checkoutPath,
       shardPath,
-      // This lane has no network, as the checkout sandbox (ADR-079).
-      offline: true,
     })
     const documents = documentsOf(await readFile(shardPath))
     return {
@@ -114,36 +120,6 @@ async function indexFixture(
     await rm(dirname(checkoutPath), { recursive: true, force: true })
   }
 }
-
-it(
-  "indexes a C++ project with the real scip-clang",
-  { timeout: 60_000 },
-  async () => {
-    const { paths, symbols } = await indexFixture(
-      "scip-cpp",
-      "clang",
-      // A compilation database needs absolute paths, so the test writes it
-      // for the temporary checkout.
-      async (checkoutPath) => {
-        const command = (file: string) => ({
-          directory: checkoutPath,
-          file,
-          arguments: ["clang++", "-std=c++17", "-c", file, "-o", "/dev/null"],
-        })
-        await writeFile(
-          join(checkoutPath, "compile_commands.json"),
-          JSON.stringify([command("src/greeter.cpp"), command("src/main.cpp")]),
-        )
-      },
-    )
-    expect(paths).toEqual(
-      expect.arrayContaining(["src/greeter.cpp", "src/main.cpp"]),
-    )
-    expect(symbols).toContainEqual(
-      expect.stringContaining("fixture/Greeter#greet("),
-    )
-  },
-)
 
 it.each([
   ["a Ruby gem", "fixture 0.1.0", async () => {}],
@@ -348,6 +324,135 @@ it(
   },
 )
 
+/** Each entry of a folder with its mode, owner, size, time and content. */
+async function treeOf(root: string): Promise<Record<string, string>> {
+  const tree: Record<string, string> = {}
+  for (const name of ["", ...(await readdir(root, { recursive: true }))]) {
+    const path = join(root, name)
+    const stats = await lstat(path)
+    const content = stats.isFile()
+      ? createHash("sha256")
+          .update(await readFile(path))
+          .digest("hex")
+      : ""
+    tree[name] =
+      `${stats.mode} ${stats.uid} ${stats.size} ${stats.mtimeMs} ${content}`
+  }
+  return tree
+}
+
+// The root broker writes package configs, workspace links and derived
+// configs into the checkout before the job. No such write follows a symlink
+// of the repository out of the checkout (ADR-079, decision 4), and the
+// indexer still gives its index: only pyrefly skips such a checkout.
+describe("the root broker writes nothing out of the checkout", () => {
+  it(
+    "indexes a Dart workspace with a package folder and a .dart_tool that are symlinks out of it",
+    { timeout: 120_000 },
+    async () => {
+      const outside = await mkdtemp(join(tmpdir(), "outside-"))
+      try {
+        await mkdir(join(outside, "lib"))
+        await writeFile(join(outside, "pubspec.yaml"), "name: outside\n")
+        await writeFile(join(outside, "lib/outside.dart"), "class Outside {}\n")
+        const before = await treeOf(outside)
+        const { result, paths } = await indexFixture(
+          "scip-dart",
+          "dart",
+          async (checkoutPath) => {
+            await symlink(outside, join(checkoutPath, "packages/a"))
+            await mkdir(join(checkoutPath, "packages/b/lib"), {
+              recursive: true,
+            })
+            await writeFile(
+              join(checkoutPath, "packages/b/pubspec.yaml"),
+              "name: b\n",
+            )
+            await writeFile(
+              join(checkoutPath, "packages/b/lib/b.dart"),
+              "class B {}\n",
+            )
+            await symlink(outside, join(checkoutPath, "packages/b/.dart_tool"))
+          },
+        )
+        // The sandbox refuses the symlinked `.dart_tool`, and scip_dart
+        // stops on each package whose analysis reaches it: those packages
+        // are a clean skip. The root package keeps its index.
+        expect(result).toEqual({})
+        expect(paths).toContain("lib/main.dart")
+        expect(paths.filter((path) => path.includes("outside"))).toEqual([])
+        expect(await treeOf(outside)).toEqual(before)
+      } finally {
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it(
+    "indexes a TypeScript workspace with a package folder and a tsconfig that are symlinks out of it",
+    { timeout: 120_000 },
+    async () => {
+      const outside = await mkdtemp(join(tmpdir(), "outside-"))
+      try {
+        await mkdir(join(outside, "src"))
+        await writeFile(
+          join(outside, "package.json"),
+          '{"name":"@fixture/outside","version":"0.1.0"}',
+        )
+        await writeFile(join(outside, "tsconfig.json"), '{"include":["src"]}')
+        await writeFile(
+          join(outside, "src/outside.ts"),
+          "export const outside = 1\n",
+        )
+        const before = await treeOf(outside)
+        const { result, paths } = await indexFixture(
+          "scip-typescript",
+          "typescript",
+          async (checkoutPath) => {
+            await writeFile(
+              join(checkoutPath, "pnpm-workspace.yaml"),
+              'packages:\n  - "packages/*"\n',
+            )
+            const real = join(checkoutPath, "packages/real")
+            await mkdir(join(real, "src"), { recursive: true })
+            await writeFile(
+              join(real, "package.json"),
+              '{"name":"@fixture/real","version":"0.1.0"}',
+            )
+            await writeFile(join(real, "tsconfig.json"), '{"include":["src"]}')
+            await writeFile(
+              join(real, "src/real.ts"),
+              "export const real = 1\n",
+            )
+            await symlink(outside, join(checkoutPath, "packages/a"))
+            await mkdir(join(checkoutPath, "packages/linked"))
+            await writeFile(
+              join(checkoutPath, "packages/linked/index.ts"),
+              "export const linked = 1\n",
+            )
+            await symlink(
+              join(outside, "tsconfig.json"),
+              join(checkoutPath, "packages/linked/tsconfig.json"),
+            )
+          },
+        )
+        expect(result).toEqual({})
+        expect(paths).toEqual(
+          expect.arrayContaining([
+            "packages/real/src/real.ts",
+            "src/greeter.ts",
+            "src/main.ts",
+          ]),
+        )
+        expect(paths.filter((path) => path.includes("outside"))).toEqual([])
+        expect(await treeOf(outside)).toEqual(before)
+      } finally {
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
+})
+
 it(
   "indexes each module of a go.work in its own run of the real scip-go, with checkout paths",
   { timeout: 120_000 },
@@ -436,39 +541,6 @@ it(
   },
 )
 
-it(
-  // The fixture's global.json pins SDK 8.0.100 (roll-forward latestPatch),
-  // which the SDK of the image does not satisfy. The checkout root has no
-  // solution or project: src has a solution, and tools a project that only
-  // the solution in src lists (scip-dotnet leaves out files outside its
-  // folder, so the project is a root of its own).
-  // One project's TargetFrameworks starts with an empty entry.
-  "indexes each solution and each other project of a net11.0 checkout with the real scip-dotnet, also when global.json pins an older SDK",
-  { timeout: 300_000 },
-  async () => {
-    const { result, paths, symbols } = await indexFixture(
-      "scip-dotnet",
-      "dotnet",
-    )
-    expect(result).toEqual({})
-    expect(paths).toEqual(
-      expect.arrayContaining([
-        "src/Greeter/Greeter.cs",
-        "tools/Stamp/Stamp.cs",
-        // Names.csproj's TargetFrameworks starts with an empty entry on Linux.
-        "src/Names/Names.cs",
-      ]),
-    )
-    expect(symbols).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("Fixture/Greeter#Greet()."),
-        expect.stringContaining("Tools/Stamp#Now()."),
-      ]),
-    )
-    expect(symbols).toContainEqual(expect.stringContaining("Fixture/Names#"))
-  },
-)
-
 describe("the Maven wrapper (CTX-1921)", () => {
   // The wrapper installs Maven in the home of the indexer run: the indexer
   // cache of the repository of indexFixture.
@@ -493,7 +565,9 @@ describe("the Maven wrapper (CTX-1921)", () => {
         // `-bin.tar.gz` at a file URL, with the hash of the zip pinned, as a
         // repository does. Without unzip, the wrapper gets the tar.gz, and
         // its hash does not agree.
-        const directory = dirname(checkoutPath)
+        // In the checkout: the job reads nothing out of its grants.
+        const directory = join(checkoutPath, ".dist")
+        await mkdir(directory)
         const version = readdirSync("/usr/share/maven/lib")
           .map((file) => /^maven-core-(.+)\.jar$/.exec(file)?.[1])
           .find(Boolean)
@@ -527,31 +601,28 @@ describe("the Maven wrapper (CTX-1921)", () => {
     "downloads the wrapper jar of a repository that does not commit it, with a pinned hash",
     { timeout: 300_000 },
     async () => {
-      const jar = join(tmpdir(), `ctxpipe-maven-wrapper-${process.pid}.jar`)
-      // Any file: the download and the hash check do not read it. Java then
-      // cannot start it, and the indexer skips.
-      await writeFile(jar, "not a real jar\n")
-      try {
-        const { checkoutFiles } = await indexFixture(
-          "scip-java-mvnw",
-          "java",
-          async (checkoutPath) => {
-            await cp(
-              join(checkoutPath, "wrapper-script-type", "mvnw"),
-              join(checkoutPath, "mvnw"),
-            )
-            const wrapperDirectory = join(checkoutPath, ".mvn", "wrapper")
-            await mkdir(wrapperDirectory, { recursive: true })
-            await writeFile(
-              join(wrapperDirectory, "maven-wrapper.properties"),
-              `wrapperUrl=file://${jar}\nwrapperSha256Sum=${sha256(jar)}\n`,
-            )
-          },
-        )
-        expect(checkoutFiles).toContain(".mvn/wrapper/maven-wrapper.jar")
-      } finally {
-        await rm(jar, { force: true })
-      }
+      const { checkoutFiles } = await indexFixture(
+        "scip-java-mvnw",
+        "java",
+        async (checkoutPath) => {
+          await cp(
+            join(checkoutPath, "wrapper-script-type", "mvnw"),
+            join(checkoutPath, "mvnw"),
+          )
+          // Any file in the checkout (the job reads nothing out of its
+          // grants): the download and the hash check do not read it. Java
+          // then cannot start it, and the indexer skips.
+          const jar = join(checkoutPath, "source.jar")
+          await writeFile(jar, "not a real jar\n")
+          const wrapperDirectory = join(checkoutPath, ".mvn", "wrapper")
+          await mkdir(wrapperDirectory, { recursive: true })
+          await writeFile(
+            join(wrapperDirectory, "maven-wrapper.properties"),
+            `wrapperUrl=file://${jar}\nwrapperSha256Sum=${sha256(jar)}\n`,
+          )
+        },
+      )
+      expect(checkoutFiles).toContain(".mvn/wrapper/maven-wrapper.jar")
     },
   )
 })
@@ -1024,47 +1095,26 @@ describe("each real indexer with no network and a dependency that is not on disk
     { fixture: "ruby", indexerId: "ruby", expected: { symbol: /greet/ } },
     // No vendor/ folder: a clean skip.
     { fixture: "php", indexerId: "php", expected: "empty" },
-    { fixture: "clang", indexerId: "clang", expected: { symbol: /greet/ } },
     { fixture: "debian", indexerId: "debian", expected: { symbol: /fx/ } },
-    // scip-dotnet runs a restore, which looks up the NuGet feed, and the
-    // .NET CLI sends telemetry. CTX-1888 turns the telemetry off, and on top
-    // of it scip-dotnet runs with --skip-dotnet-restore (CTX-1918).
-    // It is the last case: its telemetry process can make a lookup after
-    // the case ends.
-    {
-      fixture: "dotnet",
-      indexerId: "dotnet",
-      expected: { symbol: /Greet/ },
-      allowedLookups: /nuget|applicationinsights/,
-    },
+    // The sandbox cannot run scip-clang and scip-dotnet: a clean skip, with
+    // no run (CTX-1928).
+    { fixture: "clang", indexerId: "clang", expected: "empty" },
+    { fixture: "dotnet", indexerId: "dotnet", expected: "empty" },
   ])(
     "$indexerId indexes or skips cleanly, with no name lookup",
     { timeout: 300_000 },
-    async ({ fixture, indexerId, expected, allowedLookups }) => {
+    async ({ fixture, indexerId, expected }) => {
       lookups.length = 0
       const { result, paths, symbols } = await indexFixture(
         `offline/${fixture}`,
         indexerId,
-        async (checkoutPath) => {
-          if (indexerId !== "clang") return
-          await writeFile(
-            join(checkoutPath, "compile_commands.json"),
-            JSON.stringify([
-              {
-                directory: checkoutPath,
-                command: "cc -c main.c -o main.o",
-                file: "main.c",
-              },
-            ]),
-          )
-        },
       )
 
       expect(result).toEqual({})
       if (expected === "empty") expect(paths).toEqual([])
       else
         expect(symbols).toContainEqual(expect.stringMatching(expected.symbol))
-      for (const name of lookups) expect(name).toMatch(allowedLookups ?? /^$/)
+      expect(lookups).toEqual([])
     },
   )
 })

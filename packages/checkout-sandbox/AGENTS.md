@@ -6,13 +6,16 @@ These instructions supplement the repository-root `AGENTS.md`.
 
 ## Commands
 
-The binary has three commands for the broker. Each needs root.
+The binary has these commands for the broker. Each needs root.
 
 - `checkout-sandbox run -- <command> [args...]`: the broker gives the grants on file descriptor 3 (`src/grants.rs` has the format) and a status pipe on file descriptor 4. The wrapper closes each other descriptor above stderr, starts the job in a new session as the job uid, with only the env of the grants, Landlock and the seccomp filter, waits for it, runs the reaper, and writes its result on the status pipe.
 - `checkout-sandbox reap <job uid>`: ends each process of a job uid. The broker runs it when a wrapper is gone.
 - `checkout-sandbox self-test --uid <job uid>`: the start self-test of codesearch.
+- `checkout-sandbox reap-all`: the first step of the recovery at a start. It ends the processes of each job uid that has one, and exits with 124 when a process of the job uid range is left, and with 125 (`unavailable:`) when it cannot list `/proc` or cannot start a reaper. Then it removes each `/tmp/checkout-sandbox-self-test-*` folder that a crashed self-test left, and exits with 125 when it cannot. A crash of codesearch frees the volume lock while a job process can still run, so no file is walked before this step passes.
 
-A fourth command, `checkout-sandbox probe <action> [arg]`, is internal. The self-test runs it as a job in the sandbox to try one action. It is not part of the broker interface.
+- `checkout-sandbox chown-tree <uid>`, `recover` and `remove-tree`: the tree walks of the broker. The absolute paths come on stdin, each one ends with NUL. `chown-tree` gives each entry to the uid (0 gives it back to root). `recover` gives each entry of a job id back to root and writes their count. `remove-tree` removes the tree. Each walk goes from folder to folder by name, so a job tree deeper than `PATH_MAX` does not stop it, and it never follows a symlink. Each exits with 0, 1 when a step failed, and 2 for a wrong command line.
+
+A further command, `checkout-sandbox probe <action> [arg]`, is internal. The self-test runs it as a job in the sandbox to try one action. It is not part of the broker interface.
 
 The job uid is also the job gid. The job uid is between 100000 and 999999, so that no user or group of the image has it. Its reaper uid is the job uid plus 1000000, so that no job uid is the reaper uid of another job. Each job uid has a process limit of 512 (`RLIMIT_NPROC`). The one supplementary group of the job is the scope gid of its repository (the `group` grant, from 2000000, CTX-1893); the reaper has no supplementary group.
 

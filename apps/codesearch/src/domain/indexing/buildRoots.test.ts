@@ -2,6 +2,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  renameSync,
   readdirSync,
   symlinkSync,
   mkdtempSync,
@@ -16,7 +17,6 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import {
   findDartPackages,
-  findDotnetRoots,
   findJavaRoots,
   writeDartPackageConfigs,
 } from "./buildRoots.js"
@@ -119,51 +119,6 @@ describe("findJavaRoots", () => {
   })
 })
 
-const sln = (...projects: string[]) =>
-  `Microsoft Visual Studio Solution File, Format Version 12.00\n${projects
-    .map(
-      (path, i) =>
-        `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "P${i}", "${path}", "{00000000-0000-0000-0000-00000000000${i}}"\nEndProject\n`,
-    )
-    .join("")}Global\nEndGlobal\n`
-
-describe("findDotnetRoots", () => {
-  // scip-dotnet leaves out the files outside its folder, so a project that
-  // a solution lists from a sibling folder (`..\shared`) is a root too.
-  it("gives each solution, and each project that no solution at or above it lists", async () => {
-    const root = checkout({
-      "README.md": "C# only in subfolders",
-      "src/App.sln": sln("App\\App.csproj", "..\\shared\\Shared.csproj"),
-      "src/App/App.csproj": "<Project/>",
-      "shared/Shared.csproj": "<Project/>",
-      "tools/Tools.slnx":
-        '<Solution>\n  <Project Path="Gen/Gen.vbproj" />\n  <!-- <Project Path="Old/Old.csproj" /> -->\n</Solution>\n',
-      "tools/Gen/Gen.vbproj": "<Project/>",
-      "tools/Old/Old.csproj": "<Project/>",
-      "tests/fixtures/Broken/Broken.csproj": "<Project/>",
-      "tests/fixtures/Other/Other.vbproj": "<Project/>",
-      "lib/Lib.fsproj": "<Project/>",
-      "bin/Debug/Copy.csproj": "<Project/>",
-      "node_modules/pkg/x.csproj": "<Project/>",
-    })
-
-    expect(await findDotnetRoots(root)).toEqual([
-      "shared/Shared.csproj",
-      "src/App.sln",
-      "tests/fixtures/Broken/Broken.csproj",
-      "tests/fixtures/Other/Other.vbproj",
-      "tools/Old/Old.csproj",
-      "tools/Tools.slnx",
-    ])
-  })
-
-  it("gives no root when the checkout has no solution or project", async () => {
-    const root = checkout({ "scripts/build.cs": "class A {}" })
-
-    expect(await findDotnetRoots(root)).toEqual([])
-  })
-})
-
 describe("findDartPackages", () => {
   it("gives each package with its name and language version, and the pubspecs that do not parse", async () => {
     const root = checkout({
@@ -190,6 +145,61 @@ describe("findDartPackages", () => {
 })
 
 describe("writeDartPackageConfigs", () => {
+  // The job writes the checkout: it can replace a package folder with a
+  // symlink before the cleanup of the root broker.
+  it("removes nothing out of the checkout when a job replaced a package folder with a symlink", async () => {
+    const outside = checkout({
+      ".dart_tool/package_config.json": "outside\n",
+      ".dart_tool/keep.txt": "outside\n",
+    })
+    const root = checkout({
+      "made/pubspec.yaml": "name: made\n",
+      "kept/pubspec.yaml": "name: kept\n",
+      "kept/.dart_tool/other.txt": "",
+    })
+    const cleanup = await writeDartPackageConfigs(root, [
+      { dir: "made", name: "made" },
+      { dir: "kept", name: "kept" },
+    ])
+    for (const dir of ["made", "kept"]) {
+      renameSync(join(root, dir), join(root, `${dir}-moved`))
+      symlinkSync(outside, join(root, dir))
+    }
+
+    await cleanup()
+
+    expect(readFileSync(join(outside, ".dart_tool/keep.txt"), "utf8")).toBe(
+      "outside\n",
+    )
+    expect(
+      readFileSync(join(outside, ".dart_tool/package_config.json"), "utf8"),
+    ).toBe("outside\n")
+  })
+
+  // An earlier job on the checkout can replace a folder above a package with
+  // a symlink before this run of the root broker.
+  it("writes nothing out of the checkout when a folder above a package is a symlink", async () => {
+    const outside = checkout({ "a/pubspec.yaml": "name: a\n" })
+    const root = checkout({ "b/pubspec.yaml": "name: b\n" })
+    symlinkSync(outside, join(root, "packages"))
+
+    const cleanup = await writeDartPackageConfigs(root, [
+      { dir: "packages/a", name: "a" },
+      { dir: "b", name: "b" },
+    ])
+
+    expect(readdirSync(outside, { recursive: true }).sort()).toEqual([
+      "a",
+      join("a", "pubspec.yaml"),
+    ])
+    // The other package still gets its config.
+    expect(existsSync(join(root, "b/.dart_tool/package_config.json"))).toBe(
+      true,
+    )
+    await cleanup()
+    expect(existsSync(join(root, "b/.dart_tool"))).toBe(false)
+  })
+
   it("writes a package config for each package from the packages of the repository, and removes it", async () => {
     const root = checkout({
       ".gitignore": ".dart_tool/\n",

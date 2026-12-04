@@ -3,17 +3,41 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import * as observability from "../../observability/logger.js"
+import { runDirect } from "../../test/directSandbox.js"
+import { useSandboxRunner } from "../sandbox/checkoutSandbox.js"
 import { runScipIndexer } from "./scipIndexers.js"
+
+// config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
+// these tests are in a temp root.
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const root = mkdtempSync(join(tmpdir(), "scip-cache-"))
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  return { cacheRoot: root }
+})
+
+// The indexers of these tests run directly, not in the checkout sandbox:
+// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
+useSandboxRunner(runDirect)
+afterAll(() => rm(cacheRoot, { recursive: true, force: true }))
 
 describe("SCIP indexer heartbeat", () => {
   let tmpDir: string
 
   beforeEach(async () => {
-    // The fake indexers have made-up pids: no signal to a real process group.
-    vi.spyOn(process, "kill").mockImplementation(() => true)
     tmpDir = await mkdtemp(join(tmpdir(), "heartbeat-test-"))
   })
 
@@ -55,10 +79,6 @@ describe("SCIP indexer heartbeat", () => {
           exited,
           stdout: null,
           stderr: null,
-          resourceUsage: () => ({
-            maxRSS: 0,
-            cpuTime: { user: 0n, system: 0n, total: 0n },
-          }),
         }
       }),
     })
@@ -90,7 +110,6 @@ describe("SCIP indexer heartbeat", () => {
     expect(heartbeatCalls[0]?.[0]).toMatchObject({
       step: "codesearch.index.phase.heartbeat",
       indexerId: "debian",
-      pid: 1234,
     })
 
     // Let the subprocess exit cleanly.
@@ -125,10 +144,6 @@ describe("SCIP indexer heartbeat", () => {
           exited: Promise.resolve(0),
           stdout: null,
           stderr: null,
-          resourceUsage: () => ({
-            maxRSS: 0,
-            cpuTime: { user: 0n, system: 0n, total: 0n },
-          }),
         }
       }),
     })

@@ -18,9 +18,11 @@ These instructions supplement the repository-root `AGENTS.md`.
   into hot.
 - **S3 shard store** (hosted; design note on CTX-1215): when
   `CODESEARCH_SHARD_STORE=s3://bucket/prefix` is set, the Zoekt phase uploads
-  the shards (`src/domain/store/shardStore.ts`). `zoekt-index` writes to
-  `<cold>/.build/<uuid>/`; the pin manager moves the files into cold under the
-  per-repo lock. `<cold>/.store/<name>.json` is the local manifest copy: it
+  the shards (`src/domain/store/shardStore.ts`). `zoekt-index` runs in the
+  checkout sandbox and writes to a job folder in the `jobs` folder of its
+  repository. The broker checks the shards, copies them to
+  `<cold>/.build/<uuid>/` (`moveOutputsBack`), and the pin manager moves them
+  into cold under the per-repo lock. `<cold>/.store/<name>.json` is the local manifest copy: it
   exists only while the cold shards are the uploaded ones. A pin of a name
   with no cold shard fetches it from S3 (the search returns 503 when the fetch
   does not finish in 8 s; the fetch continues). Below 20% free disk, eviction

@@ -25,14 +25,23 @@ import {
   repositoryScopes,
   type ScopeRoots,
 } from "../repositories/scopeLayout.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 
 /**
- * Remove a tree. A Go module cache keeps its files and directories
- * read-only, so a process that is not root must make them writable first.
- * The tree is the cwd of `chmod`, because its path holds the org and
- * repository ids, and each process can read the argv (ADR-079, decision 7).
+ * Remove a tree. A job can make a tree deeper than `PATH_MAX`, which a
+ * removal by full path cannot remove or removes only in quadratic time. Thus
+ * a root broker lets the wrapper remove each tree by name from folder to
+ * folder. The wrapper also takes each folder, because root has no
+ * `DAC_OVERRIDE`.
+ *
+ * Off the codesearch image, codesearch is not root and runs no job. A Go
+ * module cache keeps its files and directories read-only, so it must make
+ * them writable first. The tree is the cwd of `chmod`, because its path
+ * holds the org and repository ids, and each process can read the argv
+ * (ADR-079, decision 7).
  */
 export async function removeTree(path: string): Promise<void> {
+  if (process.getuid?.() === 0) return removeJobTrees([path])
   try {
     await rm(path, { recursive: true, force: true })
   } catch (error) {
@@ -45,16 +54,15 @@ export async function removeTree(path: string): Promise<void> {
 
 /**
  * The cache and temp variables of an indexer child. The caches, the Cargo
- * home and the home folder (`~/.nuget`, `~/.dotnet`, `~/.gradle`, `~/.m2`)
- * are in the cache of the repository. Each temp setting is the temp folder of the job: no indexer
- * writes to a shared `/tmp`. With `offline`, Go, Cargo and Maven make no
- * registry attempt. Set it only for a run with no network: the checkout
- * sandbox (ADR-079, decision 5) or the no-network test lane.
+ * home and the home folder (`~/.gradle`, `~/.m2`) are in the cache of the
+ * repository. Each temp setting is the temp folder of the job: no indexer
+ * writes to a shared `/tmp`. Each indexer runs in the checkout sandbox,
+ * which has no network (ADR-079, decision 5): Go, Cargo and Maven make no
+ * registry attempt.
  */
 export function indexerCacheEnv(
   cacheDir: string,
   tempDir: string,
-  offline = false,
 ): Record<string, string> {
   return {
     HOME: join(cacheDir, "home"),
@@ -68,9 +76,9 @@ export function indexerCacheEnv(
     // The toolchain stays in the image: RUSTUP_HOME, RUSTC and PATH name it.
     CARGO_HOME: join(cacheDir, "cargo"),
     CARGO_TARGET_DIR: join(cacheDir, "cargo-target"),
-    ...(offline
-      ? { GOPROXY: "off", CARGO_NET_OFFLINE: "true", MAVEN_ARGS: "--offline" }
-      : {}),
+    GOPROXY: "off",
+    CARGO_NET_OFFLINE: "true",
+    MAVEN_ARGS: "--offline",
     TMPDIR: tempDir,
     GOTMPDIR: tempDir,
     // The JVM reads its home from /etc/passwd, not from HOME: Maven and Gradle

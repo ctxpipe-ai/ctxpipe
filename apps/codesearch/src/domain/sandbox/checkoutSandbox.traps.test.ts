@@ -8,12 +8,30 @@ import {
   readdir,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises"
 import { join, relative } from "node:path"
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+
+import { processesOf } from "../../test/processes.js"
+import { holdVolumeLock } from "../../test/volumeLockHold.js"
+import { removeJobTrees } from "./ownership.js"
+
+// The image lane runs test files in parallel, and the data volume lock lets
+// one of them run jobs at a time: a test can wait for it.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
 // The traps of the `checkout-sandbox` wrapper alone (ADR-079, decisions 2, 3,
 // 5 and 8). They run the binary of the codesearch image as root, as the
@@ -61,7 +79,17 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await rm(base, { recursive: true, force: true })
+  await removeJobTrees([base])
+})
+
+// Each test starts processes of job uids: no reap of another test file may
+// end them meanwhile.
+let release: (() => Promise<void>) | undefined
+beforeEach(async () => {
+  release = await holdVolumeLock()
+})
+afterEach(async () => {
+  await release?.()
 })
 
 /** A job uid of its own for each test, and a job folder that it owns. */
@@ -134,22 +162,6 @@ function python(source: string, ...args: string[]) {
   return ["python3", "-I", "-c", source, ...args]
 }
 
-/** The live processes (not zombies) whose real, effective or saved uid is `jobUid`. */
-async function processesOf(jobUid: number) {
-  const pids: number[] = []
-  for (const entry of await readdir("/proc")) {
-    if (!/^\d+$/.test(entry)) continue
-    const status = await readFile(`/proc/${entry}/status`, "utf8").catch(
-      () => "",
-    )
-    const uids = /^Uid:\s+(\d+)\s+(\d+)\s+(\d+)/m.exec(status)
-    const zombie = /^State:\s+[ZX]/m.test(status)
-    if (!zombie && uids && uids.slice(1, 4).includes(String(jobUid)))
-      pids.push(Number(entry))
-  }
-  return pids
-}
-
 /** Waits until the job uid has a process, for at most 10 s. */
 async function untilProcessOf(jobUid: number) {
   for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
@@ -178,6 +190,38 @@ describe("checkout-sandbox", () => {
       /^checkout sandbox self-test passed: Landlock ABI \d+/,
     )
     expect(result.status).toBe(0)
+    // The self-test leaves no file of its job uid outside /data.
+    const left = spawnSync(
+      "find",
+      ["/tmp", "-xdev", "(", "-uid", "160999", "-o", "-gid", "160999", ")"],
+      { encoding: "utf8" },
+    )
+    expect(left.stdout).toBe("")
+  })
+
+  // A crash during the self-test leaves its folder in /tmp, with a folder of
+  // its job uid in it. The start removes it before any job runs.
+  it("removes at a start a folder that a crashed self-test left in /tmp", async () => {
+    const { uid: jobUid } = await nextJob()
+    const base = `/tmp/checkout-sandbox-self-test-left${jobUid}`
+    await mkdir(join(base, "job"), { recursive: true })
+    await chmod(base, 0o711)
+    await writeFile(join(base, "job", "out"), "")
+    await chown(join(base, "job", "out"), jobUid, jobUid)
+    await chmod(join(base, "job"), 0o755)
+    await chown(join(base, "job"), jobUid, jobUid)
+    try {
+      const result = spawnSync(binary, ["reap-all"], { encoding: "utf8" })
+      expect(result.status, result.stderr).toBe(0)
+      expect(
+        await stat(base).then(
+          () => true,
+          () => false,
+        ),
+      ).toBe(false)
+    } finally {
+      await rm(base, { recursive: true, force: true }).catch(() => undefined)
+    }
   })
 
   it("runs a job as the job uid, with its checkout to read and its job folder to write", async () => {
@@ -290,23 +334,104 @@ for name, flags in [("read", os.O_RDONLY | os.O_TRUNC), ("write", os.O_WRONLY | 
     expect(await readFile(join(checkout, "open.txt"), "utf8")).toBe("open")
   })
 
-  it("opens only unix sockets", async () => {
+  // No job makes a socket of any family: a UNIX socket could reach a socket
+  // of another job or of the server. A connected pair of the job stays.
+  it("opens no socket, only a unix stream pair, which reaches no other socket", async () => {
     const { uid: jobUid, folder } = await nextJob()
+    // A datagram socket of another process, at a path that each user may
+    // write and at an abstract name. Landlock below ABI 6 lets a job reach
+    // both.
+    const listenerPath = join(base, "dgram.sock")
+    const abstractName = `checkout-sandbox-trap-${process.pid}`
+    const listener = spawn(
+      "python3",
+      [
+        "-I",
+        "-c",
+        `
+import json, os, socket, sys
+sockets = []
+for address in (sys.argv[1], "\\0" + sys.argv[2]):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.bind(address)
+    s.setblocking(False)
+    sockets.append(s)
+os.chmod(sys.argv[1], 0o777)
+print("ready", flush=True)
+sys.stdin.read()
+got = []
+for s in sockets:
+    try:
+        got.append(s.recv(100).decode())
+    except BlockingIOError:
+        pass
+print(json.dumps(got), flush=True)
+`,
+        listenerPath,
+        abstractName,
+      ],
+      { stdio: ["pipe", "pipe", "inherit"] },
+    )
+    let heard = ""
+    listener.stdout.on("data", (data) => (heard += data))
+    await vi.waitFor(() => expect(heard).toBe("ready\n"), { timeout: 10_000 })
     const result = await run(
       grants(jobUid, folder),
-      python(`
-import socket
-for name, family, kind in [("inet", socket.AF_INET, socket.SOCK_STREAM), ("inet-udp", socket.AF_INET, socket.SOCK_DGRAM), ("inet6", socket.AF_INET6, socket.SOCK_STREAM), ("netlink", socket.AF_NETLINK, socket.SOCK_RAW), ("unix", socket.AF_UNIX, socket.SOCK_STREAM)]:
+      python(
+        `
+import socket, sys
+for name, family, kind in [("inet", socket.AF_INET, socket.SOCK_STREAM), ("inet-udp", socket.AF_INET, socket.SOCK_DGRAM), ("inet6", socket.AF_INET6, socket.SOCK_STREAM), ("netlink", socket.AF_NETLINK, socket.SOCK_RAW), ("unix", socket.AF_UNIX, socket.SOCK_STREAM), ("unix-dgram", socket.AF_UNIX, socket.SOCK_DGRAM)]:
     try:
         socket.socket(family, kind).close()
         print(name, "open")
     except OSError as error:
         print(name, "refused", error.errno)
-`),
+addresses = [("path", sys.argv[1]), ("abstract", "\\0" + sys.argv[2])]
+def reach(kind, end):
+    for name, address in addresses:
+        for action in ("sendto", "connect"):
+            try:
+                end.sendto(b"leak", address) if action == "sendto" else end.connect(address)
+                print(kind, action, name, "works")
+            except OSError:
+                print(kind, action, name, "refused")
+for name, kind in [("dgram", socket.SOCK_DGRAM), ("seqpacket", socket.SOCK_SEQPACKET)]:
+    try:
+        end, _ = socket.socketpair(socket.AF_UNIX, kind)
+        print("pair", name, "open")
+        reach(name, end)
+    except OSError as error:
+        print("pair", name, "refused", error.errno)
+a, b = socket.socketpair()
+reach("stream", a)
+a.sendall(b"pair")
+print("pair", b.recv(4).decode())
+`,
+        listenerPath,
+        abstractName,
+      ),
     )
+    listener.stdin.end()
+    await new Promise((resolve) => listener.on("close", resolve))
     expect(result.stdout).toBe(
-      "inet refused 13\ninet-udp refused 13\ninet6 refused 13\nnetlink refused 13\nunix open\n",
+      [
+        "inet refused 13",
+        "inet-udp refused 13",
+        "inet6 refused 13",
+        "netlink refused 13",
+        "unix refused 13",
+        "unix-dgram refused 13",
+        "pair dgram refused 13",
+        "pair seqpacket refused 13",
+        "stream sendto path refused",
+        "stream connect path refused",
+        "stream sendto abstract refused",
+        "stream connect abstract refused",
+        "pair pair",
+        "",
+      ].join("\n"),
     )
+    expect(heard).toBe("ready\n[]\n")
   })
 
   it("cannot signal the server, read its environment, or use a descriptor of the server", async () => {
@@ -449,6 +574,36 @@ print("leaving")
     expect(result).toMatchObject({ code: 143, status: "exit 143\n" })
     expect(await processesOf(jobUid)).toEqual([])
   })
+
+  it.each([
+    [
+      "a second group line",
+      (u: number, f: string) => `${grants(u, f)}group ${scopeGid + 1}\n`,
+    ],
+    [
+      "a second uid line",
+      (u: number, f: string) => `${grants(u, f)}uid ${u + 1}\n`,
+    ],
+    [
+      "a carriage return",
+      (u: number, f: string) =>
+        grants(u, f).replace(`read ${checkout}`, `read ${checkout}\r`),
+    ],
+    ["a NUL byte", (u: number, f: string) => `${grants(u, f)}env A=b\0c\n`],
+  ] as const)(
+    "does not run the job when the grants hold %s",
+    async (_, grantText) => {
+      const { uid: jobUid, folder } = await nextJob()
+      const result = await run(grantText(jobUid, folder), [
+        "sh",
+        "-c",
+        `touch ${folder}/ran`,
+      ])
+      expect(result.code).toBe(125)
+      expect(result.status).toMatch(/^unavailable: /)
+      expect(await readdir(folder)).toEqual([])
+    },
+  )
 
   it("does not run the job when a grant is wrong", async () => {
     const { folder } = await nextJob()
@@ -618,6 +773,7 @@ describe("checkout-sandbox in the broker layout of the repository scopes", () =>
     await chown(ownJob, jobUid, jobUid)
     const probe = `
 import json, os, sys
+
 ops = {
     "stat": os.stat,
     "lstat": os.lstat,

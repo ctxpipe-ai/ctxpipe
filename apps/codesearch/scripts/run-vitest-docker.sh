@@ -25,7 +25,9 @@ fi
 
 # --trace <dir> writes <dir>/trace.json.gz (scripts/checks/README.md), and
 # --records <dir> writes <dir>/records.ndjson (one result record for each test
-# file). The container writes them to the mounted directories.
+# file). The container writes them to the mounted directories. Root in the
+# container has no DAC_OVERRIDE (the capabilities below), so it can write only
+# to a directory that all users can write: the CI runner user owns these.
 args=()
 mount=()
 selected=0
@@ -35,11 +37,13 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --trace)
       mkdir -p "$2"
+      chmod a+rwx "$2"
       mount+=(-v "$(cd "$2" && pwd):/trace")
       args+=(--trace /trace --commit "$(git -C "${ROOT}" rev-parse HEAD)")
       ;;
     --records)
       mkdir -p "$2"
+      chmod a+rwx "$2"
       mount+=(-v "$(cd "$2" && pwd):/records")
       args+=(--records /records)
       ;;
@@ -86,7 +90,12 @@ docker_build_image --platform "${platform}" ${context[@]+"${context[@]}"} ${imag
 # No network: the indexers run with none in the checkout sandbox (ADR-079,
 # decision 5), so each test of the image runs with none too
 # (scipIndexers.realIndexers.test.ts checks it).
-docker run --platform "${platform}" --init --rm --network none --name "${name}" "${label[@]}" ${mount[@]+"${mount[@]}"} "${IMAGE}" ${args[@]+"${args[@]}"}
+# The capabilities of the codesearch container at the sandbox go-live (the
+# capability drops of CTX-1898, which deploys with this change): the broker
+# changes the uid and the owner of job files, ends the processes of a job
+# uid, and the wrapper drops its capabilities. No DAC_OVERRIDE.
+caps=(--cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add FOWNER --cap-add KILL --cap-add SETPCAP)
+docker run --platform "${platform}" --init --rm --network none "${caps[@]}" --name "${name}" "${label[@]}" ${mount[@]+"${mount[@]}"} "${IMAGE}" ${args[@]+"${args[@]}"}
 if [ "$selected" -eq 0 ]; then
   bash "${ROOT}/apps/codesearch/scripts/oom-simulation.sh" "${IMAGE}"
 fi

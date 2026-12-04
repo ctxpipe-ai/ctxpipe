@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
 
-vi.mock("../config/paths.js", () => ({
+vi.mock("../config/paths.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   REPO_CACHE_DIR: "",
   ZOEKT_INDEX_DIR: "",
 }))
@@ -32,6 +33,7 @@ vi.mock("../domain/search/structuralSearch.js", async (importOriginal) => ({
 }))
 
 import * as paths from "../config/paths.js"
+import { JobUidPoolFullError } from "../domain/sandbox/jobUidPool.js"
 import { registerStructuralSearchRoutes } from "./structuralSearch.js"
 
 function createTestApp() {
@@ -105,6 +107,8 @@ describe("POST /{repoId}/structural-search", () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ matches: [{ text: "foo()" }] })
     expect(runStructuralSearchMock).toHaveBeenCalledWith({
+      orgId: "org_mock123",
+      repoId: "repo_abcdef27",
       checkoutPath: checkoutDir,
       pattern: "$F($A)",
       lang: "typescript",
@@ -146,6 +150,21 @@ describe("POST /{repoId}/structural-search", () => {
 
     expect(res.status).toBe(400)
     expect(runStructuralSearchMock).not.toHaveBeenCalled()
+  })
+
+  it("answers 429 when the organization runs too many structural searches at once", async () => {
+    runStructuralSearchMock.mockRejectedValue(
+      new JobUidPoolFullError("astgrep"),
+    )
+    const res = await createTestApp().request(
+      "/repo_abcdef27/structural-search",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pattern: "$F($A)", limit: 5 }),
+      },
+    )
+    expect(res.status).toBe(429)
   })
 
   it("publishes the route in the generated OpenAPI document", () => {

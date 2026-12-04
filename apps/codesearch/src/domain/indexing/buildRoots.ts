@@ -1,10 +1,12 @@
 import { lstat, mkdir, realpath, rm, rmdir } from "node:fs/promises"
-import { join, posix, relative } from "node:path"
+import { join, posix } from "node:path"
 
 import { parse } from "yaml"
 import { z } from "zod"
 
 import {
+  ignoreNotFound,
+  inCheckoutFolder,
   readCheckoutText,
   readContainedDirectory,
   replaceCheckoutFile,
@@ -116,45 +118,6 @@ function isBelow(dir: string, other: string): boolean {
   return dir !== other && (other === "" || dir.startsWith(`${other}/`))
 }
 
-const DOTNET_SOLUTION = /\.slnx?$/
-const DOTNET_PROJECT = /\.(cs|vb)proj$/
-
-/**
- * The checkout-relative paths of the files that scip-dotnet must index, one
- * by one: each solution (`.sln`, `.slnx`), and each C# or Visual Basic
- * project that no solution in its folder or a folder above lists. scip-dotnet
- * indexes only the projects of the solution or project that it gets, it
- * leaves out the files outside its folder, and it finds no project when its
- * folder has no solution or project file. `bin` and `obj` hold build output.
- */
-export async function findDotnetRoots(checkoutPath: string): Promise<string[]> {
-  const files = await findBuildFiles(
-    checkoutPath,
-    (name) => DOTNET_SOLUTION.test(name) || DOTNET_PROJECT.test(name),
-    (name) => name === "bin" || name === "obj",
-  )
-  const solutions = files.filter(({ name }) => DOTNET_SOLUTION.test(name))
-  const listed = new Set<string>()
-  for (const { dir, name } of solutions) {
-    const text = await readCheckoutText(checkoutPath, posix.join(dir, name))
-    // The path of a project in a `.slnx` (`<Project Path="path" />`, not in
-    // an XML comment) or a `.sln` (`Project("{type}") = "Name", "path",
-    // "{id}"`).
-    for (const match of name.endsWith(".slnx")
-      ? text
-          .replaceAll(/<!--[\s\S]*?-->/g, "")
-          .matchAll(/<Project\s[^>]*\bPath="([^"]+)"/g)
-      : text.matchAll(/^Project\("[^"]*"\)\s*=\s*"[^"]*",\s*"([^"]+)"/gm)) {
-      const path = posix.join(dir, (match[1] as string).replaceAll("\\", "/"))
-      if (dir === "" || path.startsWith(`${dir}/`)) listed.add(path)
-    }
-  }
-  return files
-    .map(({ dir, name }) => posix.join(dir, name))
-    .filter((path) => !listed.has(path))
-    .sort()
-}
-
 const pubspecSchema = z.object({
   name: z.string().regex(/^[A-Za-z_]\w*$/),
   environment: z.object({ sdk: z.string().optional() }).loose().nullish(),
@@ -228,40 +191,65 @@ export async function writeDartPackageConfigs(
   checkoutPath: string,
   packages: readonly DartPackage[],
 ): Promise<() => Promise<void>> {
-  const written: Array<{ toolDir: string; madeToolDir: boolean }> = []
+  const written: Array<{ dir: string; madeToolDir: boolean }> = []
+  const toolDir = (dir: string) => posix.join(dir, ".dart_tool")
   const cleanup = async () => {
-    for (const { toolDir, madeToolDir } of written) {
+    // A job wrote the checkout: each removal stays in it.
+    for (const { dir, madeToolDir } of written) {
       if (madeToolDir) {
-        await rm(toolDir, { recursive: true, force: true })
+        await inCheckoutFolder(checkoutPath, dir, (real) =>
+          rm(join(real, ".dart_tool"), { recursive: true, force: true }),
+        ).catch(ignoreNotFound)
       } else {
-        await rm(join(toolDir, "package_config.json"), { force: true })
-        await rmdir(toolDir).catch(() => undefined)
+        await inCheckoutFolder(checkoutPath, toolDir(dir), (real) =>
+          rm(join(real, "package_config.json"), { force: true }),
+        ).catch(ignoreNotFound)
+        await inCheckoutFolder(checkoutPath, dir, (real) =>
+          rmdir(join(real, ".dart_tool")).catch(() => undefined),
+        ).catch(ignoreNotFound)
       }
     }
   }
   try {
     for (const own of packages) {
-      const toolDir = join(checkoutPath, own.dir, ".dart_tool")
-      const configPath = join(toolDir, "package_config.json")
-      // `lstat`: a symlink that the repository commits must not move the
-      // write out of the checkout. The package folder itself is no symlink
-      // (`findBuildFiles` does not follow them).
-      const toolStat = await lstat(toolDir).catch(() => undefined)
-      if (toolStat && !toolStat.isDirectory()) continue
-      const configStat = toolStat
-        ? await lstat(configPath).catch(() => undefined)
-        : undefined
-      if (
-        configStat &&
-        !(
-          configStat.isFile() &&
-          (await isOwnConfig(checkoutPath, relative(checkoutPath, configPath)))
-        )
-      )
-        continue
-      if (toolStat) await rm(configPath, { force: true })
-      else await mkdir(toolDir)
-      written.push({ toolDir, madeToolDir: !toolStat })
+      // Each write is contained (`inCheckoutFolder`): a symlink at a segment
+      // of the package folder, at `.dart_tool` or at the config is never
+      // followed, and the package gets no config.
+      const state = await inCheckoutFolder(
+        checkoutPath,
+        own.dir,
+        async (real) => {
+          const toolStat = await lstat(join(real, ".dart_tool")).catch(
+            () => undefined,
+          )
+          if (!toolStat) {
+            await mkdir(join(real, ".dart_tool"))
+            return "made" as const
+          }
+          return toolStat.isDirectory() ? ("kept" as const) : undefined
+        },
+      ).catch(ignoreNotFound)
+      if (state === undefined) continue
+      if (state === "kept") {
+        const configPath = posix.join(toolDir(own.dir), "package_config.json")
+        const replace = await inCheckoutFolder(
+          checkoutPath,
+          toolDir(own.dir),
+          async (real) => {
+            const configStat = await lstat(
+              join(real, "package_config.json"),
+            ).catch(() => undefined)
+            // `replaceCheckoutFile` renames the new config over the entry.
+            return (
+              !configStat ||
+              (configStat.isFile() &&
+                (await isOwnConfig(checkoutPath, configPath)))
+            )
+          },
+        ).catch(ignoreNotFound)
+        if (!replace) continue
+      }
+      written.push({ dir: own.dir, madeToolDir: state === "made" })
       const names = new Set<string>()
       const entries = [own, ...packages].flatMap((pkg) => {
         if (names.has(pkg.name)) return []
@@ -269,7 +257,7 @@ export async function writeDartPackageConfigs(
         return [
           {
             name: pkg.name,
-            rootUri: `${posix.relative(posix.join(own.dir, ".dart_tool"), pkg.dir)}/`,
+            rootUri: `${posix.relative(toolDir(own.dir), pkg.dir)}/`,
             packageUri: "lib/",
             ...(pkg.languageVersion
               ? { languageVersion: pkg.languageVersion }
@@ -277,11 +265,9 @@ export async function writeDartPackageConfigs(
           },
         ]
       })
-      // A contained write: a symlink that appeared since the `lstat` is
-      // replaced, not followed.
       await replaceCheckoutFile(
         checkoutPath,
-        relative(checkoutPath, configPath),
+        posix.join(toolDir(own.dir), "package_config.json"),
         JSON.stringify({
           configVersion: 2,
           generator: GENERATOR,

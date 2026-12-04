@@ -13,7 +13,13 @@ import { join } from "node:path"
 
 import { expect, it } from "vitest"
 
+import { runDirect } from "../../test/directSandbox.js"
+import { useSandboxRunner } from "../sandbox/checkoutSandbox.js"
 import { runScipIndexer } from "./scipIndexers.js"
+
+// The indexers of these tests run directly, not in the checkout sandbox:
+// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
+useSandboxRunner(runDirect)
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const exists = async (path: string) =>
@@ -28,8 +34,6 @@ async function fixture() {
   const bin = join(directory, "bin")
   await mkdir(checkoutPath)
   await mkdir(bin)
-  // scip-dotnet runs only for a solution or project file.
-  await writeFile(join(checkoutPath, "App.csproj"), "<Project />")
   const env = { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` }
   return {
     directory,
@@ -56,7 +60,6 @@ it(
       // TypeScript runs per discovered project and merges shards, so this
       // slot test uses single-process direct-output indexers.
       for (const [command, name] of [
-        ["scip-dotnet", "dotnet"],
         ["debian-lsp", "debian"],
         ["scip-ruby", "ruby"],
       ] as const) {
@@ -68,7 +71,7 @@ touch ${quote(join(f.directory, `${name}.started`))}
 while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.directory, `release-${name}`))} ]; do sleep 0.01; done`,
         )
       }
-      for (const indexerId of ["dotnet", "debian", "ruby"] as const)
+      for (const indexerId of ["debian", "ruby"] as const)
         runs.push(
           runScipIndexer({
             orgId: "org_test",
@@ -84,7 +87,7 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.d
           .filter((name) => name.endsWith(".started"))
           .map((name) => name.slice(0, -".started".length))
       const released: string[] = []
-      for (const count of [1, 2, 3]) {
+      for (const count of [1, 2]) {
         await expect
           .poll(async () => (await started()).length, { timeout: 5_000 })
           .toBe(count)
@@ -99,7 +102,7 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.d
       }
       await Promise.all(runs)
       expect(await exists(join(f.checkoutPath, "index.scip"))).toBe(false)
-      for (const name of ["dotnet", "debian", "ruby"])
+      for (const name of ["debian", "ruby"])
         expect(await readFile(f.shard(name), "utf8")).toBe(name)
     } finally {
       await f.release()
@@ -201,18 +204,18 @@ it.each([
   async ({ command, message, absent }) => {
     const f = await fixture()
     try {
-      await f.command("scip-dotnet", command)
+      await f.command("debian-lsp", command)
       await expect(
         runScipIndexer({
           orgId: "org_test",
           repoId: "repo_test",
-          indexerId: "dotnet",
+          indexerId: "debian",
           checkoutPath: f.checkoutPath,
-          shardPath: f.shard("dotnet"),
+          shardPath: f.shard("debian"),
           env: f.env,
         }),
       ).rejects.toThrow(message)
-      if (absent) expect(await exists(f.shard("dotnet"))).toBe(false)
+      if (absent) expect(await exists(f.shard("debian"))).toBe(false)
     } finally {
       await f.cleanup()
     }
@@ -286,44 +289,6 @@ it(
         }),
       ).rejects.toThrow("Codebase didn't fit available memory")
       expect(await exists(f.shard("typescript"))).toBe(false)
-    } finally {
-      await f.cleanup()
-    }
-  },
-)
-
-it(
-  "stops each child that the indexer leaves running, also when it holds the output pipe",
-  { timeout: 30_000 },
-  async () => {
-    const f = await fixture()
-    try {
-      await f.command(
-        "scip-dotnet",
-        `for output do :; done
-sleep 300 &
-echo $! > ${quote(join(f.directory, "child.pid"))}
-printf 'index' > "$output"`,
-      )
-      await runScipIndexer({
-        orgId: "org_test",
-        repoId: "repo_test",
-        indexerId: "dotnet",
-        checkoutPath: f.checkoutPath,
-        shardPath: f.shard("dotnet"),
-        env: f.env,
-      })
-      const child = Number(
-        await readFile(join(f.directory, "child.pid"), "utf8"),
-      )
-      await expect
-        .poll(
-          async () =>
-            (
-              await readFile(`/proc/${child}/stat`, "utf8").catch(() => "")
-            ).split(" ")[2] ?? "gone",
-        )
-        .toMatch(/^(Z|X|gone)$/)
     } finally {
       await f.cleanup()
     }

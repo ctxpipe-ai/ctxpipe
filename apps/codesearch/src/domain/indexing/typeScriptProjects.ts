@@ -1,15 +1,10 @@
 import { existsSync } from "node:fs"
-import {
-  lstat,
-  mkdir,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
-import { dirname, join, posix, relative, resolve, sep } from "node:path"
+import { lstat, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { join, posix, relative, resolve, sep } from "node:path"
 
 import {
+  ignoreNotFound,
+  inCheckoutFolder,
   readCheckoutText,
   readContainedDirectory,
   readContainedFile,
@@ -67,7 +62,7 @@ async function readJson(
 }
 
 /** tsconfig files are JSONC: drop comments and trailing commas outside strings. */
-export function stripJsonComments(text: string): string {
+function stripJsonComments(text: string): string {
   let out = ""
   for (let i = 0; i < text.length; i++) {
     const char = text[i]
@@ -195,27 +190,49 @@ export async function prepareTypeScriptWorkspace(
   standaloneConfig: (dir: string) => Promise<string>
   cleanup: () => Promise<void>
 }> {
+  // Each write, link and removal of the root broker in the checkout is
+  // contained (`inCheckoutFolder`): it never follows a symlink of the
+  // repository, or one that a job made, out of the checkout.
   const created: string[] = []
+  const inFolderOf = <T>(path: string, change: (entry: string) => Promise<T>) =>
+    inCheckoutFolder(checkoutPath, posix.dirname(path), (dir) =>
+      change(join(dir, posix.basename(path))),
+    )
   const cleanup = async () => {
     await Promise.all(
-      created.map((path) => rm(path, { recursive: true, force: true })),
+      created.map((path) =>
+        inFolderOf(path, (entry) =>
+          rm(entry, { recursive: true, force: true }),
+        ).catch(ignoreNotFound),
+      ),
     )
   }
   try {
     // Use lstat, so a symlink at node_modules is left alone and never used.
-    const nodeModules = join(checkoutPath, "node_modules")
-    let nodeModulesStat = await lstat(nodeModules).catch(() => null)
-    if (
-      nodeModulesStat?.isDirectory() &&
-      existsSync(join(nodeModules, LINKED_MARKER))
-    ) {
-      await rm(nodeModules, { recursive: true, force: true })
-      nodeModulesStat = null
-    }
+    const nodeModulesStat = await inCheckoutFolder(
+      checkoutPath,
+      "",
+      async (dir) => {
+        const nodeModules = join(dir, "node_modules")
+        const stat = await lstat(nodeModules).catch(() => null)
+        if (
+          stat?.isDirectory() &&
+          (await lstat(join(nodeModules, LINKED_MARKER)).catch(() => null))
+        ) {
+          await rm(nodeModules, { recursive: true, force: true })
+          return null
+        }
+        return stat
+      },
+    )
     if (workspace.packages.length > 0 && nodeModulesStat === null) {
-      created.push(nodeModules)
-      await mkdir(nodeModules, { recursive: true })
-      await writeFile(join(nodeModules, LINKED_MARKER), "")
+      created.push("node_modules")
+      await inCheckoutFolder(
+        checkoutPath,
+        "node_modules",
+        (dir) => writeFile(join(dir, LINKED_MARKER), "", { flag: "wx" }),
+        { create: true },
+      )
       const linked = new Set<string>()
       for (const { name, dir } of workspace.packages) {
         if (
@@ -223,9 +240,18 @@ export async function prepareTypeScriptWorkspace(
           name.split("/").some((part) => part === ".." || part === ".")
         )
           continue
-        const link = join(nodeModules, name)
-        await mkdir(dirname(link), { recursive: true })
-        await symlink(join(checkoutPath, dir), link, "dir")
+        const link = posix.join("node_modules", name)
+        await inCheckoutFolder(
+          checkoutPath,
+          posix.dirname(link),
+          (folder) =>
+            symlink(
+              join(checkoutPath, dir),
+              join(folder, posix.basename(link)),
+              "dir",
+            ),
+          { create: true },
+        )
         linked.add(name)
       }
     }
@@ -244,7 +270,7 @@ export async function prepareTypeScriptWorkspace(
       ("tooLarge" in existing ||
         existing.toString("utf8") !== ROOT_PACKAGE_MARKER)
     if (!keep) {
-      created.push(join(checkoutPath, "package.json"))
+      created.push("package.json")
       await replaceCheckoutFile(
         checkoutPath,
         "package.json",
@@ -266,7 +292,7 @@ export async function prepareTypeScriptWorkspace(
         continue
       }
       const derived = join(projectDir, DERIVED_CONFIG)
-      created.push(derived)
+      created.push(posix.join(project.dir, DERIVED_CONFIG))
       await replaceCheckoutFile(
         checkoutPath,
         posix.join(project.dir, DERIVED_CONFIG),
@@ -278,7 +304,7 @@ export async function prepareTypeScriptWorkspace(
       const project = workspace.projects.find((entry) => entry.dir === dir)
       if (!project) throw new Error(`Unknown TypeScript project: ${dir}`)
       const path = join(checkoutPath, dir, STANDALONE_CONFIG)
-      created.push(path)
+      created.push(posix.join(dir, STANDALONE_CONFIG))
       const { config } = await derivedConfig(checkoutPath, project, true)
       await replaceCheckoutFile(
         checkoutPath,

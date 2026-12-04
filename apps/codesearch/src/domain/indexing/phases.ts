@@ -1,11 +1,21 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises"
+import {
+  chown,
+  mkdir,
+  readdir,
+  rename,
+  rm,
+  stat,
+  statfs,
+  writeFile,
+} from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
 import { and, eq } from "drizzle-orm"
 
 import type { CheckedPlainGitRemote } from "../../../../../shared/plain-git.js"
 import {
+  repositoryJobsDir,
   ZOEKT_INDEX_DIR,
   zoektStagingDirFromIndexDir,
 } from "../../config/paths.js"
@@ -38,6 +48,8 @@ import {
   withSharedClone,
   worktreeGitDir,
 } from "../repositories/worktrees.js"
+import { startSandboxJob } from "../sandbox/checkoutSandbox.js"
+import { moveOutputsBack } from "../sandbox/jobOutputs.js"
 import { uploadScipIndex, withScipLock } from "../store/scipStore.js"
 import {
   publishArtifact,
@@ -53,16 +65,17 @@ import {
 import { checkStagedShards } from "../zoekt/shardMetadata.js"
 import { childArgv } from "./childArgv.js"
 import { detectLanguages, type ScipIndexerId } from "./detectLanguages.js"
+import { removeTree } from "./indexerCache.js"
 import { indexerChildEnv } from "./indexerChildEnv.js"
 import {
   withGitNetworkCommand,
   withIndexerProcessSlot,
   withSandboxJob,
 } from "./indexerProcessSemaphore.js"
+import { withJobHeartbeat } from "./jobHeartbeat.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
 import { selectTouchedScipIndexers } from "./scipTouchedLanguages.js"
-import { INDEX_CHILD_LOG_TAIL_BYTES, readStreamTail } from "./streamTail.js"
 
 export type IndexPhaseRepoContext = {
   db: Db
@@ -141,8 +154,6 @@ async function runCommand(
   options?: {
     cwd?: string
     env?: Record<string, string | undefined>
-    outputTailBytes?: number
-    heartbeat?: { indexerId: string }
     /** The time and size limits of a plain git command (CTX-815). */
     limits?: GitRemote["limits"]
   },
@@ -183,29 +194,10 @@ async function runCommand(
       }, limits.timeoutMs)
     : undefined
 
-  const heartbeatOpt = options?.heartbeat
-  const startMs = Date.now()
-  let heartbeatTimer: ReturnType<typeof setInterval> | undefined
-  if (heartbeatOpt) {
-    const pid = subprocess.pid
-    heartbeatTimer = setInterval(() => {
-      tryEmitIndexEvent("codesearch.index.phase.heartbeat", {
-        indexerId: heartbeatOpt.indexerId,
-        elapsedMs: Date.now() - startMs,
-        pid,
-      })
-    }, 30_000)
-  }
-
-  const tailBytes = options?.outputTailBytes
   try {
     const [stdout, stderr, exitCode] = await Promise.all([
-      tailBytes != null
-        ? readStreamTail(subprocess.stdout, tailBytes)
-        : new Response(subprocess.stdout).text(),
-      tailBytes != null
-        ? readStreamTail(subprocess.stderr, tailBytes)
-        : new Response(subprocess.stderr).text(),
+      new Response(subprocess.stdout).text(),
+      new Response(subprocess.stderr).text(),
       subprocess.exited,
     ])
     if (timedOut)
@@ -227,7 +219,6 @@ async function runCommand(
       })
     }
   } finally {
-    if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer)
     if (killTimer !== undefined) clearTimeout(killTimer)
   }
 }
@@ -514,58 +505,88 @@ async function indexRepository(params: {
     Branches: [{ Name: "HEAD", Version: version }],
   }
   const repo = { zoektRepoId: params.zoektRepoId, zoektName: params.zoektName }
-  // `zoekt-index` writes to a staging directory on the cold volume, so that
-  // the new shards move into cold in one step and the upload knows its files.
+  const { orgId, repoId } = params.address
+  const scopeGid = await prepareRepositoryScope(orgId, repoId)
+  // `zoekt-index` runs in the checkout sandbox (ADR-079): it reads the
+  // checkout and writes its shards to a job folder in the jobs folder of its
+  // repository, which only the jobs of this repository can reach. The
+  // metadata file is beside it, for them to read only. The Zoekt folders stay
+  // closed to each job (decision 6).
+  const jobDir = join(repositoryJobsDir(orgId, repoId), randomUUID())
+  const metaPath = `${jobDir}.meta.json`
+  // The broker copies the checked shards to a root folder on the cold
+  // volume, so the install is a rename. The repository cache can be on
+  // another volume (Docker Compose).
   const stagingDir = join(
     zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR),
     randomUUID(),
   )
-  const metaPath = `${stagingDir}.meta.json`
-  await mkdir(stagingDir, { recursive: true })
+  await mkdir(jobDir)
   try {
-    await writeFile(metaPath, JSON.stringify(metadata))
-    // zoekt-index reads repository files: a job (ADR-079, decision 7).
-    await withSandboxJob(() =>
-      withIndexerProcessSlot(() =>
-        runCommand(
-          childArgv(
-            [
-              "zoekt-index",
-              "-index",
-              stagingDir,
-              "-parallelism",
-              "1",
-              "-meta",
-              metaPath,
-              // The checkout is the cwd: its path holds the org and repository
-              // ids, and each process can read this argv (ADR-079, decision 7).
-              ".",
-            ],
-            { ...params.address, cwd: params.clonePath },
-          ),
-          {
-            cwd: params.clonePath,
-            outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
-            env: indexerChildEnv(),
-            heartbeat: { indexerId: "zoekt" },
-          },
-        ),
-      ),
-    )
-    // Index operations of one repository can overlap. One install, upload
-    // and mark at a time for each Name keeps a publish from deleting the
-    // generation of another, and marks only the shards that it uploaded.
+    await writeFile(metaPath, JSON.stringify(metadata), { mode: 0o640 })
+    if (scopeGid !== undefined) await chown(metaPath, 0, scopeGid)
+    // Index operations of one repository can overlap. One build, install,
+    // upload and mark at a time for each Name keeps a publish from deleting
+    // the generation of another, and marks only the shards that it uploaded.
     await zoektPublishLock.run(params.zoektName, async () => {
-      // zoekt-index writes where a job can write: check before install.
-      await checkStagedShards(stagingDir, repo)
+      // zoekt-index reads repository files: a job (ADR-079, decision 7).
+      const result = await withSandboxJob(() =>
+        withIndexerProcessSlot(() =>
+          withJobHeartbeat("zoekt", () =>
+            startSandboxJob({
+              kind: "zoekt",
+              orgId,
+              scopeGid,
+              read: [params.clonePath, metaPath],
+              write: [jobDir],
+              argv: childArgv(
+                [
+                  "zoekt-index",
+                  "-index",
+                  jobDir,
+                  "-parallelism",
+                  "1",
+                  "-meta",
+                  metaPath,
+                  // The checkout is the cwd: its path holds the org and
+                  // repository ids, and each process can read this argv
+                  // (ADR-079, decision 7).
+                  ".",
+                ],
+                { ...params.address, cwd: params.clonePath },
+              ),
+              cwd: params.clonePath,
+              env: indexerChildEnv(),
+            }),
+          ),
+        ),
+      )
+      if (result.exitCode !== 0)
+        throw errorFromIndexerExit({
+          exitCode: result.exitCode,
+          stderr: result.stderr,
+          stdout: result.stdout,
+          headline: `zoekt-index failed with exit code ${result.exitCode}`,
+        })
+      // The job wrote these files: check them, copy them (no symlink, hard
+      // link or FIFO), and install them.
+      await checkStagedShards(jobDir, repo)
+      await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+      await moveOutputsBack(
+        (await readdir(jobDir)).map((name) => ({
+          jobPath: join(jobDir, name),
+          realPath: join(stagingDir, name),
+        })),
+      )
       const shardPaths = await installStagedShards(repo, stagingDir)
       await uploadShards(repo, params.address, shardPaths)
     })
     // The disk grows only by index builds and fetches; each makes room after.
     void evictColdShards()
   } finally {
-    await rm(stagingDir, { recursive: true, force: true })
+    await removeTree(jobDir)
     await rm(metaPath, { force: true })
+    await rm(stagingDir, { recursive: true, force: true })
   }
 }
 

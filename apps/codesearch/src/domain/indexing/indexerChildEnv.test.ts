@@ -10,10 +10,8 @@ const envKeysTouchedByTests = [
   "USER",
   "TMPDIR",
   "JAVA_HOME",
-  "DOTNET_ROOT",
   "PUB_CACHE",
   "CARGO_HOME",
-  "NUGET_PACKAGES",
   "GOPATH",
   "GOMODCACHE",
   "GOCACHE",
@@ -60,10 +58,8 @@ describe("indexerChildEnv", () => {
     process.env.HOME = "/home/indexer"
     process.env.TMPDIR = "/tmp/indexer"
     process.env.JAVA_HOME = "/opt/java/openjdk"
-    process.env.DOTNET_ROOT = "/usr/share/dotnet"
     process.env.PUB_CACHE = "/opt/pub-cache"
     process.env.CARGO_HOME = "/usr/local/cargo"
-    process.env.NUGET_PACKAGES = "/opt/nuget"
     process.env.GOPATH = "/explicit/gopath"
     process.env.GOMODCACHE = "/explicit/gomodcache"
 
@@ -78,9 +74,7 @@ describe("indexerChildEnv", () => {
     expect(env.HOME).toBe("/home/indexer")
     expect(env.TMPDIR).toBe("/tmp/indexer")
     expect(env.JAVA_HOME).toBe("/custom/jdk")
-    expect(env.DOTNET_ROOT).toBe("/usr/share/dotnet")
     expect(env.CARGO_HOME).toBe("/usr/local/cargo")
-    expect(env.NUGET_PACKAGES).toBe("/opt/nuget")
     expect(env.PUB_CACHE).toBeUndefined()
     expect(env.GOPATH).toBe("/explicit/gopath")
     expect(env.GOMODCACHE).toBe("/explicit/gomodcache")

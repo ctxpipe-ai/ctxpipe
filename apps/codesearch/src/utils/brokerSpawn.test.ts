@@ -34,6 +34,27 @@ describe("assertBrokerArgv", () => {
     ).not.toThrow()
   })
 
+  it.each([
+    "scip-go",
+    "scip_dart",
+    "/opt/dotnet-tools/scip-dotnet",
+    "pyrefly",
+    "rust-analyzer",
+    "debian-lsp",
+    "zoekt-index",
+    "ast-grep",
+  ])("refuses %s as the command: it runs only in the sandbox", (command) => {
+    expect(() => assertBrokerArgv([command, "index"])).toThrow(
+      /only in the checkout sandbox/,
+    )
+  })
+
+  it("accepts the wrapper that starts a job", () => {
+    expect(() =>
+      assertBrokerArgv(["checkout-sandbox", "run", "--", "scip-go", "index"]),
+    ).not.toThrow()
+  })
+
   it("starts nothing when the argv is refused", () => {
     expect(() =>
       spawnBroker(["true", join(REPO_CACHE_DIR, "a")], { stdout: "ignore" }),
@@ -63,5 +84,68 @@ describe("the spawn sites of codesearch", () => {
         spawning.push(relative(src, join(src, file)))
     }
     expect(spawning).toEqual(["utils/brokerSpawn.ts"])
+  })
+
+  // ADR-079: each SCIP indexer, each `zoekt-index` run and each `ast-grep`
+  // search starts with `runInCheckoutSandbox`. A broker command runs only
+  // git, `tar`, `chmod`, `du`, `flock` or the wrapper. A new file with a
+  // broker command fails this test until it is reviewed.
+  it("starts no indexer, zoekt-index or ast-grep outside the checkout sandbox", async () => {
+    const src = join(import.meta.dirname, "..")
+    const files = (await readdir(src, { recursive: true })).filter(
+      (file) =>
+        /\.ts$/.test(file) &&
+        !/\.test\.ts$/.test(file) &&
+        !file.startsWith(`test${"/"}`) &&
+        file !== `utils${"/"}brokerSpawn.ts`,
+    )
+    const commands: string[] = []
+    for (const file of files) {
+      const text = await readFile(join(src, file), "utf8")
+      if (
+        /\b(spawnBroker|spawnBrokerStreams|spawnBrokerChild|runBrokerCommand)\(/.test(
+          text,
+        )
+      )
+        commands.push(file)
+    }
+    expect(commands.sort()).toEqual([
+      // `tar` of the cutover export and import.
+      "cutover/transfer.ts",
+      // `chmod` and `du` on the indexer cache.
+      "domain/indexing/indexerCache.ts",
+      // git of the broker, on the shared clone and the checkouts.
+      "domain/indexing/phases.ts",
+      "domain/repositories/resolveRef.ts",
+      "domain/repositories/sharedCloneConfig.ts",
+      "domain/repositories/worktrees.ts",
+      // The checkout-sandbox wrapper, and its `reap` and `self-test`.
+      "domain/sandbox/checkoutSandbox.ts",
+      // The tree walks of the wrapper: `chown-tree`, `recover`, `remove-tree`.
+      "domain/sandbox/ownership.ts",
+      // `flock` holds the volume lock of the sandbox.
+      "domain/sandbox/volumeLock.ts",
+    ])
+  })
+
+  // ADR-079: each job of codesearch starts in the checkout sandbox. Only a
+  // test sets the start path (`useSandboxRunner`) or imports the stand-in.
+  // The backend test `codesearch-sandbox-policy.test.ts` checks the backend
+  // side.
+  it("lets no production file change the start path of the jobs", async () => {
+    const src = join(import.meta.dirname, "..")
+    const found: string[] = []
+    for (const file of await readdir(src, { recursive: true })) {
+      if (!/\.ts$/.test(file)) continue
+      const text = await readFile(join(src, file), "utf8")
+      const test = /\.test\.ts$/.test(file) || file.startsWith(`test${"/"}`)
+      // A test helper can set the start path when it loads: no production
+      // file imports one, statically, dynamically or for its side effects.
+      if (!test && /["'](?:\.\.?\/)+test\//.test(text))
+        found.push(`${file} imports`)
+      if (!test && /(?<!function )\buseSandboxRunner\(/.test(text))
+        found.push(`${file} sets`)
+    }
+    expect(found).toEqual([])
   })
 })

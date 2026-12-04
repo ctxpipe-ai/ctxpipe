@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 use super::{check, confine, proc_status_field};
-use crate::grants::reaper_uid;
+use crate::grants::{is_job_id, reaper_uid};
 use crate::{EXIT_REAPER_TIMEOUT, EXIT_UNAVAILABLE};
 
 pub fn main(uid: &str) -> i32 {
@@ -25,6 +25,87 @@ pub fn main(uid: &str) -> i32 {
         }
         Err(Failure::Setup(e)) => super::unavailable(e),
     }
+}
+
+/// `reap-all`: the first step of the recovery at a start (ADR-079, decision
+/// 2). A crash of codesearch frees the volume lock, but processes of a job
+/// uid can still run. So before the recovery walks any file, this ends the
+/// processes of each job uid that has one, and then checks that no process
+/// of the job uid range is left. Only then it removes each folder that a
+/// crashed self-test left in /tmp.
+pub fn main_all() -> i32 {
+    let code = end_job_processes();
+    if code != 0 {
+        return code;
+    }
+    match super::self_test::remove_leftovers() {
+        Ok(()) => 0,
+        Err(e) => super::unavailable(e),
+    }
+}
+
+/// Ends the processes of each job uid, and checks that none is left.
+fn end_job_processes() -> i32 {
+    // A job can fork while its uid is reaped, but only as its own uid: a few
+    // rounds end each uid that a scan found.
+    for _ in 0..3 {
+        let uids = match job_uids_with_processes() {
+            Ok(uids) => uids,
+            Err(e) => return super::unavailable(e),
+        };
+        if uids.is_empty() {
+            return 0;
+        }
+        for uid in uids {
+            match reap(uid, super::run::REAP_LIMIT) {
+                Ok(()) => {}
+                Err(Failure::Left(e)) => {
+                    eprintln!("checkout sandbox reaper: {e}");
+                    return EXIT_REAPER_TIMEOUT;
+                }
+                Err(Failure::Setup(e)) => return super::unavailable(e),
+            }
+        }
+    }
+    let left = match job_uids_with_processes() {
+        Ok(left) => left,
+        Err(e) => return super::unavailable(e),
+    };
+    if left.is_empty() {
+        return 0;
+    }
+    eprintln!("checkout sandbox reaper: processes of the job uids {left:?} are left");
+    EXIT_REAPER_TIMEOUT
+}
+
+/// The job uids (100000 to 999999) that are the real, effective or saved
+/// uid of a process that is not a zombie. It fails when it cannot list
+/// `/proc`: the recovery must not walk a file then.
+fn job_uids_with_processes() -> Result<std::collections::BTreeSet<u32>, String> {
+    let mut uids = std::collections::BTreeSet::new();
+    let entries = std::fs::read_dir("/proc").map_err(|e| format!("list /proc: {e}"))?;
+    for pid in entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
+    {
+        let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
+            continue;
+        };
+        if matches!(
+            proc_status_field(&status, "State:").chars().next(),
+            Some('Z' | 'X')
+        ) {
+            continue;
+        }
+        uids.extend(
+            proc_status_field(&status, "Uid:")
+                .split_whitespace()
+                .take(3)
+                .filter_map(|uid| uid.parse::<u32>().ok())
+                .filter(|uid| is_job_id(*uid)),
+        );
+    }
+    Ok(uids)
 }
 
 /// Why the reaper failed.

@@ -252,9 +252,12 @@ export function deploymentNeeds(
         serviceCode: "fargate",
         quotaCode: "L-3032A538",
         name: "Fargate On-Demand vCPU resource count",
-        // A rolling deploy runs each service at up to 200 %, and the
-        // migrate task runs too.
-        need: 2 * runningVcpus + tasks.migrate.cpu / 1024,
+        // A rolling deploy runs each service at up to 200 %, but codesearch
+        // at 100 %: its old task stops first. The migrate task runs too.
+        need:
+          2 * runningVcpus -
+          (tasks.codesearch.cpu / 1024) * services.codesearchDesiredCount +
+          tasks.migrate.cpu / 1024,
       },
       {
         serviceCode: "ec2",

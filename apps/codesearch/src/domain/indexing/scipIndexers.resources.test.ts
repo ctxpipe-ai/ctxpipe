@@ -1,4 +1,3 @@
-import { writeFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -11,7 +10,24 @@ import {
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
+import { runDirect } from "../../test/directSandbox.js"
+import { useSandboxRunner } from "../sandbox/checkoutSandbox.js"
 import { runScipIndexer } from "./scipIndexers.js"
+
+// config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
+// these tests are in a temp root.
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const root = mkdtempSync(join(tmpdir(), "scip-cache-"))
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  return { cacheRoot: root }
+})
+
+// The indexers of these tests run directly, with a stub of Bun.spawn: the
+// tests with the real sandbox are in scipIndexers.sandbox.test.ts.
+useSandboxRunner(runDirect)
 
 const exporter = new InMemorySpanExporter()
 const provider = new NodeTracerProvider({
@@ -23,58 +39,7 @@ afterEach(() => exporter.reset())
 afterAll(async () => {
   vi.unstubAllGlobals()
   await provider.shutdown()
-})
-
-it("records peak memory and CPU time of each indexer process on a span", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "scip-resources-"))
-  const checkoutPath = join(directory, "checkout")
-  const shardPath = join(directory, "shards", "debian.scip")
-  await mkdir(checkoutPath)
-  await mkdir(join(directory, "shards"))
-  vi.stubGlobal("Bun", {
-    spawn: vi.fn((argv: string[]) => {
-      writeFileSync(argv.at(-1) as string, "index")
-      return {
-        exited: Promise.resolve(0),
-        stdout: null,
-        stderr: null,
-        // Bun reports maxRSS in bytes and CPU time in microseconds.
-        resourceUsage: () => ({
-          maxRSS: 3 * 1024 * 1024 * 1024,
-          cpuTime: {
-            user: 90_000_000n,
-            system: 10_000_000n,
-            total: 100_000_000n,
-          },
-        }),
-      }
-    }),
-  })
-  try {
-    await runScipIndexer({
-      orgId: "org_test",
-      repoId: "repo_test",
-      indexerId: "debian",
-      checkoutPath,
-      shardPath,
-    })
-    const span = exporter
-      .getFinishedSpans()
-      .find((s) => s.name === "scip.indexer.process")
-    expect(span?.attributes).toMatchObject({
-      "scip.indexer": "debian",
-      "process.exit.code": 0,
-      "scip.process.max_rss_mb": 3072,
-      "scip.process.cpu_ms": 100_000,
-    })
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-})
-
-const usage = () => ({
-  maxRSS: 1024 * 1024,
-  cpuTime: { user: 1000n, system: 0n, total: 1000n },
+  await rm(cacheRoot, { recursive: true, force: true })
 })
 
 async function processSpanOf(spawn: () => unknown) {
@@ -105,7 +70,6 @@ it("marks the process span as an error when the indexer runs out of memory", asy
     exited: Promise.resolve(137),
     stdout: null,
     stderr: null,
-    resourceUsage: usage,
   }))
   expect(span?.status.code).toBe(SpanStatusCode.ERROR)
   expect(span?.attributes["process.exit.code"]).toBe(137)

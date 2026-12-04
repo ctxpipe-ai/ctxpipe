@@ -4,6 +4,8 @@ import { writeFile } from "node:fs/promises"
 import { initLogger } from "evlog"
 
 import { createApp } from "../../../codesearch/src/app/app.js"
+import { useSandboxRunner } from "../../../codesearch/src/domain/sandbox/checkoutSandbox.js"
+import { runDirect } from "../../../codesearch/src/test/directSandbox.js"
 
 // Silent, not disabled: with logging disabled, evlog's Hono middleware sets no
 // request logger, and a codesearch route that calls getLogger() answers 500.
@@ -15,6 +17,10 @@ if (!readyFile) throw new Error("A ready-file path is required")
 const authSecret = process.env.AUTH_SECRET
 if (!authSecret)
   throw new Error("AUTH_SECRET is required for the native service")
+// This codesearch is not root, so it cannot start the checkout sandbox. The
+// backend contracts test the HTTP contract; the codesearch image lane proves
+// the sandbox.
+useSandboxRunner(runDirect)
 const app = createApp({
   DATABASE_URL: process.env.DATABASE_URL,
   AUTH_SECRET: authSecret,

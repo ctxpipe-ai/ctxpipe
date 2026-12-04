@@ -9,7 +9,6 @@
 //! group 2000001
 //! read /data/repos/<org>/<repo>/checkouts/default
 //! write /data/indexer-cache/<org>/<repo>/cache
-//! sockets /data/indexer-cache/<org>/<repo>/jobs/<job>/tmp
 //! env PATH=/usr/local/bin:/usr/bin:/bin
 //! ```
 //!
@@ -21,10 +20,12 @@
 //!   cannot `stat` or `readlink` a path of another scope.
 //! - `read`: read and execute below this path.
 //! - `write`: read, write, make and remove below this path, but no FIFO,
-//!   device or UNIX socket file.
-//! - `sockets`: a `write` path where the job may also make UNIX socket files.
+//!   device or UNIX socket file. A job makes no socket at all (`filter.rs`).
 //! - `env`: a `NAME=value` variable of the job. The job gets only these
 //!   variables, never the env of the broker.
+//!
+//! `uid` and `group` are given once. No grant holds a carriage return or a
+//! NUL byte: a path or a value can come from repository content.
 
 use std::path::PathBuf;
 
@@ -43,14 +44,18 @@ pub struct Grants {
     pub group: u32,
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
-    pub sockets: Vec<PathBuf>,
     pub env: Vec<(String, String)>,
 }
 
-/// The reaper uid of a job uid. A job uid is from 100000, so that no user or
-/// group of the image has it, and below the range of the reaper uids.
+/// Whether `id` is a job uid or gid. A job id is from 100000, so that no
+/// user or group of the image has it, and below the range of the reaper uids.
+pub fn is_job_id(id: u32) -> bool {
+    (100_000..REAPER_UID_OFFSET).contains(&id)
+}
+
+/// The reaper uid of a job uid.
 pub fn reaper_uid(job_uid: u32) -> Result<u32, String> {
-    if !(100_000..REAPER_UID_OFFSET).contains(&job_uid) {
+    if !is_job_id(job_uid) {
         return Err(format!(
             "the job uid {job_uid} must be from 100000 and below {REAPER_UID_OFFSET}"
         ));
@@ -61,9 +66,13 @@ pub fn reaper_uid(job_uid: u32) -> Result<u32, String> {
 pub fn parse(text: &str) -> Result<Grants, String> {
     let mut uid = None;
     let mut group = None;
-    let (mut read, mut write, mut sockets, mut env) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (index, line) in text.lines().enumerate() {
+    let (mut read, mut write, mut env) = (Vec::new(), Vec::new(), Vec::new());
+    // A path or an env value can come from repository content, so a grant
+    // must hold no control character that could split or end a line.
+    if text.contains(['\r', '\0']) {
+        return Err("the grants hold a control character (CR or NUL)".into());
+    }
+    for (index, line) in text.split('\n').enumerate() {
         if line.is_empty() {
             continue;
         }
@@ -73,10 +82,16 @@ pub fn parse(text: &str) -> Result<Grants, String> {
             .ok_or_else(|| format!("{}: no value", at()))?;
         match key {
             "uid" => {
+                if uid.is_some() {
+                    return Err(format!("{}: a second uid line", at()));
+                }
                 let number = value.parse::<u32>();
                 uid = Some(number.map_err(|_| format!("{}: {value:?} is not a number", at()))?);
             }
             "group" => {
+                if group.is_some() {
+                    return Err(format!("{}: a second group line", at()));
+                }
                 let number = value
                     .parse::<u32>()
                     .map_err(|_| format!("{}: {value:?} is not a number", at()))?;
@@ -92,7 +107,6 @@ pub fn parse(text: &str) -> Result<Grants, String> {
             }
             "read" => read.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "write" => write.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
-            "sockets" => sockets.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "env" => env.push(variable(value).map_err(|e| format!("{}: {e}", at()))?),
             _ => return Err(format!("{}: unknown grant {key:?}", at())),
         }
@@ -105,7 +119,6 @@ pub fn parse(text: &str) -> Result<Grants, String> {
         group,
         read,
         write,
-        sockets,
         env,
     })
 }
@@ -142,7 +155,7 @@ mod tests {
     #[test]
     fn parses_a_full_grant_set() {
         let grants = parse(
-            "uid 160001\ngroup 2000001\nread /data/a/checkout\nwrite /data/a/cache\nsockets /data/a/job/tmp\nenv PATH=/usr/bin:/bin\nenv EMPTY=\n",
+            "uid 160001\ngroup 2000001\nread /data/a/checkout\nwrite /data/a/cache\nenv PATH=/usr/bin:/bin\nenv EMPTY=\n",
         )
         .unwrap();
         assert_eq!(
@@ -152,7 +165,6 @@ mod tests {
                 group: 2000001,
                 read: vec!["/data/a/checkout".into()],
                 write: vec!["/data/a/cache".into()],
-                sockets: vec!["/data/a/job/tmp".into()],
                 env: vec![
                     ("PATH".into(), "/usr/bin:/bin".into()),
                     ("EMPTY".into(), String::new()),
@@ -176,6 +188,46 @@ mod tests {
             parse("uid 100001\ngroup 2147483647\n").unwrap().group,
             2_147_483_647
         );
+    }
+
+    #[test]
+    fn refuses_a_second_uid_or_group_line() {
+        assert!(
+            parse("uid 100001\nuid 100002\ngroup 2000001\n")
+                .unwrap_err()
+                .contains("second uid")
+        );
+        assert!(
+            parse("uid 100001\ngroup 2000001\nread /a\ngroup 2000002\n")
+                .unwrap_err()
+                .contains("second group")
+        );
+    }
+
+    #[test]
+    fn refuses_a_sockets_grant() {
+        // No job makes a socket, so no grant gives a socket folder.
+        assert!(
+            parse("uid 100001\ngroup 2000001\nsockets /a\n")
+                .unwrap_err()
+                .contains("unknown grant")
+        );
+    }
+
+    #[test]
+    fn refuses_a_carriage_return_or_a_nul_byte_in_any_grant() {
+        for text in [
+            "uid 100001\ngroup 2000001\nread /a\r\n",
+            "uid 100001\r\ngroup 2000001\n",
+            "uid 100001\ngroup 2000001\nwrite /a\rb\n",
+            "uid 100001\ngroup 2000001\nread /a\0b\n",
+            "uid 100001\ngroup 2000001\nenv A=b\rc\n",
+        ] {
+            assert!(
+                parse(text).unwrap_err().contains("control character"),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]

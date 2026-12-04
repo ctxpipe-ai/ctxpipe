@@ -382,6 +382,14 @@ git fetch origin
 git checkout <target-ref>
 ```
 
+The first upgrade to a version with the code indexer sandbox needs Linux 5.19
+or later on the Docker host, with `landlock` in the active LSM list. Check the
+host before you upgrade: see
+[Host kernel](/docs/self-hosting/deployment/docker#host-kernel). On an older
+kernel, `codesearch` does not start. The AWS CDK self-host needs no action:
+see
+[Upgrade an existing stack](/docs/self-hosting/deployment/aws#7-upgrade-an-existing-stack).
+
 If the Postgres data of your deployment is on an anonymous volume, copy it to
 `postgres_data` now, before you start the stack: see
 [Move the Postgres data to the named volume](/docs/self-hosting/deployment/docker#move-the-postgres-data-to-the-named-volume).
