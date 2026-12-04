@@ -4,8 +4,10 @@ import {
   linkSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -111,26 +113,21 @@ describe("scopeName with a key file that codesearch did not write", () => {
   })
 })
 
-describe("scopeName after a crash between the link of the key and the removal of the staged key", () => {
-  it("removes the staged link of the same file and uses the key, but not a link of another name", () => {
+describe("scopeName after a crash before the rename of the key", () => {
+  it("removes the staged key, also a symlink, and writes a new key", () => {
     const cache = mkdtempSync(join(tmpdir(), "scope-name-"))
+    const outside = mkdtempSync(join(tmpdir(), "scope-name-outside-"))
     try {
-      const key = Buffer.alloc(32, 5)
-      const path = join(cache, ".scope-key")
-      const staged = join(
-        cache,
-        ".scope-key.0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098.tmp",
-      )
-      writeFileSync(staged, key, { mode: 0o600 })
-      linkSync(staged, path)
-      expect(scopeName("org_a", "repo_a", cache)).toBe(
-        createHmac("sha256", key)
-          .update(JSON.stringify(["org_a", "repo_a"]))
-          .digest("hex"),
-      )
+      const target = join(outside, "target")
+      writeFileSync(target, "keep")
+      symlinkSync(target, join(cache, ".scope-key.tmp"))
+      expect(scopeName("org_a", "repo_a", cache)).toMatch(/^[0-9a-f]{64}$/)
       expect(readdirSync(cache)).toEqual([".scope-key"])
+      expect(statSync(join(cache, ".scope-key")).size).toBe(32)
+      expect(readFileSync(target, "utf8")).toBe("keep")
     } finally {
       rmSync(cache, { recursive: true, force: true })
+      rmSync(outside, { recursive: true, force: true })
     }
   })
 })

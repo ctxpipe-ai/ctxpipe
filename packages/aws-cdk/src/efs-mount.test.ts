@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import { CtxPipe } from "./ctxpipe"
 import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 
-function synthCtxPipe(): Template {
+function synthCtxPipe(after?: (stack: cdk.Stack) => void): Template {
   const app = new cdk.App()
   const stack = new cdk.Stack(app, "TestStack", {
     env: { account: "123456789012", region: "us-east-1" },
@@ -19,6 +19,7 @@ function synthCtxPipe(): Template {
     },
     decisionModel: TEST_DECISION_MODEL,
   })
+  after?.(stack)
   return Template.fromStack(stack)
 }
 
@@ -224,7 +225,10 @@ describe("Codesearch EFS mount", () => {
 
 describe("Codesearch data of the older layout", () => {
   it("empties the old EFS root after the codesearch service is stable, and the deploy waits for the task", () => {
-    const template = synthCtxPipe()
+    // A resource of the stack outside CtxPipe, added after it.
+    const template = synthCtxPipe((stack) => {
+      new cdk.CfnResource(stack, "LaterSibling", { type: "AWS::SNS::Topic" })
+    })
     template.hasResourceProperties("AWS::EFS::AccessPoint", {
       RootDirectory: Match.objectLike({ Path: "/codesearch" }),
     })
@@ -265,13 +269,13 @@ describe("Codesearch data of the older layout", () => {
     expect(JSON.stringify(resource.Properties.TaskDefinitionArn)).toContain(
       taskId,
     )
-    // It comes last: it waits for each other resource of the construct, so
-    // no rollback can follow it.
+    // It comes last: it waits for each other resource of the stack, so no
+    // rollback can follow it.
     const others = Object.keys(template.toJSON().Resources).filter(
-      (id) =>
-        id.startsWith("CtxPipe") && !id.startsWith("CtxPipeCodesearchOldData"),
+      (id) => !id.startsWith("CtxPipeCodesearchOldData"),
     )
     expect(others.length).toBeGreaterThan(50)
+    expect(others).toContain("LaterSibling")
     expect(
       others.filter((id) => !(resource.DependsOn ?? []).includes(id)),
     ).toEqual([])

@@ -7,7 +7,7 @@ import {
   readFile,
   realpath,
 } from "node:fs/promises"
-import { basename, dirname, isAbsolute, join, parse, relative } from "node:path"
+import { dirname, isAbsolute, join, parse, relative } from "node:path"
 
 import {
   checkoutLocksDir,
@@ -17,7 +17,6 @@ import {
   ON_DATA_VOLUME,
   REPO_CACHE_DIR,
   scopeKeyPath,
-  STAGED_SCOPE_KEY,
   volumeLockPath,
   ZOEKT_INDEX_DIR,
   zoektHotDirFromIndexDir,
@@ -124,14 +123,8 @@ export async function resetDataForLayout(
           ...zoektDirs.filter((dir) => relative(dataDir, dir).startsWith("..")),
         ]
       : [roots.repoCacheDir, roots.indexerCacheDir, ...zoektDirs],
-    // A staged key or claim is a file of the start of a task. No task of
-    // layout 3 links a staged file that another writer made.
-    keep: (path) =>
-      kept.includes(path) ||
-      (dirname(path) === paths.repoCacheDir &&
-        STAGED_SCOPE_KEY.test(basename(path))) ||
-      (dirname(path) === claims && isStagedClaim(basename(path))),
-    within: [...kept, claims, ...zoektDirs],
+    keep: (path) => kept.includes(path),
+    within: [...kept, ...zoektDirs],
   })
   await removeForeignEntries(roots)
   return result
@@ -139,26 +132,23 @@ export async function resetDataForLayout(
 
 /**
  * Removes each entry of the cache roots that codesearch does not make: in
- * the repository cache, each entry but the scope folders, the key (and a
- * staged key), the layout file and the checkout locks; in the indexer cache,
- * each entry but the scope folders and the gid registry; and each gid claim
- * whose name is not a scope name or a staged claim. A defense in depth
- * against an entry that a job or an operator left in a cache root.
+ * the repository cache, each entry but the scope folders, the key, the
+ * layout file and the checkout locks; in the indexer cache, each entry but
+ * the scope folders and the gid registry; and each gid claim whose name is
+ * not a scope name. A defense in depth against an entry that a job or an
+ * operator left in a cache root. The start holds the volume lock, so a staged
+ * key or claim here is from a task that ended: it goes too.
  */
 async function removeForeignEntries(roots: {
   repoCacheDir: string
   indexerCacheDir: string
 }): Promise<void> {
-  await removeIfNotFolder(checkoutLocksDir(roots.repoCacheDir))
-  await removeEntriesExcept(
-    roots.repoCacheDir,
-    (name) =>
-      STAGED_SCOPE_KEY.test(name) ||
-      [
-        scopeKeyPath(roots.repoCacheDir),
-        layoutFilePath(roots.repoCacheDir),
-        checkoutLocksDir(roots.repoCacheDir),
-      ].includes(join(roots.repoCacheDir, name)),
+  await removeEntriesExcept(roots.repoCacheDir, (name) =>
+    [
+      scopeKeyPath(roots.repoCacheDir),
+      layoutFilePath(roots.repoCacheDir),
+      checkoutLocksDir(roots.repoCacheDir),
+    ].includes(join(roots.repoCacheDir, name)),
   )
   await removeEntriesExcept(
     roots.indexerCacheDir,
@@ -166,8 +156,7 @@ async function removeForeignEntries(roots: {
   )
   const claims = scopeClaimsDir(roots)
   for (const name of await readdir(claims).catch(() => [] as string[]))
-    if (!isScopeName(name) && !isStagedClaim(name))
-      await removeTree(join(claims, name))
+    if (!isScopeName(name)) await removeTree(join(claims, name))
 }
 
 /**
@@ -220,11 +209,6 @@ async function removeLockEntriesButFiles(dir: string): Promise<void> {
     const stats = await lstat(join(dir, name)).catch(() => undefined)
     if (stats && !stats.isFile()) await removeTree(join(dir, name))
   }
-}
-
-/** A staged claim (`<scope name>.<uuid>.tmp`) is a claim of another task. */
-function isStagedClaim(name: string): boolean {
-  return /^[0-9a-f]{64}\.[0-9a-f-]{36}\.tmp$/.test(name)
 }
 
 /** Removes each entry of `root` but the scope folders and the `kept` names. */

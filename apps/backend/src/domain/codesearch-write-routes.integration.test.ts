@@ -176,13 +176,8 @@ beforeAll(async () => {
   initLogger({ silent: true })
   await mkdir(join(data, "zoekt-index"), { recursive: true })
   const { createApp } = await import("../../../codesearch/src/app/app.js")
-  const { runDirect } =
-    await import("../../../codesearch/src/test/directSandbox.js")
-  const { useSandboxRunner } =
-    await import("../../../codesearch/src/domain/sandbox/checkoutSandbox.js")
   const paths = await import("../../../codesearch/src/config/paths.js")
   scopeDir = paths.repositoryScopeDir
-  useSandboxRunner(runDirect)
   app = createApp({
     DATABASE_URL: databaseUrl,
     AUTH_SECRET: process.env.AUTH_SECRET,

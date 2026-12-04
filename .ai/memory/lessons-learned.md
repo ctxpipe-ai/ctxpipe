@@ -230,7 +230,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Rule:** durable `repository-deletion` OpenWorkflow — never fire-and-forget cleanup on the API inside one long `withOrgDbContext`. Steps: `prepare-purge` (evidence) → `mark-unindexing` → `purge-codesearch` → `delete-row`. Each delete path (the workflow and the organization delete) calls `deleteRepositoryWithCodesearchData`, the one copy of that order. Codesearch purges only a repository row of the org of the token that is marked `unindexing`, with the service token `sub=repo-purge:{repoId}`. A failed purge keeps the row, so a retry runs the same order. Codesearch refuses an index phase of an `unindexing` repository under the repository lock, so no index writes after the purge. Codesearch calls run outside the org PG txn. Attempt-scoped idempotency (`…:{updatedAt}`) so UI “Retry unindexing” starts a new run. Log nested/`AggregateError` via `formatUnknownError`.
 - **Category:** convention
 - **Date:** 2026-08-11
-- **Source:** migrated from patterns.md
+- **Source:** migrated from patterns.md; amended 2026-12-04 (CTX-1898, team lead: the purge needs the repository row, marked `unindexing`, so the row is deleted after the purge)
 
 ### `purgeRepositoryEvidencePg` must be set-based
 - **Rule:** after chunked evidence delete, prefetch remaining evidence once, bulk-`DELETE` fully-owned claims + set-based orphan objects (`NOT EXISTS` claim refs). Only multi-source residuals get confidence updates. Do not per-claim `reconcileClaimAfterEvidenceChange` for repo purge (N+1; ~1s/claim on Neon). Partial-ingest path may still use per-claim reconcile.

@@ -76,14 +76,13 @@ describe("resetCacheForLayout", () => {
       "repo-cache/.scope-key",
       // A folder with the name of a kept folder as its prefix.
       "repo-cache/.checkout-locks.backup/shared.git/HEAD",
-    ]
-    // The files of a running task: the checkout locks, a staged key and a
-    // staged gid claim.
-    const kept = [
-      "repo-cache/.checkout-locks/abc",
-      "repo-cache/.scope-key.0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098.tmp",
+      // A staged key and a staged gid claim: the start holds the volume
+      // lock, so no task writes them now.
+      "repo-cache/.scope-key.tmp",
       `indexer-cache/.scope-gids/scopes/${staged}`,
     ]
+    // The checkout locks: the reset keeps the folder and its lock files.
+    const kept = ["repo-cache/.checkout-locks/abc"]
     for (const path of [...planted, ...kept]) {
       mkdirSync(dirname(join(root, path)), { recursive: true })
       writeFileSync(join(root, path), "planted")
@@ -115,7 +114,6 @@ describe("resetCacheForLayout", () => {
     ).toEqual(zoektInodes)
     expect(readdirSync(root).sort()).toEqual([
       ".codesearch-lock",
-      "indexer-cache",
       "repo-cache",
       "zoekt-hot",
       "zoekt-index",
@@ -371,10 +369,6 @@ describe("resetCacheForLayout", () => {
       `indexer-cache/.scope-gids/scopes/${scope}`,
       // The checkout locks of the broker (`withCheckoutLock`).
       "repo-cache/.checkout-locks/0a1b",
-      // The staged claim and the staged key of another task that starts
-      // now.
-      `indexer-cache/.scope-gids/scopes/${scope}.0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098.tmp`,
-      "repo-cache/.scope-key.0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098.tmp",
     ]
     const older = [
       "repo-cache/org_a/repo_a/shared.git/HEAD",
@@ -386,6 +380,9 @@ describe("resetCacheForLayout", () => {
       "repo-cache/.scope-key.old",
       "indexer-cache/.scope-gids.old/a",
       `indexer-cache/.scope-gids/scopes/${scope}.old`,
+      // A staged claim and a staged key that a crash left.
+      `indexer-cache/.scope-gids/scopes/${scope}.0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098.tmp`,
+      "repo-cache/.scope-key.tmp",
     ]
     for (const path of [...kept, ...older]) {
       mkdirSync(dirname(join(root, path)), { recursive: true })

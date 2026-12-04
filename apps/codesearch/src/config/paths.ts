@@ -1,10 +1,9 @@
-import { createHmac, randomBytes, randomUUID } from "node:crypto"
+import { createHmac, randomBytes } from "node:crypto"
 import {
-  linkSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -83,9 +82,6 @@ export function scopeKeyPath(repoCacheDir: string): string {
   return join(repoCacheDir, ".scope-key")
 }
 
-/** A staged key (`.scope-key.<uuid>.tmp`), the start of a task. */
-export const STAGED_SCOPE_KEY = /^\.scope-key\.[0-9a-f-]{36}\.tmp$/
-
 /** The file that names the cache layout of the data, in the repository cache. */
 export function layoutFilePath(repoCacheDir: string): string {
   return join(repoCacheDir, ".codesearch-layout")
@@ -105,63 +101,38 @@ const scopeKeys = new Map<string, Buffer>()
 /**
  * The key of the scope names: 32 random bytes in `.scope-key` of the
  * repository cache, which only the service reads (mode 0600). The first use
- * writes the key to a staged file and links it into place, so no task reads
- * a key that is not fully written: when two tasks make it at the same time,
- * the link of the first wins and both read it. The file stays with the
- * cache, so the names stay.
+ * writes the key to a staged file and renames it into place, so no read gets
+ * a key that is not fully written. Only the holder of the volume lock uses
+ * the key (ADR-079, decision 2), so no other writer makes it at the same
+ * time. The file stays with the cache, so the names stay.
  */
 function scopeKey(repoCacheDir: string): Buffer {
   const path = scopeKeyPath(repoCacheDir)
   const known = scopeKeys.get(path)
   if (known) return known
   mkdirSync(repoCacheDir, { recursive: true })
-  const staged = `${path}.${randomUUID()}.tmp`
-  writeFileSync(staged, randomBytes(32), { flag: "wx", mode: 0o600 })
-  try {
-    linkSync(staged, path)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-  } finally {
+  if (!lstatSync(path, { throwIfNoEntry: false })) {
+    // A staged key that a crash left is removed: `wx` refuses each entry.
+    const staged = `${path}.tmp`
     rmSync(staged, { force: true })
+    writeFileSync(staged, randomBytes(32), { flag: "wx", mode: 0o600 })
+    renameSync(staged, path)
   }
-  checkScopeKeyFile(path)
+  // Refuses a key file that codesearch did not write: the key is a regular
+  // file of the uid of codesearch, mode 0600, with one link.
+  const info = lstatSync(path)
+  if (
+    !info.isFile() ||
+    info.uid !== process.getuid?.() ||
+    (info.mode & 0o777) !== 0o600
+  )
+    throw new Error(`${path} is not a key file of codesearch`)
+  if (info.nlink !== 1)
+    throw new Error(`${path} has more than one link: no scope key`)
   const key = readFileSync(path)
   if (key.length !== 32) throw new Error(`${path} holds no scope key`)
   scopeKeys.set(path, key)
   return key
-}
-
-/**
- * Refuses a key file that this process did not write: the key is a regular
- * file of the uid of codesearch, mode 0600, with one link. The staged link
- * of the task that wrote the key goes away at once, so a second link gets a
- * short wait.
- */
-function checkScopeKeyFile(path: string): void {
-  for (let attempt = 0; ; attempt++) {
-    const info = lstatSync(path)
-    const own =
-      info.isFile() &&
-      info.uid === process.getuid?.() &&
-      (info.mode & 0o777) === 0o600
-    if (!own) throw new Error(`${path} is not a key file of codesearch`)
-    if (info.nlink === 1) return
-    if (attempt >= 50) {
-      // A staged key of the same file is the start of a task that ended
-      // before it removed its staged link: remove it. Each other link fails.
-      const folder = dirname(path)
-      const staged = readdirSync(folder).filter(
-        (name) =>
-          STAGED_SCOPE_KEY.test(name) &&
-          lstatSync(join(folder, name)).ino === info.ino,
-      )
-      if (staged.length !== info.nlink - 1)
-        throw new Error(`${path} has more than one link: no scope key`)
-      for (const name of staged) rmSync(join(folder, name), { force: true })
-      continue
-    }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
-  }
 }
 
 /**

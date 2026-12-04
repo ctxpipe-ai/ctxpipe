@@ -46,6 +46,10 @@ import {
 } from "./errorBody.js"
 import { plainGitRemoteSchema } from "./plainGitRemoteSchema.js"
 
+const indexTokenDeniedResponse = {
+  description: "Access denied: not the index token of the repository",
+}
+
 const repoIdParam = z
   .string()
   .regex(/^repo_[a-z2-7]+$/)
@@ -205,9 +209,7 @@ const zoektRoute = createRoute({
       description: "Zoekt index built",
     },
     404: repositoryNotFoundResponse,
-    403: {
-      description: "Access denied: not the index token of the repository",
-    },
+    403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "Zoekt indexing failed" },
@@ -233,9 +235,7 @@ const detectLanguagesRoute = createRoute({
       description: "Languages detected for SCIP indexing",
     },
     404: repositoryNotFoundResponse,
-    403: {
-      description: "Access denied: not the index token of the repository",
-    },
+    403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "Language detection failed" },
@@ -265,9 +265,7 @@ const scipLangRoute = createRoute({
         "SCIP language phase accepted; read it back until it settles",
     },
     404: repositoryNotFoundResponse,
-    403: {
-      description: "Access denied: not the index token of the repository",
-    },
+    403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "SCIP indexing failed" },
@@ -307,9 +305,7 @@ const mergeScipRoute = createRoute({
       description: "SCIP shards merged",
     },
     404: repositoryNotFoundResponse,
-    403: {
-      description: "Access denied: not the index token of the repository",
-    },
+    403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "SCIP merge failed" },

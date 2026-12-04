@@ -381,10 +381,22 @@ export class CtxPipe extends Construct {
 
     // The removal of the old codesearch data comes last: no resource of the
     // stack that can fail comes after it, so no rollback brings back a task
-    // that mounts the old root while the removal runs.
-    for (const child of this.node.children)
-      if (child !== codesearchOldData)
-        codesearchOldData.run.node.addDependency(child)
+    // that mounts the old root while the removal runs. The dependencies are
+    // added at synthesis, so they also hold the resources that the stack gets
+    // after this construct.
+    const stack = cdk.Stack.of(this)
+    const dependOnAllBut = (scope: Construct): void => {
+      for (const child of scope.node.children)
+        if (child === codesearchOldData) continue
+        else if (codesearchOldData.node.scopes.includes(child))
+          dependOnAllBut(child)
+        else codesearchOldData.run.node.addDependency(child)
+    }
+    cdk.Aspects.of(stack).add({
+      visit: (node) => {
+        if (node === stack) dependOnAllBut(stack)
+      },
+    })
   }
 
   private resolveDefaults(
