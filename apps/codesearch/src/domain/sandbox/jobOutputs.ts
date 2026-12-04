@@ -10,35 +10,51 @@
  */
 import { randomUUID } from "node:crypto"
 import { open, rename, rm } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, sep } from "node:path"
 
 import { openJobOutputFile } from "../repositories/paths.js"
 
 type JobOutput = { jobPath: string; realPath: string }
 
 /**
- * Replaces each argument that is one of `outputs` with a path in `outputDir`.
- * The broker makes each output path, beside the checkout and out of the
- * grants of the job, and gives it as one argument. A part that comes from
- * repository content (a folder name) is never one. The job must not be able
- * to replace `outputDir` (its parent is not the job's), because the move
- * opens the path through it.
+ * Replaces each argument that is one of `outputs`, or a `--flag=` and one of
+ * them, with a path in `outputDir`, when the output is below `outputRoot` and
+ * not below a granted folder. The broker makes each output path, so a part
+ * that comes from repository content (a folder name) is never one. The job
+ * must not be able to replace `outputDir` (its parent is not the job's),
+ * because the move opens the path through it.
  */
 export function redirectOutputs(
   argv: readonly string[],
-  { outputs, outputDir }: { outputs: readonly string[]; outputDir: string },
+  {
+    outputs,
+    outputRoot,
+    granted,
+    outputDir,
+  }: {
+    outputs: readonly string[]
+    outputRoot: string
+    granted: readonly string[]
+    outputDir: string
+  },
 ): { argv: string[]; outputs: JobOutput[] } {
-  const moved = outputs.map((realPath, index) => ({
-    jobPath: join(outputDir, `${index}-${basename(realPath)}`),
-    realPath,
-  }))
-  return {
-    argv: argv.map(
-      (part) =>
-        moved.find(({ realPath }) => realPath === part)?.jobPath ?? part,
-    ),
-    outputs: moved,
-  }
+  const below = (path: string, folder: string) =>
+    path === folder || path.startsWith(`${folder}${sep}`)
+  const moved: JobOutput[] = []
+  const redirected = argv.map((part) => {
+    const flag = /^--[\w-]+=/.exec(part)?.[0] ?? ""
+    const path = part.slice(flag.length)
+    if (
+      !outputs.includes(path) ||
+      !below(path, outputRoot) ||
+      granted.some((dir) => below(path, dir))
+    )
+      return part
+    const jobPath = join(outputDir, `${moved.length}-${basename(path)}`)
+    moved.push({ jobPath, realPath: path })
+    return `${flag}${jobPath}`
+  })
+  return { argv: redirected, outputs: moved }
 }
 
 /**
