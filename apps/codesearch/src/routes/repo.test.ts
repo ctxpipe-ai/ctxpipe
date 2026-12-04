@@ -619,7 +619,9 @@ describe("POST /{repoId}/purge", () => {
       name: "ctxpipe",
     })
 
-    const res = await purge(createTestApp(), { zoektRepoId: 7 })
+    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"), {
+      zoektRepoId: 7,
+    })
 
     expect(res.status).toBe(200)
     expect(await exists(repoRoot)).toBe(false)
@@ -637,15 +639,18 @@ describe("POST /{repoId}/purge", () => {
     expect(await exists(repoRoot)).toBe(false)
   })
 
-  it("rejects user principal purge when the row is gone even with repoName", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue(null)
+  it("rejects a user principal purge, also when the row is present", async () => {
+    getAccessibleRepositoryMock.mockResolvedValue({
+      ...MOCK_REPO,
+      name: "ctxpipe",
+    })
 
     const res = await purge(createTestApp(), {
       zoektRepoId: 7,
       repoName: "ctxpipe",
     })
 
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
   })
 
@@ -657,7 +662,7 @@ describe("POST /{repoId}/purge", () => {
       repoName: "ctxpipe",
     })
 
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
   })
 })

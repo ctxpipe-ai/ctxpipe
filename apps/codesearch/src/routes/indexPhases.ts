@@ -2,7 +2,11 @@ import type { OpenAPIHono } from "@hono/zod-openapi"
 import { createRoute, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../app/env.js"
-import { checkoutKeyFromAuth, indexCheckoutFromAuth } from "../auth/jwt.js"
+import {
+  checkoutKeyFromAuth,
+  indexCheckoutFromAuth,
+  requireRepositoryOperation,
+} from "../auth/jwt.js"
 import { isTransientDbConnectionError } from "../db/transient.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
 import {
@@ -472,6 +476,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     if (body.checkoutKey && body.checkoutKey !== checkoutKey) {
@@ -534,6 +539,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    requireRepositoryOperation(auth, "repo-index", repoId)
     return withIndexPipelineAdmission(c, repoId, () =>
       withRepositoryIndexOperation(repoId, async () => {
         const resolved = await resolvePhaseContext(db, auth.orgId, repoId, {
@@ -576,6 +582,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     return finishIndexPipelineAdmission(
       repoId,
@@ -624,6 +631,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
+    requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     const checkoutKey = checkoutKeyFromAuth(auth, repoId)
     const key = scipPhaseKey(repoId, checkoutKey, lang)
@@ -684,6 +692,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     return finishIndexPipelineAdmission(
       repoId,

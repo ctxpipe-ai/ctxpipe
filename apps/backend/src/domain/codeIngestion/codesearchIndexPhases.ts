@@ -72,7 +72,7 @@ async function authorizedCodesearchFetch(
     env,
     audience: env.AUTH_TOKEN_AUDIENCE_CODESEARCH ?? "codesearch",
     claims: {
-      sub: `repo:${auth.repositoryId}`,
+      sub: `repo-index:${auth.repositoryId}`,
       orgId: auth.orgId,
       principal: "service",
       ...(auth.repositoryRevisions

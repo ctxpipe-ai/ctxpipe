@@ -4,7 +4,11 @@ import type { OpenAPIHono } from "@hono/zod-openapi"
 import { createRoute, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../app/env.js"
-import { checkoutKeyFromAuth, indexCheckoutFromAuth } from "../auth/jwt.js"
+import {
+  checkoutKeyFromAuth,
+  indexCheckoutFromAuth,
+  requireRepositoryOperation,
+} from "../auth/jwt.js"
 import {
   tryWithRepositoryPurgeOperation,
   withRepositoryPurgeOperation,
@@ -538,6 +542,7 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    requireRepositoryOperation(auth, "repo-purge", repoId)
     const body = c.req.valid("json")
     if (body.zoektRepoId <= 0) {
       return c.json({ error: "Invalid zoektRepoId" }, 400)
@@ -553,14 +558,9 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
         })
         return c.json({ ok: true as const }, 200)
       }
-      // After Postgres delete commits, the row is gone. Service callers may still
-      // purge disk/shards using JWT orgId + body identity (not user-spoofable).
-      // Bind path repoId to JWT sub minted as `repo-purge:{repositoryId}`.
-      if (
-        auth.principal === "service" &&
-        body.repoName &&
-        auth.sub === `repo-purge:${repoId}`
-      ) {
+      // After Postgres delete commits, the row is gone. The purge token
+      // (checked above) still purges the folders of its organization.
+      if (body.repoName) {
         await purgeRepositoryFromDisk({
           orgId: auth.orgId,
           repoId,
@@ -579,8 +579,7 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    if (auth.principal !== "service" || auth.sub !== `repo-gc:${repoId}`)
-      return c.json({ error: "Access denied" }, 403)
+    requireRepositoryOperation(auth, "repo-gc", repoId)
     const { checkoutKeys, runEndedAt } = c.req.valid("json")
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
@@ -647,8 +646,7 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    if (auth.principal !== "service" || auth.sub !== `repo-gc:${repoId}`)
-      return c.json({ error: "Access denied" }, 403)
+    requireRepositoryOperation(auth, "repo-gc", repoId)
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
     const result = await tryWithRepositoryPurgeOperation(repoId, async () =>
@@ -684,6 +682,7 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
     const body = c.req.valid("json")
+    requireRepositoryOperation(auth, "repo-index", repoId)
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
