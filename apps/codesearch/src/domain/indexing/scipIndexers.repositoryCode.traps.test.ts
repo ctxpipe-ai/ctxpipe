@@ -41,7 +41,6 @@ import {
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
 } from "../../config/paths.js"
-import { removeJobTree } from "../../test/jobTrees.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import {
   repoCheckoutPath,
@@ -50,6 +49,7 @@ import {
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import { runInCheckoutSandbox } from "../sandbox/checkoutSandbox.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
@@ -110,7 +110,7 @@ afterAll(async () => {
     victimCache,
     repositoryIndexerCacheDir(attacker.orgId, attacker.repoId),
   ])
-    await removeJobTree(path)
+    await removeJobTrees([path])
 })
 
 /** A listing try: any name that the listing gives is an escape. */
@@ -205,7 +205,7 @@ async function writeFixture(files: Record<string, string>): Promise<string> {
     attacker.repoId,
     "default",
   )
-  await removeJobTree(checkoutPath)
+  await removeJobTrees([checkoutPath])
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(checkoutPath, path)), { recursive: true })
     await writeFile(join(checkoutPath, path), text)

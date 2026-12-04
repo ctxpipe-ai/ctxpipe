@@ -114,7 +114,7 @@ fn recover(path: &CStr) -> Result<u64, String> {
 
 /// Removes the tree. Root takes each folder first, so that it can remove
 /// the entries of a read-only folder too.
-fn remove_tree(path: &CStr) -> Result<(), String> {
+pub(super) fn remove_tree(path: &CStr) -> Result<(), String> {
     walk(
         path,
         |_| Take::Always,

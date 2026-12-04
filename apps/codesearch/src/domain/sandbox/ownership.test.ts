@@ -13,10 +13,14 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { removeJobTree } from "../../test/jobTrees.js"
 import { holdVolumeLock } from "../../test/volumeLockHold.js"
 import { removeTree } from "../indexing/indexerCache.js"
-import { giveBackToRoot, giveToJob, recoverJobFiles } from "./ownership.js"
+import {
+  giveBackToRoot,
+  giveToJob,
+  recoverJobFiles,
+  removeJobTrees,
+} from "./ownership.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
 // one of them run jobs at a time: a test can wait for it.
@@ -32,7 +36,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await removeJobTree(base)
+  await removeJobTrees([base])
 })
 
 async function owner(path: string) {

@@ -15,7 +15,6 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { VOLUME_LOCK_PATH } from "../../config/paths.js"
-import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import {
   createCheckoutSandbox,
@@ -23,7 +22,7 @@ import {
   SandboxUnavailableError,
 } from "./checkoutSandbox.js"
 import { createJobUidPool } from "./jobUidPool.js"
-import { CHECKOUT_SANDBOX_BINARY } from "./ownership.js"
+import { CHECKOUT_SANDBOX_BINARY, removeJobTrees } from "./ownership.js"
 import { createVolumeLock } from "./volumeLock.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
@@ -42,33 +41,38 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await removeJobTree(base)
+  await removeJobTrees([base])
 })
 
+/** The volume locks of this file: each is held until the file ends. */
+const held = new Map<string, Promise<void>>()
+
 /**
- * A sandbox with its own pool. Its lock is the lock of the data volume, so no
- * reap of another test file ends a job of this pool. After a fatal error, the
- * pool keeps its uid and its lock, as codesearch does until it exits: a test
- * of a fatal error gives a lock of its own, and starts no job process.
+ * A sandbox with its own pool. Its lock is the lock of the data volume, which
+ * this file then holds until it ends, as codesearch does: no reap of another
+ * test file ends a job of this pool. After a fatal error, the pool keeps its
+ * uid, as codesearch does until it exits: a test of a fatal error gives a
+ * lock of its own, and starts no job process.
  */
 function sandbox(
   binary = CHECKOUT_SANDBOX_BINARY,
   lockPath = VOLUME_LOCK_PATH,
 ) {
-  const pool = createJobUidPool(
-    createVolumeLock(
-      lockPath,
-      async () => {},
-      (reason) => {
+  const hold = () => {
+    let lock = held.get(lockPath)
+    if (!lock) {
+      lock = createVolumeLock(lockPath, (reason) => {
         throw new Error(reason)
-      },
-    ),
-    {
-      scip: { first: 170_000, size: 1 },
-      zoekt: { first: 170_010, size: 1 },
-      astgrep: { first: 170_100, size: 2, perOrg: 1 },
-    },
-  )
+      }).lock()
+      held.set(lockPath, lock)
+    }
+    return lock
+  }
+  const pool = createJobUidPool(hold, {
+    scip: { first: 170_000, size: 1 },
+    zoekt: { first: 170_010, size: 1 },
+    astgrep: { first: 170_100, size: 2, perOrg: 1 },
+  })
   const fatal: Error[] = []
   const run = createCheckoutSandbox({
     pool,
@@ -106,7 +110,6 @@ function job(
     scopeGid,
     read: [],
     write: [paths.checkout, paths.job],
-    sockets: join(paths.job, "tmp"),
     argv,
     cwd: paths.checkout,
     env: { PATH: "/usr/local/bin:/usr/bin:/bin", ONLY: "1" },
@@ -264,7 +267,7 @@ describe("runInCheckoutSandbox", () => {
   it.each([
     ["a newline in a path", { write: ["/data/a\ngroup 2000002\nread /data"] }],
     ["a carriage return in a path", { read: ["/data/a\r"] }],
-    ["a NUL byte in a path", { sockets: "/data/a\0b" }],
+    ["a NUL byte in a path", { write: ["/data/a\0b"] }],
     ["a newline in an env value", { env: { GOWORK: "/x\nread /tmp\nenv Z=" } }],
     ["a newline in an env name", { env: { "A\nread /tmp": "1" } }],
     ["a newline in the cwd", { cwd: "/data/a\nb" }],

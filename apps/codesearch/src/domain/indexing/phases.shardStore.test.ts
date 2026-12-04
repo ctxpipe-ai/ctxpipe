@@ -32,12 +32,12 @@ const { zoektDir, repoCache } = await vi.hoisted(async () => {
 })
 
 import { repositoryJobsDir } from "../../config/paths.js"
-import { removeJobTree } from "../../test/jobTrees.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
 import {
   closeZoektDirs,
   prepareRepositoryScope,
 } from "../repositories/scopeLayout.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import { phaseZoekt } from "./phases.js"
 
@@ -76,8 +76,8 @@ afterEach(() => {
 
 afterAll(async () => {
   await server?.stop()
-  await removeJobTree(zoektDir)
-  await removeJobTree(repoCache)
+  await removeJobTrees([zoektDir])
+  await removeJobTrees([repoCache])
 })
 
 /**

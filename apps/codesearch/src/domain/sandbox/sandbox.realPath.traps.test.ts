@@ -6,8 +6,8 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { testDataFolder } from "../../test/dataFolders.js"
-import { removeJobTree } from "../../test/jobTrees.js"
 import { buildNoLandlockLauncher } from "../../test/noLandlockLauncher.js"
+import { removeJobTrees } from "./ownership.js"
 
 /*
  * ADR-079, decisions 8 and 9: the real start path and the real job path of
@@ -29,7 +29,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  for (const path of dataFolders) await removeJobTree(path)
+  for (const path of dataFolders) await removeJobTrees([path])
   await rm(scratchDir, { recursive: true, force: true })
 })
 

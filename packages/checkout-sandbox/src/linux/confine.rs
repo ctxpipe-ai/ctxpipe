@@ -152,12 +152,6 @@ pub fn apply_landlock(grants: &Grants) -> Result<(), String> {
     ));
     rules.extend(grants.read.iter().map(|path| (path.as_path(), read)));
     rules.extend(grants.write.iter().map(|path| (path.as_path(), write)));
-    rules.extend(
-        grants
-            .sockets
-            .iter()
-            .map(|path| (path.as_path(), write | AccessFs::MakeSock)),
-    );
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(AccessFs::from_all(ABI::V2))

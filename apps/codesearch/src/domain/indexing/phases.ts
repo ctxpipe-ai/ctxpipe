@@ -529,7 +529,6 @@ async function indexRepository(params: {
     // upload and mark at a time for each Name keeps a publish from deleting
     // the generation of another, and marks only the shards that it uploaded.
     await zoektPublishLock.run(params.zoektName, async () => {
-      let shardPaths: string[] = []
       // zoekt-index reads repository files: a job (ADR-079, decision 7).
       const result = await withSandboxJob(() =>
         withIndexerProcessSlot(() =>
@@ -558,21 +557,6 @@ async function indexRepository(params: {
               ),
               cwd: params.clonePath,
               env: indexerChildEnv(),
-              // The job wrote these files: check them, copy them (no
-              // symlink, hard link or FIFO), and install them, while the job
-              // still holds the volume lock.
-              collect: async ({ exitCode }) => {
-                if (exitCode !== 0) return
-                await checkStagedShards(jobDir, repo)
-                await mkdir(stagingDir, { recursive: true, mode: 0o700 })
-                await moveOutputsBack(
-                  (await readdir(jobDir)).map((name) => ({
-                    jobPath: join(jobDir, name),
-                    realPath: join(stagingDir, name),
-                  })),
-                )
-                shardPaths = await installStagedShards(repo, stagingDir)
-              },
             }),
           ),
         ),
@@ -584,6 +568,17 @@ async function indexRepository(params: {
           stdout: result.stdout,
           headline: `zoekt-index failed with exit code ${result.exitCode}`,
         })
+      // The job wrote these files: check them, copy them (no symlink, hard
+      // link or FIFO), and install them.
+      await checkStagedShards(jobDir, repo)
+      await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+      await moveOutputsBack(
+        (await readdir(jobDir)).map((name) => ({
+          jobPath: join(jobDir, name),
+          realPath: join(stagingDir, name),
+        })),
+      )
+      const shardPaths = await installStagedShards(repo, stagingDir)
       await uploadShards(repo, params.address, shardPaths)
     })
     // The disk grows only by index builds and fetches; each makes room after.

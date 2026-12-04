@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { constants, type Dirent } from "node:fs"
 import {
   type FileHandle,
+  mkdir,
   open,
   readdir,
   readlink,
@@ -117,6 +118,57 @@ export async function resolveContainedRealPath(
   }
   if (hasGitSegment(relative(base, resolved))) throw notFound()
   return resolved
+}
+
+/**
+ * Runs `change` on the folder `relativeDir` of a checkout, for each write,
+ * link or removal of the root broker in a folder that a job can change
+ * (ADR-079, decision 4). The walk opens each segment from the real checkout
+ * path without following a symlink, so a symlink at any segment fails with
+ * ENOENT, and the change never leaves the checkout. With `create`, a missing
+ * segment is made first. On Linux, each step and `change` go through the
+ * open descriptor of the folder (`/proc/self/fd/<n>`), so a segment that is
+ * replaced after the walk does not move the change. Other platforms have only
+ * the walk. `change` must not follow a symlink at the entries that it names.
+ */
+export async function inCheckoutFolder<T>(
+  checkoutPath: string,
+  relativeDir: string,
+  change: (dir: string) => Promise<T>,
+  options: { create?: boolean } = {},
+): Promise<T> {
+  const base = await realpath(checkoutPath)
+  const parts = relative(base, resolveSafePath(base, relativeDir))
+    .split(sep)
+    .filter((part) => part !== "")
+  const openFolder = (path: string) =>
+    open(
+      path,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    ).catch((error: NodeJS.ErrnoException) => {
+      // A symlink (ELOOP) or a file (ENOTDIR) is not a folder of the checkout.
+      if (error.code === "ELOOP" || error.code === "ENOTDIR") throw notFound()
+      throw error
+    })
+  const linux = process.platform === "linux"
+  let path = base
+  let handle = await openFolder(base)
+  try {
+    for (const part of parts) {
+      const at = join(linux ? `/proc/self/fd/${handle.fd}` : path, part)
+      if (options.create)
+        await mkdir(at).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "EEXIST") throw error
+        })
+      const next = await openFolder(at)
+      await handle.close()
+      handle = next
+      path = join(path, part)
+    }
+    return await change(linux ? `/proc/self/fd/${handle.fd}` : path)
+  } finally {
+    await handle.close()
+  }
 }
 
 /**
@@ -396,41 +448,25 @@ export async function readJobOutputFile(
 
 /**
  * Writes the file `relativePath` below the folder `root` as the broker writes
- * into a folder that a job can change (ADR-079, decision 4). The parent
- * folder is opened without following a symlink, and it must be the real
- * folder `<real root>/<parent>`: a symlink at any segment fails with ENOENT.
- * On Linux, the write goes through the open descriptor of the parent, so a
- * job that replaces a segment after the check does not move the write. Other
- * platforms have only the check. The new file is written beside the old
- * entry and renamed over it, so a symlink or a FIFO at the entry is replaced,
- * never followed.
+ * into a folder that a job can change (ADR-079, decision 4), with the rules
+ * of {@link inCheckoutFolder}. The new file is written beside the old entry
+ * and renamed over it, so a symlink or a FIFO at the entry is replaced, never
+ * followed.
  */
 export async function replaceCheckoutFile(
   root: string,
   relativePath: string,
   content: string | Uint8Array,
 ): Promise<void> {
-  const target = resolveSafePath(await realpath(root), relativePath)
-  const parent = dirname(target)
-  const handle = await open(
-    parent,
-    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-  )
-  try {
-    let dir = parent
-    if (process.platform === "linux") {
-      dir = `/proc/self/fd/${handle.fd}`
-      if ((await readlink(dir)) !== parent) throw notFound()
-    } else if ((await realpath(parent)) !== parent) throw notFound()
+  resolveSafePath(root, relativePath)
+  await inCheckoutFolder(root, dirname(relativePath), async (dir) => {
     const temporaryPath = join(dir, `.ctxpipe-${randomUUID()}.tmp`)
     await writeFile(temporaryPath, content, { flag: "wx" })
     try {
-      await rename(temporaryPath, join(dir, basename(target)))
+      await rename(temporaryPath, join(dir, basename(relativePath)))
     } catch (error) {
       await rm(temporaryPath, { force: true })
       throw error
     }
-  } finally {
-    await handle.close()
-  }
+  })
 }

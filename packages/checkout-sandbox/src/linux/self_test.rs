@@ -31,18 +31,48 @@ pub fn main(uid: &str) -> i32 {
         Err(e) => return unavailable(format!("self-test: {e}")),
     };
     let result = run_traps(&base, uid);
-    let _ = std::fs::remove_dir_all(&base);
+    // A folder of the job uid is in the base, so the tree walk takes each
+    // folder for root first: root has no DAC_OVERRIDE.
+    let removed = remove_base(&base);
     let _ = std::fs::remove_file(ESCAPE_FILE);
-    match result {
-        Ok(()) => {
+    match (result, removed) {
+        (Ok(()), Ok(())) => {
             println!("checkout sandbox self-test passed: Landlock ABI {abi}");
             0
         }
-        Err(e) => unavailable(format!("self-test failed: {e}")),
+        (Err(e), Ok(())) => unavailable(format!("self-test failed: {e}")),
+        (Ok(()), Err(e)) => unavailable(format!("self-test: {e}")),
+        (Err(e), Err(removal)) => unavailable(format!("self-test failed: {e}; {removal}")),
     }
 }
 
 const ESCAPE_FILE: &str = "/tmp/checkout-sandbox-self-test-escape";
+/// The name of each folder of the self-test in /tmp starts with this.
+const BASE_PREFIX: &str = "checkout-sandbox-self-test-";
+
+/// Removes the folder of the self-test, with each file of its job uid.
+fn remove_base(base: &std::path::Path) -> Result<(), String> {
+    let path = CString::new(base.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    super::tree::remove_tree(&path).map_err(|e| format!("remove {}: {e}", base.display()))
+}
+
+/// Removes each folder that a self-test left in /tmp: a crash during the
+/// self-test leaves it, with files of a job uid in it. Each self-test and
+/// `reap-all` run under the volume lock, so no self-test runs meanwhile.
+pub fn remove_leftovers() -> Result<(), String> {
+    let entries = std::fs::read_dir("/tmp").map_err(|e| format!("list /tmp: {e}"))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("list /tmp: {e}"))?;
+        let ours = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(BASE_PREFIX));
+        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_base(&entry.path())?;
+        }
+    }
+    Ok(())
+}
 
 fn make_base() -> Result<PathBuf, String> {
     let mut template = *b"/tmp/checkout-sandbox-self-test-XXXXXX\0";
@@ -103,7 +133,6 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
             base.join("scope-other"),
         ],
         write: vec![job.clone()],
-        sockets: vec![],
         env: vec![],
     };
     let exe = std::fs::read_link("/proc/self/exe").map_err(|e| e.to_string())?;
@@ -121,9 +150,19 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
             true,
         ),
         (
+            "open a unix stream socket pair",
+            vec!["socketpair".into(), "stream".into()],
+            true,
+        ),
+        (
+            "open a unix datagram socket pair",
+            vec!["socketpair".into(), "dgram".into()],
+            false,
+        ),
+        (
             "open a unix socket",
             vec!["socket".into(), "unix".into()],
-            true,
+            false,
         ),
         (
             "run as the job uid with no capability",

@@ -3,8 +3,8 @@ import { join, relative } from "node:path"
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
-import { removeJobTree } from "../../test/jobTrees.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 import { runStructuralSearch } from "./structuralSearch.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
@@ -29,7 +29,7 @@ beforeAll(async () => {
   await writeFile(join(checkoutPath, "a.py"), "print(1)\n")
   await writeFile(join(checkoutPath, "sub", "b.py"), "print(2)\n")
 })
-afterAll(() => removeJobTree(repoCache))
+afterAll(() => removeJobTrees([repoCache]))
 
 // The job gets an empty env, finds ast-grep on the PATH of the image, reads
 // its rules and paths files, and writes its matches in its job folder.
