@@ -1,0 +1,211 @@
+import { mkdir, rm, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { config } from "dotenv"
+import { eq } from "drizzle-orm"
+import { initLogger } from "evlog"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+
+import { signUpstreamJwt } from "../auth/upstreamJwt.js"
+import { parseEnv } from "../config/env.js"
+import { closeDb, initDb, withOrgDbContext } from "../db/client.js"
+import { repositories } from "../db/schema/repositories.js"
+import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
+import { DEFAULT_CHECKOUT_KEY } from "../models/repositories.js"
+
+// The codesearch routes that read the state of a repository, with the real
+// codesearch app, the real database and the tokens of the backend signer. A
+// token of another organization learns nothing of a repository.
+
+const __dirname = fileURLToPath(new URL(".", import.meta.url))
+config({ path: resolve(__dirname, "../../.env.local") })
+
+// config/paths.js of codesearch reads these when it loads.
+const { data } = await vi.hoisted(async () => {
+  const { mkdtemp } = await import("node:fs/promises")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const data = await mkdtemp(join(tmpdir(), "codesearch-read-routes-"))
+  vi.stubEnv("REPO_CACHE_DIR", join(data, "repo-cache"))
+  vi.stubEnv("ZOEKT_INDEX_DIR", join(data, "zoekt-index"))
+  return { data }
+})
+
+const suffix = `${Date.now()}_${Math.random().toString(36).slice(2)}`
+const orgId = `org_test_cs_reads_${suffix}`
+const otherOrgId = `org_test_cs_reads_other_${suffix}`
+// The ids of codesearch routes are base32: `repo_[a-z2-7]+`.
+const base32 = (text: string) => text.toLowerCase().replace(/[^a-z2-7]/g, "a")
+const sha = "a".repeat(40)
+
+type App = {
+  request: (path: string, init?: RequestInit) => Response | Promise<Response>
+}
+let app: App
+let checkoutPath: (orgId: string, repoId: string, key: string) => string
+
+async function token(claims: Parameters<typeof signUpstreamJwt>[0]["claims"]) {
+  const env = parseEnv(process.env)
+  return signUpstreamJwt({
+    env,
+    audience: env.AUTH_TOKEN_AUDIENCE_CODESEARCH ?? "codesearch",
+    claims,
+  })
+}
+
+const get = (path: string, bearer: string) =>
+  app.request(path, { headers: { Authorization: `Bearer ${bearer}` } })
+
+let seeded = 0
+/** A repository of `orgId` with a published checkout row. */
+async function seedRepository() {
+  seeded += 1
+  const id = `repo_read${"b".repeat(seeded)}${base32(suffix)}`
+  await withOrgDbContext(orgId, async (db) => {
+    await db.insert(repositories).values({
+      id,
+      orgId,
+      name: id,
+      gitUrl: `https://example.invalid/${id}.git`,
+    })
+    await db.insert(repositoryCheckouts).values({
+      id: `checkout_${id}`,
+      orgId,
+      repositoryId: id,
+      checkoutKey: DEFAULT_CHECKOUT_KEY,
+    })
+  })
+  return id
+}
+
+beforeAll(async () => {
+  const databaseUrl = process.env.DATABASE_URL
+  if (!databaseUrl) throw new Error("DATABASE_URL is required")
+  if (!process.env.AUTH_SECRET) throw new Error("AUTH_SECRET is required")
+  initDb(databaseUrl)
+  // Silent, not disabled: a codesearch route reads the request logger.
+  initLogger({ silent: true })
+  await mkdir(join(data, "zoekt-index"), { recursive: true })
+  const { createApp } = await import("../../../codesearch/src/app/app.js")
+  const { runDirect } =
+    await import("../../../codesearch/src/test/directSandbox.js")
+  const { useSandboxRunner } =
+    await import("../../../codesearch/src/domain/sandbox/checkoutSandbox.js")
+  const paths =
+    await import("../../../codesearch/src/domain/repositories/paths.js")
+  checkoutPath = paths.repoCheckoutPath
+  useSandboxRunner(runDirect)
+  app = createApp({
+    DATABASE_URL: databaseUrl,
+    AUTH_SECRET: process.env.AUTH_SECRET,
+    PORT: 0,
+    NODE_ENV: "test",
+  })
+})
+
+afterAll(async () => {
+  await withOrgDbContext(orgId, (db) =>
+    db.delete(repositories).where(eq(repositories.orgId, orgId)),
+  )
+  await closeDb()
+  await rm(data, { recursive: true, force: true })
+  vi.unstubAllEnvs()
+})
+
+describe("the read routes of a repository", () => {
+  /** The index token of the backend for `id`, in `org`. */
+  const indexToken = (org: string, id: string) =>
+    token({ sub: `repo:${id}`, orgId: org, principal: "service" })
+
+  /** The status of a SCIP run, when it is no longer running. */
+  async function settled(id: string, bearer: string) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const response = await get(`/${id}/index/scip/typescript`, bearer)
+      const body = (await response.json()) as { status?: string }
+      if (body.status !== "running") return { status: response.status, body }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    throw new Error("the SCIP run did not settle")
+  }
+
+  it("keeps the status of a SCIP run in the organization of the run", async () => {
+    const id = await seedRepository()
+    const started = await app.request(`/${id}/index/scip/typescript`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${await indexToken(orgId, id)}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ detectedLanguages: ["typescript"] }),
+    })
+    expect(started.status).toBe(202)
+    // The run has no checkout, so it fails. Its error holds no path in the
+    // data of codesearch.
+    const own = await settled(id, await indexToken(orgId, id))
+    expect(own).toMatchObject({ status: 200, body: { status: "failed" } })
+    expect(JSON.stringify(own.body)).not.toContain(data)
+
+    for (const bearer of [
+      // A user of the organization.
+      await token({ sub: "user_reader", orgId, principal: "user" }),
+      // A Workspace token that links the repository.
+      await token({
+        sub: `repo:${id}`,
+        orgId,
+        principal: "service",
+        workspaceId: "ws_reader",
+        workspaceRepositoryIds: [id],
+      }),
+      // A service token of another repository.
+      await indexToken(orgId, "repo_other"),
+    ]) {
+      const response = await get(`/${id}/index/scip/typescript`, bearer)
+      expect(response.status).toBe(403)
+    }
+
+    // The service token of another organization for the same repository id:
+    // it learns nothing of the run, and it cannot start or clear a run in the
+    // place of the run of this organization.
+    const other = await indexToken(otherOrgId, id)
+    const read = await get(`/${id}/index/scip/typescript`, other)
+    expect(read.status).toBe(404)
+    expect(await read.text()).not.toContain("failed")
+    const start = await app.request(`/${id}/index/scip/typescript`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${other}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ detectedLanguages: ["typescript"] }),
+    })
+    expect(start.status).toBe(404)
+    expect(await settled(id, await indexToken(orgId, id))).toEqual(own)
+  })
+
+  it("answers the tree of a repository only for its organization, also to the token of an ingestion run", async () => {
+    const id = await seedRepository()
+    // A checkout of that repository id under each organization.
+    for (const [org, file] of [
+      [orgId, "own.ts"],
+      [otherOrgId, "other.ts"],
+    ] as const) {
+      const checkout = checkoutPath(org, id, `rev:${sha}`)
+      await mkdir(checkout, { recursive: true })
+      await writeFile(join(checkout, file), "x")
+    }
+    const ingestion = (org: string) =>
+      token({
+        sub: `repo:${id}`,
+        orgId: org,
+        principal: "service",
+        repositoryRevisions: [{ repositoryId: id, sha }],
+      })
+    expect((await get(`/${id}/tree`, await ingestion(otherOrgId))).status).toBe(
+      404,
+    )
+    const own = await get(`/${id}/tree`, await ingestion(orgId))
+    expect(own.status).toBe(200)
+    expect(await own.json()).toEqual({ paths: ["own.ts"] })
+  })
+})
