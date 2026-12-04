@@ -461,7 +461,6 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
         {
           repositoryId: id,
           orgId: repository.orgId,
-          repoName: repository.name,
           zoektRepoId: repository.zoektRepoId,
         },
         {

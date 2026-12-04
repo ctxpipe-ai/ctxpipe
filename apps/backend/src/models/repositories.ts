@@ -298,7 +298,6 @@ export async function pruneGithubConnectionRepositoriesNotInGitUrls(
       {
         orgId,
         repositoryId: row.id,
-        repoName: row.name,
         zoektRepoId: row.zoektRepoId,
       },
       {
@@ -1079,11 +1078,10 @@ export async function deleteRepository(params: {
   )
   if (pg.alreadyGone) return false
 
-  if (pg.name != null && pg.zoektRepoId != null && pg.zoektRepoId > 0) {
+  if (pg.zoektRepoId != null && pg.zoektRepoId > 0) {
     await notifyCodesearchRepositoryDeleted({
       orgId: params.orgId,
       repositoryId: params.repositoryId,
-      repoName: pg.name,
       zoektRepoId: pg.zoektRepoId,
     })
   }

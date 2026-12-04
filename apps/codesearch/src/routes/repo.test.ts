@@ -613,12 +613,7 @@ describe("POST /{repoId}/purge", () => {
       body: JSON.stringify(body),
     })
 
-  it("purges from the accessible repository row when present", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue({
-      ...MOCK_REPO,
-      name: "ctxpipe",
-    })
-
+  it("purges the repository with the bound purge token", async () => {
     const res = await purge(createServiceApp("repo-purge:repo_abcdef27"), {
       zoektRepoId: 7,
     })
@@ -627,39 +622,16 @@ describe("POST /{repoId}/purge", () => {
     expect(await exists(repoRoot)).toBe(false)
   })
 
-  it("allows service principal purge when the row is already gone", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue(null)
-
-    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"), {
-      zoektRepoId: 7,
-      repoName: "ctxpipe",
-    })
-
-    expect(res.status).toBe(200)
-    expect(await exists(repoRoot)).toBe(false)
-  })
-
-  it("rejects a user principal purge, also when the row is present", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue({
-      ...MOCK_REPO,
-      name: "ctxpipe",
-    })
-
-    const res = await purge(createTestApp(), {
-      zoektRepoId: 7,
-      repoName: "ctxpipe",
-    })
+  it("rejects a user principal purge", async () => {
+    const res = await purge(createTestApp(), { zoektRepoId: 7 })
 
     expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
   })
 
-  it("rejects service principal when JWT sub does not match path repoId", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue(null)
-
+  it("rejects a purge token of another repository", async () => {
     const res = await purge(createServiceApp("repo-purge:repo_other"), {
       zoektRepoId: 7,
-      repoName: "ctxpipe",
     })
 
     expect(res.status).toBe(403)

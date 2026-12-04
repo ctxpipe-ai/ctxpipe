@@ -57,7 +57,6 @@ describe("enqueueRepositoryDeletionWorkflow", () => {
       {
         repositoryId: "repo_1",
         orgId: "org_1",
-        repoName: "ctxpipe",
         zoektRepoId: 42,
       },
       log,
@@ -70,7 +69,6 @@ describe("enqueueRepositoryDeletionWorkflow", () => {
       {
         repositoryId: "repo_1",
         orgId: "org_1",
-        repoName: "ctxpipe",
         zoektRepoId: 42,
       },
       {
