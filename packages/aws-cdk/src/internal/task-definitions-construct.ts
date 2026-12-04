@@ -199,6 +199,10 @@ export class TaskDefinitionsConstruct extends Construct {
           props.secrets.authSecret,
           "AUTH_SECRET",
         ),
+        CODESEARCH_TOKEN_PRIVATE_KEY: ecs.Secret.fromSecretsManager(
+          props.secrets.codesearchTokenPrivateKeySecret,
+          "CODESEARCH_TOKEN_PRIVATE_KEY",
+        ),
         DATABASE_URL: ecs.Secret.fromSecretsManager(
           props.secrets.runtimeDatabaseUrlSecret,
           "DATABASE_URL",
@@ -245,6 +249,10 @@ export class TaskDefinitionsConstruct extends Construct {
         AUTH_SECRET: ecs.Secret.fromSecretsManager(
           props.secrets.authSecret,
           "AUTH_SECRET",
+        ),
+        CODESEARCH_TOKEN_PRIVATE_KEY: ecs.Secret.fromSecretsManager(
+          props.secrets.codesearchTokenPrivateKeySecret,
+          "CODESEARCH_TOKEN_PRIVATE_KEY",
         ),
         DATABASE_URL: ecs.Secret.fromSecretsManager(
           props.secrets.runtimeDatabaseUrlSecret,
@@ -325,9 +333,15 @@ export class TaskDefinitionsConstruct extends Construct {
         ),
       },
       secrets: {
+        // Release 1 of the move to public keys: codesearch still accepts
+        // the HS256 tokens of a backend task from before the move.
         AUTH_SECRET: ecs.Secret.fromSecretsManager(
           props.secrets.authSecret,
           "AUTH_SECRET",
+        ),
+        CODESEARCH_TOKEN_PUBLIC_KEYS: ecs.Secret.fromSecretsManager(
+          props.secrets.codesearchTokenPublicKeysSecret,
+          "CODESEARCH_TOKEN_PUBLIC_KEYS",
         ),
         DATABASE_URL: ecs.Secret.fromSecretsManager(
           props.secrets.runtimeDatabaseUrlSecret,
@@ -386,6 +400,7 @@ export class TaskDefinitionsConstruct extends Construct {
 
     this.grantTaskSecrets(backendTask, [
       props.secrets.authSecret,
+      props.secrets.codesearchTokenPrivateKeySecret,
       props.secrets.runtimeDatabaseUrlSecret,
       props.secrets.clickhouseReaderUrlSecret,
       props.secrets.modelProviderSecret,
@@ -395,6 +410,7 @@ export class TaskDefinitionsConstruct extends Construct {
     ])
     this.grantTaskSecrets(workerTask, [
       props.secrets.authSecret,
+      props.secrets.codesearchTokenPrivateKeySecret,
       props.secrets.runtimeDatabaseUrlSecret,
       props.secrets.clickhouseWriterUrlSecret,
       props.secrets.modelProviderSecret,
@@ -404,6 +420,7 @@ export class TaskDefinitionsConstruct extends Construct {
     ])
     this.grantTaskSecrets(codesearchTask, [
       props.secrets.authSecret,
+      props.secrets.codesearchTokenPublicKeysSecret,
       props.secrets.runtimeDatabaseUrlSecret,
       otelHeadersSecret,
     ])
