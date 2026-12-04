@@ -106,8 +106,8 @@ function listens(port: number): Promise<boolean> {
 
 /**
  * Writes the child script `name`. The script prepares the scope of the org
- * and the repository in its argv, makes the checkout, prints its path, and
- * then runs `body`.
+ * and the repository in its argv, makes the checkout, prints its path, runs
+ * `body`, and then stops and exits as the server does.
  */
 async function jobScript(name: string, body: string): Promise<string> {
   const script = join(scratchDir, `${name}.ts`)
@@ -115,14 +115,17 @@ async function jobScript(name: string, body: string): Promise<string> {
     script,
     `import { prepareRepositoryScope } from "${src}/domain/repositories/scopeLayout.ts"
 import { repoCheckoutPath } from "${src}/domain/repositories/paths.ts"
-import { runInCheckoutSandbox } from "${src}/domain/sandbox/checkoutSandbox.ts"
+import { runInCheckoutSandbox, stopSandbox } from "${src}/domain/sandbox/checkoutSandbox.ts"
 const [orgId, repoId] = process.argv.slice(2)
 const scopeGid = await prepareRepositoryScope(orgId, repoId)
 const checkout = repoCheckoutPath(orgId, repoId, "default")
 await (await import("node:fs/promises")).mkdir(checkout, { recursive: true })
 console.log("CHECKOUT " + checkout)
-const job = (argv: string[], collect?: () => Promise<void>) => runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv, cwd: checkout, env: { PATH: "/usr/bin:/bin" }, collect })
+const job = (argv: string[]) => runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv, cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
 ${body}
+// codesearch holds the volume lock until it exits: stop as the server does.
+await stopSandbox()
+process.exit(0)
 `,
   )
   return script
@@ -261,12 +264,10 @@ describe("a job that fights the reaper", () => {
     const script = await jobScript(
       "fight",
       `const { processesOf } = await import("${src}/test/processes.ts")
-let left = -1
-const result = await job(["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"], async () => {
-  // Counted while the job still holds its uid.
-  const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
-  left = (await processesOf(uid)).length
-})
+const result = await job(["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"])
+// Counted when the job returns: no other job of this process took the uid.
+const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
+const left = (await processesOf(uid)).length
 const during = (await Bun.file(checkout + "/during").text()).trim()
 console.log("DURING", during, "EXIT", result.exitCode, "LEFT", left)
 const again = await job(["id", "-u"])
@@ -287,12 +288,10 @@ console.log("NEXT UID", again.stdout.trim())`,
     const script = await jobScript(
       "stopped",
       `const { processesOf } = await import("${src}/test/processes.ts")
-let left = -1
-const result = await job(["sh", "-c", "id -u > uid; sleep 300 & kill -STOP $!; sleep 0.2; grep '^State:' /proc/$!/status > state"], async () => {
-  // Counted while the job still holds its uid.
-  const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
-  left = (await processesOf(uid)).length
-})
+const result = await job(["sh", "-c", "id -u > uid; sleep 300 & kill -STOP $!; sleep 0.2; grep '^State:' /proc/$!/status > state"])
+// Counted when the job returns: no other job of this process took the uid.
+const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
+const left = (await processesOf(uid)).length
 const state = (await Bun.file(checkout + "/state").text()).trim()
 console.log("STATE", state, "EXIT", result.exitCode, "LEFT", left)`,
     )

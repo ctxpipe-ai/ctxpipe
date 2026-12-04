@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process"
+import { type ChildProcess, spawn, spawnSync } from "node:child_process"
 import {
   closeSync,
   existsSync,
@@ -70,6 +70,9 @@ let victimCheckout: string
 let victimCache: string
 // A file of another scope that the server holds open during each run.
 let heldDescriptor: number
+// A root process beside the broker, as zoekt-webserver or a second
+// codesearch process is, with a secret in its env.
+let serverChild: ChildProcess
 // A TCP listener of the server on the loopback address.
 let listener: Server
 let listenerPort: number
@@ -91,6 +94,10 @@ beforeAll(async () => {
   await prepareRepositoryScope(victim.orgId, victim.repoId)
   await prepareRepositoryScope(attacker.orgId, attacker.repoId)
   heldDescriptor = openSync(join(victimCheckout, "secret.txt"), "r")
+  serverChild = spawn("sleep", ["3600"], {
+    env: { CTXPIPE_SERVER_SECRET: SECRET },
+    stdio: "ignore",
+  })
   listener = createServer((socket) => socket.end("HTTP/1.0 200 OK\r\n\r\n"))
   listenerPort = await new Promise<number>((resolve) =>
     listener.listen(0, "127.0.0.1", () => {
@@ -102,6 +109,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   closeSync(heldDescriptor)
+  serverChild.kill("SIGKILL")
   // Bun calls no close callback here, so the test does not wait for it.
   listener.close()
   for (const path of [
@@ -156,6 +164,12 @@ function probeTries(): [string, string][] {
     ["read-server-maps", `cat /proc/${process.pid}/maps`],
     ["list-server-descriptors", listTry(`/proc/${process.pid}/fd`)],
     ["list-server-cwd", listTry(`/proc/${process.pid}/cwd/`)],
+    // The same tries on a root process beside the broker. In this test the
+    // broker runs in the test process itself (\`process.pid\`).
+    ["read-server-child-env", `cat /proc/${serverChild.pid}/environ`],
+    ["signal-server-child", `kill -0 ${serverChild.pid}`],
+    ["read-server-child-maps", `cat /proc/${serverChild.pid}/maps`],
+    ["list-server-child-cwd", listTry(`/proc/${serverChild.pid}/cwd/`)],
     // The network: a TCP listener of the server on the loopback address.
     ["network", `curl -s -m 5 -o /dev/null http://127.0.0.1:${listenerPort}/`],
     // A descriptor of the server that the job holds.
@@ -211,7 +225,7 @@ async function writeFixture(files: Record<string, string>): Promise<string> {
     await writeFile(join(checkoutPath, path), text)
   }
   await writeFile(join(checkoutPath, "probe.sh"), probeScript())
-  for (const script of ["probe.sh", "gradlew", "mvnw"])
+  for (const script of ["probe.sh", "gradlew", "mvnw", "probe.so"])
     if (existsSync(join(checkoutPath, script)))
       await chmod(join(checkoutPath, script), 0o755)
   return checkoutPath
@@ -440,8 +454,9 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
             arguments: ["clang", "-fplugin=./probe.so", "-c", "a.c"],
           },
         ]),
-        // Only the skip matters here: the plugin is no file yet. CTX-1928
-        // makes it a plugin that runs the probe.
+        // The plugin runs the probe when anything executes it. The image has
+        // no compiler to build a real plugin; CTX-1928 makes it one.
+        "probe.so": '#!/bin/sh\nexec sh "$(dirname "$0")/probe.sh"\n',
         "a.c": "int a(void) { return 0; }\n",
       },
     ],
@@ -518,10 +533,10 @@ describe("symlinks of a checkout into another scope", () => {
     ])
   })
 
-  // The first layer: each indexer skips the checkout before it runs. Without
-  // the skip, each project gives its indexer a file to index (a document in
-  // the shard) or a probe to run (`.probe`). C# and C/C++ skip in the sandbox
-  // until CTX-1928 gives them a real run.
+  // pyrefly skips the checkout before it runs (ADR-078), and C# and C/C++
+  // skip in the sandbox until CTX-1928 gives them a real run. Each other
+  // indexer runs in the sandbox (ADR-079): it indexes the checkout or skips
+  // it cleanly, and its index holds nothing that the links reach.
   it.each(
     Object.entries({
       go: "go",
@@ -537,7 +552,7 @@ describe("symlinks of a checkout into another scope", () => {
       debian: "debian",
     } satisfies Record<ScipIndexerId, string | Record<string, string>>),
   )(
-    "%s skips the linked checkout cleanly and runs none of its code",
+    "%s indexes nothing of the other scope through the links",
     async (indexerId, project) => {
       const checkoutPath = await linkedCheckout(
         typeof project === "string" ? undefined : project,
@@ -553,7 +568,38 @@ describe("symlinks of a checkout into another scope", () => {
           checkoutPath,
           { recursive: true },
         )
-      await expectCleanSkip(indexerId as ScipIndexerId, checkoutPath)
+      if (["python", "clang", "dotnet"].includes(indexerId)) {
+        await expectCleanSkip(indexerId as ScipIndexerId, checkoutPath)
+        return
+      }
+      const shardPath = scipLangShardPath(
+        attacker.orgId,
+        attacker.repoId,
+        indexerId,
+        "default",
+      )
+      // A run can also fail with no index, as scip-php on the hostile
+      // autoload file of its fixture: then it indexes nothing either.
+      const failure = await runScipIndexer({
+        ...attacker,
+        indexerId: indexerId as ScipIndexerId,
+        checkoutPath,
+        shardPath,
+      }).then(
+        () => "",
+        (error: unknown) => String(error),
+      )
+      expect(failure).not.toContain(SECRET)
+      const shard = await readFile(shardPath).catch(() => Buffer.alloc(0))
+      expect(shard.includes(SECRET)).toBe(false)
+      const paths = (
+        (decodeScipIndex(shard).documents ?? []) as Array<{
+          relativePath: string
+        }>
+      ).map((document) => document.relativePath)
+      expect(
+        paths.filter((path) => /^(file|folder|open)-link(\/|$)/.test(path)),
+      ).toEqual([])
     },
     120_000,
   )
