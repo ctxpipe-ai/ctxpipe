@@ -128,9 +128,10 @@ describe("the spawn sites of codesearch", () => {
     ])
   })
 
-  // ADR-079: each job of codesearch starts in the checkout sandbox. Only
-  // `createApp` sets the start path; only tests import the stand-in. The
-  // backend test `codesearch-sandbox-policy.test.ts` checks the backend side.
+  // ADR-079: each job of codesearch starts in the checkout sandbox. Only a
+  // test sets the start path (`useSandboxRunner`) or imports the stand-in.
+  // The backend test `codesearch-sandbox-policy.test.ts` checks the backend
+  // side.
   it("lets no production file change the start path of the jobs", async () => {
     const src = join(import.meta.dirname, "..")
     const found: string[] = []
@@ -138,19 +139,13 @@ describe("the spawn sites of codesearch", () => {
       if (!/\.ts$/.test(file)) continue
       const text = await readFile(join(src, file), "utf8")
       const test = /\.test\.ts$/.test(file) || file.startsWith(`test${"/"}`)
-      if (!test && /test\/directSandbox\.js"/.test(text))
+      // A test helper can set the start path when it loads: no production
+      // file imports one, statically, dynamically or for its side effects.
+      if (!test && /["'](?:\.\.?\/)+test\//.test(text))
         found.push(`${file} imports`)
-      if (/\buseSandboxRunner\(/.test(text)) found.push(`${file} sets`)
-      // A call of createApp in a file that names a sandbox option.
-      if (
-        /(?<!function )\bcreateApp\(/.test(text) &&
-        /\bsandbox\s*[:},]/.test(text)
-      )
-        found.push(`${file} passes`)
+      if (!test && /(?<!function )\buseSandboxRunner\(/.test(text))
+        found.push(`${file} sets`)
     }
-    expect(found.sort()).toEqual([
-      "app/app.ts sets",
-      "domain/sandbox/checkoutSandbox.ts sets",
-    ])
+    expect(found).toEqual([])
   })
 })

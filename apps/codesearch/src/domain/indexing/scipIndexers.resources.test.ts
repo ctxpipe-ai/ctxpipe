@@ -1,4 +1,3 @@
-import { writeFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -11,9 +10,9 @@ import {
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
-import { runScipIndexerDirect as runScipIndexer } from "../../test/directSandbox.js"
-import type { SandboxRunner } from "../sandbox/checkoutSandbox.js"
-import { CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY } from "./memoryFitError.js"
+import { runDirect } from "../../test/directSandbox.js"
+import { useSandboxRunner } from "../sandbox/checkoutSandbox.js"
+import { runScipIndexer } from "./scipIndexers.js"
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
 // these tests are in a temp root.
@@ -23,9 +22,12 @@ const { cacheRoot } = await vi.hoisted(async () => {
   const { join } = await import("node:path")
   const root = mkdtempSync(join(tmpdir(), "scip-cache-"))
   vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
-  vi.stubEnv("INDEXER_CACHE_DIR", join(root, "indexer-cache"))
   return { cacheRoot: root }
 })
+
+// The indexers of these tests run directly, with a stub of Bun.spawn: the
+// tests with the real sandbox are in scipIndexers.sandbox.test.ts.
+useSandboxRunner(runDirect)
 
 const exporter = new InMemorySpanExporter()
 const provider = new NodeTracerProvider({
@@ -38,46 +40,6 @@ afterAll(async () => {
   vi.unstubAllGlobals()
   await provider.shutdown()
   await rm(cacheRoot, { recursive: true, force: true })
-})
-
-it("records the peak memory of each indexer job on a span", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "scip-resources-"))
-  const checkoutPath = join(directory, "checkout")
-  const shardPath = join(directory, "shards", "debian.scip")
-  await mkdir(checkoutPath)
-  await mkdir(join(directory, "shards"))
-  const sandbox: SandboxRunner = async (job) => {
-    writeFileSync(job.argv.at(-1) as string, "index")
-    const result = {
-      exitCode: 0,
-      stdout: "",
-      stderr: "",
-      overMemoryLimit: false,
-      peakRssMb: 3072,
-    }
-    await job.collect?.(result)
-    return result
-  }
-  try {
-    await runScipIndexer({
-      orgId: "org_test",
-      repoId: "repo_test",
-      indexerId: "debian",
-      checkoutPath,
-      shardPath,
-      sandbox,
-    })
-    const span = exporter
-      .getFinishedSpans()
-      .find((s) => s.name === "scip.indexer.process")
-    expect(span?.attributes).toMatchObject({
-      "scip.indexer": "debian",
-      "process.exit.code": 0,
-      "scip.process.max_rss_mb": 3072,
-    })
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
 })
 
 const usage = () => ({
@@ -126,32 +88,4 @@ it("marks the process span as an error when the indexer does not start", async (
   })
   expect(span?.status.code).toBe(SpanStatusCode.ERROR)
   expect(span?.events.map((event) => event.name)).toContain("exception")
-})
-
-it("fails with the memory-fit error when the sandbox stops the job above its memory limit", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "scip-resources-"))
-  const checkoutPath = join(directory, "checkout")
-  await mkdir(checkoutPath)
-  // The sandbox stopped the job above its memory limit.
-  const sandbox: SandboxRunner = async () => ({
-    exitCode: 137,
-    stdout: "",
-    stderr: "",
-    overMemoryLimit: true,
-    peakRssMb: 900,
-  })
-  try {
-    await expect(
-      runScipIndexer({
-        orgId: "org_test",
-        repoId: "repo_test",
-        indexerId: "debian",
-        checkoutPath,
-        shardPath: join(directory, "debian.scip"),
-        sandbox,
-      }),
-    ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
 })

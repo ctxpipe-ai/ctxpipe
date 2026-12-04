@@ -15,7 +15,6 @@ import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   startSandboxJob,
   type SandboxResult,
-  type SandboxRunner,
 } from "../sandbox/checkoutSandbox.js"
 
 type StructuralSearchMatch = Record<string, unknown>
@@ -49,6 +48,22 @@ export async function resolveStructuralSearchPaths(
 type RuleScope = { files?: string[]; ignores: string[] }
 
 /**
+ * The ast-grep globs of one user glob, which matches as a line of
+ * .gitignore does, as `--globs` did: a glob with no slash matches a name at
+ * any depth, a leading slash anchors it to the checkout, and a negative glob
+ * that matches a folder also matches each file in it. In an ast-grep glob,
+ * `*` also matches a slash.
+ */
+function globsOf(glob: string): string[] {
+  const negative = glob.startsWith("!")
+  const body = (negative ? glob.slice(1) : glob).replace(/\/$/, "")
+  const anchored = body.startsWith("/") || body.includes("/")
+  const path = body.replace(/^\//, "")
+  const names = anchored ? [path] : [path, `**/${path}`]
+  return negative ? names.flatMap((name) => [name, `${name}/**`]) : names
+}
+
+/**
  * The scopes of the rules of a search, for the user globs. The last glob
  * that matches a file decides, as for `--globs`: a file is searched when
  * that glob is positive, and with a positive glob, a file that no glob
@@ -58,16 +73,14 @@ type RuleScope = { files?: string[]; ignores: string[] }
  */
 function ruleScopes(globs: readonly string[]): RuleScope[] {
   const git = [".git/**", "**/.git/**"]
-  const unprefixed = (glob: string) =>
-    glob.startsWith("!") ? glob.slice(1) : glob
   const positives = globs.flatMap((glob, index) =>
     glob.startsWith("!") ? [] : [{ glob, index }],
   )
   if (positives.length === 0)
-    return [{ ignores: [...globs.map(unprefixed), ...git] }]
+    return [{ ignores: [...globs.flatMap(globsOf), ...git] }]
   return positives.map(({ glob, index }) => ({
-    files: [glob],
-    ignores: [...globs.slice(index + 1).map(unprefixed), ...git],
+    files: globsOf(glob),
+    ignores: [...globs.slice(index + 1).flatMap(globsOf), ...git],
   }))
 }
 
@@ -113,15 +126,16 @@ function metavariable(
  * process can read the argv of each other process (ADR-079, decision 7), so
  * it holds no text of the request: the pattern, the globs and the paths are
  * in the rules file `rules`. Only a pattern of one metavariable goes to
- * `run` in argv, with a fixed name. `hidden` also scans the hidden files and
- * folders, for a request that names a path or a positive glob: the rules and
- * the paths file then select the files.
+ * `run` in argv, with a fixed name. `noIgnore` "hidden" also scans the hidden
+ * files and folders, for a request that names a path: the paths file then
+ * selects the files. "all" also reads no ignore file, for a positive glob:
+ * as with `--globs`, the globs of the rules alone select the files.
  */
 export function buildAstGrepArgv(input: {
   pattern: string
   lang?: string
   rules: string
-  hidden?: boolean
+  noIgnore?: "hidden" | "all"
 }): string[] {
   // Use an empty config. Without --config, ast-grep reads an sgconfig.yml
   // from the checkout, and codesearch uses only its own config.
@@ -135,7 +149,12 @@ export function buildAstGrepArgv(input: {
       "--rule",
       input.rules,
       "--json=stream",
-      ...(input.hidden ? ["--no-ignore", "hidden"] : []),
+      ...(input.noIgnore === undefined
+        ? []
+        : (input.noIgnore === "all"
+            ? ["hidden", "dot", "exclude", "global", "parent", "vcs"]
+            : ["hidden"]
+          ).flatMap((kind) => ["--no-ignore", kind])),
       ".",
     ]
   return [
@@ -309,8 +328,6 @@ async function pathFilter(
 export async function runStructuralSearch(input: {
   orgId: string
   repoId: string
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
   checkoutPath: string
   pattern: string
   lang?: string
@@ -373,9 +390,11 @@ export async function runStructuralSearch(input: {
     const argv = buildAstGrepArgv({
       ...input,
       rules: join(jobDir, "rules.yml"),
-      hidden:
-        filter !== "" ||
-        (input.globs ?? []).some((glob) => !glob.startsWith("!")),
+      noIgnore: (input.globs ?? []).some((glob) => !glob.startsWith("!"))
+        ? "all"
+        : filter !== ""
+          ? "hidden"
+          : undefined,
     })
     // `run` exits with 1 when it finds nothing. A search at the file size
     // limit ends with SIGXFSZ: its matches up to the limit count.
@@ -386,7 +405,7 @@ export async function runStructuralSearch(input: {
     let matches: StructuralSearchMatch[] = []
     // ast-grep reads repository files: a job (ADR-079, decision 7).
     const result = await withSandboxJob(() =>
-      (input.sandbox ?? startSandboxJob)({
+      startSandboxJob({
         kind: "astgrep",
         orgId: input.orgId,
         scopeGid,

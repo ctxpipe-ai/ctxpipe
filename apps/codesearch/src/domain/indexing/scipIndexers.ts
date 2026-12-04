@@ -45,7 +45,6 @@ import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   startSandboxJob,
   type SandboxResult,
-  type SandboxRunner,
 } from "../sandbox/checkoutSandbox.js"
 import { moveOutputsBack, redirectOutputs } from "../sandbox/jobOutputs.js"
 import {
@@ -222,8 +221,6 @@ async function runIndexerProcess(input: {
   outputs?: string[]
   inputs?: string[]
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
   /** Node heap for Node-based indexers; set after the env allowlist. */
   heapMb?: number
   /** Stop the process as a memory-fit failure above this RSS. */
@@ -330,7 +327,7 @@ async function runIndexerSubprocess(
   let result: SandboxResult
   try {
     result = await withJobHeartbeat(input.indexerId, () =>
-      (input.sandbox ?? startSandboxJob)({
+      startSandboxJob({
         kind: "scip",
         orgId: input.orgId,
         scopeGid: input.scopeGid,
@@ -466,8 +463,6 @@ export async function runScipIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   return withCheckoutMutex(input.checkoutPath, () =>
     runScipIndexerInCheckout(input),
@@ -603,8 +598,6 @@ async function runPythonIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
 }): Promise<void> {
   await mkdir(dirname(input.shardPath), { recursive: true })
   await rm(input.shardPath, { force: true })
@@ -615,7 +608,6 @@ async function runPythonIndexer(input: {
       repoId: input.repoId,
       checkoutPath: input.checkoutPath,
       env: input.env,
-      sandbox: input.sandbox,
       // pyrefly has no heap flag: the RSS watch keeps it inside its share.
       rssLimitMb: indexerProcessMemoryMb(),
       outputs: [input.shardPath],
@@ -725,8 +717,6 @@ async function runTypeScriptIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const workspace = await scanTypeScriptWorkspace(input.checkoutPath)
   const { configPaths, standaloneConfig, cleanup } =
@@ -842,8 +832,6 @@ async function indexTypeScriptProject(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
   configPath: string
   svelte: boolean
 }): Promise<ProjectOutcome> {
@@ -880,7 +868,6 @@ async function indexTypeScriptProject(input: {
           repoId: input.repoId,
           checkoutPath: input.checkoutPath,
           env: input.env,
-          sandbox: input.sandbox,
           heapMb,
           rssLimitMb,
           argv: [...argv, "--output", shard, input.configPath],
@@ -1051,8 +1038,6 @@ async function runRustIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const { roots, unreadable } = await findCargoRoots(input.checkoutPath)
   const configPath = join(
@@ -1118,8 +1103,6 @@ async function runJavaIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const roots = await findJavaRoots(input.checkoutPath)
   if (roots.length === 0) {
@@ -1173,8 +1156,6 @@ async function runDartIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const { packages, unreadable } = await findDartPackages(input.checkoutPath)
   for (const root of unreadable) {
@@ -1233,8 +1214,6 @@ async function runGoIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
   const runs = await findGoRuns(input.checkoutPath)
   if (runs.length === 0) {
@@ -1297,8 +1276,6 @@ async function runRootIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  /** The start path of the job: `startSandboxJob`, or a test stand-in. */
-  sandbox?: SandboxRunner
   roots: readonly string[]
   /** Roots whose build file does not parse: failures. */
   unreadable?: ReadonlyArray<{ root: string; error: unknown }>
@@ -1423,7 +1400,6 @@ async function indexRoot(
             repoId: input.repoId,
             checkoutPath: join(input.checkoutPath, run?.dir ?? ""),
             env: { ...input.env, ...run?.env },
-            sandbox: input.sandbox,
             rssLimitMb: input.rssLimitMb,
             argv,
             outputs: [input.shard],

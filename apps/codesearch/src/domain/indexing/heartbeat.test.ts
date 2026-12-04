@@ -14,7 +14,9 @@ import {
 } from "vitest"
 
 import * as observability from "../../observability/logger.js"
-import { runScipIndexerDirect as runScipIndexer } from "../../test/directSandbox.js"
+import { runDirect } from "../../test/directSandbox.js"
+import { useSandboxRunner } from "../sandbox/checkoutSandbox.js"
+import { runScipIndexer } from "./scipIndexers.js"
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
 // these tests are in a temp root.
@@ -24,9 +26,12 @@ const { cacheRoot } = await vi.hoisted(async () => {
   const { join } = await import("node:path")
   const root = mkdtempSync(join(tmpdir(), "scip-cache-"))
   vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
-  vi.stubEnv("INDEXER_CACHE_DIR", join(root, "indexer-cache"))
   return { cacheRoot: root }
 })
+
+// The indexers of these tests run directly, not in the checkout sandbox:
+// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
+useSandboxRunner(runDirect)
 afterAll(() => rm(cacheRoot, { recursive: true, force: true }))
 
 describe("SCIP indexer heartbeat", () => {
