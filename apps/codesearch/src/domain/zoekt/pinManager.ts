@@ -366,7 +366,10 @@ export async function purgeZoektName(
 /**
  * Purges each Zoekt Name of a repository: its default checkout and each
  * other checkout (`:checkout:<key>`), as the cold and hot shards, the local
- * manifest copies and the pins name them.
+ * manifest copies, the pins and the held locks name them. A fetch reads its
+ * S3 manifest and writes its shards under the lock of its Name, so the purge
+ * waits for a fetch that runs, and then removes what it wrote. The caller
+ * deletes the S3 copies first, so a later fetch finds no manifest.
  */
 export async function purgeZoektShardsOfRepository(
   repository: { orgId: string; repoId: string },
@@ -374,7 +377,10 @@ export async function purgeZoektShardsOfRepository(
 ): Promise<void> {
   const coldDir = options?.coldDir ?? ZOEKT_INDEX_DIR
   const hotDir = options?.hotDir ?? ZOEKT_HOT_DIR
-  const names = new Set(Array.from(pins.values(), (pin) => pin.zoektName))
+  const names = new Set([
+    ...repoLock.held(),
+    ...Array.from(pins.values(), (pin) => pin.zoektName),
+  ])
   for (const dir of [coldDir, hotDir])
     for (const file of await readFolderNames(dir)) {
       const parsed = parseZoektShardBasename(file)

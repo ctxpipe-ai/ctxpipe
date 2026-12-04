@@ -1,9 +1,11 @@
 /**
  * An async mutex for each key: `run(key, fn)` starts `fn` after each earlier
- * `fn` of the same key has settled. Different keys do not wait.
+ * `fn` of the same key has settled. Different keys do not wait. `held()`
+ * gives each key with a `fn` that runs or waits.
  */
 export function keyedMutex<K>(): {
   run: <T>(key: K, fn: () => Promise<T>) => Promise<T>
+  held: () => K[]
   clear: () => void
 } {
   const queues = new Map<K, Promise<void>>()
@@ -24,6 +26,7 @@ export function keyedMutex<K>(): {
         if (queues.get(key) === next) queues.delete(key)
       }
     },
+    held: () => [...queues.keys()],
     clear: () => queues.clear(),
   }
 }
