@@ -58,8 +58,9 @@ const CACHE_LAYOUT = 3
  * The reset keeps only the volume lock and the checkout locks. It removes
  * the scope key: no task of layout 3 wrote a key before the reset, so a key
  * there is from an earlier writer. A staged key or gid claim goes too: the
- * start holds the volume lock, so it is from a task that ended. It keeps the Zoekt folders and empties them, because
- * `zoekt-webserver` already watches the hot folder.
+ * start holds the volume lock, so it is from a task that ended. It keeps
+ * the Zoekt folders and empties them, because `zoekt-webserver` already
+ * watches the hot folder.
  */
 export async function resetDataForLayout(
   paths: {
