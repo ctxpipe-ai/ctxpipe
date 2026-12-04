@@ -11,6 +11,8 @@
  * filter), so it reaches no unix socket of another process.
  */
 
+import { lstat } from "node:fs/promises"
+
 import { DATA_VOLUME_DIR } from "../../config/paths.js"
 import { JOB_IDS, JOB_UID_PARTS } from "./jobUidPool.js"
 import { CHECKOUT_SANDBOX_BINARY, runToEnd } from "./ownership.js"
@@ -59,18 +61,21 @@ export async function filesOwnedByJobIds(root: string): Promise<string[]> {
     ")",
     "-print",
   ])
-  // Without DAC_OVERRIDE, root cannot list some folders of other users.
-  // find has tested the folder itself. Other processes of the container
-  // remove their files during the scan, and a removed file has no owner. So
-  // only another error fails the scan.
-  const errors = stderr
-    .split("\n")
-    .filter(
-      (line) =>
-        line &&
-        !line.endsWith(": Permission denied") &&
-        !line.endsWith(": No such file or directory"),
-    )
+  // Other processes of the container remove their files during the scan,
+  // and a removed file has no owner. Without DAC_OVERRIDE, root cannot list
+  // some folders of other users. find has tested the folder itself, and a
+  // job is in its other class: the scan can skip it only when its mode lets
+  // no job search it (no search right for group or other).
+  const errors: string[] = []
+  for (const line of stderr.split("\n")) {
+    if (!line || line.endsWith(": No such file or directory")) continue
+    const denied = /^\S*find: '(.*)': Permission denied$/.exec(line)?.[1]
+    if (denied === undefined) errors.push(line)
+    else if (((await lstat(denied)).mode & 0o011) !== 0)
+      throw new SandboxSelfTestError(
+        `the owner scan cannot list ${denied}, and a job can pass through it`,
+      )
+  }
   if (code !== 0 && (code !== 1 || errors.length > 0))
     throw new SandboxSelfTestError(
       `the owner scan of ${root} failed (exit ${code}): ${stderr.trim()}`,

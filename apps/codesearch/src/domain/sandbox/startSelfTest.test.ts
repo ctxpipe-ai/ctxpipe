@@ -89,6 +89,33 @@ describe("the start self-test of the checkout sandbox", () => {
     }
   })
 
+  // Without DAC_OVERRIDE, root cannot list a folder of another user. A job
+  // can pass through such a folder when its mode lets group or other search
+  // it, so the scan cannot skip it.
+  it("fails on a folder that it cannot list but a job can pass through", async () => {
+    const root = join(base, "unlisted")
+    for (const [name, mode] of [
+      ["closed", 0o700],
+      ["open", 0o705],
+    ] as const) {
+      await mkdir(join(root, name), { recursive: true })
+      await writeFile(join(root, name, "tool"), "tool")
+      await chown(join(root, name, "tool"), 150_000, 150_000)
+      // Root is in the group class with no right; a job is in the other class.
+      await chown(join(root, name), 1000, 0)
+      await chmod(join(root, name), mode)
+    }
+    try {
+      await expect(filesOwnedByJobIds(root)).rejects.toThrow(
+        /cannot list \S*unlisted\/open, and a job can pass through/,
+      )
+      await chmod(join(root, "open"), 0o700)
+      await expect(filesOwnedByJobIds(root)).resolves.toEqual([])
+    } finally {
+      for (const name of ["closed", "open"]) await chown(join(root, name), 0, 0)
+    }
+  })
+
   it("fails when a file of the image has a job id", async () => {
     const root = join(base, "planted")
     await mkdir(join(root, "opt"), { recursive: true })
