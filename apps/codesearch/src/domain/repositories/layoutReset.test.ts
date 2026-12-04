@@ -402,6 +402,17 @@ describe("resetCacheForLayout", () => {
     )
   })
 
+  it("writes the layout file, which holds the data token, for its own user only", async () => {
+    // A new file.
+    await resetCacheForLayout({ markerPath: marker, dirs: [root], token: "t" })
+    expect(statSync(marker).mode & 0o777).toBe(0o600)
+    // A file that an older writer left with another mode.
+    writeFileSync(marker, "layout-1\n", { mode: 0o644 })
+    await resetCacheForLayout({ markerPath: marker, dirs: [index], token: "t" })
+    expect(readFileSync(marker, "utf8")).toBe("layout-3 t\n")
+    expect(statSync(marker).mode & 0o777).toBe(0o600)
+  })
+
   it("with a deploy token, trusts only a layout file that holds it", async () => {
     const reset = (token: string) =>
       resetCacheForLayout({ markerPath: marker, dirs: [root], token })

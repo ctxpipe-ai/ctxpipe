@@ -6,7 +6,6 @@ import {
   readdir,
   readFile,
   realpath,
-  writeFile,
 } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, parse, relative } from "node:path"
 
@@ -322,7 +321,15 @@ export async function resetCacheForLayout(input: {
   const cleared: Record<string, number> = {}
   for (const dir of input.dirs) cleared[dir] = await empty(dir)
   await mkdir(dirname(input.markerPath), { recursive: true })
-  await writeFile(input.markerPath, `layout-${CACHE_LAYOUT} ${input.token}\n`)
+  // The file holds the data token: only its own user reads it, also when an
+  // older writer left the file with another mode.
+  const file = await open(input.markerPath, "w", 0o600)
+  try {
+    await file.chmod(0o600)
+    await file.writeFile(`layout-${CACHE_LAYOUT} ${input.token}\n`)
+  } finally {
+    await file.close()
+  }
   log.info({
     step: "codesearch.cache_layout_reset",
     message: `Emptied the cache for layout ${CACHE_LAYOUT}: ${Object.entries(
