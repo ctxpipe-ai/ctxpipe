@@ -1,4 +1,5 @@
-import { rm } from "node:fs/promises"
+import { readdir, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import type { Serve } from "bun"
 
@@ -7,10 +8,15 @@ import { parseEnv } from "./config/env.js"
 import {
   CACHE_LAYOUT_MARKER,
   REPO_CACHE_DIR,
+  START_DONE_PATH,
+  ZOEKT_HOT_DIR,
   ZOEKT_INDEX_DIR,
   zoektStagingDirFromIndexDir,
 } from "./config/paths.js"
-import { removeIndexerJobDirs } from "./domain/indexing/indexerCache.js"
+import {
+  removeIndexerJobDirs,
+  removeTree,
+} from "./domain/indexing/indexerCache.js"
 import { resetCacheForLayout } from "./domain/repositories/layoutReset.js"
 import {
   closeRepositoryScopes,
@@ -37,6 +43,10 @@ await startUnderVolumeLock(async () => {
     markerPath: CACHE_LAYOUT_MARKER,
     dirs: [REPO_CACHE_DIR, ZOEKT_INDEX_DIR],
   })
+  // zoekt-webserver starts with no stale pin. Each task on the volume purges
+  // the hot folder only under the lock.
+  for (const name of await readdir(ZOEKT_HOT_DIR).catch(() => []))
+    await removeTree(join(ZOEKT_HOT_DIR, name))
   // A stopped Zoekt phase leaves its staging directory behind.
   await rm(zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR), {
     recursive: true,
@@ -66,6 +76,11 @@ await startUnderVolumeLock(async () => {
     await flushEvlog()
     process.exit(1)
   }
+})
+// zoekt-webserver starts now (start.sh): the hot folder holds no shard of an
+// earlier writer. Off the image, no start.sh waits.
+await writeFile(START_DONE_PATH, "").catch((error: NodeJS.ErrnoException) => {
+  if (error.code !== "ENOENT") throw error
 })
 // Fails the start on a malformed CODESEARCH_SHARD_STORE or
 // CODESEARCH_SHARD_STORE_READ_ONLY.
