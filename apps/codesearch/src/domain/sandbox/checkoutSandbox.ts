@@ -342,7 +342,6 @@ async function rssOfUid(uid: number): Promise<number> {
 }
 
 let defaultSandbox: ReturnType<typeof createCheckoutSandbox> | undefined
-let dataVolumeLock: ReturnType<typeof createVolumeLock> | undefined
 /** Set at the first lock: the process holds the lock until it exits. */
 let volumeHeld: Promise<void> | undefined
 /** The wrappers that run now. */
@@ -356,49 +355,49 @@ let exiting: Promise<never> | undefined
 let processFatal: SandboxFatalError | undefined
 
 /**
- * The volume lock of the data volume. Its first lock runs the recovery. A
- * crash of codesearch frees the lock, but a process of a job uid can still
- * run. So the recovery first ends each process of the job uid range, and only
- * then gives each file of a job uid back to root. When a process is left,
- * codesearch exits, and no file is walked.
- */
-function volumeLock() {
-  dataVolumeLock ??= createVolumeLock(
-    VOLUME_LOCK_PATH,
-    async () => {
-      const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"])
-      if (reaped.code !== 0)
-        return exitOnSandboxFatal(
-          new SandboxFatalError(
-            `the reap of the job uids before the recovery failed (exit ${reaped.code}): ${reaped.stderr.trim()}`,
-          ),
-        )
-      const recovered = await recoverJobFiles(DATA_VOLUME_DIR)
-      if (recovered > 0)
-        log.warn({
-          step: "codesearch.sandbox.recovered",
-          message: `checkout sandbox: ${recovered} files of job uids went back to root`,
-        })
-    },
-    (reason) => exitOnSandboxFatal(new SandboxFatalError(reason)),
-  )
-  return dataVolumeLock
-}
-
-/**
  * Takes the volume lock, once: codesearch holds it until it exits. So a new
  * task on the volume waits at its start until the old codesearch has ended
  * its jobs and exited (`stopSandbox`).
  */
 function holdVolume(): Promise<void> {
-  volumeHeld ??= (async () => {
-    await mkdir(DATA_VOLUME_DIR, { recursive: true })
-    await volumeLock().lock()
-  })().catch((error: unknown) => {
+  volumeHeld ??= takeVolume().catch((error: unknown) => {
     volumeHeld = undefined
     throw error
   })
   return volumeHeld
+}
+
+/**
+ * Takes the volume lock, then runs the recovery. A crash of codesearch frees
+ * the lock, but a process of a job uid can still run. So the recovery first
+ * ends each process of the job uid range, and only then gives each file of a
+ * job uid back to root. When it fails, codesearch exits, and no file is
+ * walked.
+ */
+async function takeVolume(): Promise<void> {
+  await mkdir(DATA_VOLUME_DIR, { recursive: true })
+  await createVolumeLock(VOLUME_LOCK_PATH, (reason) => {
+    void exitOnSandboxFatal(new SandboxFatalError(reason))
+  }).lock()
+  try {
+    const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"])
+    if (reaped.code !== 0)
+      throw new Error(
+        `the reap of the job uids before the recovery failed (exit ${reaped.code}): ${reaped.stderr.trim()}`,
+      )
+    const recovered = await recoverJobFiles(DATA_VOLUME_DIR)
+    if (recovered > 0)
+      log.warn({
+        step: "codesearch.sandbox.recovered",
+        message: `checkout sandbox: ${recovered} files of job uids went back to root`,
+      })
+  } catch (error) {
+    return exitOnSandboxFatal(
+      new SandboxFatalError(
+        error instanceof Error ? error.message : String(error),
+      ),
+    )
+  }
 }
 
 /**

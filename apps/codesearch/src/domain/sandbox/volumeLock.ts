@@ -21,18 +21,14 @@ import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
 type VolumeLock = { lock(): Promise<void>; unlock(): Promise<void> }
 
 /**
- * A lock on `path`. At its first lock, it runs `recover` (the recovery after
- * a crash: each file of a job uid goes back to root) before it returns.
- * When the holder ends while the lock is held, `onLost` runs: the uids in use
- * are then not protected, so the caller must stop.
+ * A lock on `path`. When the holder ends while the lock is held, `onLost`
+ * runs: the uids in use are then not protected, so the caller must stop.
  */
 export function createVolumeLock(
   path: string,
-  recover: () => Promise<void>,
   onLost: (reason: string) => void,
 ): VolumeLock {
   let holder: ChildProcess | undefined
-  let recovered = false
   return {
     async lock() {
       if (holder) throw new Error(`the volume lock ${path} is already held`)
@@ -68,14 +64,6 @@ export function createVolumeLock(
         if (holder === child)
           onLost(`the holder of the volume lock ${path} ended (exit ${code})`)
       })
-      if (recovered) return
-      try {
-        await recover()
-        recovered = true
-      } catch (error) {
-        await this.unlock()
-        throw error
-      }
     },
     async unlock() {
       const child = holder

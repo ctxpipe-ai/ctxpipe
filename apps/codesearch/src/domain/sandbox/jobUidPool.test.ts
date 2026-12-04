@@ -76,6 +76,6 @@ describe("the job uid pool", () => {
 
   it("refuses to give back a uid that is not in use", async () => {
     const pool = createJobUidPool(held, parts)
-    await expect(pool.give(100_000)).rejects.toThrow("not in use")
+    expect(() => pool.give(100_000)).toThrow("not in use")
   })
 })

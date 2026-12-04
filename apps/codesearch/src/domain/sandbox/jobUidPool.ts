@@ -41,7 +41,7 @@ export type JobUidPool = {
   /** A free uid of the part of `kind`, for a job of `orgId`. */
   take(kind: SandboxJobKind, orgId: string): Promise<number>
   /** Gives a uid back, after the reaper and the ownership walk back. */
-  give(uid: number): Promise<void>
+  give(uid: number): void
 }
 
 export function createJobUidPool(
@@ -77,7 +77,7 @@ export function createJobUidPool(
         await new Promise<void>((resolve) => waiters.push(resolve))
       }
     },
-    async give(uid) {
+    give(uid) {
       if (!inUse.delete(uid)) throw new Error(`job uid ${uid} is not in use`)
       // Each waiter checks its part again; the others wait on.
       for (const wake of waiters.splice(0)) wake()
