@@ -42,7 +42,7 @@ function createTestApp(workspaceId: string) {
     c.set("db", {} as AppEnv["Variables"]["db"])
     c.set("env", { NODE_ENV: "test", PORT: 3001 } as AppEnv["Variables"]["env"])
     c.set("auth", {
-      sub: "repo:repo_abcdef27",
+      sub: "repo-index:repo_abcdef27",
       orgId: "org_mock123",
       principal: "service",
       workspaceId,

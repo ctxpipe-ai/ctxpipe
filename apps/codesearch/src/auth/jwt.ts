@@ -192,6 +192,41 @@ export async function verifyCodesearchJwt(input: {
 }
 
 /**
+ * The operations that change the data of one repository, as the subject of
+ * the service token of the backend: `<operation>:<repositoryId>`.
+ * - `repo-index`: the index phases (the token of an ingestion run carries
+ *   its revision too),
+ * - `repo-purge`: the purge of a deleted repository,
+ * - `repo-gc`: the removal of old checkouts.
+ */
+type RepositoryOperation = "repo-index" | "repo-purge" | "repo-gc"
+
+/**
+ * Admits a token to an operation that changes the data of `repositoryId`
+ * before any filesystem or database change: a service token whose subject
+ * names the operation and the repository, with no Workspace scope. Only an
+ * index token can carry the revisions of an ingestion run. Each other token
+ * gets 403, also a token that can read the repository. The caller still
+ * checks the organization of the repository.
+ */
+export function requireRepositoryOperation(
+  auth: VerifiedToken,
+  operation: RepositoryOperation,
+  repositoryId: string,
+): void {
+  const scoped =
+    auth.workspaceId !== undefined ||
+    auth.workspaceRepositoryIds !== undefined ||
+    (operation !== "repo-index" && auth.repositoryRevisions !== undefined)
+  if (
+    auth.principal !== "service" ||
+    auth.sub !== `${operation}:${repositoryId}` ||
+    scoped
+  )
+    throw new HTTPException(403, { message: "Access denied" })
+}
+
+/**
  * Admit an immutable indexing target before any filesystem or database
  * mutation. Only an ingestion run token or a token with no scope can index;
  * a Workspace token is read-only.

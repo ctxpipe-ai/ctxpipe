@@ -349,8 +349,9 @@ export async function purgeZoektShardsForRepo(
   const coldDir = options?.coldDir ?? ZOEKT_INDEX_DIR
   const hotDir = options?.hotDir ?? ZOEKT_HOT_DIR
   await withRepoLock(repo.zoektName, async () => {
+    // Only the pin of this Zoekt name: the caller gives the id.
     const existing = pins.get(repo.zoektRepoId)
-    if (existing) {
+    if (existing?.zoektName === repo.zoektName) {
       clearTimeout(existing.timer)
       pins.delete(repo.zoektRepoId)
     }
