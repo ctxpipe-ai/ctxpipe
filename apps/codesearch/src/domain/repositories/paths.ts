@@ -171,6 +171,12 @@ export async function inCheckoutFolder<T>(
   }
 }
 
+/** A refusal of {@link inCheckoutFolder}, or a missing folder: nothing to change. */
+export function ignoreNotFound(error: unknown): undefined {
+  if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+  throw error
+}
+
 /**
  * Finds each symlink in the checkout whose target is outside the checkout,
  * with the rule of `resolveContainedRealPath`. A symlink whose target does

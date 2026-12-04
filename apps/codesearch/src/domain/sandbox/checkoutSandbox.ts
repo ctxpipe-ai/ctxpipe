@@ -121,7 +121,7 @@ export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
     refuseControlCharacters(job)
     const uid = await pool.take(job.kind, job.orgId)
     // The stop waits for each job from here: its walks and its wrapper. No
-    // await comes between this check and the entry in `jobsInFlight`.
+    // await comes between this check and the entry in `rootWork`.
     if (stopRequested) {
       pool.give(uid)
       throw new SandboxStoppingError()
@@ -140,8 +140,7 @@ export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
         })
       return result
     })()
-    jobsInFlight.add(work)
-    const result = await work.finally(() => jobsInFlight.delete(work))
+    const result = await track(work)
     if (result instanceof SandboxFatalError) {
       fatal = result
       return onFatal(result)
@@ -346,8 +345,19 @@ let defaultSandbox: ReturnType<typeof createCheckoutSandbox> | undefined
 let volumeHeld: Promise<void> | undefined
 /** The wrappers that run now. */
 const wrappers = new Set<ChildProcess>()
-/** Each job from the take of its uid to its walk back to root. */
-const jobsInFlight = new Set<Promise<unknown>>()
+/**
+ * The work that runs root helpers on the volume (walks, removals, reaps):
+ * the recovery, the start steps, and each job from the take of its uid to
+ * its walk back to root. The stop waits for it.
+ */
+const rootWork = new Set<Promise<unknown>>()
+
+function track<T>(work: Promise<T>): Promise<T> {
+  rootWork.add(work)
+  return work.finally(() => rootWork.delete(work))
+}
+/** Set when this process holds the volume lock: root helpers can run. */
+let volumeLocked = false
 /** Set by `stopSandbox`: no new job starts. */
 let stopRequested = false
 let stopping: Promise<void> | undefined
@@ -381,18 +391,23 @@ async function takeVolume(): Promise<void> {
   await createVolumeLock(VOLUME_LOCK_PATH, (reason) => {
     void exitOnSandboxFatal(new SandboxFatalError(reason))
   }).lock()
+  volumeLocked = true
   try {
-    const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"])
-    if (reaped.code !== 0)
-      throw new Error(
-        `the reap of the job uids before the recovery failed (exit ${reaped.code}): ${reaped.stderr.trim()}`,
-      )
-    const recovered = await recoverJobFiles(DATA_VOLUME_DIR)
-    if (recovered > 0)
-      log.warn({
-        step: "codesearch.sandbox.recovered",
-        message: `checkout sandbox: ${recovered} files of job uids went back to root`,
-      })
+    await track(
+      (async () => {
+        const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"])
+        if (reaped.code !== 0)
+          throw new Error(
+            `the reap of the job uids before the recovery failed (exit ${reaped.code}): ${reaped.stderr.trim()}`,
+          )
+        const recovered = await recoverJobFiles(DATA_VOLUME_DIR)
+        if (recovered > 0)
+          log.warn({
+            step: "codesearch.sandbox.recovered",
+            message: `checkout sandbox: ${recovered} files of job uids went back to root`,
+          })
+      })(),
+    )
   } catch (error) {
     return exitOnSandboxFatal(
       new SandboxFatalError(
@@ -409,11 +424,8 @@ async function takeVolume(): Promise<void> {
  * another task on the volume runs, so the start self-test can use the SCIP
  * job uid.
  */
-export async function startUnderVolumeLock<T>(
-  steps: () => Promise<T>,
-): Promise<T> {
-  await holdVolume()
-  return steps()
+export function startUnderVolumeLock<T>(steps: () => Promise<T>): Promise<T> {
+  return holdVolume().then(() => track(steps()))
 }
 
 /**
@@ -421,7 +433,7 @@ export async function startUnderVolumeLock<T>(
  * after a fatal error. A deploy can start the new task while this one
  * stops; the volume lock keeps the new task waiting until this process
  * exits. No new job starts after this call. It stops each running wrapper,
- * which ends its job, waits until each wrapper has exited, and then ends each
+ * which ends its job, waits for each piece of `rootWork`, and then ends each
  * process of the job uid range that is left (`reap-all`). It returns only
  * when none is left. Else it does not return: codesearch keeps the lock until
  * the container ends.
@@ -429,22 +441,13 @@ export async function startUnderVolumeLock<T>(
 export function stopSandbox(): Promise<void> {
   stopRequested = true
   stopping ??= (async () => {
-    const running = [...wrappers]
-    for (const child of running) child.kill("SIGTERM")
-    await Promise.all(
-      running.map(
-        (child) =>
-          new Promise<void>((resolve) => {
-            if (child.exitCode !== null || child.signalCode !== null) resolve()
-            else child.once("exit", () => resolve())
-          }),
-      ),
-    )
-    // Each job that took its uid ends its walks too: no chown-tree of this
-    // task changes the volume after the lock goes.
-    await Promise.all(jobsInFlight)
-    // A process that never took the lock ran no job.
-    if (volumeHeld === undefined) return
+    // A process that waits for the lock ran no root helper on the volume.
+    if (!volumeLocked) return
+    for (const child of wrappers) child.kill("SIGTERM")
+    // The recovery, the start steps and each job that took its uid end their
+    // root helpers first: no walk of this task changes the volume after the
+    // lock goes.
+    await Promise.allSettled(rootWork)
     const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"]).catch(
       (error: Error) => ({ code: null, stderr: error.message }),
     )
