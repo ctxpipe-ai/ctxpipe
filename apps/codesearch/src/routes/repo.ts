@@ -682,97 +682,95 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     // route does: a purge waits for this run, and a run that starts after
     // the mark for deletion finds no indexable repository.
     return withRepositoryIndexOperation(repoId, async () => {
-    const repo = await getAccessibleRepository(db, repoId, auth.orgId)
-    if (!repo) return c.json(repositoryNotFoundBody, 404)
-    const indexable = await getIndexableRepository(
-      db,
-      repoId,
-      auth.orgId,
-      checkoutKey,
-    )
-    if (!indexable) {
-      return c.json(repositoryNotFoundBody, 404)
-    }
-
-    const startMs = Date.now()
-    const baseContext = {
-      repositoryId: repo.id,
-      repoName: indexable.name,
-      zoektRepoId: indexable.zoektRepoId,
-      targetHash: body.targetHash ?? null,
-    }
-
-    try {
-      const result = await withLogger(createLogger(baseContext), async () => {
-        const logger = getLogger()
-        logger.set({ step: "codesearch.index.http.start", ...baseContext })
-        logger.info("codesearch index http start")
-        flushWorkflowLog()
-
-        try {
-          const indexResult = await cloneAndIndexRepository({
-            db,
-            orgId: repo.orgId,
-            repoId: repo.id,
-            repoGitUrl: repo.gitUrl,
-            checkoutKey,
-            clonePath: repoCheckoutPath(repo.orgId, repo.id, checkoutKey),
-            scipIndexPath: scipIndexPath(repo.orgId, repo.id, checkoutKey),
-            githubToken: body.githubToken,
-            plainGit: body.plainGit,
-            zoektRepoId: indexable.zoektRepoId,
-            repoName: indexable.name,
-            repoUrl: indexable.gitUrl,
-            targetHash: body.targetHash,
-            fromHash: body.fromHash,
-          })
-
-          const endLogger = getLogger()
-          endLogger.set({
-            step: "codesearch.index.http.end",
-            ...baseContext,
-            durationMs: Date.now() - startMs,
-            ingestMode: indexResult.ingestMode,
-            changedPathCount: indexResult.changedPaths.length,
-            deletedPathCount: indexResult.deletedPaths.length,
-            renameCount: indexResult.renames.length,
-            targetHash: indexResult.targetHash,
-          })
-          endLogger.info("codesearch index http end")
-          flushWorkflowLog()
-
-          return indexResult
-        } catch (error) {
-          const endLogger = getLogger()
-          endLogger.set({
-            step: "codesearch.index.http.end",
-            durationMs: Date.now() - startMs,
-            error: error instanceof Error ? error.message : String(error),
-            ...baseContext,
-          })
-          endLogger.info("codesearch index http end error")
-          flushWorkflowLog()
-          throw error
-        }
-      })
-
-      return c.json(
-        {
-          ok: true as const,
-          targetHash: result.targetHash,
-          ingestMode: result.ingestMode,
-          changedPaths: result.changedPaths,
-          deletedPaths: result.deletedPaths,
-          renames: result.renames,
-          message: "Repository cloned and indexed",
-        },
-        200,
+      const repo = await getIndexableRepository(
+        db,
+        repoId,
+        auth.orgId,
+        checkoutKey,
       )
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Clone/index execution failed"
-      return c.json({ error: message }, 500)
-    }
+      if (!repo) return c.json(repositoryNotFoundBody, 404)
+
+      const startMs = Date.now()
+      const baseContext = {
+        repositoryId: repo.id,
+        repoName: repo.name,
+        zoektRepoId: repo.zoektRepoId,
+        targetHash: body.targetHash ?? null,
+      }
+
+      try {
+        const result = await withLogger(createLogger(baseContext), async () => {
+          const logger = getLogger()
+          logger.set({ step: "codesearch.index.http.start", ...baseContext })
+          logger.info("codesearch index http start")
+          flushWorkflowLog()
+
+          try {
+            const indexResult = await cloneAndIndexRepository({
+              db,
+              orgId: repo.orgId,
+              repoId: repo.id,
+              repoGitUrl: repo.gitUrl,
+              checkoutKey,
+              clonePath: repoCheckoutPath(repo.orgId, repo.id, checkoutKey),
+              scipIndexPath: scipIndexPath(repo.orgId, repo.id, checkoutKey),
+              githubToken: body.githubToken,
+              plainGit: body.plainGit,
+              zoektRepoId: repo.zoektRepoId,
+              repoName: repo.name,
+              repoUrl: repo.gitUrl,
+              targetHash: body.targetHash,
+              fromHash: body.fromHash,
+            })
+
+            const endLogger = getLogger()
+            endLogger.set({
+              step: "codesearch.index.http.end",
+              ...baseContext,
+              durationMs: Date.now() - startMs,
+              ingestMode: indexResult.ingestMode,
+              changedPathCount: indexResult.changedPaths.length,
+              deletedPathCount: indexResult.deletedPaths.length,
+              renameCount: indexResult.renames.length,
+              targetHash: indexResult.targetHash,
+            })
+            endLogger.info("codesearch index http end")
+            flushWorkflowLog()
+
+            return indexResult
+          } catch (error) {
+            const endLogger = getLogger()
+            endLogger.set({
+              step: "codesearch.index.http.end",
+              durationMs: Date.now() - startMs,
+              error: error instanceof Error ? error.message : String(error),
+              ...baseContext,
+            })
+            endLogger.info("codesearch index http end error")
+            flushWorkflowLog()
+            throw error
+          }
+        })
+
+        return c.json(
+          {
+            ok: true as const,
+            targetHash: result.targetHash,
+            ingestMode: result.ingestMode,
+            changedPaths: result.changedPaths,
+            deletedPaths: result.deletedPaths,
+            renames: result.renames,
+            message: "Repository cloned and indexed",
+          },
+          200,
+        )
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Clone/index execution failed"
+        return c.json({ error: message }, 500)
+      }
     })
   })
 
