@@ -16,7 +16,10 @@ import {
   closeRepositoryScopes,
   closeZoektDirs,
 } from "./domain/repositories/scopeLayout.js"
-import { startUnderVolumeLock } from "./domain/sandbox/checkoutSandbox.js"
+import {
+  endJobsBeforeExit,
+  startUnderVolumeLock,
+} from "./domain/sandbox/checkoutSandbox.js"
 import { runSandboxStartSelfTest } from "./domain/sandbox/startSelfTest.js"
 import { isShardStoreReadOnly, shardStore } from "./domain/store/shardStore.js"
 import { flushEvlog, initEvlog, log } from "./observability/logger.js"
@@ -72,6 +75,7 @@ const app = createApp(env)
 
 async function shutdownResources() {
   try {
+    await endJobsBeforeExit()
     await Promise.all([flushEvlog(), shutdownOtel()])
   } finally {
     process.exit(0)

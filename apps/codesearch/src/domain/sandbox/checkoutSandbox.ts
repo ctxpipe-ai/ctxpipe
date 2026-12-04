@@ -384,6 +384,31 @@ export async function startUnderVolumeLock<T>(
   }
 }
 
+/**
+ * Ends the jobs of this task before codesearch exits (SIGTERM or SIGINT). A
+ * deploy can start the new task while this one stops, and the volume lock of
+ * this process guards the files of its jobs until it exits. So no new job
+ * starts after this call, and it returns only when no process of a job uid
+ * is left. When one is left, it does not return: codesearch keeps the lock
+ * until the container ends, and the new task waits for it.
+ */
+export async function endJobsBeforeExit(): Promise<void> {
+  processFatal ??= new SandboxFatalError("codesearch is stopping")
+  // A process that never used the sandbox has no job to end.
+  if (dataVolumeLock === undefined) return
+  const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"]).catch(
+    (error: Error) => ({ code: null, stderr: error.message }),
+  )
+  if (reaped.code === 0) return
+  log.error({
+    step: "codesearch.sandbox.stop_reap_failed",
+    message: `checkout sandbox: a job process is left at the stop (exit ${reaped.code}); codesearch keeps the volume lock until the container ends`,
+    error: reaped.stderr.trim(),
+  })
+  await flushEvlog().catch(() => {})
+  return new Promise<never>(() => {})
+}
+
 /** The start path of a job: `runInCheckoutSandbox`, or a test stand-in. */
 type SandboxRunner = (job: SandboxJob) => Promise<SandboxResult>
 

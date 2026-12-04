@@ -2,7 +2,9 @@
  * The volume lock of the checkout sandbox (ADR-079, decision 2).
  *
  * A deploy never runs two codesearch tasks on one data volume: it stops the
- * old task first. The lock is a second guard, for a host that starts a
+ * old task first. The new task can start while the old one still stops, so
+ * the old codesearch ends its jobs before it exits (`endJobsBeforeExit`).
+ * The lock is a second guard, for a host that starts a
  * second task by mistake, and each task has its own job uid pool. A task
  * holds an exclusive `flock` on `<data>/.codesearch-lock` while it has a
  * pool uid in use or runs the recovery, so the pools of two tasks are never
