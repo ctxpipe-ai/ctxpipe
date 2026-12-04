@@ -9,7 +9,6 @@ const phaseDetectLanguagesMock = vi.hoisted(() => vi.fn())
 const phaseScipLanguageMock = vi.hoisted(() => vi.fn())
 const phaseMergeScipMock = vi.hoisted(() => vi.fn())
 const phaseMarkCheckoutIndexedMock = vi.hoisted(() => vi.fn())
-const requireIndexableRepositoryMock = vi.hoisted(() => vi.fn())
 
 vi.mock("./phases.js", async () => {
   const actual =
@@ -22,7 +21,6 @@ vi.mock("./phases.js", async () => {
     phaseScipLanguage: phaseScipLanguageMock,
     phaseMergeScip: phaseMergeScipMock,
     phaseMarkCheckoutIndexed: phaseMarkCheckoutIndexedMock,
-    requireIndexableRepository: requireIndexableRepositoryMock,
   }
 })
 

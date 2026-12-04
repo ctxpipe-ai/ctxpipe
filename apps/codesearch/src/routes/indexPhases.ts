@@ -23,7 +23,6 @@ import {
   phaseMergeScip,
   phaseScipLanguage,
   phaseZoekt,
-  requireIndexableRepository,
 } from "../domain/indexing/phases.js"
 import {
   repoCheckoutPath,
@@ -175,7 +174,10 @@ const cloneCheckoutRoute = createRoute({
       },
       description: "Clone, checkout, and compute ingest diff",
     },
-    403: { description: "Checkout does not match authenticated workspace" },
+    403: {
+      description:
+        "Access denied: not the index token of the repository, or the checkout does not match the token",
+    },
     404: repositoryNotFoundResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
@@ -203,6 +205,9 @@ const zoektRoute = createRoute({
       description: "Zoekt index built",
     },
     404: repositoryNotFoundResponse,
+    403: {
+      description: "Access denied: not the index token of the repository",
+    },
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "Zoekt indexing failed" },
@@ -228,6 +233,9 @@ const detectLanguagesRoute = createRoute({
       description: "Languages detected for SCIP indexing",
     },
     404: repositoryNotFoundResponse,
+    403: {
+      description: "Access denied: not the index token of the repository",
+    },
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "Language detection failed" },
@@ -257,6 +265,9 @@ const scipLangRoute = createRoute({
         "SCIP language phase accepted; read it back until it settles",
     },
     404: repositoryNotFoundResponse,
+    403: {
+      description: "Access denied: not the index token of the repository",
+    },
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "SCIP indexing failed" },
@@ -296,6 +307,9 @@ const mergeScipRoute = createRoute({
       description: "SCIP shards merged",
     },
     404: repositoryNotFoundResponse,
+    403: {
+      description: "Access denied: not the index token of the repository",
+    },
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "SCIP merge failed" },
@@ -428,8 +442,15 @@ async function runDetachedScipPhase(input: {
     const result = await withRepositoryIndexOperation(
       input.repoId,
       async () => {
-        // The route read the row before this run held the lock.
-        await requireIndexableRepository(input.ctx)
+        // The route read the row before this run held the lock: a purge can
+        // run between the two. Read it again, so that no index writes after it.
+        const repository = await getIndexableRepository(
+          input.ctx.db,
+          input.repoId,
+          input.ctx.orgId,
+          input.ctx.checkoutKey,
+        )
+        if (!repository) throw new Error("Repository not found")
         return withLogger(
           createLogger({
             repositoryId: input.ctx.repoId,

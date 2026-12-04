@@ -11,6 +11,7 @@ import {
 } from "../auth/jwt.js"
 import {
   tryWithRepositoryPurgeOperation,
+  withRepositoryIndexOperation,
   withRepositoryPurgeOperation,
 } from "../domain/indexing/indexConcurrency.js"
 import { cloneAndIndexRepository } from "../domain/indexing/service.js"
@@ -172,7 +173,10 @@ const purgeRepositoryRoute = createRoute({
       description: "Disk and index data removed for the repository",
     },
     400: { description: "Invalid request" },
-    403: { description: "Access denied" },
+    403: {
+      description:
+        "Access denied: not the purge token of the repository, or the repository is not in the organization of the token and marked for deletion",
+    },
     503: { description: "Database not available" },
   },
 })
@@ -674,6 +678,10 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const body = c.req.valid("json")
     requireRepositoryOperation(auth, "repo-index", repoId)
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
+    // Read the row under the index lock of the repository, as each phase
+    // route does: a purge waits for this run, and a run that starts after
+    // the mark for deletion finds no indexable repository.
+    return withRepositoryIndexOperation(repoId, async () => {
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
     const indexable = await getIndexableRepository(
@@ -765,6 +773,7 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
         error instanceof Error ? error.message : "Clone/index execution failed"
       return c.json({ error: message }, 500)
     }
+    })
   })
 
   app.openapi(listFilesRoute, async (c) => {

@@ -53,8 +53,7 @@ describe("pruneGithubConnectionRepositoriesNotInGitUrls", () => {
         ...r,
       })),
     )
-    const innerJoin = vi.fn().mockReturnValue({ where })
-    const from = vi.fn().mockReturnValue({ innerJoin })
+    const from = vi.fn().mockReturnValue({ where })
     const select = vi.fn().mockReturnValue({ from })
     getOrgDbMock.mockReturnValue({ select })
   }

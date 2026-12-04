@@ -270,13 +270,6 @@ export async function pruneGithubConnectionRepositoriesNotInGitUrls(
         gitUrl: repositories.gitUrl,
       })
       .from(repositories)
-      .innerJoin(
-        repositoryCheckouts,
-        and(
-          eq(repositoryCheckouts.repositoryId, repositories.id),
-          eq(repositoryCheckouts.checkoutKey, DEFAULT_CHECKOUT_KEY),
-        ),
-      )
       .where(
         and(
           eq(repositories.orgId, orgId),
