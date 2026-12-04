@@ -99,6 +99,12 @@ DOCKER_ARGS=(
   -e "PORT=3001"
   -e "NODE_ENV=development"
 )
+# codesearch gets only the public key of the backend's token key.
+if [[ -n "${CODESEARCH_TOKEN_PRIVATE_KEY:-}" ]]; then
+  CODESEARCH_TOKEN_PUBLIC_KEYS="$(printf '%b' "$CODESEARCH_TOKEN_PRIVATE_KEY" | openssl pkey -pubout)"
+  export CODESEARCH_TOKEN_PUBLIC_KEYS
+  DOCKER_ARGS+=(-e CODESEARCH_TOKEN_PUBLIC_KEYS)
+fi
 if [[ -n "${AUTH_ISSUER:-}" ]]; then
   DOCKER_ARGS+=(-e "AUTH_ISSUER=$AUTH_ISSUER")
 fi
