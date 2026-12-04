@@ -115,7 +115,6 @@ describe("purgeRepositoryFromDisk with a shard store", () => {
     await purgeRepositoryFromDisk({
       orgId: ORG,
       repoId: "repo_p",
-      zoektRepoId: 1,
     })
 
     expect(await keysOf("repo_p")).toEqual([])
@@ -132,7 +131,6 @@ describe("purgeRepositoryFromDisk with a shard store", () => {
       purgeRepositoryFromDisk({
         orgId: ORG,
         repoId: "repo_down",
-        zoektRepoId: 2,
       }),
     ).rejects.toThrow()
 
@@ -149,7 +147,6 @@ describe("deleteCheckoutFromDisk with a shard store", () => {
       orgId: ORG,
       repoId: "repo_gc",
       checkoutKey: revA,
-      zoektRepoId: 3,
     })
 
     expect(await checkoutKeysOf("repo_gc")).toEqual([revB])
@@ -215,7 +212,6 @@ describe("read-only shard store (a preview)", () => {
       orgId: ORG,
       repoId: "repo_ro",
       checkoutKey: revA,
-      zoektRepoId: 4,
     })
     const result = await sweepRepositoryDisk({
       orgId: ORG,
@@ -227,7 +223,6 @@ describe("read-only shard store (a preview)", () => {
     await purgeRepositoryFromDisk({
       orgId: ORG,
       repoId: "repo_ro",
-      zoektRepoId: 4,
     })
 
     expect(await server.keys()).toEqual(before)

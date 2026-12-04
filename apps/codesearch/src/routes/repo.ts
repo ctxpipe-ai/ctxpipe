@@ -89,12 +89,6 @@ const indexRequestSchema = z
   .default({})
   .openapi("IndexRequest")
 
-const purgeRequestSchema = z
-  .object({
-    zoektRepoId: z.number().int().positive(),
-  })
-  .openapi("PurgeRepositoryRequest")
-
 const purgeResponseSchema = z
   .object({ ok: z.literal(true) })
   .openapi("PurgeRepositoryResponse")
@@ -155,13 +149,6 @@ const purgeRepositoryRoute = createRoute({
   path: "/{repoId}/purge",
   request: {
     params: z.object({ repoId: repoIdParam }),
-    body: {
-      content: {
-        "application/json": {
-          schema: purgeRequestSchema,
-        },
-      },
-    },
   },
   responses: {
     200: {
@@ -543,26 +530,19 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
     requireRepositoryOperation(auth, "repo-purge", repoId)
-    const body = c.req.valid("json")
-    if (body.zoektRepoId <= 0) {
-      return c.json({ error: "Invalid zoektRepoId" }, 400)
-    }
     const db = c.get("db")
     if (!db) return c.json({ error: "Database not configured" }, 503)
     // The purge waits for each running index operation of the repository.
     return withRepositoryPurgeOperation(repoId, async () => {
       // The backend marks the row `unindexing`, purges, and then deletes the
       // row. A purge of a repository that is not in the organization of the
-      // token, or that is not marked for deletion, keeps the data.
+      // token, or that is not marked for deletion, keeps the data. The data
+      // of each checkout of the repository goes, revision checkouts too.
       const repo = await getAccessibleRepository(db, repoId, auth.orgId)
       if (repo?.indexingStatus !== "unindexing") {
         return c.json({ error: "Repository is not marked for deletion" }, 403)
       }
-      await purgeRepositoryFromDisk({
-        orgId: auth.orgId,
-        repoId,
-        zoektRepoId: body.zoektRepoId,
-      })
+      await purgeRepositoryFromDisk({ orgId: auth.orgId, repoId })
       return c.json({ ok: true as const }, 200)
     })
   })
@@ -614,7 +594,6 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
           orgId: repo.orgId,
           repoId: repo.id,
           checkoutKey,
-          zoektRepoId: row.zoektRepoId,
         })
         deleted.push({ checkoutKey })
       }

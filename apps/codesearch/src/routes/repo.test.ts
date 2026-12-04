@@ -611,33 +611,25 @@ describe("POST /{repoId}/purge", () => {
     return app
   }
 
-  const purge = (app: OpenAPIHono<AppEnv>, body: Record<string, unknown>) =>
-    app.request("/repo_abcdef27/purge", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    })
+  const purge = (app: OpenAPIHono<AppEnv>) =>
+    app.request("/repo_abcdef27/purge", { method: "POST" })
 
   it("purges the repository with the bound purge token", async () => {
-    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"), {
-      zoektRepoId: 7,
-    })
+    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"))
 
     expect(res.status).toBe(200)
     expect(await exists(repoRoot)).toBe(false)
   })
 
   it("rejects a user principal purge", async () => {
-    const res = await purge(createTestApp(), { zoektRepoId: 7 })
+    const res = await purge(createTestApp())
 
     expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
   })
 
   it("rejects a purge token of another repository", async () => {
-    const res = await purge(createServiceApp("repo-purge:repo_other"), {
-      zoektRepoId: 7,
-    })
+    const res = await purge(createServiceApp("repo-purge:repo_other"))
 
     expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)

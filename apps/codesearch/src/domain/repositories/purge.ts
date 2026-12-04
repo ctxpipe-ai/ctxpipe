@@ -4,21 +4,19 @@ import {
   deleteRepositoryArtifacts,
   writableShardStore,
 } from "../store/shardStore.js"
-import { purgeZoektShardsForRepo } from "../zoekt/pinManager.js"
-import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
+import { purgeZoektShardsOfRepository } from "../zoekt/pinManager.js"
 
 /**
  * Removes the git checkout cache, the indexer cache and the Zoekt index shards
- * of a repository, and its artifacts in the shard store (fail-closed: an S3
- * error throws).
- * Hot symlinks/pin state and cold shard files are removed under one lock.
+ * of each checkout of a repository, and its artifacts in the shard store
+ * (fail-closed: an S3 error throws). The pins, hot links, local manifest
+ * copies and cold shards of each Zoekt Name go under the lock of that Name.
  */
 export async function purgeRepositoryFromDisk(params: {
   orgId: string
   repoId: string
-  zoektRepoId: number
 }): Promise<void> {
-  const { orgId, repoId, zoektRepoId } = params
+  const { orgId, repoId } = params
 
   // The S3 copies go first: a pin in between still finds the local shards
   // and fetches nothing, and a failed S3 delete fails the purge.
@@ -35,9 +33,6 @@ export async function purgeRepositoryFromDisk(params: {
     await removeTree(indexerScopeDir(orgId, repoId))
   } finally {
     // A failed cache removal does not keep the shards of the repository.
-    await purgeZoektShardsForRepo({
-      zoektRepoId,
-      zoektName: zoektRepositoryName({ orgId, repoId }),
-    })
+    await purgeZoektShardsOfRepository({ orgId, repoId })
   }
 }

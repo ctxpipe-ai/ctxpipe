@@ -31,6 +31,7 @@ import {
 } from "../store/shardStore.js"
 import {
   isZoektShardBasenameForName,
+  parseZoektShardBasename,
   zoektRepositoryIdentity,
 } from "./shardPrefix.js"
 
@@ -339,26 +340,70 @@ export async function unpinRepo(
 }
 
 /**
- * Under one per-repo lock: clear pin, remove hot entries, delete cold shards.
- * Prevents a concurrent search from re-pinning between unpin and cold delete.
+ * Under the lock of one Zoekt Name: clears its pins, and removes its hot
+ * entries, its local manifest copy and its cold shards, so that a search
+ * cannot pin it again between the unpin and the cold delete. A pin is found
+ * by its Name, so the caller gives no Zoekt id.
  */
-export async function purgeZoektShardsForRepo(
-  repo: ZoektRepo,
+export async function purgeZoektName(
+  zoektName: string,
   options?: { coldDir?: string; hotDir?: string },
 ): Promise<void> {
   const coldDir = options?.coldDir ?? ZOEKT_INDEX_DIR
   const hotDir = options?.hotDir ?? ZOEKT_HOT_DIR
-  await withRepoLock(repo.zoektName, async () => {
-    // Only the pin of this Zoekt name: the caller gives the id.
-    const existing = pins.get(repo.zoektRepoId)
-    if (existing?.zoektName === repo.zoektName) {
-      clearTimeout(existing.timer)
-      pins.delete(repo.zoektRepoId)
-    }
-    await removeHotEntries(repo.zoektName, hotDir)
-    await rm(localManifestPath(coldDir, repo.zoektName), { force: true })
-    await removeColdEntries(repo.zoektName, coldDir)
+  await withRepoLock(zoektName, async () => {
+    for (const [zoektRepoId, pin] of pins)
+      if (pin.zoektName === zoektName) {
+        clearTimeout(pin.timer)
+        pins.delete(zoektRepoId)
+      }
+    await removeHotEntries(zoektName, hotDir)
+    await rm(localManifestPath(coldDir, zoektName), { force: true })
+    await removeColdEntries(zoektName, coldDir)
   })
+}
+
+/**
+ * Purges each Zoekt Name of a repository: its default checkout and each
+ * other checkout (`:checkout:<key>`), as the cold and hot shards, the local
+ * manifest copies and the pins name them.
+ */
+export async function purgeZoektShardsOfRepository(
+  repository: { orgId: string; repoId: string },
+  options?: { coldDir?: string; hotDir?: string },
+): Promise<void> {
+  const coldDir = options?.coldDir ?? ZOEKT_INDEX_DIR
+  const hotDir = options?.hotDir ?? ZOEKT_HOT_DIR
+  const names = new Set(Array.from(pins.values(), (pin) => pin.zoektName))
+  for (const dir of [coldDir, hotDir])
+    for (const file of await readFolderNames(dir)) {
+      const parsed = parseZoektShardBasename(file)
+      if (parsed) names.add(parsed.zoektName)
+    }
+  for (const file of await readFolderNames(
+    zoektStoreDirFromIndexDir(coldDir),
+  )) {
+    const name = zoektNameOfLocalManifest(file)
+    if (name) names.add(name)
+  }
+  for (const name of names) {
+    const identity = zoektRepositoryIdentity(name)
+    if (
+      identity?.orgId === repository.orgId &&
+      identity.repoId === repository.repoId
+    )
+      await purgeZoektName(name, { coldDir, hotDir })
+  }
+}
+
+/** The entries of a folder, or none when the folder is missing. */
+async function readFolderNames(dir: string): Promise<string[]> {
+  try {
+    return await readdir(dir)
+  } catch (error) {
+    if (isErrnoException(error) && error.code === "ENOENT") return []
+    throw error
+  }
 }
 
 /**

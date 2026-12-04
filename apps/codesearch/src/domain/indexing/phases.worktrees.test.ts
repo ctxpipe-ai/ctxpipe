@@ -237,7 +237,6 @@ describe("checkouts as worktrees of one shared clone", () => {
       orgId: ORG,
       repoId: "repo_remove",
       checkoutKey: key,
-      zoektRepoId: 1,
     })
     await expect(stat(ctx.clonePath)).rejects.toThrow()
     await expect(stat(`${ctx.clonePath}.scip`)).rejects.toThrow()

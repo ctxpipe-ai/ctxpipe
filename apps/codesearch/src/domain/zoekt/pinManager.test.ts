@@ -17,7 +17,7 @@ import {
   isRepoPinned,
   markShardsUploaded,
   pinRepos,
-  purgeZoektShardsForRepo,
+  purgeZoektName,
   resetPinManagerForTests,
   unpinRepo,
 } from "./pinManager.js"
@@ -168,24 +168,24 @@ describe("unpinRepo", () => {
   })
 })
 
-describe("purgeZoektShardsForRepo", () => {
-  it("drops the pin of the purged Zoekt name only, not a pin of another name with the same id", async () => {
+describe("purgeZoektName", () => {
+  it("drops each pin of the purged Zoekt name, and no pin of another name", async () => {
     const kept = testZoektName("repo_kept")
     const purged = testZoektName("repo_purged")
     await writeColdShard(kept)
-    await pinRepos([{ zoektRepoId: 21, zoektName: kept }], { coldDir, hotDir })
-
-    // The caller gives the id: here, the id of another repository.
-    await purgeZoektShardsForRepo(
-      { zoektRepoId: 21, zoektName: purged },
+    await writeColdShard(purged)
+    await pinRepos(
+      [
+        { zoektRepoId: 21, zoektName: kept },
+        { zoektRepoId: 22, zoektName: purged },
+      ],
       { coldDir, hotDir },
     )
-    expect(isRepoPinned(21)).toBe(true)
 
-    await purgeZoektShardsForRepo(
-      { zoektRepoId: 21, zoektName: kept },
-      { coldDir, hotDir },
-    )
+    await purgeZoektName(purged, { coldDir, hotDir })
+    expect([isRepoPinned(21), isRepoPinned(22)]).toEqual([true, false])
+
+    await purgeZoektName(kept, { coldDir, hotDir })
     expect(isRepoPinned(21)).toBe(false)
   })
 })

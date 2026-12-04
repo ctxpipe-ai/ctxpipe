@@ -67,6 +67,7 @@ type App = {
 }
 let app: App
 let scopeDir: (orgId: string, repoId: string) => string
+let revisionShard: (orgId: string, repoId: string) => string
 
 async function token(claims: Parameters<typeof signUpstreamJwt>[0]["claims"]) {
   const env = parseEnv(process.env)
@@ -77,14 +78,14 @@ async function token(claims: Parameters<typeof signUpstreamJwt>[0]["claims"]) {
   })
 }
 
-function post(path: string, bearer: string, body: unknown) {
+function post(path: string, bearer: string, body?: unknown) {
   return app.request(path, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${bearer}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body),
   })
 }
 
@@ -122,7 +123,9 @@ async function seedRepository(org: string) {
   const file = join(scopeDir(org, id), "marker")
   await mkdir(scopeDir(org, id), { recursive: true })
   await writeFile(file, "data")
-  return { id, file }
+  const shard = revisionShard(org, id)
+  await writeFile(shard, "shard")
+  return { id, file, shard }
 }
 
 function readRepository(org: string, id: string) {
@@ -178,6 +181,21 @@ beforeAll(async () => {
   const { createApp } = await import("../../../codesearch/src/app/app.js")
   const paths = await import("../../../codesearch/src/config/paths.js")
   scopeDir = paths.repositoryScopeDir
+  const zoekt =
+    await import("../../../codesearch/src/domain/zoekt/shardPrefix.js")
+  // A cold shard of a revision checkout: a purge removes it too.
+  revisionShard = (orgId, repoId) =>
+    join(
+      data,
+      "zoekt-index",
+      `${zoekt.zoektShardFilePrefix(
+        zoekt.zoektRepositoryName({
+          orgId,
+          repoId,
+          checkoutKey: `rev:${"a".repeat(40)}`,
+        }),
+      )}v16.00000.zoekt`,
+    )
   app = createApp({
     DATABASE_URL: databaseUrl,
     AUTH_SECRET: process.env.AUTH_SECRET,
@@ -208,7 +226,6 @@ afterAll(async () => {
 })
 
 describe("the purge of a repository", () => {
-  const body = { zoektRepoId: 7 }
   // The backend marks the row `unindexing` before it purges.
   beforeAll(() => setIndexingStatus(target, "unindexing"))
   afterAll(() => setIndexingStatus(target, null))
@@ -296,7 +313,7 @@ describe("the purge of a repository", () => {
       }),
     },
   ])("refuses $name, and keeps the data", async ({ claims }) => {
-    const response = await post(`/${target}/purge`, await token(claims()), body)
+    const response = await post(`/${target}/purge`, await token(claims()))
     expect(response.status).toBe(403)
     expect(existsSync(marker())).toBe(true)
   })
@@ -311,7 +328,6 @@ describe("the purge of a repository", () => {
           orgId,
           principal: "service",
         }),
-        body,
       )
       expect(response.status).toBe(403)
       expect(existsSync(marker())).toBe(true)
@@ -328,7 +344,6 @@ describe("the purge of a repository", () => {
         orgId,
         principal: "service",
       }),
-      body,
     )
     expect(response.status).toBe(200)
     expect(existsSync(marker())).toBe(false)
@@ -433,6 +448,7 @@ describe("the delete paths of a repository", () => {
     expect(result).toMatchObject({ deleted: true })
     expect(await readRepository(deletedOrgId, repo.id)).toBeNull()
     expect(existsSync(repo.file)).toBe(false)
+    expect(existsSync(repo.shard)).toBe(false)
   })
 
   it("the delete of an organization removes each row and its codesearch data", async () => {
@@ -444,6 +460,7 @@ describe("the delete paths of a repository", () => {
     for (const repo of repos) {
       expect(await readRepository(deletedOrgId, repo.id)).toBeNull()
       expect(existsSync(repo.file)).toBe(false)
+      expect(existsSync(repo.shard)).toBe(false)
     }
   })
 
@@ -463,6 +480,7 @@ describe("the delete paths of a repository", () => {
       indexingStatus: "unindexing",
     })
     expect(existsSync(repo.file)).toBe(true)
+    expect(existsSync(repo.shard)).toBe(true)
 
     expect(
       await deleteRepositoryWithCodesearchData({
@@ -472,5 +490,6 @@ describe("the delete paths of a repository", () => {
     ).toEqual({ found: true, deleted: true })
     expect(await readRepository(orgId, repo.id)).toBeNull()
     expect(existsSync(repo.file)).toBe(false)
+    expect(existsSync(repo.shard)).toBe(false)
   })
 })

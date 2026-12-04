@@ -12,7 +12,6 @@ import { claims } from "../db/schema/claims.js"
 import { conversations } from "../db/schema/conversations.js"
 import { objects } from "../db/schema/objects.js"
 import { repositories } from "../db/schema/repositories.js"
-import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
 import { codesearchBaseUrl } from "../lib/agentToolRuntime.js"
 import {
   TransientHttpError,
@@ -21,7 +20,6 @@ import {
 import { clearLinearSyncBindingsForRepository } from "../models/linear-connector.js"
 import { clearNotionSyncBindingsForRepository } from "../models/notion-connector.js"
 import { clearPagerdutySyncBindingsForRepository } from "../models/pagerduty-connector.js"
-import { DEFAULT_CHECKOUT_KEY } from "../models/repositories.js"
 import { clearSlackSyncBindingsForRepository } from "../models/slack-connector.js"
 import { log } from "../observability/logger.js"
 import {
@@ -59,15 +57,14 @@ function logDeletionPhase(
 }
 
 /**
- * Removes the codesearch data of a repository: its clones, caches and Zoekt
- * shards. Codesearch purges only a repository whose row it can read in the
- * organization of the token, so the row must exist. A failure throws: the
- * caller keeps the row, and a retry purges again.
+ * Removes the codesearch data of a repository: its clones, caches and the
+ * Zoekt shards of each checkout. Codesearch purges only a repository whose
+ * row it can read in the organization of the token, so the row must exist. A
+ * failure throws: the caller keeps the row, and a retry purges again.
  */
 async function purgeCodesearchRepository(params: {
   orgId: string
   repositoryId: string
-  zoektRepoId: number
 }): Promise<void> {
   assertNotInOrgDbContext()
   const url = `${codesearchBaseUrl()}/${params.repositoryId}/purge`
@@ -80,11 +77,7 @@ async function purgeCodesearchRepository(params: {
       )
       const response = await fetch(url, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ zoektRepoId: params.zoektRepoId }),
+        headers: { Authorization: `Bearer ${token}` },
       })
       if ([502, 503, 504].includes(response.status)) {
         await response.text().catch(() => "")
@@ -105,20 +98,18 @@ async function purgeCodesearchRepository(params: {
   }
   logDeletionPhase("repositoryDeletion.codesearch", codesearchStarted, {
     repositoryId: params.repositoryId,
-    zoektRepoId: params.zoektRepoId,
   })
 }
 
 /**
- * Marks the repository `unindexing` and reads the Zoekt id of its published
- * checkout. In that state the backend starts no index run and codesearch
+ * Marks the repository `unindexing`. In that state the backend starts no index run and codesearch
  * refuses each index phase, so no index writes after the purge. Must run
  * inside {@link withOrgDbContext}.
  */
 async function markRepositoryForDeletion(params: {
   orgId: string
   repositoryId: string
-}): Promise<{ found: boolean; zoektRepoId: number | null }> {
+}): Promise<boolean> {
   const db = getOrgDb()
   const where = and(
     eq(repositories.id, params.repositoryId),
@@ -136,19 +127,7 @@ async function markRepositoryForDeletion(params: {
       updatedAt: new Date(),
     })
     .where(where)
-  if (!marked.rowCount) return { found: false, zoektRepoId: null }
-  const [checkout] = await db
-    .select({ zoektRepoId: repositoryCheckouts.zoektRepoId })
-    .from(repositoryCheckouts)
-    .where(
-      and(
-        eq(repositoryCheckouts.repositoryId, params.repositoryId),
-        eq(repositoryCheckouts.orgId, params.orgId),
-        eq(repositoryCheckouts.checkoutKey, DEFAULT_CHECKOUT_KEY),
-      ),
-    )
-    .limit(1)
-  return { found: true, zoektRepoId: checkout?.zoektRepoId ?? null }
+  return (marked.rowCount ?? 0) > 0
 }
 
 /** Runs one named step of a delete: a durable workflow step, or at once. */
@@ -166,15 +145,11 @@ export async function deleteRepositoryWithCodesearchData(
   step: DeletionStep = (_name, run) => run(),
 ): Promise<{ found: boolean; deleted: boolean }> {
   assertNotInOrgDbContext()
-  const marked = await step("mark-unindexing", () =>
+  const found = await step("mark-unindexing", () =>
     withOrgDbContext(params.orgId, () => markRepositoryForDeletion(params)),
   )
-  if (!marked.found) return { found: false, deleted: false }
-  const { zoektRepoId } = marked
-  if (zoektRepoId != null && zoektRepoId > 0)
-    await step("purge-codesearch", () =>
-      purgeCodesearchRepository({ ...params, zoektRepoId }),
-    )
+  if (!found) return { found: false, deleted: false }
+  await step("purge-codesearch", () => purgeCodesearchRepository(params))
   const deleted = await step("delete-row", () =>
     withOrgDbContext(params.orgId, () => deleteRepositoryRowPostgres(params)),
   )

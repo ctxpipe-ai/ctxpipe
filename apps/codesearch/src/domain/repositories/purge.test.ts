@@ -35,8 +35,14 @@ import {
   repositoryJobsDir,
   repositoryScopeDir,
   scopeName,
+  zoektStoreDirFromIndexDir,
 } from "../../config/paths.js"
-import { pinRepos, resetPinManagerForTests } from "../zoekt/pinManager.js"
+import {
+  isRepoPinned,
+  localManifestPath,
+  pinRepos,
+  resetPinManagerForTests,
+} from "../zoekt/pinManager.js"
 import {
   zoektRepositoryName,
   zoektShardFilePrefix,
@@ -76,7 +82,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      zoektRepoId: 42,
     })
 
     expect(await readdir(repoCacheDir)).not.toContain(
@@ -110,7 +115,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      zoektRepoId: 42,
     })
 
     expect(await readdir(indexerCacheDir)).toEqual([
@@ -131,7 +135,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      zoektRepoId: 42,
     })
 
     const remaining = await readdir(zoektIndexDir)
@@ -149,7 +152,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_foo",
-      zoektRepoId: 42,
     })
 
     const remaining = await readdir(zoektIndexDir)
@@ -162,7 +164,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      zoektRepoId: 42,
     })
 
     const remaining = await readdir(zoektIndexDir)
@@ -176,7 +177,6 @@ describe("purgeRepositoryFromDisk", () => {
       purgeRepositoryFromDisk({
         orgId: "org_1",
         repoId: "repo_abc",
-        zoektRepoId: 42,
       }),
     ).resolves.toBeUndefined()
   })
@@ -196,7 +196,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      zoektRepoId: 42,
     })
 
     await expect(lstat(join(zoektHotDir, basename))).rejects.toMatchObject({
@@ -205,5 +204,49 @@ describe("purgeRepositoryFromDisk", () => {
     await expect(lstat(join(zoektIndexDir, basename))).rejects.toMatchObject({
       code: "ENOENT",
     })
+  })
+
+  it("removes the shards, hot links, manifest copies and pins of each checkout of the repository, revision checkouts too", async () => {
+    const rev = `rev:${"a".repeat(40)}`
+    const names = [
+      zoektName(),
+      zoektRepositoryName({
+        orgId: "org_1",
+        repoId: "repo_abc",
+        checkoutKey: rev,
+      }),
+    ]
+    // A revision checkout of another repository stays.
+    const other = zoektRepositoryName({
+      orgId: "org_1",
+      repoId: "repo_abcd",
+      checkoutKey: rev,
+    })
+    await mkdir(zoektStoreDirFromIndexDir(zoektIndexDir), { recursive: true })
+    for (const name of [...names, other]) {
+      await writeFile(
+        join(zoektIndexDir, `${zoektShardFilePrefix(name)}v16.00000.zoekt`),
+        "cold",
+      )
+      await writeFile(localManifestPath(zoektIndexDir, name), "{}")
+    }
+    await pinRepos(
+      [
+        { zoektRepoId: 42, zoektName: names[0] as string },
+        { zoektRepoId: 43, zoektName: names[1] as string },
+        { zoektRepoId: 44, zoektName: other },
+      ],
+      { coldDir: zoektIndexDir, hotDir: zoektHotDir, idleTtlMs: 60_000 },
+    )
+
+    await purgeRepositoryFromDisk({ orgId: "org_1", repoId: "repo_abc" })
+
+    const otherShard = `${zoektShardFilePrefix(other)}v16.00000.zoekt`
+    expect(await readdir(zoektIndexDir)).toEqual([".store", otherShard].sort())
+    expect(await readdir(zoektHotDir)).toEqual([otherShard])
+    expect(await readdir(zoektStoreDirFromIndexDir(zoektIndexDir))).toEqual([
+      `${encodeURIComponent(other)}.json`,
+    ])
+    expect([42, 43, 44].map(isRepoPinned)).toEqual([false, false, true])
   })
 })

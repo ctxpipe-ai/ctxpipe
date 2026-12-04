@@ -8,10 +8,7 @@ import {
   listCheckoutArtifacts,
   writableShardStore,
 } from "../store/shardStore.js"
-import {
-  localManifestPath,
-  purgeZoektShardsForRepo,
-} from "../zoekt/pinManager.js"
+import { localManifestPath, purgeZoektName } from "../zoekt/pinManager.js"
 import {
   parseZoektShardBasename,
   zoektRepositoryName,
@@ -43,7 +40,6 @@ export async function deleteCheckoutFromDisk(input: {
   orgId: string
   repoId: string
   checkoutKey: string
-  zoektRepoId: number
 }): Promise<void> {
   if (!COLLECTABLE_CHECKOUT_KEY.test(input.checkoutKey))
     throw new Error(`Checkout key cannot be collected: ${input.checkoutKey}`)
@@ -70,7 +66,7 @@ export async function deleteCheckoutFromDisk(input: {
       if (path.endsWith(".scip")) await rm(path, { force: true })
       else await removeCheckoutWorktree({ sharedPath, checkoutPath: path })
   })
-  await purgeZoektShardsForRepo({ zoektRepoId: input.zoektRepoId, zoektName })
+  await purgeZoektName(zoektName)
 }
 
 /** The checkout key of an entry in `checkouts/`: the name up to its first `.`. */
