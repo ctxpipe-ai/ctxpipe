@@ -3,6 +3,7 @@ import { join, relative, resolve } from "node:path"
 
 import { spawnBroker } from "../../utils/brokerSpawn.js"
 import { brokerGitEnv } from "../../utils/git.js"
+import { withCheckoutLock } from "./checkoutLock.js"
 import { readJobOutputFile } from "./paths.js"
 import { resetSharedCloneConfig } from "./sharedCloneConfig.js"
 
@@ -137,65 +138,71 @@ async function realpathOrSelf(path: string): Promise<string> {
  * added at the path. Call it inside `withSharedClone`. A checkout writes
  * files through the filters of the config, so the config of the clone is
  * written again here too ({@link resetSharedCloneConfig}), also when a
- * caller skips `withSharedClone`.
+ * caller skips `withSharedClone`. It holds the lock of the checkout, so no
+ * job that can write the checkout runs at that time.
  */
-export async function ensureCheckoutWorktree(input: {
+export function ensureCheckoutWorktree(input: {
   sharedPath: string
   checkoutPath: string
   sha: string
 }): Promise<void> {
-  await resetSharedCloneConfig(input.sharedPath)
-  const gitDir = await worktreeGitDir(input.sharedPath, input.checkoutPath)
-  if (gitDir) {
-    await git(["checkout", "--force", "--detach", input.sha], {
-      cwd: input.checkoutPath,
-      gitDir,
-      workTree: input.checkoutPath,
-    })
-    return
-  }
-  const shared = { cwd: input.sharedPath, gitDir: input.sharedPath }
-  await git(["worktree", "prune"], shared)
-  // A path relative to the shared clone: no tenant id in argv (decision 7).
-  await git(
-    [
-      "worktree",
-      "add",
-      "--force",
-      "--detach",
-      relative(input.sharedPath, input.checkoutPath),
-      input.sha,
-    ],
-    shared,
-  )
+  return withCheckoutLock(input.checkoutPath, async () => {
+    await resetSharedCloneConfig(input.sharedPath)
+    const gitDir = await worktreeGitDir(input.sharedPath, input.checkoutPath)
+    if (gitDir) {
+      await git(["checkout", "--force", "--detach", input.sha], {
+        cwd: input.checkoutPath,
+        gitDir,
+        workTree: input.checkoutPath,
+      })
+      return
+    }
+    const shared = { cwd: input.sharedPath, gitDir: input.sharedPath }
+    await git(["worktree", "prune"], shared)
+    // A path relative to the shared clone: no tenant id in argv (decision 7).
+    await git(
+      [
+        "worktree",
+        "add",
+        "--force",
+        "--detach",
+        relative(input.sharedPath, input.checkoutPath),
+        input.sha,
+      ],
+      shared,
+    )
+  })
 }
 
 /**
  * Deletes the worktree at `checkoutPath` and its registration in the shared
  * clone. A path that is not a worktree is deleted as a plain directory. Call
- * it inside `withSharedClone`.
+ * it inside `withSharedClone`. It holds the lock of the checkout, as
+ * `ensureCheckoutWorktree` does.
  */
-export async function removeCheckoutWorktree(input: {
+export function removeCheckoutWorktree(input: {
   sharedPath: string
   checkoutPath: string
 }): Promise<void> {
-  const shared = { cwd: input.sharedPath, gitDir: input.sharedPath }
-  if (await worktreeGitDir(input.sharedPath, input.checkoutPath)) {
-    const removed = await runGit(
-      [
-        "worktree",
-        "remove",
-        "--force",
-        "--force",
-        relative(input.sharedPath, input.checkoutPath),
-      ],
-      shared,
-    )
-    if (removed.exitCode === 0) return
-  }
-  await rm(input.checkoutPath, { recursive: true, force: true })
-  if (await pathExists(input.sharedPath))
-    await git(["worktree", "prune"], shared)
+  return withCheckoutLock(input.checkoutPath, async () => {
+    const shared = { cwd: input.sharedPath, gitDir: input.sharedPath }
+    if (await worktreeGitDir(input.sharedPath, input.checkoutPath)) {
+      const removed = await runGit(
+        [
+          "worktree",
+          "remove",
+          "--force",
+          "--force",
+          relative(input.sharedPath, input.checkoutPath),
+        ],
+        shared,
+      )
+      if (removed.exitCode === 0) return
+    }
+    await rm(input.checkoutPath, { recursive: true, force: true })
+    if (await pathExists(input.sharedPath))
+      await git(["worktree", "prune"], shared)
+  })
 }
 
 /** Drops the registrations of worktrees whose directory is gone. */
