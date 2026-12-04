@@ -11,10 +11,10 @@ type AccessibleRepository = {
   name: string
   gitUrl: string
   publishedCheckoutKey?: string
-  indexingStatus?: string | null
+  indexingStatus: string | null
 }
 
-type IndexableRepository = AccessibleRepository & {
+type IndexableRepository = Omit<AccessibleRepository, "indexingStatus"> & {
   zoektRepoId: number
   /** A run used the checkout row in the last hour (checkout collection). */
   checkoutUsedRecently?: boolean

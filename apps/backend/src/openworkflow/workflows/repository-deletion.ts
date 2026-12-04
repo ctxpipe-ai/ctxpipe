@@ -91,7 +91,7 @@ export const repositoryDeletion = defineWorkflow(
           // Mark, purge codesearch while the row exists, delete the row:
           // each one a durable step. A retry after a crash runs the same
           // order, and the row stays until the purge succeeds.
-          const { deleted } = await deleteRepositoryWithCodesearchData(
+          const { found, deleted } = await deleteRepositoryWithCodesearchData(
             { orgId: input.orgId, repositoryId: input.repositoryId },
             (name, run) => step.run({ name }, () => wls(name, run)),
           )
@@ -99,12 +99,12 @@ export const repositoryDeletion = defineWorkflow(
           logWorkflowMilestone("repository-deletion.complete", {
             repositoryId: input.repositoryId,
             deleted,
-            found: prepared.found,
+            found,
           })
 
           return {
             deleted,
-            alreadyGone: !prepared.found && !deleted,
+            alreadyGone: !found,
           }
         },
       )

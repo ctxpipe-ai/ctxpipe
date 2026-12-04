@@ -276,8 +276,6 @@ describe("DELETE /api/v1/repositories/:id", () => {
       {
         repositoryId: "repo_ABC",
         orgId: "org_mock123",
-        repoName: "ctxpipe",
-        zoektRepoId: 123,
       },
       expect.any(Object),
     )
