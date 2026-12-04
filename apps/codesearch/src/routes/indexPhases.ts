@@ -481,7 +481,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     if (body.checkoutKey && body.checkoutKey !== checkoutKey) {
       return c.json(
-        { error: "Checkout does not match authenticated workspace" },
+        { error: "Checkout does not match the checkout of the token" },
         403,
       )
     }

@@ -227,19 +227,15 @@ export function requireRepositoryOperation(
 }
 
 /**
- * Admit an immutable indexing target before any filesystem or database
- * mutation. Only an ingestion run token or a token with no scope can index;
- * a Workspace token is read-only.
+ * The checkout of an index write, after `requireRepositoryOperation`: the
+ * `rev:<sha>` of an ingestion run token, whose revision must be the target,
+ * or the published checkout.
  */
 export function indexCheckoutFromAuth(
   auth: VerifiedToken,
   repositoryId: string,
   targetHash: string | undefined,
 ): string {
-  if (auth.workspaceId)
-    throw new HTTPException(403, {
-      message: "Workspace scope is read-only",
-    })
   const checkoutKey = checkoutKeyFromAuth(auth, repositoryId)
   const revision = auth.repositoryRevisions?.find(
     (item) => item.repositoryId === repositoryId,

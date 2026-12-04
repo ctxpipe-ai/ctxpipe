@@ -17,6 +17,7 @@ import {
   isRepoPinned,
   markShardsUploaded,
   pinRepos,
+  purgeZoektShardsForRepo,
   resetPinManagerForTests,
   unpinRepo,
 } from "./pinManager.js"
@@ -164,6 +165,28 @@ describe("unpinRepo", () => {
       code: "ENOENT",
     })
     expect(isRepoPinned(3)).toBe(false)
+  })
+})
+
+describe("purgeZoektShardsForRepo", () => {
+  it("drops the pin of the purged Zoekt name only, not a pin of another name with the same id", async () => {
+    const kept = testZoektName("repo_kept")
+    const purged = testZoektName("repo_purged")
+    await writeColdShard(kept)
+    await pinRepos([{ zoektRepoId: 21, zoektName: kept }], { coldDir, hotDir })
+
+    // The caller gives the id: here, the id of another repository.
+    await purgeZoektShardsForRepo(
+      { zoektRepoId: 21, zoektName: purged },
+      { coldDir, hotDir },
+    )
+    expect(isRepoPinned(21)).toBe(true)
+
+    await purgeZoektShardsForRepo(
+      { zoektRepoId: 21, zoektName: kept },
+      { coldDir, hotDir },
+    )
+    expect(isRepoPinned(21)).toBe(false)
   })
 })
 

@@ -129,7 +129,7 @@ afterAll(async () => {
 })
 
 describe("the purge of a repository", () => {
-  const body = { zoektRepoId: 7, repoName: target }
+  const body = { zoektRepoId: 7 }
 
   it.each([
     {
@@ -212,9 +212,11 @@ describe("the purge of a repository", () => {
   })
 
   it("keeps the data of the repository for a purge token of another organization", async () => {
-    // Codesearch cannot see a row of another organization. The token purges
-    // only the folders of its own organization, which hold nothing here.
-    await post(
+    // The backend purges after it deletes the row, and codesearch cannot see
+    // a row of another organization: it cannot tell this token from the
+    // purge of a deleted repository. The purge removes only the data under
+    // the organization of the token, so the data of this repository stays.
+    const response = await post(
       `/${target}/purge`,
       await token({
         sub: `repo-purge:${target}`,
@@ -223,6 +225,7 @@ describe("the purge of a repository", () => {
       }),
       body,
     )
+    expect(response.status).toBe(200)
     expect(existsSync(marker())).toBe(true)
   })
 
