@@ -68,8 +68,9 @@ enum Rule {
     /// Refuse each call with this errno.
     Always(u32),
     /// Refuse the call with EACCES when its first argument (the address
-    /// family) is not AF_UNIX.
-    UnixOnly,
+    /// family) is not AF_UNIX, or its second argument (the type) is not
+    /// SOCK_STREAM with at most SOCK_NONBLOCK and SOCK_CLOEXEC.
+    UnixStreamOnly,
     /// Refuse the call with EPERM when its first argument (the flags) has a
     /// namespace flag.
     NoNamespaceFlags,
@@ -84,10 +85,11 @@ enum Rule {
 /// the architecture has no such call).
 const RULES: &[(&str, Option<u32>, Option<u32>, Rule)] = &[
     // No job makes a socket: a socket of a path or an abstract name could
-    // reach a socket of another job or of the server. A connected pair of
-    // the job itself stays.
+    // reach a socket of another job or of the server. A connected stream
+    // pair of the job itself stays: a datagram end could send to, or
+    // connect to, another socket.
     ("socket", Some(41), Some(198), Rule::Always(EACCES)),
-    ("socketpair", Some(53), Some(199), Rule::UnixOnly),
+    ("socketpair", Some(53), Some(199), Rule::UnixStreamOnly),
     ("io_uring_setup", Some(425), Some(425), Rule::Always(ENOSYS)),
     ("io_uring_enter", Some(426), Some(426), Rule::Always(ENOSYS)),
     (
@@ -198,9 +200,14 @@ pub fn program(arch: Arch) -> Vec<Instruction> {
         // again at the next block.
         let block: Vec<Instruction> = match rule {
             Rule::Always(errno) => vec![stmt(RET_K, RET_ERRNO | errno)],
-            Rule::UnixOnly => vec![
+            Rule::UnixStreamOnly => vec![
                 stmt(LD_W_ABS, arg_low(0)),
-                jump(JMP_JEQ_K, 1 /* AF_UNIX */, 0, 1),
+                jump(JMP_JEQ_K, 1 /* AF_UNIX */, 0, 4),
+                stmt(LD_W_ABS, arg_low(1)),
+                // All bits but SOCK_NONBLOCK and SOCK_CLOEXEC, on x86_64
+                // and aarch64.
+                stmt(ALU_AND_K, !(0o4000 | 0o2000000)),
+                jump(JMP_JEQ_K, 1 /* SOCK_STREAM */, 0, 1),
                 stmt(RET_K, RET_ALLOW),
                 stmt(RET_K, RET_ERRNO | EACCES),
             ],
@@ -272,7 +279,7 @@ mod tests {
     // (arch/x86/entry/syscalls/syscall_64.tbl and
     // include/uapi/asm-generic/unistd.h), not from RULES.
     #[test]
-    fn x86_64_refuses_each_socket_and_allows_a_unix_socketpair() {
+    fn x86_64_refuses_each_socket_and_allows_only_a_unix_stream_socketpair() {
         let p = program(Arch::X86_64);
         assert_eq!(eval(&p, X86_64, 41, 2), RET_ERRNO | EACCES); // socket(AF_INET)
         assert_eq!(eval(&p, X86_64, 41, 10), RET_ERRNO | EACCES); // socket(AF_INET6)
@@ -280,18 +287,31 @@ mod tests {
         assert_eq!(eval(&p, X86_64, 41, 40), RET_ERRNO | EACCES); // socket(AF_VSOCK)
         assert_eq!(eval(&p, X86_64, 41, 1), RET_ERRNO | EACCES); // socket(AF_UNIX)
         assert_eq!(eval(&p, X86_64, 53, 2), RET_ERRNO | EACCES); // socketpair(AF_INET)
-        assert_eq!(eval(&p, X86_64, 53, 1), RET_ALLOW);
+        assert_stream_pairs_only(&p, X86_64, 53);
         // The high word of the family does not hide an inet family.
         assert_eq!(eval(&p, X86_64, 41, (1 << 32) | 2), RET_ERRNO | EACCES);
     }
 
     #[test]
-    fn aarch64_refuses_each_socket_and_allows_a_unix_socketpair() {
+    fn aarch64_refuses_each_socket_and_allows_only_a_unix_stream_socketpair() {
         let p = program(Arch::Aarch64);
         assert_eq!(eval(&p, AARCH64, 198, 2), RET_ERRNO | EACCES);
         assert_eq!(eval(&p, AARCH64, 198, 1), RET_ERRNO | EACCES);
         assert_eq!(eval(&p, AARCH64, 199, 10), RET_ERRNO | EACCES);
-        assert_eq!(eval(&p, AARCH64, 199, 1), RET_ALLOW); // socketpair(AF_UNIX)
+        assert_stream_pairs_only(&p, AARCH64, 199);
+    }
+
+    /// A datagram end of a pair can send to, or connect to, another socket.
+    /// A stream end is connected and stays so.
+    fn assert_stream_pairs_only(p: &[Instruction], arch: u32, nr: u32) {
+        let pair = |kind: u64| eval_args(p, arch, nr, [1 /* AF_UNIX */, kind, 0]);
+        assert_eq!(pair(1), RET_ALLOW); // SOCK_STREAM
+        assert_eq!(pair(1 | 0o4000 | 0o2000000), RET_ALLOW); // | SOCK_NONBLOCK | SOCK_CLOEXEC
+        assert_eq!(pair(2), RET_ERRNO | EACCES); // SOCK_DGRAM
+        assert_eq!(pair(2 | 0o2000000), RET_ERRNO | EACCES);
+        assert_eq!(pair(3), RET_ERRNO | EACCES); // SOCK_RAW
+        assert_eq!(pair(5), RET_ERRNO | EACCES); // SOCK_SEQPACKET
+        assert_eq!(pair(1 | 0x10), RET_ERRNO | EACCES); // an unknown bit
     }
 
     #[test]

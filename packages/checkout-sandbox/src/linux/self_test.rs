@@ -149,7 +149,16 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
             vec!["write".into(), p("job/out")],
             true,
         ),
-        ("open a unix socket pair", vec!["socketpair".into()], true),
+        (
+            "open a unix stream socket pair",
+            vec!["socketpair".into(), "stream".into()],
+            true,
+        ),
+        (
+            "open a unix datagram socket pair",
+            vec!["socketpair".into(), "dgram".into()],
+            false,
+        ),
         (
             "open a unix socket",
             vec!["socket".into(), "unix".into()],

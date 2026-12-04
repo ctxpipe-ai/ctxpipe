@@ -6,11 +6,10 @@
  *    in the sandbox.
  * 2. No file of the image has an owner or a group in the job range. Landlock
  *    does not control `chmod`, so a job could change the mode of such a file.
- * 3. No abstract unix socket is bound in the network namespace of the
- *    container. Landlock below ABI 6 does not control a connect to one, so a
- *    job could reach a service that listens there.
+ *
+ * A job makes no socket, and only a stream pair of its own (the seccomp
+ * filter), so it reaches no unix socket of another process.
  */
-import { readFile } from "node:fs/promises"
 
 import { DATA_VOLUME_DIR } from "../../config/paths.js"
 import { JOB_IDS, JOB_UID_PARTS } from "./jobUidPool.js"
@@ -80,22 +79,10 @@ export async function filesOwnedByJobIds(root: string): Promise<string[]> {
   return stdout.split("\n").filter(Boolean).slice(0, 10)
 }
 
-/** The abstract unix sockets in a `/proc/net/unix` table (a path with `@`). */
-export async function abstractUnixSockets(
-  table = "/proc/net/unix",
-): Promise<string[]> {
-  return (await readFile(table, "utf8"))
-    .split("\n")
-    .slice(1)
-    .map((line) => line.trim().split(/\s+/)[7])
-    .filter((path): path is string => path?.startsWith("@") === true)
-}
-
 /** Throws `SandboxSelfTestError` when the sandbox cannot run jobs safely. */
 export async function runSandboxStartSelfTest({
   binary = CHECKOUT_SANDBOX_BINARY,
   imageRoot = "/",
-  unixTable = "/proc/net/unix",
 } = {}): Promise<string> {
   const test = await runToEnd(binary, [
     "self-test",
@@ -110,11 +97,6 @@ export async function runSandboxStartSelfTest({
     throw new SandboxSelfTestError(
       test.stderr.trim().replace(/^checkout sandbox unavailable: /, "") ||
         `the self-test exited with ${test.code}`,
-    )
-  const sockets = await abstractUnixSockets(unixTable)
-  if (sockets.length > 0)
-    throw new SandboxSelfTestError(
-      `the container has an abstract unix socket that a job could connect to: ${sockets.join(", ")}`,
     )
   const owned = await filesOwnedByJobIds(imageRoot)
   if (owned.length > 0)

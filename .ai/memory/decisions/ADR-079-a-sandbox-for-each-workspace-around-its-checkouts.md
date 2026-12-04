@@ -213,12 +213,12 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 
 ### 5. No network: the seccomp filter
 
-The filter of each job refuses `socket()` for each family, AF_UNIX too, and allows `socketpair()` only for AF_UNIX: a job makes no socket that could reach a socket of another job or of the server, and keeps a connected pair of its own processes. No indexer of the image needs `socket()` (the image lane, 2026-12-04). It refuses the other calls of this table. Each other call goes to the seccomp profile of the runtime below it (the Docker default profile, itself an allow-list). The wrapper has no full system call allow-list of its own. Each indexer runtime (JVM, .NET, Node.js, Go, Rust, Ruby, PHP, Python) uses a different set of calls. Landlock, the job uid and this table hold the boundary. The filter refuses these calls:
+The filter of each job refuses `socket()` for each family, AF_UNIX too, and allows `socketpair()` only for an AF_UNIX stream pair: a job makes no socket that could reach a socket of another job or of the server, and keeps a connected pair of its own processes. The end of a datagram or seqpacket pair can send to a socket at a path or an abstract name (probed), so the filter refuses those types. No indexer of the image needs `socket()` (the image lane, 2026-12-04). It refuses the other calls of this table. Each other call goes to the seccomp profile of the runtime below it (the Docker default profile, itself an allow-list). The wrapper has no full system call allow-list of its own. Each indexer runtime (JVM, .NET, Node.js, Go, Rust, Ruby, PHP, Python) uses a different set of calls. Landlock, the job uid and this table hold the boundary. The filter refuses these calls:
 
 | Call | Rule | Result |
 | --- | --- | --- |
 | `socket` | each family, AF_UNIX too | EACCES |
-| `socketpair` | each family except AF_UNIX | EACCES |
+| `socketpair` | each family except AF_UNIX, and each type except SOCK_STREAM (SOCK_NONBLOCK and SOCK_CLOEXEC allowed) | EACCES |
 | `io_uring_setup`, `io_uring_enter`, `io_uring_register` | always | ENOSYS |
 | `ptrace`, `process_vm_readv`, `process_vm_writev` | always | EPERM |
 | `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`, `add_key`, `request_key` | always | EPERM |
@@ -251,7 +251,7 @@ The filter of each job refuses `socket()` for each family, AF_UNIX too, and allo
   - The cache roots and the organization folders are `root:root 0711`: a job can pass through them, but it cannot list them.
   - The scope folders `<orgId>/<repoId>` of the repository cache and of the indexer cache, and the `checkouts` and `jobs` folders of the repository cache, are `root:<scope gid> 0710`. The shared clone is `root:root 0700`. The Zoekt folders are `0700`.
   - The broker sets these owners and modes when it makes the folders of a scope (the clone phase, a fetch of a SCIP index), before each job, and for each scope on disk at startup, before a job runs. Thus a folder from before the sandbox gets them too. A job cannot reach the folders of another scope.
-- On Landlock below ABI 6, a job with a socket could connect to an abstract or a path AF_UNIX socket of another job (probed). The filter now refuses `socket()` for each family. Also, at most one job that can run repository code (a SCIP indexer job) is alive in a container at a time. The SCIP slot (`withScipIndexerSlot`) gives this today, and the reaper of decision 2 ends each process that a job leaves. `zoekt-index`, `ast-grep` and the broker listen on no UNIX socket. On ABI 6 or later, the wrapper also sets `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` and `LANDLOCK_SCOPE_SIGNAL`. A change that runs two SCIP jobs at once needs ABI 6 or a change to this ADR.
+- On Landlock below ABI 6, a job with a socket could connect to an abstract or a path AF_UNIX socket of another job (probed). The filter now refuses `socket()` for each family, and `socketpair()` for each type but a stream pair. Also, at most one job that can run repository code (a SCIP indexer job) is alive in a container at a time. The SCIP slot (`withScipIndexerSlot`) gives this today, and the reaper of decision 2 ends each process that a job leaves. `zoekt-index`, `ast-grep` and the broker listen on no UNIX socket. On ABI 6 or later, the wrapper also sets `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` and `LANDLOCK_SCOPE_SIGNAL`. A change that runs two SCIP jobs at once needs ABI 6 or a change to this ADR.
 
 ### 7. No tenant data in argv
 
