@@ -173,7 +173,15 @@ export async function activateRepositoryIngestionRequest(
           indexingStepTotal: null,
           indexingStepKey: null,
         })
-        .where(eq(repositories.id, input.repositoryId))
+        .where(
+          and(
+            eq(repositories.id, input.repositoryId),
+            // A delete marks the row `unindexing` before it purges codesearch
+            // and deletes the row. The mark wins: an activation never
+            // changes it back.
+            sql`${repositories.indexingStatus} is distinct from 'unindexing'`,
+          ),
+        )
     return requestId
   })
 }

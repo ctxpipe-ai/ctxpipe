@@ -25,7 +25,13 @@ import { organizations } from "../db/schema/auth.js"
 import { repositories } from "../db/schema/repositories.js"
 import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
 import { DEFAULT_CHECKOUT_KEY } from "../models/repositories.js"
+import {
+  activateRepositoryIngestionRequest,
+  prepareRepositoryIngestionRequest,
+} from "../models/repository-ingestion-requests.js"
+import { ow } from "../openworkflow/client.js"
 import { repositoryDeletion } from "../openworkflow/workflows/repository-deletion.js"
+import { repositoryIngestionOrchestrator } from "../openworkflow/workflows/repository-ingestion-orchestrator.js"
 import {
   deleteRepositoryWithCodesearchData,
   purgeOrgDataBeforeAuthDelete,
@@ -472,6 +478,43 @@ describe("the delete paths of a repository", () => {
     ).toEqual({ found: true, deleted: true })
     expect(await readRepository(orgId, repo.id)).toBeNull()
     expect(existsSync(repo.file)).toBe(false)
+  })
+})
+
+describe("an ingestion that activates during a delete", () => {
+  it("leaves the mark of the delete, and the delete removes the row and the data", async () => {
+    const repo = await seedRepository(orgId)
+    const input = { orgId, repositoryId: repo.id }
+    const request = await prepareRepositoryIngestionRequest(input)
+    // A pending run: no worker of this test claims it.
+    const owner = await ow.runWorkflow(
+      repositoryIngestionOrchestrator.spec,
+      { ...input, requestId: request.requestId },
+      { idempotencyKey: request.requestId },
+    )
+    try {
+      const result = await deleteRepositoryWithCodesearchData(
+        input,
+        async (name, run) => {
+          // The pending ingestion activates after the mark, before the purge.
+          if (name === "purge-codesearch") {
+            await activateRepositoryIngestionRequest(
+              { ...input, requestId: request.requestId },
+              owner.workflowRun.id,
+            )
+            expect(await readRepository(orgId, repo.id)).toEqual({
+              indexingStatus: "unindexing",
+            })
+          }
+          return run()
+        },
+      )
+      expect(result).toEqual({ found: true, deleted: true })
+      expect(await readRepository(orgId, repo.id)).toBeNull()
+      expect(existsSync(repo.file)).toBe(false)
+    } finally {
+      await owner.cancel().catch(() => undefined)
+    }
   })
 })
 

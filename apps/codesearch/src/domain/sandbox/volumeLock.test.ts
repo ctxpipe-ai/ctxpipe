@@ -95,11 +95,11 @@ describe("the volume lock", () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
 
-    const second = createVolumeLock(path)
-    let secondLocked = false
-    void second.lock().then(() => (secondLocked = true))
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(secondLocked).toBe(false)
+    // A one-shot probe, so no waiting process stays: `flock --nonblock` ends
+    // with exit 1 while the lock is held.
+    await expect(
+      promisify(execFile)("flock", ["--nonblock", "--exclusive", path, "true"]),
+    ).rejects.toMatchObject({ code: 1 })
   })
 
   it("gives the descriptor of the lock to no later child of the holder", async () => {
