@@ -19,6 +19,7 @@ import {
   phaseZoekt,
   publishMergedScipIndex,
   writeMergedScipIndex,
+  requireIndexableRepository,
 } from "./phases.js"
 
 type IndexRepoResult = {
@@ -127,6 +128,7 @@ async function cloneAndIndexRepositoryInner(
   input: IndexInput,
 ): Promise<IndexRepoResult> {
   const ctx = toPhaseContext(input)
+  await requireIndexableRepository(ctx)
   const checkout = await phaseCloneCheckout(ctx, {
     targetHash: input.targetHash,
     fromHash: input.fromHash,

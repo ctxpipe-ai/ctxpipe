@@ -11,6 +11,7 @@ type AccessibleRepository = {
   name: string
   gitUrl: string
   publishedCheckoutKey?: string
+  indexingStatus?: string | null
 }
 
 type IndexableRepository = AccessibleRepository & {
@@ -34,6 +35,7 @@ export async function getAccessibleRepository(
         name: repositories.name,
         gitUrl: repositories.gitUrl,
         publishedCheckoutKey: publishedRepositoryCheckoutKey(),
+        indexingStatus: repositories.indexingStatus,
       })
       .from(repositories)
       .where(and(eq(repositories.id, repoId), eq(repositories.orgId, orgId)))
@@ -45,6 +47,11 @@ export async function getAccessibleRepository(
   })
 }
 
+/**
+ * The repository with the checkout row, or null when the repository is gone
+ * or marked for deletion. Read it under the index lock of the repository:
+ * a purge waits for each index operation that holds the lock.
+ */
 export async function getIndexableRepository(
   db: NonNullable<AppEnv["Variables"]["db"]>,
   repoId: string,
@@ -71,7 +78,16 @@ export async function getIndexableRepository(
           eq(repositoryCheckouts.checkoutKey, checkoutKey),
         ),
       )
-      .where(and(eq(repositories.id, repoId), eq(repositories.orgId, orgId)))
+      .where(
+        and(
+          eq(repositories.id, repoId),
+          eq(repositories.orgId, orgId),
+          // The backend marks a repository `unindexing` before it purges the
+          // data. An index operation that starts after the mark must not
+          // write new data.
+          sql`${repositories.indexingStatus} is distinct from 'unindexing'`,
+        ),
+      )
       .limit(1)
     if (!row || row.orgId !== orgId) {
       return null

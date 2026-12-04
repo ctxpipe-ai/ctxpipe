@@ -13,7 +13,6 @@ import { conversations } from "../db/schema/conversations.js"
 import { objects } from "../db/schema/objects.js"
 import { repositories } from "../db/schema/repositories.js"
 import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
-import { formatUnknownError } from "../db/transientDbRetry.js"
 import { codesearchBaseUrl } from "../lib/agentToolRuntime.js"
 import {
   TransientHttpError,
@@ -60,10 +59,12 @@ function logDeletionPhase(
 }
 
 /**
- * Removes Zoekt shards and repo-cache files for a repository. Best-effort;
- * logs and continues if codesearch is unreachable.
+ * Removes the codesearch data of a repository: its clones, caches and Zoekt
+ * shards. Codesearch purges only a repository whose row it can read in the
+ * organization of the token, so the row must exist. A failure throws: the
+ * caller keeps the row, and a retry purges again.
  */
-export async function notifyCodesearchRepositoryDeleted(params: {
+async function purgeCodesearchRepository(params: {
   orgId: string
   repositoryId: string
   zoektRepoId: number
@@ -71,69 +72,117 @@ export async function notifyCodesearchRepositoryDeleted(params: {
   assertNotInOrgDbContext()
   const url = `${codesearchBaseUrl()}/${params.repositoryId}/purge`
   const codesearchStarted = Date.now()
-  try {
-    const res = await withTransientHttpRetry(
-      async () => {
-        const token = await mintCodesearchPurgeJwt(
-          params.orgId,
-          params.repositoryId,
+  const res = await withTransientHttpRetry(
+    async () => {
+      const token = await mintCodesearchPurgeJwt(
+        params.orgId,
+        params.repositoryId,
+      )
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ zoektRepoId: params.zoektRepoId }),
+      })
+      if ([502, 503, 504].includes(response.status)) {
+        await response.text().catch(() => "")
+        throw new TransientHttpError(
+          `codesearch purge transient ${response.status}`,
+          response.status,
         )
-        const response = await fetch(url, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            zoektRepoId: params.zoektRepoId,
-          }),
-        })
-        if ([502, 503, 504].includes(response.status)) {
-          await response.text().catch(() => "")
-          throw new TransientHttpError(
-            `codesearch purge transient ${response.status}`,
-            response.status,
-          )
-        }
-        return response
-      },
-      { retries: 10, baseDelayMs: 200, maxDelayMs: 30_000 },
+      }
+      return response
+    },
+    { retries: 10, baseDelayMs: 200, maxDelayMs: 30_000 },
+  )
+  if (!res.ok) {
+    const text = await res.text().catch(() => "")
+    throw new Error(
+      `codesearch purge failed (${res.status}): ${text.slice(0, 500)}`,
     )
-    if (!res.ok) {
-      const text = await res.text().catch(() => "")
-      log.error({
-        step: "repositoryDeletion.codesearch_purge",
-        message: "repositoryDeletion: codesearch purge failed",
-        repositoryId: params.repositoryId,
-        "upstream.status_code": res.status,
-        body: text.slice(0, 500),
-      })
-    } else {
-      logDeletionPhase("repositoryDeletion.codesearch", codesearchStarted, {
-        repositoryId: params.repositoryId,
-        zoektRepoId: params.zoektRepoId,
-      })
-    }
-  } catch (e) {
-    log.error({
-      step: "repositoryDeletion.codesearch_purge_request",
-      message: "repositoryDeletion: codesearch purge request failed",
-      repositoryId: params.repositoryId,
-      error: formatUnknownError(e),
-    })
   }
+  logDeletionPhase("repositoryDeletion.codesearch", codesearchStarted, {
+    repositoryId: params.repositoryId,
+    zoektRepoId: params.zoektRepoId,
+  })
+}
+
+/**
+ * Marks the repository `unindexing` and reads the Zoekt id of its published
+ * checkout. In that state the backend starts no index run and codesearch
+ * refuses each index phase, so no index writes after the purge. Must run
+ * inside {@link withOrgDbContext}.
+ */
+async function markRepositoryForDeletion(params: {
+  orgId: string
+  repositoryId: string
+}): Promise<{ found: boolean; zoektRepoId: number | null }> {
+  const db = getOrgDb()
+  const where = and(
+    eq(repositories.id, params.repositoryId),
+    eq(repositories.orgId, params.orgId),
+  )
+  const marked = await db
+    .update(repositories)
+    .set({
+      indexReady: false,
+      indexingStatus: "unindexing",
+      indexingReason: null,
+      indexingStep: null,
+      indexingStepTotal: null,
+      indexingStepKey: null,
+      updatedAt: new Date(),
+    })
+    .where(where)
+  if (!marked.rowCount) return { found: false, zoektRepoId: null }
+  const [checkout] = await db
+    .select({ zoektRepoId: repositoryCheckouts.zoektRepoId })
+    .from(repositoryCheckouts)
+    .where(
+      and(
+        eq(repositoryCheckouts.repositoryId, params.repositoryId),
+        eq(repositoryCheckouts.orgId, params.orgId),
+        eq(repositoryCheckouts.checkoutKey, DEFAULT_CHECKOUT_KEY),
+      ),
+    )
+    .limit(1)
+  return { found: true, zoektRepoId: checkout?.zoektRepoId ?? null }
+}
+
+/** Runs one named step of a delete: a durable workflow step, or at once. */
+type DeletionStep = <T>(name: string, run: () => Promise<T>) => Promise<T>
+
+/**
+ * Deletes a repository row and its codesearch data, in the one order of each
+ * delete path: mark the repository `unindexing`, purge codesearch while the
+ * row exists, then delete the row. Codesearch purges only a repository row
+ * of the organization of the token. A failed purge throws and keeps the row,
+ * so a retry runs the same order. Call it outside an org SQL transaction.
+ */
+export async function deleteRepositoryWithCodesearchData(
+  params: { orgId: string; repositoryId: string },
+  step: DeletionStep = (_name, run) => run(),
+): Promise<{ found: boolean; deleted: boolean }> {
+  assertNotInOrgDbContext()
+  const marked = await step("mark-unindexing", () =>
+    withOrgDbContext(params.orgId, () => markRepositoryForDeletion(params)),
+  )
+  if (!marked.found) return { found: false, deleted: false }
+  const { zoektRepoId } = marked
+  if (zoektRepoId != null && zoektRepoId > 0)
+    await step("purge-codesearch", () =>
+      purgeCodesearchRepository({ ...params, zoektRepoId }),
+    )
+  const deleted = await step("delete-row", () =>
+    withOrgDbContext(params.orgId, () => deleteRepositoryRowPostgres(params)),
+  )
+  return { found: true, deleted }
 }
 
 type RepositoryDeletionPrepareResult = {
   found: boolean
-  zoektRepoId: number | null
-  stats: RetractionStats
-}
-
-type RepositoryPostgresPurgeResult = {
-  deleted: boolean
-  alreadyGone: boolean
-  zoektRepoId: number | null
   stats: RetractionStats
 }
 
@@ -159,18 +208,8 @@ export async function prepareRepositoryDeletionPostgres(params: {
   const db = getOrgDb()
   const lookupStarted = Date.now()
   const [row] = await db
-    .select({
-      id: repositories.id,
-      zoektRepoId: repositoryCheckouts.zoektRepoId,
-    })
+    .select({ id: repositories.id })
     .from(repositories)
-    .innerJoin(
-      repositoryCheckouts,
-      and(
-        eq(repositoryCheckouts.repositoryId, repositories.id),
-        eq(repositoryCheckouts.checkoutKey, DEFAULT_CHECKOUT_KEY),
-      ),
-    )
     .where(
       and(
         eq(repositories.id, params.repositoryId),
@@ -186,16 +225,11 @@ export async function prepareRepositoryDeletionPostgres(params: {
       repositoryId: params.repositoryId,
       durationMs: Date.now() - lookupStarted,
     })
-    return {
-      found: false,
-      zoektRepoId: null,
-      stats: emptyStats(),
-    }
+    return { found: false, stats: emptyStats() }
   }
 
   logDeletionPhase("repositoryDeletion.lookup", lookupStarted, {
     repositoryId: params.repositoryId,
-    zoektRepoId: row.zoektRepoId,
   })
 
   const evidenceStarted = Date.now()
@@ -209,18 +243,14 @@ export async function prepareRepositoryDeletionPostgres(params: {
     ...stats,
   })
 
-  return {
-    found: true,
-    zoektRepoId: row.zoektRepoId,
-    stats,
-  }
+  return { found: true, stats }
 }
 
 /**
  * Deletes the repository row (cascades checkouts). Idempotent when already gone.
  * Must run inside {@link withOrgDbContext}.
  */
-export async function deleteRepositoryRowPostgres(params: {
+async function deleteRepositoryRowPostgres(params: {
   orgId: string
   repositoryId: string
 }): Promise<boolean> {
@@ -253,47 +283,20 @@ export async function deleteRepositoryRowPostgres(params: {
 }
 
 /**
- * Postgres-only repository purge: evidence reconciliation + delete repo row.
- * Must run inside {@link withOrgDbContext}. Does not touch codesearch.
- */
-export async function purgeRepositoryPostgres(params: {
-  orgId: string
-  repositoryId: string
-}): Promise<RepositoryPostgresPurgeResult> {
-  const prepared = await prepareRepositoryDeletionPostgres(params)
-  if (!prepared.found) {
-    return {
-      deleted: false,
-      alreadyGone: true,
-      zoektRepoId: null,
-      stats: prepared.stats,
-    }
-  }
-
-  const deleted = await deleteRepositoryRowPostgres(params)
-  return {
-    deleted,
-    alreadyGone: false,
-    zoektRepoId: prepared.zoektRepoId,
-    stats: prepared.stats,
-  }
-}
-
-/**
  * Wipes all org-scoped product data before Better Auth removes the organization
  * row.
  *
  * Call it outside an org SQL transaction: it opens its own
  * ({@link withOrgDbContext}, with {@link getOrgDb} for all queries and
- * deletes), and then queues a workflow and calls codesearch. The codesearch disk cleanup is
- * best-effort and runs after the Postgres deletes. The worker deletes the
- * ClickHouse rows of the knowledge plane (`knowledge-purge`): this function
- * queues that purge after the Postgres deletes.
+ * deletes), and then queues a workflow and calls codesearch. Each repository
+ * goes through {@link deleteRepositoryWithCodesearchData}. The worker deletes
+ * the ClickHouse rows of the knowledge plane (`knowledge-purge`): this
+ * function queues that purge after the Postgres deletes.
  */
 export async function purgeOrgDataBeforeAuthDelete(
   orgId: string,
 ): Promise<void> {
-  const prepared = await withOrgDbContext(orgId, async () => {
+  const repoIds = await withOrgDbContext(orgId, async () => {
     const db = getOrgDb()
     const [orgRow] = await db
       .select({ slug: organizations.slug })
@@ -301,30 +304,14 @@ export async function purgeOrgDataBeforeAuthDelete(
       .where(eq(organizations.id, orgId))
       .limit(1)
     if (!orgRow) return null
-
-    const repoRows = await db
-      .select({
-        id: repositories.id,
-        zoektRepoId: repositoryCheckouts.zoektRepoId,
-      })
+    const rows = await db
+      .select({ id: repositories.id })
       .from(repositories)
-      .innerJoin(
-        repositoryCheckouts,
-        and(
-          eq(repositoryCheckouts.repositoryId, repositories.id),
-          eq(repositoryCheckouts.checkoutKey, DEFAULT_CHECKOUT_KEY),
-        ),
-      )
       .where(eq(repositories.orgId, orgId))
-
-    await db.delete(claims).where(eq(claims.orgId, orgId))
-    await db.delete(objects).where(eq(objects.orgId, orgId))
-    await db.delete(conversations).where(eq(conversations.orgId, orgId))
-    await db.delete(repositories).where(eq(repositories.orgId, orgId))
-    return { repoRows }
+    return rows.map((row) => row.id)
   })
 
-  if (!prepared) {
+  if (!repoIds) {
     log.error({
       step: "purgeOrgDataBeforeAuthDelete",
       message: "purgeOrgDataBeforeAuthDelete: organization not found",
@@ -333,18 +320,23 @@ export async function purgeOrgDataBeforeAuthDelete(
     return
   }
 
+  // Each repository in the order of each delete path: codesearch purges a
+  // repository only while its row exists. A failed purge fails the hook, so
+  // the organization row stays, and a retry of the delete goes on.
+  for (const repositoryId of repoIds)
+    await deleteRepositoryWithCodesearchData({ orgId, repositoryId })
+
+  await withOrgDbContext(orgId, async () => {
+    const db = getOrgDb()
+    await db.delete(claims).where(eq(claims.orgId, orgId))
+    await db.delete(objects).where(eq(objects.orgId, orgId))
+    await db.delete(conversations).where(eq(conversations.orgId, orgId))
+  })
+
   // A failed enqueue fails the hook, so the organization row stays, and a
   // retry of the delete queues the purge again. A dynamic import: the
   // OpenWorkflow client connects when it loads, and it needs DATABASE_URL.
   const { enqueueKnowledgePurge } =
     await import("../openworkflow/enqueue-knowledge-purge.js")
   await enqueueKnowledgePurge({ orgId, workspaceId: null })
-
-  for (const r of prepared.repoRows) {
-    await notifyCodesearchRepositoryDeleted({
-      orgId,
-      repositoryId: r.id,
-      zoektRepoId: r.zoektRepoId,
-    })
-  }
 }

@@ -173,6 +173,7 @@ const purgeRepositoryRoute = createRoute({
     },
     400: { description: "Invalid request" },
     403: { description: "Access denied" },
+    503: { description: "Database not available" },
   },
 })
 
@@ -542,10 +543,17 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     if (body.zoektRepoId <= 0) {
       return c.json({ error: "Invalid zoektRepoId" }, 400)
     }
-    // The backend purges after the row is deleted, so the row can be gone.
-    // The data of a repository is under its organization and its id, and
-    // the purge token (checked above) names both.
+    const db = c.get("db")
+    if (!db) return c.json({ error: "Database not configured" }, 503)
+    // The purge waits for each running index operation of the repository.
     return withRepositoryPurgeOperation(repoId, async () => {
+      // The backend marks the row `unindexing`, purges, and then deletes the
+      // row. A purge of a repository that is not in the organization of the
+      // token, or that is not marked for deletion, keeps the data.
+      const repo = await getAccessibleRepository(db, repoId, auth.orgId)
+      if (repo?.indexingStatus !== "unindexing") {
+        return c.json({ error: "Repository is not marked for deletion" }, 403)
+      }
       await purgeRepositoryFromDisk({
         orgId: auth.orgId,
         repoId,

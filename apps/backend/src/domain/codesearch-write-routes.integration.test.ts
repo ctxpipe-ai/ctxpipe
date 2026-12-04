@@ -4,8 +4,10 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { config } from "dotenv"
-import { inArray } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
 import { initLogger } from "evlog"
+import { http, HttpResponse } from "msw"
+import { setupServer } from "msw/node"
 import {
   afterAll,
   beforeAll,
@@ -18,13 +20,22 @@ import {
 
 import { signUpstreamJwt } from "../auth/upstreamJwt.js"
 import { parseEnv } from "../config/env.js"
-import { closeDb, initDb, withOrgDbContext } from "../db/client.js"
+import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
+import { organizations } from "../db/schema/auth.js"
 import { repositories } from "../db/schema/repositories.js"
+import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
+import { DEFAULT_CHECKOUT_KEY } from "../models/repositories.js"
+import { repositoryDeletion } from "../openworkflow/workflows/repository-deletion.js"
+import {
+  deleteRepositoryWithCodesearchData,
+  purgeOrgDataBeforeAuthDelete,
+} from "./repositoryDeletion.js"
 
 // The codesearch routes that change the data of a repository, with the real
 // codesearch app, the real database and the tokens of the backend signer.
 // Each change of data needs a service token whose subject names the
-// operation and the repository, with no Workspace scope.
+// operation and the repository, with no Workspace scope. The delete paths of
+// the backend reach the same codesearch app through msw.
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
 config({ path: resolve(__dirname, "../../.env.local") })
@@ -37,12 +48,14 @@ const { data } = await vi.hoisted(async () => {
   const data = await mkdtemp(join(tmpdir(), "codesearch-write-routes-"))
   vi.stubEnv("REPO_CACHE_DIR", join(data, "repo-cache"))
   vi.stubEnv("ZOEKT_INDEX_DIR", join(data, "zoekt-index"))
+  vi.stubEnv("CODESEARCH_URL", "http://codesearch.test")
   return { data }
 })
 
 const suffix = `${Date.now()}_${Math.random().toString(36).slice(2)}`
 const orgId = `org_test_cs_writes_${suffix}`
 const otherOrgId = `org_test_cs_writes_other_${suffix}`
+const deletedOrgId = `org_test_cs_writes_deleted_${suffix}`
 // The ids of codesearch routes are base32: `repo_[a-z2-7]+`.
 const base32 = (text: string) => text.toLowerCase().replace(/[^a-z2-7]/g, "a")
 const target = `repo_target${base32(suffix)}`
@@ -78,11 +91,75 @@ function post(path: string, bearer: string, body: unknown) {
 /** A file in the folder of the target repository: the data of a purge. */
 const marker = () => join(scopeDir(orgId, target), "marker")
 
+function setIndexingStatus(id: string, status: "unindexing" | null) {
+  return withOrgDbContext(orgId, (db) =>
+    db
+      .update(repositories)
+      .set({ indexingStatus: status })
+      .where(eq(repositories.id, id)),
+  )
+}
+
+let seeded = 0
+/** A repository with a published checkout and a file of codesearch data. */
+async function seedRepository(org: string) {
+  seeded += 1
+  const id = `repo_seed${seeded === 1 ? "" : "b".repeat(seeded)}${base32(suffix)}`
+  await withOrgDbContext(org, async (db) => {
+    await db.insert(repositories).values({
+      id,
+      orgId: org,
+      name: id,
+      gitUrl: `https://example.invalid/${id}.git`,
+    })
+    await db.insert(repositoryCheckouts).values({
+      id: `checkout_${id}`,
+      orgId: org,
+      repositoryId: id,
+      checkoutKey: DEFAULT_CHECKOUT_KEY,
+    })
+  })
+  const file = join(scopeDir(org, id), "marker")
+  await mkdir(scopeDir(org, id), { recursive: true })
+  await writeFile(file, "data")
+  return { id, file }
+}
+
+function readRepository(org: string, id: string) {
+  return withOrgDbContext(org, async (db) => {
+    const [row] = await db
+      .select({ indexingStatus: repositories.indexingStatus })
+      .from(repositories)
+      .where(and(eq(repositories.id, id), eq(repositories.orgId, org)))
+    return row ?? null
+  })
+}
+
+const codesearch = setupServer(
+  http.post("http://codesearch.test/:repoId/purge", ({ request }) =>
+    app.request(new URL(request.url).pathname, {
+      method: "POST",
+      headers: request.headers,
+      body: request.body,
+      duplex: "half",
+    } as RequestInit),
+  ),
+)
+
 beforeAll(async () => {
   const databaseUrl = process.env.DATABASE_URL
   if (!databaseUrl) throw new Error("DATABASE_URL is required")
   if (!process.env.AUTH_SECRET) throw new Error("AUTH_SECRET is required")
   initDb(databaseUrl)
+  codesearch.listen({ onUnhandledFrame: "error" })
+  await getSystemDb()
+    .insert(organizations)
+    .values({
+      id: deletedOrgId,
+      name: deletedOrgId,
+      slug: deletedOrgId.replaceAll("_", "-"),
+      createdAt: new Date(),
+    })
   for (const [org, id] of [
     [orgId, target],
     [orgId, linked],
@@ -120,9 +197,16 @@ beforeEach(async () => {
 })
 
 afterAll(async () => {
+  codesearch.close()
   await withOrgDbContext(orgId, (db) =>
-    db.delete(repositories).where(inArray(repositories.id, [target, linked])),
+    db.delete(repositories).where(eq(repositories.orgId, orgId)),
   )
+  await withOrgDbContext(deletedOrgId, (db) =>
+    db.delete(repositories).where(eq(repositories.orgId, deletedOrgId)),
+  )
+  await getSystemDb()
+    .delete(organizations)
+    .where(inArray(organizations.id, [deletedOrgId]))
   await closeDb()
   await rm(data, { recursive: true, force: true })
   vi.unstubAllEnvs()
@@ -130,6 +214,9 @@ afterAll(async () => {
 
 describe("the purge of a repository", () => {
   const body = { zoektRepoId: 7 }
+  // The backend marks the row `unindexing` before it purges.
+  beforeAll(() => setIndexingStatus(target, "unindexing"))
+  afterAll(() => setIndexingStatus(target, null))
 
   it.each([
     {
@@ -196,6 +283,14 @@ describe("the purge of a repository", () => {
       }),
     },
     {
+      name: "a purge token of another organization",
+      claims: () => ({
+        sub: `repo-purge:${target}`,
+        orgId: otherOrgId,
+        principal: "service" as const,
+      }),
+    },
+    {
       name: "a Workspace token of another organization",
       claims: () => ({
         sub: `repo:${target}`,
@@ -211,22 +306,23 @@ describe("the purge of a repository", () => {
     expect(existsSync(marker())).toBe(true)
   })
 
-  it("keeps the data of the repository for a purge token of another organization", async () => {
-    // The backend purges after it deletes the row, and codesearch cannot see
-    // a row of another organization: it cannot tell this token from the
-    // purge of a deleted repository. The purge removes only the data under
-    // the organization of the token, so the data of this repository stays.
-    const response = await post(
-      `/${target}/purge`,
-      await token({
-        sub: `repo-purge:${target}`,
-        orgId: otherOrgId,
-        principal: "service",
-      }),
-      body,
-    )
-    expect(response.status).toBe(200)
-    expect(existsSync(marker())).toBe(true)
+  it("keeps the data of a repository that is not marked for deletion", async () => {
+    await setIndexingStatus(target, null)
+    try {
+      const response = await post(
+        `/${target}/purge`,
+        await token({
+          sub: `repo-purge:${target}`,
+          orgId,
+          principal: "service",
+        }),
+        body,
+      )
+      expect(response.status).toBe(403)
+      expect(existsSync(marker())).toBe(true)
+    } finally {
+      await setIndexingStatus(target, "unindexing")
+    }
   })
 
   it("purges the repository with the purge token of the backend", async () => {
@@ -306,4 +402,80 @@ describe("the index and GC routes of a repository", () => {
       })
     },
   )
+})
+
+describe("an index phase of a repository that is marked for deletion", () => {
+  it("refuses the phase, so that no index writes after the purge", async () => {
+    const repo = await seedRepository(orgId)
+    const phase = async () =>
+      (
+        await post(
+          `/${repo.id}/index/detect-languages`,
+          await token({
+            sub: `repo-index:${repo.id}`,
+            orgId,
+            principal: "service",
+          }),
+          { ingestMode: "full" },
+        )
+      ).status
+    expect(await phase()).not.toBe(404)
+    await setIndexingStatus(repo.id, "unindexing")
+    expect(await phase()).toBe(404)
+  })
+})
+
+describe("the delete paths of a repository", () => {
+  it("the deletion workflow removes the row and the codesearch data", async () => {
+    // The workflow reads the organization row.
+    const repo = await seedRepository(deletedOrgId)
+    const result = await repositoryDeletion.fn({
+      input: { orgId: deletedOrgId, repositoryId: repo.id },
+      step: { run: (_: unknown, work: () => unknown) => work() } as never,
+      version: null,
+      run: { id: `run_${repo.id}` } as never,
+    })
+    expect(result).toMatchObject({ deleted: true })
+    expect(await readRepository(deletedOrgId, repo.id)).toBeNull()
+    expect(existsSync(repo.file)).toBe(false)
+  })
+
+  it("the delete of an organization removes each row and its codesearch data", async () => {
+    const repos = [
+      await seedRepository(deletedOrgId),
+      await seedRepository(deletedOrgId),
+    ]
+    await purgeOrgDataBeforeAuthDelete(deletedOrgId)
+    for (const repo of repos) {
+      expect(await readRepository(deletedOrgId, repo.id)).toBeNull()
+      expect(existsSync(repo.file)).toBe(false)
+    }
+  })
+
+  it("keeps the row, marked for deletion, when the purge fails, and a retry purges", async () => {
+    const repo = await seedRepository(orgId)
+    codesearch.use(
+      http.post(
+        "http://codesearch.test/:repoId/purge",
+        () => HttpResponse.json({ error: "failed" }, { status: 500 }),
+        { once: true },
+      ),
+    )
+    await expect(
+      deleteRepositoryWithCodesearchData({ orgId, repositoryId: repo.id }),
+    ).rejects.toThrow(/codesearch purge failed \(500\)/)
+    expect(await readRepository(orgId, repo.id)).toEqual({
+      indexingStatus: "unindexing",
+    })
+    expect(existsSync(repo.file)).toBe(true)
+
+    expect(
+      await deleteRepositoryWithCodesearchData({
+        orgId,
+        repositoryId: repo.id,
+      }),
+    ).toEqual({ found: true, deleted: true })
+    expect(await readRepository(orgId, repo.id)).toBeNull()
+    expect(existsSync(repo.file)).toBe(false)
+  })
 })
