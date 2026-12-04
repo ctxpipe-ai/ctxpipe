@@ -120,17 +120,28 @@ export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
       )
     refuseControlCharacters(job)
     const uid = await pool.take(job.kind, job.orgId)
-    let result = await runJob(binary, job, uid, stopped).catch(
-      (error: unknown) =>
-        error instanceof Error ? error : new Error(String(error)),
-    )
-    // The uid stays out of the pool: processes of it can be left.
-    if (!(result instanceof SandboxFatalError))
-      await giveBackToRoot(job.write).catch((error: unknown) => {
-        result = new SandboxFatalError(
-          `the walk back to root failed for job uid ${uid}: ${error instanceof Error ? error.message : String(error)}`,
-        )
-      })
+    // The stop waits for each job from here: its walks and its wrapper. No
+    // await comes between this check and the entry in `jobsInFlight`.
+    if (stopRequested) {
+      pool.give(uid)
+      throw new SandboxStoppingError()
+    }
+    const work = (async () => {
+      let result = await runJob(binary, job, uid, stopped).catch(
+        (error: unknown) =>
+          error instanceof Error ? error : new Error(String(error)),
+      )
+      // The uid stays out of the pool: processes of it can be left.
+      if (!(result instanceof SandboxFatalError))
+        await giveBackToRoot(job.write).catch((error: unknown) => {
+          result = new SandboxFatalError(
+            `the walk back to root failed for job uid ${uid}: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        })
+      return result
+    })()
+    jobsInFlight.add(work)
+    const result = await work.finally(() => jobsInFlight.delete(work))
     if (result instanceof SandboxFatalError) {
       fatal = result
       return onFatal(result)
@@ -335,6 +346,8 @@ let defaultSandbox: ReturnType<typeof createCheckoutSandbox> | undefined
 let volumeHeld: Promise<void> | undefined
 /** The wrappers that run now. */
 const wrappers = new Set<ChildProcess>()
+/** Each job from the take of its uid to its walk back to root. */
+const jobsInFlight = new Set<Promise<unknown>>()
 /** Set by `stopSandbox`: no new job starts. */
 let stopRequested = false
 let stopping: Promise<void> | undefined
@@ -427,6 +440,9 @@ export function stopSandbox(): Promise<void> {
           }),
       ),
     )
+    // Each job that took its uid ends its walks too: no chown-tree of this
+    // task changes the volume after the lock goes.
+    await Promise.all(jobsInFlight)
     // A process that never took the lock ran no job.
     if (volumeHeld === undefined) return
     const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"]).catch(
