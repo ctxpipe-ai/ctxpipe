@@ -1787,6 +1787,46 @@ describe("runScipIndexer", () => {
     }
   })
 
+  it("does not follow a symlink at vendor/autoload.php out of the checkout", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "php.scip")
+    writeFiles(checkoutPath, {
+      "composer.json": '{ "name": "acme/app" }',
+      "vendor/composer/installed.php": installed("'abc'", phpParser("v4.19.5")),
+    })
+    writeFileSync(join(directory, "autoload.php"), "<?php\n")
+    symlinkSync(
+      join(directory, "autoload.php"),
+      join(checkoutPath, "vendor/autoload.php"),
+    )
+    const info = vi
+      .spyOn(observability.log, "info")
+      .mockImplementation(() => undefined)
+    const spawn = vi.fn()
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
+        indexerId: "php",
+        checkoutPath,
+        shardPath,
+      })
+      expect(spawn).not.toHaveBeenCalled()
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: "codesearch.index.scip.skipped",
+          reason: "no_vendor_directory",
+        }),
+      )
+    } finally {
+      vi.restoreAllMocks()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it("does not pass the service NODE_OPTIONS to indexers", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")

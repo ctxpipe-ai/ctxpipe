@@ -6,7 +6,6 @@ import {
   readFile,
   rename,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises"
 import { availableParallelism } from "node:os"
@@ -36,6 +35,7 @@ import {
 import { withCheckoutLock } from "../repositories/checkoutLock.js"
 import {
   findSymlinksOutsideCheckout,
+  inCheckoutFolder,
   openJobOutputFile,
   readContainedFile,
   readJobOutputFile,
@@ -933,9 +933,10 @@ function skipIndexer(
 async function phpSkipReason(
   checkoutPath: string,
 ): Promise<SkipReason | undefined> {
-  const hasAutoload = await stat(join(checkoutPath, "vendor/autoload.php"))
-    .then((stats) => stats.isFile())
-    .catch(() => false)
+  // lstat in the contained vendor folder: a symlink is not followed.
+  const hasAutoload = await inCheckoutFolder(checkoutPath, "vendor", (dir) =>
+    lstat(join(dir, "autoload.php")).then((stats) => stats.isFile()),
+  ).catch(() => false)
   const installed = hasAutoload
     ? await readContainedFile(
         checkoutPath,
