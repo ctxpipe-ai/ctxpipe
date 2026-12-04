@@ -5,9 +5,11 @@ import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { layoutFilePath } from "../../config/paths.js"
 import { testDataFolder } from "../../test/dataFolders.js"
 import { removeJobTree } from "../../test/jobTrees.js"
 import { buildNoLandlockLauncher } from "../../test/noLandlockLauncher.js"
+import { resetCacheForLayout } from "../repositories/layoutReset.js"
 
 /*
  * ADR-079, decisions 8 and 9: the real start path and the real job path of
@@ -131,10 +133,20 @@ ${body}
 describe("the start of codesearch", () => {
   async function start(prefix: string[]) {
     const port = 39_000 + Math.floor(Math.random() * 1000)
+    const env = childEnv({ PORT: String(port) })
+    // The indexer cache follows the parent of REPO_CACHE_DIR, so each test
+    // file in /data shares it. A start that finds no current layout file
+    // empties it while other files use it. So the folders of this start get
+    // the current layout first, and the start resets nothing.
+    await resetCacheForLayout({
+      markerPath: layoutFilePath(env.REPO_CACHE_DIR),
+      dirs: [env.REPO_CACHE_DIR, env.ZOEKT_INDEX_DIR],
+      token: env.CODESEARCH_DATA_TOKEN,
+    })
     let listened = false
     const result = await runChild(
       [...prefix, "bun", join(src, "server.ts")],
-      childEnv({ PORT: String(port) }),
+      env,
       async () => (listened ||= await listens(port)),
     )
     return { ...result, listened }
