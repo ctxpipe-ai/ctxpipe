@@ -382,13 +382,14 @@ export async function runStructuralSearch(input: {
   // request text goes into argv (ADR-079, decision 7). It searches the whole
   // checkout, and the filter of the job keeps the paths and the globs.
   const single = metavariable(input.pattern)
-  if (
-    single &&
-    input.lang !== undefined &&
-    !(AST_GREP_LANGUAGES as readonly string[]).includes(input.lang)
-  )
+  // A name or an alias of ast-grep goes into argv as its own canonical name.
+  const lang =
+    input.lang === undefined
+      ? undefined
+      : (astGrepLanguage(input.lang) ?? input.lang)
+  if (single && input.lang !== undefined && !astGrepLanguage(input.lang))
     throw new StructuralSearchInputError(
-      `A pattern of one metavariable takes only one of these languages: ${AST_GREP_LANGUAGES.join(", ")}`,
+      `A pattern of one metavariable takes only one of these languages, or an alias of ast-grep for one: ${AST_GREP_LANGUAGES.join(", ")}`,
     )
   const scopeGid = await prepareRepositoryScope(input.orgId, input.repoId)
   // The job cannot replace the job folder: its parent is root's.
@@ -403,10 +404,10 @@ export async function runStructuralSearch(input: {
       : { from: single.fixed.replace(/^\$+/, ""), to: single.name }
   try {
     const scope = ruleScope(input.globs ?? [])
-    if (!single && input.lang) {
+    if (!single && lang) {
       await writeFile(
         join(jobDir, "rules.yml"),
-        astGrepRule(input.pattern, input.lang, scope),
+        astGrepRule(input.pattern, lang, scope),
       )
     } else if (!single) {
       await mkdir(join(jobDir, "check"))
@@ -421,6 +422,7 @@ export async function runStructuralSearch(input: {
     if (filter) await writeFile(join(jobDir, "filter.cjs"), filter)
     const argv = buildAstGrepArgv({
       ...input,
+      lang,
       rules: join(jobDir, "rules.yml"),
       noIgnore: (input.globs ?? []).some((glob) => !glob.startsWith("!"))
         ? "all"
@@ -467,6 +469,39 @@ export async function runStructuralSearch(input: {
   } finally {
     await removeTree(jobDir)
   }
+}
+
+/**
+ * The canonical name of a language of ast-grep 0.51.3, the version of the
+ * image, for a name or an alias in any letter case, as `--lang` takes them.
+ */
+function astGrepLanguage(name: string): string | undefined {
+  const lower = name.toLowerCase()
+  if ((AST_GREP_LANGUAGES as readonly string[]).includes(lower)) return lower
+  return Object.hasOwn(AST_GREP_ALIASES, lower)
+    ? AST_GREP_ALIASES[lower]
+    : undefined
+}
+
+/** The aliases that ast-grep 0.51.3 takes for `--lang` (probed in the image). */
+const AST_GREP_ALIASES: Record<string, string> = {
+  cc: "cpp",
+  "c++": "cpp",
+  cxx: "cpp",
+  cs: "csharp",
+  ex: "elixir",
+  golang: "go",
+  hs: "haskell",
+  js: "javascript",
+  jsx: "javascript",
+  kt: "kotlin",
+  md: "markdown",
+  py: "python",
+  rb: "ruby",
+  rs: "rust",
+  sol: "solidity",
+  ts: "typescript",
+  yml: "yaml",
 }
 
 /**

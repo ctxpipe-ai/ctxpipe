@@ -619,6 +619,35 @@ describe("a search of one metavariable", () => {
     ).rejects.toBeInstanceOf(StructuralSearchInputError)
   })
 
+  // ast-grep takes aliases such as `js` and `py`, in any letter case.
+  it.each([
+    ["js", "javascript"],
+    ["Py", "python"],
+    ["yml", "yaml"],
+  ])(
+    "takes the alias %s of ast-grep, and gives ast-grep the name %s",
+    async (alias, name) => {
+      const checkoutPath = newCheckout()
+      await mkdir(checkoutPath)
+      const calls = stubBunSpawnWithNode()
+      try {
+        await runStructuralSearch({
+          ...repo,
+          checkoutPath,
+          pattern: "$A",
+          lang: alias,
+          paths: [checkoutPath],
+          limit: 10,
+        })
+        const argv = calls.flat()
+        expect(argv[argv.indexOf("--lang") + 1]).toBe(name)
+        expect(argv).not.toContain(alias)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
   it("searches the whole checkout with a language of ast-grep", async () => {
     const checkoutPath = newCheckout()
     await mkdir(join(checkoutPath, "in"), { recursive: true })
