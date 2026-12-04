@@ -115,7 +115,6 @@ describe("purgeRepositoryFromDisk with a shard store", () => {
     await purgeRepositoryFromDisk({
       orgId: ORG,
       repoId: "repo_p",
-      repoName: "team/app",
       zoektRepoId: 1,
     })
 
@@ -133,7 +132,6 @@ describe("purgeRepositoryFromDisk with a shard store", () => {
       purgeRepositoryFromDisk({
         orgId: ORG,
         repoId: "repo_down",
-        repoName: "team/app",
         zoektRepoId: 2,
       }),
     ).rejects.toThrow()
@@ -229,7 +227,6 @@ describe("read-only shard store (a preview)", () => {
     await purgeRepositoryFromDisk({
       orgId: ORG,
       repoId: "repo_ro",
-      repoName: "team/app",
       zoektRepoId: 4,
     })
 

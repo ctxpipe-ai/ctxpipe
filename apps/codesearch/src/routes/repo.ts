@@ -91,8 +91,6 @@ const indexRequestSchema = z
 const purgeRequestSchema = z
   .object({
     zoektRepoId: z.number().int().positive(),
-    /** Required for service principal when the repository row is already gone. */
-    repoName: z.string().min(1).optional(),
   })
   .openapi("PurgeRepositoryRequest")
 
@@ -174,7 +172,6 @@ const purgeRepositoryRoute = createRoute({
       description: "Disk and index data removed for the repository",
     },
     400: { description: "Invalid request" },
-    404: repositoryNotFoundResponse,
     403: { description: "Access denied" },
   },
 })
@@ -537,8 +534,6 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
   registerIndexPhaseRoutes(app)
 
   app.openapi(purgeRepositoryRoute, async (c) => {
-    const db = c.get("db")
-    if (!db) return c.json({ error: "Database not configured" }, 503)
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
@@ -547,29 +542,16 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     if (body.zoektRepoId <= 0) {
       return c.json({ error: "Invalid zoektRepoId" }, 400)
     }
+    // The backend purges after the row is deleted, so the row can be gone.
+    // The data of a repository is under its organization and its id, and
+    // the purge token (checked above) names both.
     return withRepositoryPurgeOperation(repoId, async () => {
-      const repo = await getAccessibleRepository(db, repoId, auth.orgId)
-      if (repo) {
-        await purgeRepositoryFromDisk({
-          orgId: repo.orgId,
-          repoId: repo.id,
-          repoName: repo.name,
-          zoektRepoId: body.zoektRepoId,
-        })
-        return c.json({ ok: true as const }, 200)
-      }
-      // After Postgres delete commits, the row is gone. The purge token
-      // (checked above) still purges the folders of its organization.
-      if (body.repoName) {
-        await purgeRepositoryFromDisk({
-          orgId: auth.orgId,
-          repoId,
-          repoName: body.repoName,
-          zoektRepoId: body.zoektRepoId,
-        })
-        return c.json({ ok: true as const }, 200)
-      }
-      return c.json(repositoryNotFoundBody, 404)
+      await purgeRepositoryFromDisk({
+        orgId: auth.orgId,
+        repoId,
+        zoektRepoId: body.zoektRepoId,
+      })
+      return c.json({ ok: true as const }, 200)
     })
   })
 

@@ -76,7 +76,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      repoName: "owner/repo",
       zoektRepoId: 42,
     })
 
@@ -111,7 +110,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      repoName: "owner/repo",
       zoektRepoId: 42,
     })
 
@@ -133,7 +131,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      repoName: "owner/repo",
       zoektRepoId: 42,
     })
 
@@ -152,7 +149,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_foo",
-      repoName: "owner/repo",
       zoektRepoId: 42,
     })
 
@@ -166,7 +162,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      repoName: "owner/repo",
       zoektRepoId: 42,
     })
 
@@ -181,14 +176,12 @@ describe("purgeRepositoryFromDisk", () => {
       purgeRepositoryFromDisk({
         orgId: "org_1",
         repoId: "repo_abc",
-        repoName: "owner/repo",
         zoektRepoId: 42,
       }),
     ).resolves.toBeUndefined()
   })
 
   it("removes hot symlinks and pin state for the repo", async () => {
-    const repoName = "owner/repo"
     const basename = `${zoektShardFilePrefix(zoektName())}v16.00000.zoekt`
     await writeFile(join(zoektIndexDir, basename), "cold")
     await pinRepos([{ zoektRepoId: 42, zoektName: zoektName() }], {
@@ -203,7 +196,6 @@ describe("purgeRepositoryFromDisk", () => {
     await purgeRepositoryFromDisk({
       orgId: "org_1",
       repoId: "repo_abc",
-      repoName,
       zoektRepoId: 42,
     })
 

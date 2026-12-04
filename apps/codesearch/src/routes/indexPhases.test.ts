@@ -36,7 +36,10 @@ vi.mock("../domain/repositories/service.js", () => ({
 
 import { registerIndexPhaseRoutes } from "./indexPhases.js"
 
-function createTestApp(workspaceId: string) {
+// The token of an ingestion run: it indexes only `rev:<sha>`.
+const sha = "a".repeat(40)
+
+function createTestApp() {
   const app = new OpenAPIHono<AppEnv>()
   app.use("*", async (c, next) => {
     c.set("db", {} as AppEnv["Variables"]["db"])
@@ -45,7 +48,7 @@ function createTestApp(workspaceId: string) {
       sub: "repo-index:repo_abcdef27",
       orgId: "org_mock123",
       principal: "service",
-      workspaceId,
+      repositoryRevisions: [{ repositoryId: "repo_abcdef27", sha }],
     })
     await next()
   })
@@ -78,13 +81,16 @@ describe("POST /{repoId}/index/clone-checkout checkout isolation", () => {
     })
   })
 
-  it("rejects a checkoutKey that differs from the JWT workspace", async () => {
-    const res = await createTestApp("ws_alpha").request(
+  it("rejects a checkoutKey that differs from the checkout of the token", async () => {
+    const res = await createTestApp().request(
       "/repo_abcdef27/index/clone-checkout",
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ checkoutKey: "ws:ws_beta" }),
+        body: JSON.stringify({
+          targetHash: sha,
+          checkoutKey: `rev:${"b".repeat(40)}`,
+        }),
       },
     )
 
