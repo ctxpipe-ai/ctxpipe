@@ -61,10 +61,17 @@ export async function filesOwnedByJobIds(root: string): Promise<string[]> {
     "-print",
   ])
   // Without DAC_OVERRIDE, root cannot list some folders of other users.
-  // find has tested the folder itself, so only another error fails the scan.
+  // find has tested the folder itself. Other processes of the container
+  // remove their files during the scan, and a removed file has no owner. So
+  // only another error fails the scan.
   const errors = stderr
     .split("\n")
-    .filter((line) => line && !line.endsWith(": Permission denied"))
+    .filter(
+      (line) =>
+        line &&
+        !line.endsWith(": Permission denied") &&
+        !line.endsWith(": No such file or directory"),
+    )
   if (code !== 0 && (code !== 1 || errors.length > 0))
     throw new SandboxSelfTestError(
       `the owner scan of ${root} failed (exit ${code}): ${stderr.trim()}`,
