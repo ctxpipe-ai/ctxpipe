@@ -7,7 +7,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs"
-import { readlink } from "node:fs/promises"
+import { readlink, rename } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -208,6 +208,34 @@ describe("prepareTypeScriptWorkspace", () => {
       await prepared.cleanup()
       expect(existsSync(target)).toBe(targetExists)
     }
+  })
+
+  // The job writes the checkout: it can replace a project folder with a
+  // symlink before the cleanup of the root broker.
+  it("removes nothing out of the checkout when a job replaced a project folder with a symlink", async () => {
+    const outside = checkout({
+      "tsconfig.ctxpipe-scip-standalone.json": "outside\n",
+    })
+    const root = checkout({
+      "tsconfig.json": "{}",
+      "packages/a/tsconfig.json": "{}",
+    })
+    const prepared = await prepareTypeScriptWorkspace(
+      root,
+      await scanTypeScriptWorkspace(root),
+    )
+    await prepared.standaloneConfig("packages/a")
+    await rename(join(root, "packages/a"), join(root, "packages/moved"))
+    symlinkSync(outside, join(root, "packages/a"))
+
+    await prepared.cleanup()
+
+    expect(
+      readFileSync(
+        join(outside, "tsconfig.ctxpipe-scip-standalone.json"),
+        "utf8",
+      ),
+    ).toBe("outside\n")
   })
 
   it("never creates node_modules through a symlink", async () => {

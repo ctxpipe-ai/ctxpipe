@@ -31,8 +31,21 @@ pub fn main(uid: &str) -> i32 {
 /// 2). A crash of codesearch frees the volume lock, but processes of a job
 /// uid can still run. So before the recovery walks any file, this ends the
 /// processes of each job uid that has one, and then checks that no process
-/// of the job uid range is left.
+/// of the job uid range is left. Only then it removes each folder that a
+/// crashed self-test left in /tmp.
 pub fn main_all() -> i32 {
+    let code = end_job_processes();
+    if code != 0 {
+        return code;
+    }
+    match super::self_test::remove_leftovers() {
+        Ok(()) => 0,
+        Err(e) => super::unavailable(e),
+    }
+}
+
+/// Ends the processes of each job uid, and checks that none is left.
+fn end_job_processes() -> i32 {
     // A job can fork while its uid is reaped, but only as its own uid: a few
     // rounds end each uid that a scan found.
     for _ in 0..3 {

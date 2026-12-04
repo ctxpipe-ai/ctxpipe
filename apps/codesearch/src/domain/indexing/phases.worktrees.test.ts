@@ -40,7 +40,6 @@ const { repoCache, zoektIndex } = await vi.hoisted(async () => {
 })
 
 import { testDataFolder } from "../../test/dataFolders.js"
-import { removeJobTree } from "../../test/jobTrees.js"
 import {
   deleteCheckoutFromDisk,
   sweepRepositoryDisk,
@@ -51,6 +50,7 @@ import {
   repoCheckoutsDir,
   repoSharedClonePath,
 } from "../repositories/paths.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import { phaseCloneCheckout } from "./phases.js"
 
@@ -87,8 +87,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await server?.stop()
   await rm(root, { recursive: true, force: true })
-  await removeJobTree(repoCache)
-  await removeJobTree(zoektIndex)
+  await removeJobTrees([repoCache])
+  await removeJobTrees([zoektIndex])
 })
 
 function context(repoId: string, checkoutKey: string) {
@@ -447,6 +447,6 @@ describe("the layout reset and the clone phase", () => {
     await expect(start()).resolves.toEqual({ reset: false })
     const checkout = repoCheckoutPath(ORG, repoId, key)
     expect(await git(["rev-parse", "HEAD"], checkout)).toBe(shas[5])
-    await removeJobTree(own)
+    await removeJobTrees([own])
   })
 })

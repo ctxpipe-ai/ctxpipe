@@ -308,7 +308,6 @@ async function runIndexerSubprocess(
         scopeGid: input.scopeGid,
         read: input.inputs ?? [],
         write,
-        sockets: input.tempDir,
         argv: childArgv(argv, { ...input, cwd: input.checkoutPath }),
         cwd: input.checkoutPath,
         env: {
@@ -319,9 +318,9 @@ async function runIndexerSubprocess(
             : {}),
         },
         rssLimitMb: input.rssLimitMb,
-        collect: () => moveOutputsBack(outputs),
       }),
     )
+    await moveOutputsBack(outputs)
   } catch (error) {
     throw new Error(
       `SCIP indexer "${input.indexerId}" failed in the checkout sandbox (${input.argv.join(" ")}): ${
@@ -422,15 +421,15 @@ async function verifyShard(
  * Indexers with output flags write there directly. TypeScript returns an
  * `issue` when only some of its projects could be indexed.
  *
- * Each indexer runs as root, and it can follow a symlink of the repository
- * to the files of another scope. So `runScipIndexer` skips each indexer for
- * a checkout with a symlink to a path outside it, and writes an empty shard.
- * Zoekt still indexes that checkout: zoekt-index does not follow symlinks.
- * The lock of the checkout (`withCheckoutLock`) holds from the scan until
- * each process of the run has ended, so no other run on the checkout (its
- * TypeScript workspace links, or a job that writes the checkout) adds a link
- * between them, and no broker git command changes the checkout while the
- * indexer can write it. It also locks the checkout against a second task
+ * Each indexer runs in the checkout sandbox, which reads only its checkout
+ * (ADR-079), and each write of the root broker into the checkout is contained
+ * (`inCheckoutFolder`). Python keeps the check of ADR-078 until CTX-1899: it
+ * skips a checkout with a symlink to a path outside it, and writes an empty
+ * shard. The lock of the checkout (`withCheckoutLock`) holds from the scan
+ * until each process of the run has ended, so no other run on the checkout
+ * (its TypeScript workspace links, or a job that writes the checkout) adds a
+ * link between them, and no broker git command changes the checkout while
+ * the indexer can write it. It also locks the checkout against a second task
  * on the same volume. The runs on one checkout start in the order they were
  * requested.
  */
@@ -452,7 +451,10 @@ async function runScipIndexerInCheckout(
 ): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
 
-  const outside = await findSymlinksOutsideCheckout(input.checkoutPath)
+  const outside =
+    input.indexerId === "python"
+      ? await findSymlinksOutsideCheckout(input.checkoutPath)
+      : []
   if (outside.length > 0) {
     const more = outside.length > 3 ? ` and ${outside.length - 3} more` : ""
     return skipWithEmptyShard(

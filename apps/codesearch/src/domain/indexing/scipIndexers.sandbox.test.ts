@@ -13,7 +13,6 @@ import {
   repositoryIndexerCacheDir,
   repositoryJobsDir,
 } from "../../config/paths.js"
-import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import { encodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
@@ -23,6 +22,7 @@ import {
   useSandboxRunner,
 } from "../sandbox/checkoutSandbox.js"
 import { JOB_UID_PARTS } from "../sandbox/jobUidPool.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
 import { CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
@@ -54,7 +54,7 @@ beforeAll(() => {
 afterEach(() => exporter.reset())
 afterAll(async () => {
   await provider.shutdown()
-  await removeJobTree(repoCache)
+  await removeJobTrees([repoCache])
   // The indexer caches of these repositories, in the shared indexer cache.
   for (const repoId of [
     "repo_setsid",
@@ -64,7 +64,7 @@ afterAll(async () => {
     "repo_memory",
     "repo_overmemory",
   ])
-    await removeJobTree(indexerScopeDir("org_sandbox", repoId))
+    await removeJobTrees([indexerScopeDir("org_sandbox", repoId)])
 })
 
 /**

@@ -23,10 +23,9 @@ beforeEach(async () => {
 afterEach(() => rm(root, { recursive: true, force: true }))
 
 describe("redirectOutputs", () => {
-  it("sends each output that the broker names beside the grants to the job folder, also after a --flag=, and keeps each other part, also one from repository content", async () => {
+  it("sends each output that the broker names beside the grants to the job folder, and keeps each other part, also one from repository content", async () => {
     const scope = root
     const goShard = `${scope}/checkouts/main.go.scip`
-    const rustShard = `${scope}/checkouts/main.rust.scip`
     const { argv, outputs } = redirectOutputs(
       [
         "indexer",
@@ -35,7 +34,6 @@ describe("redirectOutputs", () => {
         `./b${goShard}`,
         "--output",
         goShard,
-        `--out=${rustShard}`,
         `--config-path=${scope}/checkouts/main.rust.json`,
         `${scope}/checkouts/main-other`,
         "/usr/bin/tool",
@@ -47,7 +45,6 @@ describe("redirectOutputs", () => {
       {
         outputs: [
           goShard,
-          rustShard,
           `${scope}/checkouts/main/out.scip`,
           "/elsewhere/out.scip",
         ],
@@ -62,7 +59,6 @@ describe("redirectOutputs", () => {
       `./b${goShard}`,
       "--output",
       `${scope}/jobs/1/0-main.go.scip`,
-      `--out=${scope}/jobs/1/1-main.rust.scip`,
       `--config-path=${scope}/checkouts/main.rust.json`,
       `${scope}/checkouts/main-other`,
       "/usr/bin/tool",
@@ -71,7 +67,6 @@ describe("redirectOutputs", () => {
     ])
     expect(outputs).toEqual([
       { jobPath: `${scope}/jobs/1/0-main.go.scip`, realPath: goShard },
-      { jobPath: `${scope}/jobs/1/1-main.rust.scip`, realPath: rustShard },
     ])
   })
 })

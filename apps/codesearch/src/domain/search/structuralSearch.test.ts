@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { Readable } from "node:stream"
 
 import { afterAll, describe, expect, it, vi } from "vitest"
@@ -571,34 +571,31 @@ describe("structural search path containment", () => {
 })
 
 describe("a search of one metavariable", () => {
-  it("refuses globs, which `run` would take in argv", async () => {
+  it("searches only the paths and the globs of the request: the job filters the matches, not argv", async () => {
     const checkoutPath = newCheckout()
-    await mkdir(checkoutPath)
-    await expect(
-      runStructuralSearch({
-        ...repo,
-        checkoutPath,
-        pattern: "$A",
-        globs: ["src/**"],
-        paths: [checkoutPath],
-        limit: 10,
-      }),
-    ).rejects.toBeInstanceOf(StructuralSearchInputError)
-  })
-
-  it("refuses paths: `run` searches the whole checkout, and a path filter after the file size limit can lose matches", async () => {
-    const checkoutPath = newCheckout()
-    await mkdir(join(checkoutPath, "in"), { recursive: true })
-    await expect(
-      runStructuralSearch({
+    await mkdir(join(checkoutPath, "in", "deep"), { recursive: true })
+    await writeFile(join(checkoutPath, "in", "a.sh"), "echo a\n")
+    await writeFile(join(checkoutPath, "in", "deep", "b.sh"), "echo b\n")
+    await writeFile(join(checkoutPath, "out.sh"), "echo c\n")
+    stubBunSpawnWithNode()
+    try {
+      const matches = await runStructuralSearch({
         ...repo,
         checkoutPath,
         pattern: "$A",
         lang: "bash",
+        globs: ["**", "!in/deep/*.sh"],
         paths: [join(checkoutPath, "in")],
-        limit: 10,
-      }),
-    ).rejects.toBeInstanceOf(StructuralSearchInputError)
+        limit: 1000,
+      })
+      expect(
+        new Set(
+          matches.map((match) => relative(checkoutPath, String(match.file))),
+        ),
+      ).toEqual(new Set(["in/a.sh"]))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("refuses a language that ast-grep does not name: it would be request text in argv", async () => {
@@ -764,6 +761,32 @@ describe("the globs and the paths of a search", () => {
     },
   )
 
+  // In a glob, `*` and `?` stop at a slash, as in .gitignore and `--globs`.
+  it.each([
+    [["src/*.ts"], ["src/a.ts"]],
+    [["/src/deep?b.ts"], []],
+    [
+      ["**", "!src/*.ts"],
+      ["lib/c.ts", "src/deep/b.ts"],
+    ],
+    [["!src/*.ts"], ["lib/c.ts", "src/deep/b.ts"]],
+    [
+      ["*.ts", "!lib/*.ts"],
+      ["src/a.ts", "src/deep/b.ts"],
+    ],
+  ])(
+    "matches a star of the globs %j in one folder, and searches %j",
+    async (globs, expected) => {
+      expect(
+        await search(globs, ["."], {
+          "src/a.ts": "call(1)\n",
+          "src/deep/b.ts": "call(2)\n",
+          "lib/c.ts": "call(3)\n",
+        }),
+      ).toEqual(expected)
+    },
+  )
+
   it("gives each match once when two positive globs match a file", async () => {
     expect(await search(["src/**", "**/*.ts"])).toEqual([
       "src/a.js",
@@ -809,6 +832,87 @@ printf '%s\n' '${line("want/y.sh").trim()}'
         limit: 10,
       })
       expect(matches.map((match) => String(match.file))).toEqual(["want/y.sh"])
+    } finally {
+      vi.unstubAllGlobals()
+      rmSync(fake, { recursive: true, force: true })
+    }
+  })
+
+  it("gives the matches of the globs when the matches that a glob leaves out would fill the match file", async () => {
+    const checkoutPath = newCheckout()
+    await mkdir(join(checkoutPath, "big"), { recursive: true })
+    await mkdir(join(checkoutPath, "want"), { recursive: true })
+    // Each line of the job output is a match; the matches of `big` alone are
+    // more than the match file takes (64 MiB).
+    const line = (file: string) =>
+      `${JSON.stringify({ file, text: "x".repeat(1000) })}\n`
+    const fake = mkdtempSync(join(tmpdir(), "fake-ast-grep-"))
+    writeFileSync(
+      join(fake, "ast-grep"),
+      `#!/bin/sh
+i=0
+while [ $i -lt 70000 ]; do printf '%s' '${line("big/x.sh").trim()}'; echo; i=$((i + 1)); done
+printf '%s\n' '${line("want/y.sh").trim()}'
+`,
+      { mode: 0o755 },
+    )
+    await writeFile(join(checkoutPath, "big", "x.sh"), "echo\n")
+    await writeFile(join(checkoutPath, "want", "y.sh"), "echo\n")
+    stubBunSpawnWithNode(fake)
+    try {
+      const matches = await runStructuralSearch({
+        ...repo,
+        checkoutPath,
+        pattern: "echo $A",
+        lang: "bash",
+        // `*` stops at a slash: ast-grep cannot leave these out itself.
+        globs: ["**", "!big/*.sh"],
+        paths: [checkoutPath],
+        limit: 10,
+      })
+      expect(
+        matches.map((match) => relative(checkoutPath, String(match.file))),
+      ).toEqual(["want/y.sh"])
+    } finally {
+      vi.unstubAllGlobals()
+      rmSync(fake, { recursive: true, force: true })
+    }
+  })
+
+  it("gives the matches up to the limit when the matches that the globs keep fill the match file", async () => {
+    const checkoutPath = newCheckout()
+    await mkdir(join(checkoutPath, "big"), { recursive: true })
+    await mkdir(join(checkoutPath, "want"), { recursive: true })
+    // Each line of the job output is a match; the matches of `big` alone are
+    // more than the match file takes (64 MiB).
+    const line = (file: string) =>
+      `${JSON.stringify({ file, text: "x".repeat(1000) })}\n`
+    const fake = mkdtempSync(join(tmpdir(), "fake-ast-grep-"))
+    writeFileSync(
+      join(fake, "ast-grep"),
+      `#!/bin/sh
+i=0
+while [ $i -lt 70000 ]; do printf '%s' '${line("big/x.sh").trim()}'; echo; i=$((i + 1)); done
+printf '%s\n' '${line("want/y.sh").trim()}'
+`,
+      { mode: 0o755 },
+    )
+    await writeFile(join(checkoutPath, "big", "x.sh"), "echo\n")
+    await writeFile(join(checkoutPath, "want", "y.sh"), "echo\n")
+    stubBunSpawnWithNode(fake)
+    try {
+      const matches = await runStructuralSearch({
+        ...repo,
+        checkoutPath,
+        pattern: "echo $A",
+        lang: "bash",
+        globs: ["big/**"],
+        paths: [checkoutPath],
+        limit: 10,
+      })
+      expect(
+        matches.map((match) => relative(checkoutPath, String(match.file))),
+      ).toEqual(Array.from({ length: 10 }, () => "big/x.sh"))
     } finally {
       vi.unstubAllGlobals()
       rmSync(fake, { recursive: true, force: true })

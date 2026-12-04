@@ -18,7 +18,6 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true })
 })
 
-const noRecovery = async () => {}
 const failOnLost = (reason: string) => {
   throw new Error(reason)
 }
@@ -28,7 +27,7 @@ describe("the volume lock", () => {
     const path = join(base, ".codesearch-lock")
     const target = join(base, "local.lock")
     await symlink(target, path)
-    const lock = createVolumeLock(path, noRecovery, failOnLost)
+    const lock = createVolumeLock(path, failOnLost)
     await expect(lock.lock()).rejects.toThrow("is not a regular file")
     await expect(readFile(target)).rejects.toThrow()
     await rm(path)
@@ -38,8 +37,8 @@ describe("the volume lock", () => {
 
   it("lets one task hold the data volume at a time", async () => {
     const path = join(base, ".codesearch-lock")
-    const first = createVolumeLock(path, noRecovery, failOnLost)
-    const second = createVolumeLock(path, noRecovery, failOnLost)
+    const first = createVolumeLock(path, failOnLost)
+    const second = createVolumeLock(path, failOnLost)
     await first.lock()
 
     let secondLocked = false
@@ -53,58 +52,10 @@ describe("the volume lock", () => {
     await second.unlock()
   })
 
-  it("runs the recovery at the first lock only, while it holds the lock", async () => {
-    const path = join(base, ".codesearch-lock")
-    const other = createVolumeLock(path, noRecovery, failOnLost)
-    const events: string[] = []
-    const lock = createVolumeLock(
-      path,
-      async () => {
-        events.push("recover")
-        // The other task cannot take the volume during the recovery.
-        let otherLocked = false
-        const waiting = other.lock().then(() => (otherLocked = true))
-        await new Promise((resolve) => setTimeout(resolve, 200))
-        events.push(`other locked: ${otherLocked}`)
-        void waiting.then(() => other.unlock())
-      },
-      failOnLost,
-    )
-    await lock.lock()
-    await lock.unlock()
-    await lock.lock()
-    await lock.unlock()
-
-    expect(events).toEqual(["recover", "other locked: false"])
-  })
-
-  it("frees the lock and fails when the recovery fails, and recovers at the next lock", async () => {
-    const path = join(base, ".codesearch-lock")
-    let fail = true
-    const lock = createVolumeLock(
-      path,
-      async () => {
-        if (fail) throw new Error("recovery failed")
-      },
-      failOnLost,
-    )
-    await expect(lock.lock()).rejects.toThrow("recovery failed")
-
-    const other = createVolumeLock(path, noRecovery, failOnLost)
-    await other.lock()
-    await other.unlock()
-
-    fail = false
-    await lock.lock()
-    await lock.unlock()
-  })
-
   it("reports a lost lock", async () => {
     const path = join(base, ".codesearch-lock")
     const lost: string[] = []
-    const lock = createVolumeLock(path, noRecovery, (reason) =>
-      lost.push(reason),
-    )
+    const lock = createVolumeLock(path, (reason) => lost.push(reason))
     await lock.lock()
     // The holder is a child of this process; end it as a crash would.
     const children = await readFile(

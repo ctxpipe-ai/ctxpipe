@@ -40,7 +40,6 @@ function stubSpawn(exitCode: number) {
         exited: Promise.resolve(exitCode),
         stdout: null,
         stderr: null,
-        resourceUsage: () => undefined,
       }
     }),
   })

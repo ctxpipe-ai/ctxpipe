@@ -2,6 +2,8 @@ import {
   link,
   mkdir,
   mkdtemp,
+  readdir,
+  readFile,
   realpath,
   rm,
   symlink,
@@ -14,9 +16,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
   findSymlinksOutsideCheckout,
+  inCheckoutFolder,
   readContainedDirectory,
   readContainedFile,
   readJobOutputFile,
+  replaceCheckoutFile,
   resolveContainedRealPath,
   resolveSafePath,
   repoCheckoutsDir,
@@ -303,6 +307,45 @@ describe("findSymlinksOutsideCheckout", () => {
         "src/dir",
         "src/nested/gone.py",
       ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+// The root broker writes, links and removes in a checkout that a job can
+// change (ADR-079, decision 4): no change follows a symlink out of it.
+describe("inCheckoutFolder", () => {
+  it("makes and changes a folder of the checkout, and never goes through a symlink at a segment", async () => {
+    const directory = await realpath(
+      await mkdtemp(join(tmpdir(), "in-checkout-folder-")),
+    )
+    const checkout = join(directory, "checkout")
+    const outside = join(directory, "outside")
+    try {
+      await mkdir(join(checkout, "b"), { recursive: true })
+      await mkdir(join(outside, "x"), { recursive: true })
+      await symlink(outside, join(checkout, "a"))
+      await symlink(outside, join(checkout, "b", "c"))
+      const write = (dir: string) => writeFile(join(dir, "f"), "root\n")
+
+      for (const folder of ["a", "a/x", "b/c", "b/c/new"])
+        await expect(
+          inCheckoutFolder(checkout, folder, write, { create: true }),
+        ).rejects.toMatchObject({ code: "ENOENT" })
+      await expect(
+        replaceCheckoutFile(checkout, "a/x/f", "root\n"),
+      ).rejects.toMatchObject({ code: "ENOENT" })
+      await expect(
+        inCheckoutFolder(checkout, "../outside", write),
+      ).rejects.toThrow("Path traversal is not allowed")
+
+      expect(await readdir(outside, { recursive: true })).toEqual(["x"])
+
+      await inCheckoutFolder(checkout, "n/m", write, { create: true })
+      await replaceCheckoutFile(checkout, "b/g", "root\n")
+      expect(await readFile(join(checkout, "n/m/f"), "utf8")).toBe("root\n")
+      expect(await readFile(join(checkout, "b/g"), "utf8")).toBe("root\n")
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
