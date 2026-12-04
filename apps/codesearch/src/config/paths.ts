@@ -44,17 +44,11 @@ export const VOLUME_LOCK_PATH = volumeLockPath(REPO_CACHE_DIR)
 export const ON_DATA_VOLUME = process.env["REPO_CACHE_DIR"] === undefined
 
 /**
- * True when the operator sets a data path (`REPO_CACHE_DIR` or
- * `ZOEKT_INDEX_DIR`). An older release could write to that path, so the
- * start needs `CODESEARCH_DATA_TOKEN` (`resetDataForLayout`).
- */
-export const OPERATOR_DATA_PATHS =
-  !ON_DATA_VOLUME || process.env["ZOEKT_INDEX_DIR"] !== undefined
-
-/**
- * A value of the deploy that no older writer of the data knew: the CDK gives
- * the ID of the access point of the data location, hosted the name of its
- * data folder (`resetDataForLayout`).
+ * A value of the deploy that no older writer of the data knew, and that no
+ * job can read: the CDK gives the ID of the access point of the data
+ * location, Compose a random value that the install writes into `.env`, and
+ * hosted a random value in the task env. Each start needs it
+ * (`resetDataForLayout`).
  */
 export const DATA_TOKEN = process.env["CODESEARCH_DATA_TOKEN"]
 

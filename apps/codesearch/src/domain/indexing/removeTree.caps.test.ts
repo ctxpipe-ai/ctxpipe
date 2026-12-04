@@ -110,8 +110,8 @@ const { resetDataForLayout } = await import(${JSON.stringify(reset)})
 const caps = /CapEff:\\s*(\\S+)/.exec(readFileSync("/proc/self/status", "utf8"))[1]
 await removeTree(${JSON.stringify(purged)})
 const bound = await boundIndexerCache(${JSON.stringify(cacheRoot)}, 0)
-await resetDataForLayout({ repoCacheDir: ${JSON.stringify(join(data, "repo-cache"))}, zoektIndexDir: ${JSON.stringify(zoekt)}, onDataVolume: true, operatorPaths: false, token: undefined })
-await resetDataForLayout({ repoCacheDir: ${JSON.stringify(join(base, "op-cache", "repo-cache"))}, zoektIndexDir: ${JSON.stringify(external)}, onDataVolume: false, operatorPaths: true, token: "op-token" })
+await resetDataForLayout({ repoCacheDir: ${JSON.stringify(join(data, "repo-cache"))}, zoektIndexDir: ${JSON.stringify(zoekt)}, onDataVolume: true, token: "data-token" })
+await resetDataForLayout({ repoCacheDir: ${JSON.stringify(join(base, "op-cache", "repo-cache"))}, zoektIndexDir: ${JSON.stringify(external)}, onDataVolume: false, token: "op-token" })
 const { emptyZoektHotDir } = await import(${JSON.stringify(reset)})
 await emptyZoektHotDir(${JSON.stringify(closedHot)})
 console.log(JSON.stringify({ caps, bound }))`,

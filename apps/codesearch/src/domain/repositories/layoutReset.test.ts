@@ -102,8 +102,7 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: true,
-        operatorPaths: false,
-        token: undefined,
+        token: "deploy-token",
       })
 
     await expect(reset()).resolves.toEqual({ reset: true })
@@ -122,7 +121,7 @@ describe("resetCacheForLayout", () => {
       "zoekt-index",
     ])
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep")
-    expect(readFileSync(marker, "utf8").trim()).toBe("layout-3")
+    expect(readFileSync(marker, "utf8").trim()).toBe("layout-3 deploy-token")
 
     // A later start keeps what the new layout wrote, the key too.
     writeFileSync(join(cache, ".scope-key"), Buffer.alloc(32))
@@ -147,8 +146,7 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: zoekt,
         onDataVolume: true,
-        operatorPaths: false,
-        token: undefined,
+        token: "deploy-token",
       }),
     ).resolves.toEqual({ reset: true })
     expect(filesBelow(zoekt)).toEqual([])
@@ -165,7 +163,6 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: false,
-        operatorPaths: true,
         token: "op-token",
       }),
     ).resolves.toEqual({ reset: true })
@@ -173,6 +170,39 @@ describe("resetCacheForLayout", () => {
       "other-program.db",
       "repo-cache/.codesearch-layout",
     ])
+  })
+
+  // A layout file that a job of an older release forged on the data volume
+  // must never be trusted: each start needs the data token of the deploy.
+  it("refuses to start without a data token, also on the default data path", async () => {
+    writeFileSync(join(cache, "planted"), "x")
+    writeFileSync(marker, "layout-3\n")
+    await expect(
+      resetDataForLayout({
+        repoCacheDir: cache,
+        zoektIndexDir: index,
+        onDataVolume: true,
+        token: undefined,
+      }),
+    ).rejects.toThrow(/CODESEARCH_DATA_TOKEN/)
+    expect(existsSync(join(cache, "planted"))).toBe(true)
+  })
+
+  it("fully resets the default data path under a layout file with no token or a wrong one", async () => {
+    for (const forged of ["layout-3\n", "layout-3 other-token\n"]) {
+      writeFileSync(join(cache, "planted"), "x")
+      writeFileSync(marker, forged)
+      await expect(
+        resetDataForLayout({
+          repoCacheDir: cache,
+          zoektIndexDir: index,
+          onDataVolume: false,
+          token: "deploy-token",
+        }),
+      ).resolves.toEqual({ reset: true })
+      expect(existsSync(join(cache, "planted"))).toBe(false)
+      expect(readFileSync(marker, "utf8")).toBe("layout-3 deploy-token\n")
+    }
   })
 
   it("refuses to start on an operator data path without a data token", async () => {
@@ -187,7 +217,6 @@ describe("resetCacheForLayout", () => {
         resetDataForLayout({
           repoCacheDir: cache,
           zoektIndexDir: index,
-          operatorPaths: true,
           token: undefined,
           ...paths,
         }),
@@ -203,7 +232,6 @@ describe("resetCacheForLayout", () => {
           repoCacheDir: cache,
           zoektIndexDir: index,
           onDataVolume: false,
-          operatorPaths: true,
           token,
         }),
       ).rejects.toThrow(/CODESEARCH_DATA_TOKEN is empty or has whitespace/)
@@ -220,7 +248,6 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: false,
-        operatorPaths: true,
         token: "op-token",
       }),
     ).rejects.toThrow(`The data directory ${link} is a symlink`)
@@ -235,7 +262,6 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: false,
-        operatorPaths: true,
         token: "op-token",
       })
     await expect(start()).resolves.toEqual({ reset: true })
@@ -259,8 +285,7 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: true,
-        operatorPaths: false,
-        token: undefined,
+        token: "deploy-token",
       }),
     ).resolves.toEqual({ reset: true })
     expect(readdirSync(locks)).toEqual(["held"])
@@ -273,8 +298,7 @@ describe("resetCacheForLayout", () => {
       repoCacheDir: cache,
       zoektIndexDir: index,
       onDataVolume: true,
-      operatorPaths: false,
-      token: undefined,
+      token: "deploy-token",
     })
     // An older writer left the folder of the checkout locks as a link.
     symlinkSync(outside, join(cache, ".checkout-locks"))
@@ -283,8 +307,7 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: true,
-        operatorPaths: false,
-        token: undefined,
+        token: "deploy-token",
       }),
     ).resolves.toEqual({ reset: false })
     expect(existsSync(join(cache, ".checkout-locks"))).toBe(false)
@@ -297,7 +320,6 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: false,
-        operatorPaths: true,
         token: "op-token",
       })
     const scope = "c".repeat(64)
@@ -337,8 +359,7 @@ describe("resetCacheForLayout", () => {
         repoCacheDir: cache,
         zoektIndexDir: index,
         onDataVolume: true,
-        operatorPaths: false,
-        token: undefined,
+        token: "deploy-token",
       })
     await start()
     writeFileSync(join(cache, ".scope-key"), Buffer.alloc(32))
@@ -381,6 +402,17 @@ describe("resetCacheForLayout", () => {
     )
   })
 
+  it("writes the layout file, which holds the data token, for its own user only", async () => {
+    // A new file.
+    await resetCacheForLayout({ markerPath: marker, dirs: [root], token: "t" })
+    expect(statSync(marker).mode & 0o777).toBe(0o600)
+    // A file that an older writer left with another mode.
+    writeFileSync(marker, "layout-1\n", { mode: 0o644 })
+    await resetCacheForLayout({ markerPath: marker, dirs: [index], token: "t" })
+    expect(readFileSync(marker, "utf8")).toBe("layout-3 t\n")
+    expect(statSync(marker).mode & 0o777).toBe(0o600)
+  })
+
   it("with a deploy token, trusts only a layout file that holds it", async () => {
     const reset = (token: string) =>
       resetCacheForLayout({ markerPath: marker, dirs: [root], token })
@@ -406,9 +438,13 @@ describe("resetCacheForLayout", () => {
   })
 
   it("refuses a layout file that names a layout above the layout of the code", async () => {
-    writeFileSync(marker, "layout-4\n")
+    writeFileSync(marker, "layout-4 deploy-token\n")
     await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: [root] }),
+      resetCacheForLayout({
+        markerPath: marker,
+        token: "deploy-token",
+        dirs: [root],
+      }),
     ).rejects.toThrow(/above the layout 3/)
     expect(existsSync(join(cache, "org_a"))).toBe(true)
   })
@@ -416,18 +452,30 @@ describe("resetCacheForLayout", () => {
   it("empties the directories again when the layout file names an older layout", async () => {
     writeFileSync(marker, "1\n")
     await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: [root] }),
+      resetCacheForLayout({
+        markerPath: marker,
+        token: "deploy-token",
+        dirs: [root],
+      }),
     ).resolves.toEqual({ reset: true })
     expect(existsSync(join(cache, "org_a"))).toBe(false)
-    expect(readFileSync(marker, "utf8").trim()).toBe("layout-3")
+    expect(readFileSync(marker, "utf8").trim()).toBe("layout-3 deploy-token")
   })
 
   it("refuses a relative or root directory and deletes nothing", async () => {
     await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: ["/"] }),
+      resetCacheForLayout({
+        markerPath: marker,
+        token: "deploy-token",
+        dirs: ["/"],
+      }),
     ).rejects.toThrow("absolute non-root")
     await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: ["repo-cache"] }),
+      resetCacheForLayout({
+        markerPath: marker,
+        token: "deploy-token",
+        dirs: ["repo-cache"],
+      }),
     ).rejects.toThrow("absolute non-root")
     expect(existsSync(join(cache, "org_a"))).toBe(true)
     expect(existsSync(marker)).toBe(false)
@@ -438,10 +486,18 @@ describe("resetCacheForLayout", () => {
     mkdirSync(nested)
     writeFileSync(join(nested, "a.zoekt"), "shard")
     await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: [cache, nested] }),
+      resetCacheForLayout({
+        markerPath: marker,
+        token: "deploy-token",
+        dirs: [cache, nested],
+      }),
     ).rejects.toThrow("separate paths")
     await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: [nested, cache] }),
+      resetCacheForLayout({
+        markerPath: marker,
+        token: "deploy-token",
+        dirs: [nested, cache],
+      }),
     ).rejects.toThrow("separate paths")
     expect(existsSync(join(nested, "a.zoekt"))).toBe(true)
     expect(existsSync(join(cache, "org_a"))).toBe(true)
@@ -450,7 +506,11 @@ describe("resetCacheForLayout", () => {
 
   it("accepts the same directory twice", async () => {
     await expect(
-      resetCacheForLayout({ markerPath: marker, dirs: [root, root] }),
+      resetCacheForLayout({
+        markerPath: marker,
+        token: "deploy-token",
+        dirs: [root, root],
+      }),
     ).resolves.toEqual({ reset: true })
     expect(filesBelow(root)).toEqual(["repo-cache/.codesearch-layout"])
   })

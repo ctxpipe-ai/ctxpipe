@@ -427,7 +427,6 @@ describe("the layout reset and the clone phase", () => {
         zoektIndexDir: join(own, "zoekt-index"),
         indexerCacheDir: join(own, "indexer-cache"),
         onDataVolume: false,
-        operatorPaths: true,
         token: "test-token",
       })
 

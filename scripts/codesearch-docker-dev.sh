@@ -99,6 +99,7 @@ DOCKER_ARGS=(
   -e AUTH_SECRET
   -e "ZOEKT_WEBSERVER_URL=http://127.0.0.1:6070"
   -e "PORT=3001"
+  -e "CODESEARCH_DATA_TOKEN=docker-dev"
   -e "NODE_ENV=development"
 )
 # codesearch gets only the public key of the backend's token key.
