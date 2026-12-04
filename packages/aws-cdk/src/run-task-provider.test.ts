@@ -284,10 +284,10 @@ describe("the task provider of the CDK", () => {
   })
 
   it("completes a delete only when each task of the provider has stopped, also one that ECS already stops", async () => {
-    // The recorded StopTask answer is the task while ECS stops it: desired
-    // STOPPED, last status RUNNING. ListTasks finds it only with desired
-    // STOPPED: the first page (desired RUNNING) is empty, by hand; the second
-    // is the recorded ListTasks answer of the same task.
+    // Recorded answers: ListTasks (each page, desired RUNNING and STOPPED)
+    // gives the task of the provider; DescribeTasks gives it first while ECS
+    // stops it (the StopTask answer: desired STOPPED, last status RUNNING),
+    // then stopped.
     const stopCluster = stopped.task.clusterArn
     const event = {
       RequestType: "Delete",
@@ -301,7 +301,6 @@ describe("the task provider of the CDK", () => {
         stopOnDelete: true,
       }),
     )
-    listPages.push({ taskArns: [] })
     answer = { tasks: [stopped.task], failures: [] }
     await expect(exports["isComplete"]?.(event)).resolves.toEqual({
       IsComplete: false,
@@ -316,16 +315,24 @@ describe("the task provider of the CDK", () => {
       cluster: stopCluster,
       startedBy: stopped.task.startedBy,
     })
+    // The task is in both lists: DescribeTasks gets it once.
     expect(bodies[2]).toMatchObject({ tasks: listedRunning.taskArns })
 
-    // By hand: the same task once it has stopped.
-    listPages.push({ taskArns: [] })
-    answer = {
-      tasks: [{ ...stopped.task, lastStatus: "STOPPED" }],
-      failures: [],
-    }
+    answer = describedExit0
+    expect(
+      describedExit0.tasks.every((task) => task.lastStatus === "STOPPED"),
+    ).toBe(true)
     await expect(exports["isComplete"]?.(event)).resolves.toEqual({
       IsComplete: true,
+    })
+
+    // A failure state, by hand: DescribeTasks does not describe the task.
+    answer = {
+      tasks: [],
+      failures: [{ arn: listedRunning.taskArns[0], reason: "MISSING" }],
+    }
+    await expect(exports["isComplete"]?.(event)).resolves.toEqual({
+      IsComplete: false,
     })
 
     // migrate does not ask for the stop: its delete waits for nothing.

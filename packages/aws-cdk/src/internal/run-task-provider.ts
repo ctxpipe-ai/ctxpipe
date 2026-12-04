@@ -268,14 +268,21 @@ exports.isComplete = async (event) => {
         nextToken = listed.nextToken;
       } while (nextToken);
     }
-    for (let start = 0; start < tasks.length; start += 100) {
+    // A task can move from desired RUNNING to STOPPED between the two lists.
+    const unique = [...new Set(tasks)];
+    for (let start = 0; start < unique.length; start += 100) {
+      const chunk = unique.slice(start, start + 100);
       const described = await ecs.send(
-        new DescribeTasksCommand({
-          cluster: clusterArn,
-          tasks: tasks.slice(start, start + 100),
-        }),
+        new DescribeTasksCommand({ cluster: clusterArn, tasks: chunk }),
       );
-      if ((described.tasks || []).some((task) => task.lastStatus !== "STOPPED")) {
+      const found = described.tasks || [];
+      // A task that DescribeTasks does not describe is not known to have
+      // stopped: wait, and list again at the next poll.
+      if (
+        (described.failures || []).length > 0 ||
+        found.length < chunk.length ||
+        found.some((task) => task.lastStatus !== "STOPPED")
+      ) {
         return { IsComplete: false };
       }
     }

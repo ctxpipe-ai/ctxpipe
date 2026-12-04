@@ -355,8 +355,10 @@ function track<T>(work: Promise<T>): Promise<T> {
   rootWork.add(work)
   return work.finally(() => rootWork.delete(work))
 }
-/** Set when this process holds the volume lock: root helpers can run. */
-/** The volume lock, once held, until the exit (which frees it). */
+/**
+ * The volume lock, set when this process holds it: root helpers can run. It
+ * is held until the exit, which frees it.
+ */
 let volumeLock: ReturnType<typeof createVolumeLock> | undefined
 /** Set by `stopSandbox`: no new job starts. */
 let stopRequested = false
