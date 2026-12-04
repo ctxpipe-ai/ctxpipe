@@ -309,18 +309,23 @@ The old data:
   `indexer_cache` with `docker volume rm` (`docker volume ls` shows their
   names with the project prefix).
 
-If you set `REPO_CACHE_DIR` or `ZOEKT_INDEX_DIR` yourself, do these steps
-before you upgrade:
+codesearch needs `CODESEARCH_DATA_TOKEN`, a random value of the deploy:
+
+- AWS CDK: the construct sets it. You do not do a step.
+- Docker Compose: `node scripts/ensure-codesearch-data-token.mjs` writes one
+  into `.env` when it has none, and never changes it. `pnpm start` and the
+  upgrade steps run it.
+- Each other deploy, and each deploy that sets `REPO_CACHE_DIR` or
+  `ZOEKT_INDEX_DIR`: do these steps before you upgrade.
 
 1. Make a new random value, for example with `openssl rand -hex 16`.
 2. Set `CODESEARCH_DATA_TOKEN` to this value in the codesearch environment.
    Keep the same value for each later deploy.
 
-Codesearch does not start when you set one of these paths without
-`CODESEARCH_DATA_TOKEN`. At the first start with the token, codesearch
-empties its folders in these paths: data that an indexer wrote there before
-the checkout sandbox is not trusted. If you change the token, codesearch
-empties them again. Give new, empty paths if you can. Set each path to the
+codesearch does not start without `CODESEARCH_DATA_TOKEN`. At the first
+start with the token, codesearch empties its data folders: data that an
+indexer wrote there before the checkout sandbox is not trusted. If you
+change the token, codesearch empties them again. Give new, empty paths if you can. Set each path to the
 folder itself, not to a symlink: codesearch does not start when a data
 folder is a symlink.
 
@@ -434,6 +439,7 @@ If the Postgres data of your deployment is on an anonymous volume, copy it to
 Then build the images and start the stack:
 
 ```bash
+node scripts/ensure-codesearch-data-token.mjs
 docker compose --profile deploy build
 docker compose --profile deploy up -d
 ```
@@ -535,8 +541,8 @@ Before you upgrade again, also give codesearch a new, empty data location:
 
 - Docker Compose: change the name of the codesearch data volume (for
   example `codesearch_data_v3` to `codesearch_data_v3b`).
-- If you set `REPO_CACHE_DIR` or `ZOEKT_INDEX_DIR`: set new, empty paths and
-  a new `CODESEARCH_DATA_TOKEN`.
+- Set a new `CODESEARCH_DATA_TOKEN`. If you set `REPO_CACHE_DIR` or
+  `ZOEKT_INDEX_DIR`, also set new, empty paths.
 - AWS CDK: you do not do a step. The previous `@ctxpipe/aws-cdk` version
   mounts the old EFS folder, not the new one.
 

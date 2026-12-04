@@ -16,7 +16,6 @@ import {
   indexerCacheDirOf,
   layoutFilePath,
   ON_DATA_VOLUME,
-  OPERATOR_DATA_PATHS,
   REPO_CACHE_DIR,
   scopeKeyPath,
   STAGED_SCOPE_KEY,
@@ -52,9 +51,9 @@ const CACHE_LAYOUT = 3
  * keep only the scope folders and the files of codesearch
  * (`removeForeignEntries`).
  *
- * An operator data path (`operatorPaths`) can hold the data of an older
- * release, and no file there can prove which release wrote it. Thus the
- * start needs `CODESEARCH_DATA_TOKEN`, a value that no older writer knew,
+ * The data can hold files of an older release, and a job of such a release
+ * ran as root, so it could forge each file there. Thus each start needs
+ * `CODESEARCH_DATA_TOKEN`, a value of the deploy that no older writer knew,
  * and refuses to start without it. A layout file without that token gets
  * the full reset.
  *
@@ -69,8 +68,6 @@ export async function resetDataForLayout(
     repoCacheDir: string
     zoektIndexDir: string
     onDataVolume: boolean
-    /** An operator sets a data path (`OPERATOR_DATA_PATHS`). */
-    operatorPaths: boolean
     /** Default: `indexerCacheDirOf(repoCacheDir)`. */
     indexerCacheDir?: string
     /** `CODESEARCH_DATA_TOKEN` (`resetCacheForLayout`). */
@@ -79,7 +76,6 @@ export async function resetDataForLayout(
     repoCacheDir: REPO_CACHE_DIR,
     zoektIndexDir: ZOEKT_INDEX_DIR,
     onDataVolume: ON_DATA_VOLUME,
-    operatorPaths: OPERATOR_DATA_PATHS,
     token: DATA_TOKEN,
   },
 ): Promise<{ reset: boolean }> {
@@ -88,9 +84,9 @@ export async function resetDataForLayout(
     throw new Error(
       "CODESEARCH_DATA_TOKEN is empty or has whitespace. Set one word, for example from `openssl rand -hex 16`.",
     )
-  if (paths.operatorPaths && !token) {
+  if (!token) {
     const message =
-      "REPO_CACHE_DIR or ZOEKT_INDEX_DIR is set, but CODESEARCH_DATA_TOKEN is not. Set CODESEARCH_DATA_TOKEN to a value that no older release of codesearch knew (see the upgrade guide)."
+      "CODESEARCH_DATA_TOKEN is not set. Set it to a random value that no older release of codesearch knew (see the upgrade guide)."
     log.error({ step: "codesearch.cache_layout_reset_refused", message })
     throw new Error(message)
   }
@@ -258,9 +254,9 @@ export async function resetCacheForLayout(input: {
    * A value of the deploy that no older writer of the data could know (the
    * CDK gives the ID of the access point of the data location). The layout
    * file holds it, and a layout file without it is not trusted: the reset
-   * runs. No token: the layout number alone counts.
+   * runs.
    */
-  token?: string
+  token: string
   dirs: string[]
   /** The paths that stay: a lock file that a holder has open. */
   keep?: (path: string) => boolean
@@ -275,8 +271,8 @@ export async function resetCacheForLayout(input: {
   // of this release does the full reset. A bare number is the format of
   // such a release (layout 2 at most).
   const layout = Number(/^layout-(\d+)$/.exec(word)?.[1] ?? 0)
-  // With a token, a layout file without it is from an older writer: reset.
-  const trusted = !input.token || markerToken === input.token
+  // A layout file without the token is from an older writer: reset.
+  const trusted = markerToken === input.token
   // A layout above the layout of this code is not from a release of
   // codesearch: an older writer made it.
   if (trusted && layout > CACHE_LAYOUT)
@@ -326,10 +322,7 @@ export async function resetCacheForLayout(input: {
   const cleared: Record<string, number> = {}
   for (const dir of input.dirs) cleared[dir] = await empty(dir)
   await mkdir(dirname(input.markerPath), { recursive: true })
-  await writeFile(
-    input.markerPath,
-    `${[`layout-${CACHE_LAYOUT}`, input.token].filter(Boolean).join(" ")}\n`,
-  )
+  await writeFile(input.markerPath, `layout-${CACHE_LAYOUT} ${input.token}\n`)
   log.info({
     step: "codesearch.cache_layout_reset",
     message: `Emptied the cache for layout ${CACHE_LAYOUT}: ${Object.entries(
