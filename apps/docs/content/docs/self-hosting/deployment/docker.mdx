@@ -21,13 +21,25 @@ Set at least these values in `.env`:
 
 ```bash
 AUTH_SECRET=<32-plus-character-secret>
+CODESEARCH_TOKEN_PRIVATE_KEY="<Ed25519 private key, one line>"
+CODESEARCH_TOKEN_PUBLIC_KEYS="<its public key, one line>"
 AUTH_BASE_URL=https://ctx.example.com
 CTXPIPE_PUBLIC_APP_URL=https://ctx.example.com
 MODEL_PROVIDER=openrouter
 MODEL_PROVIDER_API_KEY=<model-provider-key>
 ```
 
-Then start the deploy profile:
+Make the key pair of the codesearch tokens. The backend and the worker sign
+with the private key. codesearch gets only the public key. These commands
+write each key on one line, with `\n` for each line break:
+
+```bash
+openssl genpkey -algorithm ed25519 -out codesearch-token.pem
+awk '{printf "%s\\n", $0}' codesearch-token.pem
+openssl pkey -in codesearch-token.pem -pubout | awk '{printf "%s\\n", $0}'
+```
+
+Keep `codesearch-token.pem` out of the repository. Then start the deploy profile:
 
 ```bash
 pnpm start

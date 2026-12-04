@@ -51,6 +51,8 @@ export class MigrateOnDeployConstruct extends Construct {
     migrateResource.node.addDependency(props.knowledgeStore.autoScalingGroup)
     for (const writer of props.secrets.clickhouseUrlWriters)
       migrateResource.node.addDependency(writer)
+    // The services start after migrate, so they get the token keys too.
+    migrateResource.node.addDependency(props.secrets.codesearchTokenKeysWriter)
     props.secrets.runtimeDatabaseUrlWriter.node.addDependency(migrateResource)
 
     this.resources = {

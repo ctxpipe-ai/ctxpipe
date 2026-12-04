@@ -399,6 +399,7 @@ services:
       # reads the password file once.
       CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:-}
       AUTH_SECRET: ${AUTH_SECRET:-}
+      CODESEARCH_TOKEN_PRIVATE_KEY: ${CODESEARCH_TOKEN_PRIVATE_KEY:-}
       AUTH_BASE_URL: ${AUTH_BASE_URL:-http://localhost:3000}
       AUTH_ALLOWED_ORIGINS: ${AUTH_ALLOWED_ORIGINS:-}
       # Sandboxes call back through Agent Vault, whose rules take host names:
@@ -468,6 +469,9 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+      # codesearch accepts the tokens of the backend's key before it signs any.
+      codesearch:
+        condition: service_healthy
       ui:
         condition: service_started
 
@@ -490,6 +494,7 @@ services:
       CLICKHOUSE_PASSWORD_FILE: /run/clickhouse-writer/password
       # Required to decrypt connection secrets (Slack bot tokens, GitHub App keys).
       AUTH_SECRET: ${AUTH_SECRET:-}
+      CODESEARCH_TOKEN_PRIVATE_KEY: ${CODESEARCH_TOKEN_PRIVATE_KEY:-}
       AUTH_BASE_URL: ${AUTH_BASE_URL:-http://localhost:3000}
       CONNECTION_SECRETS_ENCRYPTION_KEY: ${CONNECTION_SECRETS_ENCRYPTION_KEY:-}
       SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
@@ -534,6 +539,8 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+      codesearch:
+        condition: service_healthy
 
   ui:
     profiles: [deploy]
@@ -570,6 +577,7 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgresql://ctxpipe_app:${POSTGRES_PASSWORD:-ctxpipe}@postgres:5432/${POSTGRES_DB:-ctxpipe}
       AUTH_SECRET: ${AUTH_SECRET:-}
+      CODESEARCH_TOKEN_PUBLIC_KEYS: ${CODESEARCH_TOKEN_PUBLIC_KEYS:-}
       ZOEKT_WEBSERVER_URL: http://127.0.0.1:6070
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       PORT: "3001"

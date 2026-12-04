@@ -129,6 +129,12 @@ export interface DataPlaneResources {
 
 export interface SecretsResources {
   readonly authSecret: secretsmanager.Secret
+  /** The backend and the worker sign the codesearch tokens with it. */
+  readonly codesearchTokenPrivateKeySecret: secretsmanager.Secret
+  /** codesearch verifies its tokens with them. */
+  readonly codesearchTokenPublicKeysSecret: secretsmanager.Secret
+  /** Writes the key pair once; must run before the services start. */
+  readonly codesearchTokenKeysWriter: cdk.CustomResource
   /**
    * Owner `DATABASE_URL` for the migrate task (Aurora master `ctxpipe`). Task
    * definitions from before the app role read it too, so it never holds the

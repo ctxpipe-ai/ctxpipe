@@ -385,8 +385,9 @@ const definitions = () => [
           }[stem] ?? []),
         ],
         // The key of a Bun test holds the Bun version; `.node-version` is an
-        // input of each lane.
-        ...(stem === "memory-score" && {
+        // input of each lane. The prerequisites test runs the prerequisites
+        // with Bun, as the bench CLI does.
+        ...(["memory-score", "ci-prerequisites"].includes(stem) && {
           runtime: "bun",
           prerequisites: ["bun"],
         }),

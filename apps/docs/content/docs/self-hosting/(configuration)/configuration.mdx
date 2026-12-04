@@ -41,6 +41,8 @@ Set these too for a deployment that people use:
 | `CTXPIPE_PUBLIC_APP_URL` | The public backend URL in the UI image, at build time. Usually the same as `AUTH_BASE_URL`. Compose and AWS CDK read it. |
 | `MODEL_PROVIDER_API_KEY` | The API key of your model provider. Required for each provider except `bedrock`. |
 | `CODESEARCH_URL` | The URL of codesearch. Repository search and indexing need it. The backend and the worker must both reach it. Compose and AWS CDK set it. |
+| `CODESEARCH_TOKEN_PRIVATE_KEY` | The Ed25519 private key (PKCS8 PEM) of the backend and the worker. They sign their codesearch tokens with it. Make it with `openssl genpkey -algorithm ed25519`. AWS CDK makes it. In a one-line value, write `\n` for each line break. A later release requires it. |
+| `CODESEARCH_TOKEN_PUBLIC_KEYS` | The public key of `CODESEARCH_TOKEN_PRIVATE_KEY` (SPKI PEM), for codesearch only: `openssl pkey -in <private key file> -pubout`. To change the key, give codesearch the old and the new public key, then give the backend and the worker the new private key. codesearch never needs the private key. This release still gives codesearch `AUTH_SECRET` for the older HS256 tokens; a later release removes it. |
 
 ## Email
 
