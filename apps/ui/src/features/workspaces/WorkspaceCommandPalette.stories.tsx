@@ -582,6 +582,10 @@ export const PaletteShortcutClosesAfterSyncRender = meta.story({
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     )
+    // The close ends when focus is back on the trigger: React Aria returns
+    // it in the next frame. An open before that frame keeps the page body as
+    // the element to return to, and its close leaves focus there.
+    await waitFor(() => expect(trigger).toHaveFocus())
     await userEvent.keyboard("{Control>}k{/Control}")
     await searchField()
     await userEvent.keyboard("{Control>}k{/Control}")
