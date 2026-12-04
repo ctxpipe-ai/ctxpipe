@@ -28,11 +28,16 @@ pub fn main(uid: &str) -> i32 {
 }
 
 /// `reap-all`: the first step of the recovery at a start (ADR-079, decision
-/// 2). A crash of codesearch frees the volume lock, but processes of a job
+/// 2). First it removes each folder that a crashed self-test left in /tmp.
+/// A crash of codesearch frees the volume lock, but processes of a job
 /// uid can still run. So before the recovery walks any file, this ends the
 /// processes of each job uid that has one, and then checks that no process
 /// of the job uid range is left.
 pub fn main_all() -> i32 {
+    if let Err(e) = super::self_test::remove_leftovers() {
+        eprintln!("checkout sandbox reaper: {e}");
+        return EXIT_REAPER_TIMEOUT;
+    }
     // A job can fork while its uid is reaped, but only as its own uid: a few
     // rounds end each uid that a scan found.
     for _ in 0..3 {

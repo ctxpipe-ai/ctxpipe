@@ -7,6 +7,8 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises"
@@ -188,6 +190,38 @@ describe("checkout-sandbox", () => {
       /^checkout sandbox self-test passed: Landlock ABI \d+/,
     )
     expect(result.status).toBe(0)
+    // The self-test leaves no file of its job uid outside /data.
+    const left = spawnSync(
+      "find",
+      ["/tmp", "-xdev", "(", "-uid", "160999", "-o", "-gid", "160999", ")"],
+      { encoding: "utf8" },
+    )
+    expect(left.stdout).toBe("")
+  })
+
+  // A crash during the self-test leaves its folder in /tmp, with a folder of
+  // its job uid in it. The start removes it before any job runs.
+  it("removes at a start a folder that a crashed self-test left in /tmp", async () => {
+    const { uid: jobUid } = await nextJob()
+    const base = `/tmp/checkout-sandbox-self-test-left${jobUid}`
+    await mkdir(join(base, "job"), { recursive: true })
+    await chmod(base, 0o711)
+    await writeFile(join(base, "job", "out"), "")
+    await chown(join(base, "job", "out"), jobUid, jobUid)
+    await chmod(join(base, "job"), 0o755)
+    await chown(join(base, "job"), jobUid, jobUid)
+    try {
+      const result = spawnSync(binary, ["reap-all"], { encoding: "utf8" })
+      expect(result.status, result.stderr).toBe(0)
+      expect(
+        await stat(base).then(
+          () => true,
+          () => false,
+        ),
+      ).toBe(false)
+    } finally {
+      await rm(base, { recursive: true, force: true }).catch(() => undefined)
+    }
   })
 
   it("runs a job as the job uid, with its checkout to read and its job folder to write", async () => {
