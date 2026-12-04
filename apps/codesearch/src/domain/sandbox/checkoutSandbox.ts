@@ -80,13 +80,6 @@ export type SandboxJob = {
   env: Record<string, string | undefined>
   /** Stop the job above this RSS, summed over the processes of its uid. */
   rssLimitMb?: number
-  /**
-   * Reads the outputs of the job after the walk back to root, while the job
-   * still holds its uid and so the volume lock. A start of another task on
-   * the volume removes job folders under that lock, so it cannot remove the
-   * outputs before the broker has read them.
-   */
-  collect?: (result: SandboxResult) => Promise<void>
 }
 
 export type SandboxResult = {
@@ -142,13 +135,9 @@ export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
       fatal = result
       return onFatal(result)
     }
-    try {
-      if (result instanceof Error) throw result
-      await job.collect?.(result)
-      return result
-    } finally {
-      await pool.give(uid)
-    }
+    pool.give(uid)
+    if (result instanceof Error) throw result
+    return result
   }
 }
 

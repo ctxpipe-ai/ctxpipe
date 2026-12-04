@@ -343,9 +343,9 @@ async function runIndexerSubprocess(
             : {}),
         },
         rssLimitMb: input.rssLimitMb,
-        collect: () => moveOutputsBack(outputs),
       }),
     )
+    await moveOutputsBack(outputs)
   } catch (error) {
     throw new Error(
       `SCIP indexer "${input.indexerId}" failed in the checkout sandbox (${input.argv.join(" ")}): ${

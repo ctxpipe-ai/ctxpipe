@@ -434,7 +434,6 @@ export async function runStructuralSearch(input: {
       exitCode !== 0 &&
       !(single && exitCode === 1 && stderr.trim() === "") &&
       exitCode !== 128 + 25
-    let matches: StructuralSearchMatch[] = []
     // ast-grep reads repository files: a job (ADR-079, decision 7).
     const result = await withSandboxJob(() =>
       startSandboxJob({
@@ -449,16 +448,6 @@ export async function runStructuralSearch(input: {
         }),
         cwd: resolved.checkoutPath,
         env: {},
-        // The matches are read while the job holds the volume lock.
-        collect: async (done) => {
-          if (failed(done)) return
-          matches = await readMatches(
-            join(jobDir, "matches.json"),
-            input.limit,
-            resolved.checkoutPath,
-            rename,
-          )
-        },
       }),
     )
     if (failed(result)) {
@@ -469,7 +458,12 @@ export async function runStructuralSearch(input: {
           : `ast-grep failed with exit code ${result.exitCode}${stderr ? `: ${stderr}` : ""}`,
       )
     }
-    return matches
+    return await readMatches(
+      join(jobDir, "matches.json"),
+      input.limit,
+      resolved.checkoutPath,
+      rename,
+    )
   } finally {
     await removeTree(jobDir)
   }
