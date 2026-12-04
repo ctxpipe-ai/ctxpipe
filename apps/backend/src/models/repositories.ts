@@ -45,7 +45,7 @@ function orgSql<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /** Ingestion progress writers must not overwrite a repository mid-deletion. */
-function repositoryNotUnindexingCondition() {
+export function repositoryNotUnindexingCondition() {
   return or(
     isNull(repositories.indexingStatus),
     ne(repositories.indexingStatus, "unindexing"),

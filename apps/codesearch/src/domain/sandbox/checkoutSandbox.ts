@@ -356,7 +356,7 @@ function track<T>(work: Promise<T>): Promise<T> {
   return work.finally(() => rootWork.delete(work))
 }
 /** Set when this process holds the volume lock: root helpers can run. */
-let volumeLocked = false
+/** The volume lock, once held, until the exit (which frees it). */
 let volumeLock: ReturnType<typeof createVolumeLock> | undefined
 /** Set by `stopSandbox`: no new job starts. */
 let stopRequested = false
@@ -388,13 +388,12 @@ function holdVolume(): Promise<void> {
  */
 async function takeVolume(): Promise<void> {
   await mkdir(DATA_VOLUME_DIR, { recursive: true })
-  // Held in module state until the exit, which frees it.
-  volumeLock = createVolumeLock(VOLUME_LOCK_PATH)
-  await volumeLock.lock()
+  const lock = createVolumeLock(VOLUME_LOCK_PATH)
+  await lock.lock()
   // A stop while this process waited for the lock: no root helper starts,
   // and the exit frees the lock.
   if (stopRequested) return new Promise<never>(() => {})
-  volumeLocked = true
+  volumeLock = lock
   try {
     await track(
       (async () => {
@@ -466,7 +465,7 @@ export function stopSandbox(): Promise<void> {
   closeRootHelpers()
   stopping ??= (async () => {
     // A process that waits for the lock ran no root helper on the volume.
-    if (!volumeLocked) return
+    if (!volumeLock) return
     for (const child of wrappers) child.kill("SIGTERM")
     // The recovery, the start steps and each job that took its uid end first
     // (a job walks its files back to root), then each root helper that still

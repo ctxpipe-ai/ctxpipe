@@ -8,6 +8,7 @@ import {
   repositoryIngestionRequests,
 } from "../db/schema/repositories.js"
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
+import { repositoryNotUnindexingCondition } from "./repositories.js"
 
 type Request = typeof repositoryIngestionRequests.$inferSelect
 export type RepositoryIngestionIntent = {
@@ -179,7 +180,7 @@ export async function activateRepositoryIngestionRequest(
             // A delete marks the row `unindexing` before it purges codesearch
             // and deletes the row. The mark wins: an activation never
             // changes it back.
-            sql`${repositories.indexingStatus} is distinct from 'unindexing'`,
+            repositoryNotUnindexingCondition(),
           ),
         )
     return requestId

@@ -17,8 +17,7 @@
  * number, not a `FileHandle`, which the garbage collector would close. It is
  * close-on-exec, so no later child of codesearch gets it.
  */
-import { close, constants, open } from "node:fs"
-import { lstat } from "node:fs/promises"
+import { close, constants, fstat, open } from "node:fs"
 import { promisify } from "node:util"
 
 import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
@@ -35,18 +34,21 @@ export function createVolumeLock(path: string): VolumeLock {
       // An older writer can leave the lock file as a symlink to a file that
       // only one task sees: two tasks would then each hold a lock, and use
       // their uid pools at the same time. Only a regular file (or none) is a
-      // lock. A held lock keeps its inode.
-      const stats = await lstat(path).catch(() => undefined)
-      if (stats && !stats.isFile())
-        throw new Error(
-          `the volume lock ${path} is not a regular file: remove it, and give codesearch a new data location (see the upgrade guide)`,
-        )
+      // lock. A held lock keeps its inode. One check, on the open file:
+      // `O_NOFOLLOW` refuses a symlink, and `fstat` each other kind.
+      const notAFile = new Error(
+        `the volume lock ${path} is not a regular file: remove it, and give codesearch a new data location (see the upgrade guide)`,
+      )
       const fd = await promisify(open)(
         path,
         constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW,
         0o600,
-      )
+      ).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ELOOP" || error.code === "EISDIR") throw notAFile
+        throw error
+      })
       try {
+        if (!(await promisify(fstat)(fd)).isFile()) throw notAFile
         // The child gets the descriptor as its fd 3, and locks it.
         const child = spawnBrokerChild(["flock", "--exclusive", "3"], {
           stdio: ["ignore", "ignore", "pipe", fd],
