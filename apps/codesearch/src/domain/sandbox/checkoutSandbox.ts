@@ -387,9 +387,7 @@ function holdVolume(): Promise<void> {
  */
 async function takeVolume(): Promise<void> {
   await mkdir(DATA_VOLUME_DIR, { recursive: true })
-  await createVolumeLock(VOLUME_LOCK_PATH, (reason) => {
-    void exitOnSandboxFatal(new SandboxFatalError(reason))
-  }).lock()
+  await createVolumeLock(VOLUME_LOCK_PATH).lock()
   // A stop while this process waited for the lock: no root helper starts,
   // and the exit frees the lock.
   if (stopRequested) return new Promise<never>(() => {})
