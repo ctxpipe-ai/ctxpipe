@@ -80,9 +80,6 @@ services:
     environment:
       DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@postgres:5432/ctxpipe
       AUTH_SECRET: ${ORGBENCH_AUTH_SECRET:?}
-      # The data token of ADR-079 (stack.sh data_token). An older image
-      # ignores it.
-      CODESEARCH_DATA_TOKEN: ${ORGBENCH_CODESEARCH_DATA_TOKEN:?}
       # The repositories of the twin are public: no credential.
       GITHUB_TOKEN: ""
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel:4318/v1/traces
@@ -114,6 +111,9 @@ services:
     image: ${ORGBENCH_TWIN_CODESEARCH_IMAGE:-ctxpipe-bench-codesearch}
     environment:
       DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@host.docker.internal:5660/${ORGBENCH_TWIN_DB:-no_twin_database}
+      # The data token of ADR-079 (stack.sh data_token): the sandbox image
+      # refuses to start without it.
+      CODESEARCH_DATA_TOKEN: ${ORGBENCH_CODESEARCH_DATA_TOKEN:?}
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://host.docker.internal:4360/v1/traces
       OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://host.docker.internal:4360/v1/logs
     extra_hosts: ["host.docker.internal:host-gateway"]
