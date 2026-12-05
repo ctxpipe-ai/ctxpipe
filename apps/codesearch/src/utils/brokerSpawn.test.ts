@@ -4,12 +4,17 @@ import { join, relative } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import {
+  DATA_VOLUME_DIR,
   INDEXER_CACHE_DIR,
   REPO_CACHE_DIR,
   ZOEKT_HOT_DIR,
   ZOEKT_INDEX_DIR,
 } from "../config/paths.js"
-import { assertBrokerArgv, spawnBroker } from "./brokerSpawn.js"
+import {
+  assertBrokerArgv,
+  spawnBroker,
+  withoutDataPaths,
+} from "./brokerSpawn.js"
 
 describe("assertBrokerArgv", () => {
   it.each([
@@ -149,5 +154,25 @@ describe("the spawn sites of codesearch", () => {
         found.push(`${file} sets`)
     }
     expect(found).toEqual([])
+  })
+})
+
+describe("withoutDataPaths", () => {
+  it("replaces each path in the data volume and keeps the other text", () => {
+    const checkout = join(REPO_CACHE_DIR, "org_a", "repo_b", "checkouts", "x")
+    const text = [
+      `ENOENT: no such file or directory, scandir '${checkout}'`,
+      `index ${join(ZOEKT_INDEX_DIR, ".build", "repo_b")} failed;`,
+      `lock ${join(DATA_VOLUME_DIR, ".codesearch-lock")}`,
+      `${DATA_VOLUME_DIR}-other stays, /usr/bin/git stays`,
+    ].join("\n")
+    expect(withoutDataPaths(text)).toBe(
+      [
+        "ENOENT: no such file or directory, scandir '<data>'",
+        "index <data> failed;",
+        "lock <data>",
+        `${DATA_VOLUME_DIR}-other stays, /usr/bin/git stays`,
+      ].join("\n"),
+    )
   })
 })

@@ -61,8 +61,9 @@ function createTestApp() {
   app.use("*", async (c, next) => {
     c.set("db", {} as AppEnv["Variables"]["db"])
     c.set("env", { NODE_ENV: "test", PORT: 3001 } as AppEnv["Variables"]["env"])
+    // The index token of the backend for the repository in the path.
     c.set("auth", {
-      sub: "svc",
+      sub: `repo:${c.req.path.split("/")[1]}`,
       orgId: "org_mock123",
       principal: "service",
     } as AppEnv["Variables"]["auth"])

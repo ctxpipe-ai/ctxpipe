@@ -164,7 +164,7 @@ export async function globCheckoutFiles(input: {
   )
 }
 
-/** Fail-fast file-path listing of the codesearch checkout. No glob, no Postgres. */
+/** Fail-fast file-path listing of the codesearch checkout. No glob; codesearch reads the repository row of the token's organization. */
 export async function listCheckoutTree(input: {
   repositoryId: string
   orgId: string

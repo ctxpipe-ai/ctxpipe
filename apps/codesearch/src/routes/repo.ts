@@ -4,7 +4,12 @@ import type { OpenAPIHono } from "@hono/zod-openapi"
 import { createRoute, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../app/env.js"
-import { checkoutKeyFromAuth, indexCheckoutFromAuth } from "../auth/jwt.js"
+import {
+  checkoutKeyFromAuth,
+  indexCheckoutFromAuth,
+  isBackendTokenFor,
+  workspaceLinksRepository,
+} from "../auth/jwt.js"
 import {
   tryWithRepositoryPurgeOperation,
   withRepositoryPurgeOperation,
@@ -538,6 +543,9 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    // Only the purge token of the backend for this repository.
+    if (!isBackendTokenFor(auth, `repo-purge:${repoId}`))
+      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     if (body.zoektRepoId <= 0) {
       return c.json({ error: "Invalid zoektRepoId" }, 400)
@@ -553,14 +561,9 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
         })
         return c.json({ ok: true as const }, 200)
       }
-      // After Postgres delete commits, the row is gone. Service callers may still
-      // purge disk/shards using JWT orgId + body identity (not user-spoofable).
-      // Bind path repoId to JWT sub minted as `repo-purge:{repositoryId}`.
-      if (
-        auth.principal === "service" &&
-        body.repoName &&
-        auth.sub === `repo-purge:${repoId}`
-      ) {
+      // After Postgres delete commits, the row is gone. The purge token still
+      // purges disk/shards with the JWT orgId and the name in the body.
+      if (body.repoName) {
         await purgeRepositoryFromDisk({
           orgId: auth.orgId,
           repoId,
@@ -815,19 +818,16 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    let publishedCheckoutKey: string | undefined
-    if (!auth.repositoryRevisions) {
-      const db = c.get("db")
-      if (!db) return c.json({ error: "Database not configured" }, 503)
-      const repository = await getAccessibleRepository(db, repoId, auth.orgId)
-      if (!repository)
-        return c.json({ error: "Repository not found or access denied" }, 404)
-      publishedCheckoutKey = repository.publishedCheckoutKey
-    }
+    // Each token, also the token of an ingestion run, needs the row in its
+    // organization, as the other GET routes do.
+    const db = c.get("db")
+    if (!db) return c.json({ error: "Database not configured" }, 503)
+    const repository = await getAccessibleRepository(db, repoId, auth.orgId)
+    if (!repository) return c.json(repositoryNotFoundBody, 404)
     const checkoutRoot = repoCheckoutPath(
       auth.orgId,
       repoId,
-      checkoutKeyFromAuth(auth, repoId, publishedCheckoutKey),
+      checkoutKeyFromAuth(auth, repoId, repository.publishedCheckoutKey),
     )
     try {
       const paths = await listCheckoutFilePaths(checkoutRoot)
@@ -890,6 +890,10 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const { branch, githubToken, plainGit } = c.req.valid("json")
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
+    // A Workspace token reads only a repository that its Workspace links.
+    if (auth.workspaceId && !workspaceLinksRepository(auth, repoId)) {
+      return c.json({ error: "Access denied" }, 403)
+    }
     try {
       const resolved = await resolveRepositoryRef({
         remote: repositoryGitRemote({
