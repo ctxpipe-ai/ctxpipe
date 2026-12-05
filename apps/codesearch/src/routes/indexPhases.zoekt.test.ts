@@ -40,7 +40,7 @@ function createTestApp() {
     c.set("db", {} as AppEnv["Variables"]["db"])
     c.set("env", { NODE_ENV: "test", PORT: 3001 } as AppEnv["Variables"]["env"])
     c.set("auth", {
-      sub: "svc",
+      sub: "repo:repo_aaaaaa",
       orgId: "org_mock123",
       principal: "service",
     } as AppEnv["Variables"]["auth"])

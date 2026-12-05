@@ -65,6 +65,22 @@ export function checkoutKeyFromAuth(
   return publishedCheckoutKey
 }
 
+/**
+ * True for a service token of the backend with the subject `subject` and no
+ * Workspace scope: `repo:{id}` for the index of a repository,
+ * `repo-purge:{id}` for its purge.
+ */
+export function isBackendTokenFor(
+  auth: Pick<VerifiedToken, "principal" | "sub" | "workspaceId">,
+  subject: string,
+): boolean {
+  return (
+    auth.principal === "service" &&
+    auth.workspaceId === undefined &&
+    auth.sub === subject
+  )
+}
+
 /** True when the Workspace token lists `repositoryId` exactly once. */
 export function workspaceLinksRepository(
   auth: Pick<VerifiedToken, "workspaceRepositoryIds">,

@@ -261,4 +261,90 @@ describe("the read routes of a repository", () => {
     expect(response.status).toBe(403)
     await expect(stat(checkout)).resolves.toBeDefined()
   })
+
+  it("purges a repository only for the purge token of that repository", async () => {
+    const id = await seedRepository()
+    const checkout = checkoutPath(orgId, id, `rev:${sha}`)
+    await mkdir(checkout, { recursive: true })
+    const purge = async (claims: Parameters<typeof token>[0]) =>
+      (
+        await codesearch.request(`/${id}/purge`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${await token(claims)}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ zoektRepoId: 7 }),
+        })
+      ).status
+    for (const claims of [
+      // The read token of another repository of the organization.
+      { sub: "repo:repo_other", orgId, principal: "service" as const },
+      // The read and index token of this repository.
+      { sub: `repo:${id}`, orgId, principal: "service" as const },
+      // A user of the organization.
+      { sub: "user_reader", orgId, principal: "user" as const },
+      // The purge token of another repository.
+      { sub: "repo-purge:repo_other", orgId, principal: "service" as const },
+    ]) {
+      expect(await purge(claims)).toBe(403)
+    }
+    await expect(stat(checkout)).resolves.toBeDefined()
+    expect(
+      await purge({ sub: `repo-purge:${id}`, orgId, principal: "service" }),
+    ).toBe(200)
+    await expect(stat(checkout)).rejects.toThrow()
+  })
+
+  it("starts an index write only for the index token of that repository", async () => {
+    const id = await seedRepository()
+    const routes: Array<[string, unknown]> = [
+      ["index", {}],
+      ["index/clone-checkout", {}],
+      ["index/zoekt", {}],
+      ["index/detect-languages", { ingestMode: "full" }],
+      ["index/scip/typescript", { detectedLanguages: ["typescript"] }],
+      ["index/merge-scip", { detectedLanguages: ["typescript"] }],
+    ]
+    const write = async (
+      path: string,
+      body: unknown,
+      claims: Parameters<typeof token>[0],
+    ) =>
+      (
+        await codesearch.request(`/${id}/${path}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${await token(claims)}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        })
+      ).status
+    for (const [path, body] of routes) {
+      for (const claims of [
+        // The token of another repository of the organization.
+        { sub: "repo:repo_other", orgId, principal: "service" as const },
+        // A user of the organization.
+        { sub: "user_reader", orgId, principal: "user" as const },
+        // The purge token of this repository.
+        { sub: `repo-purge:${id}`, orgId, principal: "service" as const },
+      ]) {
+        expect([path, await write(path, body, claims)]).toEqual([path, 403])
+      }
+    }
+    // The index token of this repository passes the check; the phase then
+    // fails on the missing checkout or the remote, not with 403.
+    expect(
+      await write(
+        "index/zoekt",
+        {},
+        {
+          sub: `repo:${id}`,
+          orgId,
+          principal: "service",
+        },
+      ),
+    ).not.toBe(403)
+  })
 })

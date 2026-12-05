@@ -641,7 +641,9 @@ describe("POST /{repoId}/purge", () => {
       name: "ctxpipe",
     })
 
-    const res = await purge(createTestApp(), { zoektRepoId: 7 })
+    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"), {
+      zoektRepoId: 7,
+    })
 
     expect(res.status).toBe(200)
     expect(await exists(repoRoot)).toBe(false)
@@ -667,7 +669,7 @@ describe("POST /{repoId}/purge", () => {
       repoName: "ctxpipe",
     })
 
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
   })
 
@@ -679,7 +681,7 @@ describe("POST /{repoId}/purge", () => {
       repoName: "ctxpipe",
     })
 
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
   })
 })

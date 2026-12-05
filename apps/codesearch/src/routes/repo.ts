@@ -7,6 +7,7 @@ import type { AppEnv } from "../app/env.js"
 import {
   checkoutKeyFromAuth,
   indexCheckoutFromAuth,
+  isBackendTokenFor,
   workspaceLinksRepository,
 } from "../auth/jwt.js"
 import {
@@ -542,8 +543,9 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    // A Workspace token only reads: it never deletes the data of a repository.
-    if (auth.workspaceId) return c.json({ error: "Access denied" }, 403)
+    // Only the purge token of the backend for this repository.
+    if (!isBackendTokenFor(auth, `repo-purge:${repoId}`))
+      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     if (body.zoektRepoId <= 0) {
       return c.json({ error: "Invalid zoektRepoId" }, 400)
@@ -559,14 +561,9 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
         })
         return c.json({ ok: true as const }, 200)
       }
-      // After Postgres delete commits, the row is gone. Service callers may still
-      // purge disk/shards using JWT orgId + body identity (not user-spoofable).
-      // Bind path repoId to JWT sub minted as `repo-purge:{repositoryId}`.
-      if (
-        auth.principal === "service" &&
-        body.repoName &&
-        auth.sub === `repo-purge:${repoId}`
-      ) {
+      // After Postgres delete commits, the row is gone. The purge token still
+      // purges disk/shards with the JWT orgId and the name in the body.
+      if (body.repoName) {
         await purgeRepositoryFromDisk({
           orgId: auth.orgId,
           repoId,
@@ -689,6 +686,9 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    // Only the index token of the backend for this repository.
+    if (!isBackendTokenFor(auth, `repo:${repoId}`))
+      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)

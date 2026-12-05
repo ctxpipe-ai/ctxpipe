@@ -2,7 +2,11 @@ import type { OpenAPIHono } from "@hono/zod-openapi"
 import { createRoute, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../app/env.js"
-import { checkoutKeyFromAuth, indexCheckoutFromAuth } from "../auth/jwt.js"
+import {
+  checkoutKeyFromAuth,
+  indexCheckoutFromAuth,
+  isBackendTokenFor,
+} from "../auth/jwt.js"
 import { isTransientDbConnectionError } from "../db/transient.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
 import {
@@ -483,6 +487,9 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    // Only the index token of the backend for this repository.
+    if (!isBackendTokenFor(auth, `repo:${repoId}`))
+      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     if (body.checkoutKey && body.checkoutKey !== checkoutKey) {
@@ -545,6 +552,9 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    // Only the index token of the backend for this repository.
+    if (!isBackendTokenFor(auth, `repo:${repoId}`))
+      return c.json({ error: "Access denied" }, 403)
     return withIndexPipelineAdmission(c, repoId, () =>
       withRepositoryIndexOperation(repoId, async () => {
         const resolved = await resolvePhaseContext(db, auth.orgId, repoId, {
@@ -587,6 +597,9 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    // Only the index token of the backend for this repository.
+    if (!isBackendTokenFor(auth, `repo:${repoId}`))
+      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     return finishIndexPipelineAdmission(
       repoId,
@@ -635,6 +648,9 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
+    // Only the index token of the backend for this repository.
+    if (!isBackendTokenFor(auth, `repo:${repoId}`))
+      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     const checkoutKey = checkoutKeyFromAuth(auth, repoId)
     const key = scipPhaseKey(auth.orgId, repoId, checkoutKey, lang)
@@ -668,13 +684,8 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
-    // The status of an index run: only the service token of the backend for
-    // this repository, with no Workspace scope.
-    if (
-      auth.principal !== "service" ||
-      auth.workspaceId !== undefined ||
-      auth.sub !== `repo:${repoId}`
-    )
+    // Only the index token of the backend for this repository.
+    if (!isBackendTokenFor(auth, `repo:${repoId}`))
       return c.json({ error: "Access denied" }, 403)
     const run = scipPhaseRuns.get(
       scipPhaseKey(auth.orgId, repoId, checkoutKeyFromAuth(auth, repoId), lang),
@@ -703,6 +714,9 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    // Only the index token of the backend for this repository.
+    if (!isBackendTokenFor(auth, `repo:${repoId}`))
+      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     return finishIndexPipelineAdmission(
       repoId,
