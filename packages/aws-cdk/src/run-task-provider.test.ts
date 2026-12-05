@@ -298,11 +298,17 @@ describe("the task provider of the CDK", () => {
   })
 
   it("waits at a delete also for a task that ECS already stops", async () => {
-    // By hand: no task with the desired status RUNNING. The recorded task is
-    // the answer for the desired status STOPPED: ECS stops it, but it can
-    // still run.
+    // The recorded StopTask answer is this state: the task of the provider
+    // with the desired status STOPPED that still runs. So the ListTasks
+    // answer for the desired status STOPPED names that task, and the answer
+    // for RUNNING names none.
+    expect(stopped.task).toMatchObject({
+      desiredStatus: "STOPPED",
+      lastStatus: "RUNNING",
+      startedBy: "ctxpipe-codesearch-old-data",
+    })
     const stopCluster = stopped.task.clusterArn
-    listPages.push({ taskArns: [] }, listedRunning)
+    listPages.push({ taskArns: [] }, { taskArns: [stopped.task.taskArn] })
     const { exports } = load(onEventSource("codesearch-old-data", stopping))
     await expect(
       exports["onEvent"]?.({
@@ -314,7 +320,7 @@ describe("the task provider of the CDK", () => {
       PhysicalResourceId: "ctxpipe-codesearch-old-data",
       Data: {
         ClusterArn: stopCluster,
-        StoppedTasks: JSON.stringify(listedRunning.taskArns),
+        StoppedTasks: JSON.stringify([stopped.task.taskArn]),
       },
     })
     // It lists both desired states, and stops no task again.

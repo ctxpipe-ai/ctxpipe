@@ -3,14 +3,14 @@ import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { setFlagsFromString } from "node:v8"
-import { runInNewContext } from "node:vm"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createVolumeLock } from "./volumeLock.js"
 
-// `flock` is a Linux tool, so this file runs in the codesearch image lane.
+// `flock` is a Linux tool, so this file runs in the codesearch image lane. It
+// runs under Bun, as codesearch does in production: the descriptor rules of
+// the lock depend on the runtime.
 
 let base = ""
 
@@ -83,15 +83,12 @@ describe("the volume lock", () => {
 
   it("keeps the lock after a garbage collection, when the caller keeps no reference", async () => {
     const path = join(base, ".codesearch-lock")
-    // No reference to the lock stays, as at the start of codesearch before it
-    // kept the lock in module state. So nothing can unlock it: its descriptor
-    // stays open until this worker ends, and the folder of the test goes.
+    // A guard against a lock that the garbage collector can free (a
+    // `FileHandle`): no reference to the lock stays, so nothing can unlock
+    // it. Its descriptor stays open until this worker ends.
     await createVolumeLock(path).lock()
-    // Vitest starts no worker with --expose-gc: this turns it on, and gives the gc function.
-    setFlagsFromString("--expose-gc")
-    const gc = runInNewContext("gc") as () => void
     for (let round = 0; round < 3; round += 1) {
-      gc()
+      Bun.gc(true)
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
 
