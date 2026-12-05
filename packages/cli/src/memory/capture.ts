@@ -48,12 +48,12 @@ const CLASSIFIERS: Array<{
     destination: ".ai/memory/lessons-learned.md",
     patterns: [
       /\bfrom now on\b/i,
-      /\bmake sure (you|all|that|we)\b/i,
+      /\bmake sure you\b/i,
       /\bprefer\b.{0,80}\binstead of\b/i,
       /\b(always|never) (give|use|run|merge|ask|put|store|pin|commit|colocate|prefer|pass)\b/i,
       /\b(don'?t|do not|never|stop)\b[^.!?\n]{0,60}\b(again|ask(ing)?|use|using|run|pin|add|commit|push|store|deploy|wait|put|give|list|flag|invent|over\w+)\b/i,
       /\bwe (don'?t|do not|never) (want|use|need|rely|pay|store|deploy|run)\b/i,
-      /\b(should never|must never|(shouldn'?t|should not) (be|have|need|exist|even|use|run|require|go|depend|call|touch|change))\b/i,
+      /\b(should never|must never|shouldn'?t (be|have|need|exist|even))\b/i,
       /\byou should (have|be able|commit|ask|remove|fix|use|merge)\b/i,
       CORRECTION,
       /\bI didn'?t ask for\b/i,
@@ -77,10 +77,12 @@ const CLASSIFIERS: Array<{
       // Each cue lists only the words that added a rule on the replay; an
       // open verb or subject kept more false candidates than rules
       // (CTX-1849, step 3).
-      /\b(it|they) should (be|use|live|have|apply|sit|come|go|run|stay)\b/i,
+      /\b(shouldn'?t|should not) (use|run|require|go|depend|call|touch|change)\b|\bshould not (be|have|need)\b/i,
+      /\b(it|they) should (be(?! (fine|ok|okay|done|back|ready|fixed)\b)|use|live|have|apply|sit|come|go|run|stay)\b/i,
       /\b(I (don'?t |do not )?|we )want to (run|keep|use|write|do|get|allow|compare|have|ship|release|publish|deploy)\b/i,
       /\b(already|been) (deleted|removed|retired)\b/i,
       /\bI allow\b/i,
+      /\bmake sure (all|that|we)\b/i,
     ],
   },
   {

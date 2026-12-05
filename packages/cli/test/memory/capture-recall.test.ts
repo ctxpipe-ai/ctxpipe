@@ -25,6 +25,7 @@ describe("memory/capture recall", () => {
       "We want to know why the build is slow.",
       "It should work after the restart.",
       "That should be fine.",
+      "It should be fine after the restart.",
       "This should be fixed by the patch.",
       "The build doesn't work anymore.",
       "Make sure of the numbers before you send them.",
@@ -33,11 +34,14 @@ describe("memory/capture recall", () => {
     }
   })
 
-  it("keeps a decision as a decision when it also holds a rule cue", () => {
-    expect(
-      classifyText(
-        "We decided to no longer ship the bundle; it should live in the archive.",
-      )?.kind,
-    ).toBe("decision")
+  it("keeps a decision as a decision when it also holds a new rule cue", () => {
+    for (const text of [
+      "We decided to no longer ship the bundle; it should live in the archive.",
+      "We decided the build should not require a container.",
+      "We chose the queue, and the jobs shouldn't use the cache.",
+      "We decided to make sure all jobs have a timeout.",
+    ]) {
+      expect(classifyText(text)?.kind, text).toBe("decision")
+    }
   })
 })
