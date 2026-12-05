@@ -334,7 +334,7 @@ exit 3
     const starts = join(base, "starts.log")
     const started = join(base, "holding-started")
     const release = join(base, "holding-release")
-    // A `sleep` job holds its uid until the test releases it, and ends with
+    // A `hold` job holds its uid until the test releases it, and ends with
     // exit 0, with no job process; each other job has a wrapper that is gone
     // with no result, and a reaper that cannot start.
     const mixed = join(base, "mixed-wrapper")
@@ -343,7 +343,7 @@ exit 3
       `#!/bin/sh
 if [ "$1" = reap ]; then exit 126; fi
 echo "$*" >>${starts}
-case "$*" in *sleep*)
+case "$*" in *hold*)
   touch ${started}
   while [ ! -e ${release} ]; do sleep 0.05; done
   echo "exit 0" >&4; exit 0;;
@@ -355,14 +355,19 @@ exit 3
     const { run, fatal } = sandbox(mixed, join(base, "waiting.lock"))
     // The one SCIP uid is in use: its wrapper runs before the fatal error
     // comes. A job that has not started its wrapper fails at a fatal error.
-    const holding = run(job(paths, ["sleep", "1"]))
-    await vi.waitFor(() => lstat(started), { timeout: 10_000 })
-    // The waiting job waits for the uid.
-    const waiting = run(job(paths, ["echo", "waited"]))
-    await expect(
-      run(job(other, ["true"], { kind: "astgrep" })),
-    ).rejects.toThrow("reaper")
-    await writeFile(release, "")
+    const holding = run(job(paths, ["hold"]))
+    let waiting: Promise<unknown> | undefined
+    try {
+      await vi.waitFor(() => lstat(started), { timeout: 10_000 })
+      // The waiting job waits for the uid.
+      waiting = run(job(paths, ["echo", "waited"]))
+      await expect(
+        run(job(other, ["true"], { kind: "astgrep" })),
+      ).rejects.toThrow("reaper")
+    } finally {
+      // Also on a failed step: no holding wrapper stays.
+      await writeFile(release, "")
+    }
 
     await expect(holding).resolves.toMatchObject({ exitCode: 0 })
     await expect(waiting).rejects.toThrow("reaper")
