@@ -30,6 +30,7 @@ import {
   prepareRepositoryIngestionRequest,
   RepositoryBeingDeletedError,
 } from "../models/repository-ingestion-requests.js"
+import { enqueueRepositoryIngestionWorkflow } from "../openworkflow/enqueue-repository-ingestion.js"
 import { repositoryDeletion } from "../openworkflow/workflows/repository-deletion.js"
 import { repositoryIngestionOrchestrator } from "../openworkflow/workflows/repository-ingestion-orchestrator.js"
 import {
@@ -483,6 +484,14 @@ describe("the delete paths of a repository", () => {
           await expect(
             activateRepositoryIngestionRequest(input, `run_${repo.id}`),
           ).rejects.toBeInstanceOf(RepositoryBeingDeletedError)
+          // The webhook, the scripts and the routes skip the repository.
+          expect(
+            await enqueueRepositoryIngestionWorkflow(input, {
+              error: (error) => {
+                throw error
+              },
+            }),
+          ).toBeNull()
           expect(await readRepository(orgId, repo.id)).toEqual({
             indexingStatus: "unindexing",
           })
@@ -495,21 +504,28 @@ describe("the delete paths of a repository", () => {
     expect(existsSync(repo.shard)).toBe(false)
   })
 
-  it("ends an index run that starts on a repository marked for deletion", async () => {
+  it("ends an index run that starts on a repository marked for deletion, or after its delete", async () => {
+    const start = (repositoryId: string) =>
+      repositoryIngestionOrchestrator.fn({
+        input: { orgId, repositoryId },
+        step: { run: (_: unknown, work: () => unknown) => work() } as never,
+        version: null,
+        run: { id: `run_${repositoryId}` } as never,
+      })
     const repo = await seedRepository(orgId)
     await setIndexingStatus(repo.id, "unindexing")
-    const result = await repositoryIngestionOrchestrator.fn({
-      input: { orgId, repositoryId: repo.id },
-      step: { run: (_: unknown, work: () => unknown) => work() } as never,
-      version: null,
-      run: { id: `run_${repo.id}` } as never,
-    })
-    expect(result).toEqual({
+    expect(await start(repo.id)).toEqual({
       aborted: "repository_deleted",
       repositoryId: repo.id,
     })
     expect(await readRepository(orgId, repo.id)).toEqual({
       indexingStatus: "unindexing",
+    })
+    // A queued run that starts after the delete of the row.
+    await deleteRepositoryWithCodesearchData({ orgId, repositoryId: repo.id })
+    expect(await start(repo.id)).toEqual({
+      aborted: "repository_deleted",
+      repositoryId: repo.id,
     })
   })
 

@@ -2,7 +2,6 @@ import { OpenAPIHono } from "@hono/zod-openapi"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { AppEnv } from "../../app/env.js"
-import { RepositoryBeingDeletedError } from "../../models/repository-ingestion-requests.js"
 import {
   contextStorage,
   withTestRequestLogger,
@@ -11,7 +10,7 @@ import {
 const createOrGetRepositoryMock = vi.hoisted(() => vi.fn())
 const getRepositoryMock = vi.hoisted(() => vi.fn())
 const enqueueIngestionMock = vi.hoisted(() =>
-  vi.fn().mockResolvedValue(undefined),
+  vi.fn().mockResolvedValue({ workflowRunId: "run_1" }),
 )
 const enqueueDeletionMock = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ jobId: "run_1", status: "queued" }),
@@ -81,7 +80,7 @@ const createdRepository = {
 describe("POST /api/v1/repositories", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    enqueueIngestionMock.mockResolvedValue(undefined)
+    enqueueIngestionMock.mockResolvedValue({ workflowRunId: "run_1" })
     getRepositoryMock.mockResolvedValue(null)
   })
 
@@ -202,9 +201,8 @@ describe("POST /api/v1/repositories", () => {
       },
       created: false,
     })
-    enqueueIngestionMock.mockRejectedValueOnce(
-      new RepositoryBeingDeletedError(),
-    )
+    // The admission refuses the row under its lock.
+    enqueueIngestionMock.mockResolvedValueOnce(null)
 
     const app = appWithAuth()
     const res = await app.request("/repositories", {
@@ -224,7 +222,7 @@ describe("POST /api/v1/repositories", () => {
 describe("POST /api/v1/repositories/:id/reindex", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    enqueueIngestionMock.mockResolvedValue(undefined)
+    enqueueIngestionMock.mockResolvedValue({ workflowRunId: "run_1" })
   })
 
   it("enqueues manual reindex for an existing repository", async () => {
@@ -259,9 +257,8 @@ describe("POST /api/v1/repositories/:id/reindex", () => {
       ...createdRepository,
       indexingStatus: "unindexing",
     })
-    enqueueIngestionMock.mockRejectedValueOnce(
-      new RepositoryBeingDeletedError(),
-    )
+    // The admission refuses the row under its lock.
+    enqueueIngestionMock.mockResolvedValueOnce(null)
 
     const res = await appWithAuth().request("/repositories/repo_ABC/reindex", {
       method: "POST",

@@ -170,6 +170,7 @@ async function seed(argv: string[]): Promise<void> {
       { repositoryId: repository.id, orgId },
       { error: (error) => note(error.message) },
     )
+    if (!queued) throw new Error(`${label} is being deleted`)
     note(
       `Indexing ${label} at ${tip.sha.slice(0, 7)} (run ${queued.workflowRunId})`,
     )

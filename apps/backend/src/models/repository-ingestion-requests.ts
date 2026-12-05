@@ -19,9 +19,9 @@ export type RepositoryIngestionIntent = {
 type Owner = { id: string; status: string; input: Record<string, unknown> }
 
 /**
- * The repository is marked `unindexing`: a delete has started and may have
- * purged its codesearch data. No index run may start, because its data would
- * stay after the row is gone.
+ * The repository is marked `unindexing`, or its row is gone: a delete has
+ * started and may have purged its codesearch data. No index run may start,
+ * because its data would stay after the row is gone.
  */
 export class RepositoryBeingDeletedError extends Error {
   constructor() {
@@ -52,8 +52,7 @@ export async function prepareRepositoryIngestionRequest(
       .from(repositories)
       .where(eq(repositories.id, input.repositoryId))
       .for("update")
-    if (!repository) throw new Error("Repository ingestion target missing")
-    if (repository.indexingStatus === "unindexing")
+    if (!repository || repository.indexingStatus === "unindexing")
       throw new RepositoryBeingDeletedError()
     const [current] = await db
       .select()
@@ -127,8 +126,7 @@ export async function activateRepositoryIngestionRequest(
       .from(repositories)
       .where(eq(repositories.id, input.repositoryId))
       .for("update")
-    if (!repository) throw new Error("Repository ingestion target missing")
-    if (repository.indexingStatus === "unindexing")
+    if (!repository || repository.indexingStatus === "unindexing")
       throw new RepositoryBeingDeletedError()
     const [current] = await db
       .select()

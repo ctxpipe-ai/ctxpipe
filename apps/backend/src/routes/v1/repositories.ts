@@ -9,7 +9,6 @@ import {
   listRepositories,
   type RepositoryWithSearch,
 } from "../../models/repositories.js"
-import { RepositoryBeingDeletedError } from "../../models/repository-ingestion-requests.js"
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger } from "../../observability/logger.js"
 import { enqueueRepositoryDeletionWorkflow } from "../../openworkflow/enqueue-repository-deletion.js"
@@ -382,7 +381,7 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
       })
       applyAttribution({ "ctxpipe.repository.id": repository.id })
       try {
-        await enqueueRepositoryIngestionWorkflow(
+        const admitted = await enqueueRepositoryIngestionWorkflow(
           { repositoryId: repository.id, orgId: repository.orgId },
           {
             error: (error) =>
@@ -391,10 +390,9 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
               }),
           },
         )
-      } catch (error) {
-        // The check is under the row lock of the admission.
-        if (error instanceof RepositoryBeingDeletedError)
-          return c.json({ error: error.message }, 409)
+        if (!admitted)
+          return c.json({ error: "Repository is being deleted" }, 409)
+      } catch {
         return c.json(
           {
             error:
@@ -429,7 +427,7 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
       applyAttribution({ "ctxpipe.repository.id": repository.id })
       const refused = await refusedRepositoryUrl(repository.gitUrl)
       if (refused) return c.json({ error: refused }, 400)
-      await enqueueRepositoryIngestionWorkflow(
+      const admitted = await enqueueRepositoryIngestionWorkflow(
         {
           repositoryId: repository.id,
           orgId: repository.orgId,
@@ -444,10 +442,10 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
             }),
         },
       )
+      if (!admitted)
+        return c.json({ error: "Repository is being deleted" }, 409)
       return c.body(null, 202)
     } catch (e) {
-      if (e instanceof RepositoryBeingDeletedError)
-        return c.json({ error: e.message }, 409)
       getLogger().error(e instanceof Error ? e : new Error(String(e)), {
         step: "repositories.reindex",
         repositoryId: id,
