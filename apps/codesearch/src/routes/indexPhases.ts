@@ -491,13 +491,13 @@ async function finishIndexPipelineAdmission(
 
 export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
   // Each route under `/{repoId}/index`, also `POST /{repoId}/index` of
-  // `repo.ts` and the SCIP status: only the index token of the backend for
-  // this repository.
+  // `repo.ts` (Hono matches the bare path with the trailing `/*`) and the SCIP
+  // status: only the index token of the backend for this repository.
   app.use("/:repoId/index/*", async (c, next) => {
     const auth = c.get("auth")
     if (!auth || !isBackendTokenFor(auth, `repo:${c.req.param("repoId")}`))
       return c.json({ error: "Access denied" }, 403)
-    await next()
+    return next()
   })
   app.openapi(cloneCheckoutRoute, async (c) => {
     const db = c.get("db")
