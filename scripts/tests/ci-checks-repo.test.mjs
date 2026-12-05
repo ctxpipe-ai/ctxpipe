@@ -586,8 +586,9 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     join(bench, "stack", "state"),
     `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1 volume-1\nkey=${twin.ctxOrg} volume-1\nindexed=${twin.ctxOrg} volume-1 volume-1 volume-1\n`,
   )
-  // The Harbor environment of the host: a venv of a Python 3.11 or newer, as
-  // the uv venv of a host, and the stand-in harbor in it. run.py starts the
+  // The Harbor environment of the host: a venv of a Python 3.11 or newer,
+  // like the uv venv that evals.mjs makes on a host, and the stand-in harbor
+  // in it. run.py starts the
   // harbor next to sys.executable. Only a venv keeps sys.executable in its
   // bin folder: a framework Python (Homebrew) resolves a bare link to its
   // own folder.
