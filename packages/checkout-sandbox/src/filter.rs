@@ -94,6 +94,7 @@ const RULES: &[(&str, Option<u32>, Option<u32>, Rule)] = &[
     // RSS and on no folder that the memory watch counts, so a job could hold
     // memory past its limit.
     ("memfd_create", Some(319), Some(279), Rule::Always(EACCES)),
+    ("memfd_secret", Some(447), Some(447), Rule::Always(EACCES)),
     ("io_uring_setup", Some(425), Some(425), Rule::Always(ENOSYS)),
     ("io_uring_enter", Some(426), Some(426), Rule::Always(ENOSYS)),
     (
@@ -400,6 +401,7 @@ mod tests {
                 "socket" => libc::SYS_socket,
                 "socketpair" => libc::SYS_socketpair,
                 "memfd_create" => libc::SYS_memfd_create,
+                "memfd_secret" => libc::SYS_memfd_secret,
                 "io_uring_setup" => libc::SYS_io_uring_setup,
                 "io_uring_enter" => libc::SYS_io_uring_enter,
                 "io_uring_register" => libc::SYS_io_uring_register,

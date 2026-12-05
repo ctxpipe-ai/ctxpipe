@@ -101,7 +101,7 @@ pub fn run_job(grants: &Grants, command: &[String]) -> Outcome {
         return Outcome::Unavailable(confine::abi_message(abi));
     }
     if grants.scratch
-        && let Err(e) = confine::check_scratch(grants.uid)
+        && let Err(e) = confine::check_scratch()
     {
         return Outcome::Unavailable(e);
     }

@@ -134,6 +134,12 @@ export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
         "the repository has no scope gid: codesearch must run as root",
       )
     refuseControlCharacters(job)
+    // Only a SCIP job runs one at a time (the SCIP slot), so a reader never
+    // gets the shared folder: a reader that asks for it is a fault.
+    if (job.scratch && job.kind !== "scip")
+      throw new Error(
+        `only a SCIP job gets the scratch grant, not a ${job.kind} job`,
+      )
     const uid = await pool.take(job.kind, job.orgId)
     // The stop waits for each job from here: its walks and its wrapper. No
     // await comes between this check and the entry in `rootWork`.
@@ -251,9 +257,7 @@ function grantsText(job: SandboxJob, uid: number): string {
   const lines = [`uid ${uid}`, `group ${job.scopeGid}`]
   for (const path of job.read) lines.push(`read ${path}`)
   for (const path of job.write) lines.push(`write ${path}`)
-  // Only a SCIP job runs one at a time (the SCIP slot), so a reader never
-  // gets the shared folder, also when it asks for it.
-  if (job.scratch && job.kind === "scip") lines.push("scratch /dev/shm")
+  if (job.scratch) lines.push("scratch /dev/shm")
   for (const [name, value] of Object.entries(job.env))
     if (value !== undefined) lines.push(`env ${name}=${value}`)
   return `${lines.join("\n")}\n`

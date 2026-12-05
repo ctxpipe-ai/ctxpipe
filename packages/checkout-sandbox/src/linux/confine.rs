@@ -191,13 +191,14 @@ pub fn apply_landlock(grants: &Grants) -> Result<(), String> {
 }
 
 /// A scratch grant is safe only in a folder of root with mode 1777, where
-/// the sticky bit keeps each entry of another uid (ADR-079, decision 6), and
-/// only when the folder holds no entry of another uid or of root: the grant
-/// can read each file there. Only one SCIP job runs at a time, and only a
-/// scratch job can make an entry there, so no foreign entry can appear while
-/// the job runs. A runtime can mount /dev/shm in another way, so the wrapper
-/// checks.
-pub fn check_scratch(job_uid: u32) -> Result<(), String> {
+/// the sticky bit keeps each entry of another uid (ADR-079, decision 6), on a
+/// tmpfs of its own, whose `statfs` the memory watch counts, and only when
+/// the folder is empty: the grant can read each file there. All SCIP jobs
+/// share one uid, so an entry of the job uid is a leftover of an earlier job.
+/// Only one SCIP job runs at a time, and only a scratch job can make an entry
+/// there, so no other entry can appear while the job runs. A runtime can
+/// mount /dev/shm in another way, so the wrapper checks.
+pub fn check_scratch() -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     let meta =
         std::fs::symlink_metadata(SCRATCH_DIR).map_err(|e| format!("lstat {SCRATCH_DIR}: {e}"))?;
@@ -206,16 +207,29 @@ pub fn check_scratch(job_uid: u32) -> Result<(), String> {
             "{SCRATCH_DIR} is not a folder of root with mode 1777"
         ));
     }
-    match super::reap::scratch_entries()?
-        .into_iter()
-        .find(|(_, owner)| *owner != job_uid)
-    {
+    check_tmpfs(SCRATCH_DIR)?;
+    match super::reap::scratch_entries()?.into_iter().next() {
         Some((path, owner)) => Err(format!(
             "{SCRATCH_DIR} holds {} of uid {owner}, so a scratch job does not start",
             path.display()
         )),
         None => Ok(()),
     }
+}
+
+/// Checks that `dir` is the root or a folder of a tmpfs.
+fn check_tmpfs(dir: &str) -> Result<(), String> {
+    let path = std::ffi::CString::new(dir).map_err(|_| format!("{dir:?} holds a NUL byte"))?;
+    let mut stats: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(path.as_ptr(), &mut stats) } != 0 {
+        return Err(format!("statfs {dir}: {}", std::io::Error::last_os_error()));
+    }
+    // The types of `f_type` and `TMPFS_MAGIC` differ by target and C library.
+    #[allow(clippy::unnecessary_cast)]
+    if stats.f_type as i64 != libc::TMPFS_MAGIC as i64 {
+        return Err(format!("{dir} is not a tmpfs"));
+    }
+    Ok(())
 }
 
 /// Loads the seccomp filter of decision 5. `no_new_privs` is already set.

@@ -363,9 +363,7 @@ export async function readContainedFile(
       length += bytesRead
     }
     if (length > maxBytes) return { size: length, tooLarge: true }
-    // A copy of the bytes, not a view of the buffer: a caller that keeps the
-    // result must not keep a buffer of the limit for a small file.
-    return Buffer.from(buffer.subarray(0, length))
+    return buffer.subarray(0, length)
   } finally {
     await handle.close()
   }
