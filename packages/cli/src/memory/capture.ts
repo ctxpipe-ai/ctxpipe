@@ -81,6 +81,8 @@ const CLASSIFIERS: Array<{
       /\b(it|they) should (be(?! (fine|ok|okay|done|back|ready|fixed)\b)|use|live|have|apply|sit|come|go|run|stay)\b/i,
       /\b(I (don'?t |do not )?|we )want to (run|keep|use|write|do|get|allow|compare|have|ship|release|publish|deploy)\b/i,
       /\b(already|been) (deleted|removed|retired)\b/i,
+      // A retired thing: a lead amendment of step 3, with no false keep.
+      /\bno longer (used|needed|supported|in use)\b/i,
       /\bI allow\b/i,
       /\bmake sure (all|that|we)\b/i,
     ],

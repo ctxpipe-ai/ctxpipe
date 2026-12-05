@@ -13,6 +13,7 @@ describe("memory/capture recall", () => {
       "I don't want to ship a hybrid parser.",
       "We have already deleted the nightly mirror.",
       "The legacy cache has been removed from the stack.",
+      "The old config is no longer used.",
       "I allow edits to the pull request text.",
       "Make sure all panels have even padding.",
     ]) {
@@ -28,6 +29,7 @@ describe("memory/capture recall", () => {
       "It should be fine after the restart.",
       "This should be fixed by the patch.",
       "The build doesn't work anymore.",
+      "The page no longer loads.",
       "Make sure of the numbers before you send them.",
     ]) {
       expect(classifyText(text), text).toBeUndefined()
