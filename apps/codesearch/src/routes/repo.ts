@@ -7,7 +7,7 @@ import type { AppEnv } from "../app/env.js"
 import {
   checkoutKeyFromAuth,
   indexCheckoutFromAuth,
-  requireRepositoryOperation,
+  isRepositoryOperationToken,
   workspaceLinksRepository,
 } from "../auth/jwt.js"
 import {
@@ -54,6 +54,7 @@ import {
   repositoryNotFoundBody,
   repositoryNotFoundResponse,
   repositoryOrPathNotFoundResponse,
+  tokenDeniedBody,
 } from "./errorBody.js"
 import { registerIndexPhaseRoutes } from "./indexPhases.js"
 import { plainGitRemoteSchema } from "./plainGitRemoteSchema.js"
@@ -165,6 +166,16 @@ const purgeRepositoryRoute = createRoute({
     403: {
       description:
         "Access denied: not the purge token of the repository, or the repository is not in the organization of the token and marked for deletion",
+      content: {
+        "application/json": {
+          schema: z.object({
+            error: z.enum([
+              tokenDeniedBody.error,
+              "Repository is not marked for deletion",
+            ]),
+          }),
+        },
+      },
     },
     503: { description: "Database not available" },
   },
@@ -531,7 +542,8 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    requireRepositoryOperation(auth, "repo-purge", repoId)
+    if (!isRepositoryOperationToken(auth, "repo-purge", repoId))
+      return c.json(tokenDeniedBody, 403)
     const db = c.get("db")
     if (!db) return c.json({ error: "Database not configured" }, 503)
     // The purge waits for each running index operation of the repository.
@@ -555,7 +567,8 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    requireRepositoryOperation(auth, "repo-gc", repoId)
+    if (!isRepositoryOperationToken(auth, "repo-gc", repoId))
+      return c.json(tokenDeniedBody, 403)
     const { checkoutKeys, runEndedAt } = c.req.valid("json")
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
@@ -621,7 +634,8 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    requireRepositoryOperation(auth, "repo-gc", repoId)
+    if (!isRepositoryOperationToken(auth, "repo-gc", repoId))
+      return c.json(tokenDeniedBody, 403)
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
     const result = await tryWithRepositoryPurgeOperation(repoId, async () =>

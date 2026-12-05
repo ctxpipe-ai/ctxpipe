@@ -355,17 +355,9 @@ describe("the purge of a repository", () => {
   })
 })
 
-describe("the index and GC routes of a repository", () => {
+// codesearch-route-auth.integration.test.ts covers each route under /index.
+describe("the GC routes of a repository", () => {
   const routes = [
-    { path: "index", body: { targetHash: sha } },
-    { path: "index/clone-checkout", body: { targetHash: sha } },
-    { path: "index/zoekt", body: {} },
-    { path: "index/detect-languages", body: { ingestMode: "full" } },
-    {
-      path: "index/scip/typescript",
-      body: { detectedLanguages: ["typescript"] },
-    },
-    { path: "index/merge-scip", body: { detectedLanguages: [] } },
     { path: "checkouts/delete", body: { checkoutKeys: [`rev:${sha}`] } },
     { path: "checkouts/sweep", body: {} },
   ]
@@ -393,19 +385,24 @@ describe("the index and GC routes of a repository", () => {
           await token(claims),
           body,
         )
-        expect({ path, sub: claims.sub, status: response.status }).toEqual({
+        expect({
+          path,
+          sub: claims.sub,
+          status: response.status,
+          body: await response.json(),
+        }).toEqual({
           path,
           sub: claims.sub,
           status: 403,
+          body: { error: "Access denied" },
         })
       }
       expect(existsSync(marker())).toBe(true)
-      // The token of the backend for the operation passes the check.
-      const operation = path.startsWith("checkouts") ? "repo-gc" : "repo-index"
+      // The GC token of the backend passes the check.
       const response = await post(
         `/${target}/${path}`,
         await token({
-          sub: `${operation}:${target}`,
+          sub: `repo-gc:${target}`,
           orgId,
           principal: "service",
         }),

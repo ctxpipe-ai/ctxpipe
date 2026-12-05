@@ -53,6 +53,7 @@ test("never changes a data token in another form that Compose reads", () => {
     "CODESEARCH_DATA_TOKEN = my-own-value",
     "export CODESEARCH_DATA_TOKEN=my-own-value",
     "CODESEARCH_DATA_TOKEN='my-own-value' # kept",
+    "CODESEARCH_DATA_TOKEN=#my-own-value",
   ]) {
     const dir = mkdtempSync(join(tmpdir(), "data-token-"))
     writeFileSync(join(dir, ".env"), `${line}\n`)

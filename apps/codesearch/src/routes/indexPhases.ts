@@ -42,7 +42,7 @@ import {
 } from "../observability/logger.js"
 import {
   repositoryNotFoundBody,
-  indexTokenDeniedBody,
+  tokenDeniedBody,
   indexTokenDeniedResponse,
   repositoryNotFoundResponse,
 } from "./errorBody.js"
@@ -183,7 +183,7 @@ const cloneCheckoutRoute = createRoute({
         "application/json": {
           schema: z.object({
             error: z.enum([
-              indexTokenDeniedBody.error,
+              tokenDeniedBody.error,
               "Checkout does not match the checkout of the token",
             ]),
           }),
@@ -518,7 +518,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
       !auth ||
       !isRepositoryOperationToken(auth, "repo-index", c.req.param("repoId"))
     )
-      return c.json(indexTokenDeniedBody, 403)
+      return c.json(tokenDeniedBody, 403)
     return next()
   })
   app.openapi(cloneCheckoutRoute, async (c) => {

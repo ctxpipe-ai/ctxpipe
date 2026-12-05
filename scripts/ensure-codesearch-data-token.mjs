@@ -4,7 +4,6 @@
 // for it, this writes a random one. It never changes a value that is there.
 import { randomBytes } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
-import { parseEnv } from "node:util"
 
 const name = "CODESEARCH_DATA_TOKEN"
 let text = ""
@@ -14,15 +13,14 @@ try {
   if (error.code !== "ENOENT") throw error
 }
 const line = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${name}[ \\t]*=(.*)$`, "gm")
-// The last line for the name sets it. The dotenv parse of Node reads its
-// quotes and comment as Compose does. It gets only that line, because it
-// reads an empty value with spaces as the next line.
+// The last line for the name sets it. Only an empty value, also `""` or
+// `''`, gets a new token: each other text (a `#` too) can be a token that
+// Compose reads, and a new token empties the cache.
 const assigned = [...text.matchAll(line)].at(-1)
-const value = assigned && parseEnv(`V=${assigned[1].trim()}`).V
-if (!value) {
+if (!assigned || /^\s*(?:""|'')?\s*$/.test(assigned[1])) {
   const token = `${name}=${randomBytes(16).toString("hex")}`
   text =
-    value === undefined
+    assigned === undefined
       ? `${text}${text && !text.endsWith("\n") ? "\n" : ""}${token}\n`
       : text.replace(line, token)
   writeFileSync(".env", text, { mode: 0o600 })

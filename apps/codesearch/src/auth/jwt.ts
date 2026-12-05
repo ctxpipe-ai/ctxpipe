@@ -225,21 +225,7 @@ export function isRepositoryOperationToken(
 }
 
 /**
- * Admits a token to an operation that changes the data of `repositoryId`
- * (`isRepositoryOperationToken`) before any filesystem or database change.
- * Each other token gets 403.
- */
-export function requireRepositoryOperation(
-  auth: VerifiedToken,
-  operation: RepositoryOperation,
-  repositoryId: string,
-): void {
-  if (!isRepositoryOperationToken(auth, operation, repositoryId))
-    throw new HTTPException(403, { message: "Access denied" })
-}
-
-/**
- * The checkout of an index write, after `requireRepositoryOperation`: the
+ * The checkout of an index write, after `isRepositoryOperationToken`: the
  * `rev:<sha>` of an ingestion run token, whose revision must be the target,
  * or the published checkout.
  */

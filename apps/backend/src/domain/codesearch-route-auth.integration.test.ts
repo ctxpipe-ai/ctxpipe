@@ -268,8 +268,12 @@ describe("the token checks of the codesearch routes of a repository", () => {
         .set({ indexingStatus: "unindexing" })
         .where(eq(repositories.id, id)),
     )
-    const purge = async (claims: Parameters<typeof token>[0]) =>
-      (await post(`/${id}/purge`, await token(claims))).status
+    const purge = async (claims: Parameters<typeof token>[0]) => {
+      const response = await post(`/${id}/purge`, await token(claims))
+      return response.status === 200
+        ? 200
+        : { status: response.status, body: await response.json() }
+    }
     for (const claims of [
       // The read token of another repository of the organization.
       { sub: "repo:repo_other", orgId, principal: "service" as const },
@@ -282,7 +286,10 @@ describe("the token checks of the codesearch routes of a repository", () => {
       // The purge token of another repository.
       { sub: "repo-purge:repo_other", orgId, principal: "service" as const },
     ]) {
-      expect(await purge(claims)).toBe(403)
+      expect(await purge(claims)).toEqual({
+        status: 403,
+        body: { error: "Access denied" },
+      })
     }
     await expect(stat(checkout)).resolves.toBeDefined()
     expect(
