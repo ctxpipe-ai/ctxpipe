@@ -8,11 +8,13 @@ import hashlib
 import json
 import os
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import mine_gitlab
+import mine_gitlab_tasks
 from gitlab_api import GRAPHQL
 from mine_gitlab import GROUP_EPICS, MERGE_REQUESTS, MERGE_REQUESTS_BY_IID, MORE_MR_DISCUSSIONS, Puller, jobs_of, pull_closure
 
@@ -128,7 +130,7 @@ class ConfidentialTest(unittest.TestCase):
             flags = {iid: json.loads((folder / f"{iid}.json").read_text())["confidential"] for iid in ("1", "2")}
             self.assertEqual(flags, {"1": False, "2": True})
 
-    def test_the_freeze_refuses_items_newer_than_the_confidential_step(self):
+    def test_the_freeze_and_the_miner_refuse_items_newer_than_the_confidential_step(self):
         with tempfile.TemporaryDirectory() as out:
             folder = Path(out) / "raw/items/work_items/gitlab-org__charts__gitlab"
             folder.mkdir(parents=True)
@@ -138,6 +140,9 @@ class ConfidentialTest(unittest.TestCase):
             (folder / "1.json").write_text(json.dumps({"iid": "1", "confidential": False, "namespace": {"fullPath": PATH}}))
             with self.assertRaisesRegex(SystemExit, "run the confidential step"):
                 mine_gitlab.freeze(out, "2026-10-15T00:00:00Z", {}, None)
+            twin = types.SimpleNamespace(base=Path(out))  # the miner reads only `base` before the check
+            with self.assertRaisesRegex(SystemExit, "run the confidential step"):
+                list(mine_gitlab_tasks.post_t_items(twin))
 
 
 SCOPE = {

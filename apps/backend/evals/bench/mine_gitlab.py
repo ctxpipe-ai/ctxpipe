@@ -142,10 +142,9 @@ PROJECT_LABELS = """query($path: ID!, $after: String) {
     pageInfo { hasNextPage endCursor } nodes { id title } } } }"""
 
 
-# The most pages that the lists of one item read, and that one listing reads
-# (20 items a page), cached reads included. More is a fault: the list stops with an error.
+# The most pages that the lists of one item read, cached reads included. More
+# is a fault: the list stops with an error.
 MAX_ITEM_PAGES = 300
-MAX_LISTING_PAGES = 5000
 
 
 class Pages:
@@ -192,7 +191,7 @@ class Puller:
         return body["data"]
 
     def listing(self, text, root, field, **variables):
-        after, pages = None, Pages(MAX_LISTING_PAGES)
+        after, pages = None, Pages(5000)  # 100,000 items: more is a fault
         while True:
             data = self.query(text, after=after, **variables)
             page = dig(data, root, field)
@@ -400,6 +399,15 @@ def recheck_confidential(puller):
                     path.write_text(json.dumps(item, indent=1))
                     counts["confidential now (left out)"] += 1
     return dict(counts)
+
+
+def require_confidential_step(out):
+    """Stop unless the confidential step ran after the last change of a pulled
+    item: the freeze and the miner trust the saved flags only then."""
+    checked = Path(out) / "confidential.json"
+    newest = max((path.stat().st_mtime for path in (Path(out) / "raw" / "items").glob("*/*/*.json")), default=0)
+    if not checked.exists() or checked.stat().st_mtime < newest:
+        raise SystemExit("run the confidential step after the last pull")
 
 
 def pull_labels(puller, scope):
@@ -798,10 +806,7 @@ def freeze(out, T, names, exclude_author):
     # A clean folder: an item that a rule now leaves out must not stay from an earlier run.
     shutil.rmtree(out / "raw" / "frozen", ignore_errors=True)
     visibility = json.loads((out / "visibility.json").read_text())
-    checked = out / "confidential.json"
-    newest = max((path.stat().st_mtime for path in items.glob("*/*/*.json")), default=0)
-    if not checked.exists() or checked.stat().st_mtime < newest:
-        raise SystemExit("freeze: run the confidential step after the last pull")
+    require_confidential_step(out)
     for path in sorted(items.glob("*/*/*.json")):
         kind = path.parent.parent.name
         item = json.loads(path.read_text())
