@@ -333,10 +333,6 @@ function isMachineText(prompt: string): boolean {
     // A comment that a tracker app relays: its first line names the comment
     // and its author, and the text follows.
     /^\s*New comment (?:on|by|from)\b[^\n]*:\s*\n/i.test(prompt) ||
-    // A brief that a scheduler sends to an agent that runs with no person.
-    /\b(?:you run|runs?) unattended\b|\bnobody reads (?:it|this)\b/i.test(
-      prompt,
-    ) ||
     // The text that `memory capture summary` prints; an agent may echo it.
     /Memory candidates \(/i.test(prompt) ||
     // A capture command or a capture skill call; a rule about capture is not upkeep.
