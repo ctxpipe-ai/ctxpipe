@@ -3,7 +3,6 @@ import { createRoute, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../app/env.js"
 import { checkoutKeyFromAuth, indexCheckoutFromAuth } from "../auth/jwt.js"
-import { DATA_VOLUME_DIR } from "../config/paths.js"
 import { isTransientDbConnectionError } from "../db/transient.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
 import {
@@ -37,7 +36,7 @@ import {
   getLogger,
   withLogger,
 } from "../observability/logger.js"
-import { brokerDataRoots } from "../utils/brokerSpawn.js"
+import { withoutDataPaths } from "../utils/brokerSpawn.js"
 import {
   repositoryNotFoundBody,
   repositoryNotFoundResponse,
@@ -416,22 +415,6 @@ function scipPhaseKey(
   lang: string,
 ): string {
   return JSON.stringify([orgId, repoId, checkoutKey, lang])
-}
-
-/**
- * The error text without an absolute path in the data of codesearch: such a path holds the scope folder name of a
- * repository.
- */
-function withoutDataPaths(text: string): string {
-  let result = text
-  for (const root of new Set([DATA_VOLUME_DIR, ...brokerDataRoots()])) {
-    const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    result = result.replace(
-      new RegExp(`${escaped}(?![\\w-])[^\\s'"\`]*`, "g"),
-      "<data>",
-    )
-  }
-  return result
 }
 
 export function resetScipPhaseRunsForTests(): void {

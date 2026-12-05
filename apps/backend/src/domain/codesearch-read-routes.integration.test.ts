@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, rm, stat, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -238,5 +238,27 @@ describe("the read routes of a repository", () => {
     expect(
       await resolveRef({ sub: `repo:${id}`, orgId, principal: "service" }),
     ).not.toBe(403)
+  })
+
+  it("refuses to purge a repository for a Workspace token, also one that links it", async () => {
+    const id = await seedRepository()
+    const checkout = checkoutPath(orgId, id, `rev:${sha}`)
+    await mkdir(checkout, { recursive: true })
+    const response = await codesearch.request(`/${id}/purge`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${await token({
+          sub: `repo:${id}`,
+          orgId,
+          principal: "service",
+          workspaceId: "ws_reader",
+          workspaceRepositoryIds: [id],
+        })}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ zoektRepoId: 7 }),
+    })
+    expect(response.status).toBe(403)
+    await expect(stat(checkout)).resolves.toBeDefined()
   })
 })

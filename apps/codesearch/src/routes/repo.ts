@@ -542,6 +542,8 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
+    // A Workspace token only reads: it never deletes the data of a repository.
+    if (auth.workspaceId) return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     if (body.zoektRepoId <= 0) {
       return c.json({ error: "Invalid zoektRepoId" }, 400)
