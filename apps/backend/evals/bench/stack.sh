@@ -84,20 +84,28 @@ twin_place() {
 # The Compose project of the codesearch of a twin of another org
 # (twin_place): the service codesearch-twin of stack.yaml.
 twin_compose() {
-  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
-    ORGBENCH_TWIN_DB="$t_db" ORGBENCH_TWIN_CODESEARCH_PORT="$t_cs_port" ORGBENCH_TWIN_CODESEARCH_IMAGE="$t_cs_image" \
-    docker compose -p "$t_project" --env-file /dev/null -f "$bench/stack.yaml" --profile twin "$@"
+  stack_compose ORGBENCH_TWIN_DB="$t_db" ORGBENCH_TWIN_CODESEARCH_PORT="$t_cs_port" ORGBENCH_TWIN_CODESEARCH_IMAGE="$t_cs_image" \
+    -- -p "$t_project" --profile twin "$@"
 }
 
 # The project name is explicit, and Compose gets no other value of the
 # environment: a COMPOSE_PROJECT_NAME or a value of the root services (for
 # example POSTGRES_PASSWORD of host dev), also from an .env file, must not
 # change the stack.
-compose() {
+compose() { stack_compose -- -p ctxpipe-bench --profile bench "$@"; }
+
+# Runs `docker compose` on stack.yaml with only the values of the stack and
+# the values before `--`: `stack_compose NAME=value... -- ARGS...`.
+stack_compose() {
+  local values=()
+  while [ "$1" != "--" ]; do
+    values+=("$1")
+    shift
+  done
+  shift
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
     ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
-    docker compose -p ctxpipe-bench --env-file /dev/null -f "$bench/stack.yaml" --profile bench "$@"
+    ${values[@]+"${values[@]}"} docker compose --env-file /dev/null -f "$bench/stack.yaml" "$@"
 }
 
 psql_owner() { compose exec -T postgres psql -U ctxpipe -v ON_ERROR_STOP=1 -tA "$@"; }
@@ -124,7 +132,7 @@ state_secret() {
 auth_secret() { state_secret auth-secret 32; }
 
 # The CODESEARCH_DATA_TOKEN of the codesearch services of the stack (ADR-079):
-# one random word for each host, made once. A codesearch of the sandbox
+# one random hex value for each host, made once. A codesearch of the sandbox
 # release refuses to start without it, and a new value empties its data.
 data_token() { state_secret codesearch-data-token 16; }
 
