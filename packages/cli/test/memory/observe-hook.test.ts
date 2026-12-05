@@ -4,8 +4,6 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
-const SRC = join(dirname(fileURLToPath(import.meta.url)), "../../src")
-
 /** Each module specifier of a static import, an export-from, or a dynamic import. */
 function specifiers(file: string): string[] {
   const text = readFileSync(file, "utf8")
@@ -16,6 +14,7 @@ function specifiers(file: string): string[] {
 
 describe("memory/observe-hook", () => {
   it("imports only node builtins and repository files, so a stale node_modules cannot stop the hook", () => {
+    const SRC = join(dirname(fileURLToPath(import.meta.url)), "../../src")
     const seen = new Set<string>()
     const outside: string[] = []
     const queue = [join(SRC, "memory/observe-hook.ts")]

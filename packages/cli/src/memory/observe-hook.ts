@@ -9,7 +9,6 @@ import { runMemoryCaptureObserve } from "./run-capture.js"
 
 const { values } = parseArgs({
   options: { host: { type: "string" }, event: { type: "string" } },
-  allowPositionals: true,
   strict: false,
 })
 
