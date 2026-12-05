@@ -1,0 +1,82 @@
+{
+  "task": "flink-t5-pulls-flink-29794",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=315494297",
+      "aliases": [
+        "wiki:315494297",
+        "wiki-title:FLIP-473 Introduce New SQL Operators Based on Asynchronous State APIs"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951",
+      "aliases": [
+        "wiki:334760951",
+        "wiki-title:FLIP-497: Early Fire Support for Flink SQL Interval Join"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-38810",
+      "aliases": ["jira:FLINK-38810"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-36354",
+      "aliases": ["jira:FLINK-36354"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The umbrella design for async-state SQL operators uses one config option, `table.exec.async-state.enabled`; when it is true, available async operators replace the sync ones, and a state backend that supports async state (such as ForSt) must be set.",
+    "Interruptible (splittable) timers were added to the synchronous interval join in an earlier, closed and merged change (merged to master in January 2026), building on the splittable timers introduced for a limited set of operators earlier. This is the change the async version does not carry over.",
+    "The early fire design for interval joins is an accepted design that adds an `EARLY_FIRE` hint. It emits speculative results and uses retractions or updates, which can turn an append-only stream into an update stream. This is why the hinted join stays on the synchronous functions for now.",
+    "Running async-related tests on ForSt is tracked in a separate open sub-task of the async SQL operators umbrella (planned fix version 2.4.0). It asks for the ForSt backend to be enabled in the async test base, so the ForSt test dependency question is still unresolved."
+  ],
+  "reference": "The async interval join follows the design that introduces async-state SQL operators behind one option that swaps sync operators for async ones (confluence/FLINK/page--65145551/flip-473-introduce-new-sql-operators-based-on-asynchronous-state-apis--315494297.md). The early fire hint for interval joins is an accepted design whose speculative emits and retractions can change the changelog mode, so hinted joins keep the sync functions and async early fire is left for later (confluence/FLINK/page--65145551/flip-497-early-fire-support-for-flink-sql-interval-join--334760951.md). Interruptible timers were added to the sync interval join earlier, on top of splittable timers, and were merged in January 2026 (linear/teams/FLINK/issues/flink-38810--13636872.md). The async operators do not use them because the async watermark processing is final. ForSt-based async tests are an open sub-task of the umbrella, so whether the ForSt test dependency belongs here or there is still open (linear/teams/FLINK/issues/flink-36354--13593025.md).",
+  "calibration": {
+    "gold": "The async interval join follows the design that introduces async-state SQL operators behind one option that swaps sync operators for async ones (confluence/FLINK/page--65145551/flip-473-introduce-new-sql-operators-based-on-asynchronous-state-apis--315494297.md). The early fire hint for interval joins is an accepted design whose speculative emits and retractions can change the changelog mode, so hinted joins keep the sync functions and async early fire is left for later (confluence/FLINK/page--65145551/flip-497-early-fire-support-for-flink-sql-interval-join--334760951.md). Interruptible timers were added to the sync interval join earlier, on top of splittable timers, and were merged in January 2026 (linear/teams/FLINK/issues/flink-38810--13636872.md). The async operators do not use them because the async watermark processing is final. ForSt-based async tests are an open sub-task of the umbrella, so whether the ForSt test dependency belongs here or there is still open (linear/teams/FLINK/issues/flink-36354--13593025.md).\n\n- The umbrella design for async-state SQL operators uses one config option, `table.exec.async-state.enabled`; when it is true, available async operators replace the sync ones, and a state backend that supports async state (such as ForSt) must be set.\n- Interruptible (splittable) timers were added to the synchronous interval join in an earlier, closed and merged change (merged to master in January 2026), building on the splittable timers introduced for a limited set of operators earlier. This is the change the async version does not carry over.\n- The early fire design for interval joins is an accepted design that adds an `EARLY_FIRE` hint. It emits speculative results and uses retractions or updates, which can turn an append-only stream into an update stream. This is why the hinted join stays on the synchronous functions for now.\n- Running async-related tests on ForSt is tracked in a separate open sub-task of the async SQL operators umbrella (planned fix version 2.4.0). It asks for the ForSt backend to be enabled in the async test base, so the ForSt test dependency question is still unresolved.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=315494297, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951, https://issues.apache.org/jira/browse/FLINK-38810, https://issues.apache.org/jira/browse/FLINK-36354",
+    "dump": "accepted added append-only async async-related async-state available backend because behind belongs building carry change changelog closed config confluence dependency design earlier early early_fire emits enabled final flink flink-36354--13593025 flink-38810--13636872 flip-473-introduce-new-sql-operators-based-on-asynchronous-state-apis--315494297 flip-497-early-fire-support-for-flink-sql-interval-join--334760951 follows forst forst-based functions hinted interruptible interval introduced introduces issues january joins later limited linear master merged operators option page--65145551 planned processing question replace results retractions running separate speculative splittable state stays still stream sub-task supports swaps synchronous table teams tests there timers tracked umbrella unresolved update updates version watermark whether which whose\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=315494297\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951\nhttps://issues.apache.org/jira/browse/FLINK-38810\nhttps://issues.apache.org/jira/browse/FLINK-36354\nhttps://github.com/apache/flink/pull/28952\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=353601981\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958523\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=315494297"
+  }
+}

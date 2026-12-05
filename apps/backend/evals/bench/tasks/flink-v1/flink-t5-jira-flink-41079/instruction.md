@@ -1,0 +1,3 @@
+The web dashboard is on Angular 21.2 and ng-zorro-antd 21.3. Angular 22.2.3 and ng-zorro-antd 22.1.2 are out, and the 21.x lines will stop getting fixes. Angular 22 defaults strictTemplates to on and TypeScript 6 defaults strict to on, so the tsconfig needs both set to false. A comment notes that an earlier bug was not caught because strictTemplates was set to false, and suggests setting it to true and fixing what breaks. How did the dashboard end up on Angular 21 and ng-zorro-antd 21, and what earlier upgrade attempt and decisions led to that?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

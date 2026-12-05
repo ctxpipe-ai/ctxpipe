@@ -1,0 +1,3 @@
+An earlier ticket introduced the concept of AGENTS.md in the Flink repository, and a later one introduced it for the Flink Kafka connector along with a PR template AI-disclosure section. We need the same for the Flink MongoDB connector, which currently has neither an AGENTS.md nor a .github/PULL_REQUEST_TEMPLATE.md. That's especially important looking at how many PRs are being created with the use of AI tooling. Where does this requirement come from, and what was decided and done earlier for the main Flink repository and the Kafka connector?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

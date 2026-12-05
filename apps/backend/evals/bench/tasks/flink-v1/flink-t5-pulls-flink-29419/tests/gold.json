@@ -1,0 +1,105 @@
+{
+  "task": "flink-t5-pulls-flink-29419",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840",
+      "aliases": [
+        "wiki:406620840",
+        "wiki-title:FLIP-565: Improve ProcessTableFunctions for late data handling and state access"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39883",
+      "aliases": ["jira:FLINK-39883"]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9",
+      "aliases": [
+        "mail:j98dc6oylo9rl7wnz2fk7vrx3szfczx9",
+        "mail:n8qt95rmp43rx8d0k26b1dm5t0sck7og",
+        "mail:4wzqfyroypkp5p4x0125rs9201567dcv",
+        "mail:pz4jcgd85mb92v7y928vomo02z7rb70q",
+        "mail:p7c1g1yz0sfw1f39lbhy7z7kvgcdbx13",
+        "mail:55mobr52sx5298m35my7sc3qg05nmn7v",
+        "mail:jcffkxzcoc2dctktgb154lwsvby8vo4g",
+        "mail:x5h20vfrcw6fx5m6cm443hk2209skmn0",
+        "mail:5lvhfq6r1pwzxms8d2pqgg2pbz3z25nq",
+        "mail-ts:1771230912000000"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/9bnh056msp32nkjy2smpfzwk0yxbb5xr",
+      "aliases": [
+        "mail:9bnh056msp32nkjy2smpfzwk0yxbb5xr",
+        "mail:lrlvs6dcq1oorp263hbpco8k1xvkbyb8",
+        "mail:don0k8kb9bf0l13t4df7lb7mg6o62p9d",
+        "mail:vgr3j4qkf3s8q1g81tlxc00lorxmxlr2",
+        "mail:jl2tpbsww923cgv66kky09mdk54s39xr",
+        "mail:o186o2wom0tq7tppgqw0rd44q9q1s38v",
+        "mail:z92tqxgjmjfv30j28t75ko97p83vwomr",
+        "mail:0ndq3xvhnllthsjrcrmfqgtdf1t6r9pc",
+        "mail:plcjyv9ll158vnvmkqm9hhf0tv6lr29q",
+        "mail:t6qdo7fqg0fyb2htgwrlt3zqvz2p3yjk",
+        "mail:5k2t7k10swlc7p20rhw5v6z8bxxv6brb",
+        "mail-ts:1773226422000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The proposal behind this change covers three PTF improvements: not dropping late data, a ValueView for state access, and BROADCAST_SEMANTIC_TABLE as a new kind of table argument.",
+    "The motivation was that talking to community members at Current and Flink Forward showed broadcast state is crucial to bridge the gap to DataStream API applications for broadcast joining and rule-based logic.",
+    "The implementation Jira issue is a sub-task of the umbrella issue for the proposal. It says the Broadcast State Pattern was requested multiple times, that users want to control PTF behavior at runtime through a control or rule input, and that this is an extension to the SQL standard.",
+    "The public API proposed includes ArgumentTrait/StaticArgumentTrait.BROADCAST_SEMANTIC_TABLE, StateHint.value() returning a StateKind with PER_SET and BROADCAST, and NOTIFY_STATEFUL_SETS as a separate trait.",
+    "In the discussion thread the author said these adjustments should make PTFs fully production ready, with no major additions expected in the mid-term. A community member said they had not yet seen broadcast requests and ranked it last of the three improvements.",
+    "The proposal went to a vote on 2026-03-11 and received positive +1 votes, binding and non-binding. The author closed the vote on 2026-03-16."
+  ],
+  "reference": "The change implements the broadcast part of the proposal that adds BROADCAST_SEMANTIC_TABLE and StateKind.BROADCAST (confluence/FLINK/page--65145551/flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840.md). The wiki page motivates it by conference feedback that broadcast state is crucial for bridging to DataStream API broadcast joining and rule-based logic. It lists ArgumentTrait.BROADCAST_SEMANTIC_TABLE, StateHint.value(): StateKind (PER_SET, BROADCAST) and NOTIFY_STATEFUL_SETS as the public interfaces. The sub-task states that users repeatedly requested the broadcast state pattern to steer a PTF at runtime through a control or rule input, and that it extends the SQL standard (linear/teams/FLINK/issues/flink-39883--13653751.md). In the discussion, the author expected these changes to make PTFs production ready, while a user noted broadcast was their lowest priority of the three (slack/channels/flink-dev--C538F125044/threads/2026/02/1771230912.000000/thread.md). The vote started on 2026-03-11, collected +1 votes and was closed on 2026-03-16 (slack/channels/flink-dev--C538F125044/threads/2026/03/1773226422.000000/thread.md).",
+  "calibration": {
+    "gold": "The change implements the broadcast part of the proposal that adds BROADCAST_SEMANTIC_TABLE and StateKind.BROADCAST (confluence/FLINK/page--65145551/flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840.md). The wiki page motivates it by conference feedback that broadcast state is crucial for bridging to DataStream API broadcast joining and rule-based logic. It lists ArgumentTrait.BROADCAST_SEMANTIC_TABLE, StateHint.value(): StateKind (PER_SET, BROADCAST) and NOTIFY_STATEFUL_SETS as the public interfaces. The sub-task states that users repeatedly requested the broadcast state pattern to steer a PTF at runtime through a control or rule input, and that it extends the SQL standard (linear/teams/FLINK/issues/flink-39883--13653751.md). In the discussion, the author expected these changes to make PTFs production ready, while a user noted broadcast was their lowest priority of the three (slack/channels/flink-dev--C538F125044/threads/2026/02/1771230912.000000/thread.md). The vote started on 2026-03-11, collected +1 votes and was closed on 2026-03-16 (slack/channels/flink-dev--C538F125044/threads/2026/03/1773226422.000000/thread.md).\n\n- The proposal behind this change covers three PTF improvements: not dropping late data, a ValueView for state access, and BROADCAST_SEMANTIC_TABLE as a new kind of table argument.\n- The motivation was that talking to community members at Current and Flink Forward showed broadcast state is crucial to bridge the gap to DataStream API applications for broadcast joining and rule-based logic.\n- The implementation Jira issue is a sub-task of the umbrella issue for the proposal. It says the Broadcast State Pattern was requested multiple times, that users want to control PTF behavior at runtime through a control or rule input, and that this is an extension to the SQL standard.\n- The public API proposed includes ArgumentTrait/StaticArgumentTrait.BROADCAST_SEMANTIC_TABLE, StateHint.value() returning a StateKind with PER_SET and BROADCAST, and NOTIFY_STATEFUL_SETS as a separate trait.\n- In the discussion thread the author said these adjustments should make PTFs fully production ready, with no major additions expected in the mid-term. A community member said they had not yet seen broadcast requests and ranked it last of the three improvements.\n- The proposal went to a vote on 2026-03-11 and received positive +1 votes, binding and non-binding. The author closed the vote on 2026-03-16.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840, https://issues.apache.org/jira/browse/FLINK-39883, https://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9, https://lists.apache.org/thread/9bnh056msp32nkjy2smpfzwk0yxbb5xr",
+    "dump": "access additions adjustments applications argument argumenttrait author behavior behind binding bridge bridging broadcast broadcast_semantic_table change changes channels closed collected community conference confluence control covers crucial current datastream discussion dropping expected extends extension feedback flink flink-39883--13653751 flink-dev--c538f125044 flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840 forward fully implementation implements improvements includes input interfaces issue issues joining linear lists logic lowest major member members mid-term motivates motivation multiple non-binding noted notify_stateful_sets page--65145551 pattern per_set positive priority production proposal proposed public ranked ready received repeatedly requested requests returning rule-based runtime separate should showed slack standard started state statehint statekind states staticargumenttrait steer sub-task table talking teams their these thread threads three through times trait umbrella users value valueview votes while\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840\nhttps://issues.apache.org/jira/browse/FLINK-39883\nhttps://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9\nhttps://lists.apache.org/thread/9bnh056msp32nkjy2smpfzwk0yxbb5xr\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=298781093\nhttps://github.com/apache/flink/pull/28065\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406622164\nhttps://github.com/apache/flink/pull/26825"
+  }
+}

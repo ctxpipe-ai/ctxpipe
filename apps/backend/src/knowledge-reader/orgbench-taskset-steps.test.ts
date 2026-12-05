@@ -34,6 +34,30 @@ useMswServer(
       messages: { content: string }[]
     }
     const content = body.messages[0]?.content ?? ""
+    // The claims rubric: the answer supports the claim when it states the
+    // reference of the fake task.
+    if (content.includes("with a claims rubric")) {
+      const answer = content.split("Answer: ")[1] ?? ""
+      return HttpResponse.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                claims: [
+                  {
+                    claim: 1,
+                    support: answer.includes("They stay on the server")
+                      ? "full"
+                      : "none",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+        ...openRouterRoute(body.model, { cost: 0.001 }),
+      })
+    }
     const reply = content.includes("from memory alone")
       ? {
           answer:
@@ -565,6 +589,88 @@ describe("the build that adds tasks to a set", () => {
     expect(
       JSON.parse(readFileSync(join(sealed, "dropped.json"), "utf8")),
     ).toEqual([expect.objectContaining({ id: "old", filter: "probe" })])
+  })
+})
+
+describe("the build of T5 trails", () => {
+  it("gives a trail with no gold repository the repository of its event, and puts the trails that share two gold records in dev", async () => {
+    // Two chat records: no repository in the gold. Six trails share them,
+    // so the hash split alone would put some in the holdout and the sealed set.
+    const shared = ["chat/zulip/9/1.md", "chat/zulip/9/2.md"]
+    const trail = (n: number, event: string) => ({
+      ...task(`zulip-t5-zulip-${n}`, "T5", shared),
+      evidence: shared.map((ref, index) => ({
+        ref,
+        kind: "chat",
+        url: `https://chat.zulip.org/#narrow/channel/9/near/${index + 1}`,
+        text: "Evidence text.",
+      })),
+      events: [event],
+    })
+    const probed = join(dir, "probed.json")
+    writeFileSync(
+      probed,
+      JSON.stringify({
+        tasks: [
+          trail(101, "https://github.com/zulip/zulip-flutter/pull/5"),
+          trail(102, "https://chat.zulip.org/#narrow/channel/9/near/1"),
+          trail(103, "https://github.com/zulip/zulip/issues/7"),
+          trail(104, "https://github.com/zulip/zulip/issues/8"),
+          trail(105, "https://github.com/zulip/zulip/issues/9"),
+          trail(106, "https://github.com/zulip/zulip/issues/10"),
+          // The drafter names no gold repository (`repos: []`), but a gold
+          // pull request is in another repository: that one is checked out.
+          {
+            ...task(
+              "zulip-t5-zulip-107",
+              "T5",
+              [...shared, "github/pulls/zulip/zulip-flutter/9--1.md"],
+              { repos: [] },
+            ),
+            evidence: [
+              ...trail(107, "").evidence,
+              {
+                ref: "github/pulls/zulip/zulip-flutter/9--1.md",
+                kind: "pulls",
+                url: "https://github.com/zulip/zulip-flutter/pull/9",
+                text: "Evidence text.",
+              },
+            ],
+            events: ["https://github.com/zulip/zulip/issues/11"],
+          },
+        ],
+        dropped: [],
+        spentUsd: {},
+      }),
+    )
+    const out = join(dir, "tasks")
+    await expect(
+      orgbenchTasks([
+        "build",
+        "--probed",
+        probed,
+        "--context",
+        context,
+        "--out",
+        out,
+        "--sealed",
+        join(dir, "sealed"),
+      ]),
+    ).resolves.toBe(0)
+    const manifest = JSON.parse(
+      readFileSync(join(out, "dataset.json"), "utf8"),
+    ) as { tasks: { id: string; split: string; repos: string[] }[] }
+    expect(manifest.tasks.map(({ split }) => split)).toEqual(
+      Array(7).fill("dev"),
+    )
+    expect(
+      Object.fromEntries(manifest.tasks.map(({ id, repos }) => [id, repos])),
+    ).toMatchObject({
+      "zulip-t5-zulip-101": ["zulip/zulip-flutter"],
+      "zulip-t5-zulip-102": ["zulip/zulip"],
+      "zulip-t5-zulip-103": ["zulip/zulip"],
+      "zulip-t5-zulip-107": ["zulip/zulip-flutter"],
+    })
   })
 })
 

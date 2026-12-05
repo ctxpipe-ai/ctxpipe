@@ -1,0 +1,78 @@
+{
+  "task": "flink-t5-jira-flink-40717",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39477",
+      "aliases": ["jira:FLINK-39477"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/27776",
+      "aliases": ["gh:flink#27776"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40625",
+      "aliases": ["jira:FLINK-40625"]
+    },
+    {
+      "ref": "https://github.com/apache/flink-connector-kafka/pull/312",
+      "aliases": ["gh:flink-connector-kafka#312"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The main Flink discussion proposed adopting guidelines for AI-assisted PRs: contributors must disclose AI tool use with a Generated-by line in the commit message and must be able to explain and own their changes. AI-generated code is held to the same review standards as human-written code.",
+    "The same ticket proposed AGENTS.md files for AI coding agents, one at the root of apache/flink and optionally module-level ones.",
+    "The implementing pull request in apache/flink added a root AGENTS.md (build and test commands, structure, coding and commit conventions) and a PR template section asking whether generative AI tooling was used. That section has a checkbox and a commented-out Generated-by tag and follows the ASF Generative Tooling Guidance. It was merged on 2026-04-20.",
+    "The Kafka connector follow-up was opened on 2026-09-10 to carry these guidelines over to that connector, because many PRs there were being created with AI tooling. It was fixed in the connector's main branch on 2026-09-14.",
+    "The Kafka connector pull request added both an AGENTS.md and a PR template with the AI-disclosure section. That repository had no PR template before, and contributors had been pasting Flink's by hand. The template was narrowed to the connector's own risk areas and aligned with apache/flink and the Kubernetes Operator.",
+    "The MongoDB connector ticket is the same follow-up pattern, since that repository has neither file."
+  ],
+  "reference": "The requirement comes from the AI-assisted-contribution policy adopted for Flink (linear/teams/FLINK/issues/flink-39477--13648281.md). That ticket called for disclosure through a Generated-by line in the commit message, personal accountability for changes, the same review standard for AI-generated code, and AGENTS.md files. It was implemented in apache/flink (github/pulls/apache/flink/27776--3403941497.md), which added a root AGENTS.md and a PR template AI-disclosure section aligned with the ASF generative tooling guidance, merged 2026-04-20. The Kafka connector received the same treatment (linear/teams/FLINK/issues/flink-40625--13665810.md) because of the number of AI-assisted PRs, fixed on main on 2026-09-14. Its pull request (github/pulls/apache/flink-connector-kafka/312--4495392928.md) added an AGENTS.md and a PR template. That repo had no template before, and contributors had been pasting Flink's by hand. MongoDB is the next connector to be brought in line.",
+  "calibration": {
+    "gold": "The requirement comes from the AI-assisted-contribution policy adopted for Flink (linear/teams/FLINK/issues/flink-39477--13648281.md). That ticket called for disclosure through a Generated-by line in the commit message, personal accountability for changes, the same review standard for AI-generated code, and AGENTS.md files. It was implemented in apache/flink (github/pulls/apache/flink/27776--3403941497.md), which added a root AGENTS.md and a PR template AI-disclosure section aligned with the ASF generative tooling guidance, merged 2026-04-20. The Kafka connector received the same treatment (linear/teams/FLINK/issues/flink-40625--13665810.md) because of the number of AI-assisted PRs, fixed on main on 2026-09-14. Its pull request (github/pulls/apache/flink-connector-kafka/312--4495392928.md) added an AGENTS.md and a PR template. That repo had no template before, and contributors had been pasting Flink's by hand. MongoDB is the next connector to be brought in line.\n\n- The main Flink discussion proposed adopting guidelines for AI-assisted PRs: contributors must disclose AI tool use with a Generated-by line in the commit message and must be able to explain and own their changes. AI-generated code is held to the same review standards as human-written code.\n- The same ticket proposed AGENTS.md files for AI coding agents, one at the root of apache/flink and optionally module-level ones.\n- The implementing pull request in apache/flink added a root AGENTS.md (build and test commands, structure, coding and commit conventions) and a PR template section asking whether generative AI tooling was used. That section has a checkbox and a commented-out Generated-by tag and follows the ASF Generative Tooling Guidance. It was merged on 2026-04-20.\n- The Kafka connector follow-up was opened on 2026-09-10 to carry these guidelines over to that connector, because many PRs there were being created with AI tooling. It was fixed in the connector's main branch on 2026-09-14.\n- The Kafka connector pull request added both an AGENTS.md and a PR template with the AI-disclosure section. That repository had no PR template before, and contributors had been pasting Flink's by hand. The template was narrowed to the connector's own risk areas and aligned with apache/flink and the Kubernetes Operator.\n- The MongoDB connector ticket is the same follow-up pattern, since that repository has neither file.\n\nSources: https://issues.apache.org/jira/browse/FLINK-39477, https://github.com/apache/flink/pull/27776, https://issues.apache.org/jira/browse/FLINK-40625, https://github.com/apache/flink-connector-kafka/pull/312",
+    "dump": "accountability added adopted adopting agents ai-assisted ai-assisted-contribution ai-disclosure ai-generated aligned apache areas asking because before being branch brought build called carry changes checkbox coding comes commands commented-out commit connector contributors conventions created disclose disclosure discussion explain files fixed flink flink-39477--13648281 flink-40625--13665810 flink-connector-kafka follow-up follows generated-by generative github guidance guidelines human-written implemented implementing issues kafka kubernetes linear merged message module-level mongodb narrowed neither number opened operator optionally pasting pattern personal policy proposed pulls received repository request requirement review section since standard standards structure teams template their there these through ticket tooling treatment whether which\n\nhttps://issues.apache.org/jira/browse/FLINK-39477\nhttps://github.com/apache/flink/pull/27776\nhttps://issues.apache.org/jira/browse/FLINK-40625\nhttps://github.com/apache/flink-connector-kafka/pull/312\nhttps://issues.apache.org/jira/browse/FLINK-40625\nhttps://github.com/apache/flink-connector-kafka/pull/312\nhttps://github.com/apache/flink/pull/27776\nhttps://github.com/apache/flink-agents/pull/933\nhttps://github.com/apache/flink/pull/28846\nhttps://lists.apache.org/thread/l0n4w86v1o5cwkqpqtf2q7lb7zdyrymf"
+  }
+}

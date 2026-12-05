@@ -1,0 +1,73 @@
+{
+  "task": "flink-t5-pulls-flink-shaded-188",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40090",
+      "aliases": ["jira:FLINK-40090"]
+    },
+    {
+      "ref": "https://github.com/apache/flink-shaded/pull/163",
+      "aliases": ["gh:flink-shaded#163"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/28677",
+      "aliases": ["gh:flink#28677"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The notice came from a Jira issue to modernize the cryptography export notice in the distribution README; it was resolved as fixed in both the main Flink repository and the flink-shaded repository.",
+    "The stated reason, in both pull requests, was to adhere to the Apache requirements for informing users about cryptography (the infra crypto page, section 'inform').",
+    "In the flink-shaded repository the change was a merged pull request that added the cryptography export notice to the root README.md; it was approved by rmetzger and merged on 2026-07-08.",
+    "In the Flink repository the change updated the README.txt that is included in the binary distribution (flink-dist) and also touched the CLI end-to-end test script test_cli.sh.",
+    "The Jira issue carries the fix versions shaded-22.0 and 2.4.0, so the notice first landed on master of both projects, which is why the older release branch needs a backport."
+  ],
+  "reference": "The README notice comes from the Jira issue 'Modernize cryptography export notice in distribution README' (linear FLINK-40090), fixed on master of both apache/flink and apache/flink-shaded (fix versions shaded-22.0 and 2.4.0). In flink-shaded, a pull request added the cryptography export notice to README.md; in flink, a pull request reworked flink-dist's README.txt (and touched test_cli.sh). Both were done to adhere to the Apache infra crypto 'inform' requirements, were approved by rmetzger and were merged on 2026-07-08. The backport applies the same README notice to an older branch because that branch publishes flink-shaded-netty-tcnative-dynamic.",
+  "calibration": {
+    "gold": "The README notice comes from the Jira issue 'Modernize cryptography export notice in distribution README' (linear FLINK-40090), fixed on master of both apache/flink and apache/flink-shaded (fix versions shaded-22.0 and 2.4.0). In flink-shaded, a pull request added the cryptography export notice to README.md; in flink, a pull request reworked flink-dist's README.txt (and touched test_cli.sh). Both were done to adhere to the Apache infra crypto 'inform' requirements, were approved by rmetzger and were merged on 2026-07-08. The backport applies the same README notice to an older branch because that branch publishes flink-shaded-netty-tcnative-dynamic.\n\n- The notice came from a Jira issue to modernize the cryptography export notice in the distribution README; it was resolved as fixed in both the main Flink repository and the flink-shaded repository.\n- The stated reason, in both pull requests, was to adhere to the Apache requirements for informing users about cryptography (the infra crypto page, section 'inform').\n- In the flink-shaded repository the change was a merged pull request that added the cryptography export notice to the root README.md; it was approved by rmetzger and merged on 2026-07-08.\n- In the Flink repository the change updated the README.txt that is included in the binary distribution (flink-dist) and also touched the CLI end-to-end test script test_cli.sh.\n- The Jira issue carries the fix versions shaded-22.0 and 2.4.0, so the notice first landed on master of both projects, which is why the older release branch needs a backport.\n\nSources: https://issues.apache.org/jira/browse/FLINK-40090, https://github.com/apache/flink-shaded/pull/163, https://github.com/apache/flink/pull/28677",
+    "dump": "about added adhere apache applies approved backport because binary branch carries change comes crypto cryptography distribution end-to-end export first fixed flink flink-40090 flink-dist flink-shaded flink-shaded-netty-tcnative-dynamic included inform informing infra issue landed linear master merged modernize needs notice older projects publishes readme reason release repository request requests requirements resolved reworked rmetzger script section shaded-22 stated test_cli touched updated users versions which\n\nhttps://issues.apache.org/jira/browse/FLINK-40090\nhttps://github.com/apache/flink-shaded/pull/163\nhttps://github.com/apache/flink/pull/28677\nhttps://github.com/apache/flink-agents/pull/991\nhttps://github.com/apache/flink-shaded/pull/165\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=97552147"
+  }
+}

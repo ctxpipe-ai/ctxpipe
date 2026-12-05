@@ -1,0 +1,73 @@
+{
+  "task": "flink-t5-pulls-flink-29200",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-36808",
+      "aliases": ["jira:FLINK-36808"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40568",
+      "aliases": ["jira:FLINK-40568"]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449286596",
+      "aliases": ["wiki:449286596", "wiki-title:2.4 Release"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The original bug report describes a UNION ALL of two lookup joins on the same dim table with different filters ('OK' vs 'NOT_EXISTS') that wrongly returns 'NOT_EXISTS' rows, because the filter conditions end up applied by a calc after the lookup join; that issue is assigned to Muhammet Orazov (morazow) and still In Progress.",
+    "The wrong results came from the planner treating the two lookup joins as the same node, as their digest carries nothing that tells the filters apart once a filter is pushed into the source.",
+    "The only test failure left in the planner module is an open, unassigned flake in the process-updating-multi-input case of ProcessTableFunctionSemanticTests, unrelated to lookup joins.",
+    "That flake happens because a two-input operator has no deterministic cross-input arrival order, so the test pins one interleaving of the raw changelog; it affects version 2.4.0, and the suggested fix is to assert the materialized result instead.",
+    "The 2.4 release page, which the flake issue links, sets feature freeze for October 20th, 2026 and the release for November 20th, 2026, so the open flake and this planner fix sit on the 2.4 timeline."
+  ],
+  "reference": "The fix traces back to the bug report (linear/teams/FLINK/issues/flink-36808--13600199.md): a UNION ALL of two lookup joins on the same dim table with different filters returned 'NOT_EXISTS' rows that should not exist, because the pushed-down filters left the two joins indistinguishable and the planner merged them. That issue is assigned to Muhammet Orazov and still In Progress. What remains open is an unrelated flaky test, ProcessTableFunctionSemanticTests[process-updating-multi-input] (linear/teams/FLINK/issues/flink-40568--13665150.md): it is open, unassigned and affects 2.4.0, because a two-input operator has no deterministic cross-input arrival order and the test pins one raw changelog interleaving, so it could be fixed by asserting the materialized result. The 2.4 release page (confluence/FLINK/page--115511853/page--115511855/page--115511858/page--65874846/2-4-release--449286596.md), linked from that flake issue, puts feature freeze at October 20th, 2026 and the release at November 20th, 2026.",
+  "calibration": {
+    "gold": "The fix traces back to the bug report (linear/teams/FLINK/issues/flink-36808--13600199.md): a UNION ALL of two lookup joins on the same dim table with different filters returned 'NOT_EXISTS' rows that should not exist, because the pushed-down filters left the two joins indistinguishable and the planner merged them. That issue is assigned to Muhammet Orazov and still In Progress. What remains open is an unrelated flaky test, ProcessTableFunctionSemanticTests[process-updating-multi-input] (linear/teams/FLINK/issues/flink-40568--13665150.md): it is open, unassigned and affects 2.4.0, because a two-input operator has no deterministic cross-input arrival order and the test pins one raw changelog interleaving, so it could be fixed by asserting the materialized result. The 2.4 release page (confluence/FLINK/page--115511853/page--115511855/page--115511858/page--65874846/2-4-release--449286596.md), linked from that flake issue, puts feature freeze at October 20th, 2026 and the release at November 20th, 2026.\n\n- The original bug report describes a UNION ALL of two lookup joins on the same dim table with different filters ('OK' vs 'NOT_EXISTS') that wrongly returns 'NOT_EXISTS' rows, because the filter conditions end up applied by a calc after the lookup join; that issue is assigned to Muhammet Orazov (morazow) and still In Progress.\n- The wrong results came from the planner treating the two lookup joins as the same node, as their digest carries nothing that tells the filters apart once a filter is pushed into the source.\n- The only test failure left in the planner module is an open, unassigned flake in the process-updating-multi-input case of ProcessTableFunctionSemanticTests, unrelated to lookup joins.\n- That flake happens because a two-input operator has no deterministic cross-input arrival order, so the test pins one interleaving of the raw changelog; it affects version 2.4.0, and the suggested fix is to assert the materialized result instead.\n- The 2.4 release page, which the flake issue links, sets feature freeze for October 20th, 2026 and the release for November 20th, 2026, so the open flake and this planner fix sit on the 2.4 timeline.\n\nSources: https://issues.apache.org/jira/browse/FLINK-36808, https://issues.apache.org/jira/browse/FLINK-40568, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449286596",
+    "dump": "affects after apart applied arrival assert asserting assigned because carries changelog conditions confluence could cross-input describes deterministic different digest exist failure feature filter filters fixed flake flaky flink flink-36808--13600199 flink-40568--13665150 freeze happens indistinguishable instead interleaving issue issues joins linear linked links lookup materialized merged module morazow muhammet not_exists nothing november october operator orazov order original page--115511853 page--115511855 page--115511858 page--65874846 planner process-updating-multi-input processtablefunctionsemantictests progress pushed pushed-down release release--449286596 remains report result results returned returns should source still suggested table teams tells their timeline traces treating two-input unassigned union unrelated version which wrong wrongly\n\nhttps://issues.apache.org/jira/browse/FLINK-36808\nhttps://issues.apache.org/jira/browse/FLINK-40568\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449286596\nhttps://github.com/apache/flink/pull/26514\nhttps://github.com/apache/flink/pull/28842\nhttps://github.com/apache/flink/pull/28714"
+  }
+}

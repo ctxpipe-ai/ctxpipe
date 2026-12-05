@@ -1,0 +1,3 @@
+Schema evolution for RowData state is armed only on a state's own value serializer, so ListState<RowData> and MapState<K, RowData> still reject any schema change on restore. Arming is decided by state kind, not by serializer shape, and the descent stops at one level and never reaches a map key. What earlier decisions and changes led to arming being limited this way, and why does the descent stop at one level?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

@@ -1,0 +1,110 @@
+{
+  "task": "flink-t5-pulls-flink-29957",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-19830",
+      "aliases": ["jira:FLINK-19830"]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=255072996",
+      "aliases": [
+        "wiki:255072996",
+        "wiki-title:FLIP-326: Enhance Watermark to Support Processing-Time Temporal Join"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958523",
+      "aliases": [
+        "wiki:421958523",
+        "wiki-title:FLIP-579: LATERAL SNAPSHOT Join"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/9xyjnkq4wxnmkbprskqrghyohqx85dpm",
+      "aliases": [
+        "mail:9xyjnkq4wxnmkbprskqrghyohqx85dpm",
+        "mail:zc4sl0lz40sh7bcxshc7co4x3r2mjwnm",
+        "mail:844pscmoqvn5gmtqw51l98bodgofhb8d",
+        "mail:0pjrb3z5qc227qp7jk5vqn54bqw475r5",
+        "mail:cz1mfxpkrqolppbywbk9v9w9k0vnbkjl",
+        "mail:tckv8lorx64ggb7qs67b6k8j5xf61wsk",
+        "mail:f7xfy4cff7nqqgnm1hc92ogof499r6b1",
+        "mail:spqsdob3m3todj50xg72h4v7xnqm4gxo",
+        "mail:31dgqt5b46q271z2bh4k6t78ds0ttslj",
+        "mail:xn9yy34l7dgwpf3lsn0k15kdbzyg2f2l",
+        "mail:49jfx94w4v76t9omgbyl68z68p3z3cq8",
+        "mail:pqbbkmrzkt3gyfxro0c4342tjzpf85rr",
+        "mail:c3n8vjltk619ojho8x1dzqhybvq1xz9q",
+        "mail:l5nlr147y0pc1gkjjxtl5dyvbq96qvst",
+        "mail:6p6yg0ny3yrfkky72gymk031mrb2d6yg",
+        "mail:tfqkcznkn8w90kmx7lt87np1dybqjfgo",
+        "mail:rq6tw9y9ktrdlzp4ylkbog616r3n6qjq",
+        "mail:txg5j3975wwhyld7h1qf8wrbhz1ws5cv",
+        "mail:q3s2lng1v5vn6dnpt448qynro5wbbrfo",
+        "mail:6hmvgn76cgz35vnxqt80yrhclh9f8kc0",
+        "mail:qwzdoz1pj7bbbp22vdffqr0kl2tq0oy5",
+        "mail:0krgvorqhy337t39o4zcttsdb4ps6msc",
+        "mail:tb2z7zzrowxgdsd115spc2n935hpffz6",
+        "mail:xfh7pdzdjdvlpr5s0m83nzbxmpzlo5m2",
+        "mail:s2jbjy4k2nbgs9m38g6tgyhsgx3ykwlc",
+        "mail-ts:1778855922000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The processing-time temporal join through FOR SYSTEM_TIME AS OF was switched off because its operator does not wait for the build-side (temporal table) snapshot to load, so the left stream can be joined against incomplete data. That issue is still open, and the older temporal table function stayed enabled for compatibility.",
+    "An earlier proposal, FLIP-326, tried to fix this by letting sources such as HybridSource or the MySQL CDC source send watermarks that start following system time, so the probe side would wait for the build side's snapshot phase.",
+    "The motivation of the LATERAL SNAPSHOT proposal says the event-time temporal join has limits (a PK required on the build side, join predicates that must include that PK, heavy dependence on frequent watermarks), and that the processing-time variant is disabled with an exception.",
+    "In the discussion thread the new operator is proposed to work in processing time. It initializes the build side before joining, needs no continuous build-side watermarks after initialization, needs no PK on the build side, and uses a built-in SNAPSHOT table function syntax.",
+    "Reviewers on the discussion thread welcomed the feature as a long-missing one, and one noted that tying it to watermarks fits the other watermark-based work on the changelog disorder improvements."
+  ],
+  "reference": "The LATERAL SNAPSHOT join exists because the processing-time temporal join was disabled and the event-time one is too restrictive. The Jira issue (linear/teams/FLINK/issues/flink-19830--13337408.md) explains that FOR SYSTEM_TIME AS OF processing-time joins were turned off since the join does not wait for the temporal table's full snapshot. It also says the temporal table function was kept for compatibility, and the issue remains open. The earlier FLIP-326 page (confluence/FLINK/page--65145551/flip-326-enhance-watermark-to-support-processing-time-temporal-join--255072996.md) proposed that sources send watermarks following system time, so the probe side would wait for the build side's snapshot phase. The new FLIP page (confluence/FLINK/page--65145551/flip-579-lateral-snapshot-join--421958523.md) lists the limits of the existing joins (PK requirement, predicate on the PK, disabled processing-time join) as its motivation. The discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/05/1778855922.000000/thread.md) shows the proposal of a new processing-time operator that initializes the build side first, needs no frequent watermarks afterwards, needs no PK, and uses a SNAPSHOT function. Reviewers there welcomed it.",
+  "calibration": {
+    "gold": "The LATERAL SNAPSHOT join exists because the processing-time temporal join was disabled and the event-time one is too restrictive. The Jira issue (linear/teams/FLINK/issues/flink-19830--13337408.md) explains that FOR SYSTEM_TIME AS OF processing-time joins were turned off since the join does not wait for the temporal table's full snapshot. It also says the temporal table function was kept for compatibility, and the issue remains open. The earlier FLIP-326 page (confluence/FLINK/page--65145551/flip-326-enhance-watermark-to-support-processing-time-temporal-join--255072996.md) proposed that sources send watermarks following system time, so the probe side would wait for the build side's snapshot phase. The new FLIP page (confluence/FLINK/page--65145551/flip-579-lateral-snapshot-join--421958523.md) lists the limits of the existing joins (PK requirement, predicate on the PK, disabled processing-time join) as its motivation. The discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/05/1778855922.000000/thread.md) shows the proposal of a new processing-time operator that initializes the build side first, needs no frequent watermarks afterwards, needs no PK, and uses a SNAPSHOT function. Reviewers there welcomed it.\n\n- The processing-time temporal join through FOR SYSTEM_TIME AS OF was switched off because its operator does not wait for the build-side (temporal table) snapshot to load, so the left stream can be joined against incomplete data. That issue is still open, and the older temporal table function stayed enabled for compatibility.\n- An earlier proposal, FLIP-326, tried to fix this by letting sources such as HybridSource or the MySQL CDC source send watermarks that start following system time, so the probe side would wait for the build side's snapshot phase.\n- The motivation of the LATERAL SNAPSHOT proposal says the event-time temporal join has limits (a PK required on the build side, join predicates that must include that PK, heavy dependence on frequent watermarks), and that the processing-time variant is disabled with an exception.\n- In the discussion thread the new operator is proposed to work in processing time. It initializes the build side before joining, needs no continuous build-side watermarks after initialization, needs no PK on the build side, and uses a built-in SNAPSHOT table function syntax.\n- Reviewers on the discussion thread welcomed the feature as a long-missing one, and one noted that tying it to watermarks fits the other watermark-based work on the changelog disorder improvements.\n\nSources: https://issues.apache.org/jira/browse/FLINK-19830, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=255072996, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958523, https://lists.apache.org/thread/9xyjnkq4wxnmkbprskqrghyohqx85dpm",
+    "dump": "after afterwards against because before build build-side built-in changelog channels compatibility confluence continuous dependence disabled discussion disorder earlier enabled event-time exception existing exists explains feature first flink flink-19830--13337408 flink-dev--c538f125044 flip-326 flip-326-enhance-watermark-to-support-processing-time-temporal-join--255072996 flip-579-lateral-snapshot-join--421958523 following frequent function heavy hybridsource improvements include incomplete initialization initializes issue issues joined joining joins lateral letting limits linear lists long-missing motivation mysql needs noted older operator other page--65145551 phase predicate predicates probe processing processing-time proposal proposed remains required requirement restrictive reviewers shows since slack snapshot source sources start stayed still stream switched syntax system system_time table teams temporal there thread threads through tried turned tying variant watermark-based watermarks welcomed would\n\nhttps://issues.apache.org/jira/browse/FLINK-19830\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=255072996\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958523\nhttps://lists.apache.org/thread/9xyjnkq4wxnmkbprskqrghyohqx85dpm\nhttps://github.com/apache/flink/pull/27582\nhttps://github.com/apache/flink/pull/27615\nhttps://github.com/apache/flink/pull/27428"
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "task": "flink-t5-jira-flink-41482",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=282102368",
+      "aliases": [
+        "wiki:282102368",
+        "wiki-title:FLIP-400: AsyncScalarFunction for asynchronous scalar function support"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334761114",
+      "aliases": [
+        "wiki:334761114",
+        "wiki-title:FLIP-498: AsyncTableFunction for async table function support"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-37927",
+      "aliases": ["jira:FLINK-37927"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-37723",
+      "aliases": ["jira:FLINK-37723"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The AsyncScalarFunction design scoped itself to ordered async operators and streaming mode only. It said that good batch performance might need batching of async calls, which it was not addressing at that time.",
+    "The AsyncTableFunction design repeated the same scope: ordered operators only, streaming mode only, with batch not addressed. It reused the reasoning of the AsyncScalarFunction design.",
+    "The AsyncTableFunction design aimed to expose the already-existing AsyncTableFunction (used for lookup joins) to end users in correlate queries, in the same way as AsyncScalarFunction.",
+    "Batch support for AsyncTableFunction is still open as its own sub-task under the umbrella issue for the AsyncTableFunction design. The sub-task is unassigned and has no description.",
+    "The umbrella issue for the AsyncTableFunction design is open, assigned to Alan Sheinberg, and a comment asked whether it would land in release 2.1."
+  ],
+  "reference": "Batch was excluded by design: the AsyncScalarFunction design page (confluence/FLINK/page--65145551/flip-400-async-scalar-function-for-asynchronous-scalar-function-support--282102368.md) limits scope to ordered operators and streaming mode, and says batch might want batching of async calls but this is not addressed. The AsyncTableFunction design page (confluence/FLINK/page--65145551/flip-498-async-table-function-for-async-table-function-support--334761114.md) repeats the same ordered/streaming-only scope and aims to expose the existing AsyncTableFunction, as used in lookup joins, for correlate queries like AsyncScalarFunction. Still open: the batch sub-task for AsyncTableFunction (linear/teams/FLINK/issues/flink-37927--13620452.md) is an unassigned, undescribed open sub-task of the umbrella issue (linear/teams/FLINK/issues/flink-37723--13616283.md), which is open and assigned to Alan Sheinberg.",
+  "calibration": {
+    "gold": "Batch was excluded by design: the AsyncScalarFunction design page (confluence/FLINK/page--65145551/flip-400-async-scalar-function-for-asynchronous-scalar-function-support--282102368.md) limits scope to ordered operators and streaming mode, and says batch might want batching of async calls but this is not addressed. The AsyncTableFunction design page (confluence/FLINK/page--65145551/flip-498-async-table-function-for-async-table-function-support--334761114.md) repeats the same ordered/streaming-only scope and aims to expose the existing AsyncTableFunction, as used in lookup joins, for correlate queries like AsyncScalarFunction. Still open: the batch sub-task for AsyncTableFunction (linear/teams/FLINK/issues/flink-37927--13620452.md) is an unassigned, undescribed open sub-task of the umbrella issue (linear/teams/FLINK/issues/flink-37723--13616283.md), which is open and assigned to Alan Sheinberg.\n\n- The AsyncScalarFunction design scoped itself to ordered async operators and streaming mode only. It said that good batch performance might need batching of async calls, which it was not addressing at that time.\n- The AsyncTableFunction design repeated the same scope: ordered operators only, streaming mode only, with batch not addressed. It reused the reasoning of the AsyncScalarFunction design.\n- The AsyncTableFunction design aimed to expose the already-existing AsyncTableFunction (used for lookup joins) to end users in correlate queries, in the same way as AsyncScalarFunction.\n- Batch support for AsyncTableFunction is still open as its own sub-task under the umbrella issue for the AsyncTableFunction design. The sub-task is unassigned and has no description.\n- The umbrella issue for the AsyncTableFunction design is open, assigned to Alan Sheinberg, and a comment asked whether it would land in release 2.1.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=282102368, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334761114, https://issues.apache.org/jira/browse/FLINK-37927, https://issues.apache.org/jira/browse/FLINK-37723",
+    "dump": "addressed addressing aimed already-existing asked assigned async asyncscalarfunction asynctablefunction batch batching calls comment confluence correlate description design excluded existing expose flink flink-37723--13616283 flink-37927--13620452 flip-400-async-scalar-function-for-asynchronous-scalar-function-support--282102368 flip-498-async-table-function-for-async-table-function-support--334761114 issue issues itself joins limits linear lookup might operators ordered page--65145551 performance queries reasoning release repeated repeats reused scope scoped sheinberg still streaming streaming-only sub-task support teams umbrella unassigned under undescribed users whether which would\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=282102368\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334761114\nhttps://issues.apache.org/jira/browse/FLINK-37927\nhttps://issues.apache.org/jira/browse/FLINK-37723\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=282102368\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334761114\nhttps://lists.apache.org/thread/nv5vvmqwgzjq14fzwb63nos5t3xgq4fz\nhttps://github.com/apache/flink/pull/26567\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=255070909\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=211884598"
+  }
+}

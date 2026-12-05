@@ -1,0 +1,77 @@
+{
+  "task": "flink-t5-pulls-flink-29510",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-37768",
+      "aliases": ["jira:FLINK-37768"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40334",
+      "aliases": ["jira:FLINK-40334"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/28930",
+      "aliases": ["gh:flink#28930"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/28961",
+      "aliases": ["gh:flink#28961"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The nested-constraint-enforcer option has its origin in the earlier ConstraintEnforcer work, which added checking of nested fields and an option to throw on a length mismatch; it was implemented for 2.1.0.",
+    "A later regression came from removing the insert-only guard in CommonExecSink. Insert-only input into a primary-key sink then gained a SinkUpsertMaterializer and a keyed shuffle under upsert-materialize FORCE, and for compiled plans that persist requireUpsertMaterialize=true the planner is not consulted on restore.",
+    "The fix restored the guard so the operator is kept for insert-only input only when the conflict strategy is ERROR or NOTHING. The decision stays at translation time because plans compiled before the ON CONFLICT clause existed persist requireUpsertMaterialize=true, so suppressing the operator in the planner would make it appear on restore.",
+    "The stated goal of that fix was to generate the same job for the same compiled plan again, which is a precedent that a compiled plan should not change topology depending on ambient state.",
+    "The topology-regression fix was also backported to release-2.3 as a clean cherry-pick, approved and merged, and the Jira issue lists fix versions 2.3.1 and 2.4.0. This is a precedent for backporting such fixes to a patch release."
+  ],
+  "reference": "The ConstraintEnforcer issue (FLINK-37768, linear/teams/FLINK/issues/flink-37768--13617381.md) added nested-field checking and a length-mismatch exception option, implemented in 2.1.0; this is the origin of the option. FLINK-40334 (linear/teams/FLINK/issues/flink-40334--13660723.md) describes how removing the insert-only guard in CommonExecSink made insert-only input get a SinkUpsertMaterializer and keyed shuffle under FORCE, and also for compiled plans persisting requireUpsertMaterialize=true where the planner is not consulted on restore. It was fixed by restoring the guard and keeping the operator only for ERROR or NOTHING, with fix versions 2.3.1 and 2.4.0. The master pull request (github/pulls/apache/flink/28930--4214049738.md) restores the guard and keeps the decision at translation time, because plans compiled before the clause persist requireUpsertMaterialize=true. It aims to produce the same job for the same compiled plan again. The release-2.3 backport (github/pulls/apache/flink/28961--4264136897.md) was a clean cherry-pick approved by a reviewer and merged, which shows a topology-affecting fix going into a patch release.",
+  "calibration": {
+    "gold": "The ConstraintEnforcer issue (FLINK-37768, linear/teams/FLINK/issues/flink-37768--13617381.md) added nested-field checking and a length-mismatch exception option, implemented in 2.1.0; this is the origin of the option. FLINK-40334 (linear/teams/FLINK/issues/flink-40334--13660723.md) describes how removing the insert-only guard in CommonExecSink made insert-only input get a SinkUpsertMaterializer and keyed shuffle under FORCE, and also for compiled plans persisting requireUpsertMaterialize=true where the planner is not consulted on restore. It was fixed by restoring the guard and keeping the operator only for ERROR or NOTHING, with fix versions 2.3.1 and 2.4.0. The master pull request (github/pulls/apache/flink/28930--4214049738.md) restores the guard and keeps the decision at translation time, because plans compiled before the clause persist requireUpsertMaterialize=true. It aims to produce the same job for the same compiled plan again. The release-2.3 backport (github/pulls/apache/flink/28961--4264136897.md) was a clean cherry-pick approved by a reviewer and merged, which shows a topology-affecting fix going into a patch release.\n\n- The nested-constraint-enforcer option has its origin in the earlier ConstraintEnforcer work, which added checking of nested fields and an option to throw on a length mismatch; it was implemented for 2.1.0.\n- A later regression came from removing the insert-only guard in CommonExecSink. Insert-only input into a primary-key sink then gained a SinkUpsertMaterializer and a keyed shuffle under upsert-materialize FORCE, and for compiled plans that persist requireUpsertMaterialize=true the planner is not consulted on restore.\n- The fix restored the guard so the operator is kept for insert-only input only when the conflict strategy is ERROR or NOTHING. The decision stays at translation time because plans compiled before the ON CONFLICT clause existed persist requireUpsertMaterialize=true, so suppressing the operator in the planner would make it appear on restore.\n- The stated goal of that fix was to generate the same job for the same compiled plan again, which is a precedent that a compiled plan should not change topology depending on ambient state.\n- The topology-regression fix was also backported to release-2.3 as a clean cherry-pick, approved and merged, and the Jira issue lists fix versions 2.3.1 and 2.4.0. This is a precedent for backporting such fixes to a patch release.\n\nSources: https://issues.apache.org/jira/browse/FLINK-37768, https://issues.apache.org/jira/browse/FLINK-40334, https://github.com/apache/flink/pull/28930, https://github.com/apache/flink/pull/28961",
+    "dump": "added again ambient apache appear approved backport backported backporting because before change checking cherry-pick clause clean commonexecsink compiled conflict constraintenforcer consulted decision depending describes earlier error exception existed fields fixed fixes flink flink-37768 flink-37768--13617381 flink-40334 flink-40334--13660723 force gained generate github going guard implemented input insert-only issue issues keeping keeps keyed later length length-mismatch linear lists master merged mismatch nested nested-constraint-enforcer nested-field nothing operator option origin patch persist persisting planner plans precedent primary-key produce pulls regression release release-2 removing request requireupsertmaterialize restore restored restores restoring reviewer should shows shuffle sinkupsertmaterializer state stated stays strategy suppressing teams throw topology topology-affecting topology-regression translation under upsert-materialize versions where which would\n\nhttps://issues.apache.org/jira/browse/FLINK-37768\nhttps://issues.apache.org/jira/browse/FLINK-40334\nhttps://github.com/apache/flink/pull/28930\nhttps://github.com/apache/flink/pull/28961\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=191336489\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=240883951\nhttps://github.com/apache/flink-agents/pull/987"
+  }
+}

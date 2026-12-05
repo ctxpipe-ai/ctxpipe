@@ -1,0 +1,76 @@
+{
+  "task": "flink-t5-jira-flink-41698",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-31483",
+      "aliases": ["jira:FLINK-31483"]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=199530109",
+      "aliases": [
+        "wiki:199530109",
+        "wiki-title:FLIP-208: Add RecordEvaluator to dynamically stop source based on de-serialized records"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-30490",
+      "aliases": ["jira:FLINK-30490"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The enumerator only logs removed partitions after a restore; handling them was left as a TODO, which was first reported as a bug (a deleted topic still included after a restart from a savepoint) and closed as a duplicate of the later split-deletion issue.",
+    "The follow-up issue proposes real split deletion: a SplitsDeletion event in flink-connector-base, a deleteSplits method in SplitEnumeratorContext with a default empty implementation for compatibility, handling of the event in SourceOperator, and a deleteSplits method in SourceReader. That issue is still open and unassigned.",
+    "In that issue a maintainer said that a SplitsRemoval event was planned under FLIP-208, but it would only be passed to the reader itself and would not add split deletion for the enumerator. The issue author then offered to work on the enumerator part.",
+    "FLIP-208 is about a RecordEvaluator (isEndOfStream) that stops a split based on de-serialized records, for migrating from FlinkKafkaConsumer. It is not about removing topics from a subscription, so it does not fix this gap.",
+    "The net state is that readers keep restored splits of removed topics and no split-deletion mechanism exists for the enumerator side, which is why only the INFO log shows it and an observability gauge is proposed."
+  ],
+  "reference": "The earlier report (FLINK-30490) said KafkaSource does not handle removed topic partitions after a restart from a savepoint, because the enumerator code is still a TODO; it was closed as a duplicate of FLINK-31483. FLINK-31483 proposes split deletion (a SplitsDeletion event, SplitEnumeratorContext#deleteSplits with a default empty implementation, SourceOperator handling, SourceReader#deleteSplits) and remains open. Its comments say FLIP-208 only planned a SplitsRemoval event passed inside the reader, not enumerator-side deletion. The FLIP-208 page covers the RecordEvaluator for stopping a source on end-of-stream records, not removal of topics. So removed partitions keep being read after a restore and only the INFO log shows it.",
+  "calibration": {
+    "gold": "The earlier report (FLINK-30490) said KafkaSource does not handle removed topic partitions after a restart from a savepoint, because the enumerator code is still a TODO; it was closed as a duplicate of FLINK-31483. FLINK-31483 proposes split deletion (a SplitsDeletion event, SplitEnumeratorContext#deleteSplits with a default empty implementation, SourceOperator handling, SourceReader#deleteSplits) and remains open. Its comments say FLIP-208 only planned a SplitsRemoval event passed inside the reader, not enumerator-side deletion. The FLIP-208 page covers the RecordEvaluator for stopping a source on end-of-stream records, not removal of topics. So removed partitions keep being read after a restore and only the INFO log shows it.\n\n- The enumerator only logs removed partitions after a restore; handling them was left as a TODO, which was first reported as a bug (a deleted topic still included after a restart from a savepoint) and closed as a duplicate of the later split-deletion issue.\n- The follow-up issue proposes real split deletion: a SplitsDeletion event in flink-connector-base, a deleteSplits method in SplitEnumeratorContext with a default empty implementation for compatibility, handling of the event in SourceOperator, and a deleteSplits method in SourceReader. That issue is still open and unassigned.\n- In that issue a maintainer said that a SplitsRemoval event was planned under FLIP-208, but it would only be passed to the reader itself and would not add split deletion for the enumerator. The issue author then offered to work on the enumerator part.\n- FLIP-208 is about a RecordEvaluator (isEndOfStream) that stops a split based on de-serialized records, for migrating from FlinkKafkaConsumer. It is not about removing topics from a subscription, so it does not fix this gap.\n- The net state is that readers keep restored splits of removed topics and no split-deletion mechanism exists for the enumerator side, which is why only the INFO log shows it and an observability gauge is proposed.\n\nSources: https://issues.apache.org/jira/browse/FLINK-31483, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=199530109, https://issues.apache.org/jira/browse/FLINK-30490",
+    "dump": "about after author based because being closed comments compatibility covers de-serialized default deleted deletesplits deletion duplicate earlier empty end-of-stream enumerator enumerator-side event exists first flink-30490 flink-31483 flink-connector-base flinkkafkaconsumer flip-208 follow-up gauge handle handling implementation included inside isendofstream issue itself kafkasource later maintainer mechanism method migrating observability offered partitions passed planned proposed proposes reader readers recordevaluator records remains removal removed removing report reported restart restore restored savepoint shows source sourceoperator sourcereader split split-deletion splitenumeratorcontext splits splitsdeletion splitsremoval state still stopping stops subscription topic topics unassigned under which would\n\nhttps://issues.apache.org/jira/browse/FLINK-31483\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=199530109\nhttps://issues.apache.org/jira/browse/FLINK-30490\nhttps://issues.apache.org/jira/browse/FLINK-39435\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=217389320\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=240881147"
+  }
+}

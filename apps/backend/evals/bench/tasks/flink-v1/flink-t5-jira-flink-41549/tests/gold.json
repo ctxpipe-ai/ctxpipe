@@ -1,0 +1,100 @@
+{
+  "task": "flink-t5-jira-flink-41549",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620639",
+      "aliases": [
+        "wiki:406620639",
+        "wiki-title:FLIP-564: Support FROM_CHANGELOG and TO_CHANGELOG built-in PTFs"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/fqqkl4fdh2z82jbl8j0dzt4hoknvh4g1",
+      "aliases": [
+        "mail:fqqkl4fdh2z82jbl8j0dzt4hoknvh4g1",
+        "mail:4bl78jw8s70rdcrzkhxcm7p26xg3c4yg",
+        "mail:gh4lmw8lj375xw1c9lyhsq4y7lycjm50",
+        "mail:wzwms1qp5g33h55lkkgnmqnqxkl72jg7",
+        "mail:0x6mjvd7oll8w5xbwwczxcygt05h88yo",
+        "mail:4l520165w4vhd9kvzlj4jk6jf7yqco1m",
+        "mail:tplqdmgxozk4byfhnb3v8obfd3hyb4np",
+        "mail:fjm7qnfr3b5bywfxjdgrx908zjbnqvsz",
+        "mail:bvgbo52fx154rzzoy1kjxcv2gb4p1ppj",
+        "mail-ts:1770400348000000"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/9b1hsxjk58ol6rk23vhm2rzmt6xs86y5",
+      "aliases": [
+        "mail:9b1hsxjk58ol6rk23vhm2rzmt6xs86y5",
+        "mail:f3f85shlpptrrxop5ncgnqtdnz5t5nk3",
+        "mail:mjcnhr65v7nh2h0k139o4dm768olqcmq",
+        "mail:vdt9pqx9zd00c2qdvq5thdynw98wpb89",
+        "mail:bv0czfonqy7f9k0891zbsm0j64qgj2lk",
+        "mail:q0xs0kwzstd1ncztc0myvz4w0gdt95qs",
+        "mail:m8t8x2s9lbovtkg4xl97ppt2rhjb5x4q",
+        "mail:j7z3qt9ljdb98rfbopx5mlbkmlwb6956",
+        "mail:07kr28h2r55mvrnpkwgrrvcbr2mmfjxz",
+        "mail:5vo1ltqc3dt83gfcmov9658ldoovsq93",
+        "mail:31yzmbdotd7ctgz56yp7onj86mt22zro",
+        "mail-ts:1772200651000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "TO_CHANGELOG and FROM_CHANGELOG were introduced together as built-in process table functions in the earlier changelog FLIP, to give SQL users what DataStream toChangelogStream()/fromChangelogStream() offered.",
+    "TO_CHANGELOG was pitched as the first operator able to convert a retract/upsert stream back into an append-only changelog stream in SQL.",
+    "TO_CHANGELOG is configured through parameters such as op, before/after and op_mapping, which maps RowKinds to operation codes (e.g. 'c','u','d'); by default it maps each RowKind to its own name. It emits an op column, which is why dropping deletes needs a custom op_mapping plus a projection.",
+    "In the discussion, the naming TO_CHANGELOG/FROM_CHANGELOG was kept because it fits the existing DataStream API and Flink terminology, and a question was raised about how invalid op_mapping combinations are handled.",
+    "The earlier changelog FLIP passed its vote with many binding +1s and no objections, so TO_CHANGELOG shipped in that design, and the later append-only shortcut is built on top of it."
+  ],
+  "reference": "The earlier changelog FLIP (confluence/FLINK/page--65145551/flip-564-support-from-changelog-and-to-changelog-built-in-ptfs--406620639.md) defined TO_CHANGELOG with op, before/after and op_mapping parameters (defaults mapping each RowKind to its own name, custom codes like 'c'/'u'/'d' possible). The discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/02/1770400348.000000/thread.md) presented TO_CHANGELOG as the first SQL operator to convert a retract/upsert stream back to append, kept the naming aligned with the DataStream API, and raised the question of invalid op_mapping handling. The vote thread (slack/channels/flink-dev--C538F125044/threads/2026/02/1772200651.000000/thread.md) shows the proposal was accepted with many binding +1 votes. Because TO_CHANGELOG always emits an op column and needs an op_mapping that drops deletes plus a projection, the later one-call TO_APPEND function was added for the common append-only use case.",
+  "calibration": {
+    "gold": "The earlier changelog FLIP (confluence/FLINK/page--65145551/flip-564-support-from-changelog-and-to-changelog-built-in-ptfs--406620639.md) defined TO_CHANGELOG with op, before/after and op_mapping parameters (defaults mapping each RowKind to its own name, custom codes like 'c'/'u'/'d' possible). The discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/02/1770400348.000000/thread.md) presented TO_CHANGELOG as the first SQL operator to convert a retract/upsert stream back to append, kept the naming aligned with the DataStream API, and raised the question of invalid op_mapping handling. The vote thread (slack/channels/flink-dev--C538F125044/threads/2026/02/1772200651.000000/thread.md) shows the proposal was accepted with many binding +1 votes. Because TO_CHANGELOG always emits an op column and needs an op_mapping that drops deletes plus a projection, the later one-call TO_APPEND function was added for the common append-only use case.\n\n- TO_CHANGELOG and FROM_CHANGELOG were introduced together as built-in process table functions in the earlier changelog FLIP, to give SQL users what DataStream toChangelogStream()/fromChangelogStream() offered.\n- TO_CHANGELOG was pitched as the first operator able to convert a retract/upsert stream back into an append-only changelog stream in SQL.\n- TO_CHANGELOG is configured through parameters such as op, before/after and op_mapping, which maps RowKinds to operation codes (e.g. 'c','u','d'); by default it maps each RowKind to its own name. It emits an op column, which is why dropping deletes needs a custom op_mapping plus a projection.\n- In the discussion, the naming TO_CHANGELOG/FROM_CHANGELOG was kept because it fits the existing DataStream API and Flink terminology, and a question was raised about how invalid op_mapping combinations are handled.\n- The earlier changelog FLIP passed its vote with many binding +1s and no objections, so TO_CHANGELOG shipped in that design, and the later append-only shortcut is built on top of it.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620639, https://lists.apache.org/thread/fqqkl4fdh2z82jbl8j0dzt4hoknvh4g1, https://lists.apache.org/thread/9b1hsxjk58ol6rk23vhm2rzmt6xs86y5",
+    "dump": "about accepted added after aligned always append append-only because before binding built built-in changelog channels codes column combinations common configured confluence convert custom datastream default defaults defined deletes design discussion dropping drops earlier emits existing first flink flink-dev--c538f125044 flip-564-support-from-changelog-and-to-changelog-built-in-ptfs--406620639 from_changelog fromchangelogstream function functions handled handling introduced invalid later mapping naming needs objections offered one-call op_mapping operation operator page--65145551 parameters passed pitched possible presented process projection proposal question raised retract rowkind rowkinds shipped shortcut shows slack stream table terminology thread threads through to_append to_changelog tochangelogstream together upsert users votes which\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620639\nhttps://lists.apache.org/thread/fqqkl4fdh2z82jbl8j0dzt4hoknvh4g1\nhttps://lists.apache.org/thread/9b1hsxjk58ol6rk23vhm2rzmt6xs86y5\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620639\nhttps://github.com/apache/flink/pull/28123\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=165221669\nhttps://github.com/apache/flink/pull/28235"
+  }
+}
