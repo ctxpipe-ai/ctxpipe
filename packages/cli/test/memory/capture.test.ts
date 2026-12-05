@@ -180,7 +180,7 @@ describe("memory/capture", () => {
       "From now on always colocate Zod with routes",
       "We don't use that hosting provider anymore, remove those steps",
       "I've told you before: you should be able to merge it yourself",
-      "Why did you ask me to run that? Don't ask me for ids again",
+      "Why did you add that? Don't use ids again",
       "That's wrong, preview stacks should never be in the core account",
       "I didn't ask for an auto-connect timer",
     ]) {
