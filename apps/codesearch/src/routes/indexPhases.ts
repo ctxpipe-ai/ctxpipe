@@ -40,7 +40,6 @@ import {
   getLogger,
   withLogger,
 } from "../observability/logger.js"
-import { withoutDataPaths } from "../utils/brokerSpawn.js"
 import {
   repositoryNotFoundBody,
   repositoryNotFoundResponse,
@@ -198,6 +197,9 @@ const zoektRoute = createRoute({
     },
   },
   responses: {
+    403: {
+      description: "Access denied: not the index token of the repository",
+    },
     200: {
       content: { "application/json": { schema: okResponseSchema } },
       description: "Zoekt index built",
@@ -221,6 +223,9 @@ const detectLanguagesRoute = createRoute({
     },
   },
   responses: {
+    403: {
+      description: "Access denied: not the index token of the repository",
+    },
     200: {
       content: {
         "application/json": { schema: detectLanguagesResponseSchema },
@@ -247,6 +252,9 @@ const scipLangRoute = createRoute({
     },
   },
   responses: {
+    403: {
+      description: "Access denied: not the index token of the repository",
+    },
     200: {
       content: { "application/json": { schema: scipLangResponseSchema } },
       description: "Per-language SCIP shard built",
@@ -294,6 +302,9 @@ const mergeScipRoute = createRoute({
     },
   },
   responses: {
+    403: {
+      description: "Access denied: not the index token of the repository",
+    },
     200: {
       content: { "application/json": { schema: mergeScipResponseSchema } },
       description: "SCIP shards merged",
@@ -409,8 +420,8 @@ const scipPhaseRuns = new Map<string, ScipPhaseRun>()
 
 /**
  * The organization is part of the key, so that a token of another organization never reads, starts or clears this
- * run, also with the same repository id. A Workspace revision indexes into its own checkout, so the checkout is part
- * of it too.
+ * run, also with the same repository id. An ingestion run indexes into the checkout of its revision, so the checkout
+ * is part of it too.
  */
 function scipPhaseKey(
   orgId: string,
@@ -454,9 +465,7 @@ async function runDetachedScipPhase(input: {
   } catch (error) {
     scipPhaseRuns.set(input.key, {
       status: "failed",
-      error: withoutDataPaths(
-        userFacingIndexingError(error, "SCIP indexing failed"),
-      ),
+      error: userFacingIndexingError(error, "SCIP indexing failed"),
     })
   } finally {
     releaseIndexPipelineReference(input.repoId)
@@ -481,15 +490,21 @@ async function finishIndexPipelineAdmission(
 }
 
 export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
+  // Each route under `/{repoId}/index`, also `POST /{repoId}/index` of
+  // `repo.ts` and the SCIP status: only the index token of the backend for
+  // this repository.
+  app.use("/:repoId/index/*", async (c, next) => {
+    const auth = c.get("auth")
+    if (!auth || !isBackendTokenFor(auth, `repo:${c.req.param("repoId")}`))
+      return c.json({ error: "Access denied" }, 403)
+    await next()
+  })
   app.openapi(cloneCheckoutRoute, async (c) => {
     const db = c.get("db")
     if (!db) return c.json({ error: "Database not configured" }, 503)
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    // Only the index token of the backend for this repository.
-    if (!isBackendTokenFor(auth, `repo:${repoId}`))
-      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     if (body.checkoutKey && body.checkoutKey !== checkoutKey) {
@@ -552,9 +567,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    // Only the index token of the backend for this repository.
-    if (!isBackendTokenFor(auth, `repo:${repoId}`))
-      return c.json({ error: "Access denied" }, 403)
     return withIndexPipelineAdmission(c, repoId, () =>
       withRepositoryIndexOperation(repoId, async () => {
         const resolved = await resolvePhaseContext(db, auth.orgId, repoId, {
@@ -597,9 +609,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    // Only the index token of the backend for this repository.
-    if (!isBackendTokenFor(auth, `repo:${repoId}`))
-      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     return finishIndexPipelineAdmission(
       repoId,
@@ -648,9 +657,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
-    // Only the index token of the backend for this repository.
-    if (!isBackendTokenFor(auth, `repo:${repoId}`))
-      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     const checkoutKey = checkoutKeyFromAuth(auth, repoId)
     const key = scipPhaseKey(auth.orgId, repoId, checkoutKey, lang)
@@ -684,9 +690,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
-    // Only the index token of the backend for this repository.
-    if (!isBackendTokenFor(auth, `repo:${repoId}`))
-      return c.json({ error: "Access denied" }, 403)
     const run = scipPhaseRuns.get(
       scipPhaseKey(auth.orgId, repoId, checkoutKeyFromAuth(auth, repoId), lang),
     )
@@ -714,9 +717,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    // Only the index token of the backend for this repository.
-    if (!isBackendTokenFor(auth, `repo:${repoId}`))
-      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     return finishIndexPipelineAdmission(
       repoId,

@@ -686,9 +686,6 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    // Only the index token of the backend for this repository.
-    if (!isBackendTokenFor(auth, `repo:${repoId}`))
-      return c.json({ error: "Access denied" }, 403)
     const body = c.req.valid("json")
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)

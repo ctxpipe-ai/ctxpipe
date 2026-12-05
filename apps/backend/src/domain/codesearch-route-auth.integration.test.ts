@@ -26,7 +26,7 @@ const { data } = await vi.hoisted(async () => {
   const { mkdtemp } = await import("node:fs/promises")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
-  const data = await mkdtemp(join(tmpdir(), "codesearch-read-routes-"))
+  const data = await mkdtemp(join(tmpdir(), "codesearch-route-auth-"))
   vi.stubEnv("REPO_CACHE_DIR", join(data, "repo-cache"))
   vi.stubEnv("ZOEKT_INDEX_DIR", join(data, "zoekt-index"))
   return { data }
@@ -53,6 +53,16 @@ async function token(claims: Parameters<typeof signUpstreamJwt>[0]["claims"]) {
 
 const get = (path: string, bearer: string) =>
   codesearch.request(path, { headers: { Authorization: `Bearer ${bearer}` } })
+
+const post = (path: string, bearer: string, body: unknown) =>
+  codesearch.request(path, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${bearer}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  })
 
 let seeded = 0
 /** A repository of `orgId` with a published checkout row. */
@@ -112,7 +122,7 @@ afterAll(async () => {
   vi.unstubAllEnvs()
 })
 
-describe("the read routes of a repository", () => {
+describe("the token checks of the codesearch routes of a repository", () => {
   /** The index token of the backend for `id`, in `org`. */
   const indexToken = (org: string, id: string) =>
     token({ sub: `repo:${id}`, orgId: org, principal: "service" })
@@ -130,14 +140,11 @@ describe("the read routes of a repository", () => {
 
   it("keeps the status of a SCIP run in the organization of the run", async () => {
     const id = await seedRepository()
-    const started = await codesearch.request(`/${id}/index/scip/typescript`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${await indexToken(orgId, id)}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ detectedLanguages: ["typescript"] }),
-    })
+    const started = await post(
+      `/${id}/index/scip/typescript`,
+      await indexToken(orgId, id),
+      { detectedLanguages: ["typescript"] },
+    )
     expect(started.status).toBe(202)
     // The run has no checkout, so it fails. Its error holds no path in the
     // data of codesearch.
@@ -173,13 +180,8 @@ describe("the read routes of a repository", () => {
     const read = await get(`/${id}/index/scip/typescript`, other)
     expect(read.status).toBe(404)
     expect(await read.text()).not.toContain("failed")
-    const start = await codesearch.request(`/${id}/index/scip/typescript`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${other}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ detectedLanguages: ["typescript"] }),
+    const start = await post(`/${id}/index/scip/typescript`, other, {
+      detectedLanguages: ["typescript"],
     })
     expect(start.status).toBe(404)
     expect(await settled(id, await indexToken(orgId, id))).toEqual(own)
@@ -215,13 +217,8 @@ describe("the read routes of a repository", () => {
     const id = await seedRepository()
     const resolveRef = async (claims: Parameters<typeof token>[0]) =>
       (
-        await codesearch.request(`/${id}/resolve-ref`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${await token(claims)}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ branch: "main" }),
+        await post(`/${id}/resolve-ref`, await token(claims), {
+          branch: "main",
         })
       ).status
     const workspace = (linked: string[]) => ({
@@ -244,20 +241,17 @@ describe("the read routes of a repository", () => {
     const id = await seedRepository()
     const checkout = checkoutPath(orgId, id, `rev:${sha}`)
     await mkdir(checkout, { recursive: true })
-    const response = await codesearch.request(`/${id}/purge`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${await token({
-          sub: `repo:${id}`,
-          orgId,
-          principal: "service",
-          workspaceId: "ws_reader",
-          workspaceRepositoryIds: [id],
-        })}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ zoektRepoId: 7 }),
-    })
+    const response = await post(
+      `/${id}/purge`,
+      await token({
+        sub: `repo:${id}`,
+        orgId,
+        principal: "service",
+        workspaceId: "ws_reader",
+        workspaceRepositoryIds: [id],
+      }),
+      { zoektRepoId: 7 },
+    )
     expect(response.status).toBe(403)
     await expect(stat(checkout)).resolves.toBeDefined()
   })
@@ -267,16 +261,8 @@ describe("the read routes of a repository", () => {
     const checkout = checkoutPath(orgId, id, `rev:${sha}`)
     await mkdir(checkout, { recursive: true })
     const purge = async (claims: Parameters<typeof token>[0]) =>
-      (
-        await codesearch.request(`/${id}/purge`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${await token(claims)}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ zoektRepoId: 7 }),
-        })
-      ).status
+      (await post(`/${id}/purge`, await token(claims), { zoektRepoId: 7 }))
+        .status
     for (const claims of [
       // The read token of another repository of the organization.
       { sub: "repo:repo_other", orgId, principal: "service" as const },
@@ -310,17 +296,7 @@ describe("the read routes of a repository", () => {
       path: string,
       body: unknown,
       claims: Parameters<typeof token>[0],
-    ) =>
-      (
-        await codesearch.request(`/${id}/${path}`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${await token(claims)}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(body),
-        })
-      ).status
+    ) => (await post(`/${id}/${path}`, await token(claims), body)).status
     for (const [path, body] of routes) {
       for (const claims of [
         // The token of another repository of the organization.

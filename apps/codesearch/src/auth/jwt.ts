@@ -210,7 +210,8 @@ export async function verifyCodesearchJwt(input: {
 /**
  * Admit an immutable indexing target before any filesystem or database
  * mutation. Only an ingestion run token or a token with no scope can index;
- * a Workspace token is read-only.
+ * a Workspace token is read-only. The index routes already refuse a Workspace
+ * token; this check stays as a second guard.
  */
 export function indexCheckoutFromAuth(
   auth: VerifiedToken,
