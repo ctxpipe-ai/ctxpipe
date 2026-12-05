@@ -289,17 +289,21 @@ console.log("EXIT", exitCode)`,
 })
 
 describe("a job that fights the reaper", () => {
+  // The processes of the job uid that are left, in a child script: the job
+  // writes its uid to `uid`. Counted when the job returns: no other job of
+  // this process took the uid.
+  const countLeft = `const { processesOf } = await import("${src}/test/processes.ts")
+const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
+const left = (await processesOf(uid)).length`
+
   // When its main process ends, the job leaves a process in a new session,
   // a stopped process, and a loop that sends SIGCONT to each process that it
   // can signal.
   it("ends with each of its processes, and the uid is free again", async () => {
     const script = await jobScript(
       "fight",
-      `const { processesOf } = await import("${src}/test/processes.ts")
-const result = await job(["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"])
-// Counted when the job returns: no other job of this process took the uid.
-const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
-const left = (await processesOf(uid)).length
+      `const result = await job(["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"])
+${countLeft}
 const during = (await Bun.file(checkout + "/during").text()).trim()
 console.log("DURING", during, "EXIT", result.exitCode, "LEFT", left)
 const again = await job(["id", "-u"])
@@ -319,11 +323,8 @@ console.log("NEXT UID", again.stdout.trim())`,
   it("ends a process that the job leaves stopped", async () => {
     const script = await jobScript(
       "stopped",
-      `const { processesOf } = await import("${src}/test/processes.ts")
-const result = await job(["sh", "-c", "id -u > uid; sleep 300 & kill -STOP $!; sleep 0.2; grep '^State:' /proc/$!/status > state"])
-// Counted when the job returns: no other job of this process took the uid.
-const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
-const left = (await processesOf(uid)).length
+      `const result = await job(["sh", "-c", "id -u > uid; sleep 300 & kill -STOP $!; sleep 0.2; grep '^State:' /proc/$!/status > state"])
+${countLeft}
 const state = (await Bun.file(checkout + "/state").text()).trim()
 console.log("STATE", state, "EXIT", result.exitCode, "LEFT", left)`,
     )
