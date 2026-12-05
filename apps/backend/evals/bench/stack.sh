@@ -85,7 +85,7 @@ twin_place() {
 # (twin_place): the service codesearch-twin of stack.yaml.
 twin_compose() {
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
+    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
     ORGBENCH_TWIN_DB="$t_db" ORGBENCH_TWIN_CODESEARCH_PORT="$t_cs_port" ORGBENCH_TWIN_CODESEARCH_IMAGE="$t_cs_image" \
     docker compose -p "$t_project" --env-file /dev/null -f "$bench/stack.yaml" --profile twin "$@"
 }
@@ -96,7 +96,7 @@ twin_compose() {
 # change the stack.
 compose() {
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
+    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
     docker compose -p ctxpipe-bench --env-file /dev/null -f "$bench/stack.yaml" --profile bench "$@"
 }
 
@@ -117,6 +117,17 @@ auth_secret() {
     (umask 077 && openssl rand -hex 32 >"$state/auth-secret")
   fi
   cat "$state/auth-secret"
+}
+
+# The CODESEARCH_DATA_TOKEN of the codesearch services of the stack (ADR-079):
+# one random word for each host, made once. A codesearch of the sandbox
+# release refuses to start without it, and a new value empties its data.
+data_token() {
+  if [ ! -s "$state/codesearch-data-token" ]; then
+    mkdir -p "$state"
+    (umask 077 && openssl rand -hex 16 >"$state/codesearch-data-token")
+  fi
+  cat "$state/codesearch-data-token"
 }
 
 # Runs a command in the folder $1 with only PATH, HOME and the values before
@@ -168,7 +179,14 @@ volume_id() { volume postgres; }
 # and the checkouts with the SCIP files of codesearch). A new volume needs a
 # new hydrate or a new index.
 hydrate_volumes() { echo "$(volume postgres) $(volume clickhouse)"; }
-index_volumes() { echo "$(volume postgres) $(volume zoekt-index "$t_project") $(volume repo-cache "$t_project")"; }
+# The codesearch of a twin of another org has one data volume (stack.yaml).
+index_volumes() {
+  if [ -n "$t_own" ]; then
+    echo "$(volume postgres) $(volume codesearch-data "$t_project")"
+  else
+    echo "$(volume postgres) $(volume zoekt-index "$t_project") $(volume repo-cache "$t_project")"
+  fi
+}
 
 migrate() {
   local checkout="$1" database="$2"

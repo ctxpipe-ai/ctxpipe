@@ -7,8 +7,9 @@
 # Each service is in the profile bench (or hydrate), which stack.sh starts.
 # stack.sh gives the values: ORGBENCH_STACK_GIT (the folder of the mirror of
 # the context repo), ORGBENCH_STACK_OTEL (the folder of the span and log
-# files) and ORGBENCH_AUTH_SECRET (the AUTH_SECRET of the stack, with which
-# the backend signs its codesearch tokens).
+# files), ORGBENCH_AUTH_SECRET (the AUTH_SECRET of the stack, with which
+# the backend signs its codesearch tokens) and ORGBENCH_CODESEARCH_DATA_TOKEN
+# (the CODESEARCH_DATA_TOKEN of codesearch).
 name: ctxpipe-bench
 
 services:
@@ -79,6 +80,9 @@ services:
     environment:
       DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@postgres:5432/ctxpipe
       AUTH_SECRET: ${ORGBENCH_AUTH_SECRET:?}
+      # The data token of ADR-079 (stack.sh data_token). An older image
+      # ignores it.
+      CODESEARCH_DATA_TOKEN: ${ORGBENCH_CODESEARCH_DATA_TOKEN:?}
       # The repositories of the twin are public: no credential.
       GITHUB_TOKEN: ""
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel:4318/v1/traces
@@ -115,6 +119,11 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on: !reset {}
     ports: !override ["127.0.0.1:${ORGBENCH_TWIN_CODESEARCH_PORT:-0}:3001"]
+    # One data volume on /data, as in production and the root
+    # docker-compose.yml: the checkout sandbox of ADR-079 removes and makes
+    # the folders below /data, and it cannot remove a mount point.
+    volumes: !override
+      - codesearch-data:/data
     # The limits of hosted production: the codesearch container has 8192 MiB
     # hard and 5120 MiB reserved memory, on a host with 2 vCPUs. The bench
     # indexes as production does, so a repository that production cannot
@@ -129,6 +138,7 @@ volumes:
   zoekt-index:
   repo-cache:
   indexer-cache:
+  codesearch-data:
 
 configs:
   git-http:
