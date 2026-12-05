@@ -27,15 +27,11 @@
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-32658",
-      "aliases": [
-        "jira:FLINK-32658"
-      ]
+      "aliases": ["jira:FLINK-32658"]
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-37686",
-      "aliases": [
-        "jira:FLINK-37686"
-      ]
+      "aliases": ["jira:FLINK-37686"]
     },
     {
       "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=71013501",
@@ -46,26 +42,14 @@
     }
   ],
   "citationForms": [
-    [
-      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
-      "gh:$1#$2"
-    ],
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    [
-      "\\bFLINK-(\\d+)\\b",
-      "jira:FLINK-$1"
-    ],
-    [
-      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
-      "jira:FLINK-$1"
-    ],
-    [
-      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
-      "wiki:$1"
-    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -82,10 +66,7 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    [
-      "\\.slack\\.com/archives/\\w+/p(\\d+)",
-      "mail-ts:$1"
-    ]
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
   ],
   "claims": [
     "The leak of state removed inside an operator was already identified earlier: removed state stays in the state backend, uses TM memory or disk, is never accessed, and is still snapshotted in every checkpoint (FLIP-359 and its Jira issue).",

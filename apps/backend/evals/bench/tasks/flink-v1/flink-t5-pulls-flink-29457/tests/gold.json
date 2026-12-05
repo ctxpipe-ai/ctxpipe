@@ -56,26 +56,14 @@
     }
   ],
   "citationForms": [
-    [
-      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
-      "gh:$1#$2"
-    ],
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    [
-      "\\bFLINK-(\\d+)\\b",
-      "jira:FLINK-$1"
-    ],
-    [
-      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
-      "jira:FLINK-$1"
-    ],
-    [
-      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
-      "wiki:$1"
-    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -92,10 +80,7 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    [
-      "\\.slack\\.com/archives/\\w+/p(\\d+)",
-      "mail-ts:$1"
-    ]
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
   ],
   "claims": [
     "The DataFrame API proposal introduces the new module pyflink.dataframe as a DataFrame-style layer on top of the existing PyFlink Table API, not as a new execution model.",

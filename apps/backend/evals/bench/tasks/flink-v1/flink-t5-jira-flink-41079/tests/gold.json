@@ -20,50 +20,30 @@
   "citations": [
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-40028",
-      "aliases": [
-        "jira:FLINK-40028"
-      ]
+      "aliases": ["jira:FLINK-40028"]
     },
     {
       "ref": "https://github.com/apache/flink/pull/28593",
-      "aliases": [
-        "gh:flink#28593"
-      ]
+      "aliases": ["gh:flink#28593"]
     },
     {
       "ref": "https://github.com/apache/flink/pull/28000",
-      "aliases": [
-        "gh:flink#28000"
-      ]
+      "aliases": ["gh:flink#28000"]
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-39516",
-      "aliases": [
-        "jira:FLINK-39516"
-      ]
+      "aliases": ["jira:FLINK-39516"]
     }
   ],
   "citationForms": [
-    [
-      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
-      "gh:$1#$2"
-    ],
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    [
-      "\\bFLINK-(\\d+)\\b",
-      "jira:FLINK-$1"
-    ],
-    [
-      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
-      "jira:FLINK-$1"
-    ],
-    [
-      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
-      "wiki:$1"
-    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -80,10 +60,7 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    [
-      "\\.slack\\.com/archives/\\w+/p(\\d+)",
-      "mail-ts:$1"
-    ]
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
   ],
   "claims": [
     "The Angular 21 upgrade (Angular 20.1.3 to 21.2.17, ng-zorro-antd 20.1.0 to 21.3.2, TypeScript 5.9) was tracked in FLINK-40028 and merged in PR 28593 on 2026-07-01.",

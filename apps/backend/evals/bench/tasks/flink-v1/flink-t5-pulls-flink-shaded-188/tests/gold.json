@@ -20,44 +20,26 @@
   "citations": [
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-40090",
-      "aliases": [
-        "jira:FLINK-40090"
-      ]
+      "aliases": ["jira:FLINK-40090"]
     },
     {
       "ref": "https://github.com/apache/flink-shaded/pull/163",
-      "aliases": [
-        "gh:flink-shaded#163"
-      ]
+      "aliases": ["gh:flink-shaded#163"]
     },
     {
       "ref": "https://github.com/apache/flink/pull/28677",
-      "aliases": [
-        "gh:flink#28677"
-      ]
+      "aliases": ["gh:flink#28677"]
     }
   ],
   "citationForms": [
-    [
-      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
-      "gh:$1#$2"
-    ],
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    [
-      "\\bFLINK-(\\d+)\\b",
-      "jira:FLINK-$1"
-    ],
-    [
-      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
-      "jira:FLINK-$1"
-    ],
-    [
-      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
-      "wiki:$1"
-    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -74,10 +56,7 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    [
-      "\\.slack\\.com/archives/\\w+/p(\\d+)",
-      "mail-ts:$1"
-    ]
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
   ],
   "claims": [
     "The notice came from a Jira issue to modernize the cryptography export notice in the distribution README; it was resolved as fixed in both the main Flink repository and the flink-shaded repository.",

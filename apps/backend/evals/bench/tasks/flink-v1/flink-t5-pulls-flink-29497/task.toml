@@ -7,16 +7,26 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-10-16T05:33:39Z"
-sources_needed = ["jira","wiki"]
+sources_needed = ["jira", "wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 4
 repos = ["apache/flink"]
-gold_context = ["confluence/FLINK/page--65145551/flip-497-early-fire-support-for-flink-sql-interval-join--334760951.md","linear/teams/FLINK/issues/flink-40168--13658529.md","linear/teams/FLINK/issues/flink-40171--13658536.md","linear/teams/FLINK/issues/flink-40172--13658537.md"]
-gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951","https://issues.apache.org/jira/browse/FLINK-40168","https://issues.apache.org/jira/browse/FLINK-40171","https://issues.apache.org/jira/browse/FLINK-40172"]
+gold_context = [
+  "confluence/FLINK/page--65145551/flip-497-early-fire-support-for-flink-sql-interval-join--334760951.md",
+  "linear/teams/FLINK/issues/flink-40168--13658529.md",
+  "linear/teams/FLINK/issues/flink-40171--13658536.md",
+  "linear/teams/FLINK/issues/flink-40172--13658537.md",
+]
+gold_urls = [
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951",
+  "https://issues.apache.org/jira/browse/FLINK-40168",
+  "https://issues.apache.org/jira/browse/FLINK-40171",
+  "https://issues.apache.org/jira/browse/FLINK-40172",
+]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/apache/flink/pull/29497"]
 
 [verifier]

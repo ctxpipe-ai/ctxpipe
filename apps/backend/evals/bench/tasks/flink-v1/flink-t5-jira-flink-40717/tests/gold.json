@@ -20,50 +20,30 @@
   "citations": [
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-39477",
-      "aliases": [
-        "jira:FLINK-39477"
-      ]
+      "aliases": ["jira:FLINK-39477"]
     },
     {
       "ref": "https://github.com/apache/flink/pull/27776",
-      "aliases": [
-        "gh:flink#27776"
-      ]
+      "aliases": ["gh:flink#27776"]
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-40625",
-      "aliases": [
-        "jira:FLINK-40625"
-      ]
+      "aliases": ["jira:FLINK-40625"]
     },
     {
       "ref": "https://github.com/apache/flink-connector-kafka/pull/312",
-      "aliases": [
-        "gh:flink-connector-kafka#312"
-      ]
+      "aliases": ["gh:flink-connector-kafka#312"]
     }
   ],
   "citationForms": [
-    [
-      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
-      "gh:$1#$2"
-    ],
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    [
-      "\\bFLINK-(\\d+)\\b",
-      "jira:FLINK-$1"
-    ],
-    [
-      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
-      "jira:FLINK-$1"
-    ],
-    [
-      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
-      "wiki:$1"
-    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -80,10 +60,7 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    [
-      "\\.slack\\.com/archives/\\w+/p(\\d+)",
-      "mail-ts:$1"
-    ]
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
   ],
   "claims": [
     "The main Flink discussion proposed adopting guidelines for AI-assisted PRs: contributors must disclose AI tool use with a Generated-by line in the commit message and must be able to explain and own their changes. AI-generated code is held to the same review standards as human-written code.",

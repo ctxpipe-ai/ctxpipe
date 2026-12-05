@@ -7,16 +7,24 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-11-29T19:37:52Z"
-sources_needed = ["mail","wiki"]
+sources_needed = ["mail", "wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
 repos = ["apache/flink-kubernetes-operator"]
-gold_context = ["confluence/FLINK/page--65145551/flip-611-running-flink-jobs-in-mini-cluster-using-the-kubernetes-operator--451974246.md","slack/channels/flink-dev--C538F125044/threads/2026/08/1785942175.000000/thread.md","confluence/FLINK/page--65145551/flip-549-support-application-management--386272238.md"]
-gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974246","https://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=386272238"]
+gold_context = [
+  "confluence/FLINK/page--65145551/flip-611-running-flink-jobs-in-mini-cluster-using-the-kubernetes-operator--451974246.md",
+  "slack/channels/flink-dev--C538F125044/threads/2026/08/1785942175.000000/thread.md",
+  "confluence/FLINK/page--65145551/flip-549-support-application-management--386272238.md",
+]
+gold_urls = [
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974246",
+  "https://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods",
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=386272238",
+]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/apache/flink-kubernetes-operator/pull/1269"]
 
 [verifier]

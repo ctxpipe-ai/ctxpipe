@@ -7,16 +7,24 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-10-11T14:13:29Z"
-sources_needed = ["mail","wiki"]
+sources_needed = ["mail", "wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
 repos = ["apache/flink"]
-gold_context = ["confluence/FLINK/page--65145551/flip-591-introducing-python-data-frame-api-in-py-flink--430409184.md","slack/channels/flink-dev--C538F125044/threads/2026/06/1781669473.000000/thread.md","slack/channels/flink-dev--C538F125044/threads/2026/07/1782934210.000000/thread.md"]
-gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430409184","https://lists.apache.org/thread/c36wmd5y3crqwvr10z6700tsxhw4x721","https://lists.apache.org/thread/hnn7nwk663x1v3q6vjw5rx81l536nfl7"]
+gold_context = [
+  "confluence/FLINK/page--65145551/flip-591-introducing-python-data-frame-api-in-py-flink--430409184.md",
+  "slack/channels/flink-dev--C538F125044/threads/2026/06/1781669473.000000/thread.md",
+  "slack/channels/flink-dev--C538F125044/threads/2026/07/1782934210.000000/thread.md",
+]
+gold_urls = [
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=430409184",
+  "https://lists.apache.org/thread/c36wmd5y3crqwvr10z6700tsxhw4x721",
+  "https://lists.apache.org/thread/hnn7nwk663x1v3q6vjw5rx81l536nfl7",
+]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/apache/flink/pull/29457"]
 
 [verifier]

@@ -63,17 +63,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-25T13:45:18Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-612-native-xml-functions-for-flink-sql--451974259.md",
         "slack/channels/flink-dev--C538F125044/threads/2026/09/1789131299.000000/thread.md",
@@ -85,13 +80,8 @@
         "https://lists.apache.org/thread/qlnhlsvdl6blcbxff700fz1tdk6ssmqg"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40806"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40806"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -115,17 +105,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-05T09:53:07Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-611-running-flink-jobs-in-mini-cluster-using-the-kubernetes-operator--451974246.md",
         "confluence/FLINK/page--65145551/flip-549-support-application-management--386272238.md",
@@ -139,13 +124,8 @@
         "https://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29379"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29379"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -169,17 +149,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-11-24T10:45:09Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": true,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink-cdc"
-      ],
+      "repos": ["apache/flink-cdc"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-36811--13600257.md",
         "confluence/FLINK/page--65145551/flip-309-support-using-larger-checkpointing-interval-when-source-is-processing-backlog--255069517.md",
@@ -193,13 +168,8 @@
         "https://issues.apache.org/jira/browse/FLINK-37670"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink-cdc/pull/4634"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink-cdc/pull/4634"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -216,18 +186,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-07T13:09:25Z",
-      "sources_needed": [
-        "jira",
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840.md",
         "linear/teams/FLINK/issues/flink-39883--13653751.md",
@@ -241,13 +205,8 @@
         "https://lists.apache.org/thread/9bnh056msp32nkjy2smpfzwk0yxbb5xr"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29419"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29419"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -271,18 +230,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-11-12T08:56:50Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink-kubernetes-operator",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "tracker:flink-kubernetes-operator", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink-kubernetes-operator"
-      ],
+      "repos": ["apache/flink-kubernetes-operator"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-40389--13661904.md",
         "confluence/FLINK/page--65145551/flip-586-composable-parallelism-alignment-modes-for-flink-autoscaler--430408363.md",
@@ -296,13 +249,8 @@
         "https://issues.apache.org/jira/browse/FLINK-39299"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41458"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41458"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -319,17 +267,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-16T05:33:39Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 4,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-497-early-fire-support-for-flink-sql-interval-join--334760951.md",
         "linear/teams/FLINK/issues/flink-40168--13658529.md",
@@ -343,13 +286,8 @@
         "https://issues.apache.org/jira/browse/FLINK-40172"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29497"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29497"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -373,17 +311,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-05T01:17:55Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 4,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-473-introduce-new-sql-operators-based-on-asynchronous-state-apis--315494297.md",
         "confluence/FLINK/page--65145551/flip-497-early-fire-support-for-flink-sql-interval-join--334760951.md",
@@ -397,13 +330,8 @@
         "https://issues.apache.org/jira/browse/FLINK-36354"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29794"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29794"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -427,17 +355,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-22T09:45:06Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": true,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-37987--13621668.md",
         "confluence/FLINK/page--65145551/flip-239-port-jdbc-connector-to-flip-27-and-flip-143--217386271.md",
@@ -449,13 +372,8 @@
         "https://issues.apache.org/jira/browse/FLINK-25421"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40742"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40742"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -479,19 +397,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-24T13:51:06Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink",
-        "tracker:flink-shaded"
-      ],
+      "sources_needed": ["jira", "tracker:flink", "tracker:flink-shaded"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink",
-        "apache/flink-shaded"
-      ],
+      "repos": ["apache/flink", "apache/flink-shaded"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-40090--13657014.md",
         "github/pulls/apache/flink-shaded/163--4007907097.md",
@@ -503,13 +414,8 @@
         "https://github.com/apache/flink/pull/28677"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink-shaded/pull/188"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink-shaded/pull/188"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -533,17 +439,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-22T10:30:26Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink-connector-jdbc"
-      ],
+      "repos": ["apache/flink-connector-jdbc"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-37987--13621668.md",
         "confluence/FLINK/page--65145551/flip-239-port-jdbc-connector-to-flip-27-and-flip-143--217386271.md",
@@ -555,13 +456,8 @@
         "https://issues.apache.org/jira/browse/FLINK-25421"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink-connector-jdbc/pull/246"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink-connector-jdbc/pull/246"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -585,17 +481,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-10-21T19:28:25Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink"
-      ],
+      "sources_needed": ["jira", "tracker:flink"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-40028--13656224.md",
         "github/pulls/apache/flink/28593--3965839378.md",
@@ -609,13 +500,8 @@
         "https://issues.apache.org/jira/browse/FLINK-39516"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41079"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41079"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -632,17 +518,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-11T14:13:29Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-591-introducing-python-data-frame-api-in-py-flink--430409184.md",
         "slack/channels/flink-dev--C538F125044/threads/2026/06/1781669473.000000/thread.md",
@@ -654,13 +535,8 @@
         "https://lists.apache.org/thread/hnn7nwk663x1v3q6vjw5rx81l536nfl7"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29457"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29457"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -684,18 +560,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-25T22:47:21Z",
-      "sources_needed": [
-        "jira",
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-535-introduce-rate-limiter-to-source--373886202.md",
         "slack/channels/flink-dev--C538F125044/threads/2025/07/1752811316.000000/thread.md",
@@ -707,13 +577,8 @@
         "https://issues.apache.org/jira/browse/FLINK-38497"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41683"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41683"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -737,18 +602,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-26T09:28:03Z",
-      "sources_needed": [
-        "mail",
-        "tracker:flink",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "tracker:flink", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-535-introduce-rate-limiter-to-source--373886202.md",
         "slack/channels/flink-dev--C538F125044/threads/2025/07/1752811316.000000/thread.md",
@@ -762,13 +621,8 @@
         "https://github.com/apache/flink/pull/27134"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/30144"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/30144"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -792,17 +646,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-18T13:47:12Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink"
-      ],
+      "sources_needed": ["jira", "tracker:flink"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-37768--13617381.md",
         "linear/teams/FLINK/issues/flink-40334--13660723.md",
@@ -816,13 +665,8 @@
         "https://github.com/apache/flink/pull/28961"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29510"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29510"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -846,17 +690,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-18T09:01:40Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-564-support-from-changelog-and-to-changelog-built-in-ptfs--406620639.md",
         "slack/channels/flink-dev--C538F125044/threads/2026/02/1770400348.000000/thread.md",
@@ -868,13 +707,8 @@
         "https://lists.apache.org/thread/9b1hsxjk58ol6rk23vhm2rzmt6xs86y5"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41549"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41549"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -898,17 +732,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-25T09:56:46Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink"
-      ],
+      "sources_needed": ["jira", "tracker:flink"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-39910--13654182.md",
         "github/pulls/apache/flink/27537--3250180092.md",
@@ -920,13 +749,8 @@
         "https://github.com/apache/flink/pull/28388"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40803"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40803"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -950,17 +774,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-09T19:22:45Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-527-state-schema-evolution-for-row-data--353601981.md",
         "linear/teams/FLINK/issues/flink-40296--13660324.md",
@@ -974,13 +793,8 @@
         "https://issues.apache.org/jira/browse/FLINK-40298"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29449"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29449"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1004,17 +818,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-11-12T14:57:53Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-578-in-place-table-to-materialized-table-conversion--421958318.md",
         "slack/channels/flink-dev--C538F125044/threads/2026/05/1778669828.000000/thread.md",
@@ -1028,13 +837,8 @@
         "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760393"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41468"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41468"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1051,17 +855,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-12T11:07:27Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-33373--13555662.md",
         "confluence/FLINK/page--65145551/flip-396-trial-to-test-git-hub-actions-as-an-alternative-for-flinks-current-azure-ci-infrastructure--278466632.md",
@@ -1073,13 +872,8 @@
         "https://issues.apache.org/jira/browse/FLINK-27075"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29461"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29461"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1103,17 +897,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-23T07:02:07Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-25421--13419033.md",
         "confluence/FLINK/page--65145551/flip-143-unified-sink-api--158876200.md",
@@ -1127,13 +916,8 @@
         "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=240880853"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41101"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41101"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1169,17 +953,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-30T23:05:25Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-611-running-flink-jobs-in-mini-cluster-using-the-kubernetes-operator--451974246.md",
         "confluence/FLINK/page--65145551/flip-549-support-application-management--386272238.md",
@@ -1191,13 +970,8 @@
         "https://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40870"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40870"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1221,17 +995,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-10-02T14:56:31Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink"
-      ],
+      "sources_needed": ["jira", "tracker:flink"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-28737--13474117.md",
         "linear/teams/FLINK/issues/flink-39313--13646028.md",
@@ -1243,13 +1012,8 @@
         "https://github.com/apache/flink/pull/27819"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40898"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40898"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1272,18 +1036,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-15T15:43:28Z",
-      "sources_needed": [
-        "jira",
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-591-introducing-python-data-frame-api-in-py-flink--430409184.md",
         "linear/teams/FLINK/issues/flink-40435--13662421.md",
@@ -1297,13 +1055,8 @@
         "https://lists.apache.org/thread/c36wmd5y3crqwvr10z6700tsxhw4x721"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29196"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29196"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1327,17 +1080,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-10-06T07:21:26Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": true,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158.md",
         "slack/channels/flink-dev--C538F125044/threads/2025/12/1764671429.000000/thread.md",
@@ -1349,13 +1097,8 @@
         "https://lists.apache.org/thread/xbbnrnz6nf96y9c6nqfhjy3q98o67hgx"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40924"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40924"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1400,13 +1143,8 @@
         "https://github.com/apache/flink-connector-kafka/pull/312"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40717"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40717"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1430,18 +1168,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-19T10:40:25Z",
-      "sources_needed": [
-        "mail",
-        "tracker:flink",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "tracker:flink", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-612-native-xml-functions-for-flink-sql--451974259.md",
         "slack/channels/flink-dev--C538F125044/threads/2026/09/1789131299.000000/thread.md",
@@ -1453,13 +1185,8 @@
         "https://github.com/apache/flink/pull/28991"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29520"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29520"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1489,17 +1216,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-29T19:37:52Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink-kubernetes-operator"
-      ],
+      "repos": ["apache/flink-kubernetes-operator"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-611-running-flink-jobs-in-mini-cluster-using-the-kubernetes-operator--451974246.md",
         "slack/channels/flink-dev--C538F125044/threads/2026/08/1785942175.000000/thread.md",
@@ -1511,10 +1233,7 @@
         "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=386272238"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
+      "expected_pass_band": [0.3, 0.7],
       "events": [
         "https://github.com/apache/flink-kubernetes-operator/pull/1269"
       ],
@@ -1541,17 +1260,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-25T09:55:54Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink"
-      ],
+      "sources_needed": ["jira", "tracker:flink"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-39499--13648586.md",
         "linear/teams/FLINK/issues/flink-40652--13666339.md",
@@ -1565,13 +1279,8 @@
         "https://github.com/apache/flink/pull/29173"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40802"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40802"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1595,17 +1304,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-25T17:42:24Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": true,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-550-add-similar-support-for-create-alter-operations-for-materialized-tables-as-for-tables--387648095.md",
         "slack/channels/flink-dev--C538F125044/threads/2025/09/1758716019.000000/thread.md",
@@ -1619,13 +1323,8 @@
         "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760393"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41679"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41679"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1649,17 +1348,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-27T07:31:05Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": true,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-31483--13528740.md",
         "confluence/FLINK/page--65145551/flip-208-add-record-evaluator-to-dynamically-stop-source-based-on-de-serialized-records--199530109.md",
@@ -1671,13 +1365,8 @@
         "https://issues.apache.org/jira/browse/FLINK-30490"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41698"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41698"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1701,17 +1390,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-29T01:07:10Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 3,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-27-refactor-source-interface--95653746.md",
         "linear/teams/FLINK/issues/flink-39754--13652303.md",
@@ -1723,10 +1407,7 @@
         "https://issues.apache.org/jira/browse/FLINK-39775"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
+      "expected_pass_band": [0.3, 0.7],
       "events": [
         "https://lists.apache.org/thread/c9yb5hdy3rpng04ntywo8x46r2mm3xzl"
       ],
@@ -1753,18 +1434,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-30T11:37:19Z",
-      "sources_needed": [
-        "jira",
-        "mail",
-        "tracker:flink"
-      ],
+      "sources_needed": ["jira", "mail", "tracker:flink"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-39600--13649960.md",
         "linear/teams/FLINK/issues/flink-39623--13650374.md",
@@ -1778,13 +1453,8 @@
         "https://lists.apache.org/thread/wxwm52fr98ryckp0wwjbpy0v46j6omhr"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29342"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29342"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1808,17 +1478,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-10-16T04:29:26Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-485-add-udf-metrics--373885706.md",
         "linear/teams/FLINK/issues/flink-21736--13363893.md",
@@ -1832,13 +1497,8 @@
         "https://issues.apache.org/jira/browse/FLINK-40295"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29496"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29496"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1861,17 +1521,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-11-13T01:20:34Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-400-async-scalar-function-for-asynchronous-scalar-function-support--282102368.md",
         "confluence/FLINK/page--65145551/flip-498-async-table-function-for-async-table-function-support--334761114.md",
@@ -1885,13 +1540,8 @@
         "https://issues.apache.org/jira/browse/FLINK-37723"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41482"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41482"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1914,17 +1564,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-29T10:55:23Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink"
-      ],
+      "sources_needed": ["jira", "tracker:flink"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-39719--13651725.md",
         "github/pulls/apache/flink/28229--3729994303.md",
@@ -1936,13 +1581,8 @@
         "https://issues.apache.org/jira/browse/FLINK-23011"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41268"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41268"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1966,17 +1606,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-11-10T18:00:39Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-359-ignore-unclaimed-state-supports-the-state-inside-of-operator--263428135.md",
         "linear/teams/FLINK/issues/flink-32658--13544641.md",
@@ -1990,13 +1625,8 @@
         "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=71013501"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-41424"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-41424"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2013,17 +1643,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-15T21:24:45Z",
-      "sources_needed": [
-        "jira",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-36808--13600199.md",
         "linear/teams/FLINK/issues/flink-40568--13665150.md",
@@ -2035,13 +1660,8 @@
         "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449286596"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29200"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29200"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2065,18 +1685,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-22T15:39:51Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink-connector-kafka",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "tracker:flink-connector-kafka", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink-connector-kafka"
-      ],
+      "repos": ["apache/flink-connector-kafka"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158.md",
         "linear/teams/FLINK/issues/flink-17224--13299152.md",
@@ -2090,13 +1704,8 @@
         "https://github.com/apache/flink-connector-kafka/pull/284"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink-connector-kafka/pull/335"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink-connector-kafka/pull/335"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2120,18 +1729,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-05T01:18:02Z",
-      "sources_needed": [
-        "jira",
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 2,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-497-early-fire-support-for-flink-sql-interval-join--334760951.md",
         "linear/teams/FLINK/issues/flink-40171--13658536.md",
@@ -2145,13 +1748,8 @@
         "https://lists.apache.org/thread/go3vq64opsltz7xp7of0tq6ln5fpbfls"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29795"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29795"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2175,18 +1773,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-30T08:04:26Z",
-      "sources_needed": [
-        "mail",
-        "tracker:flink",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "tracker:flink", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 1,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-612-native-xml-functions-for-flink-sql--451974259.md",
         "slack/channels/flink-dev--C538F125044/threads/2026/09/1789131299.000000/thread.md",
@@ -2198,13 +1790,8 @@
         "https://github.com/apache/flink/pull/28836"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29341"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29341"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2228,18 +1815,12 @@
       "family": "T5",
       "split": "holdout",
       "base_time": "2026-09-21T11:30:12Z",
-      "sources_needed": [
-        "jira",
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-607-migrate-flink-off-end-of-life-ok-http-keep-it-off-the-core-classpath--449282641.md",
         "slack/channels/flink-dev--C538F125044/threads/2026/08/1787126390.000000/thread.md",
@@ -2253,10 +1834,7 @@
         "https://issues.apache.org/jira/browse/FLINK-38253"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
+      "expected_pass_band": [0.3, 0.7],
       "events": [
         "https://lists.apache.org/thread/4o6kd2fo0ndh9tqxdfvj5stovn3dzpv9"
       ],
@@ -2276,18 +1854,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-07T05:54:36Z",
-      "sources_needed": [
-        "jira",
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-527-state-schema-evolution-for-row-data--353601981.md",
         "linear/teams/FLINK/issues/flink-40298--13660327.md",
@@ -2301,13 +1873,8 @@
         "https://lists.apache.org/thread/kmljnfhnjc863cngs7mqgwhsnq0js8r3"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40932"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40932"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2331,19 +1898,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-24T13:51:10Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink",
-        "tracker:flink-shaded"
-      ],
+      "sources_needed": ["jira", "tracker:flink", "tracker:flink-shaded"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink",
-        "apache/flink-shaded"
-      ],
+      "repos": ["apache/flink", "apache/flink-shaded"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-40090--13657014.md",
         "github/pulls/apache/flink-shaded/163--4007907097.md",
@@ -2355,13 +1915,8 @@
         "https://github.com/apache/flink/pull/28677"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink-shaded/pull/189"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink-shaded/pull/189"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2385,18 +1940,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-10-22T10:10:35Z",
-      "sources_needed": [
-        "mail",
-        "tracker:flink-connector-kafka",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "tracker:flink-connector-kafka", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink-connector-kafka"
-      ],
+      "repos": ["apache/flink-connector-kafka"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-562-topic-integrity-checks-in-kafka-connector--406619238.md",
         "slack/channels/flink-dev--C538F125044/threads/2026/01/1768477064.000000/thread.md",
@@ -2410,13 +1959,8 @@
         "https://github.com/apache/flink-connector-kafka/pull/287"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink-connector-kafka/pull/334"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink-connector-kafka/pull/334"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2440,17 +1984,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-28T13:45:58Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink"
-      ],
+      "sources_needed": ["jira", "tracker:flink"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 3,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-39146--13642955.md",
         "linear/teams/FLINK/issues/flink-40070--13656657.md",
@@ -2462,13 +2001,8 @@
         "https://github.com/apache/flink/pull/28694"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40833"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40833"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2492,18 +2026,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-11-15T18:13:15Z",
-      "sources_needed": [
-        "jira",
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["jira", "mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "linear/teams/FLINK/issues/flink-19830--13337408.md",
         "confluence/FLINK/page--65145551/flip-326-enhance-watermark-to-support-processing-time-temporal-join--255072996.md",
@@ -2517,13 +2045,8 @@
         "https://lists.apache.org/thread/9xyjnkq4wxnmkbprskqrghyohqx85dpm"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/apache/flink/pull/29957"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/apache/flink/pull/29957"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2547,17 +2070,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-18T12:56:16Z",
-      "sources_needed": [
-        "mail",
-        "wiki"
-      ],
+      "sources_needed": ["mail", "wiki"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "confluence/FLINK/page--65145551/flip-440-user-defined-sql-operators-process-table-function-ptf--298781093.md",
         "confluence/FLINK/page--65145551/flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840.md",
@@ -2569,13 +2087,8 @@
         "https://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40708"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40708"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -2599,17 +2112,12 @@
       "family": "T5",
       "split": "dev",
       "base_time": "2026-09-28T13:47:48Z",
-      "sources_needed": [
-        "jira",
-        "tracker:flink"
-      ],
+      "sources_needed": ["jira", "tracker:flink"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "unlinked_hops": 0,
-      "repos": [
-        "apache/flink"
-      ],
+      "repos": ["apache/flink"],
       "gold_context": [
         "github/pulls/apache/flink/28694--4021839247.md",
         "linear/teams/FLINK/issues/flink-17662--13304637.md",
@@ -2621,13 +2129,8 @@
         "https://issues.apache.org/jira/browse/FLINK-40099"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://issues.apache.org/jira/browse/FLINK-40834"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://issues.apache.org/jira/browse/FLINK-40834"],
       "triad": {
         "null": 0,
         "gold": 1,

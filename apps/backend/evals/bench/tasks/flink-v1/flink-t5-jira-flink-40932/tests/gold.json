@@ -27,15 +27,11 @@
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-40298",
-      "aliases": [
-        "jira:FLINK-40298"
-      ]
+      "aliases": ["jira:FLINK-40298"]
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-40120",
-      "aliases": [
-        "jira:FLINK-40120"
-      ]
+      "aliases": ["jira:FLINK-40120"]
     },
     {
       "ref": "https://lists.apache.org/thread/kmljnfhnjc863cngs7mqgwhsnq0js8r3",
@@ -65,26 +61,14 @@
     }
   ],
   "citationForms": [
-    [
-      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
-      "gh:$1#$2"
-    ],
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    [
-      "\\bFLINK-(\\d+)\\b",
-      "jira:FLINK-$1"
-    ],
-    [
-      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
-      "jira:FLINK-$1"
-    ],
-    [
-      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
-      "wiki:$1"
-    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -101,10 +85,7 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    [
-      "\\.slack\\.com/archives/\\w+/p(\\d+)",
-      "mail-ts:$1"
-    ]
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
   ],
   "claims": [
     "The earlier core sub-task arms only a state's own value serializer, using an in-memory, non-persisted flag set when the state descriptor initializes the serializer; a RowData serializer below a composite (List or Tuple, as in interval and outer join buffers) or one an operator pre-builds never carries the flag.",

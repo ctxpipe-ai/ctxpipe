@@ -20,45 +20,26 @@
   "citations": [
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-36808",
-      "aliases": [
-        "jira:FLINK-36808"
-      ]
+      "aliases": ["jira:FLINK-36808"]
     },
     {
       "ref": "https://issues.apache.org/jira/browse/FLINK-40568",
-      "aliases": [
-        "jira:FLINK-40568"
-      ]
+      "aliases": ["jira:FLINK-40568"]
     },
     {
       "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449286596",
-      "aliases": [
-        "wiki:449286596",
-        "wiki-title:2.4 Release"
-      ]
+      "aliases": ["wiki:449286596", "wiki-title:2.4 Release"]
     }
   ],
   "citationForms": [
-    [
-      "github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)",
-      "gh:$1#$2"
-    ],
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
     [
       "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
       "gh:$1#$2"
     ],
-    [
-      "\\bFLINK-(\\d+)\\b",
-      "jira:FLINK-$1"
-    ],
-    [
-      "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
-      "jira:FLINK-$1"
-    ],
-    [
-      "(?:pageId=|/spaces/FLINK/pages/)(\\d+)",
-      "wiki:$1"
-    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
     [
       "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
       "wiki-title:$1"
@@ -75,10 +56,7 @@
       "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
       "mail-ts:$1$2"
     ],
-    [
-      "\\.slack\\.com/archives/\\w+/p(\\d+)",
-      "mail-ts:$1"
-    ]
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
   ],
   "claims": [
     "The original bug report describes a UNION ALL of two lookup joins on the same dim table with different filters ('OK' vs 'NOT_EXISTS') that wrongly returns 'NOT_EXISTS' rows, because the filter conditions end up applied by a calc after the lookup join; that issue is assigned to Muhammet Orazov (morazow) and still In Progress.",

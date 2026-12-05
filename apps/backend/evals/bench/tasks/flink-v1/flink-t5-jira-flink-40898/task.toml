@@ -7,16 +7,24 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "holdout"
 base_time = "2026-10-02T14:56:31Z"
-sources_needed = ["jira","tracker:flink"]
+sources_needed = ["jira", "tracker:flink"]
 answerable_at_t = true
 lexical_hook = false
 probe_hit = false
 unlinked_hops = 1
 repos = ["apache/flink"]
-gold_context = ["linear/teams/FLINK/issues/flink-28737--13474117.md","linear/teams/FLINK/issues/flink-39313--13646028.md","github/pulls/apache/flink/27819--3438642681.md"]
-gold_urls = ["https://issues.apache.org/jira/browse/FLINK-28737","https://issues.apache.org/jira/browse/FLINK-39313","https://github.com/apache/flink/pull/27819"]
+gold_context = [
+  "linear/teams/FLINK/issues/flink-28737--13474117.md",
+  "linear/teams/FLINK/issues/flink-39313--13646028.md",
+  "github/pulls/apache/flink/27819--3438642681.md",
+]
+gold_urls = [
+  "https://issues.apache.org/jira/browse/FLINK-28737",
+  "https://issues.apache.org/jira/browse/FLINK-39313",
+  "https://github.com/apache/flink/pull/27819",
+]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://issues.apache.org/jira/browse/FLINK-40898"]
 
 [verifier]

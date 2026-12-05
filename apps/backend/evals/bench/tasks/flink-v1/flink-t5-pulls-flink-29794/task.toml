@@ -7,16 +7,26 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "dev"
 base_time = "2026-11-05T01:17:55Z"
-sources_needed = ["jira","wiki"]
+sources_needed = ["jira", "wiki"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 4
 repos = ["apache/flink"]
-gold_context = ["confluence/FLINK/page--65145551/flip-473-introduce-new-sql-operators-based-on-asynchronous-state-apis--315494297.md","confluence/FLINK/page--65145551/flip-497-early-fire-support-for-flink-sql-interval-join--334760951.md","linear/teams/FLINK/issues/flink-38810--13636872.md","linear/teams/FLINK/issues/flink-36354--13593025.md"]
-gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=315494297","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951","https://issues.apache.org/jira/browse/FLINK-38810","https://issues.apache.org/jira/browse/FLINK-36354"]
+gold_context = [
+  "confluence/FLINK/page--65145551/flip-473-introduce-new-sql-operators-based-on-asynchronous-state-apis--315494297.md",
+  "confluence/FLINK/page--65145551/flip-497-early-fire-support-for-flink-sql-interval-join--334760951.md",
+  "linear/teams/FLINK/issues/flink-38810--13636872.md",
+  "linear/teams/FLINK/issues/flink-36354--13593025.md",
+]
+gold_urls = [
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=315494297",
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951",
+  "https://issues.apache.org/jira/browse/FLINK-38810",
+  "https://issues.apache.org/jira/browse/FLINK-36354",
+]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/apache/flink/pull/29794"]
 
 [verifier]

@@ -7,16 +7,26 @@ snapshot = "2026-09-15T00:00:00Z"
 family = "T5"
 split = "holdout"
 base_time = "2026-11-10T18:00:39Z"
-sources_needed = ["jira","wiki"]
+sources_needed = ["jira", "wiki"]
 answerable_at_t = true
 lexical_hook = false
 probe_hit = false
 unlinked_hops = 1
 repos = ["apache/flink"]
-gold_context = ["confluence/FLINK/page--65145551/flip-359-ignore-unclaimed-state-supports-the-state-inside-of-operator--263428135.md","linear/teams/FLINK/issues/flink-32658--13544641.md","linear/teams/FLINK/issues/flink-37686--13615463.md","confluence/FLINK/page--65145551/flip-22-eager-state-declaration--71013501.md"]
-gold_urls = ["https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=263428135","https://issues.apache.org/jira/browse/FLINK-32658","https://issues.apache.org/jira/browse/FLINK-37686","https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=71013501"]
+gold_context = [
+  "confluence/FLINK/page--65145551/flip-359-ignore-unclaimed-state-supports-the-state-inside-of-operator--263428135.md",
+  "linear/teams/FLINK/issues/flink-32658--13544641.md",
+  "linear/teams/FLINK/issues/flink-37686--13615463.md",
+  "confluence/FLINK/page--65145551/flip-22-eager-state-declaration--71013501.md",
+]
+gold_urls = [
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=263428135",
+  "https://issues.apache.org/jira/browse/FLINK-32658",
+  "https://issues.apache.org/jira/browse/FLINK-37686",
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=71013501",
+]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://issues.apache.org/jira/browse/FLINK-41424"]
 
 [verifier]
