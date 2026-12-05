@@ -85,9 +85,23 @@ describe("memory/capture recall", () => {
       "Can you ask me again tomorrow?",
       "Tell me what the build does.",
       "The bot asks the reviewer for approval.",
+      "The deployment bot should never ask for approval.",
     ]) {
       expect(classifyText(text)?.kind, text).not.toBe("personal")
     }
+  })
+
+  it("keeps a rule of a later kind when each sentence of the first kind is not a rule", () => {
+    expect(
+      classifyText(
+        "Can you ask me again tomorrow? Never use the shared queue.",
+      ),
+    ).toEqual(
+      expect.objectContaining({
+        kind: "lesson",
+        excerpt: "Never use the shared queue.",
+      }),
+    )
   })
 })
 
@@ -126,8 +140,12 @@ describe("memory/capture personal destination", () => {
   it("tells the agent to add one line to that file, or to dismiss a line that is there", () => {
     const { message } = capture("claude")
     expect(message).toContain("[personal]")
-    expect(message).toMatch(/one short line to the file that it names/)
-    expect(message).toMatch(/Dismiss it if the file already has that line/)
+    expect(message).toContain(
+      "Add it as one short line to the file that it names.",
+    )
+    expect(message).toContain(
+      "If the file already has that line, dismiss the candidate.",
+    )
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-lesson-"))
     observeCapture({
       host: "claude",

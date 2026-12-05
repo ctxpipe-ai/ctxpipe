@@ -41,7 +41,8 @@ const CORRECTION =
  */
 const CLASSIFIERS: Array<{
   kind: ClassificationKind
-  destination: string
+  /** No destination: the user instructions of the host (personalDestination). */
+  destination?: string
   patterns: RegExp[]
 }> = [
   // How the agent works for the person: when it asks, escalates, reports or
@@ -50,10 +51,10 @@ const CLASSIFIERS: Array<{
   // (personalDestination). It comes first: "don't ask me" is also a lesson cue.
   {
     kind: "personal",
-    destination: "",
     patterns: [
       /\b(ask|bother) me\b|\b(escalated?|report) (\w+ )?to me\b|\btell me when\b/i,
-      /\bask(ing)? (me )?for (permission|approval|confirmation)\b/i,
+      // Only an ask of the agent: "the bot asks for approval" is a repository rule.
+      /\byou\b[^.!?\n]{0,40}\bask(ing)? (me )?for (permission|approval|confirmation)\b/i,
       /\bneed (\w+ )?from me\b/i,
     ],
   },
@@ -162,7 +163,10 @@ export function redactText(input: string): { text: string; redacted: boolean } {
  * One statement gives one candidate, and its excerpt keeps only the sentences
  * that hold a cue, not the task text around them.
  */
-export function classifyText(input: string): Classification | undefined {
+export function classifyText(
+  input: string,
+  host: CaptureHost = "unknown",
+): Classification | undefined {
   // Text that the person quotes, not states: a code fence and a "> " quote
   // line go. A quoted string ("…" or “…”) becomes a token with no space and no
   // punctuation, so that no cue, time word or sentence end matches in it; the
@@ -178,10 +182,6 @@ export function classifyText(input: string): Classification | undefined {
       /"(?:[^"\\\n]|\\.|\n(?!\s*\n))*"|“(?:[^”\n]|\n(?!\s*\n))*”/g,
       (q) => `\ue000${quoted.push(q) - 1}\ue000`,
     )
-  // A cue matches the text with its line breaks: a cue that runs over a line
-  // break made more false candidates than rules on the replay (ADR-024).
-  const c = CLASSIFIERS.find((k) => k.patterns.some((p) => p.test(text)))
-  if (!c) return undefined
   // A blank line or a list item starts a new part; a line break inside a part
   // only wraps a sentence. A sentence ends at "!" or "?" before a space. It
   // ends at "." before a space and a character that is not a lowercase letter,
@@ -197,12 +197,6 @@ export function classifyText(input: string): Classification | undefined {
     )
     .map((sentence) => sentence.trim())
     .filter(Boolean)
-  // The excerpt uses every cue of the chosen kind: a kind can have one group
-  // before the decision cue and one after it.
-  const patterns = CLASSIFIERS.filter((k) => k.kind === c.kind).flatMap(
-    (k) => k.patterns,
-  )
-  const hit = (t: string) => patterns.some((p) => p.test(t))
   // A rule lasts: a question, or a sentence that is limited in time ("now"
   // but not "from now on", "yet", "today") or names a ticket or a pull
   // request, holds none. A correction is a rule also in that form.
@@ -216,33 +210,51 @@ export function classifyText(input: string): Classification | undefined {
   // A cued line that ends with ":" introduces the list items after it. An
   // item that has no cue of its own lasts only when that line lasts too.
   const isItem = (t: string) => /^(?:[-*•]|\d+[.)])\s/.test(t)
-  let cued: string[] = []
-  let anyCue = false
-  let lead = ""
-  for (const s of sentences) {
-    if (!isItem(s)) lead = s
-    const fromLead = !hit(s) && isItem(s) && lead.endsWith(":") && hit(lead)
-    if (!hit(s) && !fromLead) continue
-    anyCue = true
-    if (lasts(s) && (!fromLead || lasts(lead))) cued.push(s)
-  }
-  if (!anyCue) {
-    // The cue spans a sentence end: keep the first two sentences that hold it.
-    const i = sentences.findIndex((s, j) =>
-      hit(`${s} ${sentences[j + 1] ?? ""}`),
+  // The first kind whose cue matches a lasting sentence wins: a kind whose
+  // cued sentences all fail (a personal question) does not hide a rule of a
+  // later kind.
+  for (const c of CLASSIFIERS) {
+    // A cue matches the text with its line breaks: a cue that runs over a
+    // line break made more false candidates than rules on the replay (ADR-024).
+    if (!c.patterns.some((p) => p.test(text))) continue
+    // The excerpt uses every cue of the chosen kind: a kind can have one
+    // group before the decision cue and one after it.
+    const patterns = CLASSIFIERS.filter((k) => k.kind === c.kind).flatMap(
+      (k) => k.patterns,
     )
-    const span = (i >= 0 ? sentences.slice(i, i + 2) : sentences).join(" ")
-    if (lasts(span)) cued = [span]
+    const hit = (t: string) => patterns.some((p) => p.test(t))
+    let cued: string[] = []
+    let anyCue = false
+    let lead = ""
+    for (const s of sentences) {
+      if (!isItem(s)) lead = s
+      const fromLead = !hit(s) && isItem(s) && lead.endsWith(":") && hit(lead)
+      if (!hit(s) && !fromLead) continue
+      anyCue = true
+      if (lasts(s) && (!fromLead || lasts(lead))) cued.push(s)
+    }
+    if (!anyCue) {
+      // The cue spans a sentence end: keep the first two sentences that hold it.
+      const i = sentences.findIndex((s, j) =>
+        hit(`${s} ${sentences[j + 1] ?? ""}`),
+      )
+      const span = (i >= 0 ? sentences.slice(i, i + 2) : sentences).join(" ")
+      if (lasts(span)) cued = [span]
+    }
+    if (cued.length === 0) continue
+    return {
+      kind: c.kind,
+      destination: c.destination ?? personalDestination(host),
+      excerpt: cued
+        .join(" ")
+        .replace(
+          /\ue000(\d+)\ue000/g,
+          (_, n: string) => quoted[Number(n)] ?? "",
+        )
+        .slice(0, 700),
+    }
   }
-  if (cued.length === 0) return undefined
-  return {
-    kind: c.kind,
-    destination: c.destination,
-    excerpt: cued
-      .join(" ")
-      .replace(/\ue000(\d+)\ue000/g, (_, n: string) => quoted[Number(n)] ?? "")
-      .slice(0, 700),
-  }
+  return undefined
 }
 
 /** The first workspace root that a host payload names. */
@@ -421,7 +433,7 @@ export function observeCapture(opts: {
   if (!prompt.trim() || isMachineText(prompt)) return none
 
   const redacted = redactText(prompt)
-  const c = classifyText(redacted.text)
+  const c = classifyText(redacted.text, opts.host)
   if (!c) return none
 
   const repoRoot = resolveRepoRoot(
@@ -440,8 +452,7 @@ export function observeCapture(opts: {
     candidateId: randomUUID().replace(/-/g, "").slice(0, 16),
     sessionId,
     kind: c.kind,
-    destination:
-      c.kind === "personal" ? personalDestination(opts.host) : c.destination,
+    destination: c.destination,
     excerpt: c.excerpt,
     redactionStatus: redacted.redacted ? "redacted" : "clean",
     createdAt: new Date().toISOString(),
@@ -619,12 +630,13 @@ export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
       (c, i) =>
         `${i + 1}. [${c.kind}] ${c.candidateId} → ${c.destination}: ${c.excerpt.replace(/\n/g, " ")}`,
     ),
-    "Promote only a lasting rule, with a capture skill, and update the matching index.md. Then run `memory capture promote <id>`, and `memory capture dismiss <id>` for the rest.",
+    "Promote only a lasting rule. Write a repository rule with a capture skill, and update the matching index.md.",
     ...(listed.some((c) => c.kind === "personal")
       ? [
-          "A [personal] candidate is a preference of the person, not a rule of the repository: add it as one short line to the file that it names, never to .ai/memory, and promote it. Dismiss it if the file already has that line.",
+          "A [personal] candidate is a preference of the person, not a rule of the repository. Add it as one short line to the file that it names. Never add it to .ai/memory. If the file already has that line, dismiss the candidate.",
         ]
       : []),
+    "Then run `memory capture promote <id>`, and `memory capture dismiss <id>` for the rest.",
     ...parseWarnings,
   ]
   return {
