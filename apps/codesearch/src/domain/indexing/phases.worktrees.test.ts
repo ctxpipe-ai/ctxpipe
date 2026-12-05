@@ -46,6 +46,7 @@ import {
 } from "../repositories/checkoutGc.js"
 import { resetDataForLayout } from "../repositories/layoutReset.js"
 import {
+  checkoutFolderName,
   repoCheckoutPath,
   repoCheckoutsDir,
   repoSharedClonePath,
@@ -271,10 +272,12 @@ describe("sweepRepositoryDisk", () => {
     ] as const)
       await phaseCloneCheckout(context(repoId, key), { targetHash: sha })
     const checkouts = repoCheckoutsDir(ORG, repoId)
+    const at = (key: string, suffix = "") =>
+      join(checkouts, `${checkoutFolderName(key)}${suffix}`)
     const legacyWorkspace = join(checkouts, "ws:ws_old")
     await mkdir(legacyWorkspace, { recursive: true })
-    await writeFile(join(checkouts, `${orphan}.scip`), "x")
-    await writeFile(join(checkouts, `${withRow}.scip.123.tmp`), "x")
+    await writeFile(at(orphan, ".scip"), "x")
+    await writeFile(at(withRow, ".scip.123.tmp"), "x")
     await mkdir(zoektDir, { recursive: true })
     for (const path of [
       shard(orphan),
@@ -299,15 +302,15 @@ describe("sweepRepositoryDisk", () => {
     await mkdir(join(zoektDir, ".store"), { recursive: true })
     await writeFile(copy(orphan), "{}")
     await writeFile(copy(withRow), "{}")
-    for (const name of [
-      orphan,
-      published,
-      withRow,
-      `${orphan}.scip`,
-      `${withRow}.scip.123.tmp`,
-      "ws:ws_old",
+    for (const path of [
+      at(orphan),
+      at(published),
+      at(withRow),
+      at(orphan, ".scip"),
+      at(withRow, ".scip.123.tmp"),
+      legacyWorkspace,
     ])
-      await utimes(join(checkouts, name), old, old)
+      await utimes(path, old, old)
     for (const path of [
       shard(orphan),
       shard(withRow),
@@ -330,15 +333,15 @@ describe("sweepRepositoryDisk", () => {
         () => true,
         () => false,
       )
-    expect(await exists(join(checkouts, orphan))).toBe(false)
-    expect(await exists(join(checkouts, `${orphan}.scip`))).toBe(false)
+    expect(await exists(at(orphan))).toBe(false)
+    expect(await exists(at(orphan, ".scip"))).toBe(false)
     expect(await exists(legacyWorkspace)).toBe(false)
-    expect(await exists(join(checkouts, `${withRow}.scip.123.tmp`))).toBe(false)
+    expect(await exists(at(withRow, ".scip.123.tmp"))).toBe(false)
     expect(await exists(shard(orphan))).toBe(false)
     expect(await exists(`${shard(withRow)}.456.tmp`)).toBe(false)
-    expect(await exists(join(checkouts, published))).toBe(true)
-    expect(await exists(join(checkouts, withRow))).toBe(true)
-    expect(await exists(join(checkouts, fresh))).toBe(true)
+    expect(await exists(at(published))).toBe(true)
+    expect(await exists(at(withRow))).toBe(true)
+    expect(await exists(at(fresh))).toBe(true)
     expect(await exists(shard(withRow))).toBe(true)
     expect(await exists(shard(published))).toBe(true)
     expect(await exists(other)).toBe(true)
@@ -347,7 +350,7 @@ describe("sweepRepositoryDisk", () => {
     expect(result.deletedEntries).toBe(6)
     expect(result.deletedBytes).toBeGreaterThan(0)
     expect(result.publishedMissing).toBe(false)
-    expect(await worktreeList(repoId)).not.toContain(join(checkouts, orphan))
+    expect(await worktreeList(repoId)).not.toContain(at(orphan))
   })
 
   it("deletes a temporary directory that a stopped swap left, and goes on to the shards", async () => {
@@ -355,7 +358,7 @@ describe("sweepRepositoryDisk", () => {
     const key = rev(shas[5] as string)
     await phaseCloneCheckout(context(id, key), { targetHash: shas[5] })
     const checkouts = repoCheckoutsDir(ORG, id)
-    const leftover = join(checkouts, `${key}.1234.old.tmp`)
+    const leftover = join(checkouts, `${checkoutFolderName(key)}.1234.old.tmp`)
     await git(
       ["worktree", "add", "--force", "--detach", leftover, shas[5] as string],
       repoSharedClonePath(ORG, id),
@@ -379,6 +382,37 @@ describe("sweepRepositoryDisk", () => {
     await expect(stat(leftover)).rejects.toThrow()
     await expect(stat(orphanShard)).rejects.toThrow()
     expect(await worktreeList(id)).not.toContain(leftover)
+  })
+
+  it("deletes the folder of a key from before CTX-1929 (`rev:<sha>`) and asks for the published revision again", async () => {
+    // Before CTX-1929 the folder name was the key. After the deploy, no key
+    // keeps that folder, and the published folder (`rev-<sha>`) is missing
+    // until the backend indexes the published revision again.
+    const id = "repo_sweep_colon"
+    const key = rev(shas[5] as string)
+    await phaseCloneCheckout(context(id, key), { targetHash: shas[5] })
+    const checkouts = repoCheckoutsDir(ORG, id)
+    const before = join(checkouts, key)
+    await git(
+      ["worktree", "add", "--force", "--detach", before, shas[5] as string],
+      repoSharedClonePath(ORG, id),
+    )
+    await writeFile(join(checkouts, `${key}.scip`), "x")
+    await rm(repoCheckoutPath(ORG, id, key), { recursive: true, force: true })
+    for (const path of [before, join(checkouts, `${key}.scip`)])
+      await utimes(path, old, old)
+
+    const result = await sweepRepositoryDisk({
+      orgId: ORG,
+      repoId: id,
+      rowKeys: new Set([key]),
+      publishedCheckoutKey: key,
+      minAgeMs: 3_600_000,
+    })
+
+    expect(await readdir(checkouts)).toEqual([])
+    expect(await worktreeList(id)).not.toContain(before)
+    expect(result).toMatchObject({ deletedEntries: 2, publishedMissing: true })
   })
 
   it("tells that the published checkout is missing after the cache reset", async () => {

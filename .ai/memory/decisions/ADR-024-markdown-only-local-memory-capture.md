@@ -51,7 +51,7 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 - Observe classifies **the text of a person's prompt only** (see the second amendment below). It never mints a candidate from assistant text, tool output, edits, an orchestrator envelope, or memory upkeep.
 - Each host hooks only its prompt event: Cursor `beforeSubmitPrompt`, Claude Code, Codex and VS Code `UserPromptSubmit`, OpenCode `chat.message`. `npx ctxpipe memory init` strips our leftover hooks of other events (`afterFileEdit`, `postToolUse`, `PostToolUse`, `stop`, `Stop`) on re-init. A leftover tool-sourced candidate is never open.
 - `memory capture finalize`, the retired Stop hook, prints `{}` and records nothing, so a hook of an older init ends the turn until `memory init` runs again. The earlier contracts for a Stop continuation (Claude Code and Codex `decision: "block"`, VS Code `hookSpecificOutput`, Cursor `followup_message` with `loop_limit`, the OpenCode `session.idle` message) are retired. [stop-output-contract.md](../research/claude-hooks/stop-output-contract.md) keeps the research.
-- This monorepo’s project hooks run `.agents/hooks/memory-capture.sh`: `bun packages/cli/src/cli.ts` directly (no Turbo). If bun is missing, Turbo `build --filter=ctxpipe` must succeed, then `node packages/cli/bin/ctxpipe.js`. Failed/missing Turbo fail-opens (`{}`) instead of executing unverified `dist`. Never `npx ctxpipe` for Cursor or Claude in this checkout. Published `npx -y ctxpipe` is the customer install path and only picks up capture fixes after a CLI release.
+- This monorepo’s project hooks run `.agents/hooks/memory-capture.sh`. For `memory capture observe`, it runs `bun packages/cli/src/memory/observe-hook.ts`. That entry imports only node builtins and the capture code, so a stale `node_modules` cannot stop the hook (2026-12-05, [CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849)). For each other memory command, it runs `bun packages/cli/src/cli.ts` directly (no Turbo). If bun is missing, Turbo `build --filter=ctxpipe` must succeed, then `node packages/cli/bin/ctxpipe.js`. Failed/missing Turbo fail-opens (`{}`) instead of executing unverified `dist`. Never `npx ctxpipe` for Cursor or Claude in this checkout. Published `npx -y ctxpipe` is the customer install path and only picks up capture fixes after a CLI release.
 - ADR-021 remains historical; new work follows this ADR.
 - Backend OpenAI-compatible proxy may remain for other product features; it is not required for local memory recall.
 
@@ -98,6 +98,41 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 **Measure.** On all 17,505 replayed prompts (the 2,412 of the baseline window and the 15,093 messages between agents), capture keeps 82, and none is a message between agents (was 118). Precision is 60% (was 25%), and recall on the 61 rule statements of the person stays 80%. On the 105 messages of the fixture, capture keeps 0 (was 104).
 
 **Consequences.** An orchestrator that sends a message as plain text, with no tag, looks the same as a person to the hook. Capture can save a rule cue in such a message. An envelope that wraps the message (`<x-message …>…</x-message>`) after other text is not skipped either; no replayed message has this form. A person who pastes an agent's message with its closing tag gets no candidate from that prompt.
+
+## Amendment 2026-12-05: less noise from quotes, questions, time words and machine text ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+
+**Context.** We replayed the person prompts of one developer host (2026-11-28 to 2026-12-05) and labeled them by hand. Of the 26 kept prompts, 5 were rules of the repository (19%). Most false candidates were a task with a rule word ("don't run that now"), a question, or text that the person pasted or quoted. Capture also kept 11 of 2,587 machine prompts that have no envelope: relayed tracker comments, JSON payloads inside a brief, and scheduler briefs.
+
+**Decision.**
+
+1. A cue does not match in a code fence, in a `>` quote line, or in a quoted string (`"…"` or `“…”`). The excerpt of a rule keeps its quoted strings.
+2. A cued question (a sentence that ends in "?") is not a rule. A cued sentence that is limited in time ("now" but not "from now on", "yet", "today") is not a rule either. The same applies to a cued sentence that names a ticket (`ABC-12`) or a pull request (`#12`, `PR 12`). A name such as `UTF-8` has the shape of a ticket, so a rule that names it is lost; no replayed rule had one. A correction ("I told you", "as I said") is a rule also in these forms. A list item that only its lead line cues is a rule only when that line is one. A sentence ends at "?" or "!" also before a lowercase word. It never ends inside a quoted string, and a quoted string ends at a blank line.
+3. Observe skips two shapes of machine text. One is a prompt that is a JSON object. The other is a relayed comment: its first line is a header that names the comment and its author ("New comment on|by|from …:"). Neither shape names a product. Item 2 of the CTX-1910 amendment still holds: capture does not guess the sender from the words of a text. So capture still keeps a scheduler brief with a rule cue.
+
+**Measure.** On the 299 labeled person prompts, precision on rules of the repository is 26% (was 19%), and recall stays 5 of 29. Capture keeps 5 of the 2,587 machine prompts (was 11): each is a scheduler brief that states a rule for its agent. It keeps 0 of the 7,610 envelopes. Recall stays low: most missed rules are plain statements ("it should use X") with no cue. This amendment does not change the cues.
+
+## Amendment 2026-12-06: cues for a rule stated as a fact or a wish ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+
+**Context.** After the 2026-12-05 amendment, capture kept 5 of the 29 rules of the repository in the 299 labeled person prompts. Most missed rules were plain statements with no command cue: "X shouldn't use Y", "it should live in Z", "we want to keep …", "I don't want to …", "X has already been deleted", "I allow …", "make sure all …".
+
+**Decision.**
+
+1. This amendment changes item 3 of the second 2026-12-01 amendment. Some fact and wish cues come back, each with a closed list of words. A cue was added one at a time and kept only when the replay kept at least one more rule. With an open verb or subject, a cue kept more false candidates than rules. The cues are "shouldn't/should not" + a verb, "it/they should" + a verb (not "should be fine", "ok", "done", "back", "ready" or "fixed"), "I (don't) want to" and "we want to" + a verb, "already/been deleted|removed|retired", "no longer used|needed|supported|in use", "I allow", and "make sure all/that/we". A bare "no longer" or "anymore" is not a cue: it also matches a bug report.
+2. This amendment changes item 4 of the second 2026-12-01 amendment. The order of the kinds is now: lesson (command cues), then decision, then lesson (fact and wish cues), then glossary. A decision often holds a fact or wish phrase ("we decided to no longer …"), and it stays a decision. "make sure you" and "shouldn't/should not be|have|need" stay before the decision cue, as before.
+3. The excerpt keeps each sentence that a cue of the chosen kind matches, from both lesson groups.
+
+**Measure.** On the 299 labeled person prompts, recall on rules of the repository is 19 of 29 (was 5), and precision is 50% (19 of 38; was 26%). Capture still keeps 5 of the 2,587 machine prompts and 0 of the 7,610 envelopes. The cues were tuned on these labels, so the numbers are optimistic.
+
+## Amendment 2026-12-06: a person's own preference goes to the host's user instructions ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+
+**Context.** Some rules of a person are about how the agent works for them: when it asks them, escalates to them, reports to them, or bothers them. Such a rule is not a rule of the repository. Capture sent it to `lessons-learned.md`, where it applies to every teammate.
+
+**Decision.**
+
+1. A new kind, `personal`, comes before all other kinds. Its cues are "ask me", "bother me", "escalate(d) … to me", "report … to me", "tell me when", "you … ask for permission|approval|confirmation", and "need … from me". "Don't ask me" was a lesson cue, and it is now personal.
+2. This amendment changes item 2 of the 2026-12-06 fact-and-wish amendment. The first kind whose cue matches a lasting sentence wins. When each cued sentence of a kind is a question or is limited in time, capture tries the next kind.
+3. The destination of a personal candidate is the user instructions file of the host that captured it: `$CLAUDE_CONFIG_DIR/CLAUDE.md` or `~/.claude/CLAUDE.md` for Claude Code, `$CODEX_HOME/AGENTS.md` or `~/.codex/AGENTS.md` for Codex, and `~/.config/opencode/AGENTS.md` for OpenCode. For another host, the candidate names "the user instructions of your agent host". It never goes to `.ai/memory`.
+4. No hook writes that file. The summary tells the agent to add one short line to it and to promote the candidate, or to dismiss the candidate if the file already has that line.
 
 ## Alternatives considered
 

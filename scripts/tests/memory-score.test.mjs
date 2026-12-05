@@ -239,7 +239,11 @@ test("replays labeled prompts through the capture code of this checkout", () => 
     lines([
       { from: "person", rule: true, text: "From now on, never use git stash." },
       { from: "person", rule: false, text: "Can you check the CI run?" },
-      { from: "person", rule: false, text: "Never merge on a Friday, ok?" },
+      {
+        from: "person",
+        rule: false,
+        text: "Never merge that branch, it is broken.",
+      },
       {
         from: "agent",
         text: 'Never run two leads for one epic.\n\n<paseo-message kind="agent-message" length="33"/>',

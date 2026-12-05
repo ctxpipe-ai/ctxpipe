@@ -129,6 +129,7 @@ export function printDoctorTable(data: {
   node: string
   cwd: string
   detectedClients: Record<string, boolean>
+  clientNotes?: Record<string, string>
 }): void {
   log.info(`${brand("ctxpipe")} ${muted(data.version)}`)
   log.message(`${muted("node")} ${data.node}`)
@@ -139,5 +140,7 @@ export function printDoctorTable(data: {
       ? successText("yes")
       : muted("no")
     log.message(`${CLIENT_LABELS[client]} ${found}`)
+    const note = data.clientNotes?.[client]
+    if (note) log.message(muted(note))
   }
 }

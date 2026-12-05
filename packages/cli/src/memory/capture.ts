@@ -20,7 +20,7 @@ export type CaptureHost =
   | "vscode"
   | "unknown"
 
-type ClassificationKind = "lesson" | "decision" | "glossary"
+type ClassificationKind = "lesson" | "decision" | "glossary" | "personal"
 
 type Classification = {
   kind: ClassificationKind
@@ -29,16 +29,35 @@ type Classification = {
   excerpt: string
 }
 
+/** A person who corrects an agent; it counts also in a question or with a time word. */
+const CORRECTION =
+  /\bI('ve| have)? (already )?(told|said|gave|asked) you\b|\bas I said\b|\bI already (told|said|gave|approved)\b/i
+
 /**
  * Cues of a person who states a lasting rule or corrects an agent. They are
  * tuned on the hand-labeled prompts of the CTX-1852 baseline; the second
- * 2026-12-01 amendment of ADR-024 gives the measure.
+ * 2026-12-01 amendment of ADR-024 gives the measure, and its 2026-12-06
+ * amendment adds the fact and wish cues.
  */
 const CLASSIFIERS: Array<{
   kind: ClassificationKind
-  destination: string
+  /** No destination: the user instructions of the host (personalDestination). */
+  destination?: string
   patterns: RegExp[]
 }> = [
+  // How the agent works for the person: when it asks, escalates, reports or
+  // bothers them. It is the person's own preference, not a rule of the
+  // repository, so it goes to the user instructions of the host
+  // (personalDestination). It comes first: "don't ask me" is also a lesson cue.
+  {
+    kind: "personal",
+    patterns: [
+      /\b(ask|bother) me\b|\b(escalated?|report)\b[^.!?\n]{0,40}\bto me\b|\btell me when\b/i,
+      // Only an ask of the agent: "the bot asks for approval" is a repository rule.
+      /\byou\b[^.!?\n]{0,40}\bask(ing)? (me )?for (permission|approval|confirmation)\b/i,
+      /\bneed (\w+ )?from me\b/i,
+    ],
+  },
   {
     kind: "lesson",
     destination: ".ai/memory/lessons-learned.md",
@@ -49,9 +68,9 @@ const CLASSIFIERS: Array<{
       /\b(always|never) (give|use|run|merge|ask|put|store|pin|commit|colocate|prefer|pass)\b/i,
       /\b(don'?t|do not|never|stop)\b[^.!?\n]{0,60}\b(again|ask(ing)?|use|using|run|pin|add|commit|push|store|deploy|wait|put|give|list|flag|invent|over\w+)\b/i,
       /\bwe (don'?t|do not|never) (want|use|need|rely|pay|store|deploy|run)\b/i,
-      /\b(should never|must never|shouldn'?t (be|have|need|exist|even))\b/i,
+      /\b(should never|must never|(shouldn'?t|should not) (be|have|need|exist|even))\b/i,
       /\byou should (have|be able|commit|ask|remove|fix|use|merge)\b/i,
-      /\bI('ve| have)? (already )?(told|said|gave|asked) you\b|\bas I said\b|\bI already (told|said|gave|approved)\b/i,
+      CORRECTION,
       /\bI didn'?t ask for\b/i,
       /\bwhy (did|do|are) you (ask|add|stop|need)/i,
       /\b(it'?s|that'?s) (a bug|wrong|nonsense|an old instruction|the wrong)\b/i,
@@ -62,6 +81,27 @@ const CLASSIFIERS: Array<{
     kind: "decision",
     destination: ".ai/memory/decisions/",
     patterns: [/\b(we (decided|chose|picked)|decision:)/i],
+  },
+  // A rule that a person states as a fact or a wish, not as a command. It
+  // comes after the decision cue: a decision often holds such a phrase too
+  // ("we decided to no longer …"), and it belongs in decisions/.
+  {
+    kind: "lesson",
+    destination: ".ai/memory/lessons-learned.md",
+    patterns: [
+      // Each cue lists only the words that added a rule on the replay; an
+      // open verb or subject kept more false candidates than rules
+      // (CTX-1849, step 3).
+      /\b(shouldn'?t|should not) (use|run|require|go|depend|call|touch|change)\b/i,
+      /\b(it|they) should (be(?! (fine|ok|okay|done|back|ready|fixed)\b)|use|live|have|apply|sit|come|go|run|stay)\b/i,
+      /\b(I (don'?t |do not )?|we )want to (run|keep|use|write|do|get|allow|compare|have|ship|release|publish|deploy)\b/i,
+      /\b(already|been) (deleted|removed|retired)\b/i,
+      // Only a retired thing: a bare "no longer" or "anymore" also matches a
+      // bug report such as "the page no longer loads".
+      /\bno longer (used|needed|supported|in use)\b/i,
+      /\bI allow\b/i,
+      /\bmake sure (all|that|we)\b/i,
+    ],
   },
   {
     kind: "glossary",
@@ -123,45 +163,98 @@ export function redactText(input: string): { text: string; redacted: boolean } {
  * One statement gives one candidate, and its excerpt keeps only the sentences
  * that hold a cue, not the task text around them.
  */
-export function classifyText(text: string): Classification | undefined {
-  // A cue matches the text as the person typed it. A cue that runs over a line
-  // break made more false candidates than rules on the replay (ADR-024).
-  const c = CLASSIFIERS.find((k) => k.patterns.some((p) => p.test(text)))
-  if (!c) return undefined
+export function classifyText(
+  input: string,
+  host: CaptureHost = "unknown",
+): Classification | undefined {
+  // Text that the person quotes, not states: a code fence and a "> " quote
+  // line go. A quoted string ("…" or “…”) becomes a token with no space and no
+  // punctuation, so that no cue, time word or sentence end matches in it; the
+  // excerpt gets it back. A quoted string can wrap a line, but a blank line
+  // ends it.
+  const quoted: string[] = []
+  const text = input
+    .replace(
+      /^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[^\n]*$|(?![\s\S]))|^\s*>[^\n]*$/gm,
+      "",
+    )
+    .replace(
+      /"(?:[^"\\\n]|\\.|\n(?!\s*\n))*"|“(?:[^”\n]|\n(?!\s*\n))*”/g,
+      (q) => `\ue000${quoted.push(q) - 1}\ue000`,
+    )
   // A blank line or a list item starts a new part; a line break inside a part
-  // only wraps a sentence. A sentence ends at ".", "!" or "?" before a space
-  // and a character that is not a lowercase letter, but not after "e.g." or a
-  // similar abbreviation.
+  // only wraps a sentence. A sentence ends at "!" or "?" before a space. It
+  // ends at "." before a space and a character that is not a lowercase letter,
+  // but not after "e.g." or a similar abbreviation.
   const sentences = text
     .split(/\n\s*\n|\n(?=\s*(?:[-*•]|\d+[.)])\s)/)
     .flatMap((part) =>
       part
         .replace(/\s+/g, " ")
-        .split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs|cf)\.)\s+(?=[^a-z])/),
+        .split(
+          /(?<=[!?])\s+|(?<=\.)(?<!\b(?:e\.g|i\.e|etc|vs|cf)\.)\s+(?=[^a-z])/,
+        ),
     )
     .map((sentence) => sentence.trim())
     .filter(Boolean)
-  const hit = (t: string) => c.patterns.some((p) => p.test(t))
-  // A cued line that ends with ":" introduces the list items after it.
-  const isItem = (t: string) => /^(?:[-*•]|\d+[.)])\s/.test(t)
-  let cued: string[] = []
-  let lead = ""
-  for (const s of sentences) {
-    if (!isItem(s)) lead = s
-    if (hit(s) || (isItem(s) && lead.endsWith(":") && hit(lead))) cued.push(s)
-  }
-  if (cued.length === 0) {
-    // The cue spans a sentence end: keep the first two sentences that hold it.
-    const i = sentences.findIndex((s, j) =>
-      hit(`${s} ${sentences[j + 1] ?? ""}`),
+  // A rule lasts: a question, or a sentence that is limited in time ("now"
+  // but not "from now on", "yet", "today") or names a ticket or a pull
+  // request, holds none. A correction is a rule also in that form.
+  const lasts = (t: string) =>
+    CORRECTION.test(t) ||
+    !(
+      /\?$/.test(t) ||
+      /\b(now|yet|today)\b/i.test(t.replace(/\bfrom now on\b/gi, "")) ||
+      /\b[A-Z][A-Z0-9]*-\d+\b|#\d+\b|\bPR \d+\b/.test(t)
     )
-    cued = i >= 0 ? sentences.slice(i, i + 2) : sentences
+  // A cued line that ends with ":" introduces the list items after it. An
+  // item that has no cue of its own lasts only when that line lasts too.
+  const isItem = (t: string) => /^(?:[-*•]|\d+[.)])\s/.test(t)
+  // The first kind whose cue matches a lasting sentence wins: a kind whose
+  // cued sentences all fail (a personal question) does not hide a rule of a
+  // later kind.
+  for (const c of CLASSIFIERS) {
+    // A cue matches the text with its line breaks: a cue that runs over a
+    // line break made more false candidates than rules on the replay (ADR-024).
+    if (!c.patterns.some((p) => p.test(text))) continue
+    // The excerpt uses every cue of the chosen kind: a kind can have one
+    // group before the decision cue and one after it.
+    const patterns = CLASSIFIERS.filter((k) => k.kind === c.kind).flatMap(
+      (k) => k.patterns,
+    )
+    const hit = (t: string) => patterns.some((p) => p.test(t))
+    let cued: string[] = []
+    let anyCue = false
+    let lead = ""
+    for (const s of sentences) {
+      if (!isItem(s)) lead = s
+      const fromLead = !hit(s) && isItem(s) && lead.endsWith(":") && hit(lead)
+      if (!hit(s) && !fromLead) continue
+      anyCue = true
+      if (lasts(s) && (!fromLead || lasts(lead))) cued.push(s)
+    }
+    if (!anyCue) {
+      // The cue spans a sentence end: keep the first two sentences that hold it.
+      const i = sentences.findIndex((s, j) =>
+        hit(`${s} ${sentences[j + 1] ?? ""}`),
+      )
+      const span = (i >= 0 ? sentences.slice(i, i + 2) : sentences).join(" ")
+      if (lasts(span)) cued = [span]
+    }
+    if (cued.length === 0) continue
+    return {
+      kind: c.kind,
+      destination: c.destination ?? personalDestination(host),
+      excerpt: cued
+        .join(" ")
+        .replace(
+          /\ue000(\d+)\ue000/g,
+          (_, n: string) => quoted[Number(n)] ?? "",
+        )
+        .slice(0, 700),
+    }
   }
-  return {
-    kind: c.kind,
-    destination: c.destination,
-    excerpt: cued.join(" ").slice(0, 700),
-  }
+  return undefined
 }
 
 /** The first workspace root that a host payload names. */
@@ -266,6 +359,16 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
 
 type ObserveResult = { wrote: boolean }
 
+function isJsonObject(text: string): boolean {
+  if (!/^\s*\{[\s\S]*\}\s*$/.test(text)) return false
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Text of a person's prompt that no capture takes: an envelope, or memory upkeep. */
 function isMachineText(prompt: string): boolean {
   return (
@@ -285,6 +388,11 @@ function isMachineText(prompt: string): boolean {
     ) ||
     // Claude Code sends a subagent's final report as a prompt, also after other text.
     /^<agent-message\b/m.test(prompt) ||
+    // A JSON object, such as a webhook payload.
+    isJsonObject(prompt) ||
+    // A comment that a tracker app relays: its first line names the comment
+    // and its author, and the text follows.
+    /^\s*New comment (?:on|by|from)\b[^\n]*:\s*\n/i.test(prompt) ||
     // The text that `memory capture summary` prints; an agent may echo it.
     /Memory candidates \(/i.test(prompt) ||
     // A capture command or a capture skill call; a rule about capture is not upkeep.
@@ -292,6 +400,20 @@ function isMachineText(prompt: string): boolean {
       prompt,
     )
   )
+}
+
+/**
+ * The user instructions file of the host, which holds a person's own
+ * preferences. The kit never writes it: the agent adds the line when the person
+ * reviews the candidates.
+ */
+function personalDestination(host: CaptureHost): string {
+  if (host === "claude")
+    return `${process.env.CLAUDE_CONFIG_DIR || "~/.claude"}/CLAUDE.md`
+  if (host === "codex")
+    return `${process.env.CODEX_HOME || "~/.codex"}/AGENTS.md`
+  if (host === "opencode") return "~/.config/opencode/AGENTS.md"
+  return "the user instructions of your agent host"
 }
 
 /**
@@ -311,7 +433,7 @@ export function observeCapture(opts: {
   if (!prompt.trim() || isMachineText(prompt)) return none
 
   const redacted = redactText(prompt)
-  const c = classifyText(redacted.text)
+  const c = classifyText(redacted.text, opts.host)
   if (!c) return none
 
   const repoRoot = resolveRepoRoot(
@@ -508,7 +630,17 @@ export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
       (c, i) =>
         `${i + 1}. [${c.kind}] ${c.candidateId} → ${c.destination}: ${c.excerpt.replace(/\n/g, " ")}`,
     ),
-    "Promote only a lasting rule, with a capture skill, and update the matching index.md. Then run `memory capture promote <id>`, and `memory capture dismiss <id>` for the rest.",
+    ...(listed.some((c) => c.kind !== "personal")
+      ? [
+          "Promote only a lasting rule. Write a repository rule with a capture skill, and update the matching index.md.",
+        ]
+      : []),
+    ...(listed.some((c) => c.kind === "personal")
+      ? [
+          "A [personal] candidate is a preference of the person, not a rule of the repository. Add it as one short line to the file that it names. Never add it to .ai/memory. If the file already has that line, dismiss the candidate.",
+        ]
+      : []),
+    "Then run `memory capture promote <id>`, and `memory capture dismiss <id>` for the rest.",
     ...parseWarnings,
   ]
   return {

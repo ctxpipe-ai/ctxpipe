@@ -2,16 +2,18 @@
 
 The twin keeps what the GitLab GraphQL API returns: the work items (issues,
 tasks, epics) and the merge requests of the projects in SCOPE, each with all
-its discussions and notes. The REST notes endpoints need a token; GraphQL
-serves the public notes without one. The pull keeps the live state (also the
-activity after T): `freeze` makes the view at T from it, and the miner reads
-the activity after T.
+its discussions and notes. GraphQL serves the public notes to an anonymous
+reader (the REST notes endpoints do not). The pull is anonymous only
+(gitlab_api.Client), so it holds only public text. It keeps the live state
+(also the activity after T): `freeze` makes the view at T from it, and the
+miner reads the activity after T.
 
   python3 mine_gitlab.py pull --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py closure --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py visibility --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py authors --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py labels --scope gitlab-scope.json --out DIR
+  python3 mine_gitlab.py confidential --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py freeze --scope gitlab-scope.json --out DIR
 
 `pull` writes each item to DIR/raw/items/<kind>/<project path with "__">/<iid>.json.
@@ -19,14 +21,17 @@ Each request is cached under DIR/raw/http, so a second run makes no request.
 `closure` pulls each item of a scoped project or of the epic group that a
 pulled item references and the pull did not get (one hop: the label filter
 and the window leave such items out).
-`visibility` asks gitlab.com, with no token and a cache of its own, what the
-public sees of each namespace of the pulled items (the visibility, and the
-access level of the issues and the merge requests of a project):
-DIR/visibility.json. The freeze and the miner keep only the items that an
-anonymous reader sees, so a token never adds text that the public cannot read.
+`visibility` asks gitlab.com again, not from the cache, what the public sees
+of each namespace of the pulled items (the visibility, and the access level
+of the issues and the merge requests of a project): DIR/visibility.json. The
+freeze and the miner keep only the items of a namespace that the public sees
+now.
 `authors` gives the GitLab login of each handbook commit that the translation
 names (DIR/notes/handbook-commits.json): DIR/handbook-authors.json.
 `labels` writes DIR/labels.json (the label ids of the system notes to titles).
+`confidential` reads the confidential flag of each pulled work item and epic
+again, not from the cache, and writes DIR/confidential.json; the freeze runs
+only when that file is newer than each pulled item.
 `freeze` writes the view at T of each item created at or before T to
 DIR/raw/frozen/ in the same shape, and DIR/raw/frozen/report.json with the
 counts. `translate_gitlab.py` writes the store (the vendor shapes of the store spec)
@@ -43,7 +48,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from gitlab_api import BudgetExhausted, Client
+from gitlab_api import Client, TryLater
 
 NOTE = """id body system internal createdAt updatedAt url
   author { username }
@@ -79,17 +84,18 @@ MERGE_REQUEST = f"""id iid title description state draft createdAt updatedAt mer
   diffStats {{ path additions deletions }}
   discussions(first: 30) {{ {DISCUSSIONS} }}"""
 
-LIST_ARGS = "first: 20, after: $after, updatedAfter: $since, updatedBefore: $until, sort: UPDATED_ASC"
+LIST_ARGS = "first: 20, after: $after, createdAfter: $created, updatedAfter: $since, updatedBefore: $until, sort: UPDATED_ASC"
 
-PROJECT_WORK_ITEMS = f"""query($path: ID!, $after: String, $since: Time, $until: Time, $labels: [String!]) {{
+PROJECT_WORK_ITEMS = f"""query($path: ID!, $after: String, $created: Time, $since: Time, $until: Time, $labels: [String!]) {{
   project(fullPath: $path) {{ workItems({LIST_ARGS}, labelName: $labels) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {WORK_ITEM} }} }} }} }}"""
 # A group query costs more (complexity limit 200): pages of 10.
-GROUP_EPICS = f"""query($path: ID!, $after: String, $since: Time, $until: Time, $labels: [String!]) {{
+GROUP_EPICS = f"""query($path: ID!, $after: String, $created: Time, $since: Time, $until: Time, $labels: [String!]) {{
   group(fullPath: $path) {{ workItems({LIST_ARGS.replace("first: 20", "first: 10")}, labelName: $labels, types: [EPIC], includeDescendants: true) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {WORK_ITEM} }} }} }} }}"""
-MERGE_REQUESTS = f"""query($path: ID!, $after: String, $since: Time, $until: Time, $labels: [String!]) {{
-  project(fullPath: $path) {{ mergeRequests({LIST_ARGS}, labels: $labels) {{
+# `not` takes one author (a String, not a list).
+MERGE_REQUESTS = f"""query($path: ID!, $after: String, $created: Time, $since: Time, $until: Time, $labels: [String!], $notAuthor: String) {{
+  project(fullPath: $path) {{ mergeRequests({LIST_ARGS}, labels: $labels, not: {{ authorUsername: $notAuthor }}) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {MERGE_REQUEST} }} }} }} }}"""
 
 # Items by iid, for the references of the pulled items (`closure`).
@@ -109,8 +115,10 @@ MORE_WORK_ITEM_DISCUSSIONS = f"""query($path: ID!, $iid: String!, $after: String
     ... on WorkItemWidgetNotes {{ discussions(first: 30, after: $after) {{ {DISCUSSIONS} }} }} }} }} }} }}"""
 MORE_MR_DISCUSSIONS = f"""query($path: ID!, $iid: String!, $after: String) {{
   project(fullPath: $path) {{ mergeRequest(iid: $iid) {{ discussions(first: 30, after: $after) {{ {DISCUSSIONS} }} }} }} }}"""
-WORK_ITEM_CONFIDENTIAL = """query($path: ID!, $iid: String!) {
-  namespace(fullPath: $path) { workItem(iid: $iid) { confidential } } }"""
+# The confidential flag of up to 100 work items of one project or group, read
+# fresh just before the freeze. An anonymous reader gets no confidential item.
+ITEM_FLAGS = """query($path: ID!, $iids: [String!]) {
+  %s(fullPath: $path) { workItems(first: 100, iids: $iids) { nodes { iid confidential } } } }"""
 # All the children or linked items of a work item, when the list of the item
 # is full (100): the pages of one widget field.
 RELATION_FIELDS = {
@@ -135,6 +143,39 @@ PROJECT_LABELS = """query($path: ID!, $after: String) {
     pageInfo { hasNextPage endCursor } nodes { id title } } } }"""
 
 
+# The most pages that the lists of one item read, cached reads included (also
+# the notes page that each discussion brings): more is a fault, and the list
+# stops with an error. A large merge request has some hundred discussions.
+MAX_ITEM_PAGES = 2000
+
+
+class Pages:
+    """The pages that the lists of one item (or one listing) read, cached reads included."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.read = 0
+        self.seen = set()
+
+    def next(self, name, page):
+        """The cursor after `page` of the list `name`, or None at the end of the
+        list. GitLab can answer an empty page with `hasNextPage: true` and no
+        cursor: that is the end. Else a cursor that this list sent before (the
+        first page has none), or more pages than the limit, is an error, so that
+        a paging fault cannot loop on the cache without end."""
+        cursor = page["pageInfo"]["endCursor"]
+        self.read += 1  # `page`, also its first page and a cached read
+        if self.read > self.limit:
+            raise RuntimeError(f"paging stopped: list {name}, {self.read} pages read")
+        self.seen.add((name, None))
+        if not page["pageInfo"]["hasNextPage"] or (not cursor and not page["nodes"]):
+            return None
+        if (name, cursor) in self.seen or self.read >= self.limit:
+            raise RuntimeError(f"paging stopped: list {name}, cursor {cursor}, {self.read} pages read")
+        self.seen.add((name, cursor))
+        return cursor
+
+
 def dig(data, *path):
     for key in path:
         data = data[key]
@@ -154,35 +195,35 @@ class Puller:
         return body["data"]
 
     def listing(self, text, root, field, **variables):
-        after = None
+        after, pages = None, Pages(5000)  # 100,000 items: more is a fault
         while True:
             data = self.query(text, after=after, **variables)
             page = dig(data, root, field)
             yield from page["nodes"]
-            if not page["pageInfo"]["hasNextPage"]:
+            after = pages.next(field, page)
+            if not after:
                 return
-            after = page["pageInfo"]["endCursor"]
 
-    def complete_notes(self, discussion):
-        notes = discussion["notes"]
-        while notes["pageInfo"]["hasNextPage"]:
-            first = notes["nodes"][0]["id"]
-            more = self.query(MORE_NOTES, id=first, after=notes["pageInfo"]["endCursor"])["note"]["discussion"]["notes"]
-            notes["nodes"] += more["nodes"]
-            notes["pageInfo"] = more["pageInfo"]
+    def complete_notes(self, discussion, pages):
+        notes = page = discussion["notes"]
+        while after := pages.next(("notes", discussion["id"]), page):
+            page = self.query(MORE_NOTES, id=notes["nodes"][0]["id"], after=after)["note"]["discussion"]["notes"]
+            notes["nodes"] += page["nodes"]
+            notes["pageInfo"] = page["pageInfo"]
 
-    def complete_discussions(self, discussions, more):
+    def complete_discussions(self, discussions, more, pages):
         """Read the rest of a discussions page: `more(after)` gives the next page."""
-        while discussions["pageInfo"]["hasNextPage"]:
-            page = more(discussions["pageInfo"]["endCursor"])
+        page = discussions
+        while after := pages.next("discussions", page):
+            page = more(after)
             discussions["nodes"] += page["nodes"]
             discussions["pageInfo"] = page["pageInfo"]
         for discussion in discussions["nodes"]:
-            self.complete_notes(discussion)
+            self.complete_notes(discussion, pages)
 
     def work_item(self, node):
         path = node["namespace"]["fullPath"]
-        paged = False
+        pages = Pages(MAX_ITEM_PAGES)
         for widget in node["widgets"]:
             if widget["type"] == "NOTES" and "discussions" in widget:
 
@@ -190,53 +231,46 @@ class Puller:
                     data = self.query(MORE_WORK_ITEM_DISCUSSIONS, path=path, iid=node["iid"], after=after)
                     return next(w for w in data["namespace"]["workItem"]["widgets"] if w["type"] == "NOTES")["discussions"]
 
-                discussions = widget["discussions"]
-                paged = discussions["pageInfo"]["hasNextPage"] or any(d["notes"]["pageInfo"]["hasNextPage"] for d in discussions["nodes"])
-                self.complete_discussions(discussions, more)
+                self.complete_discussions(widget["discussions"], more, pages)
         for field, (widget_type, fields) in RELATION_FIELDS.items():
             widget = next((w for w in node["widgets"] if field in w), None)
             if widget and len(widget[field]["nodes"]) >= 100:
-                paged = True
-                widget[field]["nodes"] = self.all_relations(path, node["iid"], MORE_RELATIONS % (widget_type, field, fields), field)
-        if paged:
-            # A later page can come from a later run than the listing (or another
-            # listing of the item), after the item became confidential: read the
-            # flag again after the last page, not from the cache. An anonymous
-            # reader gets no item (null) when it is confidential.
-            again = (self.query(WORK_ITEM_CONFIDENTIAL, fresh=True, path=path, iid=node["iid"])["namespace"] or {}).get("workItem")
-            node["confidential"] = node["confidential"] or not again or again["confidential"]
+                widget[field]["nodes"] = self.all_relations(path, node["iid"], MORE_RELATIONS % (widget_type, field, fields), field, pages)
         kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
         self.save(kind, path, node)
 
-    def all_relations(self, path, iid, text, field):
+    def all_relations(self, path, iid, text, field, pages):
         nodes, after = [], None
         while True:
             widgets = self.query(text, path=path, iid=iid, after=after)["namespace"]["workItem"]["widgets"]
             page = next(w[field] for w in widgets if field in w)
             nodes += page["nodes"]
-            if not page["pageInfo"]["hasNextPage"]:
+            after = pages.next(field, page)
+            if not after:
                 return nodes
-            after = page["pageInfo"]["endCursor"]
 
     def merge_request(self, path, node):
         def more(after):
             return self.query(MORE_MR_DISCUSSIONS, path=path, iid=node["iid"], after=after)["project"]["mergeRequest"]["discussions"]
 
-        self.complete_discussions(node["discussions"], more)
+        self.complete_discussions(node["discussions"], more, Pages(MAX_ITEM_PAGES))
         self.save("merge_requests", path, node)
 
     def save(self, kind, path, node):
         target = self.out / "raw" / "items" / kind / path.replace("/", "__") / f"{node['iid']}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(node, indent=1))
+        # The mark of this anonymous-only pull: the confidential step hides an item without it.
+        target.write_text(json.dumps({**node, "anonymous": True}, indent=1))
 
-    def run_list(self, job, since, until):
+    def run_list(self, job, since, until, scope):
+        """The items of one list of the scope: created after `created_after`
+        and updated between `since` and `until`; no merge request of `exclude_author`."""
         kind, path, labels = job
         count = 0
-        variables = dict(path=path, since=since, until=until, labels=labels)
+        variables = dict(path=path, created=scope["created_after"], since=since, until=until, labels=labels)
         try:
             if kind == "merge_requests":
-                for node in self.listing(MERGE_REQUESTS, "project", "mergeRequests", **variables):
+                for node in self.listing(MERGE_REQUESTS, "project", "mergeRequests", notAuthor=scope["exclude_author"], **variables):
                     self.merge_request(path, node)
                     count += 1
             else:
@@ -245,7 +279,7 @@ class Puller:
                     self.work_item(node)
                     count += 1
         except Exception as error:  # keep the other lists; report this one
-            self.errors.append((job, f"{type(error).__name__}: {error}"))
+            self.errors.append((job, error))
             print("error", job, error, file=sys.stderr, flush=True)
         print(kind, path, labels, count, "requests", self.client.requests, flush=True)
         return count
@@ -313,13 +347,15 @@ def pull_closure(puller, scope):
         try:
             if kind == "mr":
                 for node in dig(puller.query(MERGE_REQUESTS_BY_IID, path=path, iids=iids), "project", "mergeRequests")["nodes"]:
-                    puller.merge_request(path, node)
+                    # A reference does not bring back a merge request that the scope leaves out.
+                    if login(node) != scope["exclude_author"]:
+                        puller.merge_request(path, node)
             else:
                 text, root = (GROUP_WORK_ITEMS_BY_IID, "group") if kind == "epic" else (PROJECT_WORK_ITEMS_BY_IID, "project")
                 for node in dig(puller.query(text, path=path, iids=iids), root, "workItems")["nodes"]:
                     puller.work_item(node)
         except Exception as error:
-            puller.errors.append((job, f"{type(error).__name__}: {error}"))
+            puller.errors.append((job, error))
             print("error", job, error, file=sys.stderr, flush=True)
 
     return jobs, run
@@ -327,9 +363,12 @@ def pull_closure(puller, scope):
 
 def jobs_of(scope):
     """The lists of the scope. The label lists of a project with labels (the
-    main project) go last: they are the slowest queries."""
+    main project) go last: they are the slowest queries. A project with
+    `closure_only` has no list: only `closure` pulls its items that a pulled
+    item names."""
     jobs = []
-    for project in sorted(scope["projects"], key=lambda p: bool(p.get("labels"))):
+    lists = [p for p in scope["projects"] if not p.get("closure_only")]
+    for project in sorted(lists, key=lambda p: bool(p.get("labels"))):
         for labels in project.get("labels") or [None]:
             label_list = [labels] if labels else None
             jobs.append(("work_items", project["path"], label_list))
@@ -337,6 +376,48 @@ def jobs_of(scope):
     for labels in scope["epic_labels"]:
         jobs.append(("epics", scope["epic_group"], [labels]))
     return jobs
+
+
+def recheck_confidential(puller):
+    """Read the confidential flag of each pulled work item and epic again, not
+    from the cache: an item can become confidential, or public again, after the
+    run that pulled it. An item that the anonymous reader no longer gets is
+    confidential, and so is an item without the mark `anonymous` (an older
+    client saved it, maybe with a token). The saved item gets the fresh flag; its text needs no new read,
+    because the pull is anonymous (gitlab_api.Client) and holds only public text.
+    DIR/confidential.json (written after this step) tells the freeze that the
+    flags are newer than the items."""
+    homes = collections.defaultdict(list)
+    for path in sorted((puller.out / "raw" / "items").glob("*/*/*.json")):
+        if path.parent.parent.name in ("work_items", "epics"):
+            root = "group" if path.parent.parent.name == "epics" else "project"
+            homes[(root, home_of(json.loads(path.read_text())))].append(path)
+    counts = collections.Counter()
+    for (root, home), paths in homes.items():
+        for start in range(0, len(paths), 100):
+            batch = paths[start : start + 100]
+            items = [json.loads(path.read_text()) for path in batch]
+            found = puller.query(ITEM_FLAGS % root, fresh=True, path=home, iids=[item["iid"] for item in items])[root]
+            # No project or group (the anonymous reader no longer sees it): each item is hidden.
+            nodes = found["workItems"]["nodes"] if found else []
+            flags = {node["iid"]: node["confidential"] for node in nodes}
+            for path, item in zip(batch, items):
+                counts["checked"] += 1
+                confidential = flags.get(item["iid"], True) or not item.get("anonymous")
+                if confidential != item["confidential"]:
+                    item["confidential"] = confidential
+                    path.write_text(json.dumps(item, indent=1))
+                    counts["confidential now (left out)" if confidential else "public again"] += 1
+    return dict(counts)
+
+
+def require_confidential_step(out):
+    """Stop unless the confidential step ran after the last change of a pulled
+    item: the freeze and the miner trust the saved flags only then."""
+    checked = Path(out) / "confidential.json"
+    newest = max((path.stat().st_mtime for path in (Path(out) / "raw" / "items").glob("*/*/*.json")), default=0)
+    if not checked.exists() or checked.stat().st_mtime < newest:
+        raise SystemExit("run the confidential step after the last pull")
 
 
 def pull_labels(puller, scope):
@@ -350,16 +431,12 @@ def pull_labels(puller, scope):
     return labels
 
 
-def pull_visibility(out, budget):
+def pull_visibility(puller):
     """What an anonymous reader sees of each namespace of the pulled items: the
     visibility of the project or group, and for a project the access level of
     its issues and of its merge requests (a public project can keep them for
     its members)."""
-    # Access can change, so each run asks again: a cache of its own, emptied first.
-    cache = Path(out) / "raw" / "http-visibility"
-    shutil.rmtree(cache, ignore_errors=True)
-    client = Client(cache, budget, anonymous=True)
-    homes = sorted({home_of(json.loads(path.read_text())) for path in (Path(out) / "raw" / "items").glob("*/*/*.json")})
+    homes = sorted({home_of(json.loads(path.read_text())) for path in (puller.out / "raw" / "items").glob("*/*/*.json")})
     seen = {}
     for start in range(0, len(homes), 10):
         batch = homes[start : start + 10]
@@ -368,11 +445,10 @@ def pull_visibility(out, budget):
             f" g{i}: group(fullPath: {json.dumps(h)}) {{ visibility }}"
             for i, h in enumerate(batch)
         )
-        body = client.graphql(f"{{ {fields} }}")
-        if body.get("errors"):
-            raise RuntimeError(json.dumps(body["errors"])[:500])
+        # Access can change, so each run asks again (not from the cache).
+        data = puller.query(f"{{ {fields} }}", fresh=True)
         for i, home in enumerate(batch):
-            project, group = body["data"].get(f"p{i}"), body["data"].get(f"g{i}")
+            project, group = data.get(f"p{i}"), data.get(f"g{i}")
             if project:
                 seen[home] = {
                     "visibility": project["visibility"],
@@ -631,7 +707,7 @@ def freeze_item(item, kind, home, T, names, counts):
     if item["createdAt"] > T:
         return None
     if item.get("confidential"):
-        # A token can see confidential items: they never enter the store.
+        # The confidential step found the item hidden from the public.
         counts["confidential items (left out)"] += 1
         return None
     frozen = json.loads(json.dumps(item))
@@ -735,6 +811,7 @@ def freeze(out, T, names):
     # A clean folder: an item that a rule now leaves out must not stay from an earlier run.
     shutil.rmtree(out / "raw" / "frozen", ignore_errors=True)
     visibility = json.loads((out / "visibility.json").read_text())
+    require_confidential_step(out)
     for path in sorted(items.glob("*/*/*.json")):
         kind = path.parent.parent.name
         item = json.loads(path.read_text())
@@ -758,7 +835,7 @@ def freeze(out, T, names):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["pull", "closure", "visibility", "authors", "labels", "freeze"])
+    parser.add_argument("command", choices=["pull", "closure", "visibility", "authors", "labels", "confidential", "freeze"])
     parser.add_argument("--scope", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--workers", type=int, default=12)
@@ -770,11 +847,13 @@ def main():
         names = json.loads((out / "labels.json").read_text()) if (out / "labels.json").exists() else {}
         print(json.dumps(freeze(out, scope["T"], names), indent=1))
         return 0
-    if args.command == "visibility":
-        return write_json(out / "visibility.json", lambda: pull_visibility(out, args.budget))
     puller = Puller(args.out, args.budget)
+    if args.command == "visibility":
+        return write_json(out / "visibility.json", lambda: pull_visibility(puller))
     if args.command == "authors":
         return write_json(out / "handbook-authors.json", lambda: pull_authors(puller, out))
+    if args.command == "confidential":
+        return write_json(out / "confidential.json", lambda: recheck_confidential(puller))
     if args.command == "labels":
         return write_json(out / "labels.json", lambda: pull_labels(puller, scope))
     if args.command == "closure":
@@ -786,28 +865,31 @@ def main():
     # later), when the first window is complete. A fixed end keeps the cache key of each page.
     for since, until in ((scope["since"], scope["until"]), (scope["until"], "2100-01-01T00:00:00Z")):
         with ThreadPoolExecutor(args.workers) as pool:
-            list(pool.map(lambda job: puller.run_list(job, since, until), jobs_of(scope)))
+            list(pool.map(lambda job: puller.run_list(job, since, until, scope), jobs_of(scope)))
         if puller.errors:
             break
     return finish(puller)
 
 
 def write_json(path, make):
-    """Write make() to path; exit 75 when the budget stops it."""
+    """Write make() to path; exit 75 when TryLater stops it."""
     try:
         path.write_text(json.dumps(make(), indent=1))
-    except BudgetExhausted:
+    except TryLater:
         return 75
     return 0
 
 
 def finish(puller):
-    """Exit 75 when the budget stopped a list (a later burst resumes from the cache)."""
-    stopped = [job for job, error in puller.errors if error.startswith("BudgetExhausted")]
-    print(f"done; requests {puller.client.requests}; stopped by the budget {len(stopped)}; other errors {len(puller.errors) - len(stopped)}", flush=True)
-    if stopped:
-        return 75
-    return 1 if puller.errors else 0
+    """Exit 1 when a list stopped with an error that is not TryLater (a fault
+    stops the loop); else exit 75 when TryLater stopped a list (a later run
+    continues from the cache)."""
+    stopped = [job for job, error in puller.errors if isinstance(error, TryLater)]
+    faults = len(puller.errors) - len(stopped)
+    print(f"done; requests {puller.client.requests}; stopped to try later {len(stopped)}; other errors {faults}", flush=True)
+    if faults:
+        return 1
+    return 75 if stopped else 0
 
 
 if __name__ == "__main__":
