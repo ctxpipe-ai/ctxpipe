@@ -23,7 +23,10 @@ if (!assigned || empty.test(assigned[1])) {
   text =
     assigned === undefined
       ? `${text}${text && !text.endsWith("\n") ? "\n" : ""}${token}\n`
-      : text.replace(line, token)
+      : // Only the last line: an earlier value stays as it is.
+        text.slice(0, assigned.index) +
+        token +
+        text.slice(assigned.index + assigned[0].length)
   writeFileSync(".env", text, { mode: 0o600 })
   console.log(`Wrote a new random ${name} into .env. Keep it for each deploy.`)
 }

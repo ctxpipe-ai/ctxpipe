@@ -81,6 +81,19 @@ test("sets one token for an empty value in quotes or with spaces", () => {
   }
 })
 
+test("replaces only the last line for the name when it is empty", () => {
+  const dir = mkdtempSync(join(tmpdir(), "data-token-"))
+  writeFileSync(
+    join(dir, ".env"),
+    "CODESEARCH_DATA_TOKEN=older-value\nCODESEARCH_DATA_TOKEN=\n",
+  )
+  run(dir)
+  assert.match(
+    readFileSync(join(dir, ".env"), "utf8"),
+    /^CODESEARCH_DATA_TOKEN=older-value\nCODESEARCH_DATA_TOKEN=[0-9a-f]{32}\n$/,
+  )
+})
+
 test("sets a token for an empty value", () => {
   const dir = mkdtempSync(join(tmpdir(), "data-token-"))
   writeFileSync(join(dir, ".env"), "CODESEARCH_DATA_TOKEN=\nB=c\n")
