@@ -295,6 +295,32 @@ A translated org (GitLab) writes its records in the shapes above. The readers (t
 - **The record** of a run holds the requests of the twin for each service (`github`, `jira`, `confluence`, `mail`). The MCP calls of the GitHub and Atlassian servers are its `mcpCalls`, and the list archive requests count as source calls.
 - **Fidelity.** `store_fidelity.py` sends 20 searches to each real API (the items before T, in the pull window) and to the twin, and reports the overlap of the top 10 and the ratio of the totals.
 
+  The replay of the Flink twin on 2026-12-02 (the Jira row is of the store with the Jira scope): the overlap of the top 10 of each search. A search with fewer than 10 real results counts the share of its real results. The mean ratio of the totals (twin to real) is 1.55 for Jira, 1.12 for Confluence, 3.58 for mail and 1.08 for GitHub.
+
+  | Search | Jira | Confluence | Mail | GitHub |
+  | --- | --- | --- | --- | --- |
+  | `minicluster` | 0.80 | 0.89 | 1.00 | 0.30 |
+  | `java 21` | 0.40 | 0.30 | 0.90 | 0.20 |
+  | `checkpoint timeout` | 0.60 | 0.50 | 0.90 | 0.10 |
+  | `autoscaler` | 0.70 | 0.78 | 0.90 | 1.00 |
+  | `adaptive scheduler` | 0.90 | 0.50 | 1.00 | 0.10 |
+  | `materialized table` | 0.80 | 0.90 | 0.80 | 0.00 |
+  | `variant` | 0.70 | 0.70 | 0.80 | 0.40 |
+  | `python udf` | 0.60 | 0.80 | 1.00 | 0.70 |
+  | `forst` | 0.80 | 1.00 | 1.00 | 0.50 |
+  | `kafka source` | 0.80 | 0.60 | 0.90 | 0.50 |
+  | `watermark alignment` | 0.90 | 0.50 | 0.70 | 0.60 |
+  | `savepoint` | 0.50 | 0.80 | 1.00 | 0.20 |
+  | `deduplicate` | 1.00 | 0.70 | 0.20 | 0.40 |
+  | `process table function` | 0.50 | 0.50 | 0.70 | 0.20 |
+  | `operator coordinator` | 0.30 | 0.70 | 0.90 | 1.00 |
+  | `snapshot splitter` | 0.50 | 0.10 | 1.00 | no real result |
+  | `jdbc` | 0.60 | 0.90 | 1.00 | 0.70 |
+  | `release 2.2` | 0.40 | 0.40 | 1.00 | 0.20 |
+  | `artifact fetch` | 0.80 | 0.90 | 0.50 | 1.00 |
+  | `async state` | 0.70 | 0.20 | 1.00 | 0.20 |
+  | Mean | 0.665 | 0.633 | 0.860 | 0.437 |
+
 ## The CTX arm
 
 ### The bench key stays in the MCP proxy
