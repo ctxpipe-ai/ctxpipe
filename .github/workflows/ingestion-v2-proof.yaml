@@ -109,7 +109,7 @@ jobs:
           {
             echo "COMPOSE_FILE=docker-compose.yml:$RUNNER_TEMP_DIR/proof.compose.yaml"
             echo "AUTH_SECRET=$run_auth_key"
-            echo "CODESEARCH_DATA_TOKEN=$(openssl rand -hex 16)"
+            printf 'CODESEARCH_DATA_TOKEN=%s\n' "$(openssl rand -hex 16)"
             echo "MODEL_PROVIDER=$MODEL_PROVIDER"
             echo "MODEL_PROVIDER_URL=$MODEL_PROVIDER_URL"
             echo "MODEL_FAST_NAME=$MODEL_FAST_NAME"

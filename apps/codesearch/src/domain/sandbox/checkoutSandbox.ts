@@ -7,8 +7,8 @@
  *    start until it exits.
  * 2. The ownership walk: the paths that the job writes go to the job uid.
  * 3. `checkout-sandbox run -- <argv>`, with the grants on fd 3 and the status
- *    pipe on fd 4. Above the memory limit, the broker sends SIGTERM to the
- *    wrapper, and the wrapper runs its reaper.
+ *    pipe on fd 4. Above the memory limit or after the wall-clock limit, the
+ *    broker sends SIGTERM to the wrapper, and the wrapper runs its reaper.
  * 4. The result is the status line of the wrapper. No line means that the
  *    wrapper is gone: the broker runs `checkout-sandbox reap <uid>`.
  * 5. The walk back: the written paths go back to root. Only then does the
@@ -79,6 +79,8 @@ export type SandboxJob = {
   env: Record<string, string | undefined>
   /** Stop the job above this RSS, summed over the processes of its uid. */
   rssLimitMb?: number
+  /** Stop the job after this wall-clock time. */
+  timeoutMs?: number
 }
 
 export type SandboxResult = {
@@ -87,6 +89,8 @@ export type SandboxResult = {
   stdout: string
   stderr: string
   overMemoryLimit: boolean
+  /** The job ran past its `timeoutMs`, and the broker stopped it. */
+  timedOut: boolean
   /** The highest summed RSS of the job that the watch saw. */
   peakRssMb: number
 }
@@ -307,19 +311,35 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
           })
         }, 200)
 
+  // Past its wall-clock limit, the wrapper ends the job and runs its reaper,
+  // as above the memory limit.
+  let timedOut = false
+  const deadline =
+    job.timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          timedOut = true
+          child.kill("SIGTERM")
+        }, job.timeoutMs)
+  const stopWatching = () => {
+    clearInterval(watch)
+    clearTimeout(deadline)
+  }
+
   const exit = new Promise<void>((resolve, reject) => {
     child.on("error", reject)
     child.on("exit", () => resolve())
   })
   const exited = Promise.all([exit, status]).then(([, line]) => {
-    clearInterval(watch)
+    stopWatching()
     return line === "" ? undefined : line
   })
-  exited.catch(() => clearInterval(watch))
+  exited.catch(stopWatching)
   const drained = Promise.all([stdout, stderr]).then(([out, err]) => ({
     stdout: out,
     stderr: err,
     overMemoryLimit,
+    timedOut,
     peakRssMb,
   }))
   return { exited, drained }

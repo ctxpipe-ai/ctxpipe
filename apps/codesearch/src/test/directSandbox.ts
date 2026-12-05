@@ -33,6 +33,7 @@ export async function runDirect(job: SandboxJob): Promise<SandboxResult> {
     stdout: stdout.slice(-tailBytes),
     stderr: stderr.slice(-tailBytes),
     overMemoryLimit: false,
+    timedOut: false,
     peakRssMb: 0,
   }
   return result

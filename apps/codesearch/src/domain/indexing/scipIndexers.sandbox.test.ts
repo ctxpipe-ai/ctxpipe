@@ -24,7 +24,7 @@ import {
 import { JOB_UID_PARTS } from "../sandbox/jobUidPool.js"
 import { removeJobTrees } from "../sandbox/ownership.js"
 import { CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY } from "./memoryFitError.js"
-import { runScipIndexer } from "./scipIndexers.js"
+import { runScipIndexer, SCIP_JOB_TIMEOUT_MS } from "./scipIndexers.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
 // one of them run jobs at a time: a test can wait for it.
@@ -63,6 +63,7 @@ afterAll(async () => {
     "repo_sandboxgo",
     "repo_memory",
     "repo_overmemory",
+    "repo_timeout",
   ])
     await removeJobTrees([indexerScopeDir("org_sandbox", repoId)])
 })
@@ -319,4 +320,76 @@ it("fails with the memory-fit error when the sandbox stops the job above its mem
       () => false,
     ),
   ).toBe(false)
+})
+
+// A job past its wall-clock limit ends through the wrapper, and the run goes
+// on. In production the limit of Go is 2 minutes; the test sets a short
+// limit on the real sandbox.
+it("ends a Go job past its limit as a timeout skip, and keeps the Go build cache that the job wrote", async () => {
+  const { checkoutPath, env } = await checkoutWith(
+    "repo_timeout",
+    "scip-go",
+    `for output do :; done
+if [ -e "$GOCACHE/warm" ]; then printf index > "$output"; exit 0; fi
+mkdir -p "$GOCACHE" && printf built > "$GOCACHE/warm"
+sleep 60
+`,
+  )
+  await writeFile(join(checkoutPath, "go.mod"), "module example.com/slow\n")
+  const shardPath = `${dirname(checkoutPath)}/main.go.scip`
+  const limits: Array<number | undefined> = []
+  useSandboxRunner((job) => {
+    limits.push(job.timeoutMs)
+    return runInCheckoutSandbox({ ...job, timeoutMs: 1000 })
+  })
+  try {
+    const started = Date.now()
+    await expect(
+      runScipIndexer({
+        orgId: "org_sandbox",
+        repoId: "repo_timeout",
+        indexerId: "go",
+        checkoutPath,
+        shardPath,
+        env,
+      }),
+    ).resolves.toEqual({})
+    expect(Date.now() - started).toBeLessThan(30_000)
+    expect(limits).toEqual([SCIP_JOB_TIMEOUT_MS.go])
+    const span = exporter
+      .getFinishedSpans()
+      .find((s) => s.name === "scip.indexer.process")
+    expect(span?.attributes["scip.process.outcome"]).toBe("timeout")
+    expect(
+      exporter.getFinishedSpans().find((s) => s.name === "scip.go.root")
+        ?.attributes["scip.outcome"],
+    ).toBe("skipped")
+    // The cache of the repository keeps what the ended job built: the next
+    // run starts from it.
+    expect(
+      await readFile(
+        join(
+          repositoryIndexerCacheDir("org_sandbox", "repo_timeout"),
+          "go-build",
+          "warm",
+        ),
+        "utf8",
+      ),
+    ).toBe("built")
+    exporter.reset()
+    await runScipIndexer({
+      orgId: "org_sandbox",
+      repoId: "repo_timeout",
+      indexerId: "go",
+      checkoutPath,
+      shardPath,
+      env,
+    })
+    expect(
+      exporter.getFinishedSpans().find((s) => s.name === "scip.indexer.process")
+        ?.attributes["scip.process.outcome"],
+    ).toBe("ok")
+  } finally {
+    useSandboxRunner(runInCheckoutSandbox)
+  }
 })
