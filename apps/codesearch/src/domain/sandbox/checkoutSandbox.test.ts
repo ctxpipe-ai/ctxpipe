@@ -224,7 +224,7 @@ describe("runInCheckoutSandbox", () => {
     expect(await owner(join(paths.job, "y"))).toBe("0:0")
   })
 
-  it("gives /dev/shm only to a SCIP job that asks for the shared folder, never to a reader", async () => {
+  it("gives /dev/shm only to a SCIP job that asks for the shared folder, and refuses a reader that asks for it", async () => {
     const paths = await scope("scratch")
     const { run } = sandbox()
     const tryShm = (overrides: Partial<SandboxJob>) =>
@@ -246,10 +246,19 @@ describe("runInCheckoutSandbox", () => {
       kind: "astgrep",
       read: [paths.checkout],
       write: [paths.job],
-      scratch: true,
     })
     expect(reader.stdout).toBe("")
     expect(reader.stderr).toContain("/dev/shm")
+    // A reader job with the scratch flag is an error of the caller: one
+    // SCIP job runs at a time, and a reader can run beside it.
+    await expect(
+      tryShm({
+        kind: "astgrep",
+        read: [paths.checkout],
+        write: [paths.job],
+        scratch: true,
+      }),
+    ).rejects.toThrow("only a SCIP job gets the scratch grant")
   })
 
   it("reports the job's own exit code and output", async () => {

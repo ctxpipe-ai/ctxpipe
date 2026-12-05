@@ -232,3 +232,16 @@ pub fn load_filter() -> Result<(), String> {
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    // The memory watch counts /dev/shm with `statfs`, which is right only
+    // for a tmpfs of its own. On another file system, the wrapper refuses a
+    // scratch job.
+    #[test]
+    fn the_scratch_folder_must_be_a_tmpfs() {
+        assert_eq!(super::check_tmpfs("/dev/shm"), Ok(()));
+        let error = super::check_tmpfs("/proc").unwrap_err();
+        assert!(error.contains("/proc is not a tmpfs"), "{error}");
+    }
+}

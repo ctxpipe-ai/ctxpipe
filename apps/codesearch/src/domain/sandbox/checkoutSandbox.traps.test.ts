@@ -1197,12 +1197,15 @@ if os.fork() == 0:
 
   // The grant can read each file in /dev/shm, also one of mode 0644 of
   // another uid or of root. So the wrapper starts a scratch job only when
-  // the folder holds no entry of another uid or of root. Only one SCIP job
-  // runs at a time, and only a scratch job can make an entry there.
+  // the folder is empty. Only one SCIP job runs at a time, and only a
+  // scratch job can make an entry there. All SCIP jobs share one uid, so an
+  // entry of the job uid itself is a leftover of an earlier job, maybe of
+  // another organization.
   it.each([
     ["another uid with mode 0644", 1, 0o644],
     ["another uid with mode 0600", 1, 0o600],
     ["root with mode 0644", undefined, 0o644],
+    ["the job uid itself, left by an earlier job", 0, 0o600],
   ] as const)(
     "starts no scratch job while /dev/shm holds an entry of %s",
     async (_, uidOffset, mode) => {
@@ -1227,6 +1230,49 @@ if os.fork() == 0:
       }
     },
   )
+
+  // All SCIP jobs share one uid. After a scratch job, the reaper removes
+  // each entry of that uid in /dev/shm before the uid goes back to the pool,
+  // so the next job, of another scope, finds nothing there. A job cannot
+  // list /dev/shm, so the next job opens the names of the first job, and the
+  // test checks them as root too.
+  it("leaves nothing in /dev/shm for the next scratch job, of another scope", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const names = ["queue", "private"].map(
+      (name) => `/dev/shm/scratch-scope-a-${name}-${jobUid}`,
+    )
+    const first = await run(
+      `${grants(jobUid, folder)}${scratch}`,
+      python(
+        `import os, sys
+for path in sys.argv[1:]:
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+    os.write(fd, b"data of scope a"); os.close(fd)
+print("made", flush=True)`,
+        ...names,
+      ),
+    )
+    expect(first.stdout, first.stderr).toBe("made\n")
+    expect(first.status).toBe("exit 0\n")
+    for (const name of names) expect(await exists(name)).toBe(false)
+
+    const next = await run(
+      `${grants(jobUid, folder, { group: scopeGid + 1 })}${scratch}`,
+      python(
+        `import sys
+for path in sys.argv[1:]:
+    try:
+        print("read", open(path).read())
+    except FileNotFoundError:
+        print("gone")
+    except PermissionError:
+        print("refused")`,
+        ...names,
+      ),
+    )
+    expect(next.stdout, next.stderr).toBe("gone\ngone\n")
+    expect(next.status).toBe("exit 0\n")
+  })
 
   // The scratch rights are safe only in a folder of root with mode 1777: the
   // sticky bit keeps each entry of another uid. A runtime can mount /dev/shm

@@ -351,11 +351,13 @@ mod tests {
         assert_eq!(eval(&p, X86_64, 272, 0), RET_ERRNO | EPERM); // unshare
         assert_eq!(eval(&p, X86_64, 253, 0), RET_ERRNO | ENOSYS); // inotify_init
         assert_eq!(eval(&p, X86_64, 319, 0), RET_ERRNO | EACCES); // memfd_create
+        assert_eq!(eval(&p, X86_64, 447, 0), RET_ERRNO | EACCES); // memfd_secret
         let p = program(Arch::Aarch64);
         assert_eq!(eval(&p, AARCH64, 26, 0), RET_ERRNO | ENOSYS); // inotify_init1
         assert_eq!(eval(&p, AARCH64, 97, 0), RET_ERRNO | EPERM); // unshare
         assert_eq!(eval(&p, AARCH64, 117, 0), RET_ERRNO | EPERM); // ptrace
         assert_eq!(eval(&p, AARCH64, 279, 0), RET_ERRNO | EACCES); // memfd_create
+        assert_eq!(eval(&p, AARCH64, 447, 0), RET_ERRNO | EACCES); // memfd_secret
     }
 
     #[test]
