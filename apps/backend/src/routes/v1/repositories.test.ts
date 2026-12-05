@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { AppEnv } from "../../app/env.js"
+import { RepositoryBeingDeletedError } from "../../models/repository-ingestion-requests.js"
 import {
   contextStorage,
   withTestRequestLogger,
@@ -193,7 +194,7 @@ describe("POST /api/v1/repositories", () => {
     )
   })
 
-  it("returns 409 when the existing repository is being deleted", async () => {
+  it("returns 409 when the admission finds the repository being deleted", async () => {
     createOrGetRepositoryMock.mockResolvedValue({
       repository: {
         ...createdRepository,
@@ -201,6 +202,9 @@ describe("POST /api/v1/repositories", () => {
       },
       created: false,
     })
+    enqueueIngestionMock.mockRejectedValueOnce(
+      new RepositoryBeingDeletedError(),
+    )
 
     const app = appWithAuth()
     const res = await app.request("/repositories", {
@@ -214,7 +218,6 @@ describe("POST /api/v1/repositories", () => {
 
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({ error: "Repository is being deleted" })
-    expect(enqueueIngestionMock).not.toHaveBeenCalled()
   })
 })
 
@@ -249,6 +252,23 @@ describe("POST /api/v1/repositories/:id/reindex", () => {
       },
       expect.any(Object),
     )
+  })
+
+  it("returns 409 when the admission finds the repository being deleted", async () => {
+    getRepositoryMock.mockResolvedValue({
+      ...createdRepository,
+      indexingStatus: "unindexing",
+    })
+    enqueueIngestionMock.mockRejectedValueOnce(
+      new RepositoryBeingDeletedError(),
+    )
+
+    const res = await appWithAuth().request("/repositories/repo_ABC/reindex", {
+      method: "POST",
+    })
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: "Repository is being deleted" })
   })
 })
 

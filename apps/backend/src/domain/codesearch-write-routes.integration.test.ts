@@ -25,7 +25,13 @@ import { organizations } from "../db/schema/auth.js"
 import { repositories } from "../db/schema/repositories.js"
 import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
 import { DEFAULT_CHECKOUT_KEY } from "../models/repositories.js"
+import {
+  activateRepositoryIngestionRequest,
+  prepareRepositoryIngestionRequest,
+  RepositoryBeingDeletedError,
+} from "../models/repository-ingestion-requests.js"
 import { repositoryDeletion } from "../openworkflow/workflows/repository-deletion.js"
+import { repositoryIngestionOrchestrator } from "../openworkflow/workflows/repository-ingestion-orchestrator.js"
 import {
   deleteRepositoryWithCodesearchData,
   purgeOrgDataBeforeAuthDelete,
@@ -460,6 +466,51 @@ describe("the delete paths of a repository", () => {
       expect(existsSync(repo.file)).toBe(false)
       expect(existsSync(repo.shard)).toBe(false)
     }
+  })
+
+  it("refuses an index run between the purge and the delete of the row", async () => {
+    const repo = await seedRepository(orgId)
+    const result = await deleteRepositoryWithCodesearchData(
+      { orgId, repositoryId: repo.id },
+      async (name, run) => {
+        if (name === "delete-row") {
+          // A reindex after the purge step, also from a run that a crash
+          // recovery starts again, cannot take the row out of `unindexing`.
+          const input = { orgId, repositoryId: repo.id }
+          await expect(
+            prepareRepositoryIngestionRequest(input),
+          ).rejects.toBeInstanceOf(RepositoryBeingDeletedError)
+          await expect(
+            activateRepositoryIngestionRequest(input, `run_${repo.id}`),
+          ).rejects.toBeInstanceOf(RepositoryBeingDeletedError)
+          expect(await readRepository(orgId, repo.id)).toEqual({
+            indexingStatus: "unindexing",
+          })
+        }
+        return run()
+      },
+    )
+    expect(result).toEqual({ found: true, deleted: true })
+    expect(existsSync(repo.file)).toBe(false)
+    expect(existsSync(repo.shard)).toBe(false)
+  })
+
+  it("ends an index run that starts on a repository marked for deletion", async () => {
+    const repo = await seedRepository(orgId)
+    await setIndexingStatus(repo.id, "unindexing")
+    const result = await repositoryIngestionOrchestrator.fn({
+      input: { orgId, repositoryId: repo.id },
+      step: { run: (_: unknown, work: () => unknown) => work() } as never,
+      version: null,
+      run: { id: `run_${repo.id}` } as never,
+    })
+    expect(result).toEqual({
+      aborted: "repository_deleted",
+      repositoryId: repo.id,
+    })
+    expect(await readRepository(orgId, repo.id)).toEqual({
+      indexingStatus: "unindexing",
+    })
   })
 
   it("keeps the row, marked for deletion, when the purge fails, and a retry purges", async () => {

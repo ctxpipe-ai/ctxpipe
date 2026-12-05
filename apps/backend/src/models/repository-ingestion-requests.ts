@@ -18,6 +18,18 @@ export type RepositoryIngestionIntent = {
 }
 type Owner = { id: string; status: string; input: Record<string, unknown> }
 
+/**
+ * The repository is marked `unindexing`: a delete has started and may have
+ * purged its codesearch data. No index run may start, because its data would
+ * stay after the row is gone.
+ */
+export class RepositoryBeingDeletedError extends Error {
+  constructor() {
+    super("Repository is being deleted")
+    this.name = "RepositoryBeingDeletedError"
+  }
+}
+
 async function nativeOwner(db: Db, request: Request): Promise<Owner | null> {
   const namespaceId = openWorkflowNamespaceId()
   const result = await db.execute<Owner>(sql`
@@ -41,6 +53,8 @@ export async function prepareRepositoryIngestionRequest(
       .where(eq(repositories.id, input.repositoryId))
       .for("update")
     if (!repository) throw new Error("Repository ingestion target missing")
+    if (repository.indexingStatus === "unindexing")
+      throw new RepositoryBeingDeletedError()
     const [current] = await db
       .select()
       .from(repositoryIngestionRequests)
@@ -114,6 +128,8 @@ export async function activateRepositoryIngestionRequest(
       .where(eq(repositories.id, input.repositoryId))
       .for("update")
     if (!repository) throw new Error("Repository ingestion target missing")
+    if (repository.indexingStatus === "unindexing")
+      throw new RepositoryBeingDeletedError()
     const [current] = await db
       .select()
       .from(repositoryIngestionRequests)

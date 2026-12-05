@@ -9,6 +9,7 @@ import {
   listRepositories,
   type RepositoryWithSearch,
 } from "../../models/repositories.js"
+import { RepositoryBeingDeletedError } from "../../models/repository-ingestion-requests.js"
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger } from "../../observability/logger.js"
 import { enqueueRepositoryDeletionWorkflow } from "../../openworkflow/enqueue-repository-deletion.js"
@@ -300,6 +301,14 @@ const reindexRepositoryRoute = createRoute({
       },
       description: "Not found",
     },
+    409: {
+      content: {
+        "application/json": {
+          schema: ErrorResponseSchema,
+        },
+      },
+      description: "Repository is being deleted",
+    },
     500: {
       content: {
         "application/json": {
@@ -372,9 +381,6 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
         gitUrl: body.gitUrl,
       })
       applyAttribution({ "ctxpipe.repository.id": repository.id })
-      if (repository.indexingStatus === "unindexing") {
-        return c.json({ error: "Repository is being deleted" }, 409)
-      }
       try {
         await enqueueRepositoryIngestionWorkflow(
           { repositoryId: repository.id, orgId: repository.orgId },
@@ -385,7 +391,10 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
               }),
           },
         )
-      } catch {
+      } catch (error) {
+        // The check is under the row lock of the admission.
+        if (error instanceof RepositoryBeingDeletedError)
+          return c.json({ error: error.message }, 409)
         return c.json(
           {
             error:
@@ -437,6 +446,8 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
       )
       return c.body(null, 202)
     } catch (e) {
+      if (e instanceof RepositoryBeingDeletedError)
+        return c.json({ error: e.message }, 409)
       getLogger().error(e instanceof Error ? e : new Error(String(e)), {
         step: "repositories.reindex",
         repositoryId: id,
