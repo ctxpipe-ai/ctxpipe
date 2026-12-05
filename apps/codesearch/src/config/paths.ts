@@ -105,9 +105,10 @@ const scopeKeys = new Map<string, Buffer>()
  * repository cache, which only the service reads (mode 0600). The file stays
  * with the cache, so the names stay.
  *
- * Only the holder of the volume lock uses the key (ADR-079, decision 2), but
- * two processes on one volume can still make it at the same time (test
- * processes, or a task before it holds the lock). So the first writer wins:
+ * In production, only the holder of the volume lock makes the key (ADR-079,
+ * decision 2), so two processes never make it at the same time. Only processes
+ * that share one cache without the lock make it at the same time: the test
+ * files do. So the first writer wins:
  * each writer writes the key to a staged file of its own and links it into
  * place, and a link never replaces a file. A later writer reads the key that
  * is there. No read gets a key that is not fully written, and no key on the

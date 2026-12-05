@@ -38,3 +38,18 @@ export const queryRejectedSchema = z.object({
   error: z.string(),
   code: z.literal(queryRejectedCode),
 })
+
+/**
+ * The 403 of each route under `/{repoId}/index`: the token is not the index
+ * token of the repository. One middleware gives it (`indexPhases.ts`).
+ */
+export const indexTokenDeniedBody = { error: "Access denied" } as const
+
+export const indexTokenDeniedResponse = {
+  description: "Access denied: not the index token of the repository",
+  content: {
+    "application/json": {
+      schema: z.object({ error: z.literal("Access denied") }),
+    },
+  },
+}

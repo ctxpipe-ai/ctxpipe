@@ -50,6 +50,7 @@ import {
 } from "../observability/logger.js"
 import { repositoryGitRemote } from "../utils/git.js"
 import {
+  indexTokenDeniedResponse,
   repositoryNotFoundBody,
   repositoryNotFoundResponse,
   repositoryOrPathNotFoundResponse,
@@ -139,7 +140,7 @@ const indexRoute = createRoute({
       description: "Index triggered",
     },
     404: repositoryNotFoundResponse,
-    403: { description: "Access denied" },
+    403: indexTokenDeniedResponse,
     503: { description: "Database not available" },
     500: { description: "Indexing failed" },
   },
@@ -656,7 +657,6 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
     const body = c.req.valid("json")
-    requireRepositoryOperation(auth, "repo-index", repoId)
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     // Read the row under the index lock of the repository, as each phase
     // route does: a purge waits for this run, and a run that starts after

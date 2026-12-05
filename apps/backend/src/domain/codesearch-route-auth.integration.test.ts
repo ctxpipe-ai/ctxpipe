@@ -291,22 +291,35 @@ describe("the token checks of the codesearch routes of a repository", () => {
     await expect(stat(checkout)).rejects.toThrow()
   })
 
-  it("starts an index write only for the index token of that repository", async () => {
+  it("answers each route under /index only for the index token of that repository", async () => {
     const id = await seedRepository()
-    const routes: Array<[string, unknown]> = [
-      ["index", {}],
-      ["index/clone-checkout", {}],
-      ["index/zoekt", {}],
-      ["index/detect-languages", { ingestMode: "full" }],
-      ["index/scip/typescript", { detectedLanguages: ["typescript"] }],
-      ["index/merge-scip", { detectedLanguages: ["typescript"] }],
-    ]
-    const write = async (
-      path: string,
-      body: unknown,
-      claims: Parameters<typeof token>[0],
-    ) => (await post(`/${id}/${path}`, await token(claims), body)).status
-    for (const [path, body] of routes) {
+    // Each handler of the app with an `index` path segment. The one token
+    // check is the middleware on `/:repoId/index/*`, so a handler that is
+    // registered under another path fails here. Hono lists a route once for
+    // each of its handlers.
+    const routes = [
+      ...new Set(
+        codesearch.routes
+          .filter(
+            (route) =>
+              route.method !== "ALL" && route.path.split("/").includes("index"),
+          )
+          .map((route) => `${route.method} ${route.path}`),
+      ),
+    ].sort()
+    expect(routes).toEqual([
+      "GET /:repoId/index/scip/:lang",
+      "POST /:repoId/index",
+      "POST /:repoId/index/clone-checkout",
+      "POST /:repoId/index/detect-languages",
+      "POST /:repoId/index/merge-scip",
+      "POST /:repoId/index/scip/:lang",
+      "POST /:repoId/index/zoekt",
+    ])
+    for (const route of routes) {
+      const [method, pattern = ""] = route.split(" ")
+      expect(pattern.startsWith("/:repoId/index")).toBe(true)
+      const path = pattern.replace(":repoId", id).replace(":lang", "typescript")
       for (const claims of [
         // The index token of another repository of the organization.
         { sub: "repo-index:repo_other", orgId, principal: "service" as const },
@@ -317,9 +330,24 @@ describe("the token checks of the codesearch routes of a repository", () => {
         // The purge token of this repository.
         { sub: `repo-purge:${id}`, orgId, principal: "service" as const },
       ]) {
-        expect([path, await write(path, body, claims)]).toEqual([path, 403])
+        const bearer = await token(claims)
+        const response =
+          method === "GET"
+            ? await get(path, bearer)
+            : await post(path, bearer, {})
+        expect([method, path, response.status, await response.json()]).toEqual([
+          method,
+          path,
+          403,
+          { error: "Access denied" },
+        ])
       }
     }
+    const write = async (
+      path: string,
+      body: unknown,
+      claims: Parameters<typeof token>[0],
+    ) => (await post(`/${id}/${path}`, await token(claims), body)).status
     // The index token of this repository passes the check; the phase then
     // fails on the missing checkout or the remote, not with 403.
     expect(

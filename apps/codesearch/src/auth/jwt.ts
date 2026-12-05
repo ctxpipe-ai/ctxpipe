@@ -202,27 +202,39 @@ export async function verifyCodesearchJwt(input: {
 type RepositoryOperation = "repo-index" | "repo-purge" | "repo-gc"
 
 /**
+ * True for a token of an operation that changes the data of `repositoryId`:
+ * a service token whose subject names the operation and the repository, with
+ * no Workspace scope. Only an index token can carry the revisions of an
+ * ingestion run. Each other token is false, also a token that can read the
+ * repository. The caller still checks the organization of the repository.
+ */
+export function isRepositoryOperationToken(
+  auth: VerifiedToken,
+  operation: RepositoryOperation,
+  repositoryId: string,
+): boolean {
+  const scoped =
+    auth.workspaceId !== undefined ||
+    auth.workspaceRepositoryIds !== undefined ||
+    (operation !== "repo-index" && auth.repositoryRevisions !== undefined)
+  return (
+    auth.principal === "service" &&
+    auth.sub === `${operation}:${repositoryId}` &&
+    !scoped
+  )
+}
+
+/**
  * Admits a token to an operation that changes the data of `repositoryId`
- * before any filesystem or database change: a service token whose subject
- * names the operation and the repository, with no Workspace scope. Only an
- * index token can carry the revisions of an ingestion run. Each other token
- * gets 403, also a token that can read the repository. The caller still
- * checks the organization of the repository.
+ * (`isRepositoryOperationToken`) before any filesystem or database change.
+ * Each other token gets 403.
  */
 export function requireRepositoryOperation(
   auth: VerifiedToken,
   operation: RepositoryOperation,
   repositoryId: string,
 ): void {
-  const scoped =
-    auth.workspaceId !== undefined ||
-    auth.workspaceRepositoryIds !== undefined ||
-    (operation !== "repo-index" && auth.repositoryRevisions !== undefined)
-  if (
-    auth.principal !== "service" ||
-    auth.sub !== `${operation}:${repositoryId}` ||
-    scoped
-  )
+  if (!isRepositoryOperationToken(auth, operation, repositoryId))
     throw new HTTPException(403, { message: "Access denied" })
 }
 

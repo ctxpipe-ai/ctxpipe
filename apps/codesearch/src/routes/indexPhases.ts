@@ -5,7 +5,7 @@ import type { AppEnv } from "../app/env.js"
 import {
   checkoutKeyFromAuth,
   indexCheckoutFromAuth,
-  requireRepositoryOperation,
+  isRepositoryOperationToken,
 } from "../auth/jwt.js"
 import { isTransientDbConnectionError } from "../db/transient.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
@@ -42,13 +42,11 @@ import {
 } from "../observability/logger.js"
 import {
   repositoryNotFoundBody,
+  indexTokenDeniedBody,
+  indexTokenDeniedResponse,
   repositoryNotFoundResponse,
 } from "./errorBody.js"
 import { plainGitRemoteSchema } from "./plainGitRemoteSchema.js"
-
-const indexTokenDeniedResponse = {
-  description: "Access denied: not the index token of the repository",
-}
 
 const repoIdParam = z
   .string()
@@ -502,10 +500,15 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
   // Each route under `/{repoId}/index`, also `POST /{repoId}/index` of
   // `repo.ts` (Hono matches the bare path with the trailing `/*`) and the SCIP
   // status: only the index token of the backend for this repository.
+  // This is the one check of the index token: a handler under this path
+  // does not repeat it.
   app.use("/:repoId/index/*", async (c, next) => {
     const auth = c.get("auth")
-    if (!auth) return c.json({ error: "Access denied" }, 403)
-    requireRepositoryOperation(auth, "repo-index", c.req.param("repoId"))
+    if (
+      !auth ||
+      !isRepositoryOperationToken(auth, "repo-index", c.req.param("repoId"))
+    )
+      return c.json(indexTokenDeniedBody, 403)
     return next()
   })
   app.openapi(cloneCheckoutRoute, async (c) => {
@@ -514,7 +517,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     if (body.checkoutKey && body.checkoutKey !== checkoutKey) {
@@ -577,7 +579,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    requireRepositoryOperation(auth, "repo-index", repoId)
     return withIndexPipelineAdmission(c, repoId, () =>
       withRepositoryIndexOperation(repoId, async () => {
         const resolved = await resolvePhaseContext(db, auth.orgId, repoId, {
@@ -620,7 +621,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     return finishIndexPipelineAdmission(
       repoId,
@@ -669,7 +669,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
-    requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     const checkoutKey = checkoutKeyFromAuth(auth, repoId)
     const key = scipPhaseKey(auth.orgId, repoId, checkoutKey, lang)
@@ -703,9 +702,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
-    // The status of an index run: only the index token of the backend for
-    // this repository, with no Workspace scope.
-    requireRepositoryOperation(auth, "repo-index", repoId)
     const run = scipPhaseRuns.get(
       scipPhaseKey(auth.orgId, repoId, checkoutKeyFromAuth(auth, repoId), lang),
     )
@@ -733,7 +729,6 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     return finishIndexPipelineAdmission(
       repoId,
