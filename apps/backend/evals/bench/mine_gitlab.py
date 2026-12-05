@@ -157,13 +157,13 @@ class Pages:
         first page has none), or more pages than the limit, is an error, so that
         a paging fault cannot loop on the cache without end."""
         cursor = page["pageInfo"]["endCursor"]
+        self.read += 1  # `page`, also its first page and a cached read
         self.seen.add((name, None))
         if not page["pageInfo"]["hasNextPage"] or (not cursor and not page["nodes"]):
             return None
         if (name, cursor) in self.seen or self.read >= self.limit:
             raise RuntimeError(f"paging stopped: list {name}, cursor {cursor}, {self.read} pages read")
         self.seen.add((name, cursor))
-        self.read += 1
         return cursor
 
 

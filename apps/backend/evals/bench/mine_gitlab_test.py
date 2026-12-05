@@ -70,13 +70,14 @@ class PagingTest(unittest.TestCase):
                 pull(out)
 
     def test_the_page_limit_of_an_item_counts_cached_reads(self):
-        # A chain of new cursors one page longer than the limit, each page in
-        # the cache: the limit stops it.
+        # A chain of new cursors longer than the limit, each page in the cache:
+        # the limit stops it after MAX_ITEM_PAGES pages read (the first page
+        # of the listing and 299 cached pages).
         with tempfile.TemporaryDirectory() as out:
             cursors = ["MjQ"] + [f"c{n}" for n in range(mine_gitlab.MAX_ITEM_PAGES + 1)]
             for n, cursor in enumerate(cursors[:-1]):
                 cache_answer(out, cursor, discussions(20 + n, 1, True, cursors[n + 1]))
-            with self.assertRaisesRegex(RuntimeError, "paging stopped: list discussions, cursor c299"):
+            with self.assertRaisesRegex(RuntimeError, f"paging stopped: list discussions, cursor c298, {mine_gitlab.MAX_ITEM_PAGES} pages read"):
                 pull(out)
 
 

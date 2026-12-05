@@ -14,15 +14,17 @@
 # a step that the time limit stopped (124) or that macOS stopped (137).
 #
 # Each step has a time limit of 50 minutes (`timeout` or `gtimeout` of coreutils).
-# The loop writes its pid to PIDFILE and removes the file when it ends. An
-# agent gives a file in its hand-over folder (for example .lead/pull.pid), so
-# that the pid stays where the next agent looks. Stop the loop with
+# The loop writes its pid to PIDFILE and removes the file when it ends.
+# PIDFILE must be in a .lead/ folder (the hand-over folder of the agent, for
+# example <worktree>/.lead/pull.pid), so that the next agent finds the pid. Stop the loop with
 # `kill $(cat PIDFILE)`: it stops its running step too.
 B=$(cd "$(dirname "$0")" && pwd)
 SCOPE=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 DIR=$2
-[ -n "$3" ] || { echo "usage: pull_gitlab.sh SCOPE DIR PIDFILE"; exit 1; }
-PIDFILE=$3
+case "$3" in
+  */.lead/* | .lead/*) PIDFILE=$3 ;;
+  *) echo "usage: pull_gitlab.sh SCOPE DIR PIDFILE, with PIDFILE in a .lead/ folder"; exit 1 ;;
+esac
 PIDFILE=$(cd "$(dirname "$PIDFILE")" && pwd)/$(basename "$PIDFILE")
 BUDGET=55
 MAX_RUNS=72
