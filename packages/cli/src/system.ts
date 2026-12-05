@@ -16,16 +16,29 @@ import {
   sep,
 } from "node:path"
 
-export function commandExists(command: string): boolean {
-  if (!command) return false
+/**
+ * The result of `COMMAND --version`: `found`, `missing`, or `no-answer` when
+ * the command ran but did not answer in 5 s. A broken install of an agent CLI
+ * can wait forever, so the probe stops it: a command that ran exists.
+ */
+export function probeCommand(
+  command: string,
+): "found" | "missing" | "no-answer" {
+  if (!command) return "missing"
   const result = spawnSync(command, ["--version"], {
     encoding: "utf8",
     stdio: "ignore",
+    timeout: 5_000,
+    killSignal: "SIGKILL",
   })
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-    return false
-  }
-  return result.status === 0 || result.status === 1
+  const code = (result.error as NodeJS.ErrnoException | undefined)?.code
+  if (code === "ENOENT") return "missing"
+  if (code === "ETIMEDOUT") return "no-answer"
+  return result.status === 0 || result.status === 1 ? "found" : "missing"
+}
+
+export function commandExists(command: string): boolean {
+  return probeCommand(command) !== "missing"
 }
 
 export function openBrowser(url: string): boolean {

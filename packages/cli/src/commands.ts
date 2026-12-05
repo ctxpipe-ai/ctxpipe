@@ -41,7 +41,7 @@ import {
 import { planHostMemory } from "./memory/host-memory.js"
 import { buildMemoryUpgradeOperations } from "./memory/upgrade.js"
 import { promptConfirm, promptInitWizard, promptMcpWizard } from "./prompts.js"
-import { commandExists } from "./system.js"
+import { commandExists, probeCommand } from "./system.js"
 import {
   brandName,
   describeAppliedItem,
@@ -326,14 +326,26 @@ export async function runMcpAdd(opts: McpAddRunOpts): Promise<void> {
 }
 
 export function runDoctor(opts: { json: boolean }): void {
+  const probes = CLIENTS.map(
+    (client) => [client, probeCommand(CLIENT_COMMANDS[client])] as const,
+  )
+  const clientNotes = Object.fromEntries(
+    probes
+      .filter(([, probe]) => probe === "no-answer")
+      .map(([client]) => [
+        client,
+        "The --version probe did not answer in 5 s.",
+      ]),
+  ) as Partial<Record<Client, string>>
   const data = {
     version: packageVersion,
     node: process.version,
     cwd: process.cwd(),
     package: "ctxpipe",
     detectedClients: Object.fromEntries(
-      CLIENTS.map((client) => [client, commandExists(CLIENT_COMMANDS[client])]),
+      probes.map(([client, probe]) => [client, probe !== "missing"]),
     ) as Record<Client, boolean>,
+    ...(Object.keys(clientNotes).length > 0 ? { clientNotes } : {}),
   }
 
   if (opts.json) {
