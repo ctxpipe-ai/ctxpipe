@@ -1405,11 +1405,17 @@ async function runRootIndexer(input: {
       await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
       await verifyShard(input.indexerId, input.shardPath)
     }
-    const missing = [...failed, ...gaps].map(({ root }) => root || ".")
+    // In the order of the root names, not of the folder walk of the host, so
+    // that the issue text is the same on each host.
+    const byRoot = (a: { root: string }, b: { root: string }) =>
+      a.root < b.root ? -1 : a.root > b.root ? 1 : 0
+    const missing = [...failed, ...gaps].map(({ root }) => root || ".").sort()
     if (missing.length === 0) return {}
     const names = missing.slice(0, 3)
     const more = missing.length > 3 ? ` and ${missing.length - 3} more` : ""
-    const causes = [...new Set(gaps.map(({ gap }) => ` ${gap}.`))].join("")
+    const causes = [
+      ...new Set([...gaps].sort(byRoot).map(({ gap }) => ` ${gap}.`)),
+    ].join("")
     return {
       issue: `${input.issueLabel} is incomplete: ${missing.length} of ${total} ${input.rootsLabel} could not be indexed (${names.join(", ")}${more})${causes ? `.${causes}` : ""}`,
     }

@@ -1570,7 +1570,7 @@ describe("runScipIndexer", () => {
           ],
           {
             issue:
-              "Dart code intelligence is incomplete: 2 of 2 packages could not be indexed (tool, .). A pubspec.yaml file does not parse. scip_dart could not index the package with only the packages of the repository, because indexers download no packages.",
+              "Dart code intelligence is incomplete: 2 of 2 packages could not be indexed (., tool). scip_dart could not index the package with only the packages of the repository, because indexers download no packages. A pubspec.yaml file does not parse.",
           },
         ],
         [
