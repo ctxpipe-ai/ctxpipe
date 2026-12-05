@@ -36,7 +36,8 @@ const CORRECTION =
 /**
  * Cues of a person who states a lasting rule or corrects an agent. They are
  * tuned on the hand-labeled prompts of the CTX-1852 baseline; the second
- * 2026-12-01 amendment of ADR-024 gives the measure.
+ * 2026-12-01 amendment of ADR-024 gives the measure, and its 2026-12-06
+ * amendment adds the fact and wish cues.
  */
 const CLASSIFIERS: Array<{
   kind: ClassificationKind
@@ -53,7 +54,7 @@ const CLASSIFIERS: Array<{
       /\b(always|never) (give|use|run|merge|ask|put|store|pin|commit|colocate|prefer|pass)\b/i,
       /\b(don'?t|do not|never|stop)\b[^.!?\n]{0,60}\b(again|ask(ing)?|use|using|run|pin|add|commit|push|store|deploy|wait|put|give|list|flag|invent|over\w+)\b/i,
       /\bwe (don'?t|do not|never) (want|use|need|rely|pay|store|deploy|run)\b/i,
-      /\b(should never|must never|shouldn'?t (be|have|need|exist|even))\b/i,
+      /\b(should never|must never|(shouldn'?t|should not) (be|have|need|exist|even))\b/i,
       /\byou should (have|be able|commit|ask|remove|fix|use|merge)\b/i,
       CORRECTION,
       /\bI didn'?t ask for\b/i,
@@ -66,6 +67,27 @@ const CLASSIFIERS: Array<{
     kind: "decision",
     destination: ".ai/memory/decisions/",
     patterns: [/\b(we (decided|chose|picked)|decision:)/i],
+  },
+  // A rule that a person states as a fact or a wish, not as a command. It
+  // comes after the decision cue: a decision often holds such a phrase too
+  // ("we decided to no longer …"), and it belongs in decisions/.
+  {
+    kind: "lesson",
+    destination: ".ai/memory/lessons-learned.md",
+    patterns: [
+      // Each cue lists only the words that added a rule on the replay; an
+      // open verb or subject kept more false candidates than rules
+      // (CTX-1849, step 3).
+      /\b(shouldn'?t|should not) (use|run|require|go|depend|call|touch|change)\b/i,
+      /\b(it|they) should (be(?! (fine|ok|okay|done|back|ready|fixed)\b)|use|live|have|apply|sit|come|go|run|stay)\b/i,
+      /\b(I (don'?t |do not )?|we )want to (run|keep|use|write|do|get|allow|compare|have|ship|release|publish|deploy)\b/i,
+      /\b(already|been) (deleted|removed|retired)\b/i,
+      // Only a retired thing: a bare "no longer" or "anymore" also matches a
+      // bug report such as "the page no longer loads".
+      /\bno longer (used|needed|supported|in use)\b/i,
+      /\bI allow\b/i,
+      /\bmake sure (all|that|we)\b/i,
+    ],
   },
   {
     kind: "glossary",
@@ -162,7 +184,12 @@ export function classifyText(input: string): Classification | undefined {
     )
     .map((sentence) => sentence.trim())
     .filter(Boolean)
-  const hit = (t: string) => c.patterns.some((p) => p.test(t))
+  // The excerpt uses every cue of the chosen kind: a kind can have one group
+  // before the decision cue and one after it.
+  const patterns = CLASSIFIERS.filter((k) => k.kind === c.kind).flatMap(
+    (k) => k.patterns,
+  )
+  const hit = (t: string) => patterns.some((p) => p.test(t))
   // A rule lasts: a question, or a sentence that is limited in time ("now"
   // but not "from now on", "yet", "today") or names a ticket or a pull
   // request, holds none. A correction is a rule also in that form.
