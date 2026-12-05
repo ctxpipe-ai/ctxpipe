@@ -375,10 +375,12 @@ def jobs_of(scope):
 
 def recheck_confidential(puller):
     """Read the confidential flag of each pulled work item and epic again, not
-    from the cache: an item can become confidential after the run that pulled
-    it. An item that the anonymous reader no longer gets is confidential. The
-    saved item gets the flag; DIR/confidential.json (written after this step)
-    tells the freeze that the flags are newer than the items."""
+    from the cache: an item can become confidential, or public again, after the
+    run that pulled it. An item that the anonymous reader no longer gets is
+    confidential. The saved item gets the fresh flag; its text needs no new read,
+    because the pull is anonymous (gitlab_api.Client) and holds only public text.
+    DIR/confidential.json (written after this step) tells the freeze that the
+    flags are newer than the items."""
     homes = collections.defaultdict(list)
     for path in sorted((puller.out / "raw" / "items").glob("*/*/*.json")):
         if path.parent.parent.name in ("work_items", "epics"):
@@ -395,11 +397,11 @@ def recheck_confidential(puller):
             flags = {node["iid"]: node["confidential"] for node in nodes}
             for path, item in zip(batch, items):
                 counts["checked"] += 1
-                # A saved true stays: a flag only goes from public to confidential here.
-                if not item["confidential"] and flags.get(item["iid"], True):
-                    item["confidential"] = True
+                confidential = flags.get(item["iid"], True)
+                if confidential != item["confidential"]:
+                    item["confidential"] = confidential
                     path.write_text(json.dumps(item, indent=1))
-                    counts["confidential now (left out)"] += 1
+                    counts["confidential now (left out)" if confidential else "public again"] += 1
     return dict(counts)
 
 
@@ -431,7 +433,7 @@ def pull_visibility(out, budget):
     # Access can change, so each run asks again: a cache of its own, emptied first.
     cache = Path(out) / "raw" / "http-visibility"
     shutil.rmtree(cache, ignore_errors=True)
-    client = Client(cache, budget, anonymous=True)
+    client = Client(cache, budget)
     homes = sorted({home_of(json.loads(path.read_text())) for path in (Path(out) / "raw" / "items").glob("*/*/*.json")})
     seen = {}
     for start in range(0, len(homes), 10):

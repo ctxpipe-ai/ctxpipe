@@ -3,13 +3,12 @@
 The GitLab twin of OrgBench (ADR-075) keeps what the vendor API returns. This
 module makes each read once: it writes the body and the paging headers of each
 response to one file under CACHE (named by the hash of the URL), so a second run
-makes no request. A token in GITLAB_TOKEN (scope `read_api`) is optional: the
-anonymous limit of gitlab.com is 60 requests an hour for each IP
-(`unauthenticated_traffic_per_ip`, the window ends on the hour) and 500 a
-minute (`throttle_unauthenticated_api`). A 429 says how long to wait.
-The cache key does not hold the token, so a run with a token reuses the
-anonymous reads. A token can also read confidential items and internal notes:
-the freeze (`mine_gitlab.py`) and the miner (`mine_gitlab_tasks.py`) leave them out.
+makes no request. The client is anonymous only (CTO decision, 5 Dec 2026: the
+data is public): it sends no token, and it stops when GITLAB_TOKEN is set, so
+each saved answer holds only what the public sees. The anonymous limit of
+gitlab.com is 60 requests an hour for each IP (`unauthenticated_traffic_per_ip`,
+the window ends on the hour) and 500 a minute (`throttle_unauthenticated_api`).
+A 429 says how long to wait.
 """
 
 import hashlib
@@ -37,19 +36,18 @@ class TryLater(Exception):
 
 
 class Client:
-    def __init__(self, cache, budget=None, anonymous=False):
+    def __init__(self, cache, budget=None):
+        if os.environ.get("GITLAB_TOKEN"):
+            raise SystemExit("gitlab_api: GITLAB_TOKEN is set, but the GitLab pull is anonymous only; unset it")
         self.cache = Path(cache)
         self.cache.mkdir(parents=True, exist_ok=True)
         self.last = 0.0
         self.requests = 0
-        # Stop the run after this many requests: without a token, keep below
-        # the hourly limit of this IP and leave a part of it to other callers.
+        # Stop the run after this many requests: keep below the hourly limit
+        # of this IP and leave a part of it to other callers.
         self.budget = budget
         self.lock = threading.Lock()
         self.headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
-        # `anonymous`: a check of what the public sees never sends the token.
-        if os.environ.get("GITLAB_TOKEN") and not anonymous:
-            self.headers["Authorization"] = f"Bearer {os.environ['GITLAB_TOKEN']}"
 
     def _fetch(self, url, data=None, fresh=False):
         """`fresh`: ask the API even when the cache has the read (the answer replaces it)."""

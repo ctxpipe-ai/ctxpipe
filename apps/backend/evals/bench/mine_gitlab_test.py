@@ -109,26 +109,32 @@ class FakeResponse:
 
 
 class ConfidentialTest(unittest.TestCase):
-    def test_the_confidential_step_reads_each_flag_again_and_leaves_out_an_item_gitlab_no_longer_shows(self):
+    def test_the_confidential_step_gives_each_item_its_fresh_flag(self):
         with tempfile.TemporaryDirectory() as out:
             folder = Path(out) / "raw/items/work_items/gitlab-org__charts__gitlab"
             folder.mkdir(parents=True)
-            for iid in ("1", "2"):
-                item = {"iid": iid, "confidential": False, "namespace": {"fullPath": PATH}}
+            for iid, confidential in (("1", False), ("2", False), ("3", True)):
+                item = {"iid": iid, "confidential": confidential, "namespace": {"fullPath": PATH}}
                 (folder / f"{iid}.json").write_text(json.dumps(item))
             asked = []
 
             def gitlab(request, timeout):
-                asked.append(json.loads(request.data)["variables"])
-                # Item 2 became confidential: the anonymous reader no longer gets it.
-                return FakeResponse({"data": {"project": {"workItems": {"nodes": [{"iid": "1", "confidential": False}]}}}})
+                asked.append((json.loads(request.data)["variables"], request.has_header("Authorization")))
+                # Item 2 became confidential: the anonymous reader no longer gets it. Item 3 is public again.
+                nodes = [{"iid": "1", "confidential": False}, {"iid": "3", "confidential": False}]
+                return FakeResponse({"data": {"project": {"workItems": {"nodes": nodes}}}})
 
             with mock.patch("urllib.request.urlopen", gitlab):  # the network, not our code
                 counts = mine_gitlab.recheck_confidential(Puller(out, budget=5))
-            self.assertEqual(asked, [{"iids": ["1", "2"], "path": PATH}])
-            self.assertEqual(counts, {"checked": 2, "confidential now (left out)": 1})
-            flags = {iid: json.loads((folder / f"{iid}.json").read_text())["confidential"] for iid in ("1", "2")}
-            self.assertEqual(flags, {"1": False, "2": True})
+            self.assertEqual(asked, [({"iids": ["1", "2", "3"], "path": PATH}, False)])
+            self.assertEqual(counts, {"checked": 3, "confidential now (left out)": 1, "public again": 1})
+            flags = {iid: json.loads((folder / f"{iid}.json").read_text())["confidential"] for iid in ("1", "2", "3")}
+            self.assertEqual(flags, {"1": False, "2": True, "3": False})
+
+    def test_the_pull_stops_when_a_token_is_set(self):
+        with tempfile.TemporaryDirectory() as out, mock.patch.dict(os.environ, {"GITLAB_TOKEN": "a-token"}):
+            with self.assertRaisesRegex(SystemExit, "anonymous only"):
+                Puller(out, budget=5)
 
     def test_the_freeze_and_the_miner_refuse_items_newer_than_the_confidential_step(self):
         with tempfile.TemporaryDirectory() as out:
