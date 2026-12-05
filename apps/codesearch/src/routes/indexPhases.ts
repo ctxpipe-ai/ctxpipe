@@ -1,6 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi"
 import { createRoute, z } from "@hono/zod-openapi"
-import { HTTPException } from "hono/http-exception"
 
 import type { AppEnv } from "../app/env.js"
 import { checkoutKeyFromAuth, indexCheckoutFromAuth } from "../auth/jwt.js"
@@ -693,7 +692,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
       auth.workspaceId !== undefined ||
       auth.sub !== `repo:${repoId}`
     )
-      throw new HTTPException(403, { message: "Access denied" })
+      return c.json({ error: "Access denied" }, 403)
     const run = scipPhaseRuns.get(
       scipPhaseKey(auth.orgId, repoId, checkoutKeyFromAuth(auth, repoId), lang),
     )

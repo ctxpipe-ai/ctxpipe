@@ -43,6 +43,9 @@ type App = {
   request: (path: string, init?: RequestInit) => Response | Promise<Response>
 }
 let app: App
+let codesearch: ReturnType<
+  typeof import("../../../codesearch/src/app/app.js").createApp
+>
 let checkoutPath: (orgId: string, repoId: string, key: string) => string
 
 async function token(claims: Parameters<typeof signUpstreamJwt>[0]["claims"]) {
@@ -88,26 +91,28 @@ beforeAll(async () => {
   initLogger({ silent: true })
   await mkdir(join(data, "zoekt-index"), { recursive: true })
   const { createApp } = await import("../../../codesearch/src/app/app.js")
-  const { runDirect } =
-    await import("../../../codesearch/src/test/directSandbox.js")
-  const { useSandboxRunner } =
-    await import("../../../codesearch/src/domain/sandbox/checkoutSandbox.js")
   const paths =
     await import("../../../codesearch/src/domain/repositories/paths.js")
   checkoutPath = paths.repoCheckoutPath
-  useSandboxRunner(runDirect)
-  app = createApp({
+  codesearch = createApp({
     DATABASE_URL: databaseUrl,
     AUTH_SECRET: process.env.AUTH_SECRET,
     PORT: 0,
     NODE_ENV: "test",
   })
+  // The real app owns its pool; this test-only route closes it at the end.
+  codesearch.get("/__test/close", async (c) => {
+    await c.get("db")?.$client.end()
+    return c.text("closed")
+  })
+  app = codesearch
 })
 
 afterAll(async () => {
   await withOrgDbContext(orgId, (db) =>
     db.delete(repositories).where(eq(repositories.orgId, orgId)),
   )
+  await codesearch.request("/__test/close")
   await closeDb()
   await rm(data, { recursive: true, force: true })
   vi.unstubAllEnvs()
