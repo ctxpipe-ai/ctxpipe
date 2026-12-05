@@ -7,7 +7,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -587,16 +586,18 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     join(bench, "stack", "state"),
     `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1 volume-1\nkey=${twin.ctxOrg} volume-1\nindexed=${twin.ctxOrg} volume-1 volume-1 volume-1\n`,
   )
-  // The Harbor environment of the host: a Python 3.11 or newer, and the
-  // stand-in harbor next to it (run.py starts the harbor of its Python).
-  const bin = join(bench, "venv", "bin")
-  mkdirSync(bin, { recursive: true })
-  const python = spawnSync(
-    "python3",
-    ["-c", "import sys; print(sys.executable)"],
-    { encoding: "utf8" },
-  ).stdout.trim()
-  symlinkSync(python, join(bin, "python"))
+  // The Harbor environment of the host: a venv of a Python 3.11 or newer, as
+  // the uv venv of a host, and the stand-in harbor in it. run.py starts the
+  // harbor next to sys.executable. Only a venv keeps sys.executable in its
+  // bin folder: a framework Python (Homebrew) resolves a bare link to its
+  // own folder.
+  const venv = join(bench, "venv")
+  const made = spawnSync("python3", ["-m", "venv", "--without-pip", venv], {
+    encoding: "utf8",
+  })
+  assert.equal(made.status, 0, made.stderr)
+  const bin = join(venv, "bin")
+  const python = join(bin, "python")
   // The corpus view of the twin (corpus.py): the CTX arm mounts the
   // checkouts of each question from it, so the smoke tier fetches no
   // repository.
