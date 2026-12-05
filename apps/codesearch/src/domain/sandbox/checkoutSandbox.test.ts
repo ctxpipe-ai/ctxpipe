@@ -61,9 +61,7 @@ function sandbox(
   const hold = () => {
     let lock = held.get(lockPath)
     if (!lock) {
-      lock = createVolumeLock(lockPath, (reason) => {
-        throw new Error(reason)
-      }).lock()
+      lock = createVolumeLock(lockPath).lock()
       held.set(lockPath, lock)
     }
     return lock
