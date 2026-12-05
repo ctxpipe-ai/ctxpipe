@@ -523,7 +523,7 @@ it(
 )
 
 it(
-  "ends a Go module that needs a module it cannot download fast, with no download attempt",
+  "ends fast a Go module that requires a module in no cache",
   { timeout: 120_000 },
   async () => {
     const started = Date.now()

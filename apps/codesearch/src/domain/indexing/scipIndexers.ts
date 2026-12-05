@@ -126,7 +126,7 @@ export const SCIP_INDEXER_ARGV: Readonly<
  * SCIP slot and, while it runs, no git network command runs (ADR-079,
  * decision 7): so no clone of any repository starts until it ends. Each
  * limit is about 3 times the p99 of `scip.indexer.process` in production for
- * the 14 days before the go-live of the new data folder, from 2 to 10
+ * the 14 days before the new data folder was in use, from 2 to 10
  * minutes. A job past its limit ends through the wrapper and is a skip with
  * the reason `timeout`. Go writes its build cache for each package, so the
  * next run starts from the part that this run built.
@@ -146,7 +146,7 @@ export const SCIP_JOB_TIMEOUT_MS: Readonly<Record<ScipIndexerId, number>> = {
 }
 
 /** A SCIP indexer job that ran past its wall-clock limit. */
-export class ScipJobTimeoutError extends Error {
+class ScipJobTimeoutError extends Error {
   constructor(indexerId: ScipIndexerId, timeoutMs: number) {
     super(
       `SCIP indexer "${indexerId}" did not finish in ${timeoutMs} ms, so it was stopped`,
@@ -332,6 +332,7 @@ async function runIndexerSubprocess(
     outputDir: jobDir,
   })
 
+  const timeoutMs = SCIP_JOB_TIMEOUT_MS[input.indexerId]
   let result: SandboxResult
   try {
     result = await withJobHeartbeat(input.indexerId, () =>
@@ -351,7 +352,7 @@ async function runIndexerSubprocess(
             : {}),
         },
         rssLimitMb: input.rssLimitMb,
-        timeoutMs: SCIP_JOB_TIMEOUT_MS[input.indexerId],
+        timeoutMs,
       }),
     )
     await moveOutputsBack(outputs)
@@ -365,30 +366,28 @@ async function runIndexerSubprocess(
   }
 
   const { exitCode, stdout, stderr } = result
+  const outcome = result.timedOut
+    ? "timeout"
+    : result.overMemoryLimit
+      ? "memory"
+      : exitCode === 0
+        ? "ok"
+        : "exit"
   span.setAttributes({
     "process.exit.code": exitCode,
     // The peak memory of the job, for the ingestion profile.
     "scip.process.max_rss_mb": Math.round(result.peakRssMb),
     // The production check counts the jobs that ran past their limit.
-    "scip.process.outcome": result.timedOut
-      ? "timeout"
-      : result.overMemoryLimit
-        ? "memory"
-        : exitCode === 0
-          ? "ok"
-          : "exit",
+    "scip.process.outcome": outcome,
   })
-  if (result.timedOut) {
+  if (outcome === "timeout") {
     tryEmitIndexEvent("codesearch.index.scip.timeout", {
       indexerId: input.indexerId,
-      timeoutMs: SCIP_JOB_TIMEOUT_MS[input.indexerId],
+      timeoutMs,
     })
-    throw new ScipJobTimeoutError(
-      input.indexerId,
-      SCIP_JOB_TIMEOUT_MS[input.indexerId],
-    )
+    throw new ScipJobTimeoutError(input.indexerId, timeoutMs)
   }
-  if (result.overMemoryLimit) {
+  if (outcome === "memory") {
     tryEmitIndexEvent("codesearch.index.memory_exceeded", {
       indexerId: input.indexerId,
       rssLimitMb: input.rssLimitMb,
