@@ -54,14 +54,14 @@ async function token(claims: Parameters<typeof signUpstreamJwt>[0]["claims"]) {
 const get = (path: string, bearer: string) =>
   codesearch.request(path, { headers: { Authorization: `Bearer ${bearer}` } })
 
-const post = (path: string, bearer: string, body: unknown) =>
+const post = (path: string, bearer: string, body?: unknown) =>
   codesearch.request(path, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${bearer}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
 
 let seeded = 0
@@ -125,7 +125,7 @@ afterAll(async () => {
 describe("the token checks of the codesearch routes of a repository", () => {
   /** The index token of the backend for `id`, in `org`. */
   const indexToken = (org: string, id: string) =>
-    token({ sub: `repo:${id}`, orgId: org, principal: "service" })
+    token({ sub: `repo-index:${id}`, orgId: org, principal: "service" })
 
   /** The status of a SCIP run, when it is no longer running. */
   async function settled(id: string, bearer: string) {
@@ -158,9 +158,11 @@ describe("the token checks of the codesearch routes of a repository", () => {
     for (const bearer of [
       // A user of the organization.
       await token({ sub: "user_reader", orgId, principal: "user" }),
+      // The read token of the backend for the repository.
+      await token({ sub: `repo:${id}`, orgId, principal: "service" }),
       // A Workspace token that links the repository.
       await token({
-        sub: `repo:${id}`,
+        sub: `repo-index:${id}`,
         orgId,
         principal: "service",
         workspaceId: "ws_reader",
@@ -244,13 +246,12 @@ describe("the token checks of the codesearch routes of a repository", () => {
     const response = await post(
       `/${id}/purge`,
       await token({
-        sub: `repo:${id}`,
+        sub: `repo-purge:${id}`,
         orgId,
         principal: "service",
         workspaceId: "ws_reader",
         workspaceRepositoryIds: [id],
       }),
-      { zoektRepoId: 7 },
     )
     expect(response.status).toBe(403)
     await expect(stat(checkout)).resolves.toBeDefined()
@@ -260,20 +261,35 @@ describe("the token checks of the codesearch routes of a repository", () => {
     const id = await seedRepository()
     const checkout = checkoutPath(orgId, id, `rev:${sha}`)
     await mkdir(checkout, { recursive: true })
-    const purge = async (claims: Parameters<typeof token>[0]) =>
-      (await post(`/${id}/purge`, await token(claims), { zoektRepoId: 7 }))
-        .status
+    // The backend marks the row `unindexing` before it purges.
+    await withOrgDbContext(orgId, (db) =>
+      db
+        .update(repositories)
+        .set({ indexingStatus: "unindexing" })
+        .where(eq(repositories.id, id)),
+    )
+    const purge = async (claims: Parameters<typeof token>[0]) => {
+      const response = await post(`/${id}/purge`, await token(claims))
+      return response.status === 200
+        ? 200
+        : { status: response.status, body: await response.json() }
+    }
     for (const claims of [
       // The read token of another repository of the organization.
       { sub: "repo:repo_other", orgId, principal: "service" as const },
-      // The read and index token of this repository.
+      // The read token of this repository.
       { sub: `repo:${id}`, orgId, principal: "service" as const },
+      // The index token of this repository.
+      { sub: `repo-index:${id}`, orgId, principal: "service" as const },
       // A user of the organization.
       { sub: "user_reader", orgId, principal: "user" as const },
       // The purge token of another repository.
       { sub: "repo-purge:repo_other", orgId, principal: "service" as const },
     ]) {
-      expect(await purge(claims)).toBe(403)
+      expect(await purge(claims)).toEqual({
+        status: 403,
+        body: { error: "Access denied" },
+      })
     }
     await expect(stat(checkout)).resolves.toBeDefined()
     expect(
@@ -282,33 +298,63 @@ describe("the token checks of the codesearch routes of a repository", () => {
     await expect(stat(checkout)).rejects.toThrow()
   })
 
-  it("starts an index write only for the index token of that repository", async () => {
+  it("answers each route under /index only for the index token of that repository", async () => {
     const id = await seedRepository()
-    const routes: Array<[string, unknown]> = [
-      ["index", {}],
-      ["index/clone-checkout", {}],
-      ["index/zoekt", {}],
-      ["index/detect-languages", { ingestMode: "full" }],
-      ["index/scip/typescript", { detectedLanguages: ["typescript"] }],
-      ["index/merge-scip", { detectedLanguages: ["typescript"] }],
-    ]
-    const write = async (
-      path: string,
-      body: unknown,
-      claims: Parameters<typeof token>[0],
-    ) => (await post(`/${id}/${path}`, await token(claims), body)).status
-    for (const [path, body] of routes) {
+    // Each handler of the app with an `index` path segment. The one token
+    // check is the middleware on `/:repoId/index/*`, so a handler that is
+    // registered under another path fails here. Hono lists a route once for
+    // each of its handlers.
+    const routes = [
+      ...new Set(
+        codesearch.routes
+          .filter(
+            (route) =>
+              route.method !== "ALL" && route.path.split("/").includes("index"),
+          )
+          .map((route) => `${route.method} ${route.path}`),
+      ),
+    ].sort()
+    expect(routes).toEqual([
+      "GET /:repoId/index/scip/:lang",
+      "POST /:repoId/index",
+      "POST /:repoId/index/clone-checkout",
+      "POST /:repoId/index/detect-languages",
+      "POST /:repoId/index/merge-scip",
+      "POST /:repoId/index/scip/:lang",
+      "POST /:repoId/index/zoekt",
+    ])
+    for (const route of routes) {
+      const [method, pattern = ""] = route.split(" ")
+      expect(pattern.startsWith("/:repoId/index")).toBe(true)
+      const path = pattern.replace(":repoId", id).replace(":lang", "typescript")
       for (const claims of [
-        // The token of another repository of the organization.
-        { sub: "repo:repo_other", orgId, principal: "service" as const },
+        // The index token of another repository of the organization.
+        { sub: "repo-index:repo_other", orgId, principal: "service" as const },
+        // The read token of this repository.
+        { sub: `repo:${id}`, orgId, principal: "service" as const },
         // A user of the organization.
         { sub: "user_reader", orgId, principal: "user" as const },
         // The purge token of this repository.
         { sub: `repo-purge:${id}`, orgId, principal: "service" as const },
       ]) {
-        expect([path, await write(path, body, claims)]).toEqual([path, 403])
+        const bearer = await token(claims)
+        const response =
+          method === "GET"
+            ? await get(path, bearer)
+            : await post(path, bearer, {})
+        expect([method, path, response.status, await response.json()]).toEqual([
+          method,
+          path,
+          403,
+          { error: "Access denied" },
+        ])
       }
     }
+    const write = async (
+      path: string,
+      body: unknown,
+      claims: Parameters<typeof token>[0],
+    ) => (await post(`/${id}/${path}`, await token(claims), body)).status
     // The index token of this repository passes the check; the phase then
     // fails on the missing checkout or the remote, not with 403.
     expect(
@@ -316,7 +362,7 @@ describe("the token checks of the codesearch routes of a repository", () => {
         "index/zoekt",
         {},
         {
-          sub: `repo:${id}`,
+          sub: `repo-index:${id}`,
           orgId,
           principal: "service",
         },

@@ -212,6 +212,7 @@ for the next try.
    data, which ctxpipe no longer uses:
 
    ```bash
+   node scripts/ensure-codesearch-data-token.mjs
    docker compose --profile deploy build --pull
    docker compose --profile deploy up -d --remove-orphans
    ```

@@ -82,7 +82,7 @@ async function main(argv: string[]): Promise<void> {
         )
         continue
       }
-      await enqueueRepositoryIngestionWorkflow(
+      const queued = await enqueueRepositoryIngestionWorkflow(
         {
           repositoryId: repository.id,
           orgId,
@@ -91,7 +91,9 @@ async function main(argv: string[]): Promise<void> {
         },
         log,
       )
-      process.stdout.write(`enqueued ${repository.id} ${repository.name}\n`)
+      process.stdout.write(
+        `${queued ? "enqueued" : "skipped, being deleted:"} ${repository.id} ${repository.name}\n`,
+      )
     }
     process.stdout.write(
       `${JSON.stringify({ orgId, selected: selected.length, dryRun, errors })}\n`,

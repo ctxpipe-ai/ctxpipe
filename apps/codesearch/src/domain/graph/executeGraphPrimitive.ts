@@ -1,5 +1,5 @@
 import { readFile, stat } from "node:fs/promises"
-import { resolve } from "node:path"
+import { relative, resolve } from "node:path"
 
 import { decodeScipField, scipIndexFields } from "./scipProto.js"
 
@@ -125,6 +125,15 @@ type LoadIndexResult = { index?: ScipIndex; missing: boolean }
 const indexCache = new Map<string, CacheEntry>()
 const inFlightIndexLoads = new Map<string, Promise<LoadIndexResult>>()
 let indexCacheWeight = 0
+
+/**
+ * The path of a SCIP document relative to the checkout. A result holds no
+ * path of the cache, so it does not show the scope folder of the
+ * repository. A document outside the checkout gives a path with `..`.
+ */
+function checkoutPath(repoPath: string, documentPath: string): string {
+  return relative(repoPath, resolve(repoPath, documentPath))
+}
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error
@@ -508,11 +517,11 @@ function symbolResult(
     kind: kindName(info?.kind ?? 0),
     ...(occurrence
       ? {
-          file_path: resolve(repoPath, occurrence.documentPath),
+          file_path: checkoutPath(repoPath, occurrence.documentPath),
           range: rangeResult(occurrence.range),
         }
       : info?.documentPath
-        ? { file_path: resolve(repoPath, info.documentPath) }
+        ? { file_path: checkoutPath(repoPath, info.documentPath) }
         : {}),
     ...(info?.documentation.length
       ? { documentation: info.documentation }
@@ -548,14 +557,17 @@ function directCallees(
     rows.push({
       caller: displayName(index, caller.symbol),
       caller_symbol: caller.symbol,
-      caller_file_path: resolve(repoPath, caller.documentPath),
+      caller_file_path: checkoutPath(repoPath, caller.documentPath),
       called: displayName(index, reference.symbol),
       called_symbol: reference.symbol,
-      call_file_path: resolve(repoPath, reference.documentPath),
+      call_file_path: checkoutPath(repoPath, reference.documentPath),
       call_range: rangeResult(reference.range),
       ...(calleeDefinition
         ? {
-            called_file_path: resolve(repoPath, calleeDefinition.documentPath),
+            called_file_path: checkoutPath(
+              repoPath,
+              calleeDefinition.documentPath,
+            ),
           }
         : {}),
     })
@@ -738,10 +750,10 @@ export async function executeScipGraphQuery(
       rows.push({
         caller: displayName(index, caller.symbol),
         caller_symbol: caller.symbol,
-        caller_file_path: resolve(payload.repoPath, caller.documentPath),
+        caller_file_path: checkoutPath(payload.repoPath, caller.documentPath),
         called: displayName(index, reference.symbol),
         called_symbol: reference.symbol,
-        call_file_path: resolve(payload.repoPath, reference.documentPath),
+        call_file_path: checkoutPath(payload.repoPath, reference.documentPath),
         call_range: rangeResult(reference.range),
       })
     }
@@ -819,7 +831,7 @@ export async function executeScipGraphQuery(
       return {
         symbol: target.symbol,
         symbol_name: displayName(index, target.symbol),
-        file_path: resolve(payload.repoPath, target.documentPath),
+        file_path: checkoutPath(payload.repoPath, target.documentPath),
         range: rangeResult(target.range),
         scope_type: enclosing
           ? kindName(index.symbols.get(enclosing.symbol)?.kind ?? 0)

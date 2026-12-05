@@ -105,9 +105,12 @@ export class TaskDefinitionsConstruct extends Construct {
       {
         memoryLimitMiB: props.sizeProfile.tasks.codesearch.memoryLimitMiB,
         cpu: props.sizeProfile.tasks.codesearch.cpu,
+        // A new role for the data of layout 3 (CTX-1898).
+        taskRole: new iam.Role(this, "CodesearchTaskRoleV3", {
+          assumedBy: new iam.ServicePrincipal("ecs-tasks.amazonaws.com"),
+        }),
       },
     )
-
     if (
       props.resolvedModel.kind === "bedrock" &&
       props.resolvedModel.taskRolePolicy
@@ -146,7 +149,7 @@ export class TaskDefinitionsConstruct extends Construct {
         },
       },
     })
-    props.dataPlane.codesearchFileSystem.grantReadWrite(codesearchTask.taskRole)
+    // Only through the access point: no grant of the file system root.
     codesearchTask.taskRole.addToPrincipalPolicy(
       new iam.PolicyStatement({
         // ClientRootAccess: the root broker changes the owners of the files
@@ -327,6 +330,10 @@ export class TaskDefinitionsConstruct extends Construct {
         CODESEARCH_INDEX_PIPELINE_CONCURRENCY: String(
           props.sizeProfile.concurrency.codesearchIndexPipelineConcurrency,
         ),
+        // A value of the deploy that no writer before it could know: the
+        // layout reset trusts only a layout file that holds it (CTX-1898).
+        CODESEARCH_DATA_TOKEN:
+          props.dataPlane.codesearchAccessPoint.accessPointId,
         ...otelExportEnvironment(
           otelEndpoint,
           otelResourceAttributes,

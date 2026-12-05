@@ -4,8 +4,9 @@
  * (`INDEXER_CACHE_DIR`), and the job folders beside the checkouts in the
  * repository cache. No repository shares a cache or a temp folder with another.
  *
- * - `<orgId>/<repoId>/cache/` keeps the Go, npm, XDG and home caches of the
- *   repository across runs.
+ * - `<scope name>/cache/` keeps the Go, npm, XDG and home caches of the
+ *   repository across runs, until the layout reset empties the full data
+ *   volume.
  * - The job folder of one indexer run is `jobs/<uuid>/` beside the checkouts
  *   of the repository, in the repository cache (`repositoryJobsDir`). Its
  *   `tmp/` folder is the temp folder of the run. The job folder is removed
@@ -18,14 +19,10 @@ import { randomUUID } from "node:crypto"
 import { mkdir, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
 
-import { repositoryJobsDir } from "../../config/paths.js"
+import { indexerCacheDirOf, scopeDirs } from "../../config/paths.js"
 import { runBrokerCommand } from "../../utils/brokerSpawn.js"
-import {
-  DEFAULT_ROOTS,
-  repositoryScopes,
-  type ScopeRoots,
-} from "../repositories/scopeLayout.js"
-import { removeJobTrees } from "../sandbox/ownership.js"
+import { DEFAULT_ROOTS, repositoryScopes } from "../repositories/scopeLayout.js"
+import { giveBackToRoot, removeJobTrees } from "../sandbox/ownership.js"
 
 /**
  * Remove a tree. A job can make a tree deeper than `PATH_MAX`, which a
@@ -110,28 +107,16 @@ export async function withIndexerJobDir<T>(
   }
 }
 
-/**
- * At startup: remove the job folders that a crash left behind, and the
- * folders of the earlier layouts: one cache that all repositories shared, and
- * job folders in the indexer cache.
- */
+/** At startup: remove the job folders that a crash left behind. */
 export async function removeIndexerJobDirs(
-  roots: ScopeRoots = DEFAULT_ROOTS,
+  repoCacheDir: string = DEFAULT_ROOTS.repoCacheDir,
 ): Promise<void> {
-  const cacheRoot = roots.indexerCacheDir
-  await mkdir(cacheRoot, { recursive: true })
-  // No org id has one of these names (an org id starts with `org_`). Remove
-  // this list and the `jobs` of the indexer cache after the clean start of
-  // ADR-079 (CTX-1898), which empties the data volume.
-  for (const shared of ["go", "go-build", "npm", "xdg", "runs"]) {
-    await removeTree(join(cacheRoot, shared))
+  const roots = {
+    repoCacheDir,
+    indexerCacheDir: indexerCacheDirOf(repoCacheDir),
   }
-  for (const { orgId, repoId } of await repositoryScopes(cacheRoot)) {
-    await removeTree(join(cacheRoot, orgId, repoId, "jobs"))
-  }
-  for (const { orgId, repoId } of await repositoryScopes(roots.repoCacheDir)) {
-    await removeTree(repositoryJobsDir(orgId, repoId, roots.repoCacheDir))
-  }
+  for (const name of await repositoryScopes(repoCacheDir))
+    await removeTree(scopeDirs(name, roots).jobs)
 }
 
 /**
@@ -145,16 +130,28 @@ export async function boundIndexerCache(
 ): Promise<{ bytes: number; removed: number }> {
   await mkdir(cacheRoot, { recursive: true })
   const caches: { path: string; bytes: number; usedMs: number }[] = []
-  for (const { orgId, repoId } of await repositoryScopes(cacheRoot)) {
-    const path = join(cacheRoot, orgId, repoId, "cache")
+  for (const name of await repositoryScopes(cacheRoot)) {
+    // Only the indexer root matters here: the cache of the scope.
+    const path = scopeDirs(name, {
+      repoCacheDir: cacheRoot,
+      indexerCacheDir: cacheRoot,
+    }).cache
     const usedMs = await stat(path).then(
       (stats) => stats.mtimeMs,
       () => undefined,
     )
     if (usedMs === undefined) continue
     // `du` is much faster than a walk in JavaScript over a large module cache.
-    // The cache is its cwd: no id in argv (ADR-079, decision 7).
-    const stdout = await runBrokerCommand(["du", "-sk", "."], path)
+    // The cache is its cwd: no id in argv (ADR-079, decision 7). Root has no
+    // DAC override, so it cannot read a folder that a job left closed: the
+    // wrapper gives the tree back to root first, and takes each folder.
+    const stdout = await runBrokerCommand(["du", "-sk", "."], path).catch(
+      async (error: unknown) => {
+        if (process.getuid?.() !== 0) throw error
+        await giveBackToRoot([path])
+        return runBrokerCommand(["du", "-sk", "."], path)
+      },
+    )
     caches.push({ path, bytes: Number.parseInt(stdout, 10) * 1024, usedMs })
   }
   const bytes = caches.reduce((sum, cache) => sum + cache.bytes, 0)

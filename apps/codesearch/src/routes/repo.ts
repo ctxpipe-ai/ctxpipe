@@ -7,11 +7,12 @@ import type { AppEnv } from "../app/env.js"
 import {
   checkoutKeyFromAuth,
   indexCheckoutFromAuth,
-  isBackendTokenFor,
+  isRepositoryOperationToken,
   workspaceLinksRepository,
 } from "../auth/jwt.js"
 import {
   tryWithRepositoryPurgeOperation,
+  withRepositoryIndexOperation,
   withRepositoryPurgeOperation,
 } from "../domain/indexing/indexConcurrency.js"
 import { cloneAndIndexRepository } from "../domain/indexing/service.js"
@@ -49,9 +50,11 @@ import {
 } from "../observability/logger.js"
 import { repositoryGitRemote } from "../utils/git.js"
 import {
+  indexTokenDeniedResponse,
   repositoryNotFoundBody,
   repositoryNotFoundResponse,
   repositoryOrPathNotFoundResponse,
+  tokenDeniedBody,
 } from "./errorBody.js"
 import { registerIndexPhaseRoutes } from "./indexPhases.js"
 import { plainGitRemoteSchema } from "./plainGitRemoteSchema.js"
@@ -88,14 +91,6 @@ const indexRequestSchema = z
   })
   .default({})
   .openapi("IndexRequest")
-
-const purgeRequestSchema = z
-  .object({
-    zoektRepoId: z.number().int().positive(),
-    /** Required for service principal when the repository row is already gone. */
-    repoName: z.string().min(1).optional(),
-  })
-  .openapi("PurgeRepositoryRequest")
 
 const purgeResponseSchema = z
   .object({ ok: z.literal(true) })
@@ -146,7 +141,7 @@ const indexRoute = createRoute({
       description: "Index triggered",
     },
     404: repositoryNotFoundResponse,
-    403: { description: "Access denied" },
+    403: indexTokenDeniedResponse,
     503: { description: "Database not available" },
     500: { description: "Indexing failed" },
   },
@@ -157,13 +152,6 @@ const purgeRepositoryRoute = createRoute({
   path: "/{repoId}/purge",
   request: {
     params: z.object({ repoId: repoIdParam }),
-    body: {
-      content: {
-        "application/json": {
-          schema: purgeRequestSchema,
-        },
-      },
-    },
   },
   responses: {
     200: {
@@ -175,8 +163,21 @@ const purgeRepositoryRoute = createRoute({
       description: "Disk and index data removed for the repository",
     },
     400: { description: "Invalid request" },
-    404: repositoryNotFoundResponse,
-    403: { description: "Access denied" },
+    403: {
+      description:
+        "Access denied: not the purge token of the repository, or the repository is not in the organization of the token and marked for deletion",
+      content: {
+        "application/json": {
+          schema: z.object({
+            error: z.enum([
+              tokenDeniedBody.error,
+              "Repository is not marked for deletion",
+            ]),
+          }),
+        },
+      },
+    },
+    503: { description: "Database not available" },
   },
 })
 
@@ -538,41 +539,25 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
   registerIndexPhaseRoutes(app)
 
   app.openapi(purgeRepositoryRoute, async (c) => {
-    const db = c.get("db")
-    if (!db) return c.json({ error: "Database not configured" }, 503)
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    // Only the purge token of the backend for this repository.
-    if (!isBackendTokenFor(auth, `repo-purge:${repoId}`))
-      return c.json({ error: "Access denied" }, 403)
-    const body = c.req.valid("json")
-    if (body.zoektRepoId <= 0) {
-      return c.json({ error: "Invalid zoektRepoId" }, 400)
-    }
+    if (!isRepositoryOperationToken(auth, "repo-purge", repoId))
+      return c.json(tokenDeniedBody, 403)
+    const db = c.get("db")
+    if (!db) return c.json({ error: "Database not configured" }, 503)
+    // The purge waits for each running index operation of the repository.
     return withRepositoryPurgeOperation(repoId, async () => {
+      // The backend marks the row `unindexing`, purges, and then deletes the
+      // row. A purge of a repository that is not in the organization of the
+      // token, or that is not marked for deletion, keeps the data. The data
+      // of each checkout of the repository goes, revision checkouts too.
       const repo = await getAccessibleRepository(db, repoId, auth.orgId)
-      if (repo) {
-        await purgeRepositoryFromDisk({
-          orgId: repo.orgId,
-          repoId: repo.id,
-          repoName: repo.name,
-          zoektRepoId: body.zoektRepoId,
-        })
-        return c.json({ ok: true as const }, 200)
+      if (repo?.indexingStatus !== "unindexing") {
+        return c.json({ error: "Repository is not marked for deletion" }, 403)
       }
-      // After Postgres delete commits, the row is gone. The purge token still
-      // purges disk/shards with the JWT orgId and the name in the body.
-      if (body.repoName) {
-        await purgeRepositoryFromDisk({
-          orgId: auth.orgId,
-          repoId,
-          repoName: body.repoName,
-          zoektRepoId: body.zoektRepoId,
-        })
-        return c.json({ ok: true as const }, 200)
-      }
-      return c.json(repositoryNotFoundBody, 404)
+      await purgeRepositoryFromDisk({ orgId: auth.orgId, repoId })
+      return c.json({ ok: true as const }, 200)
     })
   })
 
@@ -582,8 +567,8 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    if (auth.principal !== "service" || auth.sub !== `repo-gc:${repoId}`)
-      return c.json({ error: "Access denied" }, 403)
+    if (!isRepositoryOperationToken(auth, "repo-gc", repoId))
+      return c.json(tokenDeniedBody, 403)
     const { checkoutKeys, runEndedAt } = c.req.valid("json")
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
@@ -624,7 +609,6 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
           orgId: repo.orgId,
           repoId: repo.id,
           checkoutKey,
-          zoektRepoId: row.zoektRepoId,
         })
         deleted.push({ checkoutKey })
       }
@@ -650,8 +634,8 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
-    if (auth.principal !== "service" || auth.sub !== `repo-gc:${repoId}`)
-      return c.json({ error: "Access denied" }, 403)
+    if (!isRepositoryOperationToken(auth, "repo-gc", repoId))
+      return c.json(tokenDeniedBody, 403)
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
     const result = await tryWithRepositoryPurgeOperation(repoId, async () =>
@@ -688,97 +672,100 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const { repoId } = c.req.valid("param")
     const body = c.req.valid("json")
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
-    const repo = await getAccessibleRepository(db, repoId, auth.orgId)
-    if (!repo) return c.json(repositoryNotFoundBody, 404)
-    const indexable = await getIndexableRepository(
-      db,
-      repoId,
-      auth.orgId,
-      checkoutKey,
-    )
-    if (!indexable) {
-      return c.json(repositoryNotFoundBody, 404)
-    }
-
-    const startMs = Date.now()
-    const baseContext = {
-      repositoryId: repo.id,
-      repoName: indexable.name,
-      zoektRepoId: indexable.zoektRepoId,
-      targetHash: body.targetHash ?? null,
-    }
-
-    try {
-      const result = await withLogger(createLogger(baseContext), async () => {
-        const logger = getLogger()
-        logger.set({ step: "codesearch.index.http.start", ...baseContext })
-        logger.info("codesearch index http start")
-        flushWorkflowLog()
-
-        try {
-          const indexResult = await cloneAndIndexRepository({
-            db,
-            orgId: repo.orgId,
-            repoId: repo.id,
-            repoGitUrl: repo.gitUrl,
-            checkoutKey,
-            clonePath: repoCheckoutPath(repo.orgId, repo.id, checkoutKey),
-            scipIndexPath: scipIndexPath(repo.orgId, repo.id, checkoutKey),
-            githubToken: body.githubToken,
-            plainGit: body.plainGit,
-            zoektRepoId: indexable.zoektRepoId,
-            repoName: indexable.name,
-            repoUrl: indexable.gitUrl,
-            targetHash: body.targetHash,
-            fromHash: body.fromHash,
-          })
-
-          const endLogger = getLogger()
-          endLogger.set({
-            step: "codesearch.index.http.end",
-            ...baseContext,
-            durationMs: Date.now() - startMs,
-            ingestMode: indexResult.ingestMode,
-            changedPathCount: indexResult.changedPaths.length,
-            deletedPathCount: indexResult.deletedPaths.length,
-            renameCount: indexResult.renames.length,
-            targetHash: indexResult.targetHash,
-          })
-          endLogger.info("codesearch index http end")
-          flushWorkflowLog()
-
-          return indexResult
-        } catch (error) {
-          const endLogger = getLogger()
-          endLogger.set({
-            step: "codesearch.index.http.end",
-            durationMs: Date.now() - startMs,
-            error: error instanceof Error ? error.message : String(error),
-            ...baseContext,
-          })
-          endLogger.info("codesearch index http end error")
-          flushWorkflowLog()
-          throw error
-        }
-      })
-
-      return c.json(
-        {
-          ok: true as const,
-          targetHash: result.targetHash,
-          ingestMode: result.ingestMode,
-          changedPaths: result.changedPaths,
-          deletedPaths: result.deletedPaths,
-          renames: result.renames,
-          message: "Repository cloned and indexed",
-        },
-        200,
+    // Read the row under the index lock of the repository, as each phase
+    // route does: a purge waits for this run, and a run that starts after
+    // the mark for deletion finds no indexable repository.
+    return withRepositoryIndexOperation(repoId, async () => {
+      const repo = await getIndexableRepository(
+        db,
+        repoId,
+        auth.orgId,
+        checkoutKey,
       )
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Clone/index execution failed"
-      return c.json({ error: message }, 500)
-    }
+      if (!repo) return c.json(repositoryNotFoundBody, 404)
+
+      const startMs = Date.now()
+      const baseContext = {
+        repositoryId: repo.id,
+        repoName: repo.name,
+        zoektRepoId: repo.zoektRepoId,
+        targetHash: body.targetHash ?? null,
+      }
+
+      try {
+        const result = await withLogger(createLogger(baseContext), async () => {
+          const logger = getLogger()
+          logger.set({ step: "codesearch.index.http.start", ...baseContext })
+          logger.info("codesearch index http start")
+          flushWorkflowLog()
+
+          try {
+            const indexResult = await cloneAndIndexRepository({
+              db,
+              orgId: repo.orgId,
+              repoId: repo.id,
+              repoGitUrl: repo.gitUrl,
+              checkoutKey,
+              clonePath: repoCheckoutPath(repo.orgId, repo.id, checkoutKey),
+              scipIndexPath: scipIndexPath(repo.orgId, repo.id, checkoutKey),
+              githubToken: body.githubToken,
+              plainGit: body.plainGit,
+              zoektRepoId: repo.zoektRepoId,
+              repoName: repo.name,
+              repoUrl: repo.gitUrl,
+              targetHash: body.targetHash,
+              fromHash: body.fromHash,
+            })
+
+            const endLogger = getLogger()
+            endLogger.set({
+              step: "codesearch.index.http.end",
+              ...baseContext,
+              durationMs: Date.now() - startMs,
+              ingestMode: indexResult.ingestMode,
+              changedPathCount: indexResult.changedPaths.length,
+              deletedPathCount: indexResult.deletedPaths.length,
+              renameCount: indexResult.renames.length,
+              targetHash: indexResult.targetHash,
+            })
+            endLogger.info("codesearch index http end")
+            flushWorkflowLog()
+
+            return indexResult
+          } catch (error) {
+            const endLogger = getLogger()
+            endLogger.set({
+              step: "codesearch.index.http.end",
+              durationMs: Date.now() - startMs,
+              error: error instanceof Error ? error.message : String(error),
+              ...baseContext,
+            })
+            endLogger.info("codesearch index http end error")
+            flushWorkflowLog()
+            throw error
+          }
+        })
+
+        return c.json(
+          {
+            ok: true as const,
+            targetHash: result.targetHash,
+            ingestMode: result.ingestMode,
+            changedPaths: result.changedPaths,
+            deletedPaths: result.deletedPaths,
+            renames: result.renames,
+            message: "Repository cloned and indexed",
+          },
+          200,
+        )
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Clone/index execution failed"
+        return c.json({ error: message }, 500)
+      }
+    })
   })
 
   app.openapi(listFilesRoute, async (c) => {

@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { createConnection } from "node:net"
 import { join } from "node:path"
 
@@ -34,13 +42,18 @@ afterAll(async () => {
 })
 
 /**
- * The env of a codesearch child. Its data folders are in `/data`, so the
- * child takes the volume lock of the other test files.
+ * The env of a codesearch child. By default, its data folders are in
+ * `/data`, so the child takes the volume lock of the other test files.
  */
-function childEnv(extra: Record<string, string> = {}) {
-  const repoCache = testDataFolder("repo-cache-real-path")
-  const zoekt = testDataFolder("zoekt-real-path")
-  dataFolders.push(repoCache, zoekt)
+function childEnv(
+  extra: Record<string, string> = {},
+  dirs?: { repoCache: string; zoekt: string },
+) {
+  const { repoCache, zoekt } = dirs ?? {
+    repoCache: testDataFolder("repo-cache-real-path"),
+    zoekt: testDataFolder("zoekt-real-path"),
+  }
+  if (!dirs) dataFolders.push(repoCache, zoekt)
   return {
     PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
     AUTH_SECRET: "trap-auth-secret-that-is-at-least-32-chars",
@@ -132,12 +145,31 @@ process.exit(0)
 }
 
 describe("the start of codesearch", () => {
+  /**
+   * The env of a start, with a data volume of its own. The reset and the
+   * removals of a start walk the folders beside REPO_CACHE_DIR, the indexer
+   * cache too, so in `/data` they would change the folders of other test
+   * files while those run. The lock file of this volume is a hard link of
+   * the volume lock of `/data`: the start still waits for the jobs of the
+   * other test files, and they wait for it.
+   */
+  async function startEnv(port: number) {
+    const volume = testDataFolder("volume-real-path")
+    dataFolders.push(volume)
+    const repoCache = join(volume, "repo-cache")
+    const zoekt = join(volume, "zoekt-index")
+    for (const dir of [repoCache, zoekt]) await mkdir(dir, { mode: 0o711 })
+    await writeFile("/data/.codesearch-lock", "", { flag: "a" })
+    await link("/data/.codesearch-lock", join(volume, ".codesearch-lock"))
+    return childEnv({ PORT: String(port) }, { repoCache, zoekt })
+  }
+
   async function start(prefix: string[]) {
     const port = 39_000 + Math.floor(Math.random() * 1000)
     let listened = false
     const result = await runChild(
       [...prefix, "bun", join(src, "server.ts")],
-      childEnv({ PORT: String(port) }),
+      await startEnv(port),
       async () => (listened ||= await listens(port)),
     )
     return { ...result, listened }

@@ -121,9 +121,6 @@ describe("checkoutKeyFromAuth", () => {
     expect(() => checkoutKeyFromAuth(auth, "repo_linked")).toThrow(
       expect.objectContaining({ status: 403 }),
     )
-    expect(() =>
-      indexCheckoutFromAuth(auth, "repo_linked", "c".repeat(40)),
-    ).toThrow(expect.objectContaining({ status: 403 }))
   })
 
   it.each([

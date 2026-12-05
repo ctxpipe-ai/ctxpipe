@@ -65,22 +65,6 @@ export function checkoutKeyFromAuth(
   return publishedCheckoutKey
 }
 
-/**
- * True for a service token of the backend with the subject `subject` and no
- * Workspace scope: `repo:{id}` for the index of a repository,
- * `repo-purge:{id}` for its purge.
- */
-export function isBackendTokenFor(
-  auth: Pick<VerifiedToken, "principal" | "sub" | "workspaceId">,
-  subject: string,
-): boolean {
-  return (
-    auth.principal === "service" &&
-    auth.workspaceId === undefined &&
-    auth.sub === subject
-  )
-}
-
 /** True when the Workspace token lists `repositoryId` exactly once. */
 export function workspaceLinksRepository(
   auth: Pick<VerifiedToken, "workspaceRepositoryIds">,
@@ -208,20 +192,48 @@ export async function verifyCodesearchJwt(input: {
 }
 
 /**
- * Admit an immutable indexing target before any filesystem or database
- * mutation. Only an ingestion run token or a token with no scope can index;
- * a Workspace token is read-only. The index routes already refuse a Workspace
- * token; this check stays as a second guard.
+ * The operations that change the data of one repository, as the subject of
+ * the service token of the backend: `<operation>:<repositoryId>`.
+ * - `repo-index`: the index phases (the token of an ingestion run carries
+ *   its revision too),
+ * - `repo-purge`: the purge of a deleted repository,
+ * - `repo-gc`: the removal of old checkouts.
+ */
+type RepositoryOperation = "repo-index" | "repo-purge" | "repo-gc"
+
+/**
+ * True for a token of an operation that changes the data of `repositoryId`:
+ * a service token whose subject names the operation and the repository, with
+ * no Workspace scope. Only an index token can carry the revisions of an
+ * ingestion run. Each other token is false, also a token that can read the
+ * repository. The caller still checks the organization of the repository.
+ */
+export function isRepositoryOperationToken(
+  auth: VerifiedToken,
+  operation: RepositoryOperation,
+  repositoryId: string,
+): boolean {
+  const scoped =
+    auth.workspaceId !== undefined ||
+    auth.workspaceRepositoryIds !== undefined ||
+    (operation !== "repo-index" && auth.repositoryRevisions !== undefined)
+  return (
+    auth.principal === "service" &&
+    auth.sub === `${operation}:${repositoryId}` &&
+    !scoped
+  )
+}
+
+/**
+ * The checkout of an index write, after `isRepositoryOperationToken`: the
+ * `rev:<sha>` of an ingestion run token, whose revision must be the target,
+ * or the published checkout.
  */
 export function indexCheckoutFromAuth(
   auth: VerifiedToken,
   repositoryId: string,
   targetHash: string | undefined,
 ): string {
-  if (auth.workspaceId)
-    throw new HTTPException(403, {
-      message: "Workspace scope is read-only",
-    })
   const checkoutKey = checkoutKeyFromAuth(auth, repositoryId)
   const revision = auth.repositoryRevisions?.find(
     (item) => item.repositoryId === repositoryId,

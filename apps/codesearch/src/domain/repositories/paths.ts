@@ -22,7 +22,13 @@ import {
   sep,
 } from "node:path"
 
-import { REPO_CACHE_DIR } from "../../config/paths.js"
+import {
+  INDEXER_CACHE_DIR,
+  REPO_CACHE_DIR,
+  repositoryScopeDir,
+  scopeDirs,
+  scopeName,
+} from "../../config/paths.js"
 
 /** Matches backend `DEFAULT_CHECKOUT_KEY` for the primary branch checkout. */
 export const DEFAULT_CHECKOUT_KEY = "default"
@@ -34,12 +40,15 @@ export const DEFAULT_CHECKOUT_KEY = "default"
  * unshallows.
  */
 export function repoSharedClonePath(orgId: string, repoId: string): string {
-  return `${REPO_CACHE_DIR}/${orgId}/${repoId}/shared.git`
+  return `${repositoryScopeDir(orgId, repoId)}/shared.git`
 }
 
 /** The directory of a repository that holds its checkouts and `.scip` files. */
 export function repoCheckoutsDir(orgId: string, repoId: string): string {
-  return `${REPO_CACHE_DIR}/${orgId}/${repoId}/checkouts`
+  return scopeDirs(scopeName(orgId, repoId), {
+    repoCacheDir: REPO_CACHE_DIR,
+    indexerCacheDir: INDEXER_CACHE_DIR,
+  }).checkouts
 }
 
 /** Git working tree for a given ref checkout. */
@@ -57,7 +66,7 @@ export function scipIndexPath(
   repoId: string,
   checkoutKey: string = DEFAULT_CHECKOUT_KEY,
 ): string {
-  return `${REPO_CACHE_DIR}/${orgId}/${repoId}/checkouts/${checkoutKey}.scip`
+  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutKey}.scip`
 }
 
 /** Language-specific SCIP shard beside the checkout directory. */
@@ -67,7 +76,7 @@ export function scipLangShardPath(
   langId: string,
   checkoutKey: string = DEFAULT_CHECKOUT_KEY,
 ): string {
-  return `${REPO_CACHE_DIR}/${orgId}/${repoId}/checkouts/${checkoutKey}.${langId}.scip`
+  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutKey}.${langId}.scip`
 }
 
 /** True when a repo-relative path has a `.git` segment, in any letter case. */

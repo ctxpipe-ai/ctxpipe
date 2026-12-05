@@ -12,14 +12,16 @@ import { runDirect } from "../../test/directSandbox.js"
 const root = mkdtempSync(join(tmpdir(), "scip-temp-dir-"))
 vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
 
+const { indexerScopeDir, repositoryJobsDir } =
+  await import("../../config/paths.js")
 const { runScipIndexer } = await import("./scipIndexers.js")
 const { useSandboxRunner } = await import("../sandbox/checkoutSandbox.js")
 // The indexers of these tests run directly, not in the checkout sandbox:
 // the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
 useSandboxRunner(runDirect)
 
-const jobsDir = join(root, "repo-cache", "org_a", "repo_a", "jobs")
-const cacheDir = join(root, "indexer-cache", "org_a", "repo_a", "cache")
+const jobsDir = repositoryJobsDir("org_a", "repo_a")
+const cacheDir = join(indexerScopeDir("org_a", "repo_a"), "cache")
 
 afterEach(() => vi.unstubAllGlobals())
 afterAll(async () => {

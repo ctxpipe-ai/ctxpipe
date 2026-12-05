@@ -7,8 +7,8 @@
 //! ```text
 //! uid 160001
 //! group 2000001
-//! read /data/repos/<org>/<repo>/checkouts/default
-//! write /data/indexer-cache/<org>/<repo>/cache
+//! read /data/repo-cache/<scope name>/checkouts/default
+//! write /data/indexer-cache/<scope name>/cache
 //! env PATH=/usr/local/bin:/usr/bin:/bin
 //! ```
 //!

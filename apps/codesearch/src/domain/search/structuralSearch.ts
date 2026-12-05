@@ -241,12 +241,12 @@ async function parseMatch(
   assertWithinCheckout(checkoutPath, matchPath)
   // Drop a .git match, because .git/config can hold a clone token.
   if (hasGitSegment(relative(checkoutPath, matchPath))) return undefined
-  // `scan` adds the fields of its rule; the match is the one of `run`. The
-  // argv gives relative paths, so give `file` as the path in the checkout,
-  // as before.
+  // `scan` adds the fields of its rule; the match is the one of `run`.
+  // `file` is the path in the checkout: a result holds no path of the cache,
+  // so it does not show the scope folder of the repository.
   const match: StructuralSearchMatch = {
     ...(value as StructuralSearchMatch),
-    file,
+    file: relative(checkoutPath, file),
   }
   for (const key of ["ruleId", "severity", "note", "message", "labels"])
     delete match[key]

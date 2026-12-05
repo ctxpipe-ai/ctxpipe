@@ -20,6 +20,7 @@ import {
   INDEXER_CACHE_DIR,
   indexerScopeDir,
   REPO_CACHE_DIR,
+  scopeName,
 } from "../../config/paths.js"
 import { repoCheckoutsDir, repoSharedClonePath } from "./paths.js"
 import {
@@ -60,21 +61,28 @@ afterEach(async () => {
 
 /** A repository with a shared clone and a checkout with a symlink. */
 async function writeRepository(orgId: string, repoId: string): Promise<string> {
-  const scope = join(roots.repoCacheDir, orgId, repoId)
+  const scope = scopeDir(roots.repoCacheDir, orgId, repoId)
   await mkdir(join(scope, "shared.git"), { recursive: true })
   await writeFile(join(scope, "shared.git", "config"), "[core]\n")
   const checkout = join(scope, "checkouts", "default")
   await mkdir(checkout, { recursive: true })
   await writeFile(join(checkout, "README.md"), `${repoId}\n`)
   await symlink("README.md", join(checkout, "link"))
-  await mkdir(join(roots.repoCacheDir, orgId, repoId, "jobs", "j", "tmp"), {
-    recursive: true,
-  })
-  await mkdir(join(roots.indexerCacheDir, orgId, repoId, "cache"), {
+  await mkdir(
+    join(scopeDir(roots.repoCacheDir, orgId, repoId), "jobs", "j", "tmp"),
+    {
+      recursive: true,
+    },
+  )
+  await mkdir(join(scopeDir(roots.indexerCacheDir, orgId, repoId), "cache"), {
     recursive: true,
   })
   return checkout
 }
+
+/** The folder of the scope `<orgId>/<repoId>` in a cache root. */
+const scopeDir = (root: string, orgId: string, repoId: string) =>
+  join(root, scopeName(orgId, repoId, roots.repoCacheDir))
 
 /** Prepare a scope as root, and give its scope gid. */
 async function scopeGid(orgId: string, repoId: string): Promise<number> {
@@ -145,24 +153,14 @@ describe("prepareRepositoryScope", () => {
 
     const gid = await scopeGid("org_a", "repo_a")
 
-    const repo = join(roots.repoCacheDir, "org_a", "repo_a")
-    const cache = join(roots.indexerCacheDir, "org_a", "repo_a")
+    const repo = scopeDir(roots.repoCacheDir, "org_a", "repo_a")
+    const cache = scopeDir(roots.indexerCacheDir, "org_a", "repo_a")
     expect(await owner(roots.repoCacheDir)).toEqual({
       uid: 0,
       gid: 0,
       mode: 0o711,
     })
     expect(await owner(roots.indexerCacheDir)).toEqual({
-      uid: 0,
-      gid: 0,
-      mode: 0o711,
-    })
-    expect(await owner(join(roots.repoCacheDir, "org_a"))).toEqual({
-      uid: 0,
-      gid: 0,
-      mode: 0o711,
-    })
-    expect(await owner(join(roots.indexerCacheDir, "org_a"))).toEqual({
       uid: 0,
       gid: 0,
       mode: 0o711,
@@ -190,18 +188,20 @@ describe("prepareRepositoryScope", () => {
   it("uses the gid that another task claimed for the scope", async () => {
     await writeRepository("org_a", "repo_a")
     const claimed = SCOPE_GID_MIN + 12345
-    await mkdir(join(scopeGidDir(roots), "scopes", "org_a"), {
-      recursive: true,
-    })
+    await mkdir(join(scopeGidDir(roots), "scopes"), { recursive: true })
     await writeFile(
-      join(scopeGidDir(roots), "scopes", "org_a", "repo_a"),
+      join(
+        scopeGidDir(roots),
+        "scopes",
+        scopeName("org_a", "repo_a", roots.repoCacheDir),
+      ),
       `${claimed}\n`,
     )
 
     expect(await scopeGid("org_a", "repo_a")).toBe(claimed)
-    expect((await owner(join(roots.repoCacheDir, "org_a", "repo_a"))).gid).toBe(
-      claimed,
-    )
+    expect(
+      (await owner(scopeDir(roots.repoCacheDir, "org_a", "repo_a"))).gid,
+    ).toBe(claimed)
     expect(await markers()).toEqual([String(claimed)])
   })
 
@@ -213,11 +213,11 @@ describe("prepareRepositoryScope", () => {
       prepareRepositoryScope("org_a", "repo_a", roots),
     ])
     expect(second).toBe(first)
-    expect((await owner(join(roots.repoCacheDir, "org_a", "repo_a"))).gid).toBe(
-      first,
-    )
     expect(
-      (await owner(join(roots.indexerCacheDir, "org_a", "repo_a"))).gid,
+      (await owner(scopeDir(roots.repoCacheDir, "org_a", "repo_a"))).gid,
+    ).toBe(first)
+    expect(
+      (await owner(scopeDir(roots.indexerCacheDir, "org_a", "repo_a"))).gid,
     ).toBe(first)
   })
 
@@ -227,7 +227,7 @@ describe("prepareRepositoryScope", () => {
     const taken = await scopeGid("org_a", "repo_a")
     // As after a restore that keeps the groups of the folders.
     for (const root of [roots.repoCacheDir, roots.indexerCacheDir])
-      await lchown(join(root, "org_b", "repo_b"), 0, taken)
+      await lchown(scopeDir(root, "org_b", "repo_b"), 0, taken)
 
     const gid = await scopeGid("org_b", "repo_b")
 
@@ -237,7 +237,7 @@ describe("prepareRepositoryScope", () => {
 
   it("makes the jobs folder with its owner and mode when it is missing", async () => {
     await writeRepository("org_a", "repo_a")
-    const jobs = join(roots.repoCacheDir, "org_a", "repo_a", "jobs")
+    const jobs = join(scopeDir(roots.repoCacheDir, "org_a", "repo_a"), "jobs")
     await rm(jobs, { recursive: true })
 
     const gid = await scopeGid("org_a", "repo_a")
@@ -246,20 +246,23 @@ describe("prepareRepositoryScope", () => {
   })
 
   it("uses the folder names of the repository path helpers", () => {
+    const name = scopeName("o", "r")
     expect(repoSharedClonePath("o", "r")).toBe(
-      join(REPO_CACHE_DIR, "o", "r", "shared.git"),
+      join(REPO_CACHE_DIR, name, "shared.git"),
     )
     expect(repoCheckoutsDir("o", "r")).toBe(
-      join(REPO_CACHE_DIR, "o", "r", "checkouts"),
+      join(REPO_CACHE_DIR, name, "checkouts"),
     )
-    expect(indexerScopeDir("o", "r")).toBe(join(INDEXER_CACHE_DIR, "o", "r"))
+    expect(indexerScopeDir("o", "r")).toBe(join(INDEXER_CACHE_DIR, name))
   })
 
   it("keeps the gid of a scope after its folders are removed, and gives it to no other scope", async () => {
     await writeRepository("org_a", "repo_a")
     const first = await scopeGid("org_a", "repo_a")
-    await rm(join(roots.repoCacheDir, "org_a", "repo_a"), { recursive: true })
-    await rm(join(roots.indexerCacheDir, "org_a", "repo_a"), {
+    await rm(scopeDir(roots.repoCacheDir, "org_a", "repo_a"), {
+      recursive: true,
+    })
+    await rm(scopeDir(roots.indexerCacheDir, "org_a", "repo_a"), {
       recursive: true,
     })
 
@@ -273,9 +276,12 @@ describe("prepareRepositoryScope", () => {
 
   it("refuses a symlink in place of a folder of the layout", async () => {
     await writeRepository("org_a", "repo_a")
-    const checkouts = join(roots.repoCacheDir, "org_a", "repo_a", "checkouts")
+    const checkouts = join(
+      scopeDir(roots.repoCacheDir, "org_a", "repo_a"),
+      "checkouts",
+    )
     await rm(checkouts, { recursive: true })
-    await symlink(join(roots.repoCacheDir, "org_a"), checkouts)
+    await symlink(roots.indexerCacheDir, checkouts)
 
     await expect(scopeGid("org_a", "repo_a")).rejects.toThrow(/not a folder/)
   })
@@ -285,7 +291,7 @@ describe("closeRepositoryScopes", () => {
   it("closes each scope on disk at startup, also a scope that never ran an indexer job", async () => {
     const victim = await writeRepository("org_b", "repo_never_indexed")
     await writeRepository("org_a", "repo_a")
-    await mkdir(join(roots.indexerCacheDir, "org_c", "repo_cache_only"), {
+    await mkdir(scopeDir(roots.indexerCacheDir, "org_c", "repo_cache_only"), {
       recursive: true,
     })
 
@@ -294,7 +300,7 @@ describe("closeRepositoryScopes", () => {
     const victimGid = (await owner(join(victim, "..", ".."))).gid
     expect(victimGid).toBeGreaterThanOrEqual(SCOPE_GID_MIN)
     expect(
-      await owner(join(roots.indexerCacheDir, "org_c", "repo_cache_only")),
+      await owner(scopeDir(roots.indexerCacheDir, "org_c", "repo_cache_only")),
     ).toMatchObject({ uid: 0, mode: 0o710 })
     const gid = await scopeGid("org_a", "repo_a")
     expect(gid).not.toBe(victimGid)
@@ -322,16 +328,17 @@ describe("closeRepositoryScopes, with lost markers", () => {
     await writeRepository("org_a", "repo_b")
     const claimed = await scopeGid("org_a", "repo_b")
     for (const root of [roots.repoCacheDir, roots.indexerCacheDir])
-      await lchown(join(root, "org_a", "repo_a"), 0, claimed)
+      await lchown(scopeDir(root, "org_a", "repo_a"), 0, claimed)
     for (const marker of await markers())
       await rm(join(scopeGidDir(roots), marker))
 
     await closeRepositoryScopes(roots)
 
-    expect((await owner(join(roots.repoCacheDir, "org_a", "repo_b"))).gid).toBe(
-      claimed,
-    )
-    const gidA = (await owner(join(roots.repoCacheDir, "org_a", "repo_a"))).gid
+    expect(
+      (await owner(scopeDir(roots.repoCacheDir, "org_a", "repo_b"))).gid,
+    ).toBe(claimed)
+    const gidA = (await owner(scopeDir(roots.repoCacheDir, "org_a", "repo_a")))
+      .gid
     expect(gidA).not.toBe(claimed)
     expect(gidA).toBeGreaterThanOrEqual(SCOPE_GID_MIN)
     expect(await markers()).toContain(String(claimed))
@@ -371,7 +378,12 @@ describe("trap: a job of one repository scope and the folders of another", () =>
     expect(
       (await runAsJob(gid, ["stat", "-c", "%F", join(own, "link")])).ok,
     ).toBe(true)
-    const tmp = join(roots.repoCacheDir, "org_a", "repo_a", "jobs", "j", "tmp")
+    const tmp = join(
+      scopeDir(roots.repoCacheDir, "org_a", "repo_a"),
+      "jobs",
+      "j",
+      "tmp",
+    )
     expect((await runAsJob(gid, ["stat", tmp])).ok).toBe(true)
 
     // Another organization, and another repository of the same organization.
@@ -388,25 +400,38 @@ describe("trap: a job of one repository scope and the folders of another", () =>
       }
     }
     for (const path of [
-      join(roots.indexerCacheDir, "org_b", "repo_b", "cache"),
-      join(roots.repoCacheDir, "org_b", "repo_b", "jobs", "j", "tmp"),
-      join(roots.repoCacheDir, "org_a", "repo_a", "shared.git", "config"),
+      join(scopeDir(roots.indexerCacheDir, "org_b", "repo_b"), "cache"),
+      join(scopeDir(roots.repoCacheDir, "org_b", "repo_b"), "jobs", "j", "tmp"),
+      join(
+        scopeDir(roots.repoCacheDir, "org_a", "repo_a"),
+        "shared.git",
+        "config",
+      ),
     ]) {
       const result = await runAsJob(gid, ["stat", path])
       expect(result.ok, path).toBe(false)
       expect(result.output).toMatch(/Permission denied/)
     }
 
-    // It cannot list an organization folder or a cache root.
-    for (const path of [
-      roots.repoCacheDir,
-      roots.indexerCacheDir,
-      join(roots.repoCacheDir, "org_a"),
-      join(roots.repoCacheDir, "org_b"),
+    // It cannot list a cache root, and it cannot read the key of the scope
+    // names, so it cannot learn the folder name of another scope.
+    for (const argv of [
+      ["ls", roots.repoCacheDir],
+      ["ls", roots.indexerCacheDir],
+      ["cat", join(roots.repoCacheDir, ".scope-key")],
     ]) {
-      const result = await runAsJob(gid, ["ls", path])
-      expect(result.ok, path).toBe(false)
+      const result = await runAsJob(gid, argv)
+      expect(result.ok, argv.join(" ")).toBe(false)
       expect(result.output).toMatch(/Permission denied/)
+    }
+    // A name from the ids of another scope names no folder.
+    for (const root of [roots.repoCacheDir, roots.indexerCacheDir]) {
+      const result = await runAsJob(gid, [
+        "stat",
+        join(root, "org_b", "repo_b"),
+      ])
+      expect(result.ok).toBe(false)
+      expect(result.output).toMatch(/No such file/)
     }
   })
 })

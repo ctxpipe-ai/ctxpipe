@@ -33,7 +33,8 @@ afterAll(() => removeJobTrees([repoCache]))
 // A job can make a tree deeper than PATH_MAX. A walk or a removal by path
 // fails on it, so codesearch would exit at each start, for each organization.
 it("recovers and removes a tree deeper than PATH_MAX that a job left, so the next start does not fail", async () => {
-  const jobDir = join(repoCache, "org_start", "repo_deep", "jobs", "2")
+  // The job folder in the scope folder of a repository (64 hex digits).
+  const jobDir = join(repoCache, "d".repeat(64), "jobs", "2")
   const release = await holdVolumeLock()
   await mkdir(jobDir, { recursive: true })
   const made = spawnSync(

@@ -10,7 +10,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DATA="$ROOT/apps/codesearch/.data"
+# v3: a new folder for the cache layout of the checkout sandbox (ADR-079,
+# decision 9). No run of an older codesearch wrote it.
+DATA="$ROOT/apps/codesearch/.data/v3"
 export PATH="$(go env GOPATH 2>/dev/null)/bin:$PATH"
 
 if [[ -z "${AUTH_SECRET:-}" && -f "$ROOT/apps/backend/.env.local" ]]; then
@@ -29,6 +31,8 @@ unset CODESEARCH_TOKEN_PRIVATE_KEY
 
 export ZOEKT_INDEX_DIR="$DATA/zoekt-index"
 export REPO_CACHE_DIR="$DATA/repo-cache"
+# Each start needs a data token. Only host dev writes $DATA.
+export CODESEARCH_DATA_TOKEN="host-dev"
 export ZOEKT_WEBSERVER_URL="http://127.0.0.1:6070"
 export PORT="${PORT:-3001}"
 ZOEKT_HOT="$DATA/zoekt-hot"

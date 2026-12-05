@@ -36,6 +36,7 @@ export async function enqueueFollowUpIfTipAhead(
     },
     log,
   )
+  if (!owner) return { enqueued: false, tipHash: tip.hash }
   return {
     enqueued: true,
     tipHash: tip.hash,

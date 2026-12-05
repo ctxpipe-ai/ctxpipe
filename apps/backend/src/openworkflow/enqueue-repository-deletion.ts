@@ -7,9 +7,6 @@ import { repositoryDeletion } from "./workflows/repository-deletion.js"
 type RepositoryDeletionEnqueueInput = {
   repositoryId: string
   orgId: string
-  /** Optional; helps codesearch purge if prepare resumes after the row is gone. */
-  repoName?: string
-  zoektRepoId?: number
 }
 
 type RepositoryDeletionEnqueueResult = {
@@ -58,10 +55,6 @@ export async function enqueueRepositoryDeletionWorkflow(
       {
         repositoryId: input.repositoryId,
         orgId: input.orgId,
-        ...(input.repoName !== undefined ? { repoName: input.repoName } : {}),
-        ...(input.zoektRepoId !== undefined
-          ? { zoektRepoId: input.zoektRepoId }
-          : {}),
       },
       {
         idempotencyKey: repositoryDeletionIdempotencyKey(

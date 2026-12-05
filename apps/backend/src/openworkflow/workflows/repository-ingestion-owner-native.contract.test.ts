@@ -70,6 +70,7 @@ it(
             },
           },
         )
+        if (!owner) throw new Error("The fixture repository was not admitted")
         const original = await prepareRepositoryIngestionRequest({
           orgId: f.org.id,
           repositoryId: repository.id,

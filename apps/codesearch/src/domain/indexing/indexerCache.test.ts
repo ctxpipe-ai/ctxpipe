@@ -14,6 +14,7 @@ import { promisify } from "node:util"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { scopeName } from "../../config/paths.js"
 import {
   boundIndexerCache,
   indexerCacheEnv,
@@ -33,18 +34,21 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await removeIndexerJobDirs({
-    indexerCacheDir: cacheRoot,
-    repoCacheDir: repoCacheRoot,
-  })
+  await removeIndexerJobDirs(repoCacheRoot)
   await boundIndexerCache(cacheRoot, 0)
   await rm(base, { recursive: true, force: true })
 })
 
+/** The scope folder name of a repository `<orgId>/<repoId>`. */
+const name = (repository: string) => {
+  const [orgId, repoId] = repository.split("/") as [string, string]
+  return scopeName(orgId, repoId, repoCacheRoot)
+}
+
 /** The job folders and the cache of a repository. */
 const scope = (orgId: string, repoId: string) => ({
-  jobsDir: join(repoCacheRoot, orgId, repoId, "jobs"),
-  cacheDir: join(cacheRoot, orgId, repoId, "cache"),
+  jobsDir: join(repoCacheRoot, name(`${orgId}/${repoId}`), "jobs"),
+  cacheDir: join(cacheRoot, name(`${orgId}/${repoId}`), "cache"),
 })
 
 /**
@@ -52,10 +56,11 @@ const scope = (orgId: string, repoId: string) => ({
  * keeps its files and folders read-only), last used `daysAgo` days ago.
  */
 async function writeRepositoryCache(
-  scope: string,
+  repository: string,
   bytes: number,
   daysAgo: number,
 ): Promise<void> {
+  const scope = name(repository)
   const moduleDir = join(cacheRoot, scope, "cache", "go", "pkg", "mod", "m@v1")
   await mkdir(moduleDir, { recursive: true })
   await writeFile(join(moduleDir, "a.go"), Buffer.alloc(bytes))
@@ -65,14 +70,17 @@ async function writeRepositoryCache(
   await utimes(join(cacheRoot, scope, "cache"), time, time)
 }
 
+/** The scope names of the repositories whose cache is there. */
 async function caches(): Promise<string[]> {
   const found: string[] = []
-  for (const org of await readdir(cacheRoot))
-    for (const repo of await readdir(join(cacheRoot, org)))
-      if ((await readdir(join(cacheRoot, org, repo))).includes("cache"))
-        found.push(`${org}/${repo}`)
+  for (const scope of await readdir(cacheRoot))
+    if ((await readdir(join(cacheRoot, scope))).includes("cache"))
+      found.push(scope)
   return found.sort()
 }
+
+/** The scope names of `repositories`, sorted. */
+const names = (...repositories: string[]) => repositories.map(name).sort()
 
 describe("withIndexerJobDir", () => {
   it("gives the job an empty temp folder in a job folder beside the checkouts of its repository, and removes the job folder after success", async () => {
@@ -113,7 +121,7 @@ describe("withIndexerJobDir", () => {
     await withIndexerJobDir(scope("org_a", "repo_old"), async () => 0)
     await boundIndexerCache(cacheRoot, 400 * 1024)
 
-    expect(await caches()).toEqual(["org_a/repo_old"])
+    expect(await caches()).toEqual(names("org_a/repo_old"))
   })
 })
 
@@ -125,7 +133,7 @@ describe("boundIndexerCache", () => {
     expect(await boundIndexerCache(cacheRoot, 10 * 1024 * 1024)).toMatchObject({
       removed: 0,
     })
-    expect(await caches()).toEqual(["org_a/repo_a", "org_b/repo_b"])
+    expect(await caches()).toEqual(names("org_a/repo_a", "org_b/repo_b"))
   })
 
   it("removes the least recently used caches of repositories, read-only Go modules too, until the tree is below the bound", async () => {
@@ -137,7 +145,7 @@ describe("boundIndexerCache", () => {
 
     expect(result.removed).toBe(1)
     expect(result.bytes).toBeGreaterThan(600 * 1024)
-    expect(await caches()).toEqual(["org_a/repo_new", "org_b/repo_mid"])
+    expect(await caches()).toEqual(names("org_a/repo_new", "org_b/repo_mid"))
   })
 
   it("creates a missing cache root", async () => {
@@ -150,35 +158,25 @@ describe("boundIndexerCache", () => {
 })
 
 describe("removeIndexerJobDirs", () => {
-  it("removes the job folders that a crash left and the folders of the earlier layouts, and keeps the caches and the checkouts of the repositories", async () => {
+  it("removes the job folders that a crash left, and keeps the caches and the checkouts of the repositories", async () => {
     const leftover = join(scope("org_a", "repo_a").jobsDir, "j", "tmp")
     await mkdir(leftover, { recursive: true })
     await chmod(leftover, 0o555)
     await mkdir(
-      join(repoCacheRoot, "org_a", "repo_a", "checkouts", "default"),
-      {
-        recursive: true,
-      },
+      join(repoCacheRoot, name("org_a/repo_a"), "checkouts", "default"),
+      { recursive: true },
     )
-    await mkdir(join(cacheRoot, "org_a", "repo_a", "cache", "npm"), {
+    await mkdir(join(scope("org_a", "repo_a").cacheDir, "npm"), {
       recursive: true,
     })
-    // The job folders in the indexer cache, before they moved beside the
-    // checkouts, and the shared cache before that.
-    await mkdir(join(cacheRoot, "org_a", "repo_a", "jobs", "j"), {
-      recursive: true,
-    })
-    for (const legacy of ["go", "go-build", "npm", "xdg", "runs"])
-      await mkdir(join(cacheRoot, legacy, "x"), { recursive: true })
 
-    await removeIndexerJobDirs({
-      indexerCacheDir: cacheRoot,
-      repoCacheDir: repoCacheRoot,
-    })
+    await removeIndexerJobDirs(repoCacheRoot)
 
-    expect(await readdir(cacheRoot)).toEqual(["org_a"])
-    expect(await readdir(join(cacheRoot, "org_a", "repo_a"))).toEqual(["cache"])
-    expect(await readdir(join(repoCacheRoot, "org_a", "repo_a"))).toEqual([
+    expect(await readdir(cacheRoot)).toEqual([name("org_a/repo_a")])
+    expect(await readdir(join(cacheRoot, name("org_a/repo_a")))).toEqual([
+      "cache",
+    ])
+    expect(await readdir(join(repoCacheRoot, name("org_a/repo_a")))).toEqual([
       "checkouts",
     ])
   })
@@ -187,7 +185,7 @@ describe("removeIndexerJobDirs", () => {
 describe("indexerCacheEnv", () => {
   it("gives a real JVM the home folder in the cache of the repository and the temp folder of the job", async () => {
     // The codesearch lanes run this test in the test image, which has Java.
-    const cacheDir = join(cacheRoot, "org_a", "repo_a", "cache")
+    const cacheDir = scope("org_a", "repo_a").cacheDir
     const tempDir = join(scope("org_a", "repo_a").jobsDir, "j", "tmp")
     const { stderr } = await promisify(execFile)(
       "java",

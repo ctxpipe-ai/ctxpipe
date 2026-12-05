@@ -12,7 +12,7 @@
     "dev": "bash scripts/dev-apps.sh",
     "dev:docs": "pnpm --filter @ctxpipe/docs dev",
     "dev:infra": "docker compose --profile infra up -d",
-    "start": "docker compose --profile deploy up -d",
+    "start": "node scripts/ensure-codesearch-data-token.mjs && docker compose --profile deploy up -d",
     "dev:backend": "pnpm --filter @ctxpipe/backend dev",
     "db:migrate": "pnpm --filter @ctxpipe/backend db:migrate",
     "build": "turbo build",

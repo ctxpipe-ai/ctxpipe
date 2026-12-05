@@ -286,6 +286,49 @@ To turn the host off, set `sandboxHost: { enabled: false }` on `CtxPipe`. The
 deploy then adds no EC2 host and gives the services no sandbox host settings.
 Without the host, chat is off. It answers "sandbox unavailable" (503).
 
+### New codesearch data location
+
+The release with the checkout sandbox moves the codesearch data to a new,
+empty location. You do not do a step for the move:
+
+- AWS CDK: the codesearch EFS access point gets the new root directory
+  `/codesearch-v3`. The file system stays.
+- Docker Compose: codesearch uses the new volume `codesearch_data_v3`.
+
+After the deploy, codesearch clones and indexes each repository again. Until
+the index of a repository ends, its code search and code graph are empty.
+
+The old data:
+
+- AWS CDK: the deploy removes the data in the old folder `/codesearch` of
+  the codesearch EFS file system. A task empties it after the new codesearch
+  service is stable. The deploy waits up to 45 minutes for it; with more old
+  data, the task goes on after the deploy. You do not do a step.
+- Docker Compose: the old data stays until you remove it, and it uses
+  storage. Remove the volumes `repo_cache`, `zoekt_index_deploy` and
+  `indexer_cache` with `docker volume rm` (`docker volume ls` shows their
+  names with the project prefix).
+
+codesearch needs `CODESEARCH_DATA_TOKEN`, a random value of the deploy:
+
+- AWS CDK: the construct sets it. You do not do a step.
+- Docker Compose: `node scripts/ensure-codesearch-data-token.mjs` writes one
+  into `.env` when it has none, and never changes it. `pnpm start` and the
+  upgrade steps run it.
+- Each other deploy, and each deploy that sets `REPO_CACHE_DIR` or
+  `ZOEKT_INDEX_DIR`: do these steps before you upgrade.
+
+1. Make a new random value, for example with `openssl rand -hex 16`.
+2. Set `CODESEARCH_DATA_TOKEN` to this value in the codesearch environment.
+   Keep the same value for each later deploy.
+
+codesearch does not start without `CODESEARCH_DATA_TOKEN`. At the first
+start with the token, codesearch empties its data folders: data that an
+indexer wrote there before the checkout sandbox is not trusted. If you
+change the token, codesearch empties them again. Give new, empty paths if you can. Set each path to the
+folder itself, not to a symlink: codesearch does not start when a data
+folder is a symlink.
+
 ## The switch to the knowledge plane
 
 From 4.0.0, the knowledge plane serves each organization. You do not do a
@@ -396,6 +439,7 @@ If the Postgres data of your deployment is on an anonymous volume, copy it to
 Then build the images and start the stack:
 
 ```bash
+node scripts/ensure-codesearch-data-token.mjs
 docker compose --profile deploy build
 docker compose --profile deploy up -d
 ```
@@ -487,6 +531,20 @@ the upgrade holds them. It is also the only way to roll back the schema.
 A Workspace that you upgraded keeps its new format.
 A release that knows only older formats shows that Workspace as read-only
 (`format_ahead`).
+
+### Roll back codesearch to a release before the checkout sandbox
+
+A release before the checkout sandbox runs indexers that can write all of
+the codesearch data. After a rollback to such a release, that release empties
+its cache at its first start, and the next upgrade empties the data again.
+Before you upgrade again, also give codesearch a new, empty data location:
+
+- Docker Compose: change the name of the codesearch data volume (for
+  example `codesearch_data_v3` to `codesearch_data_v3b`).
+- Set a new `CODESEARCH_DATA_TOKEN`. If you set `REPO_CACHE_DIR` or
+  `ZOEKT_INDEX_DIR`, also set new, empty paths.
+- AWS CDK: you do not do a step. The previous `@ctxpipe/aws-cdk` version
+  mounts the old EFS folder, not the new one.
 
 <Callout type="warn" title="Backups define rollback quality">
   A code rollback without a database restore is not always safe. Take a backup

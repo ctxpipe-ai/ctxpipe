@@ -3,10 +3,7 @@ import { log } from "../../observability/logger.js"
 import { trySetRepositoryIndexingStep } from "../indexingSteps.js"
 import { repoSharedClonePath } from "../repositories/paths.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
-import {
-  withIndexConcurrency,
-  withRepositoryIndexOperation,
-} from "./indexConcurrency.js"
+import { withIndexConcurrency } from "./indexConcurrency.js"
 import { isMemoryFitFailure } from "./memoryFitError.js"
 import {
   discardScipShardFiles,
@@ -105,21 +102,20 @@ function toPhaseContext(input: IndexInput): IndexPhaseRepoContext {
  * Zoekt and SCIP indexer failures degrade; clone/detect stay fail-closed.
  * Zoekt memory-fit skips SCIP langs and merges `[]`, matching OpenWorkflow.
  * Durable ingestion uses OpenWorkflow phase endpoints instead.
+ * The caller holds the index lock of the repository.
  */
 export async function cloneAndIndexRepository(
   input: IndexInput,
 ): Promise<IndexRepoResult> {
-  return withRepositoryIndexOperation(input.repoId, () =>
-    withIndexConcurrency(
-      () => cloneAndIndexRepositoryInner(input),
-      () =>
-        trySetRepositoryIndexingStep(
-          input.db,
-          input.orgId,
-          input.repoId,
-          "index_queue",
-        ),
-    ),
+  return withIndexConcurrency(
+    () => cloneAndIndexRepositoryInner(input),
+    () =>
+      trySetRepositoryIndexingStep(
+        input.db,
+        input.orgId,
+        input.repoId,
+        "index_queue",
+      ),
   )
 }
 

@@ -6,9 +6,11 @@ import type * as cloudwatch from "aws-cdk-lib/aws-cloudwatch"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import type * as ecs from "aws-cdk-lib/aws-ecs"
 import type * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
+import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import { Construct } from "constructs"
 
+import { CodesearchOldDataConstruct } from "./internal/codesearch-old-data-construct"
 import type {
   CtxPipeResolvedDefaults,
   CtxPipeSizeProfile,
@@ -288,6 +290,54 @@ export class CtxPipe extends Construct {
       knowledgeStore: knowledgeStore.resources,
     })
 
+    const codesearchOldData = new CodesearchOldDataConstruct(
+      this,
+      "CodesearchOldData",
+      {
+        networking: networking.resources,
+        fileSystem: dataPlane.resources.codesearchFileSystem,
+        image: `ghcr.io/ctxpipe-ai/codesearch:${defaults.defaultImageTag}`,
+      },
+    )
+    // Only the codesearch task of this release and the removal of the old
+    // root can mount the file system (CTX-1898).
+    dataPlane.resources.codesearchFileSystem.addToResourcePolicy(
+      new iam.PolicyStatement({
+        effect: iam.Effect.DENY,
+        principals: [new iam.AnyPrincipal()],
+        actions: [
+          "elasticfilesystem:ClientMount",
+          "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess",
+        ],
+        conditions: {
+          ArnNotEquals: {
+            "aws:PrincipalArn": [
+              taskDefinitions.resources.codesearchTask.taskRole.roleArn,
+              codesearchOldData.taskRole.roleArn,
+            ],
+          },
+        },
+      }),
+    )
+    // No principal can mount the root of the file system: each mount goes
+    // through an access point. The codesearch role may use only its own
+    // access point (its allow in the task definitions).
+    dataPlane.resources.codesearchFileSystem.addToResourcePolicy(
+      new iam.PolicyStatement({
+        effect: iam.Effect.DENY,
+        principals: [new iam.AnyPrincipal()],
+        actions: [
+          "elasticfilesystem:ClientMount",
+          "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess",
+        ],
+        conditions: {
+          Null: { "elasticfilesystem:AccessPointArn": "true" },
+        },
+      }),
+    )
+
     const ingress = new IngressConstruct(this, "Ingress", {
       networking: networking.resources,
       backendService: services.resources.backendService,
@@ -327,6 +377,25 @@ export class CtxPipe extends Construct {
         sandboxHost?.resources.autoScalingGroup.autoScalingGroupName,
       knowledgeStoreAutoScalingGroupName:
         knowledgeStore.resources.autoScalingGroup.autoScalingGroupName,
+    })
+
+    // The removal of the old codesearch data comes last: no resource of the
+    // stack that can fail comes after it, so no rollback brings back a task
+    // that mounts the old root while the removal runs. The dependencies are
+    // added at synthesis, so they also hold the resources that the stack gets
+    // after this construct.
+    const stack = cdk.Stack.of(this)
+    const dependOnAllBut = (scope: Construct): void => {
+      for (const child of scope.node.children)
+        if (child === codesearchOldData) continue
+        else if (codesearchOldData.node.scopes.includes(child))
+          dependOnAllBut(child)
+        else codesearchOldData.run.node.addDependency(child)
+    }
+    cdk.Aspects.of(stack).add({
+      visit: (node) => {
+        if (node === stack) dependOnAllBut(stack)
+      },
     })
   }
 

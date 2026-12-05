@@ -17,6 +17,7 @@ import {
   isRepoPinned,
   markShardsUploaded,
   pinRepos,
+  purgeZoektName,
   resetPinManagerForTests,
   unpinRepo,
 } from "./pinManager.js"
@@ -164,6 +165,28 @@ describe("unpinRepo", () => {
       code: "ENOENT",
     })
     expect(isRepoPinned(3)).toBe(false)
+  })
+})
+
+describe("purgeZoektName", () => {
+  it("drops each pin of the purged Zoekt name, and no pin of another name", async () => {
+    const kept = testZoektName("repo_kept")
+    const purged = testZoektName("repo_purged")
+    await writeColdShard(kept)
+    await writeColdShard(purged)
+    await pinRepos(
+      [
+        { zoektRepoId: 21, zoektName: kept },
+        { zoektRepoId: 22, zoektName: purged },
+      ],
+      { coldDir, hotDir },
+    )
+
+    await purgeZoektName(purged, { coldDir, hotDir })
+    expect([isRepoPinned(21), isRepoPinned(22)]).toEqual([true, false])
+
+    await purgeZoektName(kept, { coldDir, hotDir })
+    expect(isRepoPinned(21)).toBe(false)
   })
 })
 

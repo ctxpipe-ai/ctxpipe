@@ -9,7 +9,7 @@ import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
 import {
-  INDEXER_CACHE_DIR,
+  indexerScopeDir,
   repositoryIndexerCacheDir,
   repositoryJobsDir,
 } from "../../config/paths.js"
@@ -55,7 +55,16 @@ afterEach(() => exporter.reset())
 afterAll(async () => {
   await provider.shutdown()
   await removeJobTrees([repoCache])
-  await removeJobTrees([join(INDEXER_CACHE_DIR, "org_sandbox")])
+  // The indexer caches of these repositories, in the shared indexer cache.
+  for (const repoId of [
+    "repo_setsid",
+    "repo_ruby",
+    "repo_sandboxjob",
+    "repo_sandboxgo",
+    "repo_memory",
+    "repo_overmemory",
+  ])
+    await removeJobTrees([indexerScopeDir("org_sandbox", repoId)])
 })
 
 /**

@@ -578,6 +578,9 @@ services:
       DATABASE_URL: postgresql://ctxpipe_app:${POSTGRES_PASSWORD:-ctxpipe}@postgres:5432/${POSTGRES_DB:-ctxpipe}
       AUTH_SECRET: ${AUTH_SECRET:-}
       CODESEARCH_TOKEN_PUBLIC_KEYS: ${CODESEARCH_TOKEN_PUBLIC_KEYS:-}
+      # `pnpm start` writes a random value into .env once (ADR-079, decision
+      # 9). codesearch does not start without it.
+      CODESEARCH_DATA_TOKEN: ${CODESEARCH_DATA_TOKEN:-}
       ZOEKT_WEBSERVER_URL: http://127.0.0.1:6070
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       PORT: "3001"
@@ -588,14 +591,10 @@ services:
     # Loopback only: users reach this service through the backend.
     ports:
       - "127.0.0.1:${CTXPIPE_CODESEARCH_HOST_PORT:-3001}:3001"
+    # All codesearch data: the clones, the Zoekt index and the indexer
+    # caches. A data layout that must start empty gets a new volume name.
     volumes:
-      # /data itself is a volume too: the volume lock (/data/.codesearch-lock)
-      # and the hot Zoekt folder are on it, so that a second codesearch
-      # container on these volumes waits for the lock (ADR-079, decision 2).
-      - codesearch_shared:/data
-      - zoekt_index_deploy:/data/zoekt-index
-      - repo_cache:/data/repo-cache
-      - indexer_cache:/data/indexer-cache
+      - codesearch_data_v3:/data
     # Only the capabilities of the checkout sandbox and its broker
     # (ADR-079, decision 2).
     cap_drop: [ALL]
@@ -640,10 +639,7 @@ volumes:
   # DinD's TLS CA, kept so restarts keep the client certificates valid.
   sandbox_ca:
   sandbox_client_certs:
-  zoekt_index_deploy:
-  repo_cache:
-  indexer_cache:
-  codesearch_shared:
+  codesearch_data_v3:
   # The knowledge content. Derived from Git: a full hydrate rebuilds it.
   clickhouse_data:
   # The generated ClickHouse passwords, one for each user.

@@ -23,6 +23,7 @@ import {
   replaceCheckoutFile,
   resolveContainedRealPath,
   resolveSafePath,
+  repoCheckoutsDir,
   resolveSafeReadableFilePath,
   scipIndexPath,
   scipLangShardPath,
@@ -30,15 +31,17 @@ import {
 
 describe("SCIP repository paths", () => {
   it("places the merged index beside the default checkout", () => {
-    expect(scipIndexPath("org_1", "repo_1")).toMatch(
-      /\/org_1\/repo_1\/checkouts\/default\.scip$/,
+    expect(scipIndexPath("org_1", "repo_1")).toBe(
+      join(repoCheckoutsDir("org_1", "repo_1"), "default.scip"),
     )
   })
 
   it("places language shards beside a named checkout", () => {
     expect(
       scipLangShardPath("org_1", "repo_1", "typescript", "checkout_1"),
-    ).toMatch(/\/org_1\/repo_1\/checkouts\/checkout_1\.typescript\.scip$/)
+    ).toBe(
+      join(repoCheckoutsDir("org_1", "repo_1"), "checkout_1.typescript.scip"),
+    )
   })
 })
 

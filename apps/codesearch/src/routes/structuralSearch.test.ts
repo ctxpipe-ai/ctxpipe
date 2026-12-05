@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, rm, symlink } from "node:fs/promises"
 import { join } from "node:path"
 
 import { OpenAPIHono } from "@hono/zod-openapi"
@@ -7,11 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
 
-vi.mock("../config/paths.js", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  REPO_CACHE_DIR: "",
-  ZOEKT_INDEX_DIR: "",
-}))
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { mkdtempSync, realpathSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "structural-search-")))
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  vi.stubEnv("ZOEKT_INDEX_DIR", join(root, "zoekt-index"))
+  return { cacheRoot: root }
+})
 
 const { getAccessibleRepositoryMock, runStructuralSearchMock } = vi.hoisted(
   () => ({
@@ -32,7 +35,7 @@ vi.mock("../domain/search/structuralSearch.js", async (importOriginal) => ({
   runStructuralSearch: runStructuralSearchMock,
 }))
 
-import * as paths from "../config/paths.js"
+import { repositoryScopeDir } from "../config/paths.js"
 import { JobUidPoolFullError } from "../domain/sandbox/jobUidPool.js"
 import { registerStructuralSearchRoutes } from "./structuralSearch.js"
 
@@ -63,21 +66,12 @@ describe("POST /{repoId}/structural-search", () => {
       id: "repo_abcdef27",
       orgId: "org_mock123",
     })
-    tmpDir = await realpath(
-      await mkdtemp(join(tmpdir(), "structural-search-route-")),
-    )
+    tmpDir = cacheRoot
     checkoutDir = join(
-      tmpDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       "default",
     )
-    // oxlint-disable-next-line no-import-assign -- the test replaces a property of the module namespace
-    Object.defineProperty(paths, "REPO_CACHE_DIR", {
-      value: tmpDir,
-      writable: true,
-    })
     await mkdir(join(checkoutDir, "src"), { recursive: true })
     await mkdir(join(checkoutDir, "packages", "api"), { recursive: true })
     await mkdir(join(tmpDir, "outside"))
@@ -86,7 +80,11 @@ describe("POST /{repoId}/structural-search", () => {
   })
 
   afterEach(async () => {
-    await rm(tmpDir, { recursive: true, force: true })
+    for (const path of [
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
+      join(tmpDir, "outside"),
+    ])
+      await rm(path, { recursive: true, force: true })
   })
 
   it("resolves path arguments inside the checkout and runs ast-grep", async () => {

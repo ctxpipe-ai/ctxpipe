@@ -5,7 +5,7 @@ import type { AppEnv } from "../app/env.js"
 import {
   checkoutKeyFromAuth,
   indexCheckoutFromAuth,
-  isBackendTokenFor,
+  isRepositoryOperationToken,
 } from "../auth/jwt.js"
 import { isTransientDbConnectionError } from "../db/transient.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
@@ -42,6 +42,8 @@ import {
 } from "../observability/logger.js"
 import {
   repositoryNotFoundBody,
+  tokenDeniedBody,
+  indexTokenDeniedResponse,
   repositoryNotFoundResponse,
 } from "./errorBody.js"
 import { plainGitRemoteSchema } from "./plainGitRemoteSchema.js"
@@ -174,7 +176,20 @@ const cloneCheckoutRoute = createRoute({
       },
       description: "Clone, checkout, and compute ingest diff",
     },
-    403: { description: "Checkout does not match authenticated workspace" },
+    403: {
+      description:
+        "Access denied: not the index token of the repository, or the checkout does not match the token",
+      content: {
+        "application/json": {
+          schema: z.object({
+            error: z.enum([
+              tokenDeniedBody.error,
+              "Checkout does not match the checkout of the token",
+            ]),
+          }),
+        },
+      },
+    },
     404: repositoryNotFoundResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
@@ -197,14 +212,12 @@ const zoektRoute = createRoute({
     },
   },
   responses: {
-    403: {
-      description: "Access denied: not the index token of the repository",
-    },
     200: {
       content: { "application/json": { schema: okResponseSchema } },
       description: "Zoekt index built",
     },
     404: repositoryNotFoundResponse,
+    403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "Zoekt indexing failed" },
@@ -223,9 +236,6 @@ const detectLanguagesRoute = createRoute({
     },
   },
   responses: {
-    403: {
-      description: "Access denied: not the index token of the repository",
-    },
     200: {
       content: {
         "application/json": { schema: detectLanguagesResponseSchema },
@@ -233,6 +243,7 @@ const detectLanguagesRoute = createRoute({
       description: "Languages detected for SCIP indexing",
     },
     404: repositoryNotFoundResponse,
+    403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "Language detection failed" },
@@ -252,9 +263,6 @@ const scipLangRoute = createRoute({
     },
   },
   responses: {
-    403: {
-      description: "Access denied: not the index token of the repository",
-    },
     200: {
       content: { "application/json": { schema: scipLangResponseSchema } },
       description: "Per-language SCIP shard built",
@@ -265,6 +273,7 @@ const scipLangRoute = createRoute({
         "SCIP language phase accepted; read it back until it settles",
     },
     404: repositoryNotFoundResponse,
+    403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "SCIP indexing failed" },
@@ -285,9 +294,7 @@ const scipLangStatusRoute = createRoute({
       content: { "application/json": { schema: scipLangStatusSchema } },
       description: "In-flight or settled SCIP language phase",
     },
-    403: {
-      description: "Access denied: not the service token of the repository",
-    },
+    403: indexTokenDeniedResponse,
     404: { description: "SCIP language phase has not been started" },
   },
 })
@@ -302,14 +309,12 @@ const mergeScipRoute = createRoute({
     },
   },
   responses: {
-    403: {
-      description: "Access denied: not the index token of the repository",
-    },
     200: {
       content: { "application/json": { schema: mergeScipResponseSchema } },
       description: "SCIP shards merged",
     },
     404: repositoryNotFoundResponse,
+    403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "SCIP merge failed" },
@@ -444,18 +449,30 @@ async function runDetachedScipPhase(input: {
   detectedLanguages: string[]
 }): Promise<void> {
   try {
-    const result = await withRepositoryIndexOperation(input.repoId, () =>
-      withLogger(
-        createLogger({
-          repositoryId: input.ctx.repoId,
-          phase: `scip:${input.lang}`,
-        }),
-        () =>
-          phaseScipLanguage(input.ctx, {
-            language: input.lang,
-            detectedLanguages: input.detectedLanguages,
+    const result = await withRepositoryIndexOperation(
+      input.repoId,
+      async () => {
+        // The route read the row before this run held the lock: a purge can
+        // run between the two. Read it again, so that no index writes after it.
+        const repository = await getIndexableRepository(
+          input.ctx.db,
+          input.repoId,
+          input.ctx.orgId,
+          input.ctx.checkoutKey,
+        )
+        if (!repository) throw new Error("Repository not found")
+        return withLogger(
+          createLogger({
+            repositoryId: input.ctx.repoId,
+            phase: `scip:${input.lang}`,
           }),
-      ),
+          () =>
+            phaseScipLanguage(input.ctx, {
+              language: input.lang,
+              detectedLanguages: input.detectedLanguages,
+            }),
+        )
+      },
     )
     const issue = result?.issue
     scipPhaseRuns.set(input.key, {
@@ -493,10 +510,15 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
   // Each route under `/{repoId}/index`, also `POST /{repoId}/index` of
   // `repo.ts` (Hono matches the bare path with the trailing `/*`) and the SCIP
   // status: only the index token of the backend for this repository.
+  // This is the one check of the index token: a handler under this path
+  // does not repeat it.
   app.use("/:repoId/index/*", async (c, next) => {
     const auth = c.get("auth")
-    if (!auth || !isBackendTokenFor(auth, `repo:${c.req.param("repoId")}`))
-      return c.json({ error: "Access denied" }, 403)
+    if (
+      !auth ||
+      !isRepositoryOperationToken(auth, "repo-index", c.req.param("repoId"))
+    )
+      return c.json(tokenDeniedBody, 403)
     return next()
   })
   app.openapi(cloneCheckoutRoute, async (c) => {
@@ -509,7 +531,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const checkoutKey = indexCheckoutFromAuth(auth, repoId, body.targetHash)
     if (body.checkoutKey && body.checkoutKey !== checkoutKey) {
       return c.json(
-        { error: "Checkout does not match authenticated workspace" },
+        { error: "Checkout does not match the checkout of the token" },
         403,
       )
     }

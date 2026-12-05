@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto"
 
 import { OpenAPIHono } from "@hono/zod-openapi"
 import { Webhooks } from "@octokit/webhooks"
+import { eq } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { evlog } from "evlog/hono"
 import { HttpResponse, http } from "msw"
@@ -16,6 +17,8 @@ import { useMswServer } from "../../../../test/msw.js"
 import { recordSpans } from "../../../../test/spans.js"
 import type { AppEnv } from "../../../app/env.js"
 import { parseEnv } from "../../../config/env.js"
+import { withOrgDbContext } from "../../../db/client.js"
+import { repositories } from "../../../db/schema/repositories.js"
 import { UPGRADE_BRANCH_PREFIX } from "../../../domain/upgrades/registry.js"
 import {
   createDraftGithubConnection,
@@ -257,6 +260,65 @@ describe("GitHub webhooks reach only the connections they belong to (Postgres)",
       })
     },
   )
+
+  it("skips the ingestion of a pushed repository that is marked for deletion", async () => {
+    const copy = await createDraftGithubConnection({
+      orgId: seed.orgId,
+      env,
+      githubAppId: "2",
+      appSlug: "ctxpipe-agent",
+      privateKey: env.GITHUB_PRIVATE_KEY ?? "",
+      webhookSecret: deploymentSecret,
+    })
+    await registerInstallationOnConnection({
+      orgId: seed.orgId,
+      connectionId: copy.id,
+      installationId,
+      env,
+    })
+    const id = `repo_deleting${seed.orgId.slice(-8)}`
+    const status = () =>
+      withOrgDbContext(seed.orgId, async (db) => {
+        const [row] = await db
+          .select({ indexingStatus: repositories.indexingStatus })
+          .from(repositories)
+          .where(eq(repositories.id, id))
+        return row?.indexingStatus
+      })
+    await withOrgDbContext(seed.orgId, (db) =>
+      db.insert(repositories).values({
+        id,
+        orgId: seed.orgId,
+        name: "octocat/hello-world",
+        gitUrl: "https://github.com/octocat/hello-world.git",
+        githubConnectionId: copy.id,
+        indexingStatus: "unindexing",
+      }),
+    )
+    try {
+      const res = await deliver(
+        "/api/v1/webhook/github",
+        deploymentSecret,
+        "push",
+        {
+          ref: "refs/heads/main",
+          repository: {
+            full_name: "octocat/hello-world",
+            default_branch: "main",
+          },
+          installation: { id: installationId },
+          commits: [],
+        },
+      )
+
+      expect(res.status).toBe(200)
+      expect(await status()).toBe("unindexing")
+    } finally {
+      await withOrgDbContext(seed.orgId, (db) =>
+        db.delete(repositories).where(eq(repositories.id, id)),
+      )
+    }
+  })
 
   it.each([
     ["ignores an installation its own App does not own", installationId, null],

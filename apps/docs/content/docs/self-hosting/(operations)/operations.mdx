@@ -125,8 +125,7 @@ changes.
 |---|---|
 | Postgres | Required. Use managed database backups or `pg_dump`/physical backups. Test restore regularly. |
 | ClickHouse | Optional. A backup makes the recovery faster and cheaper. Without a backup, a full rebuild makes the content again from the Workspace repositories. See [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups). |
-| `repo_cache` | Optional but recommended for large/private repositories. Rebuildable by recloning. |
-| `zoekt_index_deploy` | Optional but recommended for large deployments. Rebuildable by reindexing. |
+| `codesearch_data_v3` | Optional but recommended for large/private repositories and large deployments. Rebuildable by recloning and reindexing. |
 | Secrets | Export from your secret manager or platform. Keep historical values needed for rollback. |
 
 ## Chat sandbox host (AWS)

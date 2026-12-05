@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { openSync } from "node:fs"
 import {
   chmod,
@@ -10,6 +11,7 @@ import {
   rm,
   stat,
   symlink,
+  unlink,
   writeFile,
 } from "node:fs/promises"
 import { join, relative } from "node:path"
@@ -125,6 +127,8 @@ function run(
     onStart?: (pid: number) => void
     // A program that starts the wrapper (its path and the wrapper path come first).
     launcher?: string
+    // More env of the wrapper, as the env of the server holds it.
+    env?: Record<string, string>
   } = {},
 ): Promise<Result> {
   return new Promise((resolve, reject) => {
@@ -140,7 +144,7 @@ function run(
     const spawnOptions = {
       cwd: checkout,
       stdio,
-      env: { ...process.env, DATABASE_URL: secret },
+      env: { ...process.env, DATABASE_URL: secret, ...options.env },
     }
     const child = options.launcher
       ? spawn(options.launcher, [binary, ...args], spawnOptions)
@@ -654,20 +658,31 @@ describe("checkout-sandbox in the broker layout of the repository scopes", () =>
   // symlink in the own checkout, and through `..`, for a repository of
   // another organization and for another repository of the same
   // organization.
-  type Scope = { orgId: string; repoId: string; gid: number }
+  //
+  // The scope folders have names that a job cannot derive (CTX-1898): a
+  // keyed hash of the ids. A job can still stat a scope folder by its exact
+  // name, through the cache root that it must pass, but it cannot learn the
+  // name: it cannot list a cache root or read the key, a path from the ids
+  // names no folder, and no place that the job can read holds the name.
+  type Scope = {
+    orgId: string
+    repoId: string
+    gid: number
+    name: string
+    repo: string
+    cache: string
+  }
   let roots: { repoCacheDir: string; indexerCacheDir: string }
   let own: Scope
   let others: Scope[]
   let ownCheckout = ""
   let ownJob = ""
 
-  const checkoutOf = (scope: Scope) =>
-    join(roots.repoCacheDir, scope.orgId, scope.repoId, "checkouts", "default")
+  const checkoutOf = (scope: Scope) => join(scope.repo, "checkouts", "default")
 
   /** The paths of a scope that a job of another scope must not reach. */
   function targets(scope: Scope) {
-    const repo = join(roots.repoCacheDir, scope.orgId, scope.repoId)
-    const cache = join(roots.indexerCacheDir, scope.orgId, scope.repoId)
+    const { repo, cache } = scope
     return {
       // Folders: stat, lstat, list.
       folders: [
@@ -695,6 +710,8 @@ describe("checkout-sandbox in the broker layout of the repository scopes", () =>
   beforeAll(async () => {
     const { prepareRepositoryScope } =
       await import("../repositories/scopeLayout.js")
+    const { repositoryScopeDir, scopeName } =
+      await import("../../config/paths.js")
     const layout = join(base, "layout")
     roots = {
       repoCacheDir: join(layout, "repo-cache"),
@@ -703,8 +720,12 @@ describe("checkout-sandbox in the broker layout of the repository scopes", () =>
     await mkdir(layout)
     await chmod(layout, 0o711)
     const make = async (orgId: string, repoId: string): Promise<Scope> => {
-      const repo = join(roots.repoCacheDir, orgId, repoId)
-      const cache = join(roots.indexerCacheDir, orgId, repoId, "cache")
+      const repo = repositoryScopeDir(orgId, repoId, roots.repoCacheDir)
+      const scopeCache = join(
+        roots.indexerCacheDir,
+        scopeName(orgId, repoId, roots.repoCacheDir),
+      )
+      const cache = join(scopeCache, "cache")
       await mkdir(join(repo, "checkouts", "default", "src"), {
         recursive: true,
       })
@@ -726,7 +747,14 @@ describe("checkout-sandbox in the broker layout of the repository scopes", () =>
       await symlink(`target-${secret}`, join(checkout, "link"))
       const gid = await prepareRepositoryScope(orgId, repoId, roots)
       if (gid === undefined) throw new Error("the layout needs root")
-      return { orgId, repoId, gid }
+      return {
+        orgId,
+        repoId,
+        gid,
+        name: scopeName(orgId, repoId, roots.repoCacheDir),
+        repo,
+        cache: scopeCache,
+      }
     }
     own = await make("org_own", "repo_own")
     others = [
@@ -734,7 +762,7 @@ describe("checkout-sandbox in the broker layout of the repository scopes", () =>
       await make("org_other", "repo_other"),
     ]
     ownCheckout = checkoutOf(own)
-    ownJob = join(roots.repoCacheDir, own.orgId, own.repoId, "jobs", "job")
+    ownJob = join(own.repo, "jobs", "job")
     await mkdir(ownJob)
   })
 
@@ -789,7 +817,7 @@ print(json.dumps(worked))
     // Through `..` from the own checkout: a plain string, because join()
     // would remove the `..` parts.
     const climb = (path: string) =>
-      `${ownCheckout}/../../../../${
+      `${ownCheckout}/../../../${
         path.startsWith(roots.repoCacheDir)
           ? relative(roots.repoCacheDir, path)
           : `../indexer-cache/${relative(roots.indexerCacheDir, path)}`
@@ -797,9 +825,7 @@ print(json.dumps(worked))
     // Through a symlink in the own checkout to the scope folder of the
     // target: each case goes below it.
     const scopeFolder = (path: string) =>
-      path.startsWith(roots.repoCacheDir)
-        ? join(roots.repoCacheDir, scope.orgId, scope.repoId)
-        : join(roots.indexerCacheDir, scope.orgId, scope.repoId)
+      path.startsWith(roots.repoCacheDir) ? scope.repo : scope.cache
     const viaLink = async (path: string) => {
       const folder = scopeFolder(path)
       const name = `escape-${folder.startsWith(roots.repoCacheDir) ? "repo" : "cache"}-${scope.orgId}-${scope.repoId}`
@@ -809,8 +835,23 @@ print(json.dumps(worked))
     const linked = await Promise.all(
       plain.map(async ({ op, path }) => ({ op, path: await viaLink(path) })),
     )
+    // The same paths with a scope folder named by the ids, as before
+    // CTX-1898: each names no folder.
+    const byIds = plain.map(({ op, path }) => ({
+      op,
+      path: join(
+        path.startsWith(roots.repoCacheDir)
+          ? roots.repoCacheDir
+          : roots.indexerCacheDir,
+        scope.orgId,
+        scope.repoId,
+        relative(scopeFolder(path), path),
+      ),
+    }))
     return [
       ...plain,
+      ...byIds,
+      ...byIds.map(({ op, path }) => ({ op, path: climb(path) })),
       ...plain.map(({ op, path }) => ({ op, path: climb(path) })),
       // The lstat of the own symlink itself is a path of the own scope.
       ...linked.filter(
@@ -821,14 +862,13 @@ print(json.dumps(worked))
 
   /**
    * The cases that still work: a stat of the scope folder itself, by its
-   * exact name (the ids of the other scope). The hidden folder names of the
-   * clean start change this to none.
+   * exact name, which the job cannot learn (the last test of this block).
    */
   function scopeFolderStats(
     cases: Array<{ op: string; path: string }>,
     scope: Scope,
   ) {
-    const name = `${scope.orgId}/${scope.repoId}`
+    const name = scope.name
     return cases
       .filter(
         ({ op, path }) =>
@@ -866,4 +906,185 @@ print(json.dumps(worked))
       scopeFolderStats(cases, scope).sort(),
     )
   })
+
+  it("cannot read the scope key or list a cache root", async () => {
+    const worked = await reachable([
+      { op: "open", path: join(roots.repoCacheDir, ".scope-key") },
+      { op: "list", path: roots.repoCacheDir },
+      { op: "list", path: roots.indexerCacheDir },
+      { op: "list", path: `${ownCheckout}/../../..` },
+    ])
+    expect(worked).toEqual([])
+  })
+
+  it("finds the name of another scope nowhere that it can read", async () => {
+    // The probe looks in its env, its argv, its cwd, the names below each
+    // path that it can read, and the contents of the files in /etc, its
+    // checkout and its job folder. /proc and /sys are not in the walk: the
+    // broker argv is a separate case.
+    // The escape links of the tests above name the other scopes: a broker
+    // never makes them.
+    for (const entry of await readdir(ownCheckout))
+      if (entry.startsWith("escape-")) await unlink(join(ownCheckout, entry))
+    const { uid: jobUid } = await nextJob()
+    await chown(ownJob, jobUid, jobUid)
+    const probe = `
+import json, os, sys
+names = json.loads(sys.argv[1])
+found = []
+def check(where, text):
+    for name in names:
+        if name in text:
+            found.append(where)
+check("env", json.dumps(dict(os.environ)))
+check("argv", json.dumps(sys.argv[2:]))
+check("cwd", os.getcwd())
+walked = 0
+# A job cannot list "/": walk each path that the sandbox lets it read. Only
+# a job writes below them, so the contents of the system folders with the
+# toolchains (/usr, /opt, /lib) are not read; their names are.
+contents = ("/etc", sys.argv[2], sys.argv[3])
+for root in ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/opt") + contents:
+    for top, dirs, files in os.walk(root, onerror=lambda e: None):
+        for entry in dirs + files:
+            check("name " + os.path.join(top, entry), entry)
+        for entry in files:
+            path = os.path.join(top, entry)
+            try:
+                if os.path.islink(path):
+                    check("link " + path, os.readlink(path))
+                    continue
+                if not path.startswith(contents) or os.path.getsize(path) > 1 << 20:
+                    continue
+                with open(path, "rb") as f:
+                    check("file " + path, f.read().decode("latin-1"))
+                walked += 1
+            except OSError:
+                pass
+print(json.dumps({"found": found, "walked": walked}))
+`
+    const result = await run(
+      `uid ${jobUid}\ngroup ${own.gid}\nread ${ownCheckout}\nwrite ${ownJob}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`,
+      // The own scope name is in the grants and the argv: only the names of
+      // the other scopes must stay hidden.
+      [
+        "python3",
+        "-I",
+        "-c",
+        probe,
+        JSON.stringify(others.map((o) => o.name)),
+        ownCheckout,
+        ownJob,
+      ],
+    )
+    expect(result.status).toBe("exit 0\n")
+    const { found, walked } = JSON.parse(result.stdout) as {
+      found: string[]
+      walked: number
+    }
+    expect(walked).toBeGreaterThan(100)
+    expect(found).toEqual([])
+  }, 300_000)
+
+  it("finds the data token nowhere that it can read", async () => {
+    // The data token (`CODESEARCH_DATA_TOKEN`) lets the layout file of the
+    // start trust the data. A job that learns it can forge that file. The
+    // server keeps it in its env, and the layout file holds it. The probe
+    // looks in its own env and argv, in the environ and cmdline of each
+    // process, in its mount tables, and in each file that it can open below
+    // the paths that it can reach. It gets the token in hex, so that its own
+    // argv does not hold it.
+    const { resetCacheForLayout } =
+      await import("../repositories/layoutReset.js")
+    const { layoutFilePath, scopeKeyPath } =
+      await import("../../config/paths.js")
+    for (const entry of await readdir(ownCheckout))
+      if (entry.startsWith("escape-")) await unlink(join(ownCheckout, entry))
+    const token = `data-token-${randomUUID()}`
+    const layoutFile = layoutFilePath(roots.repoCacheDir)
+    await resetCacheForLayout({ markerPath: layoutFile, dirs: [], token })
+    expect(await readFile(layoutFile, "utf8")).toContain(token)
+    const { uid: jobUid } = await nextJob()
+    await chown(ownJob, jobUid, jobUid)
+    const probe = `
+import json, os, sys
+token = bytes.fromhex(sys.argv[1])
+found = []
+counts = {"processes": 0, "files": 0}
+def check(where, data):
+    if token in data:
+        found.append(where)
+def read(path):
+    with open(path, "rb") as f:
+        return f.read(1 << 20)
+check("env", json.dumps(dict(os.environ)).encode())
+check("argv", json.dumps(sys.argv).encode())
+for pid in os.listdir("/proc"):
+    if not pid.isdigit():
+        continue
+    for name in ("environ", "cmdline"):
+        try:
+            check(name + " " + pid, read("/proc/" + pid + "/" + name))
+            counts["processes"] += 1
+        except OSError:
+            pass
+for name in ("mountinfo", "mounts"):
+    try:
+        check(name, read("/proc/self/" + name))
+    except OSError:
+        pass
+for path in json.loads(sys.argv[2]):
+    try:
+        check("file " + path, read(path))
+    except OSError:
+        pass
+for root in json.loads(sys.argv[3]):
+    for top, dirs, files in os.walk(root, onerror=lambda e: None):
+        for entry in files:
+            path = os.path.join(top, entry)
+            try:
+                if os.path.islink(path):
+                    check("link " + path, os.readlink(path).encode())
+                    continue
+                check("file " + path, read(path))
+                counts["files"] += 1
+            except OSError:
+                pass
+print(json.dumps({"found": found, **counts}))
+`
+    const result = await run(
+      `uid ${jobUid}\ngroup ${own.gid}\nread ${ownCheckout}\nwrite ${ownJob}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`,
+      python(
+        probe,
+        Buffer.from(token).toString("hex"),
+        JSON.stringify([layoutFile, scopeKeyPath(roots.repoCacheDir)]),
+        // /usr, /lib and /opt hold the toolchains of the image, which the
+        // server never writes.
+        JSON.stringify([
+          "/etc",
+          "/run",
+          "/tmp",
+          "/var",
+          "/data",
+          "/root",
+          "/home",
+          roots.repoCacheDir,
+          roots.indexerCacheDir,
+          ownCheckout,
+          ownJob,
+        ]),
+      ),
+      { env: { CODESEARCH_DATA_TOKEN: token } },
+    )
+    expect(result.status).toBe("exit 0\n")
+    const { found, processes, files } = JSON.parse(result.stdout) as {
+      found: string[]
+      processes: number
+      files: number
+    }
+    // The probe reads at least its own environ and cmdline.
+    expect(processes).toBeGreaterThanOrEqual(2)
+    expect(files).toBeGreaterThan(20)
+    expect(found).toEqual([])
+  }, 300_000)
 })

@@ -36,8 +36,10 @@
     "constructs": "^10.6.0"
   },
   "devDependencies": {
+    "@aws-sdk/client-ecs": "^3.1175.0",
     "@ctxpipe/aws-cdk-baseline": "npm:@ctxpipe/aws-cdk@3.2.0",
     "@types/node": "^26.0.0",
+    "msw": "^3.0.7",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   }

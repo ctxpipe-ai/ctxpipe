@@ -276,7 +276,7 @@ describe("seed-shard-store", () => {
     const keys = await server.keys()
     for (const checkout of ["default", `rev:${"c".repeat(40)}`])
       expect(keys).toContain(
-        `store/v1/${ORG}/repo_main/${checkout}/zoekt/manifest.json`,
+        `store/v2/${ORG}/repo_main/${checkout}/zoekt/manifest.json`,
       )
     for (const name of names)
       await stat(join(coldDir, ".store", `${encodeURIComponent(name)}.json`))
@@ -310,7 +310,7 @@ describe("reset-indexes", () => {
     server.stubEnv("store")
     const target = targets("target")
     // A repository that is not on the host: its artifacts stay.
-    const other = "store/v1/org_other/repo_other/default/zoekt"
+    const other = "store/v2/org_other/repo_other/default/zoekt"
     await uploadStream(
       transferFromUrl(`s3://${server.bucket}/${other}`),
       "manifest.json",

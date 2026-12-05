@@ -833,12 +833,18 @@ importers:
         specifier: ^10.6.0
         version: 10.8.1
     devDependencies:
+      '@aws-sdk/client-ecs':
+        specifier: ^3.1175.0
+        version: 3.1175.0
       '@ctxpipe/aws-cdk-baseline':
         specifier: npm:@ctxpipe/aws-cdk@3.2.0
         version: '@ctxpipe/aws-cdk@3.2.0'
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6
+      msw:
+        specifier: ^3.0.7
+        version: 3.0.7(@types/node@26.6.6)(graphql@17.1.0)(supports-color@10.2.2)(typescript@6.0.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

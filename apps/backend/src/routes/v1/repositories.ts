@@ -300,6 +300,14 @@ const reindexRepositoryRoute = createRoute({
       },
       description: "Not found",
     },
+    409: {
+      content: {
+        "application/json": {
+          schema: ErrorResponseSchema,
+        },
+      },
+      description: "Repository is being deleted",
+    },
     500: {
       content: {
         "application/json": {
@@ -372,11 +380,8 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
         gitUrl: body.gitUrl,
       })
       applyAttribution({ "ctxpipe.repository.id": repository.id })
-      if (repository.indexingStatus === "unindexing") {
-        return c.json({ error: "Repository is being deleted" }, 409)
-      }
       try {
-        await enqueueRepositoryIngestionWorkflow(
+        const admitted = await enqueueRepositoryIngestionWorkflow(
           { repositoryId: repository.id, orgId: repository.orgId },
           {
             error: (error) =>
@@ -385,6 +390,8 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
               }),
           },
         )
+        if (!admitted)
+          return c.json({ error: "Repository is being deleted" }, 409)
       } catch {
         return c.json(
           {
@@ -420,7 +427,7 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
       applyAttribution({ "ctxpipe.repository.id": repository.id })
       const refused = await refusedRepositoryUrl(repository.gitUrl)
       if (refused) return c.json({ error: refused }, 400)
-      await enqueueRepositoryIngestionWorkflow(
+      const admitted = await enqueueRepositoryIngestionWorkflow(
         {
           repositoryId: repository.id,
           orgId: repository.orgId,
@@ -435,6 +442,8 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
             }),
         },
       )
+      if (!admitted)
+        return c.json({ error: "Repository is being deleted" }, 409)
       return c.body(null, 202)
     } catch (e) {
       getLogger().error(e instanceof Error ? e : new Error(String(e)), {
@@ -461,8 +470,6 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
         {
           repositoryId: id,
           orgId: repository.orgId,
-          repoName: repository.name,
-          zoektRepoId: repository.zoektRepoId,
         },
         {
           error: (err) =>

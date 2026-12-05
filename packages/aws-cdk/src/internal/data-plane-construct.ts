@@ -75,7 +75,10 @@ export class DataPlaneConstruct extends Construct {
     const codesearchAccessPoint = codesearchFileSystem.addAccessPoint(
       "CodesearchAccessPoint",
       {
-        path: "/codesearch",
+        // A new root for each data layout that must start empty: no task of
+        // an older release mounts it (layout 3, CTX-1898). The file system
+        // stays, with the data of the older root.
+        path: "/codesearch-v3",
         // codesearch runs as root: a new root folder belongs to root.
         createAcl: {
           ownerUid: "0",

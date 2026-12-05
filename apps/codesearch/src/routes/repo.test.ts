@@ -51,6 +51,7 @@ vi.mock("../domain/repositories/service.js", () => ({
   getIndexableRepository: getIndexableRepositoryMock,
 }))
 
+import { repositoryScopeDir } from "../config/paths.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
 import {
   zoektRepositoryName,
@@ -143,9 +144,7 @@ describe("GET /{repoId}/files", () => {
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "list-files-test-"))
     checkoutDir = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       "default",
     )
@@ -198,9 +197,7 @@ describe("GET /{repoId}/files/{path}", () => {
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "get-file-test-"))
     checkoutDir = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       "default",
     )
@@ -400,9 +397,7 @@ describe("GET /{repoId}/tree", () => {
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "list-tree-route-"))
     checkoutDir = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       `rev:${"a".repeat(40)}`,
     )
@@ -477,9 +472,7 @@ describe("POST /{repoId}/glob", () => {
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "glob-route-test-"))
     checkoutDir = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       "default",
     )
@@ -595,10 +588,15 @@ describe("POST /{repoId}/glob", () => {
 })
 
 describe("POST /{repoId}/purge", () => {
-  const repoRoot = join(repoCacheDir, "org_mock123", "repo_abcdef27")
+  const repoRoot = repositoryScopeDir("org_mock123", "repo_abcdef27")
 
   beforeEach(async () => {
     vi.clearAllMocks()
+    // The backend marks the row `unindexing` before it purges.
+    getAccessibleRepositoryMock.mockResolvedValue({
+      ...MOCK_REPO,
+      indexingStatus: "unindexing",
+    })
     await mkdir(join(repoRoot, "checkouts", "default"), { recursive: true })
     await writeFile(join(repoRoot, "checkouts", "default", "a.ts"), "a\n")
   })
@@ -628,58 +626,25 @@ describe("POST /{repoId}/purge", () => {
     return app
   }
 
-  const purge = (app: OpenAPIHono<AppEnv>, body: Record<string, unknown>) =>
-    app.request("/repo_abcdef27/purge", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    })
+  const purge = (app: OpenAPIHono<AppEnv>) =>
+    app.request("/repo_abcdef27/purge", { method: "POST" })
 
-  it("purges from the accessible repository row when present", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue({
-      ...MOCK_REPO,
-      name: "ctxpipe",
-    })
-
-    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"), {
-      zoektRepoId: 7,
-    })
+  it("purges the repository with the bound purge token", async () => {
+    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"))
 
     expect(res.status).toBe(200)
     expect(await exists(repoRoot)).toBe(false)
   })
 
-  it("allows service principal purge when the row is already gone", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue(null)
-
-    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"), {
-      zoektRepoId: 7,
-      repoName: "ctxpipe",
-    })
-
-    expect(res.status).toBe(200)
-    expect(await exists(repoRoot)).toBe(false)
-  })
-
-  it("rejects user principal purge when the row is gone even with repoName", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue(null)
-
-    const res = await purge(createTestApp(), {
-      zoektRepoId: 7,
-      repoName: "ctxpipe",
-    })
+  it("rejects a user principal purge", async () => {
+    const res = await purge(createTestApp())
 
     expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
   })
 
-  it("rejects service principal when JWT sub does not match path repoId", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue(null)
-
-    const res = await purge(createServiceApp("repo-purge:repo_other"), {
-      zoektRepoId: 7,
-      repoName: "ctxpipe",
-    })
+  it("rejects a purge token of another repository", async () => {
+    const res = await purge(createServiceApp("repo-purge:repo_other"))
 
     expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
@@ -695,9 +660,7 @@ describe("reads stay inside the checkout", () => {
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "contained-read-test-"))
     checkoutDir = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       "default",
     )
@@ -911,7 +874,7 @@ describe("reads stay inside the checkout", () => {
 describe("POST /{repoId}/checkouts/delete", () => {
   const ORG = MOCK_REPO.orgId
   const REPO = MOCK_REPO.id
-  const checkoutsDir = join(repoCacheDir, ORG, REPO, "checkouts")
+  const checkoutsDir = join(repositoryScopeDir(ORG, REPO), "checkouts")
   const coldDir = join(cacheRoot, "zoekt-index")
   const published = `rev:${"a".repeat(40)}`
   const old = `rev:${"b".repeat(40)}`
@@ -1072,7 +1035,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
     const otherShard = `${zoektShardFilePrefix(
       zoektRepositoryName({ orgId: ORG, repoId: otherRepo, checkoutKey: old }),
     )}v16.00000.zoekt`
-    await mkdir(join(repoCacheDir, ORG, otherRepo, "checkouts", old), {
+    await mkdir(join(repositoryScopeDir(ORG, otherRepo), "checkouts", old), {
       recursive: true,
     })
     await writeFile(join(coldDir, otherShard), "z")
@@ -1086,7 +1049,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
       join(checkoutsDir, longKey),
       join(checkoutsDir, `${longKey}.scip`),
       join(coldDir, shardName(longKey)),
-      join(repoCacheDir, ORG, otherRepo, "checkouts", old),
+      join(repositoryScopeDir(ORG, otherRepo), "checkouts", old),
       join(coldDir, otherShard),
     ])
       expect(await exists(path)).toBe(true)
@@ -1177,9 +1140,7 @@ describe("Workspace token reads", () => {
       publishedCheckoutKey: published,
     })
     const checkouts = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
     )
     await mkdir(join(checkouts, published), { recursive: true })

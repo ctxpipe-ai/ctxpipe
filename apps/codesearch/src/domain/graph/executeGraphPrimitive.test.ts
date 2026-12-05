@@ -249,7 +249,7 @@ describe("executeScipGraphQuery", () => {
     expect(result.results).toContainEqual(
       expect.objectContaining({
         symbol: symbols.helper,
-        file_path: expect.stringMatching(/src\/main\.ts$/u),
+        file_path: "src/main.ts",
         range: {
           start_line: 3,
           start_character: 2,
@@ -274,7 +274,7 @@ describe("executeScipGraphQuery", () => {
         symbol: symbols.main,
         symbol_name: "main",
         kind: "function",
-        file_path: expect.stringMatching(/src\/main\.ts$/u),
+        file_path: "src/main.ts",
         range: {
           start_line: 2,
           start_character: 9,
@@ -339,7 +339,7 @@ describe("executeScipGraphQuery", () => {
         symbol: symbols.base,
         symbol_name: "Base",
         module: "Base",
-        file_path: expect.stringMatching(/src\/main\.ts$/u),
+        file_path: "src/main.ts",
       }),
     ])
     expect(byModule.results).toHaveLength(1)
