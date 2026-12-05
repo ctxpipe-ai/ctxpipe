@@ -15,10 +15,7 @@ import {
 import { organizations } from "../../db/schema/auth.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { generateObjectId } from "../../lib/id.js"
-import {
-  getRepositoryForOrg,
-  markRepositoryIndexingReadyWithIssues,
-} from "../../models/repositories.js"
+import { markRepositoryIndexingReadyWithIssues } from "../../models/repositories.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
 import { indexingOutcome } from "../indexing-outcome.js"
 import { repositoryIndex } from "./repository-index.js"
@@ -150,7 +147,17 @@ describe("repository-index with a Java build that cannot build in the sandbox", 
           error: outcome.kind === "ready-with-issues" ? outcome.error : "",
         }),
       )
-      expect(await getRepositoryForOrg(orgId, repositoryId)).toMatchObject({
+      const [row] = await withOrgDbContext(orgId, (db) =>
+        db
+          .select({
+            indexReady: repositories.indexReady,
+            indexingStatus: repositories.indexingStatus,
+            indexingError: repositories.indexingError,
+          })
+          .from(repositories)
+          .where(eq(repositories.id, repositoryId)),
+      )
+      expect(row).toEqual({
         indexReady: true,
         indexingStatus: "complete_with_issues",
         indexingError: ISSUE,
