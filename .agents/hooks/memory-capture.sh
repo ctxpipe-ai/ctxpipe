@@ -5,6 +5,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 CLI_SRC="$ROOT/packages/cli/src/cli.ts"
+# The observe hook runs on each prompt. Its entry imports no third-party
+# package, so a stale node_modules cannot make it fail.
+OBSERVE_SRC="$ROOT/packages/cli/src/memory/observe-hook.ts"
 CLI_BIN="$ROOT/packages/cli/bin/ctxpipe.js"
 TURBO="$ROOT/node_modules/.bin/turbo"
 
@@ -13,6 +16,10 @@ fail_open() {
   exit 0
 }
 
+if command -v bun >/dev/null 2>&1 && [[ -f "$OBSERVE_SRC" ]] &&
+  [[ "${1:-} ${2:-} ${3:-}" == "memory capture observe" ]]; then
+  exec bun "$OBSERVE_SRC" "${@:4}"
+fi
 if command -v bun >/dev/null 2>&1 && [[ -f "$CLI_SRC" ]]; then
   exec bun "$CLI_SRC" "$@"
 fi

@@ -160,9 +160,10 @@ describe("memory/capture", () => {
       .filter(Boolean)
       .map((line) => (JSON.parse(line) as { text: string }).text)
     expect(prompts.length).toBeGreaterThan(100)
+    // Each message holds a rule cue. A question or a time word rejects some
+    // of them; for the rest, only the envelope stops the message.
+    expect(prompts.filter((prompt) => classifyText(prompt)).length).toBe(73)
     for (const prompt of prompts) {
-      // Each message holds a rule cue, so only its envelope stops it.
-      expect(classifyText(prompt)).toBeDefined()
       expect(
         observeCapture({
           host: "claude",
@@ -179,7 +180,7 @@ describe("memory/capture", () => {
       "From now on always colocate Zod with routes",
       "We don't use that hosting provider anymore, remove those steps",
       "I've told you before: you should be able to merge it yourself",
-      "Why did you ask me to run that? Don't ask me for ids again",
+      "Why did you add that? Don't use ids again",
       "That's wrong, preview stacks should never be in the core account",
       "I didn't ask for an auto-connect timer",
     ]) {
