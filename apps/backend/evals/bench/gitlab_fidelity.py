@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from gitlab_api import TryLater, Client
+from gitlab_api import Client, TryLater
 
 # (project, words, labels): about two queries for each scoped project. The
 # main project holds only the items of the scoped groups, so its queries take
@@ -157,8 +157,8 @@ def main():
                     twin_total, twin_list = jira(args.twin, project["jira"], words, labels, since, until)
                 else:
                     twin_total, twin_list = github(args.twin, project["github"], words, labels, since, until)
-            except TryLater:
-                print("stopped: the request budget", flush=True)
+            except TryLater as error:
+                print(f"stopped: {error}", flush=True)
                 stopped = True
                 break
             except Exception as error:  # noqa: BLE001 - one failed query is a row, not a stop

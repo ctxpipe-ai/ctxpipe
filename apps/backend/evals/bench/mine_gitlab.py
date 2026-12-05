@@ -43,7 +43,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from gitlab_api import TryLater, Client
+from gitlab_api import Client, TryLater
 
 NOTE = """id body system internal createdAt updatedAt url
   author { username }
@@ -79,17 +79,18 @@ MERGE_REQUEST = f"""id iid title description state draft createdAt updatedAt mer
   diffStats {{ path additions deletions }}
   discussions(first: 30) {{ {DISCUSSIONS} }}"""
 
-LIST_ARGS = "first: 20, after: $after, updatedAfter: $since, updatedBefore: $until, sort: UPDATED_ASC"
+LIST_ARGS = "first: 20, after: $after, createdAfter: $created, updatedAfter: $since, updatedBefore: $until, sort: UPDATED_ASC"
 
-PROJECT_WORK_ITEMS = f"""query($path: ID!, $after: String, $since: Time, $until: Time, $labels: [String!]) {{
+PROJECT_WORK_ITEMS = f"""query($path: ID!, $after: String, $created: Time, $since: Time, $until: Time, $labels: [String!]) {{
   project(fullPath: $path) {{ workItems({LIST_ARGS}, labelName: $labels) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {WORK_ITEM} }} }} }} }}"""
 # A group query costs more (complexity limit 200): pages of 10.
-GROUP_EPICS = f"""query($path: ID!, $after: String, $since: Time, $until: Time, $labels: [String!]) {{
+GROUP_EPICS = f"""query($path: ID!, $after: String, $created: Time, $since: Time, $until: Time, $labels: [String!]) {{
   group(fullPath: $path) {{ workItems({LIST_ARGS.replace("first: 20", "first: 10")}, labelName: $labels, types: [EPIC], includeDescendants: true) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {WORK_ITEM} }} }} }} }}"""
-MERGE_REQUESTS = f"""query($path: ID!, $after: String, $since: Time, $until: Time, $labels: [String!]) {{
-  project(fullPath: $path) {{ mergeRequests({LIST_ARGS}, labels: $labels) {{
+# `not` takes one author (a String, not a list).
+MERGE_REQUESTS = f"""query($path: ID!, $after: String, $created: Time, $since: Time, $until: Time, $labels: [String!], $notAuthor: String) {{
+  project(fullPath: $path) {{ mergeRequests({LIST_ARGS}, labels: $labels, not: {{ authorUsername: $notAuthor }}) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {MERGE_REQUEST} }} }} }} }}"""
 
 # Items by iid, for the references of the pulled items (`closure`).
@@ -135,8 +136,10 @@ PROJECT_LABELS = """query($path: ID!, $after: String) {
     pageInfo { hasNextPage endCursor } nodes { id title } } } }"""
 
 
-# The most pages that the lists of one item read, cached reads included: more is a fault.
+# The most pages that the lists of one item read, and that one listing reads
+# (20 items a page), cached reads included. More is a fault: the list stops with an error.
 MAX_ITEM_PAGES = 300
+MAX_LISTING_PAGES = 5000
 
 
 class Pages:
@@ -183,7 +186,7 @@ class Puller:
         return body["data"]
 
     def listing(self, text, root, field, **variables):
-        after, pages = None, Pages(5000)
+        after, pages = None, Pages(MAX_LISTING_PAGES)
         while True:
             data = self.query(text, after=after, **variables)
             page = dig(data, root, field)
@@ -228,14 +231,20 @@ class Puller:
             if widget and len(widget[field]["nodes"]) >= 100:
                 paged = True
                 widget[field]["nodes"] = self.all_relations(path, node["iid"], MORE_RELATIONS % (widget_type, field, fields), field, pages)
-        if paged:
+        kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
+        saved = self.target(kind, path, node["iid"])
+        saved = json.loads(saved.read_text()) if saved.exists() else None
+        if saved and saved["updatedAt"] == node["updatedAt"]:
+            # A later run reads the same pages from the cache: keep the flag
+            # that the fresh read gave when the item was saved.
+            node["confidential"] = node["confidential"] or saved["confidential"]
+        elif paged:
             # A later page can come from a later run than the listing (or another
             # listing of the item), after the item became confidential: read the
             # flag again after the last page, not from the cache. An anonymous
             # reader gets no item (null) when it is confidential.
             again = (self.query(WORK_ITEM_CONFIDENTIAL, fresh=True, path=path, iid=node["iid"])["namespace"] or {}).get("workItem")
             node["confidential"] = node["confidential"] or not again or again["confidential"]
-        kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
         self.save(kind, path, node)
 
     def all_relations(self, path, iid, text, field, pages):
@@ -255,18 +264,23 @@ class Puller:
         self.complete_discussions(node["discussions"], more, Pages(MAX_ITEM_PAGES))
         self.save("merge_requests", path, node)
 
+    def target(self, kind, path, iid):
+        return self.out / "raw" / "items" / kind / path.replace("/", "__") / f"{iid}.json"
+
     def save(self, kind, path, node):
-        target = self.out / "raw" / "items" / kind / path.replace("/", "__") / f"{node['iid']}.json"
+        target = self.target(kind, path, node["iid"])
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(node, indent=1))
 
-    def run_list(self, job, since, until):
+    def run_list(self, job, since, until, scope):
+        """The items of one list of the scope: created after `created_after`
+        and updated between `since` and `until`; no merge request of `exclude_author`."""
         kind, path, labels = job
         count = 0
-        variables = dict(path=path, since=since, until=until, labels=labels)
+        variables = dict(path=path, created=scope["created_after"], since=since, until=until, labels=labels)
         try:
             if kind == "merge_requests":
-                for node in self.listing(MERGE_REQUESTS, "project", "mergeRequests", **variables):
+                for node in self.listing(MERGE_REQUESTS, "project", "mergeRequests", notAuthor=scope["exclude_author"], **variables):
                     self.merge_request(path, node)
                     count += 1
             else:
@@ -357,9 +371,12 @@ def pull_closure(puller, scope):
 
 def jobs_of(scope):
     """The lists of the scope. The label lists of a project with labels (the
-    main project) go last: they are the slowest queries."""
+    main project) go last: they are the slowest queries. A project with
+    `closure_only` has no list: only `closure` pulls its items that a pulled
+    item names."""
     jobs = []
-    for project in sorted(scope["projects"], key=lambda p: bool(p.get("labels"))):
+    lists = [p for p in scope["projects"] if not p.get("closure_only")]
+    for project in sorted(lists, key=lambda p: bool(p.get("labels"))):
         for labels in project.get("labels") or [None]:
             label_list = [labels] if labels else None
             jobs.append(("work_items", project["path"], label_list))
@@ -816,7 +833,7 @@ def main():
     # later), when the first window is complete. A fixed end keeps the cache key of each page.
     for since, until in ((scope["since"], scope["until"]), (scope["until"], "2100-01-01T00:00:00Z")):
         with ThreadPoolExecutor(args.workers) as pool:
-            list(pool.map(lambda job: puller.run_list(job, since, until), jobs_of(scope)))
+            list(pool.map(lambda job: puller.run_list(job, since, until, scope), jobs_of(scope)))
         if puller.errors:
             break
     return finish(puller)
@@ -832,12 +849,15 @@ def write_json(path, make):
 
 
 def finish(puller):
-    """Exit 75 when TryLater stopped a list (a later run continues from the cache)."""
+    """Exit 1 when a list stopped with an error that is not TryLater (a fault
+    stops the loop); else exit 75 when TryLater stopped a list (a later run
+    continues from the cache)."""
     stopped = [job for job, error in puller.errors if error.startswith("TryLater")]
-    print(f"done; requests {puller.client.requests}; stopped to try later {len(stopped)}; other errors {len(puller.errors) - len(stopped)}", flush=True)
-    if stopped:
-        return 75
-    return 1 if puller.errors else 0
+    faults = len(puller.errors) - len(stopped)
+    print(f"done; requests {puller.client.requests}; stopped to try later {len(stopped)}; other errors {faults}", flush=True)
+    if faults:
+        return 1
+    return 75 if stopped else 0
 
 
 if __name__ == "__main__":

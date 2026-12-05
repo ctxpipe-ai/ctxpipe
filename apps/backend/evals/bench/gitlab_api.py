@@ -32,8 +32,7 @@ MIN_INTERVAL = 60 / 400
 
 class TryLater(Exception):
     """Stop this run; a later run continues from the cache. The request budget
-    of the run is used, a 429 asks to wait more than five minutes, or the API
-    refused one request eight times."""
+    of the run is used, or a 429 asks to wait more than five minutes."""
 
 
 class Client:
@@ -78,7 +77,8 @@ class Client:
             except urllib.error.HTTPError as error:
                 limit = error.headers.get("RateLimit-Name") or ""
                 print(f"http {error.code} {limit} attempt {attempt}: {url} {(data or '')[-200:]}", file=sys.stderr, flush=True)
-                wait = int(error.headers.get("Retry-After") or 0)
+                retry_after = error.headers.get("Retry-After") or ""
+                wait = int(retry_after) if retry_after.isdigit() else 0
                 if error.code == 429 and wait > 300:
                     self.budget = 0  # the other lists of this run stop too
                     raise TryLater(f"429 {limit}: retry after {wait} s")
@@ -104,7 +104,8 @@ class Client:
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(json.dumps(record))
             return record
-        raise TryLater(f"gave up on {url}")
+        # Eight 5xx answers or network errors in a row are a fault, not a "try later": the loop stops.
+        raise RuntimeError(f"gave up on {url}")
 
     def get(self, path, **params):
         """One page of a REST read; the record with status and body."""

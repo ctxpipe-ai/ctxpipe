@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 import mine_gitlab
-from gitlab_api import GRAPHQL
-from mine_gitlab import MORE_MR_DISCUSSIONS, Puller
+from gitlab_api import GRAPHQL, TryLater
+from mine_gitlab import MERGE_REQUESTS, MORE_MR_DISCUSSIONS, MORE_WORK_ITEM_DISCUSSIONS, Puller, jobs_of
 
 PATH = "gitlab-org/charts/gitlab"
 
@@ -22,14 +22,19 @@ def discussions(first, count, has_next, cursor):
     return {"pageInfo": {"hasNextPage": has_next, "endCursor": cursor}, "nodes": nodes}
 
 
-def cache_answer(out, after, page):
-    """Write the answer of gitlab.com to one MORE_MR_DISCUSSIONS request into the cache."""
-    body = json.dumps({"query": MORE_MR_DISCUSSIONS, "variables": {"after": after, "iid": "4962", "path": PATH}}, sort_keys=True)
+def cache_request(out, query, variables, answer):
+    """Write the answer of gitlab.com to one GraphQL request into the cache."""
+    body = json.dumps({"query": query, "variables": variables}, sort_keys=True)
     key = hashlib.sha256((GRAPHQL + body).encode()).hexdigest()
     target = Path(out) / "raw" / "http" / key[:2] / f"{key}.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    answer = {"data": {"project": {"mergeRequest": {"discussions": page}}}}
     target.write_text(json.dumps({"url": GRAPHQL, "status": 200, "body": answer}))
+
+
+def cache_answer(out, after, page):
+    """Write the answer of gitlab.com to one MORE_MR_DISCUSSIONS request into the cache."""
+    variables = {"after": after, "iid": "4962", "path": PATH}
+    cache_request(out, MORE_MR_DISCUSSIONS, variables, {"data": {"project": {"mergeRequest": {"discussions": page}}}})
 
 
 def pull(out):
@@ -73,6 +78,73 @@ class PagingTest(unittest.TestCase):
                 cache_answer(out, cursor, discussions(20 + n, 1, True, cursors[n + 1]))
             with self.assertRaisesRegex(RuntimeError, "paging stopped: list discussions, cursor c299"):
                 pull(out)
+
+
+class ConfidentialTest(unittest.TestCase):
+    def paged_work_item(self, out):
+        """A work item with two pages of discussions, the second one in the cache."""
+        second = {"type": "NOTES", "discussions": discussions(1, 1, False, None)}
+        cache_request(out, MORE_WORK_ITEM_DISCUSSIONS, {"after": "c1", "iid": "9", "path": PATH}, {"data": {"namespace": {"workItem": {"widgets": [second]}}}})
+        return {
+            "iid": "9",
+            "updatedAt": "2026-11-02T00:00:00Z",
+            "confidential": False,
+            "namespace": {"fullPath": PATH},
+            "workItemType": {"name": "Issue"},
+            "widgets": [{"type": "NOTES", "discussions": discussions(0, 1, True, "c1")}],
+        }
+
+    def test_a_paged_work_item_reads_its_flag_again_from_gitlab(self):
+        with tempfile.TemporaryDirectory() as out:
+            with self.assertRaises(TryLater):  # the fresh read needs gitlab.com; the budget is 0
+                Puller(out, budget=0).work_item(self.paged_work_item(out))
+
+    def test_a_later_run_keeps_the_flag_of_the_saved_item_and_makes_no_request(self):
+        with tempfile.TemporaryDirectory() as out:
+            puller = Puller(out, budget=0)
+            target = Path(out) / "raw/items/work_items/gitlab-org__charts__gitlab/9.json"
+            target.parent.mkdir(parents=True)
+            target.write_text(json.dumps({"updatedAt": "2026-11-02T00:00:00Z", "confidential": True}))
+            puller.work_item(self.paged_work_item(out))
+            self.assertTrue(json.loads(target.read_text())["confidential"])
+
+
+SCOPE = {
+    "created_after": "2025-10-15T00:00:00Z",
+    "exclude_author": "gitlab-dependency-update-bot",
+    "projects": [{"path": PATH}, {"path": "gitlab-org/gitlab-shell", "closure_only": True}],
+    "epic_group": "gitlab-org",
+    "epic_labels": ["group::gitaly"],
+}
+
+
+class ScopeTest(unittest.TestCase):
+    def test_a_list_asks_for_the_items_created_after_the_start_and_not_of_the_left_out_author(self):
+        # The cache holds only the answer to the request with both filters: a
+        # request without one of them would need gitlab.com, and the budget is 0.
+        with tempfile.TemporaryDirectory() as out:
+            variables = {
+                "after": None,
+                "created": "2025-10-15T00:00:00Z",
+                "labels": None,
+                "notAuthor": "gitlab-dependency-update-bot",
+                "path": PATH,
+                "since": "2026-09-15T00:00:00Z",
+                "until": "2026-12-01T13:00:00Z",
+            }
+            node = {"iid": "7", "discussions": discussions(0, 1, False, None)}
+            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [node]}
+            cache_request(out, MERGE_REQUESTS, variables, {"data": {"project": {"mergeRequests": page}}})
+            puller = Puller(out, budget=0)
+            count = puller.run_list(("merge_requests", PATH, None), variables["since"], variables["until"], SCOPE)
+            self.assertEqual((count, puller.errors), (1, []))
+            self.assertTrue((Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab/7.json").exists())
+
+    def test_a_closure_only_project_has_no_list(self):
+        self.assertEqual(
+            jobs_of(SCOPE),
+            [("work_items", PATH, None), ("merge_requests", PATH, None), ("epics", "gitlab-org", ["group::gitaly"])],
+        )
 
 
 if __name__ == "__main__":
