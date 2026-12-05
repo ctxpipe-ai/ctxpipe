@@ -78,7 +78,7 @@ describe("resetCacheForLayout", () => {
       "repo-cache/.checkout-locks.backup/shared.git/HEAD",
       // A staged key and a staged gid claim: the start holds the volume
       // lock, so no task writes them now.
-      "repo-cache/.scope-key.tmp",
+      "repo-cache/.scope-key.1.0123456789abcdef.tmp",
       `indexer-cache/.scope-gids/scopes/${staged}`,
     ]
     // The checkout locks: the reset keeps the folder and its lock files.
@@ -382,7 +382,7 @@ describe("resetCacheForLayout", () => {
       `indexer-cache/.scope-gids/scopes/${scope}.old`,
       // A staged claim and a staged key that a crash left.
       `indexer-cache/.scope-gids/scopes/${scope}.0f3c2b1a-9e8d-4c7b-a6f5-e4d3c2b1a098.tmp`,
-      "repo-cache/.scope-key.tmp",
+      "repo-cache/.scope-key.1.0123456789abcdef.tmp",
     ]
     for (const path of [...kept, ...older]) {
       mkdirSync(dirname(join(root, path)), { recursive: true })

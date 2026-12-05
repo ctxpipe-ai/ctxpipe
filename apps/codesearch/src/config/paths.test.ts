@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process"
 import { createHmac } from "node:crypto"
 import {
   chmodSync,
@@ -12,6 +13,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
@@ -88,6 +90,56 @@ describe("scopeName with a key on disk", () => {
   })
 })
 
+describe("scopeName with more than one writer on one cache", () => {
+  /** Runs `script` with Bun and gives its exit code and its output. */
+  const bun = (script: string) =>
+    new Promise<{ code: number | null; output: string }>((done, fail) => {
+      const child = spawn("bun", ["-e", script], {
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+      let output = ""
+      child.stdout.on("data", (chunk) => (output += chunk))
+      child.stderr.on("data", (chunk) => (output += chunk))
+      child.on("error", fail)
+      child.on("close", (code) => done({ code, output }))
+    })
+
+  // A test process and a second task on the same volume can both make the
+  // key. Each process waits until all have started, and then each makes its
+  // scope name at the same time. Each writer must get the key that is on the
+  // disk, and no staged key file is left.
+  it("gives each writer the key of the first one", async () => {
+    const paths = fileURLToPath(new URL("./paths.ts", import.meta.url))
+    for (let round = 0; round < 5; round += 1) {
+      const cache = mkdtempSync(join(tmpdir(), "scope-name-"))
+      const go = `${cache}.go`
+      try {
+        const script = `const { existsSync } = await import("node:fs")
+const { scopeName } = await import(${JSON.stringify(paths)})
+while (!existsSync(${JSON.stringify(go)})) {}
+console.log(scopeName("org_a", "repo_a", ${JSON.stringify(cache)}))`
+        const runs = Array.from({ length: 8 }, () => bun(script))
+        await new Promise((resolve) => setTimeout(resolve, 1_000))
+        writeFileSync(go, "")
+        const results = await Promise.all(runs)
+        const name = createHmac(
+          "sha256",
+          readFileSync(join(cache, ".scope-key")),
+        )
+          .update(JSON.stringify(["org_a", "repo_a"]))
+          .digest("hex")
+        expect(results).toEqual(
+          Array.from({ length: 8 }, () => ({ code: 0, output: `${name}\n` })),
+        )
+        expect(readdirSync(cache)).toEqual([".scope-key"])
+      } finally {
+        rmSync(cache, { recursive: true, force: true })
+        rmSync(go, { force: true })
+      }
+    }
+  }, 60_000)
+})
+
 describe("scopeName with a key file that codesearch did not write", () => {
   it("refuses a key file with another mode, and one with a second link", () => {
     const cache = mkdtempSync(join(tmpdir(), "scope-name-"))
@@ -113,21 +165,40 @@ describe("scopeName with a key file that codesearch did not write", () => {
   })
 })
 
-describe("scopeName after a crash before the rename of the key", () => {
-  it("removes the staged key, also a symlink, and writes a new key", () => {
+describe("scopeName after a crash before the link of the key", () => {
+  it("writes a new key and follows no staged file that the crash left", () => {
     const cache = mkdtempSync(join(tmpdir(), "scope-name-"))
     const outside = mkdtempSync(join(tmpdir(), "scope-name-outside-"))
+    const left = ".scope-key.1.0123456789abcdef.tmp"
     try {
       const target = join(outside, "target")
       writeFileSync(target, "keep")
-      symlinkSync(target, join(cache, ".scope-key.tmp"))
+      symlinkSync(target, join(cache, left))
       expect(scopeName("org_a", "repo_a", cache)).toMatch(/^[0-9a-f]{64}$/)
-      expect(readdirSync(cache)).toEqual([".scope-key"])
+      // The start removes the staged file (layoutReset.ts).
+      expect(readdirSync(cache).sort()).toEqual([".scope-key", left])
       expect(statSync(join(cache, ".scope-key")).size).toBe(32)
       expect(readFileSync(target, "utf8")).toBe("keep")
     } finally {
       rmSync(cache, { recursive: true, force: true })
       rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it("uses the key while the staged name of its writer still links it, and removes that name", () => {
+    const cache = mkdtempSync(join(tmpdir(), "scope-name-"))
+    try {
+      const key = Buffer.alloc(32, 9)
+      writeFileSync(join(cache, ".scope-key"), key, { mode: 0o600 })
+      linkSync(join(cache, ".scope-key"), join(cache, ".scope-key.7.aa.tmp"))
+      expect(scopeName("org_a", "repo_a", cache)).toBe(
+        createHmac("sha256", key)
+          .update(JSON.stringify(["org_a", "repo_a"]))
+          .digest("hex"),
+      )
+      expect(readdirSync(cache)).toEqual([".scope-key"])
+    } finally {
+      rmSync(cache, { recursive: true, force: true })
     }
   })
 })

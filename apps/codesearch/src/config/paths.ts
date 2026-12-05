@@ -1,13 +1,15 @@
 import { createHmac, randomBytes } from "node:crypto"
 import {
+  linkSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
+  type Stats,
   writeFileSync,
 } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 /**
  * Zoekt index and git clone cache directories.
@@ -100,11 +102,17 @@ const scopeKeys = new Map<string, Buffer>()
 
 /**
  * The key of the scope names: 32 random bytes in `.scope-key` of the
- * repository cache, which only the service reads (mode 0600). The first use
- * writes the key to a staged file and renames it into place, so no read gets
- * a key that is not fully written. Only the holder of the volume lock uses
- * the key (ADR-079, decision 2), so no other writer makes it at the same
- * time. The file stays with the cache, so the names stay.
+ * repository cache, which only the service reads (mode 0600). The file stays
+ * with the cache, so the names stay.
+ *
+ * Only the holder of the volume lock uses the key (ADR-079, decision 2), but
+ * two processes on one volume can still make it at the same time (test
+ * processes, or a task before it holds the lock). So the first writer wins:
+ * each writer writes the key to a staged file of its own and links it into
+ * place, and a link never replaces a file. A later writer reads the key that
+ * is there. No read gets a key that is not fully written, and no key on the
+ * disk is ever replaced. The start removes a staged file that a crash left
+ * (`layoutReset.ts`).
  */
 function scopeKey(repoCacheDir: string): Buffer {
   const path = scopeKeyPath(repoCacheDir)
@@ -112,15 +120,25 @@ function scopeKey(repoCacheDir: string): Buffer {
   if (known) return known
   mkdirSync(repoCacheDir, { recursive: true })
   if (!lstatSync(path, { throwIfNoEntry: false })) {
-    // A staged key that a crash left is removed: `wx` refuses each entry.
-    const staged = `${path}.tmp`
-    rmSync(staged, { force: true })
+    const staged = `${path}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`
     writeFileSync(staged, randomBytes(32), { flag: "wx", mode: 0o600 })
-    renameSync(staged, path)
+    try {
+      linkSync(staged, path)
+    } catch (error) {
+      // Another writer was first: its key is the key.
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    } finally {
+      rmSync(staged, { force: true })
+    }
   }
   // Refuses a key file that codesearch did not write: the key is a regular
-  // file of the uid of codesearch, mode 0600, with one link.
-  const info = lstatSync(path)
+  // file of the uid of codesearch, mode 0600, with one link. The staged name
+  // of the first writer is a second link until that writer removes it.
+  let info = lstatSync(path)
+  if (info.nlink !== 1) {
+    dropStagedLinks(path, info)
+    info = lstatSync(path)
+  }
   if (
     !info.isFile() ||
     info.uid !== process.getuid?.() ||
@@ -133,6 +151,22 @@ function scopeKey(repoCacheDir: string): Buffer {
   if (key.length !== 32) throw new Error(`${path} holds no scope key`)
   scopeKeys.set(path, key)
   return key
+}
+
+/**
+ * Removes each staged key file beside `path` that is a link of the key: the
+ * staged name of a writer that linked it into place. Only codesearch writes
+ * in the repository cache, so no other name there links the key.
+ */
+function dropStagedLinks(path: string, key: Stats): void {
+  const prefix = `${basename(path)}.`
+  for (const name of readdirSync(dirname(path))) {
+    if (!name.startsWith(prefix) || !name.endsWith(".tmp")) continue
+    const staged = join(dirname(path), name)
+    const info = lstatSync(staged, { throwIfNoEntry: false })
+    if (info?.ino === key.ino && info.dev === key.dev)
+      rmSync(staged, { force: true })
+  }
 }
 
 /**
