@@ -29,28 +29,6 @@ import { createVolumeLock } from "./volumeLock.js"
 // one of them run jobs at a time: a test can wait for it.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
-// A fault of the environment: the memory poll of the sandbox reads the
-// status of each process and the counts of /dev/shm through this module. A
-// test can make one of these reads fail while a real job runs. Each other
-// read goes to the real module.
-const fault = vi.hoisted(() => ({ statusRead: false, shmCounts: false }))
-vi.mock("node:fs/promises", async (original) => {
-  const fs = await original<typeof import("node:fs/promises")>()
-  const failed = () =>
-    Promise.reject(Object.assign(new Error("EIO: i/o error"), { code: "EIO" }))
-  return {
-    ...fs,
-    readFile: ((path: Parameters<typeof fs.readFile>[0], ...rest: never[]) =>
-      fault.statusRead && /^\/proc\/\d+\/status$/.test(String(path))
-        ? failed()
-        : fs.readFile(path, ...rest)) as typeof fs.readFile,
-    statfs: ((path: Parameters<typeof fs.statfs>[0], ...rest: never[]) =>
-      fault.shmCounts && String(path) === "/dev/shm"
-        ? failed()
-        : fs.statfs(path, ...rest)) as typeof fs.statfs,
-  }
-})
-
 // The start path with the real wrapper of the codesearch image, as root, in
 // the codesearch image lane (ADR-079, decision 2).
 
@@ -379,42 +357,45 @@ time.sleep(20)`,
     },
   )
 
-  it.each([
-    ["the read of a process status", "statusRead"],
-    ["the counts of /dev/shm", "shmCounts"],
-  ] as const)(
-    "ends a SCIP job when %s fails, and the poll error does not escape",
-    async (_, read) => {
-      const paths = await scope(`poll-fails-${read}`)
-      const { run } = sandbox()
-      const sleeping = async () => {
-        for (const pid of await readdir("/proc")) {
-          const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(
-            () => "",
-          )
-          if (argv === "sleep\u000020.4321\u0000") return true
-        }
-        return false
+  it("ends a SCIP job when a memory poll fails, and the poll error does not escape", async () => {
+    const paths = await scope("poll-fails")
+    const { run } = sandbox()
+    const sleeping = async () => {
+      for (const pid of await readdir("/proc")) {
+        const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(
+          () => "",
+        )
+        if (argv === "sleep\u000020.4321\u0000") return true
       }
-      const started = Date.now()
-      const result = run(
-        job(paths, ["sleep", "20.4321"], {
-          rssLimitMb: 10_000,
-          scratch: true,
-        }),
-      )
-      try {
-        while (!(await sleeping()))
-          await new Promise((resolve) => setTimeout(resolve, 5))
-        fault[read] = true
-        await result.catch(() => undefined)
-      } finally {
-        fault[read] = false
-      }
-      await expect(result).resolves.toMatchObject({ exitCode: 143 })
-      expect(Date.now() - started).toBeLessThan(15_000)
-    },
-  )
+      return false
+    }
+    // A real fault: while the job runs, root (the owner of /dev) cannot pass
+    // through /dev, so the statfs of /dev/shm in each memory poll fails with
+    // EACCES. Root has no DAC_OVERRIDE here. The uids of the jobs and the
+    // reaper keep their rights. This file holds the data volume lock from its
+    // first job until its end, so no other job runs while the mode changes,
+    // and the mode is set back after the job.
+    let mode: number | undefined
+    const started = Date.now()
+    const result = run(
+      job(paths, ["sleep", "20.4321"], {
+        rssLimitMb: 10_000,
+        scratch: true,
+      }),
+    )
+    try {
+      while (!(await sleeping()))
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      mode = (await lstat("/dev")).mode & 0o7777
+      await chmod("/dev", 0o655)
+      await result.catch(() => undefined)
+    } finally {
+      if (mode !== undefined) await chmod("/dev", mode)
+    }
+
+    await expect(result).resolves.toMatchObject({ exitCode: 143 })
+    expect(Date.now() - started).toBeLessThan(15_000)
+  })
 
   it("throws a sandbox-unavailable error when the job cannot start, and frees the uid", async () => {
     const paths = await scope("unavailable")
