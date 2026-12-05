@@ -13,7 +13,11 @@ import {
   parseZoektShardBasename,
   zoektRepositoryName,
 } from "../zoekt/shardPrefix.js"
-import { repoCheckoutsDir, repoSharedClonePath } from "./paths.js"
+import {
+  checkoutFolderName,
+  repoCheckoutsDir,
+  repoSharedClonePath,
+} from "./paths.js"
 import {
   pruneWorktrees,
   removeCheckoutWorktree,
@@ -44,12 +48,13 @@ export async function deleteCheckoutFromDisk(input: {
   if (!COLLECTABLE_CHECKOUT_KEY.test(input.checkoutKey))
     throw new Error(`Checkout key cannot be collected: ${input.checkoutKey}`)
   const checkoutsDir = repoCheckoutsDir(input.orgId, input.repoId)
+  const folder = checkoutFolderName(input.checkoutKey)
   const names = await readdir(checkoutsDir).catch(() => [] as string[])
   const paths = names
     .filter(
       (name) =>
-        name === input.checkoutKey ||
-        (name.startsWith(`${input.checkoutKey}.`) && name.endsWith(".scip")),
+        name === folder ||
+        (name.startsWith(`${folder}.`) && name.endsWith(".scip")),
     )
     .map((name) => join(checkoutsDir, name))
   const zoektName = zoektRepositoryName({
@@ -69,8 +74,8 @@ export async function deleteCheckoutFromDisk(input: {
   await purgeZoektName(zoektName)
 }
 
-/** The checkout key of an entry in `checkouts/`: the name up to its first `.`. */
-function checkoutKeyOfEntry(name: string): string {
+/** The checkout folder name of an entry in `checkouts/`: the name up to its first `.`. */
+function checkoutFolderOfEntry(name: string): string {
   return name.split(".")[0] ?? name
 }
 
@@ -129,6 +134,12 @@ export async function sweepRepositoryDisk(input: {
   }
   const sharedPath = repoSharedClonePath(input.orgId, input.repoId)
   const checkoutsDir = repoCheckoutsDir(input.orgId, input.repoId)
+  // A folder of a key before CTX-1929 (`rev:<sha>`) is kept by no key, so the
+  // sweep deletes it, and the published folder is missing until the backend
+  // indexes the published revision again.
+  const keptFolders = new Set(
+    [...input.rowKeys, input.publishedCheckoutKey].map(checkoutFolderName),
+  )
   await withSharedClone(sharedPath, async () => {
     for (const name of await readdir(checkoutsDir).catch(
       () => [] as string[],
@@ -136,7 +147,7 @@ export async function sweepRepositoryDisk(input: {
       const path = join(checkoutsDir, name)
       const temporary = name.endsWith(".tmp")
       if (
-        (!temporary && keep(checkoutKeyOfEntry(name))) ||
+        (!temporary && keptFolders.has(checkoutFolderOfEntry(name))) ||
         !(await oldEnough(path))
       )
         continue
@@ -154,9 +165,9 @@ export async function sweepRepositoryDisk(input: {
     // cannot clone production repositories: it never asks for a rebuild.
     result.publishedMissing =
       !isShardStoreReadOnly() &&
-      !(await lstat(join(checkoutsDir, input.publishedCheckoutKey)).catch(
-        () => null,
-      ))
+      !(await lstat(
+        join(checkoutsDir, checkoutFolderName(input.publishedCheckoutKey)),
+      ).catch(() => null))
   })
 
   // Zoekt shards: `<name>_v16.00000.zoekt`, its `.meta`, and a stopped

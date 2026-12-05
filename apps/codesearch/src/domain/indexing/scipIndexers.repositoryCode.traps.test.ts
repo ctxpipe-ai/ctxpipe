@@ -256,10 +256,11 @@ function outcomes(result: string): Record<string, string> {
 }
 
 /**
- * Run the indexer on the checkout, and expect a clean skip for `reason`: an
- * empty shard, and no probe ran.
+ * Run the indexer on the checkout, and expect a skip for `reason`: an empty
+ * shard, and no probe ran. A symlink out of the checkout is a gap: the phase
+ * gives an issue (CTX-1929). `sandbox_unsupported` is a clean skip.
  */
-async function expectCleanSkip(
+async function expectSkip(
   indexerId: ScipIndexerId,
   checkoutPath: string,
   reason: "sandbox_unsupported" | "symlink_outside_checkout",
@@ -282,7 +283,14 @@ async function expectCleanSkip(
   try {
     await expect(
       runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
-    ).resolves.toEqual({})
+    ).resolves.toEqual(
+      reason === "sandbox_unsupported"
+        ? {}
+        : {
+            issue:
+              "Python code intelligence is missing. The repository has symlinks to paths outside it, so the indexer did not run.",
+          },
+    )
   } finally {
     initLogger({ enabled: false, env: { service: "ctxpipe-codesearch-test" } })
   }
@@ -517,7 +525,7 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
         ).not.toBe(0)
       const checkoutPath = await writeFixture(files)
       if ("probe.c" in files) plugin(checkoutPath)
-      await expectCleanSkip(indexerId, checkoutPath, "sandbox_unsupported")
+      await expectSkip(indexerId, checkoutPath, "sandbox_unsupported")
     },
     120_000,
   )
@@ -623,11 +631,11 @@ describe("symlinks of a checkout into another scope", () => {
     ["clang", "sandbox_unsupported"],
     ["dotnet", "sandbox_unsupported"],
   ] as const)(
-    "%s skips the linked checkout cleanly and runs none of its code",
+    "%s skips the linked checkout and runs none of its code",
     async (indexerId, reason) => {
       const checkoutPath = await linkedCheckout()
       await copyFixture(`offline/${indexerId}`, checkoutPath)
-      await expectCleanSkip(indexerId, checkoutPath, reason)
+      await expectSkip(indexerId, checkoutPath, reason)
     },
     120_000,
   )

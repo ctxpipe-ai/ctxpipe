@@ -74,9 +74,10 @@ async function indexFixture(
   fixture: string,
   indexerId: ScipIndexerId,
   prepare: (checkoutPath: string) => Promise<void> = async () => {},
-) {
   // scip-ruby names the gem after the checkout folder.
-  const checkoutPath = repoCheckoutPath(repo.orgId, repo.repoId, "checkout")
+  checkoutKey = "checkout",
+) {
+  const checkoutPath = repoCheckoutPath(repo.orgId, repo.repoId, checkoutKey)
   try {
     await cp(
       fileURLToPath(
@@ -90,7 +91,7 @@ async function indexFixture(
       repo.orgId,
       repo.repoId,
       indexerId,
-      "checkout",
+      checkoutKey,
     )
     const result = await runScipIndexer({
       ...repo,
@@ -627,6 +628,72 @@ describe("the Maven wrapper (CTX-1921)", () => {
   )
 })
 
+// Java splits a classpath at each `:`. The checkout of an ingestion run has
+// the key `rev:<sha>`; when that key was the folder name, `mvnw` gave Java a
+// classpath that it split in two, and Java could not load the wrapper
+// (CTX-1929). The checkout path comes from the production path code.
+it(
+  "starts the Maven wrapper jar of the checkout of a revision key",
+  { timeout: 300_000 },
+  async () => {
+    const { result, checkoutFiles } = await indexFixture(
+      "scip-java-mvnw",
+      "java",
+      async (checkoutPath) => {
+        await cp(
+          join(checkoutPath, "wrapper-script-type", "mvnw"),
+          join(checkoutPath, "mvnw"),
+        )
+        // A wrapper jar whose main class writes a marker in the project and
+        // stops, so that the test sees that Java loaded it. A real wrapper
+        // then needs Maven Central, which the sandbox cannot reach.
+        const source = join(dirname(checkoutPath), "wrapper-source")
+        const main = join(source, "org/apache/maven/wrapper")
+        await mkdir(main, { recursive: true })
+        await writeFile(
+          join(main, "MavenWrapperMain.java"),
+          `package org.apache.maven.wrapper;
+public class MavenWrapperMain {
+  public static void main(String[] args) throws Exception {
+    java.nio.file.Files.writeString(
+      java.nio.file.Path.of(System.getProperty("maven.multiModuleProjectDirectory"), "wrapper-main-ran"),
+      "ran\n");
+    System.exit(1);
+  }
+}
+`,
+        )
+        execFileSync("javac", [
+          "-d",
+          source,
+          join(main, "MavenWrapperMain.java"),
+        ])
+        const wrapperDirectory = join(checkoutPath, ".mvn", "wrapper")
+        await mkdir(wrapperDirectory, { recursive: true })
+        execFileSync("jar", [
+          "cf",
+          join(wrapperDirectory, "maven-wrapper.jar"),
+          "-C",
+          source,
+          "org",
+        ])
+        await writeFile(
+          join(wrapperDirectory, "maven-wrapper.properties"),
+          "distributionUrl=file:///no-distribution.zip\n",
+        )
+      },
+      `rev:${"a".repeat(40)}`,
+    )
+    expect(checkoutFiles).toContain("wrapper-main-ran")
+    // The build stops in the wrapper, so Java has no index, and the issue
+    // tells it (CTX-1929, part 2).
+    expect(result).toEqual({
+      issue:
+        "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build failed.",
+    })
+  },
+)
+
 /** The global symbols of the fixture package in the occurrences, sorted. */
 const fixtureSymbols = (references: string[]) =>
   [
@@ -1079,6 +1146,8 @@ describe("each real indexer with no network and a dependency that is not on disk
     fixture: string
     indexerId: ScipIndexerId
     expected: { symbol: RegExp } | "empty"
+    /** The issue of a skip with a gap (CTX-1929). */
+    issue?: string
     allowedLookups?: RegExp
   }>([
     { fixture: "go", indexerId: "go", expected: { symbol: /Greet\(\)/ } },
@@ -1089,12 +1158,25 @@ describe("each real indexer with no network and a dependency that is not on disk
       expected: { symbol: /greet\(\)/ },
     },
     { fixture: "python", indexerId: "python", expected: { symbol: /greet/ } },
-    // The Maven build cannot resolve its dependency: a clean skip.
-    { fixture: "java-maven", indexerId: "java", expected: "empty" },
+    // The Maven build cannot download its plugins: a skip, and the issue
+    // tells why.
+    {
+      fixture: "java-maven",
+      indexerId: "java",
+      expected: "empty",
+      issue:
+        "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build cannot download its plugins or dependencies, because indexers run with no network.",
+    },
     { fixture: "dart", indexerId: "dart", expected: { symbol: /greet/ } },
     { fixture: "ruby", indexerId: "ruby", expected: { symbol: /greet/ } },
-    // No vendor/ folder: a clean skip.
-    { fixture: "php", indexerId: "php", expected: "empty" },
+    // No vendor/ folder: a skip, and the issue tells why.
+    {
+      fixture: "php",
+      indexerId: "php",
+      expected: "empty",
+      issue:
+        "PHP code intelligence is missing. The repository has no vendor folder, and indexers download no dependencies.",
+    },
     { fixture: "debian", indexerId: "debian", expected: { symbol: /fx/ } },
     // The sandbox cannot run scip-clang and scip-dotnet: a clean skip, with
     // no run (CTX-1928).
@@ -1103,14 +1185,14 @@ describe("each real indexer with no network and a dependency that is not on disk
   ])(
     "$indexerId indexes or skips cleanly, with no name lookup",
     { timeout: 300_000 },
-    async ({ fixture, indexerId, expected }) => {
+    async ({ fixture, indexerId, expected, issue }) => {
       lookups.length = 0
       const { result, paths, symbols } = await indexFixture(
         `offline/${fixture}`,
         indexerId,
       )
 
-      expect(result).toEqual({})
+      expect(result).toEqual(issue ? { issue } : {})
       if (expected === "empty") expect(paths).toEqual([])
       else
         expect(symbols).toContainEqual(expect.stringMatching(expected.symbol))
