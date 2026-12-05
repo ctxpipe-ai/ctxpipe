@@ -12,7 +12,7 @@ from pathlib import Path
 
 import mine_gitlab
 from gitlab_api import GRAPHQL, TryLater
-from mine_gitlab import GROUP_EPICS, MERGE_REQUESTS, MORE_MR_DISCUSSIONS, MORE_WORK_ITEM_DISCUSSIONS, Puller, jobs_of
+from mine_gitlab import GROUP_EPICS, MERGE_REQUESTS, MERGE_REQUESTS_BY_IID, MORE_MR_DISCUSSIONS, MORE_WORK_ITEM_DISCUSSIONS, Puller, jobs_of, pull_closure
 
 PATH = "gitlab-org/charts/gitlab"
 
@@ -167,6 +167,24 @@ class ScopeTest(unittest.TestCase):
             count = puller.run_list(("epics", "gitlab-org", ["group::gitaly"]), variables["since"], variables["until"], SCOPE)
             self.assertEqual((count, puller.errors), (1, []))
             self.assertTrue((Path(out) / "raw/items/epics/gitlab-org/21.json").exists())
+
+    def test_a_reference_does_not_bring_back_a_merge_request_of_the_left_out_author(self):
+        with tempfile.TemporaryDirectory() as out:
+            def mr(iid, author, description=""):
+                url = f"https://gitlab.com/{PATH}/-/merge_requests/{iid}"
+                return {"iid": iid, "webUrl": url, "author": {"username": author}, "description": description, "discussions": discussions(0, 0, False, None)}
+
+            pulled = Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab/1.json"
+            pulled.parent.mkdir(parents=True)
+            pulled.write_text(json.dumps(mr("1", "someone", "Needs !5 and !6.")))
+            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [mr("5", "gitlab-dependency-update-bot"), mr("6", "someone")]}
+            cache_request(out, MERGE_REQUESTS_BY_IID, {"iids": ["5", "6"], "path": PATH}, {"data": {"project": {"mergeRequests": page}}})
+            puller = Puller(out, budget=0)
+            jobs, run = pull_closure(puller, SCOPE)
+            for job in jobs:
+                run(job)
+            self.assertEqual(puller.errors, [])
+            self.assertEqual(sorted(p.name for p in pulled.parent.iterdir()), ["1.json", "6.json"])
 
     def test_a_closure_only_project_has_no_list(self):
         self.assertEqual(

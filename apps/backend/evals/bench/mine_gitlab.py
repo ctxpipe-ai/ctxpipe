@@ -357,7 +357,9 @@ def pull_closure(puller, scope):
         try:
             if kind == "mr":
                 for node in dig(puller.query(MERGE_REQUESTS_BY_IID, path=path, iids=iids), "project", "mergeRequests")["nodes"]:
-                    puller.merge_request(path, node)
+                    # A reference does not bring back a merge request that the scope leaves out.
+                    if login(node) != scope["exclude_author"]:
+                        puller.merge_request(path, node)
             else:
                 text, root = (GROUP_WORK_ITEMS_BY_IID, "group") if kind == "epic" else (PROJECT_WORK_ITEMS_BY_IID, "project")
                 for node in dig(puller.query(text, path=path, iids=iids), root, "workItems")["nodes"]:
@@ -775,7 +777,7 @@ def freeze_item(item, kind, home, T, names, counts):
     return frozen
 
 
-def freeze(out, T, names):
+def freeze(out, T, names, exclude_author):
     out = Path(out)
     counts = collections.Counter()
     items = out / "raw" / "items"
@@ -788,6 +790,10 @@ def freeze(out, T, names):
         home = home_of(item)
         if not public(visibility, home, kind):
             counts["items that an anonymous reader does not see (left out)"] += 1
+            continue
+        if kind == "merge_requests" and login(item) == exclude_author:
+            # Pulled before the scope left out this author.
+            counts["merge requests of exclude_author (left out)"] += 1
             continue
         frozen = freeze_item(item, kind, home, T, names, counts)
         counts[f"{kind}: pulled"] += 1
@@ -815,7 +821,7 @@ def main():
     out = Path(args.out)
     if args.command == "freeze":
         names = json.loads((out / "labels.json").read_text()) if (out / "labels.json").exists() else {}
-        print(json.dumps(freeze(out, scope["T"], names), indent=1))
+        print(json.dumps(freeze(out, scope["T"], names, scope["exclude_author"]), indent=1))
         return 0
     if args.command == "visibility":
         return write_json(out / "visibility.json", lambda: pull_visibility(out, args.budget))

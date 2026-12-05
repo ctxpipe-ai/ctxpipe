@@ -2,7 +2,7 @@
 # The GitLab pull of OrgBench (CTX-1912): pull, closure, labels and visibility,
 # then the freeze. Run it from apps/backend:
 #
-#   sh evals/bench/pull_gitlab.sh SCOPE DIR [PIDFILE]
+#   sh evals/bench/pull_gitlab.sh SCOPE DIR PIDFILE
 #
 # Without a token, gitlab.com allows 60 requests an hour for each IP, in a
 # window that ends on the hour. Each run makes at most BUDGET requests; a step
@@ -14,13 +14,15 @@
 # a step that the time limit stopped (124) or that macOS stopped (137).
 #
 # Each step has a time limit of 50 minutes (`timeout` or `gtimeout` of coreutils).
-# The loop writes its pid to PIDFILE (default DIR/pull.pid; an agent gives a
-# file in its hand-over folder) and removes the file when it ends. Stop it with
-# `kill $(cat PIDFILE)`: the loop stops its running step too.
+# The loop writes its pid to PIDFILE and removes the file when it ends. An
+# agent gives a file in its hand-over folder (for example .lead/pull.pid), so
+# that the pid stays where the next agent looks. Stop the loop with
+# `kill $(cat PIDFILE)`: it stops its running step too.
 B=$(cd "$(dirname "$0")" && pwd)
 SCOPE=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 DIR=$2
-PIDFILE=${3:-$DIR/pull.pid}
+[ -n "$3" ] || { echo "usage: pull_gitlab.sh SCOPE DIR PIDFILE"; exit 1; }
+PIDFILE=$3
 PIDFILE=$(cd "$(dirname "$PIDFILE")" && pwd)/$(basename "$PIDFILE")
 BUDGET=55
 MAX_RUNS=72
