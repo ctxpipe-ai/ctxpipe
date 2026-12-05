@@ -43,7 +43,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from gitlab_api import BudgetExhausted, Client
+from gitlab_api import TryLater, Client
 
 NOTE = """id body system internal createdAt updatedAt url
   author { username }
@@ -135,9 +135,8 @@ PROJECT_LABELS = """query($path: ID!, $after: String) {
     pageInfo { hasNextPage endCursor } nodes { id title } } } }"""
 
 
-# The most pages of one item, and of one listing, cached reads included: more is a fault.
+# The most pages that the lists of one item read, cached reads included: more is a fault.
 MAX_ITEM_PAGES = 300
-MAX_LISTING_PAGES = 5000
 
 
 class Pages:
@@ -145,6 +144,7 @@ class Pages:
 
     def __init__(self, limit):
         self.limit = limit
+        self.read = 0
         self.seen = set()
 
     def next(self, name, page):
@@ -157,9 +157,10 @@ class Pages:
         self.seen.add((name, None))
         if not page["pageInfo"]["hasNextPage"] or (not cursor and not page["nodes"]):
             return None
-        if (name, cursor) in self.seen or len(self.seen) >= self.limit:
-            raise RuntimeError(f"paging stopped: list {name}, cursor {cursor}, {len(self.seen)} pages")
+        if (name, cursor) in self.seen or self.read >= self.limit:
+            raise RuntimeError(f"paging stopped: list {name}, cursor {cursor}, {self.read} pages read")
         self.seen.add((name, cursor))
+        self.read += 1
         return cursor
 
 
@@ -182,7 +183,7 @@ class Puller:
         return body["data"]
 
     def listing(self, text, root, field, **variables):
-        after, pages = None, Pages(MAX_LISTING_PAGES)
+        after, pages = None, Pages(5000)
         while True:
             data = self.query(text, after=after, **variables)
             page = dig(data, root, field)
@@ -822,18 +823,18 @@ def main():
 
 
 def write_json(path, make):
-    """Write make() to path; exit 75 when the budget stops it."""
+    """Write make() to path; exit 75 when TryLater stops it."""
     try:
         path.write_text(json.dumps(make(), indent=1))
-    except BudgetExhausted:
+    except TryLater:
         return 75
     return 0
 
 
 def finish(puller):
-    """Exit 75 when the budget stopped a list (a later burst resumes from the cache)."""
-    stopped = [job for job, error in puller.errors if error.startswith("BudgetExhausted")]
-    print(f"done; requests {puller.client.requests}; stopped by the budget {len(stopped)}; other errors {len(puller.errors) - len(stopped)}", flush=True)
+    """Exit 75 when TryLater stopped a list (a later run continues from the cache)."""
+    stopped = [job for job, error in puller.errors if error.startswith("TryLater")]
+    print(f"done; requests {puller.client.requests}; stopped to try later {len(stopped)}; other errors {len(puller.errors) - len(stopped)}", flush=True)
     if stopped:
         return 75
     return 1 if puller.errors else 0

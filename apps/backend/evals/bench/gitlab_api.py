@@ -4,8 +4,9 @@ The GitLab twin of OrgBench (ADR-075) keeps what the vendor API returns. This
 module makes each read once: it writes the body and the paging headers of each
 response to one file under CACHE (named by the hash of the URL), so a second run
 makes no request. A token in GITLAB_TOKEN (scope `read_api`) is optional: the
-anonymous limit of gitlab.com is 500 requests a minute for each IP
-(`throttle_unauthenticated_api`), and a 429 says how long to wait.
+anonymous limit of gitlab.com is 60 requests an hour for each IP
+(`unauthenticated_traffic_per_ip`, the window ends on the hour) and 500 a
+minute (`throttle_unauthenticated_api`). A 429 says how long to wait.
 The cache key does not hold the token, so a run with a token reuses the
 anonymous reads. A token can also read confidential items and internal notes:
 the freeze (`mine_gitlab.py`) and the miner (`mine_gitlab_tasks.py`) leave them out.
@@ -25,12 +26,14 @@ from pathlib import Path
 API = "https://gitlab.com/api/v4"
 GRAPHQL = "https://gitlab.com/api/graphql"
 USER_AGENT = "ctxpipe-orgbench-mirror/0.1 (+https://github.com/ctxpipe-ai)"
-# Keep below half of the anonymous limit of 500 a minute: other callers share the IP.
-MIN_INTERVAL = 60 / 200
+# Keep below the anonymous limit of 500 a minute.
+MIN_INTERVAL = 60 / 400
 
 
-class BudgetExhausted(Exception):
-    """The request budget of this run is used, or the API refused a request eight times."""
+class TryLater(Exception):
+    """Stop this run; a later run continues from the cache. The request budget
+    of the run is used, a 429 asks to wait more than five minutes, or the API
+    refused one request eight times."""
 
 
 class Client:
@@ -39,8 +42,8 @@ class Client:
         self.cache.mkdir(parents=True, exist_ok=True)
         self.last = 0.0
         self.requests = 0
-        # Without a token: stop the burst after this many requests, so the
-        # pull leaves part of the hourly quota of this IP to other callers.
+        # Stop the run after this many requests: without a token, keep below
+        # the hourly limit of this IP and leave a part of it to other callers.
         self.budget = budget
         self.lock = threading.Lock()
         self.headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
@@ -57,7 +60,7 @@ class Client:
         for attempt in range(8):
             with self.lock:
                 if self.budget is not None and self.requests >= self.budget:
-                    raise BudgetExhausted(f"{self.requests} requests")
+                    raise TryLater(f"budget used: {self.requests} requests")
                 start = max(time.monotonic(), self.last + MIN_INTERVAL)
                 self.last = start
                 self.requests += 1
@@ -75,9 +78,12 @@ class Client:
             except urllib.error.HTTPError as error:
                 limit = error.headers.get("RateLimit-Name") or ""
                 print(f"http {error.code} {limit} attempt {attempt}: {url} {(data or '')[-200:]}", file=sys.stderr, flush=True)
+                wait = int(error.headers.get("Retry-After") or 0)
+                if error.code == 429 and wait > 300:
+                    self.budget = 0  # the other lists of this run stop too
+                    raise TryLater(f"429 {limit}: retry after {wait} s")
                 if error.code in (429, 500, 502, 503, 504):
-                    # Wait as long as the API asks (a 429 of the per-minute limit), then ask again.
-                    time.sleep(min(int(error.headers.get("Retry-After") or 0), 300) or 15 * (attempt + 1))
+                    time.sleep(wait or 15 * (attempt + 1))
                     continue
                 body, status, headers = error.read(), error.code, error.headers
             except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
@@ -98,8 +104,7 @@ class Client:
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(json.dumps(record))
             return record
-        # Eight answers of 429 or 5xx in a row: stop this run (exit 75); a later run resumes from the cache.
-        raise BudgetExhausted(f"gave up on {url}")
+        raise TryLater(f"gave up on {url}")
 
     def get(self, path, **params):
         """One page of a REST read; the record with status and body."""
