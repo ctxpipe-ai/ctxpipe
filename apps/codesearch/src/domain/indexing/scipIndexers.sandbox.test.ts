@@ -360,6 +360,7 @@ sleep 60
       ),
     })
     expect(Date.now() - started).toBeLessThan(30_000)
+    expect([...(await readFile(shardPath))]).toEqual([0x0a, 0x00])
     expect(limits).toEqual([SCIP_JOB_TIMEOUT_MS.go])
     const span = exporter
       .getFinishedSpans()
