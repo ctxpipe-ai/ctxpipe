@@ -1200,11 +1200,11 @@ if os.fork() == 0:
   // the folder holds no entry of another uid or of root. Only one SCIP job
   // runs at a time, and only a scratch job can make an entry there.
   it.each([
-    ["another uid", 1, 0o644],
-    ["another uid", 1, 0o600],
-    ["root", undefined, 0o644],
+    ["another uid with mode 0644", 1, 0o644],
+    ["another uid with mode 0600", 1, 0o600],
+    ["root with mode 0644", undefined, 0o644],
   ] as const)(
-    "starts no scratch job while /dev/shm holds an entry of %s (mode %o)",
+    "starts no scratch job while /dev/shm holds an entry of %s",
     async (_, uidOffset, mode) => {
       const { uid: jobUid, folder } = await nextJob()
       const foreign = `/dev/shm/scratch-foreign-${jobUid}`
