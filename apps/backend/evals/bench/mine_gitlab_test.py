@@ -139,7 +139,7 @@ class ConfidentialTest(unittest.TestCase):
             os.utime(Path(out) / "confidential.json", (1, 1))
             (folder / "1.json").write_text(json.dumps({"iid": "1", "confidential": False, "namespace": {"fullPath": PATH}}))
             with self.assertRaisesRegex(SystemExit, "run the confidential step"):
-                mine_gitlab.freeze(out, "2026-10-15T00:00:00Z", {}, None)
+                mine_gitlab.freeze(out, "2026-10-15T00:00:00Z", {})
             twin = types.SimpleNamespace(base=Path(out))  # the miner reads only `base` before the check
             with self.assertRaisesRegex(SystemExit, "run the confidential step"):
                 list(mine_gitlab_tasks.post_t_items(twin))
@@ -178,8 +178,7 @@ class ScopeTest(unittest.TestCase):
 
     def test_an_epics_list_of_the_group_saves_each_epic(self):
         # The anonymous answer of gitlab.com to an epics page has this shape
-        # (asked on 5 Dec 2026 for group::gitaly). The epics "errors" of the
-        # old log were the budget stop: the epic lists came last in each burst.
+        # (asked on 5 Dec 2026 for group::gitaly).
         with tempfile.TemporaryDirectory() as out:
             variables = {
                 "after": None,

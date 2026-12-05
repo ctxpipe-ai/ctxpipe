@@ -393,8 +393,7 @@ def recheck_confidential(puller):
             flags = {node["iid"]: node["confidential"] for node in (found or {"workItems": {"nodes": []}})["workItems"]["nodes"]}
             for path, item in zip(batch, items):
                 counts["checked"] += 1
-                confidential = item["confidential"] or flags.get(item["iid"], True)
-                if confidential != item["confidential"]:
+                if not item["confidential"] and flags.get(item["iid"], True):
                     item["confidential"] = True
                     path.write_text(json.dumps(item, indent=1))
                     counts["confidential now (left out)"] += 1
@@ -799,7 +798,7 @@ def freeze_item(item, kind, home, T, names, counts):
     return frozen
 
 
-def freeze(out, T, names, exclude_author):
+def freeze(out, T, names):
     out = Path(out)
     counts = collections.Counter()
     items = out / "raw" / "items"
@@ -813,10 +812,6 @@ def freeze(out, T, names, exclude_author):
         home = home_of(item)
         if not public(visibility, home, kind):
             counts["items that an anonymous reader does not see (left out)"] += 1
-            continue
-        if kind == "merge_requests" and login(item) == exclude_author:
-            # Pulled before the scope left out this author.
-            counts["merge requests of exclude_author (left out)"] += 1
             continue
         frozen = freeze_item(item, kind, home, T, names, counts)
         counts[f"{kind}: pulled"] += 1
@@ -844,7 +839,7 @@ def main():
     out = Path(args.out)
     if args.command == "freeze":
         names = json.loads((out / "labels.json").read_text()) if (out / "labels.json").exists() else {}
-        print(json.dumps(freeze(out, scope["T"], names, scope["exclude_author"]), indent=1))
+        print(json.dumps(freeze(out, scope["T"], names), indent=1))
         return 0
     if args.command == "visibility":
         return write_json(out / "visibility.json", lambda: pull_visibility(out, args.budget))
