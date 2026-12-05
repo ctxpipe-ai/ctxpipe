@@ -4,7 +4,7 @@
 
 **Supersedes:** [ADR-021](ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md)
 
-**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction.
+**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest.
 
 ## Context
 
@@ -134,9 +134,28 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 3. The destination of a personal candidate is the user instructions file of the host that captured it: `$CLAUDE_CONFIG_DIR/CLAUDE.md` or `~/.claude/CLAUDE.md` for Claude Code, `$CODEX_HOME/AGENTS.md` or `~/.codex/AGENTS.md` for Codex, and `~/.config/opencode/AGENTS.md` for OpenCode. For another host, the candidate names "the user instructions of your agent host". It never goes to `.ai/memory`.
 4. No hook writes that file. The summary tells the agent to add one short line to it and to promote the candidate, or to dismiss the candidate if the file already has that line.
 
+## Amendment 2026-12-06: a model judges the person's messages after the turn, and an agent reviews a digest ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+
+**Context.** The cues of the earlier amendments keep 60% of the lasting rules that they find, and they find 34%. We labeled 509 test prompts (real prompts of two people, Codex prompts, and written prompts). On them, a small model that reads each message of the person, with the session task and the agent's previous text, keeps lasting rules at 86% precision and 89% recall. It sets the right class (task, repo or personal) on 87% of the kept messages; the cues set it on 53%. It costs about $0.0005 for each session. A regex gate in front of the model saved about $0.0002 for each session and lost a quarter of the rules. The review was the other gap: of 621 candidates since 2026-12-01, one was promoted. Most open candidates were in feature worktrees, and an archived worktree deletes its inbox.
+
+**Decision.**
+
+1. **The judge.** A small model classifies each message of the person as `task`, `repo`, `personal` or `none`. For `repo` and `personal`, it also gives the exact quote and a one-line rule. Its input for each message is the session task (the person's first message), the end of the agent's previous message, and the message. Capture keeps the `repo` and `personal` messages as candidates. The judge prompt is generic: it names no product.
+2. **The person's messages, after the turn.** The judge reads the host's transcript. It takes only the person's messages: the envelope and machine-text filter of the earlier amendments still applies, and it drops tool output, the agent's own text, and messages of a subagent. No cue gates the judge.
+3. **When it runs.** The prompt hook of Claude Code and Codex starts the judge as a detached process, and returns at once. So the judge never runs in the prompt path, never blocks a turn, and never continues one. No new hook is added. The judge takes the messages of earlier turns that it has not judged. It calls the model when a session has a full batch of new messages, or when the session's transcript has had no change for an hour. Thus a session that runs for days is judged in batches, and the last messages of a session are judged at a later prompt in the same repository. A lock lets only one judge run for each inbox. When the judge fails, the turn goes on, the judge records the failure in the inbox, and `memory doctor` shows it.
+4. **The host's own CLI.** The judge calls the model through the CLI of the host that captured the message: `claude -p` with a small Claude model for Claude Code, and `codex exec` with a small model for Codex. The call has no tools, no MCP server, no settings or hooks, and no saved session. So the kit needs no API key and no config. When the host is not Claude Code or Codex, the hook payload names no transcript, or the host CLI is not on the `PATH`, capture uses the cues as before.
+5. **What goes where.** The judge sends the person's own messages, the session task, and the end of the agent's previous messages to the model vendor of the host, through the host's own CLI and login. These are the vendor and the login that already received the session. The secret patterns of capture redact the text before it is sent. Nothing goes to ctxpipe.
+6. **The inbox is in the main checkout.** Capture writes the inbox to `.ai/memory/events/` of the main checkout (the parent of the git common dir), also from a linked worktree. So an archived worktree does not lose its candidates.
+7. **An agent reviews a digest.** `memory capture digest` prints each open judged candidate as one ready line: the rule, the class, the scope, the destination, the source session and the date. A `repo` line names the capture skill to use. A `personal` line names the host's user instructions file. The agent that runs the digest promotes a line only when it is a lasting rule by the repository's ADRs and the person's earlier answers. Otherwise it dismisses the line. It never asks the person about a line.
+
+**Consequences.** Capture finds plain-fact rules that have no cue word, and it puts a person's preference in the user instructions file more often. A judged rule arrives one batch or one idle hour after the person typed it, not at once. Each session costs a small model call through the host's login. A host with no CLI on the `PATH` keeps the cue capture and its lower recall.
+
 ## Alternatives considered
 
 - Keep hybrid search runtime — rejected (split brain, ops cost, weaker Git review story).
 - Auto-write durable ADRs from hooks — rejected (noisy, skips human/agent review).
 - Keep the Stop follow-up and only cut false candidates — rejected (2026-12-01): each follow-up re-reads the whole session context, so even a precise follow-up is costly, and agents almost never promoted from it.
 - Python capture scripts in each repo — rejected (CLI-owned TypeScript, one install path).
+- A regex gate in front of the judge — rejected (2026-12-06): it saved about $0.0002 for each session and lost a quarter of the lasting rules.
+- A judge call in the prompt hook — rejected (2026-12-06): it adds seconds to each prompt, and one call for each message costs more than one call for each batch.
+- The person reviews each candidate — rejected (2026-12-06): one of 621 candidates was promoted that way. An agent decides from the ADRs and the person's earlier answers.
