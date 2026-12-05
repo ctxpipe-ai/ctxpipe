@@ -523,6 +523,30 @@ it(
 )
 
 it(
+  "ends a Go module that needs a module it cannot download fast, with no download attempt",
+  { timeout: 120_000 },
+  async () => {
+    const started = Date.now()
+    // The lib module requires a module that is in no cache, and the job has
+    // no network: Go fails the lookup at once (GOPROXY=off).
+    // A failure or an issue is fine; the run must end soon.
+    await indexFixture("scip-go-workspace", "go", async (checkoutPath) => {
+      await withoutWorkspace(checkoutPath)
+      await rm(join(checkoutPath, "tools"), { recursive: true })
+      await writeFile(
+        join(checkoutPath, "lib/go.mod"),
+        "module example.com/lib\n\ngo 1.22\n\nrequire example.com/missing v1.0.0\n",
+      )
+      await writeFile(
+        join(checkoutPath, "lib/greet/greet.go"),
+        'package greet\n\nimport "example.com/missing"\n\n// Hello greets a name.\nfunc Hello(name string) string { return missing.Prefix + name }\n',
+      )
+    }).catch(() => undefined)
+    expect(Date.now() - started).toBeLessThan(60_000)
+  },
+)
+
+it(
   "gives an issue for a failed Go module, and indexes the other modules",
   { timeout: 120_000 },
   async () => {

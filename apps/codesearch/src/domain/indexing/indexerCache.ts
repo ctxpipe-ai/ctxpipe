@@ -74,6 +74,10 @@ export function indexerCacheEnv(
     CARGO_HOME: join(cacheDir, "cargo"),
     CARGO_TARGET_DIR: join(cacheDir, "cargo-target"),
     GOPROXY: "off",
+    // No checksum database lookup. No GOFLAGS=-mod=readonly: it is the
+    // default of Go with no vendor folder, and with a vendor folder it would
+    // turn off the vendor mode that a vendored module needs offline.
+    GOSUMDB: "off",
     CARGO_NET_OFFLINE: "true",
     MAVEN_ARGS: "--offline",
     TMPDIR: tempDir,

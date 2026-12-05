@@ -121,6 +121,39 @@ export const SCIP_INDEXER_ARGV: Readonly<
   debian: ["debian-lsp", "scip", "--offline", "."],
 }
 
+/**
+ * The wall-clock limit of one SCIP indexer job, in ms. A job holds the one
+ * SCIP slot and, while it runs, no git network command runs (ADR-079,
+ * decision 7): so no clone of any repository starts until it ends. Each
+ * limit is about 3 times the p99 of `scip.indexer.process` in production for
+ * the 14 days before the go-live of the new data folder, from 2 to 10
+ * minutes. A job past its limit ends through the wrapper and is a skip with
+ * the reason `timeout`. Go writes its build cache for each package, so the
+ * next run starts from the part that this run built.
+ */
+export const SCIP_JOB_TIMEOUT_MS: Readonly<Record<ScipIndexerId, number>> = {
+  typescript: 152_000,
+  python: 413_000,
+  go: 120_000,
+  rust: 120_000,
+  ruby: 120_000,
+  dart: 120_000,
+  dotnet: 120_000,
+  java: 120_000,
+  debian: 120_000,
+  clang: 120_000,
+  php: 120_000,
+}
+
+/** A SCIP indexer job that ran past its wall-clock limit. */
+export class ScipJobTimeoutError extends Error {
+  constructor(indexerId: ScipIndexerId, timeoutMs: number) {
+    super(
+      `SCIP indexer "${indexerId}" did not finish in ${timeoutMs} ms, so it was stopped`,
+    )
+  }
+}
+
 export const SCIP_INDEXER_OUTPUT_FLAG: Readonly<
   Record<Exclude<ScipIndexerId, NoDirectArgv>, string | null>
 > = {
@@ -318,6 +351,7 @@ async function runIndexerSubprocess(
             : {}),
         },
         rssLimitMb: input.rssLimitMb,
+        timeoutMs: SCIP_JOB_TIMEOUT_MS[input.indexerId],
       }),
     )
     await moveOutputsBack(outputs)
@@ -335,7 +369,25 @@ async function runIndexerSubprocess(
     "process.exit.code": exitCode,
     // The peak memory of the job, for the ingestion profile.
     "scip.process.max_rss_mb": Math.round(result.peakRssMb),
+    // The production check counts the jobs that ran past their limit.
+    "scip.process.outcome": result.timedOut
+      ? "timeout"
+      : result.overMemoryLimit
+        ? "memory"
+        : exitCode === 0
+          ? "ok"
+          : "exit",
   })
+  if (result.timedOut) {
+    tryEmitIndexEvent("codesearch.index.scip.timeout", {
+      indexerId: input.indexerId,
+      timeoutMs: SCIP_JOB_TIMEOUT_MS[input.indexerId],
+    })
+    throw new ScipJobTimeoutError(
+      input.indexerId,
+      SCIP_JOB_TIMEOUT_MS[input.indexerId],
+    )
+  }
   if (result.overMemoryLimit) {
     tryEmitIndexEvent("codesearch.index.memory_exceeded", {
       indexerId: input.indexerId,
@@ -897,6 +949,7 @@ type SkipReason =
   | "index_failed"
   | "no_module"
   | "symlink_outside_checkout"
+  | "timeout"
 
 /**
  * A clean skip: the indexer cannot index this checkout (or this root), and it
@@ -1414,7 +1467,10 @@ async function indexRoot(
           return { status: "indexed", withoutDependencies }
         } catch (error) {
           await removeFileBestEffort(input.shard)
-          const reason = input.skipReason?.(error)
+          const reason =
+            error instanceof ScipJobTimeoutError
+              ? "timeout"
+              : input.skipReason?.(error)
           if (reason) {
             span.setAttribute("scip.outcome", "skipped")
             return { status: "skipped", reason, error }
