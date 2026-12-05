@@ -1320,7 +1320,7 @@ if os.fork() == 0:
         "true",
       ])
       expect(result.status).toMatch(
-        /^unavailable: .*a scratch folder is one of/,
+        /^unavailable: .*the scratch folder is \/dev\/shm, not /,
       )
     },
   )
