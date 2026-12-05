@@ -52,7 +52,7 @@ const CLASSIFIERS: Array<{
   {
     kind: "personal",
     patterns: [
-      /\b(ask|bother) me\b|\b(escalated?|report) (\w+ )?to me\b|\btell me when\b/i,
+      /\b(ask|bother) me\b|\b(escalated?|report)\b[^.!?\n]{0,40}\bto me\b|\btell me when\b/i,
       // Only an ask of the agent: "the bot asks for approval" is a repository rule.
       /\byou\b[^.!?\n]{0,40}\bask(ing)? (me )?for (permission|approval|confirmation)\b/i,
       /\bneed (\w+ )?from me\b/i,
@@ -630,7 +630,11 @@ export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
       (c, i) =>
         `${i + 1}. [${c.kind}] ${c.candidateId} → ${c.destination}: ${c.excerpt.replace(/\n/g, " ")}`,
     ),
-    "Promote only a lasting rule. Write a repository rule with a capture skill, and update the matching index.md.",
+    ...(listed.some((c) => c.kind !== "personal")
+      ? [
+          "Promote only a lasting rule. Write a repository rule with a capture skill, and update the matching index.md.",
+        ]
+      : []),
     ...(listed.some((c) => c.kind === "personal")
       ? [
           "A [personal] candidate is a preference of the person, not a rule of the repository. Add it as one short line to the file that it names. Never add it to .ai/memory. If the file already has that line, dismiss the candidate.",

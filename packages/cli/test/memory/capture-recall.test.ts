@@ -75,7 +75,7 @@ describe("memory/capture recall", () => {
       "Only escalate to me when the build is red.",
       "Don't bother me with lint warnings.",
       "Tell me when a deploy fails.",
-      "Report back to me after each release.",
+      "Report the results back to me after each release.",
       "You don't need to ask for permission to post the status.",
       "Those risks are not things you need from me.",
     ]) {
@@ -140,6 +140,7 @@ describe("memory/capture personal destination", () => {
   it("tells the agent to add one line to that file, or to dismiss a line that is there", () => {
     const { message } = capture("claude")
     expect(message).toContain("[personal]")
+    expect(message).not.toContain("capture skill")
     expect(message).toContain(
       "Add it as one short line to the file that it names.",
     )
@@ -153,6 +154,8 @@ describe("memory/capture personal destination", () => {
       cwd,
       payload: { prompt: "Never use the shared queue." },
     })
-    expect(summarizeCapture({ cwd }).message).not.toContain("[personal]")
+    const lesson = summarizeCapture({ cwd }).message
+    expect(lesson).not.toContain("[personal]")
+    expect(lesson).toContain("capture skill")
   })
 })
