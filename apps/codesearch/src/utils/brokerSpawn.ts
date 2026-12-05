@@ -10,6 +10,7 @@ import type { Readable, Writable } from "node:stream"
 import { promisify } from "node:util"
 
 import {
+  DATA_VOLUME_DIR,
   INDEXER_CACHE_DIR,
   REPO_CACHE_DIR,
   ZOEKT_HOT_DIR,
@@ -19,6 +20,22 @@ import {
 /** The data folders of codesearch. The folder names below them name a scope. */
 export function brokerDataRoots(): string[] {
   return [REPO_CACHE_DIR, INDEXER_CACHE_DIR, ZOEKT_INDEX_DIR, ZOEKT_HOT_DIR]
+}
+
+/**
+ * The error text without an absolute path in the data of codesearch: such a path holds the scope folder name of a
+ * repository.
+ */
+export function withoutDataPaths(text: string): string {
+  let result = text
+  for (const root of new Set([DATA_VOLUME_DIR, ...brokerDataRoots()])) {
+    const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    result = result.replace(
+      new RegExp(`${escaped}(?![\\w-])[^\\s'"\`]*`, "g"),
+      "<data>",
+    )
+  }
+  return result
 }
 
 /**

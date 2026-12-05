@@ -286,6 +286,7 @@ const scipLangStatusRoute = createRoute({
       content: { "application/json": { schema: scipLangStatusSchema } },
       description: "In-flight or settled SCIP language phase",
     },
+    403: indexTokenDeniedResponse,
     404: { description: "SCIP language phase has not been started" },
   },
 })
@@ -414,13 +415,18 @@ type ScipPhaseRun =
 
 const scipPhaseRuns = new Map<string, ScipPhaseRun>()
 
-/** A Workspace revision indexes into its own checkout, so it is part of the key. */
+/**
+ * The organization is part of the key, so that a token of another organization never reads, starts or clears this
+ * run, also with the same repository id. An ingestion run indexes into the checkout of its revision, so the checkout
+ * is part of it too.
+ */
 function scipPhaseKey(
+  orgId: string,
   repoId: string,
   checkoutKey: string,
   lang: string,
 ): string {
-  return `${repoId}:${checkoutKey}:${lang}`
+  return JSON.stringify([orgId, repoId, checkoutKey, lang])
 }
 
 export function resetScipPhaseRunsForTests(): void {
@@ -493,6 +499,15 @@ async function finishIndexPipelineAdmission(
 }
 
 export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
+  // Each route under `/{repoId}/index`, also `POST /{repoId}/index` of
+  // `repo.ts` (Hono matches the bare path with the trailing `/*`) and the SCIP
+  // status: only the index token of the backend for this repository.
+  app.use("/:repoId/index/*", async (c, next) => {
+    const auth = c.get("auth")
+    if (!auth) return c.json({ error: "Access denied" }, 403)
+    requireRepositoryOperation(auth, "repo-index", c.req.param("repoId"))
+    return next()
+  })
   app.openapi(cloneCheckoutRoute, async (c) => {
     const db = c.get("db")
     if (!db) return c.json({ error: "Database not configured" }, 503)
@@ -657,7 +672,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     requireRepositoryOperation(auth, "repo-index", repoId)
     const body = c.req.valid("json")
     const checkoutKey = checkoutKeyFromAuth(auth, repoId)
-    const key = scipPhaseKey(repoId, checkoutKey, lang)
+    const key = scipPhaseKey(auth.orgId, repoId, checkoutKey, lang)
     if (scipPhaseRuns.get(key)?.status === "running") {
       return c.json({ ok: true as const, status: "running" as const }, 202)
     }
@@ -688,8 +703,11 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     const auth = c.get("auth")
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
+    // The status of an index run: only the index token of the backend for
+    // this repository, with no Workspace scope.
+    requireRepositoryOperation(auth, "repo-index", repoId)
     const run = scipPhaseRuns.get(
-      scipPhaseKey(repoId, checkoutKeyFromAuth(auth, repoId), lang),
+      scipPhaseKey(auth.orgId, repoId, checkoutKeyFromAuth(auth, repoId), lang),
     )
     if (!run) {
       return c.json({ error: "SCIP index has not been started" }, 404)
