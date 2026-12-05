@@ -259,7 +259,8 @@ class Puller:
     def save(self, kind, path, node):
         target = self.out / "raw" / "items" / kind / path.replace("/", "__") / f"{node['iid']}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(node, indent=1))
+        # The mark of this anonymous-only pull: the confidential step hides an item without it.
+        target.write_text(json.dumps({**node, "anonymous": True}, indent=1))
 
     def run_list(self, job, since, until, scope):
         """The items of one list of the scope: created after `created_after`
@@ -381,7 +382,8 @@ def recheck_confidential(puller):
     """Read the confidential flag of each pulled work item and epic again, not
     from the cache: an item can become confidential, or public again, after the
     run that pulled it. An item that the anonymous reader no longer gets is
-    confidential. The saved item gets the fresh flag; its text needs no new read,
+    confidential, and so is an item without the mark `anonymous` (an older
+    client saved it, maybe with a token). The saved item gets the fresh flag; its text needs no new read,
     because the pull is anonymous (gitlab_api.Client) and holds only public text.
     DIR/confidential.json (written after this step) tells the freeze that the
     flags are newer than the items."""
@@ -401,7 +403,7 @@ def recheck_confidential(puller):
             flags = {node["iid"]: node["confidential"] for node in nodes}
             for path, item in zip(batch, items):
                 counts["checked"] += 1
-                confidential = flags.get(item["iid"], True)
+                confidential = flags.get(item["iid"], True) or not item.get("anonymous")
                 if confidential != item["confidential"]:
                     item["confidential"] = confidential
                     path.write_text(json.dumps(item, indent=1))

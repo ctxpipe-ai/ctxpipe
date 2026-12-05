@@ -122,36 +122,24 @@ class ConfidentialTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             folder = Path(out) / "raw/items/work_items/gitlab-org__charts__gitlab"
             folder.mkdir(parents=True)
-            for iid, confidential in (("1", False), ("2", False), ("3", True)):
-                item = {"iid": iid, "confidential": confidential, "namespace": {"fullPath": PATH}}
+            for iid, confidential in (("1", False), ("2", False), ("3", True), ("4", False)):
+                # Item 4 has no mark: an older client saved it.
+                item = {"iid": iid, "confidential": confidential, "namespace": {"fullPath": PATH}, "anonymous": iid != "4"}
                 (folder / f"{iid}.json").write_text(json.dumps(item))
             asked = []
 
             def gitlab(request, timeout):
                 asked.append((json.loads(request.data)["variables"], request.has_header("Authorization")))
                 # Item 2 became confidential: the anonymous reader no longer gets it. Item 3 is public again.
-                nodes = [{"iid": "1", "confidential": False}, {"iid": "3", "confidential": False}]
+                nodes = [{"iid": iid, "confidential": False} for iid in ("1", "3", "4")]
                 return FakeResponse({"data": {"project": {"workItems": {"nodes": nodes}}}})
 
             with mock.patch("urllib.request.urlopen", gitlab):  # the network, not our code
                 counts = mine_gitlab.recheck_confidential(Puller(out, budget=5))
-            self.assertEqual(asked, [({"iids": ["1", "2", "3"], "path": PATH}, False)])
-            self.assertEqual(counts, {"checked": 3, "confidential now (left out)": 1, "public again": 1})
-            flags = {iid: json.loads((folder / f"{iid}.json").read_text())["confidential"] for iid in ("1", "2", "3")}
-            self.assertEqual(flags, {"1": False, "2": True, "3": False})
-
-    def test_a_cached_record_without_the_anonymous_mark_is_read_again(self):
-        with tempfile.TemporaryDirectory() as out:
-            cache_answer(out, "MjQ", discussions(0, 0, False, None))
-            record = next((Path(out) / "raw" / "http").glob("*/*.json"))
-            record.write_text(json.dumps({key: value for key, value in json.loads(record.read_text()).items() if key != "anonymous"}))
-            with self.assertRaises(TryLater):  # a new read needs gitlab.com; the budget is 0
-                Puller(out, budget=0).query(MORE_MR_DISCUSSIONS, after="MjQ", iid="4962", path=PATH)
-
-    def test_the_pull_stops_when_a_token_is_set(self):
-        with tempfile.TemporaryDirectory() as out, mock.patch.dict(os.environ, {"GITLAB_TOKEN": "a-token"}):
-            with self.assertRaisesRegex(SystemExit, "anonymous only"):
-                Puller(out, budget=5)
+            self.assertEqual(asked, [({"iids": ["1", "2", "3", "4"], "path": PATH}, False)])
+            self.assertEqual(counts, {"checked": 4, "confidential now (left out)": 2, "public again": 1})
+            flags = {iid: json.loads((folder / f"{iid}.json").read_text())["confidential"] for iid in ("1", "2", "3", "4")}
+            self.assertEqual(flags, {"1": False, "2": True, "3": False, "4": True})
 
     def test_the_freeze_and_the_miner_refuse_items_newer_than_the_confidential_step(self):
         with tempfile.TemporaryDirectory() as out:
@@ -175,6 +163,21 @@ SCOPE = {
     "epic_group": "gitlab-org",
     "epic_labels": ["group::gitaly"],
 }
+
+
+class AnonymousClientTest(unittest.TestCase):
+    def test_a_cached_record_without_the_anonymous_mark_is_read_again(self):
+        with tempfile.TemporaryDirectory() as out:
+            cache_answer(out, "MjQ", discussions(0, 0, False, None))
+            record = next((Path(out) / "raw" / "http").glob("*/*.json"))
+            record.write_text(json.dumps({key: value for key, value in json.loads(record.read_text()).items() if key != "anonymous"}))
+            with self.assertRaises(TryLater):  # a new read needs gitlab.com; the budget is 0
+                Puller(out, budget=0).query(MORE_MR_DISCUSSIONS, after="MjQ", iid="4962", path=PATH)
+
+    def test_the_pull_stops_when_a_token_is_set(self):
+        with tempfile.TemporaryDirectory() as out, mock.patch.dict(os.environ, {"GITLAB_TOKEN": "a-token"}):
+            with self.assertRaisesRegex(SystemExit, "anonymous only"):
+                Puller(out, budget=5)
 
 
 class ScopeTest(unittest.TestCase):
