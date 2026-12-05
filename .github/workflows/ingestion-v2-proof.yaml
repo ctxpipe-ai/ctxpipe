@@ -90,7 +90,7 @@ jobs:
           MODEL_MEDIUM_NAME: ${{ vars.MODEL_MEDIUM_NAME }}
           MODEL_HIGH_NAME: ${{ vars.MODEL_HIGH_NAME }}
         run: |
-          # A random secret for this run only. Mask it before any step prints it.
+          # Random secrets for this run only. Mask each one before any step prints it.
           run_auth_key=$(openssl rand -hex 32)
           echo "::add-mask::$run_auth_key"
           run_data_token="$(openssl rand -hex 16)"
