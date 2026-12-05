@@ -160,9 +160,10 @@ describe("memory/capture", () => {
       .filter(Boolean)
       .map((line) => (JSON.parse(line) as { text: string }).text)
     expect(prompts.length).toBeGreaterThan(100)
+    // Each message holds a rule cue. A question or a time word rejects some
+    // of them; for the rest, only the envelope stops the message.
+    expect(prompts.filter((prompt) => classifyText(prompt)).length).toBe(73)
     for (const prompt of prompts) {
-      // Each message holds a rule cue, so only its envelope stops it.
-      expect(classifyText(prompt)).toBeDefined()
       expect(
         observeCapture({
           host: "claude",

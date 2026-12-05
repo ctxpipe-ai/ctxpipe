@@ -29,6 +29,10 @@ type Classification = {
   excerpt: string
 }
 
+/** A person who corrects an agent; it counts also in a question or with a time word. */
+const CORRECTION =
+  /\bI('ve| have)? (already )?(told|said|gave|asked) you\b|\bas I said\b|\bI already (told|said|gave|approved)\b/i
+
 /**
  * Cues of a person who states a lasting rule or corrects an agent. They are
  * tuned on the hand-labeled prompts of the CTX-1852 baseline; the second
@@ -51,7 +55,7 @@ const CLASSIFIERS: Array<{
       /\bwe (don'?t|do not|never) (want|use|need|rely|pay|store|deploy|run)\b/i,
       /\b(should never|must never|shouldn'?t (be|have|need|exist|even))\b/i,
       /\byou should (have|be able|commit|ask|remove|fix|use|merge)\b/i,
-      /\bI('ve| have)? (already )?(told|said|gave|asked) you\b|\bas I said\b|\bI already (told|said|gave|approved)\b/i,
+      CORRECTION,
       /\bI didn'?t ask for\b/i,
       /\bwhy (did|do|are) you (ask|add|stop|need)/i,
       /\b(it'?s|that'?s) (a bug|wrong|nonsense|an old instruction|the wrong)\b/i,
@@ -123,44 +127,81 @@ export function redactText(input: string): { text: string; redacted: boolean } {
  * One statement gives one candidate, and its excerpt keeps only the sentences
  * that hold a cue, not the task text around them.
  */
-export function classifyText(text: string): Classification | undefined {
-  // A cue matches the text as the person typed it. A cue that runs over a line
+export function classifyText(input: string): Classification | undefined {
+  // Text that the person quotes, not states: a code fence and a "> " quote
+  // line go. A quoted string ("…" or “…”) becomes a token with no space and no
+  // punctuation, so that no cue, time word or sentence end matches in it; the
+  // excerpt gets it back. A quoted string can wrap a line, but a blank line
+  // ends it.
+  const quoted: string[] = []
+  const text = input
+    .replace(
+      /^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[^\n]*$|(?![\s\S]))|^\s*>[^\n]*$/gm,
+      "",
+    )
+    .replace(
+      /"(?:[^"\\\n]|\\.|\n(?!\s*\n))*"|“(?:[^”\n]|\n(?!\s*\n))*”/g,
+      (q) => `\ue000${quoted.push(q) - 1}\ue000`,
+    )
+  // A cue matches the text with its line breaks: a cue that runs over a line
   // break made more false candidates than rules on the replay (ADR-024).
   const c = CLASSIFIERS.find((k) => k.patterns.some((p) => p.test(text)))
   if (!c) return undefined
   // A blank line or a list item starts a new part; a line break inside a part
-  // only wraps a sentence. A sentence ends at ".", "!" or "?" before a space
-  // and a character that is not a lowercase letter, but not after "e.g." or a
-  // similar abbreviation.
+  // only wraps a sentence. A sentence ends at "!" or "?" before a space. It
+  // ends at "." before a space and a character that is not a lowercase letter,
+  // but not after "e.g." or a similar abbreviation.
   const sentences = text
     .split(/\n\s*\n|\n(?=\s*(?:[-*•]|\d+[.)])\s)/)
     .flatMap((part) =>
       part
         .replace(/\s+/g, " ")
-        .split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs|cf)\.)\s+(?=[^a-z])/),
+        .split(
+          /(?<=[!?])\s+|(?<=\.)(?<!\b(?:e\.g|i\.e|etc|vs|cf)\.)\s+(?=[^a-z])/,
+        ),
     )
     .map((sentence) => sentence.trim())
     .filter(Boolean)
   const hit = (t: string) => c.patterns.some((p) => p.test(t))
-  // A cued line that ends with ":" introduces the list items after it.
+  // A rule lasts: a question, or a sentence that is limited in time ("now"
+  // but not "from now on", "yet", "today") or names a ticket or a pull
+  // request, holds none. A correction is a rule also in that form.
+  const lasts = (t: string) =>
+    CORRECTION.test(t) ||
+    !(
+      /\?$/.test(t) ||
+      /\b(now|yet|today)\b/i.test(t.replace(/\bfrom now on\b/gi, "")) ||
+      /\b[A-Z][A-Z0-9]*-\d+\b|#\d+\b|\bPR \d+\b/.test(t)
+    )
+  // A cued line that ends with ":" introduces the list items after it. An
+  // item that has no cue of its own lasts only when that line lasts too.
   const isItem = (t: string) => /^(?:[-*•]|\d+[.)])\s/.test(t)
   let cued: string[] = []
+  let anyCue = false
   let lead = ""
   for (const s of sentences) {
     if (!isItem(s)) lead = s
-    if (hit(s) || (isItem(s) && lead.endsWith(":") && hit(lead))) cued.push(s)
+    const fromLead = !hit(s) && isItem(s) && lead.endsWith(":") && hit(lead)
+    if (!hit(s) && !fromLead) continue
+    anyCue = true
+    if (lasts(s) && (!fromLead || lasts(lead))) cued.push(s)
   }
-  if (cued.length === 0) {
+  if (!anyCue) {
     // The cue spans a sentence end: keep the first two sentences that hold it.
     const i = sentences.findIndex((s, j) =>
       hit(`${s} ${sentences[j + 1] ?? ""}`),
     )
-    cued = i >= 0 ? sentences.slice(i, i + 2) : sentences
+    const span = (i >= 0 ? sentences.slice(i, i + 2) : sentences).join(" ")
+    if (lasts(span)) cued = [span]
   }
+  if (cued.length === 0) return undefined
   return {
     kind: c.kind,
     destination: c.destination,
-    excerpt: cued.join(" ").slice(0, 700),
+    excerpt: cued
+      .join(" ")
+      .replace(/\ue000(\d+)\ue000/g, (_, n: string) => quoted[Number(n)] ?? "")
+      .slice(0, 700),
   }
 }
 
@@ -266,6 +307,16 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
 
 type ObserveResult = { wrote: boolean }
 
+function isJsonObject(text: string): boolean {
+  if (!/^\s*\{[\s\S]*\}\s*$/.test(text)) return false
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Text of a person's prompt that no capture takes: an envelope, or memory upkeep. */
 function isMachineText(prompt: string): boolean {
   return (
@@ -285,6 +336,11 @@ function isMachineText(prompt: string): boolean {
     ) ||
     // Claude Code sends a subagent's final report as a prompt, also after other text.
     /^<agent-message\b/m.test(prompt) ||
+    // A JSON object, such as a webhook payload.
+    isJsonObject(prompt) ||
+    // A comment that a tracker app relays: its first line names the comment
+    // and its author, and the text follows.
+    /^\s*New comment (?:on|by|from)\b[^\n]*:\s*\n/i.test(prompt) ||
     // The text that `memory capture summary` prints; an agent may echo it.
     /Memory candidates \(/i.test(prompt) ||
     // A capture command or a capture skill call; a rule about capture is not upkeep.

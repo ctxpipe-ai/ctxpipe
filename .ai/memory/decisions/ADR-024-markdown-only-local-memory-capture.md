@@ -99,6 +99,18 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
 **Consequences.** An orchestrator that sends a message as plain text, with no tag, looks the same as a person to the hook. Capture can save a rule cue in such a message. An envelope that wraps the message (`<x-message …>…</x-message>`) after other text is not skipped either; no replayed message has this form. A person who pastes an agent's message with its closing tag gets no candidate from that prompt.
 
+## Amendment 2026-12-05: less noise from quotes, questions, time words and machine text ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+
+**Context.** We replayed the person prompts of one developer host (2026-11-28 to 2026-12-05) and labeled them by hand. Of the 26 kept prompts, 5 were rules of the repository (19%). Most false candidates were a task with a rule word ("don't run that now"), a question, or text that the person pasted or quoted. Capture also kept 11 of 2,587 machine prompts that have no envelope: relayed tracker comments, JSON payloads inside a brief, and scheduler briefs.
+
+**Decision.**
+
+1. A cue does not match in a code fence, in a `>` quote line, or in a quoted string (`"…"` or `“…”`). The excerpt of a rule keeps its quoted strings.
+2. A cued question (a sentence that ends in "?") is not a rule. A cued sentence that is limited in time ("now" but not "from now on", "yet", "today") is not a rule either. The same applies to a cued sentence that names a ticket (`ABC-12`) or a pull request (`#12`, `PR 12`). A name such as `UTF-8` has the shape of a ticket, so a rule that names it is lost; no replayed rule had one. A correction ("I told you", "as I said") is a rule also in these forms. A list item that only its lead line cues is a rule only when that line is one. A sentence ends at "?" or "!" also before a lowercase word. It never ends inside a quoted string, and a quoted string ends at a blank line.
+3. Observe skips two shapes of machine text. One is a prompt that is a JSON object. The other is a relayed comment: its first line is a header that names the comment and its author ("New comment on|by|from …:"). Neither shape names a product. Item 2 of the CTX-1910 amendment still holds: capture does not guess the sender from the words of a text. So capture still keeps a scheduler brief with a rule cue.
+
+**Measure.** On the 299 labeled person prompts, precision on rules of the repository is 26% (was 19%), and recall stays 5 of 29. Capture keeps 5 of the 2,587 machine prompts (was 11): each is a scheduler brief that states a rule for its agent. It keeps 0 of the 7,610 envelopes. Recall stays low: most missed rules are plain statements ("it should use X") with no cue. This amendment does not change the cues.
+
 ## Alternatives considered
 
 - Keep hybrid search runtime — rejected (split brain, ops cost, weaker Git review story).
