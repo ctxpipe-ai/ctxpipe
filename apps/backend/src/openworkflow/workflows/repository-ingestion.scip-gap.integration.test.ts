@@ -81,7 +81,7 @@ describe("repository-ingestion with a Java build that cannot build in the sandbo
     // plain git URL (CTX-815). The test has its own DNS answer.
     usePlainGitNetwork({ lookup: async () => [{ address: "140.82.112.3" }] })
     vi.stubEnv("CODESEARCH_URL", CODESEARCH)
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     initDb(databaseUrl)
     await getSystemDb()
       .insert(organizations)
