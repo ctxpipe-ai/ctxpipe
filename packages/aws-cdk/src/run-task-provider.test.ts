@@ -231,10 +231,12 @@ describe("the task provider of the CDK", () => {
         StoppedTasks: JSON.stringify([stopTask]),
       },
     })
-    expect(sent).toEqual(["ListTasks", "StopTask"])
+    // Then the list of the tasks that ECS stops: the same task.
+    expect(sent).toEqual(["ListTasks", "StopTask", "ListTasks"])
     expect(bodies[0]).toMatchObject({
       cluster: stopCluster,
       startedBy: stopped.task.startedBy,
+      desiredStatus: "RUNNING",
     })
     expect(bodies[1]).toMatchObject({
       cluster: stopCluster,
@@ -295,6 +297,34 @@ describe("the task provider of the CDK", () => {
     expect(sent).toEqual([])
   })
 
+  it("waits at a delete also for a task that ECS already stops", async () => {
+    // By hand: no task with the desired status RUNNING. The recorded task is
+    // the answer for the desired status STOPPED: ECS stops it, but it can
+    // still run.
+    const stopCluster = stopped.task.clusterArn
+    listPages.push({ taskArns: [] }, listedRunning)
+    const { exports } = load(onEventSource("codesearch-old-data", stopping))
+    await expect(
+      exports["onEvent"]?.({
+        RequestType: "Delete",
+        PhysicalResourceId: "ctxpipe-codesearch-old-data",
+        ResourceProperties: { ClusterArn: stopCluster },
+      }),
+    ).resolves.toEqual({
+      PhysicalResourceId: "ctxpipe-codesearch-old-data",
+      Data: {
+        ClusterArn: stopCluster,
+        StoppedTasks: JSON.stringify(listedRunning.taskArns),
+      },
+    })
+    // It lists both desired states, and stops no task again.
+    expect(sent).toEqual(["ListTasks", "ListTasks"])
+    expect(bodies.map((body) => body["desiredStatus"])).toEqual([
+      "RUNNING",
+      "STOPPED",
+    ])
+  })
+
   it("stops the tasks of each ListTasks page at a delete", async () => {
     // By hand: a first page with a next token (a sandbox stack has only one
     // task of the provider, so it cannot show two pages). The second page is
@@ -312,7 +342,13 @@ describe("the task provider of the CDK", () => {
       PhysicalResourceId: "ctxpipe-codesearch-old-data",
       ResourceProperties: { ClusterArn: stopCluster },
     })
-    expect(sent).toEqual(["ListTasks", "ListTasks", "StopTask", "StopTask"])
+    expect(sent).toEqual([
+      "ListTasks",
+      "ListTasks",
+      "StopTask",
+      "StopTask",
+      "ListTasks",
+    ])
     expect(bodies[1]).toMatchObject({ nextToken: "page-2" })
     expect([bodies[2]?.["task"], bodies[3]?.["task"]]).toEqual([
       firstTask,

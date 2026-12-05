@@ -142,21 +142,27 @@ exports.onEvent = async (event) => {
   if (event.RequestType === "Delete" && ${options.stopOnDelete}) {
     // A rollback: the task must not go on with its work.
     const ecs = new ECSClient({});
-    // Each page of ListTasks: no task of the provider goes on.
-    const tasks = [];
-    let nextToken;
-    do {
-      const listed = await ecs.send(
-        new ListTasksCommand({
-          cluster: properties.ClusterArn,
-          startedBy: "ctxpipe-${name}",
-          nextToken,
-        }),
-      );
-      tasks.push(...(listed.taskArns || []));
-      nextToken = listed.nextToken;
-    } while (nextToken);
-    for (const task of tasks) {
+    // Each page of ListTasks of the provider, with one desired status.
+    const list = async (desiredStatus) => {
+      const found = [];
+      let nextToken;
+      do {
+        const listed = await ecs.send(
+          new ListTasksCommand({
+            cluster: properties.ClusterArn,
+            startedBy: "ctxpipe-${name}",
+            desiredStatus,
+            nextToken,
+          }),
+        );
+        found.push(...(listed.taskArns || []));
+        nextToken = listed.nextToken;
+      } while (nextToken);
+      return found;
+    };
+    // No task of the provider goes on.
+    const running = await list("RUNNING");
+    for (const task of running) {
       await ecs.send(
         new StopTaskCommand({
           cluster: properties.ClusterArn,
@@ -166,7 +172,8 @@ exports.onEvent = async (event) => {
       );
     }
     // StopTask only asks for the stop: the wait goes on until each task
-    // has stopped.
+    // has stopped, also a task that ECS already stops (desired STOPPED).
+    const tasks = [...new Set([...running, ...(await list("STOPPED"))])];
     if (tasks.length > 0)
       return {
         PhysicalResourceId: event.PhysicalResourceId || "ctxpipe-${name}",
