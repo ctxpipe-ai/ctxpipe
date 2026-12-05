@@ -64,6 +64,8 @@ afterAll(async () => {
     "repo_memory",
     "repo_overmemory",
     "repo_timeout",
+    "repo_timeout_debian",
+    "repo_timeout_ts",
   ])
     await removeJobTrees([indexerScopeDir("org_sandbox", repoId)])
 })
@@ -393,3 +395,54 @@ sleep 60
     useSandboxRunner(runInCheckoutSandbox)
   }
 })
+
+// A job that runs once for the checkout (debian, python, ruby, php), and a
+// TypeScript project, past the limit: a timeout skip with an empty shard, not
+// a failed phase.
+it.each([
+  {
+    repoId: "repo_timeout_debian",
+    indexerId: "debian" as const,
+    tool: "debian-lsp",
+    files: {},
+  },
+  {
+    repoId: "repo_timeout_ts",
+    indexerId: "typescript" as const,
+    tool: "scip-tsrs",
+    files: { "tsconfig.json": "{}", "a.ts": "export const a = 1\n" },
+  },
+])(
+  "ends a $indexerId job past its limit as a timeout skip",
+  async ({ repoId, indexerId, tool, files }) => {
+    const { checkoutPath, env } = await checkoutWith(repoId, tool, "sleep 60\n")
+    for (const [name, text] of Object.entries(files))
+      await writeFile(join(checkoutPath, name), text)
+    const shardPath = `${dirname(checkoutPath)}/main.${indexerId}.scip`
+    useSandboxRunner((job) => runInCheckoutSandbox({ ...job, timeoutMs: 1000 }))
+    try {
+      const started = Date.now()
+      await expect(
+        runScipIndexer({
+          orgId: "org_sandbox",
+          repoId,
+          indexerId,
+          checkoutPath,
+          shardPath,
+          env,
+        }),
+      ).resolves.toEqual({})
+      expect(Date.now() - started).toBeLessThan(30_000)
+      expect([...(await readFile(shardPath))]).toEqual([0x0a, 0x00])
+      expect(
+        exporter
+          .getFinishedSpans()
+          .find((s) => s.name === "scip.indexer.process")?.attributes[
+          "scip.process.outcome"
+        ],
+      ).toBe("timeout")
+    } finally {
+      useSandboxRunner(runInCheckoutSandbox)
+    }
+  },
+)

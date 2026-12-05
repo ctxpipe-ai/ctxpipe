@@ -497,7 +497,27 @@ export function runScipIndexer(input: {
   )
 }
 
+/**
+ * A job past its wall-clock limit is a clean skip with an empty shard. An
+ * indexer that runs a job for each root or project skips only that root.
+ */
 async function runScipIndexerInCheckout(
+  input: Parameters<typeof runScipIndexer>[0],
+): Promise<{ issue?: string }> {
+  try {
+    return await runScipIndexerOfLanguage(input)
+  } catch (error) {
+    if (!(error instanceof ScipJobTimeoutError)) throw error
+    return skipWithEmptyShard(
+      input.indexerId,
+      resolve(input.shardPath),
+      "timeout",
+      error,
+    )
+  }
+}
+
+async function runScipIndexerOfLanguage(
   input: Parameters<typeof runScipIndexer>[0],
 ): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
@@ -909,6 +929,16 @@ async function indexTypeScriptProject(input: {
         return { status: "indexed", shard }
       } catch (error) {
         await removeFileBestEffort(shard)
+        // A project past its limit is a skip: the other projects go on.
+        if (error instanceof ScipJobTimeoutError) {
+          skipIndexer(
+            { indexerId: "typescript", root: project },
+            "timeout",
+            error,
+          )
+          span.setAttribute("scip.outcome", "skipped")
+          return { status: "empty" }
+        }
         const message = errorMessage(error)
         // Nothing to index, as opposed to a config that failed to load
         // (which also ends in "no files got indexed", after diagnostics).

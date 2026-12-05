@@ -328,7 +328,12 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
 
   const exit = new Promise<void>((resolve, reject) => {
     child.on("error", reject)
-    child.on("exit", () => resolve())
+    child.on("exit", () => {
+      // A job that ended in time is never a timeout, also when its pipes
+      // close later.
+      clearTimeout(deadline)
+      resolve()
+    })
   })
   const exited = Promise.all([exit, status]).then(([, line]) => {
     stopWatching()
