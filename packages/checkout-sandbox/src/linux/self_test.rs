@@ -133,6 +133,7 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
             base.join("scope-other"),
         ],
         write: vec![job.clone()],
+        scratch: vec![],
         env: vec![],
     };
     let exe = std::fs::read_link("/proc/self/exe").map_err(|e| e.to_string())?;

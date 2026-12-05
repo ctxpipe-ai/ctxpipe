@@ -10,7 +10,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -117,6 +117,15 @@ function job(
   }
 }
 
+/** The entries of /dev/shm whose name starts with the name of `prefix`. */
+async function shmEntries(prefix: string) {
+  const start = Buffer.from(basename(prefix))
+  const entries = await readdir("/dev/shm", { encoding: "buffer" })
+  return entries.filter((entry) =>
+    entry.subarray(0, start.length).equals(start),
+  )
+}
+
 async function owner(path: string) {
   const stats = await lstat(path)
   return `${stats.uid}:${stats.gid}`
@@ -215,6 +224,34 @@ describe("runInCheckoutSandbox", () => {
     expect(await owner(join(paths.job, "y"))).toBe("0:0")
   })
 
+  it("gives /dev/shm only to a SCIP job that asks for the shared folder, never to a reader", async () => {
+    const paths = await scope("scratch")
+    const { run } = sandbox()
+    const tryShm = (overrides: Partial<SandboxJob>) =>
+      run(
+        job(
+          paths,
+          [
+            "sh",
+            "-c",
+            'f=/dev/shm/checkout-sandbox-unit-$(id -u); echo x > "$f" && echo made; rm -f "$f"',
+          ],
+          overrides,
+        ),
+      )
+
+    expect((await tryShm({ scratch: true })).stdout).toBe("made\n")
+    expect((await tryShm({})).stdout).toBe("")
+    const reader = await tryShm({
+      kind: "astgrep",
+      read: [paths.checkout],
+      write: [paths.job],
+      scratch: true,
+    })
+    expect(reader.stdout).toBe("")
+    expect(reader.stderr).toContain("/dev/shm")
+  })
+
   it("reports the job's own exit code and output", async () => {
     const paths = await scope("exit")
     const { run } = sandbox()
@@ -250,6 +287,98 @@ describe("runInCheckoutSandbox", () => {
     expect(result.overMemoryLimit).toBe(true)
     expect(result.peakRssMb).toBeGreaterThan(100)
     expect(result.exitCode).toBe(143)
+  })
+
+  // A name that is not UTF-8 does not decode to the name on the disk, so the
+  // watch must list and read the entries as bytes.
+  const shmNames = [
+    ["ASCII names", ""],
+    ["names that are not UTF-8", "$(printf '\\377')"],
+  ] as const
+
+  it.each(shmNames)(
+    "counts the files of the job in /dev/shm against its memory limit with %s, and the reaper removes them",
+    async (_, suffix) => {
+      const paths = await scope(`shm-memory-${suffix.length}`)
+      const { run } = sandbox()
+      const result = await run(
+        job(
+          paths,
+          [
+            "sh",
+            "-c",
+            `p=/dev/shm/checkout-sandbox-memory-$(id -u); echo "$p"; head -c 41943040 /dev/zero > "$p-${suffix}" && sleep 20`,
+          ],
+          { rssLimitMb: 20, scratch: true },
+        ),
+      )
+      expect(result.overMemoryLimit).toBe(true)
+      expect(result.peakRssMb).toBeGreaterThan(20)
+      expect(result.exitCode).toBe(143)
+      expect(await shmEntries(result.stdout.trim())).toEqual([])
+    },
+  )
+
+  it.each(shmNames)(
+    "ends a job that makes more files in /dev/shm than an indexer needs, with %s, and the reaper removes them",
+    async (_, suffix) => {
+      const paths = await scope(`shm-entries-${suffix.length}`)
+      const { run } = sandbox()
+      const result = await run(
+        job(
+          paths,
+          [
+            "sh",
+            "-c",
+            `p=/dev/shm/checkout-sandbox-entries-$(id -u)-${suffix}; echo "/dev/shm/checkout-sandbox-entries-$(id -u)"; i=0; while [ $i -lt 5000 ]; do : > "$p-$i"; i=$((i+1)); done; sleep 20`,
+          ],
+          { rssLimitMb: 10_000, scratch: true },
+        ),
+      )
+      expect(result.overMemoryLimit).toBe(true)
+      expect(result.exitCode).toBe(143)
+      expect(await shmEntries(result.stdout.trim())).toEqual([])
+    },
+  )
+
+  it("ends a SCIP job when a memory poll fails, and the poll error does not escape", async () => {
+    const paths = await scope("poll-fails")
+    const { run } = sandbox()
+    const sleeping = async () => {
+      for (const pid of await readdir("/proc")) {
+        const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(
+          () => "",
+        )
+        if (argv === "sleep\u000020.4321\u0000") return true
+      }
+      return false
+    }
+    // A real fault: while the job runs, root (the owner of /dev/shm) cannot
+    // list it, so each memory poll fails with EACCES. The uids of the jobs
+    // and the reaper keep their rights. Root lists /dev/shm only under the
+    // data volume lock, and other test files change its mode under that lock
+    // too. This file holds the lock from its first job until its end, so the
+    // mode is read while the job runs and set back after the job.
+    let mode: number | undefined
+    const started = Date.now()
+    const result = run(
+      job(paths, ["sleep", "20.4321"], {
+        rssLimitMb: 10_000,
+        scratch: true,
+      }),
+    )
+    try {
+      while (!(await sleeping()))
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      mode = (await lstat("/dev/shm")).mode & 0o7777
+      await chmod("/dev/shm", 0o1377)
+      await result.catch(() => undefined)
+    } finally {
+      if (mode !== undefined) await chmod("/dev/shm", mode)
+    }
+
+    await expect(result).resolves.toMatchObject({ exitCode: 143 })
+    expect(Date.now() - started).toBeLessThan(15_000)
   })
 
   it("throws a sandbox-unavailable error when the job cannot start, and frees the uid", async () => {

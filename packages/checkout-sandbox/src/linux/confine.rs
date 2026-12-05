@@ -152,6 +152,23 @@ pub fn apply_landlock(grants: &Grants) -> Result<(), String> {
     ));
     rules.extend(grants.read.iter().map(|path| (path.as_path(), read)));
     rules.extend(grants.write.iter().map(|path| (path.as_path(), write)));
+    // The scratch folder is shared by all jobs of the container, so it gets
+    // only what scip-clang needs there: no folder, symlink, FIFO, socket,
+    // device or link (`Refer`). Landlock needs no right for a path lookup;
+    // Execute only runs a file, and scratch must not run files.
+    for path in &grants.scratch {
+        let access = match path.to_str() {
+            Some("/dev/shm") => {
+                AccessFs::MakeReg
+                    | AccessFs::ReadFile
+                    | AccessFs::WriteFile
+                    | AccessFs::Truncate
+                    | AccessFs::RemoveFile
+            }
+            _ => return Err(format!("{} is no scratch folder", path.display())),
+        };
+        rules.push((path.as_path(), access));
+    }
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(AccessFs::from_all(ABI::V2))
@@ -174,6 +191,23 @@ pub fn apply_landlock(grants: &Grants) -> Result<(), String> {
         return Err("Landlock is not enforced".into());
     }
     Ok(())
+}
+
+/// A scratch grant is safe only in a folder of root with mode 1777: the
+/// sticky bit keeps each entry of another uid (ADR-079, decision 6). A
+/// runtime can mount /dev/shm in another way, so the wrapper checks.
+pub fn check_scratch(path: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta =
+        std::fs::symlink_metadata(path).map_err(|e| format!("lstat {}: {e}", path.display()))?;
+    if meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o7777 == 0o1777 {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is not a folder of root with mode 1777",
+            path.display()
+        ))
+    }
 }
 
 /// Loads the seccomp filter of decision 5. `no_new_privs` is already set.

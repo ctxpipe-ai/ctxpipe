@@ -72,12 +72,21 @@ export type SandboxJob = {
   read: string[]
   /** Paths that the job writes. They belong to the job uid while it runs. */
   write: string[]
+  /**
+   * The job may use `/dev/shm`, which all jobs of the container share
+   * (ADR-079, decision 6). Only a SCIP job of scip-clang sets it, because
+   * scip-clang makes its worker queues there. A reader never gets it.
+   */
+  scratch?: boolean
   argv: string[]
   /** The cwd of the job: tenant paths go here, not into argv (decision 7). */
   cwd: string
   /** The only env of the job. */
   env: Record<string, string | undefined>
-  /** Stop the job above this RSS, summed over the processes of its uid. */
+  /**
+   * Stop the job above this memory: the RSS summed over the processes of its
+   * uid, plus its files in /dev/shm when it has the scratch grant.
+   */
   rssLimitMb?: number
 }
 
@@ -235,6 +244,9 @@ function grantsText(job: SandboxJob, uid: number): string {
   const lines = [`uid ${uid}`, `group ${job.scopeGid}`]
   for (const path of job.read) lines.push(`read ${path}`)
   for (const path of job.write) lines.push(`write ${path}`)
+  // Only a SCIP job runs one at a time (the SCIP slot), so a reader never
+  // gets the shared folder, also when it asks for it.
+  if (job.scratch && job.kind === "scip") lines.push("scratch /dev/shm")
   for (const [name, value] of Object.entries(job.env))
     if (value !== undefined) lines.push(`env ${name}=${value}`)
   return `${lines.join("\n")}\n`
@@ -288,23 +300,43 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
   let overMemoryLimit = false
   let peakRssMb = 0
   // Only a SCIP job has a memory limit and reports its peak memory: the
-  // other jobs do not scan /proc.
+  // other jobs do not scan /proc. A poll starts only when the last one has
+  // ended, so slow listings do not stack up.
+  let polling = false
+  let pollFailed = false
   const watch =
     job.kind !== "scip"
       ? undefined
       : setInterval(() => {
-          void rssOfUid(uid).then((mb) => {
-            peakRssMb = Math.max(peakRssMb, mb)
-            if (
-              job.rssLimitMb !== undefined &&
-              mb > job.rssLimitMb &&
-              !overMemoryLimit
-            ) {
-              overMemoryLimit = true
-              // The wrapper ends the job and runs its reaper.
+          if (polling) return
+          polling = true
+          void memoryOfUid(uid, job.scratch === true)
+            .then(({ mb, tooManyShmEntries }) => {
+              peakRssMb = Math.max(peakRssMb, mb)
+              if (
+                ((job.rssLimitMb !== undefined && mb > job.rssLimitMb) ||
+                  tooManyShmEntries) &&
+                !overMemoryLimit
+              ) {
+                overMemoryLimit = true
+                // The wrapper ends the job and runs its reaper.
+                child.kill("SIGTERM")
+              }
+            })
+            .catch((error: unknown) => {
+              // A poll that fails cannot see the memory of the job, so the
+              // job ends.
+              if (pollFailed) return
+              pollFailed = true
+              log.warn({
+                step: "codesearch.sandbox.memory_poll_failed",
+                message: `checkout sandbox: the memory poll of uid ${uid} failed, so its job ends: ${String(error)}`,
+              })
               child.kill("SIGTERM")
-            }
-          })
+            })
+            .finally(() => {
+              polling = false
+            })
         }, 200)
 
   const exit = new Promise<void>((resolve, reject) => {
@@ -323,6 +355,49 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
     peakRssMb,
   }))
   return { exited, drained }
+}
+
+/**
+ * The memory in MB of a job uid: the summed RSS of its processes, and with
+ * the scratch grant the pages of its files in /dev/shm. /dev/shm is memory
+ * that all jobs of the container share, and RSS does not count a file there.
+ * A file that a process maps counts twice, so the limit is only stricter.
+ *
+ * An empty file in /dev/shm has no pages, but its inode is memory of the
+ * container too. An indexer makes a few queues there, so more than
+ * `entryLimit` entries of the uid end the job as its memory does. The owner
+ * of each entry is read until the uid passes that limit. The listing holds
+ * the names of all entries: Bun gives no names as bytes from a stream of
+ * the folder.
+ */
+async function memoryOfUid(
+  uid: number,
+  scratch: boolean,
+): Promise<{ mb: number; tooManyShmEntries: boolean }> {
+  const rss = await rssOfUid(uid)
+  if (!scratch) return { mb: rss, tooManyShmEntries: false }
+  const entryLimit = 4096
+  let bytes = 0
+  let shmEntries = 0
+  // A failed listing fails the poll, as a failed /proc listing does. An
+  // entry can go away between the listing and its lstat. The names stay
+  // bytes: a name that is not UTF-8 does not decode to the name on the disk.
+  const shm = Buffer.from("/dev/shm/")
+  for (const entry of await readdir("/dev/shm", { encoding: "buffer" })) {
+    const stats = await lstat(Buffer.concat([shm, entry])).catch((error) => {
+      if (error?.code === "ENOENT") return undefined
+      throw error
+    })
+    // The pages in use, not the size: a sparse file takes no memory.
+    if (stats?.uid !== uid) continue
+    bytes += stats.blocks * 512
+    shmEntries += 1
+    if (shmEntries > entryLimit) break
+  }
+  return {
+    mb: rss + bytes / 1024 / 1024,
+    tooManyShmEntries: shmEntries > entryLimit,
+  }
 }
 
 /** The summed RSS in MB of the processes whose real uid is `uid`. */

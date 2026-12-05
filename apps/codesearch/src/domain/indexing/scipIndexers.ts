@@ -78,10 +78,10 @@ import {
 } from "./typeScriptProjects.js"
 
 /**
- * Python runs pyrefly with a run config (`runPythonIndexer`). C# and C/C++
- * skip in the checkout sandbox (`runScipIndexer`).
+ * Python runs pyrefly with a run config (`runPythonIndexer`). C# skips in the
+ * checkout sandbox (`runScipIndexer`).
  */
-type NoDirectArgv = "python" | "dotnet" | "clang"
+type NoDirectArgv = "python" | "dotnet"
 
 /**
  * Direct upstream SCIP indexer CLIs. These commands run from the checkout root.
@@ -96,6 +96,7 @@ type NoDirectArgv = "python" | "dotnet" | "clang"
  * - Dart, PHP, and Debian use the executables published by scip-dart,
  *   scip-php, and debian-lsp respectively.
  *
+ * scip-clang has no `index` subcommand and requires a compilation database.
  * rust-analyzer and debian-lsp require an explicit source-root argument:
  * debian-lsp gets `.`, and rust-analyzer gets each Cargo workspace root.
  * scip-java runs in each Maven or Gradle root, scip_dart in each Dart
@@ -108,6 +109,7 @@ export const SCIP_INDEXER_ARGV: Readonly<
   typescript: ["scip-tsrs", "index"],
   java: ["scip-java", "index"],
   rust: ["rust-analyzer", "scip"],
+  clang: ["scip-clang", "--compdb-path=compile_commands.json"],
   // Sorbet needs a path: a repository seldom has a sorbet/config. scip-ruby
   // ignores the Sorbet config of the repository (--no-config). Thus it also
   // ignores the --ignore lines of the repository; we accept that cost. No
@@ -128,6 +130,7 @@ export const SCIP_INDEXER_OUTPUT_FLAG: Readonly<
   typescript: "--output",
   java: "--output",
   rust: "--output",
+  clang: "--index-output-path",
   ruby: "--index-file",
   dart: "--output",
   php: null,
@@ -308,6 +311,8 @@ async function runIndexerSubprocess(
         scopeGid: input.scopeGid,
         read: input.inputs ?? [],
         write,
+        // scip-clang makes its worker queues in /dev/shm (ADR-079, decision 6).
+        scratch: input.indexerId === "clang",
         argv: childArgv(argv, { ...input, cwd: input.checkoutPath }),
         cwd: input.checkoutPath,
         env: {
@@ -467,11 +472,11 @@ async function runScipIndexerInCheckout(
     )
   }
 
-  // scip-dotnet (its MSBuild build host) and scip-clang (its worker queues)
-  // need a temp folder that all jobs share, and the checkout sandbox gives
-  // none (ADR-079, decisions 5 and 6). They skip until CTX-1928.
-  if (input.indexerId === "dotnet" || input.indexerId === "clang") {
-    return skipWithEmptyShard(input.indexerId, shardPath, "sandbox_unsupported")
+  // The MSBuild build host of scip-dotnet needs a UNIX socket in /tmp, and a
+  // job makes no socket (ADR-079, decisions 5 and 6). C# skips until a build
+  // host with no socket exists.
+  if (input.indexerId === "dotnet") {
+    return skipWithEmptyShard("dotnet", shardPath, "sandbox_unsupported")
   }
 
   if (input.indexerId === "typescript") {
@@ -494,6 +499,15 @@ async function runScipIndexerInCheckout(
     await mkdir(dirname(shardPath), { recursive: true })
     return runDartIndexer({ ...input, shardPath })
   }
+  if (
+    input.indexerId === "clang" &&
+    !(await stat(join(input.checkoutPath, "compile_commands.json")).then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    return skipWithEmptyShard("clang", shardPath, "no_compilation_database")
+  }
 
   if (input.indexerId === "python") {
     await runPythonIndexer({ ...input, shardPath })
@@ -507,7 +521,12 @@ async function runScipIndexerInCheckout(
     const argv = [...SCIP_INDEXER_ARGV[indexerId], outputFlag, shardPath]
     await rm(shardPath, { force: true })
     try {
-      await runIndexerProcess({ ...input, argv, outputs: [shardPath] })
+      await runIndexerProcess({
+        ...input,
+        argv,
+        outputs: [shardPath],
+        rssLimitMb: indexerProcessMemoryMb(),
+      })
       await verifyShard(input.indexerId, shardPath)
     } catch (error) {
       await removeFileBestEffort(shardPath)
@@ -538,6 +557,7 @@ async function runScipIndexerInCheckout(
     await runIndexerProcess({
       ...input,
       argv: [...SCIP_INDEXER_ARGV[indexerId]],
+      rssLimitMb: indexerProcessMemoryMb(),
     })
     await moveIndexerOutput(generatedPath, temporaryPath)
     await rename(temporaryPath, shardPath)
@@ -889,6 +909,7 @@ async function indexTypeScriptProject(input: {
  */
 type SkipReason =
   | "sandbox_unsupported"
+  | "no_compilation_database"
   | "no_vendor_directory"
   | "vendor_without_reference"
   | "php_parser_conflict"

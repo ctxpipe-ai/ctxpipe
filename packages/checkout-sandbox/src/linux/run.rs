@@ -100,6 +100,11 @@ pub fn run_job(grants: &Grants, command: &[String]) -> Outcome {
     if abi < confine::MIN_ABI {
         return Outcome::Unavailable(confine::abi_message(abi));
     }
+    for path in &grants.scratch {
+        if let Err(e) = confine::check_scratch(path) {
+            return Outcome::Unavailable(e);
+        }
+    }
     let to_c = |text: &str| CString::new(text).map_err(|_| "a NUL byte");
     let argv: Result<Vec<CString>, &str> = command.iter().map(|arg| to_c(arg)).collect();
     let env: Result<Vec<(CString, CString)>, &str> = grants

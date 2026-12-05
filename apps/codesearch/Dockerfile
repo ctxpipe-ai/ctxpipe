@@ -3,8 +3,9 @@
 # The language SDKs are copied from their official images and release binaries
 # are downloaded in isolated stages. This keeps package-manager build caches
 # separate from application dependencies. The image builds for linux/amd64 and
-# linux/arm64. It has no .NET SDK, scip-dotnet or scip-clang: C# and C/C++
-# give the clean skip sandbox_unsupported until CTX-1928 (ADR-079). Upstream
+# linux/arm64. It has no .NET SDK or scip-dotnet: the MSBuild build host of
+# scip-dotnet needs a UNIX socket, and a job of the checkout sandbox makes no
+# socket, so C# gives the clean skip sandbox_unsupported (ADR-079). Upstream
 # publishes scip-clang and scip-ruby only for x86_64. Thus
 # apps/codesearch/indexers/Dockerfile builds both for each platform, with
 # scip-tsrs (packages/scip-tsrs), and release-assets.txt pins the release of
@@ -100,6 +101,7 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
   && tar -xzf "pyrefly-${TARGETARCH}.tar.gz" -C /out pyrefly \
   && cp scip-java /out/ \
   && gzip -dc "rust-analyzer-${TARGETARCH}.gz" > /out/rust-analyzer \
+  && cp "scip-clang-${TARGETARCH}" /out/scip-clang \
   && cp "scip-ruby-${TARGETARCH}" /out/scip-ruby \
   && cp "scip-tsrs-${TARGETARCH}" /out/scip-tsrs \
   && tar -xzf "versitygw-${TARGETARCH}.tar.gz" -C /test-out --strip-components=1 --wildcards '*/versitygw' \
@@ -222,9 +224,9 @@ RUN ln -s /usr/share/maven/bin/mvn /usr/local/bin/mvn \
     go node npm python3 javac mvn rustc cargo clang ruby dart php \
     scip-go scip-typescript pyrefly scip-java \
     scip_dart scip-php debian-lsp rust-analyzer ast-grep scip \
-    scip-ruby scip-tsrs; \
+    scip-clang scip-ruby scip-tsrs; \
     do command -v "${binary}"; done \
-  && scip-ruby --version && pyrefly --version \
+  && scip-clang --version && scip-ruby --version && pyrefly --version \
   && rustc --version \
   && ! command -v src \
   && ! command -v sourcegraph-cli

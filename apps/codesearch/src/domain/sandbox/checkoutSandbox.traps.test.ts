@@ -4,6 +4,8 @@ import { openSync } from "node:fs"
 import {
   chmod,
   chown,
+  copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -1087,4 +1089,236 @@ print(json.dumps({"found": found, **counts}))
     expect(files).toBeGreaterThan(20)
     expect(found).toEqual([])
   }, 300_000)
+})
+
+// The scratch grant (ADR-079, decision 6, CTX-1928): scip-clang makes its
+// worker queues in /dev/shm. Only a SCIP job gets it, one at a time, and the
+// reaper removes each entry of the job uid before the uid is free again.
+describe("the scratch folder", () => {
+  const scratch = "scratch /dev/shm\n"
+  const exists = (path: string) =>
+    stat(path).then(
+      () => true,
+      () => false,
+    )
+
+  /** A python job that tries each action and prints `<name> ok|refused`. */
+  const tries = (actions: Record<string, string>) =>
+    python(
+      `import os, socket, sys
+def attempt(name, action):
+    try:
+        action()
+        print(name, "ok")
+    except OSError:
+        print(name, "refused")
+${Object.entries(actions)
+  .map(
+    ([name, action]) => `attempt(${JSON.stringify(name)}, lambda: ${action})`,
+  )
+  .join("\n")}
+sys.stdout.flush()`,
+    )
+
+  const outcomes = (stdout: string) =>
+    Object.fromEntries(
+      stdout
+        .trim()
+        .split("\n")
+        .map((line) => line.split(" ") as [string, string]),
+    )
+
+  it("lets a SCIP job use a file in /dev/shm, and the reaper removes it, also while a process of the job holds it", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const shm = `/dev/shm/scratch-trap-${jobUid}`
+    const result = await run(
+      `${grants(jobUid, folder)}${scratch}`,
+      python(
+        `import os, time
+fd = os.open(${JSON.stringify(shm)}, os.O_CREAT | os.O_RDWR, 0o600)
+os.ftruncate(fd, 4096); os.pwrite(fd, b"queue", 0)
+print("used", os.pread(fd, 5, 0).decode(), flush=True)
+# A process of the job keeps the file open after the main process ends.
+if os.fork() == 0:
+    os.setsid(); time.sleep(300)`,
+      ),
+    )
+    expect(result.stdout, result.stderr).toBe("used queue\n")
+    expect(result.status).toBe("exit 0\n")
+    expect(await processesOf(jobUid)).toEqual([])
+    expect(await exists(shm)).toBe(false)
+  })
+
+  it("gives no folder, symlink, FIFO or socket there, nothing in /tmp, and no entry of another uid", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const other = `/dev/shm/scratch-other-${jobUid}`
+    const rootTmp = `/tmp/scratch-root-${jobUid}`
+    await writeFile(other, "queue of another job")
+    await chown(other, jobUid + 1, jobUid + 1)
+    await chmod(other, 0o600)
+    await writeFile(rootTmp, "a file of root")
+    await chmod(rootTmp, 0o644)
+    try {
+      const own = `/dev/shm/scratch-own-${jobUid}`
+      const result = await run(
+        `${grants(jobUid, folder)}${scratch}`,
+        tries({
+          "own-shm-file": `os.close(os.open("${own}", os.O_CREAT | os.O_RDWR, 0o600))`,
+          "tmp-file": `os.close(os.open("/tmp/scratch-file-${jobUid}", os.O_CREAT | os.O_WRONLY, 0o600))`,
+          "tmp-folder": `os.mkdir("/tmp/scratch-dir-${jobUid}")`,
+          "shm-folder": `os.mkdir("/dev/shm/scratch-dir-${jobUid}")`,
+          "shm-symlink": `os.symlink("/etc/passwd", "/dev/shm/scratch-link-${jobUid}")`,
+          "tmp-fifo": `os.mkfifo("/tmp/scratch-fifo-${jobUid}")`,
+          "shm-fifo": `os.mkfifo("/dev/shm/scratch-fifo-${jobUid}")`,
+          // A link in the same folder needs only the right to make a file.
+          // It names an inode of the job uid, so the reaper removes it.
+          "shm-hard-link": `os.link("${own}", "/dev/shm/scratch-hard-${jobUid}")`,
+          "shm-hard-link-other-uid": `os.link("${other}", "/dev/shm/scratch-hard-other-${jobUid}")`,
+          "read-other-uid": `open("${other}").read()`,
+          "remove-other-uid": `os.unlink("${other}")`,
+          "read-root-tmp": `open("${rootTmp}").read()`,
+          "remove-root-tmp": `os.unlink("${rootTmp}")`,
+          "shm-socket": `socket.socket(socket.AF_UNIX).bind("/dev/shm/scratch-sock-${jobUid}")`,
+        }),
+      )
+      expect(outcomes(result.stdout), result.stderr).toEqual({
+        "own-shm-file": "ok",
+        "tmp-file": "refused",
+        "tmp-folder": "refused",
+        "shm-folder": "refused",
+        "shm-symlink": "refused",
+        "tmp-fifo": "refused",
+        "shm-fifo": "refused",
+        "shm-hard-link": "ok",
+        "shm-hard-link-other-uid": "refused",
+        "read-other-uid": "refused",
+        "remove-other-uid": "refused",
+        "read-root-tmp": "refused",
+        "remove-root-tmp": "refused",
+        "shm-socket": "refused",
+      })
+      // Root has no DAC_OVERRIDE here, so the size shows that it is intact.
+      expect((await stat(other)).size).toBe("queue of another job".length)
+      expect(await exists(rootTmp)).toBe(true)
+      expect(await exists(own)).toBe(false)
+      expect(await exists(`/dev/shm/scratch-hard-${jobUid}`)).toBe(false)
+    } finally {
+      await rm(other, { force: true })
+      await rm(rootTmp, { force: true })
+    }
+  })
+
+  // The scratch rights are safe only in a folder of root with mode 1777: the
+  // sticky bit keeps each entry of another uid. A runtime can mount /dev/shm
+  // in another way, and the wrapper then refuses the job. This file holds the
+  // data volume lock, so no other job runs while a mode is changed.
+  it.each([
+    ["/dev/shm", "mode 0777", { mode: 0o777 }],
+    ["/dev/shm", "owner 65534", { owner: 65_534 }],
+  ] as const)(
+    "refuses a job with the scratch grant when %s is not a sticky folder of root (%s)",
+    async (path, _, change) => {
+      const { uid: jobUid, folder } = await nextJob()
+      const before = await lstat(path)
+      if ("mode" in change) await chmod(path, change.mode)
+      else await chown(path, change.owner, change.owner)
+      try {
+        const result = await run(`${grants(jobUid, folder)}${scratch}`, [
+          "touch",
+          join(folder, "ran"),
+        ])
+        expect(result.status, result.stderr).toBe(
+          `unavailable: ${path} is not a folder of root with mode 1777\n`,
+        )
+        expect(await exists(join(folder, "ran"))).toBe(false)
+      } finally {
+        await chown(path, before.uid, before.gid)
+        await chmod(path, before.mode & 0o7777)
+      }
+    },
+  )
+
+  it("gives a job with no scratch grant nothing in /tmp or /dev/shm", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      tries({
+        "tmp-socket": `socket.socket(socket.AF_UNIX).bind("/tmp/scratch-none-${jobUid}.sock")`,
+        "shm-file": `os.close(os.open("/dev/shm/scratch-none-${jobUid}", os.O_CREAT | os.O_RDWR, 0o600))`,
+      }),
+    )
+    expect(outcomes(result.stdout), result.stderr).toEqual({
+      "tmp-socket": "refused",
+      "shm-file": "refused",
+    })
+  })
+
+  // A job runs no file in the scratch folder or in /tmp. Docker mounts
+  // /dev/shm with noexec, and the scratch rule holds no Execute right as a
+  // second layer: Landlock needs no right for a path lookup. A scratch job
+  // gets no right in /tmp, so it tries a file of root there.
+  it("runs no file in the scratch folder or in /tmp", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const rootTool = `/tmp/scratch-exec-${jobUid}`
+    const ownTmp = `/tmp/scratch-own-exec-${jobUid}`
+    const ownShm = `/dev/shm/scratch-exec-${jobUid}`
+    // A copy of /bin/true: it runs with no interpreter of the job.
+    await copyFile("/bin/true", rootTool)
+    await chmod(rootTool, 0o755)
+    try {
+      // The control: outside the sandbox, the file of root runs.
+      expect(spawnSync(rootTool).status).toBe(0)
+      const result = await run(
+        `${grants(jobUid, folder)}${scratch}`,
+        tries({
+          "write-tmp": `os.close(os.open(${JSON.stringify(ownTmp)}, os.O_CREAT | os.O_WRONLY, 0o700))`,
+          "run-tmp": `os.waitpid(os.posix_spawn(${JSON.stringify(rootTool)}, [${JSON.stringify(rootTool)}], {}), 0)`,
+          "write-shm": `(lambda fd: (os.write(fd, b"#!/bin/sh\\nexit 0\\n"), os.close(fd)))(os.open(${JSON.stringify(ownShm)}, os.O_CREAT | os.O_WRONLY, 0o700))`,
+          "run-shm": `os.waitpid(os.posix_spawn(${JSON.stringify(ownShm)}, [${JSON.stringify(ownShm)}], {}), 0)`,
+        }),
+      )
+      expect(result.status, result.stderr).toBe("exit 0\n")
+      expect(outcomes(result.stdout), result.stderr).toEqual({
+        "write-tmp": "refused",
+        "run-tmp": "refused",
+        "write-shm": "ok",
+        "run-shm": "refused",
+      })
+    } finally {
+      for (const path of [rootTool, ownTmp, ownShm])
+        await rm(path, { force: true })
+    }
+  })
+
+  // /tmp is no scratch folder: the build host of scip-dotnet needs a socket
+  // there, and a job makes no socket (ADR-079, decision 5).
+  it.each(["/tmp", "/var/tmp"])(
+    "refuses a scratch grant for %s",
+    async (path) => {
+      const { uid: jobUid, folder } = await nextJob()
+      const result = await run(`${grants(jobUid, folder)}scratch ${path}\n`, [
+        "true",
+      ])
+      expect(result.status).toMatch(
+        /^unavailable: .*a scratch folder is one of/,
+      )
+    },
+  )
+
+  it("removes at a start the scratch entries of a job uid that has no process left", async () => {
+    const { uid: jobUid } = await nextJob()
+    const left = `/dev/shm/scratch-left-${jobUid}`
+    const rootEntry = `/dev/shm/scratch-root-${jobUid}`
+    await writeFile(left, "left by a crash")
+    await chown(left, jobUid, jobUid)
+    await writeFile(rootEntry, "root")
+    try {
+      const result = spawnSync(binary, ["reap-all"], { encoding: "utf8" })
+      expect(result.status, result.stderr).toBe(0)
+      expect(await exists(left)).toBe(false)
+      expect(await exists(rootEntry)).toBe(true)
+    } finally {
+      for (const path of [left, rootEntry]) await rm(path, { force: true })
+    }
+  })
 })

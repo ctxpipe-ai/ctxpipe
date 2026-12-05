@@ -35,8 +35,8 @@ import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-ruby, rust-analyzer, scip-go, pyrefly,
-// scip-tsrs, scip-typescript and scip_dart of the codesearch image
+// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go,
+// pyrefly, scip-tsrs, scip-typescript and scip_dart of the codesearch image
 // (release-assets.txt and the Dockerfile pin them for amd64 and arm64).
 // The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
@@ -132,6 +132,36 @@ async function indexFixture(
     await rm(dirname(checkoutPath), { recursive: true, force: true })
   }
 }
+
+it(
+  "indexes a C++ project with the real scip-clang",
+  { timeout: 60_000 },
+  async () => {
+    const { paths, symbols } = await indexFixture(
+      "scip-cpp",
+      "clang",
+      // A compilation database needs absolute paths, so the test writes it
+      // for the temporary checkout.
+      async (checkoutPath) => {
+        const command = (file: string) => ({
+          directory: checkoutPath,
+          file,
+          arguments: ["clang++", "-std=c++17", "-c", file, "-o", "/dev/null"],
+        })
+        await writeFile(
+          join(checkoutPath, "compile_commands.json"),
+          JSON.stringify([command("src/greeter.cpp"), command("src/main.cpp")]),
+        )
+      },
+    )
+    expect(paths).toEqual(
+      expect.arrayContaining(["src/greeter.cpp", "src/main.cpp"]),
+    )
+    expect(symbols).toContainEqual(
+      expect.stringContaining("fixture/Greeter#greet("),
+    )
+  },
+)
 
 it.each([
   ["a Ruby gem", "fixture 0.1.0", async () => {}],
@@ -1250,9 +1280,9 @@ describe("each real indexer with no network and a dependency that is not on disk
         "PHP code intelligence is missing. The repository has no vendor folder, and indexers download no dependencies.",
     },
     { fixture: "debian", indexerId: "debian", expected: { symbol: /fx/ } },
-    // The sandbox cannot run scip-clang and scip-dotnet: a clean skip, with
-    // no run (CTX-1928).
-    { fixture: "clang", indexerId: "clang", expected: "empty" },
+    { fixture: "clang", indexerId: "clang", expected: { symbol: /greet/ } },
+    // The build host of scip-dotnet needs a socket, and a job makes no
+    // socket: a clean skip, with no run (ADR-079, decision 5).
     { fixture: "dotnet", indexerId: "dotnet", expected: "empty" },
   ])(
     "$indexerId indexes or skips cleanly, with no name lookup",
@@ -1262,6 +1292,9 @@ describe("each real indexer with no network and a dependency that is not on disk
       const { result, paths, symbols } = await indexFixture(
         `offline/${fixture}`,
         indexerId,
+        async (checkoutPath) => {
+          if (indexerId === "clang") await writeOfflineCompdb(checkoutPath)
+        },
       )
 
       expect(result).toEqual(issue ? { issue } : {})
@@ -1272,3 +1305,17 @@ describe("each real indexer with no network and a dependency that is not on disk
     },
   )
 })
+
+/** The compilation database of the offline C fixture, for its checkout. */
+async function writeOfflineCompdb(checkoutPath: string) {
+  await writeFile(
+    join(checkoutPath, "compile_commands.json"),
+    JSON.stringify([
+      {
+        directory: checkoutPath,
+        command: "cc -c main.c -o main.o",
+        file: "main.c",
+      },
+    ]),
+  )
+}
