@@ -89,9 +89,10 @@ Submit the branch `claude-plugin`, not the folder on `main`:
 - Plugin path: empty (the plugin is at the root of that branch)
 
 The directory rejects a repository whose GitHub archive is larger than 50 MiB,
-and the archive of `main` is larger. On each push to `main`, the deploy
-workflow commits the contents of `plugins/ctxpipe` to the branch
-`claude-plugin`. The directory tracks that branch and scans each new commit.
+and the archive of `main` is larger. The branch `claude-plugin` holds only the
+contents of `plugins/ctxpipe`. The directory tracks that branch and scans each
+new commit. A repository admin publishes a release to it with
+`ops/github/publish-claude-plugin.sh` after the release merges into `main`.
 
 The submission is an account-owner action, not something this repository can
 perform during build or deployment.
