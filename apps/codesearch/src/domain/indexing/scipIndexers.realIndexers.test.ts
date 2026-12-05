@@ -25,7 +25,11 @@ import {
   repositoryIndexerCacheDir,
 } from "../../config/paths.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
-import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
+import {
+  repoCheckoutPath,
+  repoCheckoutsDir,
+  scipLangShardPath,
+} from "../repositories/paths.js"
 import { removeJobTrees } from "../sandbox/ownership.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
@@ -74,10 +78,17 @@ async function indexFixture(
   fixture: string,
   indexerId: ScipIndexerId,
   prepare: (checkoutPath: string) => Promise<void> = async () => {},
-  // scip-ruby names the gem after the checkout folder.
-  checkoutKey = "checkout",
+  // scip-ruby names the gem after the checkout folder. `folder` gives the
+  // folder name by hand, in place of the production name of the key.
+  {
+    checkoutKey = "checkout",
+    folder,
+  }: { checkoutKey?: string; folder?: string } = {},
 ) {
-  const checkoutPath = repoCheckoutPath(repo.orgId, repo.repoId, checkoutKey)
+  const checkoutPath =
+    folder === undefined
+      ? repoCheckoutPath(repo.orgId, repo.repoId, checkoutKey)
+      : join(repoCheckoutsDir(repo.orgId, repo.repoId), folder)
   try {
     await cp(
       fileURLToPath(
@@ -686,7 +697,7 @@ public class MavenWrapperMain {
           "distributionUrl=file:///no-distribution.zip\n",
         )
       },
-      `rev:${"a".repeat(40)}`,
+      { checkoutKey: `rev:${"a".repeat(40)}` },
     )
     expect(checkoutFiles).toContain("wrapper-main-ran")
     // The build stops in the wrapper, so Java has no index, and the issue
@@ -697,6 +708,63 @@ public class MavenWrapperMain {
     })
   },
 )
+
+// A real Maven build at the checkout of a revision key (CTX-1929). javac
+// gets the classes of the main sources, below the checkout, on the classpath
+// of the test sources. The lane has no network, so the test image build got
+// the Maven plugins of the fixture (the Dockerfile, test stage), and each run
+// copies them into the Maven home of its indexer run.
+describe("a Maven build at the checkout of a revision key (CTX-1929)", () => {
+  const key = `rev:${"b".repeat(40)}`
+  const seedMaven = async () => {
+    const home = join(
+      repositoryIndexerCacheDir(repo.orgId, repo.repoId),
+      "home",
+    )
+    await mkdir(home, { recursive: true })
+    await cp("/opt/maven-seed/.m2", join(home, ".m2"), { recursive: true })
+  }
+
+  // Java splits a classpath at each `:`, so the folder name of the key
+  // before CTX-1929 makes the build fail.
+  it(
+    "fails in a folder that is named with the key",
+    { timeout: 300_000 },
+    async () => {
+      const { result, paths } = await indexFixture(
+        "scip-java-maven",
+        "java",
+        seedMaven,
+        { checkoutKey: key, folder: key },
+      )
+      expect(paths).toEqual([])
+      expect(result).toEqual({
+        issue:
+          "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build failed.",
+      })
+    },
+  )
+
+  it(
+    "indexes the main and the test sources in the folder of checkoutFolderName",
+    { timeout: 300_000 },
+    async () => {
+      const { result, symbols } = await indexFixture(
+        "scip-java-maven",
+        "java",
+        seedMaven,
+        { checkoutKey: key },
+      )
+      expect(result).toEqual({})
+      expect(symbols).toContainEqual(
+        expect.stringMatching(/fx\/Greeter#greet\(\)\./),
+      )
+      expect(symbols).toContainEqual(
+        expect.stringMatching(/fx\/GreeterCheck#check\(\)\./),
+      )
+    },
+  )
+})
 
 /** The global symbols of the fixture package in the occurrences, sorted. */
 const fixtureSymbols = (references: string[]) =>
