@@ -271,7 +271,7 @@ async function expectCleanSkip(
     "default",
   )
   // The log events of the run, through an in-memory drain of evlog. The
-  // test setup turns evlog off again after the run.
+  // `finally` turns evlog off again, as the test setup has it.
   const events: Record<string, unknown>[] = []
   initLogger({
     env: { service: "ctxpipe-codesearch-test" },
