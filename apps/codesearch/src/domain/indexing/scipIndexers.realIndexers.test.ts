@@ -24,6 +24,7 @@ import {
   INDEXER_CACHE_DIR,
   repositoryIndexerCacheDir,
 } from "../../config/paths.js"
+import { writeCompilationDatabase } from "../../test/compilationDatabase.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import {
   repoCheckoutPath,
@@ -35,8 +36,8 @@ import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-ruby, rust-analyzer, scip-go, pyrefly,
-// scip-tsrs, scip-typescript and scip_dart of the codesearch image
+// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go,
+// pyrefly, scip-tsrs, scip-typescript and scip_dart of the codesearch image
 // (release-assets.txt and the Dockerfile pin them for amd64 and arm64).
 // The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
@@ -132,6 +133,33 @@ async function indexFixture(
     await rm(dirname(checkoutPath), { recursive: true, force: true })
   }
 }
+
+it(
+  "indexes a C++ project with the real scip-clang",
+  { timeout: 60_000 },
+  async () => {
+    const { paths, symbols } = await indexFixture(
+      "scip-cpp",
+      "clang",
+      async (checkoutPath) => {
+        const command = (file: string) => ({
+          file,
+          arguments: ["clang++", "-std=c++17", "-c", file, "-o", "/dev/null"],
+        })
+        await writeCompilationDatabase(checkoutPath, [
+          command("src/greeter.cpp"),
+          command("src/main.cpp"),
+        ])
+      },
+    )
+    expect(paths).toEqual(
+      expect.arrayContaining(["src/greeter.cpp", "src/main.cpp"]),
+    )
+    expect(symbols).toContainEqual(
+      expect.stringContaining("fixture/Greeter#greet("),
+    )
+  },
+)
 
 it.each([
   ["a Ruby gem", "fixture 0.1.0", async () => {}],
@@ -535,6 +563,30 @@ it(
         await toolsAskForNewerGo(checkoutPath)
       }),
     ).rejects.toThrow(/GOTOOLCHAIN=local/)
+  },
+)
+
+it(
+  "ends fast a Go module that requires a module in no cache",
+  { timeout: 120_000 },
+  async () => {
+    const started = Date.now()
+    // The lib module requires a module that is in no cache, and the job has
+    // no network: Go fails the lookup at once (GOPROXY=off).
+    // A failure or an issue is fine; the run must end soon.
+    await indexFixture("scip-go-workspace", "go", async (checkoutPath) => {
+      await withoutWorkspace(checkoutPath)
+      await rm(join(checkoutPath, "tools"), { recursive: true })
+      await writeFile(
+        join(checkoutPath, "lib/go.mod"),
+        "module example.com/lib\n\ngo 1.22\n\nrequire example.com/missing v1.0.0\n",
+      )
+      await writeFile(
+        join(checkoutPath, "lib/greet/greet.go"),
+        'package greet\n\nimport "example.com/missing"\n\n// Hello greets a name.\nfunc Hello(name string) string { return missing.Prefix + name }\n',
+      )
+    }).catch(() => undefined)
+    expect(Date.now() - started).toBeLessThan(60_000)
   },
 )
 
@@ -1250,9 +1302,9 @@ describe("each real indexer with no network and a dependency that is not on disk
         "PHP code intelligence is missing. The repository has no vendor folder, and indexers download no dependencies.",
     },
     { fixture: "debian", indexerId: "debian", expected: { symbol: /fx/ } },
-    // The sandbox cannot run scip-clang and scip-dotnet: a clean skip, with
-    // no run (CTX-1928).
-    { fixture: "clang", indexerId: "clang", expected: "empty" },
+    { fixture: "clang", indexerId: "clang", expected: { symbol: /greet/ } },
+    // The build host of scip-dotnet needs a socket, and a job makes no
+    // socket: a clean skip, with no run (ADR-079, decision 5).
     { fixture: "dotnet", indexerId: "dotnet", expected: "empty" },
   ])(
     "$indexerId indexes or skips cleanly, with no name lookup",
@@ -1262,6 +1314,15 @@ describe("each real indexer with no network and a dependency that is not on disk
       const { result, paths, symbols } = await indexFixture(
         `offline/${fixture}`,
         indexerId,
+        async (checkoutPath) => {
+          if (indexerId === "clang")
+            await writeCompilationDatabase(checkoutPath, [
+              {
+                file: "main.c",
+                arguments: ["cc", "-c", "main.c", "-o", "main.o"],
+              },
+            ])
+        },
       )
 
       expect(result).toEqual(issue ? { issue } : {})

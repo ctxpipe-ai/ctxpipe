@@ -7,8 +7,8 @@
  *    start until it exits.
  * 2. The ownership walk: the paths that the job writes go to the job uid.
  * 3. `checkout-sandbox run -- <argv>`, with the grants on fd 3 and the status
- *    pipe on fd 4. Above the memory limit, the broker sends SIGTERM to the
- *    wrapper, and the wrapper runs its reaper.
+ *    pipe on fd 4. Above the memory limit or after the wall-clock limit, the
+ *    broker sends SIGTERM to the wrapper, and the wrapper runs its reaper.
  * 4. The result is the status line of the wrapper. No line means that the
  *    wrapper is gone: the broker runs `checkout-sandbox reap <uid>`.
  * 5. The walk back: the written paths go back to root. Only then does the
@@ -21,7 +21,14 @@
  * gives each file of a job uid back to root.
  */
 import type { ChildProcess } from "node:child_process"
-import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises"
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  statfs,
+} from "node:fs/promises"
 
 import { DATA_VOLUME_DIR, VOLUME_LOCK_PATH } from "../../config/paths.js"
 import { flushEvlog, log } from "../../observability/logger.js"
@@ -72,13 +79,24 @@ export type SandboxJob = {
   read: string[]
   /** Paths that the job writes. They belong to the job uid while it runs. */
   write: string[]
+  /**
+   * The job may use `/dev/shm`, which all jobs of the container share
+   * (ADR-079, decision 6). Only a SCIP job of scip-clang sets it, because
+   * scip-clang makes its worker queues there. A reader never gets it.
+   */
+  scratch?: boolean
   argv: string[]
   /** The cwd of the job: tenant paths go here, not into argv (decision 7). */
   cwd: string
   /** The only env of the job. */
   env: Record<string, string | undefined>
-  /** Stop the job above this RSS, summed over the processes of its uid. */
+  /**
+   * Stop the job above this memory: the RSS summed over the processes of its
+   * uid, plus its files in /dev/shm when it has the scratch grant.
+   */
   rssLimitMb?: number
+  /** Stop the job after this wall-clock time. */
+  timeoutMs?: number
 }
 
 export type SandboxResult = {
@@ -87,6 +105,8 @@ export type SandboxResult = {
   stdout: string
   stderr: string
   overMemoryLimit: boolean
+  /** The job ran past its `timeoutMs`, and the broker stopped it. */
+  timedOut: boolean
   /** The highest summed RSS of the job that the watch saw. */
   peakRssMb: number
 }
@@ -118,6 +138,12 @@ export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
         "the repository has no scope gid: codesearch must run as root",
       )
     refuseControlCharacters(job)
+    // Only a SCIP job runs one at a time (the SCIP slot), so a reader never
+    // gets the shared folder: a reader that asks for it is a fault.
+    if (job.scratch && job.kind !== "scip")
+      throw new Error(
+        `only a SCIP job gets the scratch grant, not a ${job.kind} job`,
+      )
     const uid = await pool.take(job.kind, job.orgId)
     // The stop waits for each job from here: its walks and its wrapper. No
     // await comes between this check and the entry in `rootWork`.
@@ -235,6 +261,7 @@ function grantsText(job: SandboxJob, uid: number): string {
   const lines = [`uid ${uid}`, `group ${job.scopeGid}`]
   for (const path of job.read) lines.push(`read ${path}`)
   for (const path of job.write) lines.push(`write ${path}`)
+  if (job.scratch) lines.push("scratch /dev/shm")
   for (const [name, value] of Object.entries(job.env))
     if (value !== undefined) lines.push(`env ${name}=${value}`)
   return `${lines.join("\n")}\n`
@@ -288,50 +315,141 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
   let overMemoryLimit = false
   let peakRssMb = 0
   // Only a SCIP job has a memory limit and reports its peak memory: the
-  // other jobs do not scan /proc.
+  // other jobs do not scan /proc. A poll starts only when the last one has
+  // ended, so slow listings do not stack up.
+  let polling = false
+  let pollFailed = false
   const watch =
     job.kind !== "scip"
       ? undefined
       : setInterval(() => {
-          void rssOfUid(uid).then((mb) => {
-            peakRssMb = Math.max(peakRssMb, mb)
-            if (
-              job.rssLimitMb !== undefined &&
-              mb > job.rssLimitMb &&
-              !overMemoryLimit
-            ) {
-              overMemoryLimit = true
-              // The wrapper ends the job and runs its reaper.
+          if (polling) return
+          polling = true
+          void memoryOfUid(uid, job.scratch === true)
+            .then(({ mb, tooManyShmInodes }) => {
+              peakRssMb = Math.max(peakRssMb, mb)
+              if (
+                ((job.rssLimitMb !== undefined && mb > job.rssLimitMb) ||
+                  tooManyShmInodes) &&
+                !overMemoryLimit
+              ) {
+                overMemoryLimit = true
+                // The wrapper ends the job and runs its reaper.
+                child.kill("SIGTERM")
+              }
+            })
+            .catch((error: unknown) => {
+              // A poll that fails cannot see the memory of the job, so the
+              // job ends.
+              if (pollFailed) return
+              pollFailed = true
+              log.warn({
+                step: "codesearch.sandbox.memory_poll_failed",
+                message: `checkout sandbox: the memory poll of uid ${uid} failed, so its job ends: ${String(error)}`,
+              })
               child.kill("SIGTERM")
-            }
-          })
+            })
+            .finally(() => {
+              polling = false
+            })
         }, 200)
+
+  // Past its wall-clock limit, the wrapper ends the job and runs its reaper,
+  // as above the memory limit.
+  let timedOut = false
+  const deadline =
+    job.timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          timedOut = true
+          child.kill("SIGTERM")
+        }, job.timeoutMs)
+  const stopWatching = () => {
+    clearInterval(watch)
+    clearTimeout(deadline)
+  }
 
   const exit = new Promise<void>((resolve, reject) => {
     child.on("error", reject)
-    child.on("exit", () => resolve())
+    child.on("exit", () => {
+      // A job that ended in time is never a timeout, also when its pipes
+      // close later.
+      clearTimeout(deadline)
+      resolve()
+    })
   })
   const exited = Promise.all([exit, status]).then(([, line]) => {
-    clearInterval(watch)
+    stopWatching()
     return line === "" ? undefined : line
   })
-  exited.catch(() => clearInterval(watch))
+  exited.catch(stopWatching)
   const drained = Promise.all([stdout, stderr]).then(([out, err]) => ({
     stdout: out,
     stderr: err,
     overMemoryLimit,
+    timedOut,
     peakRssMb,
   }))
   return { exited, drained }
 }
 
-/** The summed RSS in MB of the processes whose real uid is `uid`. */
+/**
+ * The memory in MB of a job uid: the summed RSS of its processes, and with
+ * the scratch grant the pages in use in /dev/shm. /dev/shm is memory that
+ * all jobs of the container share, and RSS does not count a file there. A
+ * file that a process maps counts twice, so the limit is only stricter.
+ *
+ * The wrapper starts a scratch job only when /dev/shm is empty, and only
+ * one SCIP job runs at a time, so each page and inode in use there is of
+ * this job. The counts of the file system also
+ * hold a file that is removed but still open, and a file with no name, which
+ * no listing shows. An empty file has no pages, but its inode is memory of
+ * the container too, so more than 4096 inodes end the job as its memory
+ * does. A /dev/shm with no size or inode limit gives no counts, so the poll
+ * fails and the job ends.
+ */
+async function memoryOfUid(
+  uid: number,
+  scratch: boolean,
+): Promise<{ mb: number; tooManyShmInodes: boolean }> {
+  const rss = await rssOfUid(uid)
+  if (!scratch) return { mb: rss, tooManyShmInodes: false }
+  // The count holds only while /dev/shm is the sticky folder of root that
+  // the wrapper checked at the start. A runtime that changes it fails the
+  // poll, so the job ends.
+  const folder = await lstat("/dev/shm")
+  if (
+    !folder.isDirectory() ||
+    folder.uid !== 0 ||
+    (folder.mode & 0o7777) !== 0o1777
+  )
+    throw new Error("/dev/shm is no longer a folder of root with mode 1777")
+  const shm = await statfs("/dev/shm")
+  if (shm.blocks === 0 || shm.files === 0)
+    throw new Error("/dev/shm has no size or inode limit to count")
+  const bytes = (shm.blocks - shm.bfree) * shm.bsize
+  // The folder itself is one inode.
+  const inodes = shm.files - shm.ffree - 1
+  return {
+    mb: rss + bytes / 1024 / 1024,
+    tooManyShmInodes: inodes > 4096,
+  }
+}
+
+/**
+ * The summed RSS in MB of the processes whose real uid is `uid`. A process
+ * that ends between the listing and the read of its status is skipped; each
+ * other failed read fails the poll, so the job ends.
+ */
 async function rssOfUid(uid: number): Promise<number> {
   let kb = 0
   for (const entry of await readdir("/proc")) {
     if (!/^\d+$/.test(entry)) continue
     const status = await readFile(`/proc/${entry}/status`, "utf8").catch(
-      () => "",
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ESRCH") return ""
+        throw error
+      },
     )
     if (/^Uid:\s+(\d+)/m.exec(status)?.[1] !== String(uid)) continue
     kb += Number(/^VmRSS:\s+(\d+) kB/m.exec(status)?.[1] ?? 0)

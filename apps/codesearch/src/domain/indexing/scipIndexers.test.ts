@@ -84,6 +84,10 @@ function writeFiles(root: string, files: Record<string, string>): void {
   }
 }
 
+// The issue of a C or C++ checkout with no compilation database.
+const CLANG_GAP =
+  "C and C++ code intelligence is missing. The repository has no compile_commands.json file at its root, which scip-clang needs."
+
 // The process spans record the Node heap and the RSS limit of each indexer.
 const exporter = new InMemorySpanExporter()
 const provider = new NodeTracerProvider({
@@ -98,13 +102,12 @@ afterEach(() => {
 })
 
 describe("SCIP_INDEXER_ARGV", () => {
-  it.each<
-    [Exclude<ScipIndexerId, "python" | "dotnet" | "clang">, readonly string[]]
-  >([
+  it.each<[Exclude<ScipIndexerId, "python" | "dotnet">, readonly string[]]>([
     ["go", ["scip-go", "index"]],
     ["typescript", ["scip-tsrs", "index"]],
     ["java", ["scip-java", "index"]],
     ["rust", ["rust-analyzer", "scip"]],
+    ["clang", ["scip-clang", "--compdb-path=compile_commands.json"]],
     ["ruby", ["scip-ruby", "--no-config", "."]],
     ["dart", ["scip_dart"]],
     ["php", ["scip-php"]],
@@ -113,12 +116,13 @@ describe("SCIP_INDEXER_ARGV", () => {
     expect(SCIP_INDEXER_ARGV[indexerId]).toEqual(expectedArgv)
   })
 
-  it("contains every detected indexer family except Python, and C# and C/C++, which skip in the sandbox", () => {
+  it("contains every detected indexer family except Python, and C#, which skips in the sandbox", () => {
     expect(Object.keys(SCIP_INDEXER_ARGV)).toEqual([
       "go",
       "typescript",
       "java",
       "rust",
+      "clang",
       "ruby",
       "dart",
       "php",
@@ -132,6 +136,7 @@ describe("SCIP_INDEXER_ARGV", () => {
       typescript: "--output",
       java: "--output",
       rust: "--output",
+      clang: "--index-output-path",
       ruby: "--index-file",
       dart: "--output",
       php: null,
@@ -1608,20 +1613,53 @@ describe("runScipIndexer", () => {
     }
   })
 
-  // CTX-1928 gives them the shared temp folder that they need.
-  it.each([
-    ["clang" as const, { "compile_commands.json": "[]\n", "a.c": "int a;\n" }],
+  // The build host of scip-dotnet needs a socket, and a job makes no socket
+  // (ADR-079, decision 5): a clean skip. A C or C++ checkout with no
+  // compilation database has code that gets no index, so its skip gives the
+  // gap as an issue (CTX-1929). Root checks the compilation database of
+  // scip-clang, so a symlink skips as a missing file does: the outcome shows
+  // nothing of a path out of the checkout.
+  it.each<
+    [string, ScipIndexerId, Record<string, string>, boolean, string, object]
+  >([
     [
-      "dotnet" as const,
+      "dotnet, which the sandbox cannot run, cleanly",
+      "dotnet",
       { "App.csproj": "<Project />\n", "A.cs": "class A {}\n" },
+      false,
+      "sandbox_unsupported",
+      {},
+    ],
+    [
+      "scip-clang when the checkout has no compilation database, with the gap as the issue",
+      "clang",
+      { "CMakeLists.txt": "project(app)\n" },
+      false,
+      "no_compilation_database",
+      { issue: CLANG_GAP },
+    ],
+    [
+      "scip-clang when the compilation database is a symlink to a file out of the checkout, with the gap as the issue",
+      "clang",
+      { "CMakeLists.txt": "project(app)\n" },
+      true,
+      "no_compilation_database",
+      { issue: CLANG_GAP },
     ],
   ])(
-    "skips %s cleanly, with no run: the sandbox cannot run it",
-    async (indexerId, files) => {
+    "skips %s, with no run",
+    async (_, indexerId, files, link, reason, outcome) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
       const shardPath = join(directory, "shards", `${indexerId}.scip`)
       writeFiles(checkoutPath, files)
+      if (link) {
+        writeFileSync(join(directory, "private.json"), "[]")
+        symlinkSync(
+          join(directory, "private.json"),
+          join(checkoutPath, "compile_commands.json"),
+        )
+      }
       const info = vi
         .spyOn(observability.log, "info")
         .mockImplementation(() => undefined)
@@ -1637,7 +1675,7 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual({})
+        ).resolves.toEqual(outcome)
         expect(spawn).not.toHaveBeenCalled()
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
@@ -1647,11 +1685,66 @@ describe("runScipIndexer", () => {
           expect.objectContaining({
             step: "codesearch.index.scip.skipped",
             indexerId,
-            reason: "sandbox_unsupported",
+            reason,
           }),
         )
       } finally {
         vi.restoreAllMocks()
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each<[ScipIndexerId, Record<string, string>]>([
+    ["clang", { "compile_commands.json": "[]", "main.c": "int main;" }],
+    ["ruby", { Gemfile: "" }],
+    ["debian", { "debian/control": "Source: app\n" }],
+    [
+      "php",
+      {
+        "vendor/autoload.php": "<?php",
+        "vendor/composer/installed.php":
+          "<?php return array('root' => array('reference' => 'abc'), 'versions' => array());",
+      },
+    ],
+  ])(
+    "gives %s the RSS limit of an indexer process",
+    async (indexerId, files) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      writeFiles(checkoutPath, files)
+      vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "1")
+      vi.spyOn(process, "constrainedMemory").mockReturnValue(4 * 1024 ** 3)
+      const spawn = vi.fn((argv: string[], options?: { cwd?: string }) => {
+        // scip-php has no output flag: it writes index.scip in the checkout.
+        writeFileSync(
+          indexerId === "php"
+            ? join(options?.cwd as string, "index.scip")
+            : outputOf(argv),
+          encodeScipIndex({ documents: [{ relativePath: "main" }] }),
+        )
+        return fakeSubprocess(Promise.resolve(0))
+      })
+      vi.stubGlobal("Bun", { spawn })
+
+      try {
+        await runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId,
+          checkoutPath,
+          shardPath: join(directory, "shards", `${indexerId}.scip`),
+        })
+        expect(spawn).toHaveBeenCalledTimes(1)
+        expect(
+          exporter
+            .getFinishedSpans()
+            .filter((span) => span.name === "scip.indexer.process")
+            .map((span) => span.attributes["scip.process.rss_limit_mb"]),
+        ).toEqual([2252])
+      } finally {
+        vi.restoreAllMocks()
+        vi.unstubAllEnvs()
         await rm(directory, { recursive: true, force: true })
       }
     },
