@@ -30,12 +30,21 @@ describe("memory/capture noise", () => {
     expect(
       classifyText('the button text says "never use the default palette"'),
     ).toBeUndefined()
+    // A quoted string with a sentence end in it stays one quote.
+    expect(
+      classifyText(
+        'Do not run that today. The log says "Hello. Always use red".',
+      ),
+    ).toBeUndefined()
   })
 
-  it("keeps a quoted string in the excerpt of a rule", () => {
+  it("keeps a quoted string in the excerpt of a rule, and its words do not reject the rule", () => {
     expect(
       classifyText('From now on always use "pnpm" for installs.')?.excerpt,
     ).toBe('From now on always use "pnpm" for installs.')
+    expect(
+      classifyText('Never use "today" or "#12" in a changelog title.')?.excerpt,
+    ).toBe('Never use "today" or "#12" in a changelog title.')
   })
 
   it("rejects a cued question and a cued sentence that is limited in time", () => {
@@ -49,13 +58,18 @@ describe("memory/capture noise", () => {
       "don't push ABC-123 before the review",
       "don't merge #45, it waits on a fix",
       "don't merge PR 45 before the release",
+      "Never use this option now on this task.",
+      "Never use production today:\n- use staging\n- use the test keys",
     ]) {
       expect(classifyText(text), text).toBeUndefined()
     }
     expect(classifyText("From now on always use pnpm.")?.kind).toBe("lesson")
   })
 
-  it("keeps a correction in a question or with a time word", () => {
+  it("keeps a correction in a question or with a time word, but not a quoted one", () => {
+    expect(
+      classifyText('Never use the command "as I said" today.'),
+    ).toBeUndefined()
     expect(
       classifyText("I told you to use pnpm, why is it npm now?")?.kind,
     ).toBe("lesson")

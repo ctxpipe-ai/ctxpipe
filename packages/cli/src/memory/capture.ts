@@ -34,25 +34,6 @@ const CORRECTION =
   /\bI('ve| have)? (already )?(told|said|gave|asked) you\b|\bas I said\b|\bI already (told|said|gave|approved)\b/i
 
 /**
- * A sentence that holds no lasting rule: a question, or a statement that is
- * limited in time ("now", "yet", "today") or names a ticket or a pull request.
- * "From now on" is not limited in time.
- */
-const NOT_LASTING = [
-  /\?$|\b(?<!from )now\b(?! on\b)|\b(yet|today)\b/i,
-  /\b[A-Z][A-Z0-9]*-\d+\b|#\d+\b|\bPR \d+\b/,
-]
-
-/**
- * Text that the person quotes, not states: a code fence and a "> " quote
- * line. A quoted string ("…" or “…”) is removed only from the cue match, so
- * that the excerpt keeps it.
- */
-const QUOTED_BLOCK =
-  /^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[^\n]*$|(?![\s\S]))|^\s*>[^\n]*$/gm
-const QUOTED_STRING = /"(?:[^"\\\n]|\\.)*"|“[^”\n]*”/g
-
-/**
  * Cues of a person who states a lasting rule or corrects an agent. They are
  * tuned on the hand-labeled prompts of the CTX-1852 baseline; the second
  * 2026-12-01 amendment of ADR-024 gives the measure.
@@ -147,13 +128,23 @@ export function redactText(input: string): { text: string; redacted: boolean } {
  * that hold a cue, not the task text around them.
  */
 export function classifyText(input: string): Classification | undefined {
-  const text = input.replace(QUOTED_BLOCK, "")
-  const unquoted = (t: string) => t.replace(QUOTED_STRING, '""')
-  // A cue matches the text as the person typed it. A cue that runs over a line
+  // Text that the person quotes, not states: a code fence and a "> " quote
+  // line go. A quoted string ("…" or “…”) becomes a token with no space and no
+  // punctuation, so that no cue, time word or sentence end matches in it; the
+  // excerpt gets it back.
+  const quoted: string[] = []
+  const text = input
+    .replace(
+      /^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[^\n]*$|(?![\s\S]))|^\s*>[^\n]*$/gm,
+      "",
+    )
+    .replace(
+      /"(?:[^"\\\n]|\\.)*"|“[^”\n]*”/g,
+      (q) => `\u0001${quoted.push(q) - 1}\u0001`,
+    )
+  // A cue matches the text with its line breaks: a cue that runs over a line
   // break made more false candidates than rules on the replay (ADR-024).
-  const c = CLASSIFIERS.find((k) =>
-    k.patterns.some((p) => p.test(unquoted(text))),
-  )
+  const c = CLASSIFIERS.find((k) => k.patterns.some((p) => p.test(text)))
   if (!c) return undefined
   // A blank line or a list item starts a new part; a line break inside a part
   // only wraps a sentence. A sentence ends at "!" or "?" before a space. It
@@ -170,30 +161,46 @@ export function classifyText(input: string): Classification | undefined {
     )
     .map((sentence) => sentence.trim())
     .filter(Boolean)
-  const hit = (t: string) => c.patterns.some((p) => p.test(unquoted(t)))
-  // A cued line that ends with ":" introduces the list items after it.
+  const hit = (t: string) => c.patterns.some((p) => p.test(t))
+  // A rule lasts: a question, or a sentence that is limited in time ("now"
+  // but not "from now on", "yet", "today") or names a ticket or a pull
+  // request, holds none. A correction is a rule also in that form.
+  const lasts = (t: string) =>
+    CORRECTION.test(t) ||
+    !(
+      /\?$/.test(t) ||
+      /\b(now|yet|today)\b/i.test(t.replace(/\bfrom now on\b/gi, "")) ||
+      /\b[A-Z][A-Z0-9]*-\d+\b|#\d+\b|\bPR \d+\b/.test(t)
+    )
+  // A cued line that ends with ":" introduces the list items after it. An
+  // item that has no cue of its own lasts only when that line lasts.
   const isItem = (t: string) => /^(?:[-*•]|\d+[.)])\s/.test(t)
   let cued: string[] = []
+  let anyCue = false
   let lead = ""
   for (const s of sentences) {
     if (!isItem(s)) lead = s
-    if (hit(s) || (isItem(s) && lead.endsWith(":") && hit(lead))) cued.push(s)
+    const fromLead = !hit(s) && isItem(s) && lead.endsWith(":") && hit(lead)
+    if (!hit(s) && !fromLead) continue
+    anyCue = true
+    if (lasts(fromLead ? lead : s)) cued.push(s)
   }
-  if (cued.length === 0) {
+  if (!anyCue) {
     // The cue spans a sentence end: keep the first two sentences that hold it.
     const i = sentences.findIndex((s, j) =>
       hit(`${s} ${sentences[j + 1] ?? ""}`),
     )
-    cued = [(i >= 0 ? sentences.slice(i, i + 2) : sentences).join(" ")]
+    const span = (i >= 0 ? sentences.slice(i, i + 2) : sentences).join(" ")
+    if (lasts(span)) cued = [span]
   }
-  cued = cued.filter(
-    (s) => CORRECTION.test(s) || !NOT_LASTING.some((p) => p.test(s)),
-  )
   if (cued.length === 0) return undefined
   return {
     kind: c.kind,
     destination: c.destination,
-    excerpt: cued.join(" ").slice(0, 700),
+    excerpt: cued
+      .join(" ")
+      .replace(/\u0001(\d+)\u0001/g, (_, n: string) => quoted[Number(n)] ?? "")
+      .slice(0, 700),
   }
 }
 
