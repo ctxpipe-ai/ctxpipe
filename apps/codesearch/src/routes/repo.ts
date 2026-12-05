@@ -4,7 +4,11 @@ import type { OpenAPIHono } from "@hono/zod-openapi"
 import { createRoute, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../app/env.js"
-import { checkoutKeyFromAuth, indexCheckoutFromAuth } from "../auth/jwt.js"
+import {
+  checkoutKeyFromAuth,
+  indexCheckoutFromAuth,
+  workspaceLinksRepository,
+} from "../auth/jwt.js"
 import {
   tryWithRepositoryPurgeOperation,
   withRepositoryPurgeOperation,
@@ -887,9 +891,10 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const { branch, githubToken, plainGit } = c.req.valid("json")
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
-    // The check of the other read routes: a Workspace token reads only a
-    // repository that its Workspace links.
-    checkoutKeyFromAuth(auth, repoId, repo.publishedCheckoutKey)
+    // A Workspace token reads only a repository that its Workspace links.
+    if (auth.workspaceId && !workspaceLinksRepository(auth, repoId)) {
+      return c.json({ error: "Access denied" }, 403)
+    }
     try {
       const resolved = await resolveRepositoryRef({
         remote: repositoryGitRemote({

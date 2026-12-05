@@ -35,14 +35,8 @@ const { data } = await vi.hoisted(async () => {
 const suffix = `${Date.now()}_${Math.random().toString(36).slice(2)}`
 const orgId = `org_test_cs_reads_${suffix}`
 const otherOrgId = `org_test_cs_reads_other_${suffix}`
-// The ids of codesearch routes are base32: `repo_[a-z2-7]+`.
-const base32 = (text: string) => text.toLowerCase().replace(/[^a-z2-7]/g, "a")
 const sha = "a".repeat(40)
 
-type App = {
-  request: (path: string, init?: RequestInit) => Response | Promise<Response>
-}
-let app: App
 let codesearch: ReturnType<
   typeof import("../../../codesearch/src/app/app.js").createApp
 >
@@ -58,13 +52,14 @@ async function token(claims: Parameters<typeof signUpstreamJwt>[0]["claims"]) {
 }
 
 const get = (path: string, bearer: string) =>
-  app.request(path, { headers: { Authorization: `Bearer ${bearer}` } })
+  codesearch.request(path, { headers: { Authorization: `Bearer ${bearer}` } })
 
 let seeded = 0
 /** A repository of `orgId` with a published checkout row. */
 async function seedRepository() {
   seeded += 1
-  const id = `repo_read${"b".repeat(seeded)}${base32(suffix)}`
+  // The ids of codesearch routes are base32: `repo_[a-z2-7]+`.
+  const id = `repo_read${"b".repeat(seeded)}${suffix.toLowerCase().replace(/[^a-z2-7]/g, "a")}`
   await withOrgDbContext(orgId, async (db) => {
     await db.insert(repositories).values({
       id,
@@ -105,7 +100,6 @@ beforeAll(async () => {
     await c.get("db")?.$client.end()
     return c.text("closed")
   })
-  app = codesearch
 })
 
 afterAll(async () => {
@@ -136,7 +130,7 @@ describe("the read routes of a repository", () => {
 
   it("keeps the status of a SCIP run in the organization of the run", async () => {
     const id = await seedRepository()
-    const started = await app.request(`/${id}/index/scip/typescript`, {
+    const started = await codesearch.request(`/${id}/index/scip/typescript`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${await indexToken(orgId, id)}`,
@@ -149,6 +143,9 @@ describe("the read routes of a repository", () => {
     // data of codesearch.
     const own = await settled(id, await indexToken(orgId, id))
     expect(own).toMatchObject({ status: 200, body: { status: "failed" } })
+    // The error named a path in the data volume; the answer holds only its
+    // placeholder.
+    expect(JSON.stringify(own.body)).toContain("<data>")
     expect(JSON.stringify(own.body)).not.toContain(data)
 
     for (const bearer of [
@@ -176,7 +173,7 @@ describe("the read routes of a repository", () => {
     const read = await get(`/${id}/index/scip/typescript`, other)
     expect(read.status).toBe(404)
     expect(await read.text()).not.toContain("failed")
-    const start = await app.request(`/${id}/index/scip/typescript`, {
+    const start = await codesearch.request(`/${id}/index/scip/typescript`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${other}`,
@@ -218,7 +215,7 @@ describe("the read routes of a repository", () => {
     const id = await seedRepository()
     const resolveRef = async (claims: Parameters<typeof token>[0]) =>
       (
-        await app.request(`/${id}/resolve-ref`, {
+        await codesearch.request(`/${id}/resolve-ref`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${await token(claims)}`,
