@@ -20,7 +20,7 @@ export type CaptureHost =
   | "vscode"
   | "unknown"
 
-type ClassificationKind = "lesson" | "decision" | "glossary"
+type ClassificationKind = "lesson" | "decision" | "glossary" | "personal"
 
 type Classification = {
   kind: ClassificationKind
@@ -44,6 +44,19 @@ const CLASSIFIERS: Array<{
   destination: string
   patterns: RegExp[]
 }> = [
+  // How the agent works for the person: when it asks, escalates, reports or
+  // bothers them. It is the person's own preference, not a rule of the
+  // repository, so it goes to the user instructions of the host
+  // (personalDestination). It comes first: "don't ask me" is also a lesson cue.
+  {
+    kind: "personal",
+    destination: "",
+    patterns: [
+      /\b(ask|bother) me\b|\b(escalated?|report) (\w+ )?to me\b|\btell me when\b/i,
+      /\bask(ing)? (me )?for (permission|approval|confirmation)\b/i,
+      /\bneed (\w+ )?from me\b/i,
+    ],
+  },
   {
     kind: "lesson",
     destination: ".ai/memory/lessons-learned.md",
@@ -378,6 +391,20 @@ function isMachineText(prompt: string): boolean {
 }
 
 /**
+ * The user instructions file of the host, which holds a person's own
+ * preferences. The kit never writes it: the agent adds the line when the person
+ * reviews the candidates.
+ */
+function personalDestination(host: CaptureHost): string {
+  if (host === "claude")
+    return `${process.env.CLAUDE_CONFIG_DIR || "~/.claude"}/CLAUDE.md`
+  if (host === "codex")
+    return `${process.env.CODEX_HOME || "~/.codex"}/AGENTS.md`
+  if (host === "opencode") return "~/.config/opencode/AGENTS.md"
+  return "the user instructions of your agent host"
+}
+
+/**
  * Record a candidate when a person's prompt states a rule or a correction.
  * Every other event writes nothing: in the CTX-1852 baseline, the assistant's
  * Stop text alone was 45% of the candidates (ADR-024).
@@ -413,7 +440,8 @@ export function observeCapture(opts: {
     candidateId: randomUUID().replace(/-/g, "").slice(0, 16),
     sessionId,
     kind: c.kind,
-    destination: c.destination,
+    destination:
+      c.kind === "personal" ? personalDestination(opts.host) : c.destination,
     excerpt: c.excerpt,
     redactionStatus: redacted.redacted ? "redacted" : "clean",
     createdAt: new Date().toISOString(),
@@ -592,6 +620,11 @@ export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
         `${i + 1}. [${c.kind}] ${c.candidateId} → ${c.destination}: ${c.excerpt.replace(/\n/g, " ")}`,
     ),
     "Promote only a lasting rule, with a capture skill, and update the matching index.md. Then run `memory capture promote <id>`, and `memory capture dismiss <id>` for the rest.",
+    ...(listed.some((c) => c.kind === "personal")
+      ? [
+          "A [personal] candidate is a preference of the person, not a rule of the repository: add it as one short line to the file that it names, never to .ai/memory, and promote it. Dismiss it if the file already has that line.",
+        ]
+      : []),
     ...parseWarnings,
   ]
   return {

@@ -123,6 +123,18 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
 **Measure.** On the 299 labeled person prompts, recall on rules of the repository is 19 of 29 (was 5), and precision is 50% (19 of 38; was 26%). Capture still keeps 5 of the 2,587 machine prompts and 0 of the 7,610 envelopes. The cues were tuned on these labels, so the numbers are optimistic.
 
+## Amendment 2026-12-06: a person's own preference goes to the host's user instructions ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+
+**Context.** Some rules of a person are about how the agent works for them: when it asks them, escalates to them, reports to them, or bothers them. Such a rule is not a rule of the repository. Capture sent it to `lessons-learned.md`, where it applies to every teammate.
+
+**Decision.**
+
+1. A new kind, `personal`, comes before all other kinds. Its cues are "ask me", "bother me", "escalate(d) … to me", "report … to me", "tell me when", "ask for permission|approval|confirmation", and "need … from me". "Don't ask me" was a lesson cue, and it is now personal.
+2. The destination of a personal candidate is the user instructions file of the host that captured it: `$CLAUDE_CONFIG_DIR/CLAUDE.md` or `~/.claude/CLAUDE.md` for Claude Code, `$CODEX_HOME/AGENTS.md` or `~/.codex/AGENTS.md` for Codex, and `~/.config/opencode/AGENTS.md` for OpenCode. For another host, the candidate names "the user instructions of your agent host". It never goes to `.ai/memory`.
+3. No hook writes that file. The summary tells the agent to add one short line to it and to promote the candidate, or to dismiss the candidate if the file already has that line.
+
+**Measure.** On the 299 labeled person prompts, capture sends 2 of the 9 personal rules to `personal` (was 0). It also sends 2 prompts that the labels mark as no rule. Repo-rule precision is 53% (19 of 36; was 50%), and recall stays 19 of 29. Capture still keeps 5 of the 2,587 machine prompts and 0 of the 7,610 envelopes.
+
 ## Alternatives considered
 
 - Keep hybrid search runtime — rejected (split brain, ops cost, weaker Git review story).
