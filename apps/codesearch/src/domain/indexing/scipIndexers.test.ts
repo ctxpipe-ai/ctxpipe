@@ -352,7 +352,8 @@ describe("runScipIndexer", () => {
     const checkoutPath = repoCheckoutPath(
       "org_test",
       "repo_test",
-      basename(directory),
+      // A key has no `-` (checkoutFolderName).
+      basename(directory).replaceAll("-", "_"),
     )
     const shardPath = join(directory, "shards", "python.scip")
     await mkdir(checkoutPath, { recursive: true })
@@ -564,7 +565,8 @@ describe("runScipIndexer", () => {
     const checkoutPath = repoCheckoutPath(
       "org_test",
       "repo_test",
-      basename(directory),
+      // A key has no `-` (checkoutFolderName).
+      basename(directory).replaceAll("-", "_"),
     )
     // Two TypeScript projects: their workspace links stay between the runs.
     writeFiles(checkoutPath, {

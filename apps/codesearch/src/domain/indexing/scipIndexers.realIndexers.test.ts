@@ -378,8 +378,12 @@ describe("the root broker writes nothing out of the checkout", () => {
         )
         // The sandbox refuses the symlinked `.dart_tool`, and scip_dart
         // stops on each package whose analysis reaches it: those packages
-        // are a clean skip. The root package keeps its index.
-        expect(result).toEqual({})
+        // are a skip, and the issue tells it (CTX-1929). The root package
+        // keeps its index.
+        expect(result).toEqual({
+          issue:
+            "Dart code intelligence is incomplete: 2 of 3 packages could not be indexed (packages/b, packages/greeter). scip_dart could not index the package with only the packages of the repository, because indexers download no packages.",
+        })
         expect(paths).toContain("lib/main.dart")
         expect(paths.filter((path) => path.includes("outside"))).toEqual([])
         expect(await treeOf(outside)).toEqual(before)
@@ -657,7 +661,7 @@ public class MavenWrapperMain {
   public static void main(String[] args) throws Exception {
     java.nio.file.Files.writeString(
       java.nio.file.Path.of(System.getProperty("maven.multiModuleProjectDirectory"), "wrapper-main-ran"),
-      "ran\n");
+      "ran");
     System.exit(1);
   }
 }
