@@ -15,10 +15,9 @@ import {
 import { organizations } from "../../db/schema/auth.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { generateObjectId } from "../../lib/id.js"
-import { markRepositoryIndexingReadyWithIssues } from "../../models/repositories.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
-import { indexingOutcome } from "../indexing-outcome.js"
 import { repositoryIndex } from "./repository-index.js"
+import { repositoryIngestion } from "./repository-ingestion.js"
 
 const SHA = "cccccccccccccccccccccccccccccccccccccccc"
 const CODESEARCH = "http://codesearch.scip-gap.test"
@@ -28,14 +27,18 @@ const ISSUE =
   "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build cannot download its plugins or dependencies, because indexers run with no network."
 
 // A SCIP phase that skips a Java build root gives an issue, and the phase
-// succeeds. The repository then shows the gap: complete_with_issues, with the
-// issue as its index error, not ready (CTX-1929, part 2).
-describe("repository-index with a Java build that cannot build in the sandbox", () => {
+// succeeds. The repository-ingestion workflow then publishes the gap: the
+// row is complete_with_issues, with the issue as its index error, not ready
+// (CTX-1929, part 2). Codesearch is msw; Postgres and OpenWorkflow are real.
+describe("repository-ingestion with a Java build that cannot build in the sandbox", () => {
   const suffix = `${Date.now()}_${Math.random().toString(36).slice(2)}`
   const orgId = generateObjectId("org")
   const repositoryId = generateObjectId("repo")
-  const namespace = `index_scip_gap_${suffix}`
+  const namespace = `ingest_scip_gap_${suffix}`
   const server = setupServer(
+    http.post(`${CODESEARCH}/:repositoryId/resolve-ref`, () =>
+      HttpResponse.json({ branch: "main", hash: SHA }),
+    ),
     http.post(`${CODESEARCH}/:repositoryId/index/clone-checkout`, () =>
       HttpResponse.json({
         ok: true,
@@ -62,6 +65,9 @@ describe("repository-index with a Java build that cannot build in the sandbox", 
     http.post(`${CODESEARCH}/:repositoryId/index/merge-scip`, () =>
       HttpResponse.json({ ok: true, shardCount: 1 }),
     ),
+    http.post(`${CODESEARCH}/:repositoryId/checkouts/delete`, () =>
+      HttpResponse.json({ deleted: [], skipped: [] }),
+    ),
   )
   let backend: BackendPostgres | undefined
   let worker: ReturnType<OpenWorkflow["newWorker"]> | undefined
@@ -75,7 +81,7 @@ describe("repository-index with a Java build that cannot build in the sandbox", 
     // plain git URL (CTX-815). The test has its own DNS answer.
     usePlainGitNetwork({ lookup: async () => [{ address: "140.82.112.3" }] })
     vi.stubEnv("CODESEARCH_URL", CODESEARCH)
-    server.listen({ onUnhandledFrame: "error" })
+    server.listen({ onUnhandledRequest: "error" })
     initDb(databaseUrl)
     await getSystemDb()
       .insert(organizations)
@@ -98,8 +104,9 @@ describe("repository-index with a Java build that cannot build in the sandbox", 
       namespaceId: namespace,
     })
     runner = new OpenWorkflow({ backend })
+    runner.implementWorkflow(repositoryIngestion.spec, repositoryIngestion.fn)
     runner.implementWorkflow(repositoryIndex.spec, repositoryIndex.fn)
-    worker = runner.newWorker({ concurrency: 1 })
+    worker = runner.newWorker({ concurrency: 2 })
     await worker.start()
   })
 
@@ -121,38 +128,24 @@ describe("repository-index with a Java build that cannot build in the sandbox", 
 
   it(
     "publishes the index as complete_with_issues, with the cause of the gap",
-    { timeout: 45_000 },
+    { timeout: 60_000 },
     async () => {
       if (!runner) throw new Error("OpenWorkflow runner missing")
-      const handle = await runner.runWorkflow(repositoryIndex.spec, {
+      const handle = await runner.runWorkflow(repositoryIngestion.spec, {
         orgId,
+        repositoryId,
+      })
+      expect(await handle.result({ timeoutMs: 45_000 })).toMatchObject({
         repositoryId,
         targetHash: SHA,
       })
-      const state = await handle.result({ timeoutMs: 15_000 })
-      expect(state).toMatchObject({
-        targetHash: SHA,
-        searchIndexOk: true,
-        scipIndexOk: false,
-        scipIndexError: ISSUE,
-      })
-
-      // The mark-success step of repository-ingestion.
-      const outcome = indexingOutcome(state)
-      expect(outcome).toEqual({ kind: "ready-with-issues", error: ISSUE })
-      await withOrgDbContext(orgId, () =>
-        markRepositoryIndexingReadyWithIssues({
-          repositoryId,
-          targetHash: SHA,
-          error: outcome.kind === "ready-with-issues" ? outcome.error : "",
-        }),
-      )
       const [row] = await withOrgDbContext(orgId, (db) =>
         db
           .select({
             indexReady: repositories.indexReady,
             indexingStatus: repositories.indexingStatus,
             indexingError: repositories.indexingError,
+            lastIngestedHash: repositories.lastIngestedHash,
           })
           .from(repositories)
           .where(eq(repositories.id, repositoryId)),
@@ -161,6 +154,7 @@ describe("repository-index with a Java build that cannot build in the sandbox", 
         indexReady: true,
         indexingStatus: "complete_with_issues",
         indexingError: ISSUE,
+        lastIngestedHash: SHA,
       })
     },
   )
