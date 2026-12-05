@@ -111,6 +111,18 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
 **Measure.** On the 299 labeled person prompts, precision on rules of the repository is 26% (was 19%), and recall stays 5 of 29. Capture keeps 5 of the 2,587 machine prompts (was 11): each is a scheduler brief that states a rule for its agent. It keeps 0 of the 7,610 envelopes. Recall stays low: most missed rules are plain statements ("it should use X") with no cue. This amendment does not change the cues.
 
+## Amendment 2026-12-06: cues for a rule stated as a fact or a wish ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+
+**Context.** After the 2026-12-05 amendment, capture kept 5 of the 29 rules of the repository in the 299 labeled person prompts. Most missed rules were plain statements with no command cue: "X shouldn't use Y", "it should live in Z", "we want to keep …", "I don't want to …", "X has already been deleted", "I allow …", "make sure all …".
+
+**Decision.**
+
+1. This amendment changes item 3 of the second 2026-12-01 amendment. Some fact and wish cues come back, each with a closed list of words. A cue was added one at a time and kept only when the replay kept at least one more rule. With an open verb or subject, a cue kept more false candidates than rules. The cues are "shouldn't/should not" + a verb, "it/they should" + a verb (not "should be fine", "ok", "done", "back", "ready" or "fixed"), "I (don't) want to" and "we want to" + a verb, "already/been deleted|removed|retired", "no longer used|needed|supported|in use", "I allow", and "make sure all/that/we". A bare "no longer" or "anymore" is not a cue: it also matches a bug report.
+2. This amendment changes item 4 of the second 2026-12-01 amendment. The order of the kinds is now: lesson (command cues), then decision, then lesson (fact and wish cues), then glossary. A decision often holds a fact or wish phrase ("we decided to no longer …"), and it stays a decision. "make sure you" and "shouldn't/should not be|have|need" stay before the decision cue, as before.
+3. The excerpt keeps each sentence that a cue of the chosen kind matches, from both lesson groups.
+
+**Measure.** On the 299 labeled person prompts, recall on rules of the repository is 19 of 29 (was 5), and precision is 50% (19 of 38; was 26%). Capture still keeps 5 of the 2,587 machine prompts and 0 of the 7,610 envelopes. The cues were tuned on these labels, so the numbers are optimistic.
+
 ## Alternatives considered
 
 - Keep hybrid search runtime — rejected (split brain, ops cost, weaker Git review story).

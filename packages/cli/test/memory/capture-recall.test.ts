@@ -46,4 +46,16 @@ describe("memory/capture recall", () => {
       expect(classifyText(text)?.kind, text).toBe("decision")
     }
   })
+
+  it("keeps each cued sentence of the kind, also when the cues are in two groups", () => {
+    expect(
+      classifyText(
+        "Never use the shared queue. The old config is no longer used.",
+      )?.excerpt,
+    ).toBe("Never use the shared queue. The old config is no longer used.")
+    expect(
+      classifyText("Don't push yet. The old config is no longer used.")
+        ?.excerpt,
+    ).toBe("The old config is no longer used.")
+  })
 })
