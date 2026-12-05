@@ -401,12 +401,11 @@ time.sleep(20)`,
       }
       return false
     }
-    // A real fault: while the job runs, root (the owner of /dev) cannot pass
-    // through /dev, so the statfs of /dev/shm in each memory poll fails with
-    // EACCES. Root has no DAC_OVERRIDE here. The uids of the jobs and the
-    // reaper keep their rights. This file holds the data volume lock from its
-    // first job until its end, so no other job runs while the mode changes,
-    // and the mode is set back after the job.
+    // A real fault: while the job runs, /dev/shm loses its sticky bit, so the
+    // count of the memory poll no longer holds and the poll fails. Only a
+    // scratch job uses /dev/shm, and this file holds the data volume lock
+    // from its first job until its end, so no other job sees the mode. The
+    // mode is set back after the job.
     let mode: number | undefined
     const started = Date.now()
     const result = run(
@@ -418,11 +417,11 @@ time.sleep(20)`,
     try {
       while (!(await sleeping()))
         await new Promise((resolve) => setTimeout(resolve, 5))
-      mode = (await lstat("/dev")).mode & 0o7777
-      await chmod("/dev", 0o655)
+      mode = (await lstat("/dev/shm")).mode & 0o7777
+      await chmod("/dev/shm", 0o777)
       await result.catch(() => undefined)
     } finally {
-      if (mode !== undefined) await chmod("/dev", mode)
+      if (mode !== undefined) await chmod("/dev/shm", mode)
     }
 
     await expect(result).resolves.toMatchObject({ exitCode: 143 })

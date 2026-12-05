@@ -385,6 +385,16 @@ async function memoryOfUid(
 ): Promise<{ mb: number; tooManyShmEntries: boolean }> {
   const rss = await rssOfUid(uid)
   if (!scratch) return { mb: rss, tooManyShmEntries: false }
+  // The count holds only while /dev/shm is the sticky folder of root that
+  // the wrapper checked at the start. A runtime that changes it fails the
+  // poll, so the job ends.
+  const folder = await lstat("/dev/shm")
+  if (
+    !folder.isDirectory() ||
+    folder.uid !== 0 ||
+    (folder.mode & 0o7777) !== 0o1777
+  )
+    throw new Error("/dev/shm is no longer a folder of root with mode 1777")
   const shm = await statfs("/dev/shm")
   if (shm.blocks === 0 || shm.files === 0)
     throw new Error("/dev/shm has no size or inode limit to count")
