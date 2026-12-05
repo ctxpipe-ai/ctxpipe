@@ -72,14 +72,11 @@
       "project": ["**/*.{ts,tsx}"]
     },
     "packages/cli": {
-      "entry": ["src/cli.ts", "test/**/*.ts"],
+      "entry": ["src/cli.ts", "src/memory/observe-hook.ts", "test/**/*.ts"],
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },
     "packages/visual-review": {
-      "entry": [
-        "src/**/*.test.ts",
-        "src/command.ts"
-      ],
+      "entry": ["src/**/*.test.ts", "src/command.ts"],
       "project": ["src/**/*.ts"]
     },
     "packages/aws-cdk": {
