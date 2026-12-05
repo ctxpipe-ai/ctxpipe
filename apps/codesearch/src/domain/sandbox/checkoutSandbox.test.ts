@@ -437,6 +437,21 @@ time.sleep(20)`,
     expect(Date.now() - started).toBeLessThan(15_000)
   })
 
+  it("ends a job over its wall-clock limit through the wrapper, and frees the uid", async () => {
+    const paths = await scope("timeout")
+    const { run, pool } = sandbox()
+    const started = Date.now()
+    // A child of the job too: the wrapper ends each process of the job.
+    const result = await run(
+      job(paths, ["sh", "-c", "sleep 60 & sleep 60"], { timeoutMs: 500 }),
+    )
+    expect(result.timedOut).toBe(true)
+    expect(result.exitCode).toBe(143)
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(await pool.take("scip", "org_b")).toBe(170_000)
+    await pool.give(170_000)
+  })
+
   it("throws a sandbox-unavailable error when the job cannot start, and frees the uid", async () => {
     const paths = await scope("unavailable")
     const { pool, run } = sandbox()
