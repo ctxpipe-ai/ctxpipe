@@ -263,6 +263,15 @@ FROM runtime AS test
 ENV NODE_ENV=development
 # The S3-compatible server of the shard store tests (src/test/s3Server.ts).
 COPY --from=release-tools /test-out/versitygw /usr/local/bin/versitygw
+# The Maven repository of the real Java build test (CTX-1929). The tests run
+# with no network, as the indexers do, so this build step indexes the fixture
+# once with network, and keeps only what its Maven run got. The test copies
+# it into the Maven home of its indexer run.
+COPY apps/codesearch/test/fixtures/scip-java-maven /tmp/maven-seed
+RUN cd /tmp/maven-seed \
+  && JAVA_TOOL_OPTIONS=-Duser.home=/opt/maven-seed scip-java index --output /tmp/maven-seed.scip \
+  && test -d /opt/maven-seed/.m2/repository \
+  && rm -rf /tmp/maven-seed /tmp/maven-seed.scip
 RUN npm install -g pnpm@11.28.13
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./

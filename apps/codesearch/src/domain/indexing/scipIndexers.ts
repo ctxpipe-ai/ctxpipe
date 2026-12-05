@@ -520,7 +520,11 @@ async function runScipIndexerInCheckout(
     input.indexerId === "php"
       ? await phpSkipReason(input.checkoutPath)
       : undefined
-  if (skipReason) return skipWithEmptyShard(indexerId, shardPath, skipReason)
+  if (skipReason) {
+    await skipWithEmptyShard(indexerId, shardPath, skipReason)
+    const gap = skipGap(skipReason, undefined)
+    return gap ? { issue: `PHP code intelligence is missing. ${gap}.` } : {}
+  }
   await mkdir(dirname(shardPath), { recursive: true })
   const generatedPath = join(resolve(input.checkoutPath), "index.scip")
   const temporaryPath = join(
@@ -555,7 +559,7 @@ async function runScipIndexerInCheckout(
   return {}
 }
 
-/** A clean skip of the whole checkout, with an empty shard. */
+/** A skip of the whole checkout, with an empty shard. */
 async function skipWithEmptyShard(
   indexerId: ScipIndexerId,
   shardPath: string,
@@ -899,8 +903,55 @@ type SkipReason =
   | "symlink_outside_checkout"
 
 /**
- * A clean skip: the indexer cannot index this checkout (or this root), and it
- * is not a failure. `root` is present when the skip is about one root.
+ * Why a skip leaves code with no index, in words that a user can act on, or
+ * null when the skip is clean: there is nothing to index. A skip with a gap
+ * is still no failure (the phase succeeds, and the SCIP alert stays quiet),
+ * but its phase gives an `issue`, so the repository is
+ * `complete_with_issues` and shows the gap (CTX-1929).
+ */
+const SKIP_GAPS: Record<SkipReason, string | null> = {
+  no_build_root: null,
+  no_package: null,
+  no_module: null,
+  // The sandbox cannot run scip-dotnet and scip-clang yet (CTX-1928).
+  sandbox_unsupported: null,
+  // A refusal for safety, not a missing build (ADR-078, decision 3).
+  symlink_outside_checkout: null,
+  build_failed: "The build failed",
+  no_semanticdb:
+    "The build gave no compiler output for scip-java, which can happen when the build sets its own compiler options",
+  kotlin_compiler_incompatible:
+    "scip-java does not support the Kotlin compiler version of the build",
+  pubspec_unreadable: "A pubspec.yaml file does not parse",
+  index_failed:
+    "scip_dart could not index the package with only the packages of the repository, because indexers download no packages",
+  no_vendor_directory:
+    "The repository has no vendor folder, and indexers download no dependencies",
+  vendor_without_reference:
+    "The vendor folder was installed outside git, so scip-php cannot index it",
+  php_parser_conflict:
+    "The vendor folder has nikic/php-parser 5, which scip-php cannot run with",
+}
+
+/**
+ * The gap of a skip (`SKIP_GAPS`). A Java build that cannot download its
+ * plugins or dependencies says so: each indexer runs with no network
+ * (ADR-079), so most Maven and Gradle builds stop there.
+ */
+function skipGap(reason: SkipReason, error: unknown): string | null {
+  if (
+    reason === "build_failed" &&
+    /could not (?:be )?resolve|could not transfer|could not GET|UnknownHostException|unknown host|offline mode|Non-resolvable/i.test(
+      errorMessage(error),
+    )
+  )
+    return "The build cannot download its plugins or dependencies, because indexers run with no network"
+  return SKIP_GAPS[reason]
+}
+
+/**
+ * A skip: the indexer cannot index this checkout (or this root), and it is
+ * not a failure. `root` is present when the skip is about one root.
  */
 function skipIndexer(
   input: { indexerId: ScipIndexerId; root?: string },
@@ -1072,10 +1123,11 @@ async function runRustIndexer(input: {
 
 /**
  * Run scip-java in each Maven or Gradle root (`findJavaRoots`). A root that
- * does not build is a clean skip (no network, missing dependencies, a
+ * does not build is a skip with a gap (no network, missing dependencies, a
  * Kotlin compiler that the scip-java plugin does not support, or a build
- * that ignores the compiler flags of scip-java and gives no SemanticDB). A
- * root that does not fit in memory is a failure.
+ * that ignores the compiler flags of scip-java and gives no SemanticDB): the
+ * phase succeeds, and its issue names the cause. A checkout with no root is
+ * a clean skip. A root that does not fit in memory is a failure.
  */
 async function runJavaIndexer(input: {
   orgId: string
@@ -1127,8 +1179,8 @@ async function runJavaIndexer(input: {
  * package config, and `dart pub get` downloads. So the run writes one that
  * names only the packages of the checkout (`writeDartPackageConfigs`), and
  * removes it afterwards. References into other packages are not resolved.
- * A package that scip_dart cannot index then, a pubspec that does not parse,
- * and a checkout with no package are clean skips.
+ * A package that scip_dart cannot index then and a pubspec that does not
+ * parse are skips with a gap. A checkout with no package is a clean skip.
  */
 async function runDartIndexer(input: {
   orgId: string
@@ -1138,10 +1190,7 @@ async function runDartIndexer(input: {
   env?: Record<string, string | undefined>
 }): Promise<{ issue?: string }> {
   const { packages, unreadable } = await findDartPackages(input.checkoutPath)
-  for (const root of unreadable) {
-    skipIndexer({ indexerId: "dart", root }, "pubspec_unreadable")
-  }
-  if (packages.length === 0) {
+  if (packages.length === 0 && unreadable.length === 0) {
     skipIndexer({ indexerId: "dart" }, "no_package")
     await writeEmptyShard(input.shardPath)
     return {}
@@ -1152,6 +1201,10 @@ async function runDartIndexer(input: {
       ...input,
       indexerId: "dart",
       roots: packages.map(({ dir }) => dir),
+      skipped: unreadable.map((root) => ({
+        root,
+        reason: "pubspec_unreadable" as const,
+      })),
       issueLabel: "Dart code intelligence",
       rootsLabel: "packages",
       runIn: (root) => ({ dir: root }),
@@ -1244,7 +1297,8 @@ type RootOutcome =
  * or a build file when `runIn` gives its folder) in its own indexer process,
  * then merge the shards with the folder as the path prefix. A root that fails gives an `issue`, and the other roots
  * continue; when all roots fail, the run fails. A root with a `skipReason`
- * is a clean skip. When no root indexed and none failed, the shard is empty.
+ * (or in `skipped`) is a skip, and its gap (`skipGap`) goes into the `issue`
+ * too. When no root indexed and none failed, the shard is empty.
  * A root whose first run does not fit in memory runs again with
  * `withoutDependenciesArgv`, when the indexer has one; then the roots event
  * counts it in `withoutDependencies` and `rootsWithoutDependencies`.
@@ -1259,6 +1313,8 @@ async function runRootIndexer(input: {
   roots: readonly string[]
   /** Roots whose build file does not parse: failures. */
   unreadable?: ReadonlyArray<{ root: string; error: unknown }>
+  /** Roots that skip before a run, with the reason of each. */
+  skipped?: ReadonlyArray<{ root: string; reason: SkipReason }>
   issueLabel: string
   rootsLabel: string
   /**
@@ -1285,10 +1341,19 @@ async function runRootIndexer(input: {
 }): Promise<{ issue?: string }> {
   const shards: string[] = []
   const failed = [...(input.unreadable ?? [])]
-  let skipped = 0
+  let skippedCount = 0
+  // The skipped roots with a gap (`skipGap`), each with its cause.
+  const gaps: { root: string; gap: string }[] = []
+  const skip = (root: string, reason: SkipReason, error?: unknown) => {
+    skippedCount += 1
+    skipIndexer({ indexerId: input.indexerId, root }, reason, error)
+    const gap = skipGap(reason, error)
+    if (gap) gaps.push({ root, gap })
+  }
   const rootsWithoutDependencies: string[] = []
   await rm(input.shardPath, { force: true })
   try {
+    for (const { root, reason } of input.skipped ?? []) skip(root, reason)
     for (const root of input.roots) {
       const shard = join(
         dirname(input.shardPath),
@@ -1300,14 +1365,7 @@ async function runRootIndexer(input: {
         if (outcome.withoutDependencies) rootsWithoutDependencies.push(root)
       } else if (outcome.status === "failed")
         failed.push({ root, error: outcome.error })
-      else {
-        skipped += 1
-        skipIndexer(
-          { indexerId: input.indexerId, root },
-          outcome.reason,
-          outcome.error,
-        )
-      }
+      else skip(root, outcome.reason, outcome.error)
     }
     for (const { root, error } of failed) {
       tryEmitIndexEvent(
@@ -1318,11 +1376,14 @@ async function runRootIndexer(input: {
         },
       )
     }
-    const total = input.roots.length + (input.unreadable?.length ?? 0)
+    const total =
+      input.roots.length +
+      (input.unreadable?.length ?? 0) +
+      (input.skipped?.length ?? 0)
     tryEmitIndexEvent(`codesearch.index.scip.${input.indexerId}_roots`, {
       roots: total,
       indexed: shards.length,
-      skipped,
+      skipped: skippedCount,
       ...(input.withoutDependenciesArgv
         ? {
             withoutDependencies: rootsWithoutDependencies.length,
@@ -1336,22 +1397,27 @@ async function runRootIndexer(input: {
     })
 
     if (shards.length === 0 && failed[0]) throw failed[0].error
-    if (shards.length === 0) {
-      await writeEmptyShard(input.shardPath)
-      return {}
-    }
+    if (shards.length === 0) await writeEmptyShard(input.shardPath)
     // One shard moves into place, so that the service does not read it.
-    if (shards.length === 1) {
+    else if (shards.length === 1)
       await rename(shards[0] as string, input.shardPath)
-    } else {
+    else {
       await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
       await verifyShard(input.indexerId, input.shardPath)
     }
-    if (failed.length === 0) return {}
-    const names = failed.slice(0, 3).map(({ root }) => root || ".")
-    const more = failed.length > 3 ? ` and ${failed.length - 3} more` : ""
+    // In the order of the root names, not of the folder walk of the host, so
+    // that the issue text is the same on each host.
+    const byRoot = (a: { root: string }, b: { root: string }) =>
+      a.root < b.root ? -1 : a.root > b.root ? 1 : 0
+    const missing = [...failed, ...gaps].map(({ root }) => root || ".").sort()
+    if (missing.length === 0) return {}
+    const names = missing.slice(0, 3)
+    const more = missing.length > 3 ? ` and ${missing.length - 3} more` : ""
+    const causes = [
+      ...new Set([...gaps].sort(byRoot).map(({ gap }) => ` ${gap}.`)),
+    ].join("")
     return {
-      issue: `${input.issueLabel} is incomplete: ${failed.length} of ${total} ${input.rootsLabel} could not be indexed (${names.join(", ")}${more})`,
+      issue: `${input.issueLabel} is incomplete: ${missing.length} of ${total} ${input.rootsLabel} could not be indexed (${names.join(", ")}${more})${causes ? `.${causes}` : ""}`,
     }
   } catch (error) {
     await removeFileBestEffort(input.shardPath)

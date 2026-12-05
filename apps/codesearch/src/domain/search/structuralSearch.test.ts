@@ -45,7 +45,12 @@ const repo = { orgId: "org_search", repoId: "repo_search" }
  * relative to the checkout.
  */
 function newCheckout(owner = repo): string {
-  const checkoutPath = repoCheckoutPath(owner.orgId, owner.repoId, randomUUID())
+  const checkoutPath = repoCheckoutPath(
+    owner.orgId,
+    owner.repoId,
+    // A key has no `-` (checkoutFolderName).
+    randomUUID().replaceAll("-", "_"),
+  )
   mkdirSync(dirname(checkoutPath), { recursive: true })
   return checkoutPath
 }
