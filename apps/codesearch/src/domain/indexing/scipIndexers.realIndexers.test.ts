@@ -390,10 +390,12 @@ describe("the root broker writes nothing out of the checkout", () => {
         // The sandbox refuses the symlinked `.dart_tool`, and scip_dart
         // stops on each package whose analysis reaches it: those packages
         // are a skip, and the issue tells it (CTX-1929). The root package
-        // keeps its index.
+        // keeps its index. The order of the packages is the order of the
+        // folder walk, which differs between hosts.
         expect(result).toEqual({
-          issue:
-            "Dart code intelligence is incomplete: 2 of 3 packages could not be indexed (packages/b, packages/greeter). scip_dart could not index the package with only the packages of the repository, because indexers download no packages.",
+          issue: expect.stringMatching(
+            /^Dart code intelligence is incomplete: 2 of 3 packages could not be indexed \((packages\/b, packages\/greeter|packages\/greeter, packages\/b)\)\. scip_dart could not index the package with only the packages of the repository, because indexers download no packages\.$/,
+          ),
         })
         expect(paths).toContain("lib/main.dart")
         expect(paths.filter((path) => path.includes("outside"))).toEqual([])
