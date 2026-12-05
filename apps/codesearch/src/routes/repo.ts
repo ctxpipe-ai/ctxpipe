@@ -887,6 +887,9 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     const { branch, githubToken, plainGit } = c.req.valid("json")
     const repo = await getAccessibleRepository(db, repoId, auth.orgId)
     if (!repo) return c.json(repositoryNotFoundBody, 404)
+    // The check of the other read routes: a Workspace token reads only a
+    // repository that its Workspace links.
+    checkoutKeyFromAuth(auth, repoId, repo.publishedCheckoutKey)
     try {
       const resolved = await resolveRepositoryRef({
         remote: repositoryGitRemote({

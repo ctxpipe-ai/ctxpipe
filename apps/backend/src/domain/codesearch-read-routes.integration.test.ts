@@ -213,4 +213,33 @@ describe("the read routes of a repository", () => {
     expect(own.status).toBe(200)
     expect(await own.json()).toEqual({ paths: ["own.ts"] })
   })
+
+  it("resolves a ref only for a Workspace token that links the repository", async () => {
+    const id = await seedRepository()
+    const resolveRef = async (claims: Parameters<typeof token>[0]) =>
+      (
+        await app.request(`/${id}/resolve-ref`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${await token(claims)}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ branch: "main" }),
+        })
+      ).status
+    const workspace = (linked: string[]) => ({
+      sub: `repo:${linked[0]}`,
+      orgId,
+      principal: "service" as const,
+      workspaceId: "ws_reader",
+      workspaceRepositoryIds: linked,
+    })
+    expect(await resolveRef(workspace(["repo_other"]))).toBe(403)
+    // The remote does not exist, so a token that may resolve gets an error
+    // of the resolve, not 403.
+    expect(await resolveRef(workspace([id]))).not.toBe(403)
+    expect(
+      await resolveRef({ sub: `repo:${id}`, orgId, principal: "service" }),
+    ).not.toBe(403)
+  })
 })
