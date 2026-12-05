@@ -51,11 +51,18 @@ describe("an agent CLI that does not answer --version", () => {
     try {
       const out = execFileSync(
         process.execPath,
-        [bin, "mcp", "add", "--scope", "user", "--client", "codex"].concat([
+        [
+          bin,
+          "mcp",
+          "add",
+          "--scope",
+          "user",
+          "--client",
+          "codex",
           "--dry-run",
           "--json",
           "--non-interactive",
-        ]),
+        ],
         {
           encoding: "utf8",
           cwd: pkgRoot,

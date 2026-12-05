@@ -195,17 +195,20 @@ export function applyOperation(op: Operation): ApplyOperationResult {
   if (op.type === "run") {
     const command = op.command[0]
     if (!command) throw new Error("Cannot run an empty command")
+    const timeoutMs = 60_000
     const result = spawnSync(command, op.command.slice(1), {
       encoding: "utf8",
       stdio: "pipe",
       env: op.env ? { ...process.env, ...op.env } : undefined,
-      timeout: 60_000,
+      timeout: timeoutMs,
       killSignal: "SIGKILL",
     })
     if (
       (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
     )
-      throw new Error(`${op.command.join(" ")} did not end in 60 s`)
+      throw new Error(
+        `${op.command.join(" ")} did not end in ${timeoutMs / 1_000} s`,
+      )
     if (result.status !== 0) {
       throw new Error(
         `${op.command.join(" ")} failed: ${result.stderr || result.stdout}`,
