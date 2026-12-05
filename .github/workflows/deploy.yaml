@@ -418,12 +418,15 @@ jobs:
   # the root of that branch. The Claude plugin directory tracks that branch:
   # the directory rejects a repository whose GitHub archive is larger than
   # 50 MiB, and the archive of main is larger. Each run adds one commit with
-  # the tree of the plugin folder, and only when that tree changed.
+  # the tree of the plugin folder, and only when that tree changed. The
+  # ruleset `claude-plugin` (ops/github/rulesets/) lets only GitHub Actions
+  # create or update the branch.
   plugin_branch:
     timeout-minutes: 5
     name: Publish the Claude plugin branch
     if: github.event_name == 'push'
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    # github-hosted: a short git job, without Docker (ADR-065)
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: write
     steps:
