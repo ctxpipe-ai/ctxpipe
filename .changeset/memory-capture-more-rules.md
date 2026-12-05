@@ -2,4 +2,4 @@
 "ctxpipe": patch
 ---
 
-improvement: Memory capture keeps more of the rules that a person states as a fact or a wish. New cues: "X shouldn't use …", "it should be/use/live …", "we want to keep …" and "I don't want to …", "no longer", "anymore", "already deleted", "I allow …", and "make sure all/that/we …". Each cue lists only the verbs that added a rule on the replay.
+improvement: Memory capture keeps more of the rules that a person states as a fact or a wish. New cues: "X shouldn't use …" and "should not require …", "it should be/use/live …", "we want to keep …" and "I don't want to …", "already deleted" and "has been removed", "I allow …", and "make sure all/that/we …". A decision ("we decided to no longer …") stays a decision.
