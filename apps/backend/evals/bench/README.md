@@ -556,15 +556,17 @@ The same run by hand:
 
 ## The GitLab twin
 
-The GitLab twin ([CTX-1912](https://linear.app/ctxpipe/issue/CTX-1912)) is the second org after Zulip with real cross-project work. Its scope is ten projects of the delivery, Gitaly, Runner and registry groups: `gitlab-org/gitlab` (only the items with the labels of these groups), Omnibus, the Helm charts, CNG, the Operator, Gitaly, GitLab Shell, the container registry, the artifact registry and the Runner. It also holds the epics of `gitlab-org` with these labels, and the handbook design documents. T is 2026-10-15T00:00:00Z. The history starts one year before T. The data stays in `~/.cache/ctxpipe-bench/gitlab/`.
+The GitLab twin ([CTX-1912](https://linear.app/ctxpipe/issue/CTX-1912)) is the second org after Zulip with real cross-project work. Its scope is the delivery and Gitaly groups: Omnibus, the Helm charts, CNG and Gitaly, `gitlab-org/gitlab` (only the items with the labels `devops::gitlab delivery`, `group::build` and `group::gitaly`), and the epics of `gitlab-org` with these labels, and the handbook design documents. T is 2026-10-15T00:00:00Z. Without a token, gitlab.com allows 60 requests an hour (and 500 a minute), so the pull has a cut like the Flink twin (2026-12-05): the items created on or after `created_after` (2025-10-15) and updated on or after `since` (2026-09-15, one month before T), also each such item updated after T. The merge requests of `exclude_author` (the dependency update bot) are left out. The Operator, GitLab Shell, the Runner, the container registry and the artifact registry have `closure_only`: the pull lists none of their items, and `closure` pulls each of their items that a pulled item names. When the scope changes, move `DIR/raw/items` away and pull again: the freeze reads each item of that folder, and the HTTP cache keeps the reads that the new scope shares. The data stays in `~/.cache/ctxpipe-bench/gitlab/`.
 
 GitLab has no Jira and no Confluence. The twin translates its data into the vendor-JSON store of the Flink twin, so that the same mocks and converters read both orgs. The store spec, `store_check.py`, `store-to-context.ts` and `store_twin.py` come with the Flink twin ([#1335](https://github.com/ctxpipe-ai/ctxpipe/pull/1335)).
 
 | File | What it does |
 | --- | --- |
-| `gitlab_api.py` | A cached reader of the public gitlab.com API. It writes each response to one file, so a second run makes no request. A token in `GITLAB_TOKEN` (scope `read_api`) is optional. Without a token, `--budget` stops a run after a number of requests, so that the pull keeps part of the anonymous quota of the host. |
-| `mine_gitlab.py` | `pull`: the work items (issues, tasks, epics) and the merge requests of the scope, with all their notes, through GraphQL. The REST notes need a token. The pull lists the items updated in the window of the scope (`since` to `until`), and then the items updated after `until`, because an item from before T can still change later. `closure`: each scoped item that a pulled item names and the pull did not get. `labels`: the label titles. `visibility`: what an anonymous reader sees of each namespace (asked with no token in each run): the visibility, and the access level of the issues and the merge requests of a project. `freeze`: the view at T of each public item, from its system notes. `authors`: the GitLab login of each handbook commit that the translation names (git holds only the names). |
+| `gitlab_api.py` | A cached reader of the public gitlab.com API. It writes each response to one file, so a second run makes no request. It is anonymous only (the CTO decision of 2026-12-05: the data is public): it sends no token and stops when `GITLAB_TOKEN` is set, so each saved answer holds only what the public sees. Each cache record has the mark `anonymous`; the client reads a record without it (from an older client) again. Without a token, gitlab.com allows 60 requests an hour for each IP, in a window that ends on the hour (`unauthenticated_traffic_per_ip`), and 500 a minute (`throttle_unauthenticated_api`); the lower limit applies, so the pull plans for 60 an hour. `--budget` stops a run after a number of requests (exit 75). A 429 that asks to wait more than five minutes also stops the run (exit 75). After a shorter 429 or a 5xx, the client waits and tries again; after eight tries that end with a 429 it stops the run (exit 75), and after eight that end with a 5xx or a network error it raises an error (exit 1). |
+| `mine_gitlab.py` | `pull`: the work items (issues, tasks, epics) and the merge requests of the scope, with all their notes, through GraphQL (the REST notes endpoints do not serve an anonymous reader). The pull lists the items created after `created_after` and updated in the window of the scope (`since` to `until`), and then the items updated after `until`, because an item from before T can still change later. `closure`: each scoped item that a pulled item names and the pull did not get. `labels`: the label titles. `confidential`: the confidential flag of each pulled work item and epic, read again with no cache just before the freeze (an item can become confidential after the run that pulled it); the freeze runs only after it. `visibility`: what an anonymous reader sees of each namespace (asked again in each run, not from the cache): the visibility, and the access level of the issues and the merge requests of a project. `freeze`: the view at T of each public item, from its system notes. `authors`: the GitLab login of each handbook commit that the translation names (git holds only the names). |
 | `translate_gitlab.py` | The store from the view at T. Issues and epics become Jira issues, merge requests become GitHub pull requests, and handbook pages become Confluence pages. Markdown becomes Jira wiki markup and storage XHTML through pandoc. |
+| `pull_gitlab.sh` | The pull loop: `pull`, `closure`, `labels`, `visibility` and `confidential`, then `freeze`. Each step has a budget of 55 requests and a time limit of 50 minutes. The loop starts the steps again two minutes after the next hour, only after exit 75, and at most 72 times; any other exit code stops it. Its pid is in `PIDFILE` (the third argument, a file in a `.lead/` folder, for example `.lead/pull.pid`) while it runs; `kill $(cat PIDFILE)` stops the loop and its running step. A second start refuses to run while that pid lives. |
+| `mine_gitlab_test.py` | The paging tests (`python3 -m unittest mine_gitlab_test` in this folder). Each paging loop stops at the end of a list, and a cursor that repeats or a list longer than the page limit (cached reads included) is an error. |
 | `gitlab_refs.py` | The cross-references of GitLab Markdown: `#1`, `!2`, `&3`, a path form (`gitaly#1`, `gitlab-org/charts/gitlab!2`), a gitlab.com URL (also the older form with no `/-/`) and a handbook URL. |
 | `mine_gitlab_tasks.py` | The candidate tasks (T5 decision trails and T8a cross-project changes) from the items after T. The gold names context paths (`--refs`). |
 | `gitlab_fidelity.py` | The search fidelity of the store twin against the list search of gitlab.com. `--held` limits gitlab.com to the items of the store, so it tests the search alone. |
@@ -573,11 +575,7 @@ GitLab has no Jira and no Confluence. The twin translates its data into the vend
 The steps:
 
 ```sh
-python3 evals/bench/mine_gitlab.py pull --scope SCOPE --out DIR [--budget 60]
-python3 evals/bench/mine_gitlab.py closure --scope SCOPE --out DIR
-python3 evals/bench/mine_gitlab.py labels --scope SCOPE --out DIR
-python3 evals/bench/mine_gitlab.py visibility --scope SCOPE --out DIR
-python3 evals/bench/mine_gitlab.py freeze --scope SCOPE --out DIR
+sh evals/bench/pull_gitlab.sh SCOPE DIR PIDFILE   # pull, closure, labels, visibility, confidential, freeze
 python3 evals/bench/translate_gitlab.py --scope SCOPE --dir DIR --handbook HANDBOOK_AT_T
 python3 evals/bench/mine_gitlab.py authors --scope SCOPE --out DIR
 python3 evals/bench/translate_gitlab.py --scope SCOPE --dir DIR --handbook HANDBOOK_AT_T
@@ -591,7 +589,7 @@ python3 evals/bench/mine_gitlab_tasks.py --scope SCOPE --dir DIR --out candidate
 The pull gets the items as they are now. The freeze makes the view at T:
 
 - An item made after T, and each note after T, is not in the view.
-- Only public text enters the view. A token can read more, so the freeze leaves out a confidential item, an internal note, and each item of a namespace that an anonymous reader does not see.
+- Only public text enters the view. The pull is anonymous, and the freeze also leaves out a confidential item, an internal note, and each item of a namespace that an anonymous reader does not see now.
 - The description at T comes from the version that the last description note at or before T holds. When the first edit is after T, GitLab gives no older text: the item stays with an empty body.
 - A checklist tick writes a `task` note and no version. The freeze undoes each tick after T on the body, or applies again each tick between the version and T. When no line of the body has the item of a tick, or the body was edited after T with no note that tells how, the body is unknown and stays empty.
 - A comment edited after T is left out, because GitLab keeps no history of a comment.
@@ -614,6 +612,6 @@ The pull gets the items as they are now. The freeze makes the view at T:
 
 ### Known limits
 
-- The anonymous GraphQL quota of gitlab.com is small and weighs slow queries more. Without a token, a burst of 60 requests gets about 240 items. The full scope is about 30,000 items.
+- The anonymous limit of gitlab.com is 60 requests an hour. One request gets about 2.6 items (a list page holds 20; a long thread takes more pages), so the pull gets about 140 items an hour. The scope of 2026-12-05 is about 3,650 items with the closure, about 26 hours; the old scope was about 30,000 items.
 - GitLab search also finds the text of an HTML comment (the hidden text of an issue template). The Jira markup leaves such comments out.
 - `ee/` code of `gitlab-org/gitlab` has a source-available license. The checkouts hold it. No published artifact can hold it.

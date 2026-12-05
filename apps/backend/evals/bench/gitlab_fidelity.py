@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from gitlab_api import BudgetExhausted, Client
+from gitlab_api import Client, TryLater
 
 # (project, words, labels): about two queries for each scoped project. The
 # main project holds only the items of the scoped groups, so its queries take
@@ -138,8 +138,8 @@ def main():
     projects = {p["path"]: p for p in scope["projects"]}
     # The store holds the items of the pull window that were made before T.
     since, until = scope["since"], scope["T"]
-    # The public view: no token, and a cache of its own.
-    client = Client(Path(args.dir) / "raw" / "http-anonymous", budget=args.budget, anonymous=True)
+    # A cache of its own: the search lists of the replay are not reads of the twin.
+    client = Client(Path(args.dir) / "raw" / "http-anonymous", budget=args.budget)
     report = {"issues": [], "merge_requests": []}
     stopped = False
     for path, words, labels in QUERIES:
@@ -157,8 +157,8 @@ def main():
                     twin_total, twin_list = jira(args.twin, project["jira"], words, labels, since, until)
                 else:
                     twin_total, twin_list = github(args.twin, project["github"], words, labels, since, until)
-            except BudgetExhausted:
-                print("stopped: the request budget", flush=True)
+            except TryLater as error:
+                print(f"stopped: {error}", flush=True)
                 stopped = True
                 break
             except Exception as error:  # noqa: BLE001 - one failed query is a row, not a stop
