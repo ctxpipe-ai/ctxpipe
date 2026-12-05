@@ -667,7 +667,8 @@ const deployJobs = [
 const sorted = (names) => [...names].sort()
 
 test("a push to main runs the deploy, also when no image builds", () => {
-  const pushJobs = [...deployJobs, "release", "canary_plan"]
+  // plugin_branch publishes the Claude plugin on each push, without the images.
+  const pushJobs = [...deployJobs, "release", "canary_plan", "plugin_branch"]
   assert.deepEqual(
     sorted(jobsThatRun({ event: "push", build: '[{"image":"ui"}]' })),
     sorted(pushJobs),
@@ -704,7 +705,7 @@ test("a push to main checks the version PR only when release opened or updated i
 })
 
 test("a push to main publishes a canary only when canary_plan says so, after release and ecr_digests", () => {
-  const pushJobs = [...deployJobs, "release", "canary_plan"]
+  const pushJobs = [...deployJobs, "release", "canary_plan", "plugin_branch"]
   assert.deepEqual(
     sorted(
       jobsThatRun({ event: "push", build: '[{"image":"ui"}]', canary: "true" }),
@@ -744,6 +745,7 @@ test("a failed build stops the publish and every job after it", () => {
       "build_images_amd64",
       "build_images_arm64",
       "canary_plan",
+      "plugin_branch",
     ]),
   )
 })
