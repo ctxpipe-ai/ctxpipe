@@ -508,7 +508,10 @@ async function runScipIndexerInCheckout(
       () => false,
     ))
   ) {
-    return skipWithEmptyShard("clang", shardPath, "no_compilation_database")
+    await skipWithEmptyShard("clang", shardPath, "no_compilation_database")
+    return {
+      issue: `C and C++ code intelligence is missing. ${SKIP_GAPS.no_compilation_database}.`,
+    }
   }
 
   if (input.indexerId === "python") {
@@ -936,11 +939,13 @@ const SKIP_GAPS: Record<SkipReason, string | null> = {
   no_build_root: null,
   no_package: null,
   no_module: null,
-  // The sandbox cannot run scip-dotnet and scip-clang yet (CTX-1928).
+  // The sandbox cannot run scip-dotnet: its build host needs a socket.
   sandbox_unsupported: null,
   // A refusal for safety, not a missing build (ADR-078, decision 3).
   symlink_outside_checkout: null,
   build_failed: "The build failed",
+  no_compilation_database:
+    "The repository has no compile_commands.json file at its root, which scip-clang needs",
   no_semanticdb:
     "The build gave no compiler output for scip-java, which can happen when the build sets its own compiler options",
   kotlin_compiler_incompatible:
