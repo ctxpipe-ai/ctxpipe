@@ -85,6 +85,8 @@ function writeFiles(root: string, files: Record<string, string>): void {
 }
 
 // The process spans record the Node heap and the RSS limit of each indexer.
+const CLANG_GAP =
+  "C and C++ code intelligence is missing. The repository has no compile_commands.json file at its root, which scip-clang needs."
 const exporter = new InMemorySpanExporter()
 const provider = new NodeTracerProvider({
   spanProcessors: [new SimpleSpanProcessor(exporter)],
@@ -1610,34 +1612,41 @@ describe("runScipIndexer", () => {
   })
 
   // The build host of scip-dotnet needs a socket, and a job makes no socket
-  // (ADR-079, decision 5). Root checks the compilation database of
+  // (ADR-079, decision 5): a clean skip. A C or C++ checkout with no
+  // compilation database has code that gets no index, so its skip gives the
+  // gap as an issue (CTX-1929). Root checks the compilation database of
   // scip-clang, so a symlink skips as a missing file does: the outcome shows
   // nothing of a path out of the checkout.
-  it.each<[string, ScipIndexerId, Record<string, string>, boolean, string]>([
+  it.each<
+    [string, ScipIndexerId, Record<string, string>, boolean, string, object]
+  >([
     [
-      "dotnet, which the sandbox cannot run",
+      "dotnet, which the sandbox cannot run, cleanly",
       "dotnet",
       { "App.csproj": "<Project />\n", "A.cs": "class A {}\n" },
       false,
       "sandbox_unsupported",
+      {},
     ],
     [
-      "scip-clang when the checkout has no compilation database",
+      "scip-clang when the checkout has no compilation database, with the gap as the issue",
       "clang",
       { "CMakeLists.txt": "project(app)\n" },
       false,
       "no_compilation_database",
+      { issue: CLANG_GAP },
     ],
     [
-      "scip-clang when the compilation database is a symlink to a file out of the checkout",
+      "scip-clang when the compilation database is a symlink to a file out of the checkout, with the gap as the issue",
       "clang",
       { "CMakeLists.txt": "project(app)\n" },
       true,
       "no_compilation_database",
+      { issue: CLANG_GAP },
     ],
   ])(
-    "skips %s cleanly, with no run",
-    async (_, indexerId, files, link, reason) => {
+    "skips %s, with no run",
+    async (_, indexerId, files, link, reason, outcome) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
       const shardPath = join(directory, "shards", `${indexerId}.scip`)
@@ -1664,7 +1673,7 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual({})
+        ).resolves.toEqual(outcome)
         expect(spawn).not.toHaveBeenCalled()
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
