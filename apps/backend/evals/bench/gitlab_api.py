@@ -4,7 +4,8 @@ The GitLab twin of OrgBench (ADR-075) keeps what the vendor API returns. This
 module makes each read once: it writes the body and the paging headers of each
 response to one file under CACHE (named by the hash of the URL), so a second run
 makes no request. A token in GITLAB_TOKEN (scope `read_api`) is optional: the
-anonymous quota of gitlab.com is a few hundred requests an hour for each IP.
+anonymous limit of gitlab.com is 500 requests a minute for each IP
+(`throttle_unauthenticated_api`), and a 429 says how long to wait.
 The cache key does not hold the token, so a run with a token reuses the
 anonymous reads. A token can also read confidential items and internal notes:
 the freeze (`mine_gitlab.py`) and the miner (`mine_gitlab_tasks.py`) leave them out.
@@ -24,12 +25,12 @@ from pathlib import Path
 API = "https://gitlab.com/api/v4"
 GRAPHQL = "https://gitlab.com/api/graphql"
 USER_AGENT = "ctxpipe-orgbench-mirror/0.1 (+https://github.com/ctxpipe-ai)"
-# Keep below the anonymous limit of 500 a minute.
-MIN_INTERVAL = 60 / 400
+# Keep below half of the anonymous limit of 500 a minute: other callers share the IP.
+MIN_INTERVAL = 60 / 200
 
 
 class BudgetExhausted(Exception):
-    """The request budget of this burst is used, or the anonymous quota is."""
+    """The request budget of this run is used, or the API refused a request eight times."""
 
 
 class Client:
@@ -72,12 +73,11 @@ class Client:
                     status = response.status
                     headers = response.headers
             except urllib.error.HTTPError as error:
-                print(f"http {error.code} attempt {attempt}: {url} {(data or '')[-200:]}", file=sys.stderr, flush=True)
-                if error.code == 429 and "Authorization" not in self.headers:
-                    self.budget = 0
-                    raise BudgetExhausted("anonymous quota (429)")
+                limit = error.headers.get("RateLimit-Name") or ""
+                print(f"http {error.code} {limit} attempt {attempt}: {url} {(data or '')[-200:]}", file=sys.stderr, flush=True)
                 if error.code in (429, 500, 502, 503, 504):
-                    time.sleep(int(error.headers.get("Retry-After") or 0) or 5 * (attempt + 1))
+                    # Wait as long as the API asks (a 429 of the per-minute limit), then ask again.
+                    time.sleep(min(int(error.headers.get("Retry-After") or 0), 300) or 15 * (attempt + 1))
                     continue
                 body, status, headers = error.read(), error.code, error.headers
             except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
@@ -98,7 +98,8 @@ class Client:
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(json.dumps(record))
             return record
-        raise RuntimeError(f"gave up on {url}")
+        # Eight answers of 429 or 5xx in a row: stop this run (exit 75); a later run resumes from the cache.
+        raise BudgetExhausted(f"gave up on {url}")
 
     def get(self, path, **params):
         """One page of a REST read; the record with status and body."""

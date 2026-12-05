@@ -562,9 +562,11 @@ GitLab has no Jira and no Confluence. The twin translates its data into the vend
 
 | File | What it does |
 | --- | --- |
-| `gitlab_api.py` | A cached reader of the public gitlab.com API. It writes each response to one file, so a second run makes no request. A token in `GITLAB_TOKEN` (scope `read_api`) is optional. Without a token, `--budget` stops a run after a number of requests, so that the pull keeps part of the anonymous quota of the host. |
+| `gitlab_api.py` | A cached reader of the public gitlab.com API. It writes each response to one file, so a second run makes no request. A token in `GITLAB_TOKEN` (scope `read_api`) is optional: the anonymous limit is 500 requests a minute for each IP, and the client keeps below half of it. After a 429 or a 5xx, the client waits as long as gitlab.com asks and tries again. `--budget` stops a run after a number of requests (exit 75). |
 | `mine_gitlab.py` | `pull`: the work items (issues, tasks, epics) and the merge requests of the scope, with all their notes, through GraphQL. The REST notes need a token. The pull lists the items updated in the window of the scope (`since` to `until`), and then the items updated after `until`, because an item from before T can still change later. `closure`: each scoped item that a pulled item names and the pull did not get. `labels`: the label titles. `visibility`: what an anonymous reader sees of each namespace (asked with no token in each run): the visibility, and the access level of the issues and the merge requests of a project. `freeze`: the view at T of each public item, from its system notes. `authors`: the GitLab login of each handbook commit that the translation names (git holds only the names). |
 | `translate_gitlab.py` | The store from the view at T. Issues and epics become Jira issues, merge requests become GitHub pull requests, and handbook pages become Confluence pages. Markdown becomes Jira wiki markup and storage XHTML through pandoc. |
+| `pull_gitlab.sh` | The pull loop: `pull`, `closure`, `labels` and `visibility`, then `freeze`. Each step has a budget of 3,000 requests and a time limit of 4 hours. The loop starts the steps again only after exit 75, at most 40 times; any other exit code stops it. Its pid is in `DIR/pull.pid` while it runs. |
+| `mine_gitlab_test.py` | The paging tests (`python3 -m unittest mine_gitlab_test` in this folder). Each paging loop stops at the end of a list, and a cursor that repeats or a list longer than the page limit (cached reads included) is an error. |
 | `gitlab_refs.py` | The cross-references of GitLab Markdown: `#1`, `!2`, `&3`, a path form (`gitaly#1`, `gitlab-org/charts/gitlab!2`), a gitlab.com URL (also the older form with no `/-/`) and a handbook URL. |
 | `mine_gitlab_tasks.py` | The candidate tasks (T5 decision trails and T8a cross-project changes) from the items after T. The gold names context paths (`--refs`). |
 | `gitlab_fidelity.py` | The search fidelity of the store twin against the list search of gitlab.com. `--held` limits gitlab.com to the items of the store, so it tests the search alone. |
@@ -573,11 +575,7 @@ GitLab has no Jira and no Confluence. The twin translates its data into the vend
 The steps:
 
 ```sh
-python3 evals/bench/mine_gitlab.py pull --scope SCOPE --out DIR [--budget 60]
-python3 evals/bench/mine_gitlab.py closure --scope SCOPE --out DIR
-python3 evals/bench/mine_gitlab.py labels --scope SCOPE --out DIR
-python3 evals/bench/mine_gitlab.py visibility --scope SCOPE --out DIR
-python3 evals/bench/mine_gitlab.py freeze --scope SCOPE --out DIR
+sh evals/bench/pull_gitlab.sh SCOPE DIR   # pull, closure, labels, visibility, freeze
 python3 evals/bench/translate_gitlab.py --scope SCOPE --dir DIR --handbook HANDBOOK_AT_T
 python3 evals/bench/mine_gitlab.py authors --scope SCOPE --out DIR
 python3 evals/bench/translate_gitlab.py --scope SCOPE --dir DIR --handbook HANDBOOK_AT_T

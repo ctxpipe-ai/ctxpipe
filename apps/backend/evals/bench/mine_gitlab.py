@@ -135,6 +135,34 @@ PROJECT_LABELS = """query($path: ID!, $after: String) {
     pageInfo { hasNextPage endCursor } nodes { id title } } } }"""
 
 
+# The most pages of one item, and of one listing, cached reads included: more is a fault.
+MAX_ITEM_PAGES = 300
+MAX_LISTING_PAGES = 5000
+
+
+class Pages:
+    """The pages that the lists of one item (or one listing) read, cached reads included."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.seen = set()
+
+    def next(self, name, page):
+        """The cursor after `page` of the list `name`, or None at the end of the
+        list. GitLab can answer an empty page with `hasNextPage: true` and no
+        cursor: that is the end. Else a cursor that this list sent before (the
+        first page has none), or more pages than the limit, is an error, so that
+        a paging fault cannot loop on the cache without end."""
+        cursor = page["pageInfo"]["endCursor"]
+        self.seen.add((name, None))
+        if not page["pageInfo"]["hasNextPage"] or (not cursor and not page["nodes"]):
+            return None
+        if (name, cursor) in self.seen or len(self.seen) >= self.limit:
+            raise RuntimeError(f"paging stopped: list {name}, cursor {cursor}, {len(self.seen)} pages")
+        self.seen.add((name, cursor))
+        return cursor
+
+
 def dig(data, *path):
     for key in path:
         data = data[key]
@@ -154,35 +182,36 @@ class Puller:
         return body["data"]
 
     def listing(self, text, root, field, **variables):
-        after = None
+        after, pages = None, Pages(MAX_LISTING_PAGES)
         while True:
             data = self.query(text, after=after, **variables)
             page = dig(data, root, field)
             yield from page["nodes"]
-            if not page["pageInfo"]["hasNextPage"]:
+            after = pages.next(field, page)
+            if not after:
                 return
-            after = page["pageInfo"]["endCursor"]
 
-    def complete_notes(self, discussion):
-        notes = discussion["notes"]
-        while notes["pageInfo"]["hasNextPage"]:
-            first = notes["nodes"][0]["id"]
-            more = self.query(MORE_NOTES, id=first, after=notes["pageInfo"]["endCursor"])["note"]["discussion"]["notes"]
-            notes["nodes"] += more["nodes"]
-            notes["pageInfo"] = more["pageInfo"]
+    def complete_notes(self, discussion, pages):
+        notes = page = discussion["notes"]
+        while after := pages.next(("notes", discussion["id"]), page):
+            page = self.query(MORE_NOTES, id=notes["nodes"][0]["id"], after=after)["note"]["discussion"]["notes"]
+            notes["nodes"] += page["nodes"]
+            notes["pageInfo"] = page["pageInfo"]
 
-    def complete_discussions(self, discussions, more):
+    def complete_discussions(self, discussions, more, pages):
         """Read the rest of a discussions page: `more(after)` gives the next page."""
-        while discussions["pageInfo"]["hasNextPage"]:
-            page = more(discussions["pageInfo"]["endCursor"])
+        page = discussions
+        while after := pages.next("discussions", page):
+            page = more(after)
             discussions["nodes"] += page["nodes"]
             discussions["pageInfo"] = page["pageInfo"]
         for discussion in discussions["nodes"]:
-            self.complete_notes(discussion)
+            self.complete_notes(discussion, pages)
 
     def work_item(self, node):
         path = node["namespace"]["fullPath"]
         paged = False
+        pages = Pages(MAX_ITEM_PAGES)
         for widget in node["widgets"]:
             if widget["type"] == "NOTES" and "discussions" in widget:
 
@@ -192,12 +221,12 @@ class Puller:
 
                 discussions = widget["discussions"]
                 paged = discussions["pageInfo"]["hasNextPage"] or any(d["notes"]["pageInfo"]["hasNextPage"] for d in discussions["nodes"])
-                self.complete_discussions(discussions, more)
+                self.complete_discussions(discussions, more, pages)
         for field, (widget_type, fields) in RELATION_FIELDS.items():
             widget = next((w for w in node["widgets"] if field in w), None)
             if widget and len(widget[field]["nodes"]) >= 100:
                 paged = True
-                widget[field]["nodes"] = self.all_relations(path, node["iid"], MORE_RELATIONS % (widget_type, field, fields), field)
+                widget[field]["nodes"] = self.all_relations(path, node["iid"], MORE_RELATIONS % (widget_type, field, fields), field, pages)
         if paged:
             # A later page can come from a later run than the listing (or another
             # listing of the item), after the item became confidential: read the
@@ -208,21 +237,21 @@ class Puller:
         kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
         self.save(kind, path, node)
 
-    def all_relations(self, path, iid, text, field):
+    def all_relations(self, path, iid, text, field, pages):
         nodes, after = [], None
         while True:
             widgets = self.query(text, path=path, iid=iid, after=after)["namespace"]["workItem"]["widgets"]
             page = next(w[field] for w in widgets if field in w)
             nodes += page["nodes"]
-            if not page["pageInfo"]["hasNextPage"]:
+            after = pages.next(field, page)
+            if not after:
                 return nodes
-            after = page["pageInfo"]["endCursor"]
 
     def merge_request(self, path, node):
         def more(after):
             return self.query(MORE_MR_DISCUSSIONS, path=path, iid=node["iid"], after=after)["project"]["mergeRequest"]["discussions"]
 
-        self.complete_discussions(node["discussions"], more)
+        self.complete_discussions(node["discussions"], more, Pages(MAX_ITEM_PAGES))
         self.save("merge_requests", path, node)
 
     def save(self, kind, path, node):
