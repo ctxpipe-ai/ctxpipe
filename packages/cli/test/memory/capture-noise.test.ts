@@ -30,11 +30,14 @@ describe("memory/capture noise", () => {
     expect(
       classifyText('the button text says "never use the default palette"'),
     ).toBeUndefined()
-    // A quoted string with a sentence end in it stays one quote.
+    // A quoted string with a sentence end or a line break in it stays one quote.
     expect(
       classifyText(
         'Do not run that today. The log says "Hello. Always use red".',
       ),
+    ).toBeUndefined()
+    expect(
+      classifyText('The log says "Hello.\nAlways use red".'),
     ).toBeUndefined()
   })
 
@@ -63,6 +66,12 @@ describe("memory/capture noise", () => {
     ]) {
       expect(classifyText(text), text).toBeUndefined()
     }
+    // A list item that a time word or a pull request limits drops out.
+    expect(
+      classifyText(
+        "Always use these:\n- the staging keys today\n- the fix of PR 45",
+      )?.excerpt,
+    ).toBe("Always use these:")
     expect(classifyText("From now on always use pnpm.")?.kind).toBe("lesson")
   })
 

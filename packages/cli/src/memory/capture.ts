@@ -131,7 +131,8 @@ export function classifyText(input: string): Classification | undefined {
   // Text that the person quotes, not states: a code fence and a "> " quote
   // line go. A quoted string ("…" or “…”) becomes a token with no space and no
   // punctuation, so that no cue, time word or sentence end matches in it; the
-  // excerpt gets it back.
+  // excerpt gets it back. A quoted string can wrap a line, but a blank line
+  // ends it.
   const quoted: string[] = []
   const text = input
     .replace(
@@ -139,8 +140,8 @@ export function classifyText(input: string): Classification | undefined {
       "",
     )
     .replace(
-      /"(?:[^"\\\n]|\\.)*"|“[^”\n]*”/g,
-      (q) => `\u0001${quoted.push(q) - 1}\u0001`,
+      /"(?:[^"\\\n]|\\.|\n(?!\s*\n))*"|“(?:[^”\n]|\n(?!\s*\n))*”/g,
+      (q) => `\ue000${quoted.push(q) - 1}\ue000`,
     )
   // A cue matches the text with its line breaks: a cue that runs over a line
   // break made more false candidates than rules on the replay (ADR-024).
@@ -173,7 +174,7 @@ export function classifyText(input: string): Classification | undefined {
       /\b[A-Z][A-Z0-9]*-\d+\b|#\d+\b|\bPR \d+\b/.test(t)
     )
   // A cued line that ends with ":" introduces the list items after it. An
-  // item that has no cue of its own lasts only when that line lasts.
+  // item that has no cue of its own lasts only when that line lasts too.
   const isItem = (t: string) => /^(?:[-*•]|\d+[.)])\s/.test(t)
   let cued: string[] = []
   let anyCue = false
@@ -183,7 +184,7 @@ export function classifyText(input: string): Classification | undefined {
     const fromLead = !hit(s) && isItem(s) && lead.endsWith(":") && hit(lead)
     if (!hit(s) && !fromLead) continue
     anyCue = true
-    if (lasts(fromLead ? lead : s)) cued.push(s)
+    if (lasts(s) && (!fromLead || lasts(lead))) cued.push(s)
   }
   if (!anyCue) {
     // The cue spans a sentence end: keep the first two sentences that hold it.
@@ -199,7 +200,7 @@ export function classifyText(input: string): Classification | undefined {
     destination: c.destination,
     excerpt: cued
       .join(" ")
-      .replace(/\u0001(\d+)\u0001/g, (_, n: string) => quoted[Number(n)] ?? "")
+      .replace(/\ue000(\d+)\ue000/g, (_, n: string) => quoted[Number(n)] ?? "")
       .slice(0, 700),
   }
 }
