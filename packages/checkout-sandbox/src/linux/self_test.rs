@@ -165,6 +165,7 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
             vec!["socket".into(), "unix".into()],
             false,
         ),
+        ("make a memfd", vec!["memfd".into()], false),
         (
             "run as the job uid with no capability",
             vec!["identity".into(), format!("{uid}:{GROUP}")],

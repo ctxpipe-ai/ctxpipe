@@ -357,6 +357,38 @@ time.sleep(20)`,
     },
   )
 
+  // RSS does not count a page of a memfd that no process maps, and the
+  // memfd is on no folder that the watch counts. So no job makes a memfd:
+  // the filter refuses it, as it refuses a socket.
+  it("refuses a memfd to a SCIP job, so that no unmapped memfd holds memory past its limit", async () => {
+    const paths = await scope("memfd")
+    const { run } = sandbox()
+    const result = await run(
+      job(
+        paths,
+        [
+          "python3",
+          "-I",
+          "-c",
+          `import os, time
+try:
+    fd = os.memfd_create("queue")
+except PermissionError:
+    print("memfd refused", flush=True)
+    raise SystemExit(0)
+os.write(fd, b"\\0" * 41943040)
+print("memfd holds 40 MB", flush=True)
+time.sleep(20)`,
+        ],
+        { rssLimitMb: 20 },
+      ),
+    )
+    expect(
+      { stdout: result.stdout, exitCode: result.exitCode },
+      result.stderr,
+    ).toEqual({ stdout: "memfd refused\n", exitCode: 0 })
+  })
+
   it("ends a SCIP job when a memory poll fails, and the poll error does not escape", async () => {
     const paths = await scope("poll-fails")
     const { run } = sandbox()

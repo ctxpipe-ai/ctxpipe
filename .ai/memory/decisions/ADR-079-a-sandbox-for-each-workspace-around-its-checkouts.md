@@ -225,6 +225,7 @@ The filter of each job refuses `socket()` for each family, AF_UNIX too, and allo
 | --- | --- | --- |
 | `socket` | each family, AF_UNIX too | EACCES |
 | `socketpair` | each family except AF_UNIX, and each type except SOCK_STREAM (SOCK_NONBLOCK and SOCK_CLOEXEC allowed) | EACCES |
+| `memfd_create` | always: a page of a memfd that no process maps is in no RSS and on no folder that the memory watch counts, so a job could hold memory past its limit | EACCES |
 | `io_uring_setup`, `io_uring_enter`, `io_uring_register` | always | ENOSYS |
 | `ptrace`, `process_vm_readv`, `process_vm_writev` | always | EPERM |
 | `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`, `add_key`, `request_key` | always | EPERM |

@@ -30,6 +30,10 @@ pub fn main(args: &[String]) -> i32 {
             let mut fds = [0; 2];
             unsafe { libc::socketpair(libc::AF_UNIX, kind, 0, fds.as_mut_ptr()) == 0 }
         }
+        Some("memfd") => {
+            let name = c"probe";
+            unsafe { libc::syscall(libc::SYS_memfd_create, name.as_ptr(), 0u32) >= 0 }
+        }
         Some("signal") => match arg.parse::<i32>() {
             Ok(pid) => unsafe { libc::kill(pid, 0) == 0 },
             Err(_) => return 2,
