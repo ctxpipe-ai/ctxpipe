@@ -179,6 +179,16 @@ const cloneCheckoutRoute = createRoute({
     403: {
       description:
         "Access denied: not the index token of the repository, or the checkout does not match the token",
+      content: {
+        "application/json": {
+          schema: z.object({
+            error: z.enum([
+              indexTokenDeniedBody.error,
+              "Checkout does not match the checkout of the token",
+            ]),
+          }),
+        },
+      },
     },
     404: repositoryNotFoundResponse,
     429: { description: "Index pipeline capacity exceeded" },

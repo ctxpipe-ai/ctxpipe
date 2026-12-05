@@ -48,6 +48,35 @@ test("never changes a data token that the .env has", () => {
   )
 })
 
+test("never changes a data token in another form that Compose reads", () => {
+  for (const line of [
+    "CODESEARCH_DATA_TOKEN = my-own-value",
+    "export CODESEARCH_DATA_TOKEN=my-own-value",
+    "CODESEARCH_DATA_TOKEN='my-own-value' # kept",
+  ]) {
+    const dir = mkdtempSync(join(tmpdir(), "data-token-"))
+    writeFileSync(join(dir, ".env"), `${line}\n`)
+    run(dir)
+    assert.equal(readFileSync(join(dir, ".env"), "utf8"), `${line}\n`)
+  }
+})
+
+test("sets one token for an empty value in quotes or with spaces", () => {
+  for (const line of [
+    'CODESEARCH_DATA_TOKEN=""',
+    "CODESEARCH_DATA_TOKEN = ",
+    "export CODESEARCH_DATA_TOKEN=''",
+  ]) {
+    const dir = mkdtempSync(join(tmpdir(), "data-token-"))
+    writeFileSync(join(dir, ".env"), `${line}\nB=c\n`)
+    run(dir)
+    assert.match(
+      readFileSync(join(dir, ".env"), "utf8"),
+      /^CODESEARCH_DATA_TOKEN=[0-9a-f]{32}\nB=c\n$/,
+    )
+  }
+})
+
 test("sets a token for an empty value", () => {
   const dir = mkdtempSync(join(tmpdir(), "data-token-"))
   writeFileSync(join(dir, ".env"), "CODESEARCH_DATA_TOKEN=\nB=c\n")
