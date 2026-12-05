@@ -83,7 +83,7 @@ export type IndexPhaseRepoContext = {
   repoId: string
   repoGitUrl: string
   checkoutKey: string
-  /** The worktree of this checkout key (`checkouts/<key>`). */
+  /** The worktree of this checkout key (`checkouts/<checkoutFolderName(key)>`). */
   clonePath: string
   /** The one shared bare clone of the repository (`repoSharedClonePath`). */
   sharedClonePath: string

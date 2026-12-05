@@ -299,7 +299,7 @@ if [[ "${status}" -ne 0 ]]; then
   exit "${status}"
 fi
 
-CHECKOUT_DIR="$(compgen -G "${REPO_CACHE}/*/checkouts/rev:${KUBERNETES_SHA}" | head -n 1 || true)"
+CHECKOUT_DIR="$(compgen -G "${REPO_CACHE}/*/checkouts/rev-${KUBERNETES_SHA}" | head -n 1 || true)"
 if [[ -z "${CHECKOUT_DIR}" ]]; then
   echo "manual-kubernetes-memory: FAIL: no checkout of ${KUBERNETES_SHA} under ${REPO_CACHE}" >&2
   exit 1

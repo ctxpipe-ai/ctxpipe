@@ -14,7 +14,6 @@ import { join, relative } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { REPO_CACHE_DIR } from "../../config/paths.js"
 import {
   checkoutFolderName,
   findSymlinksOutsideCheckout,
@@ -61,10 +60,9 @@ describe("checkout folder names", () => {
       scipIndexPath("org_1", "repo_1", `rev:${sha}`),
       scipLangShardPath("org_1", "repo_1", "java", `rev:${sha}`),
     ]) {
-      expect(
-        path.startsWith(`${REPO_CACHE_DIR}/org_1/repo_1/checkouts/rev-${sha}`),
-      ).toBe(true)
-      expect(path.slice(REPO_CACHE_DIR.length)).not.toContain(":")
+      const checkouts = repoCheckoutsDir("org_1", "repo_1")
+      expect(path.startsWith(`${checkouts}/rev-${sha}`)).toBe(true)
+      expect(path.slice(checkouts.length)).not.toContain(":")
     }
   })
 

@@ -427,8 +427,8 @@ describe("runScipIndexer", () => {
 
   // pyrefly follows a symlink of the repository (ADR-078, decision 3). A
   // file link and a folder link that leave the checkout (here into the
-  // checkout of another scope) make the Python run skip: no indexer starts,
-  // the shard is empty, and the issue names the cause (CTX-1929). A link inside the checkout is fine. The
+  // checkout of another scope) make the Python run skip cleanly: no indexer
+  // starts, and the shard is empty. A link inside the checkout is fine. The
   // other indexers run in the checkout sandbox (ADR-079): they still start.
   it.each(["python", "debian"] as ScipIndexerId[])(
     "skips only the Python run when a symlink leaves the checkout: %s",
@@ -471,14 +471,7 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual(
-          indexerId === "python"
-            ? {
-                issue:
-                  "Python code intelligence is missing. The repository has symlinks to paths outside it, so the indexer did not run.",
-              }
-            : {},
-        )
+        ).resolves.toEqual({})
         if (indexerId !== "python") {
           expect(spawn).toHaveBeenCalledTimes(1)
           return

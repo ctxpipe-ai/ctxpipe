@@ -458,7 +458,7 @@ async function runScipIndexerInCheckout(
   if (outside.length > 0) {
     const more = outside.length > 3 ? ` and ${outside.length - 3} more` : ""
     return skipWithEmptyShard(
-      { indexerId: input.indexerId, issueLabel: "Python code intelligence" },
+      input.indexerId,
       shardPath,
       "symlink_outside_checkout",
       new Error(
@@ -471,14 +471,7 @@ async function runScipIndexerInCheckout(
   // need a temp folder that all jobs share, and the checkout sandbox gives
   // none (ADR-079, decisions 5 and 6). They skip until CTX-1928.
   if (input.indexerId === "dotnet" || input.indexerId === "clang") {
-    return skipWithEmptyShard(
-      {
-        indexerId: input.indexerId,
-        issueLabel: `${input.indexerId === "dotnet" ? "C#" : "C and C++"} code intelligence`,
-      },
-      shardPath,
-      "sandbox_unsupported",
-    )
+    return skipWithEmptyShard(input.indexerId, shardPath, "sandbox_unsupported")
   }
 
   if (input.indexerId === "typescript") {
@@ -527,12 +520,11 @@ async function runScipIndexerInCheckout(
     input.indexerId === "php"
       ? await phpSkipReason(input.checkoutPath)
       : undefined
-  if (skipReason)
-    return skipWithEmptyShard(
-      { indexerId, issueLabel: "PHP code intelligence" },
-      shardPath,
-      skipReason,
-    )
+  if (skipReason) {
+    await skipWithEmptyShard(indexerId, shardPath, skipReason)
+    const gap = skipGap(skipReason, undefined)
+    return gap ? { issue: `PHP code intelligence is missing. ${gap}.` } : {}
+  }
   await mkdir(dirname(shardPath), { recursive: true })
   const generatedPath = join(resolve(input.checkoutPath), "index.scip")
   const temporaryPath = join(
@@ -567,18 +559,17 @@ async function runScipIndexerInCheckout(
   return {}
 }
 
-/** A skip of the whole checkout, with an empty shard, and its gap as the issue. */
+/** A skip of the whole checkout, with an empty shard. */
 async function skipWithEmptyShard(
-  input: { indexerId: ScipIndexerId; issueLabel: string },
+  indexerId: ScipIndexerId,
   shardPath: string,
   reason: SkipReason,
   error?: unknown,
 ): Promise<{ issue?: string }> {
   await mkdir(dirname(shardPath), { recursive: true })
-  skipIndexer({ indexerId: input.indexerId }, reason, error)
+  skipIndexer({ indexerId }, reason, error)
   await writeEmptyShard(shardPath)
-  const gap = skipGap(reason, error)
-  return gap ? { issue: `${input.issueLabel} is missing. ${gap}.` } : {}
+  return {}
 }
 
 /**
@@ -924,6 +915,8 @@ const SKIP_GAPS: Record<SkipReason, string | null> = {
   no_module: null,
   // The sandbox cannot run scip-dotnet and scip-clang yet (CTX-1928).
   sandbox_unsupported: null,
+  // A refusal for safety, not a missing build (ADR-078, decision 3).
+  symlink_outside_checkout: null,
   build_failed: "The build failed",
   no_semanticdb:
     "The build gave no compiler output for scip-java, which can happen when the build sets its own compiler options",
@@ -938,8 +931,6 @@ const SKIP_GAPS: Record<SkipReason, string | null> = {
     "The vendor folder was installed outside git, so scip-php cannot index it",
   php_parser_conflict:
     "The vendor folder has nikic/php-parser 5, which scip-php cannot run with",
-  symlink_outside_checkout:
-    "The repository has symlinks to paths outside it, so the indexer did not run",
 }
 
 /**
@@ -1350,11 +1341,11 @@ async function runRootIndexer(input: {
 }): Promise<{ issue?: string }> {
   const shards: string[] = []
   const failed = [...(input.unreadable ?? [])]
-  let skipped = 0
+  let skippedCount = 0
   // The skipped roots with a gap (`skipGap`), each with its cause.
   const gaps: { root: string; gap: string }[] = []
   const skip = (root: string, reason: SkipReason, error?: unknown) => {
-    skipped += 1
+    skippedCount += 1
     skipIndexer({ indexerId: input.indexerId, root }, reason, error)
     const gap = skipGap(reason, error)
     if (gap) gaps.push({ root, gap })
@@ -1392,7 +1383,7 @@ async function runRootIndexer(input: {
     tryEmitIndexEvent(`codesearch.index.scip.${input.indexerId}_roots`, {
       roots: total,
       indexed: shards.length,
-      skipped,
+      skipped: skippedCount,
       ...(input.withoutDependenciesArgv
         ? {
             withoutDependencies: rootsWithoutDependencies.length,

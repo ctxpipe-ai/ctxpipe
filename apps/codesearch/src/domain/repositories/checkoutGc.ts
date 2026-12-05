@@ -15,6 +15,7 @@ import {
 } from "../zoekt/shardPrefix.js"
 import {
   checkoutFolderName,
+  repoCheckoutPath,
   repoCheckoutsDir,
   repoSharedClonePath,
 } from "./paths.js"
@@ -134,9 +135,7 @@ export async function sweepRepositoryDisk(input: {
   }
   const sharedPath = repoSharedClonePath(input.orgId, input.repoId)
   const checkoutsDir = repoCheckoutsDir(input.orgId, input.repoId)
-  // A folder of a key before CTX-1929 (`rev:<sha>`) is kept by no key, so the
-  // sweep deletes it, and the published folder is missing until the backend
-  // indexes the published revision again.
+  // The folder names of the kept keys (`checkoutFolderName`).
   const keptFolders = new Set(
     [...input.rowKeys, input.publishedCheckoutKey].map(checkoutFolderName),
   )
@@ -166,7 +165,7 @@ export async function sweepRepositoryDisk(input: {
     result.publishedMissing =
       !isShardStoreReadOnly() &&
       !(await lstat(
-        join(checkoutsDir, checkoutFolderName(input.publishedCheckoutKey)),
+        repoCheckoutPath(input.orgId, input.repoId, input.publishedCheckoutKey),
       ).catch(() => null))
   })
 

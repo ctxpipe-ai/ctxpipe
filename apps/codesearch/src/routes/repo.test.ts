@@ -1147,11 +1147,12 @@ describe("Workspace token reads", () => {
     const publishedDir = join(checkouts, checkoutFolderName(published))
     await mkdir(publishedDir, { recursive: true })
     await writeFile(join(publishedDir, "a.txt"), "published\n")
-    await mkdir(join(checkouts, `ws:ws_alpha:${pinned}`), { recursive: true })
-    await writeFile(
-      join(checkouts, `ws:ws_alpha:${pinned}`, "a.txt"),
-      "workspace copy\n",
+    const pinnedDir = join(
+      checkouts,
+      checkoutFolderName(`ws:ws_alpha:${pinned}`),
     )
+    await mkdir(pinnedDir, { recursive: true })
+    await writeFile(join(pinnedDir, "a.txt"), "workspace copy\n")
   })
 
   it("reads the published checkout of a linked repository, not the pinned copy", async () => {
