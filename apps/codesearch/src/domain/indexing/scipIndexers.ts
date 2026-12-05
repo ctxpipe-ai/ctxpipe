@@ -498,8 +498,9 @@ export function runScipIndexer(input: {
 }
 
 /**
- * A job past its wall-clock limit is a clean skip with an empty shard. An
- * indexer that runs a job for each root or project skips only that root.
+ * A job past its wall-clock limit is a skip with an empty shard, and its
+ * phase gives an `issue` (`SKIP_GAPS`). An indexer that runs a job for each
+ * root or project skips only that root.
  */
 async function runScipIndexerInCheckout(
   input: Parameters<typeof runScipIndexer>[0],
@@ -508,12 +509,15 @@ async function runScipIndexerInCheckout(
     return await runScipIndexerOfLanguage(input)
   } catch (error) {
     if (!(error instanceof ScipJobTimeoutError)) throw error
-    return skipWithEmptyShard(
+    await skipWithEmptyShard(
       input.indexerId,
       resolve(input.shardPath),
       "timeout",
       error,
     )
+    return {
+      issue: `Code intelligence (${input.indexerId}) is missing. ${SKIP_GAPS.timeout}.`,
+    }
   }
 }
 
@@ -749,6 +753,7 @@ function nodeIndexerHeapMb(): number {
 type ProjectOutcome =
   | { status: "indexed"; shard: string }
   | { status: "empty" }
+  | { status: "timeout" }
   | { status: "failed"; error: unknown }
 
 /**
@@ -761,7 +766,8 @@ type ProjectOutcome =
  *   rust-analyzer. A project with `.svelte` files runs scip-typescript with
  *   the Node heap. Both write the same messages (ADR-077, decision 5).
  * - Projects without inputs are skipped.
- * - Some projects failing yields an `issue` for the repository status.
+ * - Some projects failing, or a project past its time limit, yields an
+ *   `issue` for the repository status.
  * - All failing throws, except in a repository that only has nested configs
  *   and no workspace (e.g. a docs site inside a Go repo): there TypeScript is
  *   incidental, so the run soft-skips with an empty shard.
@@ -819,13 +825,21 @@ async function runTypeScriptIndexer(input: {
     const failed = outcomes.flatMap(({ dir, outcome }) =>
       outcome.status === "failed" ? [{ dir, error: outcome.error }] : [],
     )
+    const timedOut = outcomes.flatMap(({ dir, outcome }) =>
+      outcome.status === "timeout" ? [dir] : [],
+    )
+    const missing = [...failed.map(({ dir }) => dir), ...timedOut]
+    const names = missing.slice(0, 3).map((dir) => dir || ".")
+    const more = missing.length > 3 ? ` and ${missing.length - 3} more` : ""
+    const issue = `TypeScript code intelligence is incomplete: ${missing.length} of ${workspace.projects.length} projects could not be indexed (${names.join(", ")}${more})${timedOut.length > 0 ? `. ${SKIP_GAPS.timeout} for ${timedOut.length} of them` : ""}`
     const incidental =
       !workspace.monorepo &&
       !workspace.projects.some((project) => project.dir === "")
     tryEmitIndexEvent("codesearch.index.scip.typescript_projects", {
       projects: workspace.projects.length,
       indexed: shards.length,
-      empty: outcomes.length - shards.length - failed.length,
+      empty: outcomes.length - shards.length - failed.length - timedOut.length,
+      timedOut: timedOut.length,
       failed: failed.length,
       failedProjects: failed.map(({ dir }) => dir || "."),
       linkedPackages: workspace.packages.length,
@@ -845,7 +859,7 @@ async function runTypeScriptIndexer(input: {
       }
       // An Index holding only empty metadata: valid, and not a 0-byte file.
       await writeFile(input.shardPath, new Uint8Array([0x0a, 0x00]))
-      return {}
+      return timedOut.length > 0 ? { issue } : {}
     }
     const [onlyShard] = shards
     if (shards.length === 1 && onlyShard) {
@@ -854,12 +868,7 @@ async function runTypeScriptIndexer(input: {
       await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
     }
     await verifyShard("typescript", input.shardPath)
-    if (failed.length === 0) return {}
-    const names = failed.slice(0, 3).map(({ dir }) => dir || ".")
-    const more = failed.length > 3 ? ` and ${failed.length - 3} more` : ""
-    return {
-      issue: `TypeScript code intelligence is incomplete: ${failed.length} of ${workspace.projects.length} projects could not be indexed (${names.join(", ")}${more})`,
-    }
+    return missing.length === 0 ? {} : { issue }
   } catch (error) {
     await removeFileBestEffort(input.shardPath)
     throw error
@@ -941,7 +950,7 @@ async function indexTypeScriptProject(input: {
             error,
           )
           span.setAttribute("scip.outcome", "skipped")
-          return { status: "empty" }
+          return { status: "timeout" }
         }
         const message = errorMessage(error)
         // Nothing to index, as opposed to a config that failed to load
@@ -1013,6 +1022,7 @@ const SKIP_GAPS: Record<SkipReason, string | null> = {
     "The vendor folder was installed outside git, so scip-php cannot index it",
   php_parser_conflict:
     "The vendor folder has nikic/php-parser 5, which scip-php cannot run with",
+  timeout: "The indexer did not end in its time limit",
 }
 
 /**

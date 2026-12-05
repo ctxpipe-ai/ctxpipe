@@ -13,6 +13,7 @@ import {
   repositoryIndexerCacheDir,
   repositoryJobsDir,
 } from "../../config/paths.js"
+import * as observability from "../../observability/logger.js"
 import { processesOf } from "../../test/processes.js"
 import { encodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
@@ -344,8 +345,10 @@ sleep 60
     limits.push(job.timeoutMs)
     return runInCheckoutSandbox({ ...job, timeoutMs: 1000 })
   })
+  const info = vi.spyOn(observability.log, "info")
   try {
     const started = Date.now()
+    // The root has no index: the phase gives an issue (SKIP_GAPS).
     await expect(
       runScipIndexer({
         orgId: "org_sandbox",
@@ -355,7 +358,18 @@ sleep 60
         shardPath,
         env,
       }),
-    ).resolves.toEqual({})
+    ).resolves.toEqual({
+      issue: expect.stringContaining(
+        "The indexer did not end in its time limit",
+      ),
+    })
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        step: "codesearch.index.scip.skipped",
+        indexerId: "go",
+        reason: "timeout",
+      }),
+    )
     expect(Date.now() - started).toBeLessThan(30_000)
     expect(limits).toEqual([SCIP_JOB_TIMEOUT_MS.go])
     const span = exporter
@@ -392,34 +406,40 @@ sleep 60
         ?.attributes["scip.process.outcome"],
     ).toBe("ok")
   } finally {
+    info.mockRestore()
     useSandboxRunner(runInCheckoutSandbox)
   }
 })
 
 // A job that runs once for the checkout (debian, python, ruby, php), and a
-// TypeScript project, past the limit: a timeout skip with an empty shard, not
-// a failed phase.
+// TypeScript project, past the limit: a timeout skip with an empty shard and
+// an issue, not a failed phase.
 it.each([
   {
     repoId: "repo_timeout_debian",
     indexerId: "debian" as const,
     tool: "debian-lsp",
     files: {},
+    issue:
+      "Code intelligence (debian) is missing. The indexer did not end in its time limit.",
   },
   {
     repoId: "repo_timeout_ts",
     indexerId: "typescript" as const,
     tool: "scip-tsrs",
     files: { "tsconfig.json": "{}", "a.ts": "export const a = 1\n" },
+    issue:
+      "TypeScript code intelligence is incomplete: 1 of 1 projects could not be indexed (.). The indexer did not end in its time limit for 1 of them",
   },
 ])(
-  "ends a $indexerId job past its limit as a timeout skip",
-  async ({ repoId, indexerId, tool, files }) => {
+  "ends a $indexerId job past its limit as a timeout skip with an issue",
+  async ({ repoId, indexerId, tool, files, issue }) => {
     const { checkoutPath, env } = await checkoutWith(repoId, tool, "sleep 60\n")
     for (const [name, text] of Object.entries(files))
       await writeFile(join(checkoutPath, name), text)
     const shardPath = `${dirname(checkoutPath)}/main.${indexerId}.scip`
     useSandboxRunner((job) => runInCheckoutSandbox({ ...job, timeoutMs: 1000 }))
+    const info = vi.spyOn(observability.log, "info")
     try {
       const started = Date.now()
       await expect(
@@ -431,7 +451,14 @@ it.each([
           shardPath,
           env,
         }),
-      ).resolves.toEqual({})
+      ).resolves.toEqual({ issue })
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: "codesearch.index.scip.skipped",
+          indexerId,
+          reason: "timeout",
+        }),
+      )
       expect(Date.now() - started).toBeLessThan(30_000)
       expect([...(await readFile(shardPath))]).toEqual([0x0a, 0x00])
       expect(
@@ -442,6 +469,7 @@ it.each([
         ],
       ).toBe("timeout")
     } finally {
+      info.mockRestore()
       useSandboxRunner(runInCheckoutSandbox)
     }
   },
