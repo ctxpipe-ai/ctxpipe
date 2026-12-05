@@ -38,9 +38,16 @@ def cache_answer(out, after, page):
 
 
 def pull(out):
-    """Pull the merge request from its first page of discussions (the listing page)."""
+    """Pull the merge request through the listing: the cached listing page
+    holds its first page of discussions. An error of the list is raised again."""
+    variables = {"after": None, "created": None, "labels": None, "notAuthor": None, "path": PATH, "since": "2026-09-15T00:00:00Z", "until": "2026-12-01T13:00:00Z"}
     node = {"iid": "4962", "discussions": discussions(0, 20, True, "MjQ")}
-    Puller(out, budget=0).merge_request(PATH, node)
+    page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [node]}
+    cache_request(out, MERGE_REQUESTS, variables, {"data": {"project": {"mergeRequests": page}}})
+    puller = Puller(out, budget=0)
+    puller.run_list(("merge_requests", PATH, None), variables["since"], variables["until"], {"created_after": None, "exclude_author": None})
+    if puller.errors:
+        raise RuntimeError(puller.errors[0][1])
     return json.loads((Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab/4962.json").read_text())
 
 
