@@ -414,6 +414,37 @@ jobs:
           preview node 24.22.3-alpine3.24 docker.io/library/node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
           PINS
 
+  # Publishes plugins/ctxpipe to the branch claude-plugin, with the plugin at
+  # the root of that branch. The Claude plugin directory tracks that branch:
+  # the directory rejects a repository whose GitHub archive is larger than
+  # 50 MiB, and the archive of main is larger. Each run adds one commit with
+  # the tree of the plugin folder, and only when that tree changed.
+  plugin_branch:
+    timeout-minutes: 5
+    name: Publish the Claude plugin branch
+    if: github.event_name == 'push'
+    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Commit the plugin folder to the branch claude-plugin
+        run: |
+          branch=claude-plugin
+          tree="$(git rev-parse HEAD:plugins/ctxpipe)"
+          parent=""
+          if git fetch -q --depth 1 origin "$branch"; then
+            if [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree" ]; then
+              echo "The branch $branch already holds this plugin."
+              exit 0
+            fi
+            parent=FETCH_HEAD
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          commit="$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "Publish plugins/ctxpipe from ${GITHUB_SHA}")"
+          git push -q origin "${commit}:refs/heads/${branch}"
+
   release:
     timeout-minutes: 20
     name: Release

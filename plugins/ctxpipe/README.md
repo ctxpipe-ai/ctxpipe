@@ -82,15 +82,16 @@ Direct marketplace installation works from this repository. Public discovery
 requires a separate submission to Anthropic's community Plugin Directory:
 
 - `https://claude.ai/admin-settings/directory/submissions/plugins/new`
-- `https://platform.claude.com/plugins/submit`
 
-After this change is merged, submit the plugin's **main-branch subdirectory**:
+Submit the branch `claude-plugin`, not the folder on `main`:
 
-`https://github.com/ctxpipe-ai/ctxpipe/tree/main/plugins/ctxpipe`
+- Repository: `ctxpipe-ai/ctxpipe@claude-plugin`
+- Plugin path: empty (the plugin is at the root of that branch)
 
-A dedicated repository is not required. Anthropic's community catalogue
-supports `git-subdir` sources and sparsely fetches the plugin directory from a
-monorepo. Do not submit the feature-branch URL.
+The directory rejects a repository whose GitHub archive is larger than 50 MiB,
+and the archive of `main` is larger. On each push to `main`, the deploy
+workflow commits the contents of `plugins/ctxpipe` to the branch
+`claude-plugin`. The directory tracks that branch and scans each new commit.
 
 The submission is an account-owner action, not something this repository can
 perform during build or deployment.
