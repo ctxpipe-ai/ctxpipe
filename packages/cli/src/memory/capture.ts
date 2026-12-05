@@ -56,6 +56,15 @@ const CLASSIFIERS: Array<{
       /\b(should never|must never|shouldn'?t (be|have|need|exist|even))\b/i,
       /\byou should (have|be able|commit|ask|remove|fix|use|merge)\b/i,
       CORRECTION,
+      // A rule that a person states as a fact or a wish, not as a command.
+      // Each cue lists only the verbs that added a rule on the replay; an
+      // open verb kept more false candidates than rules (CTX-1849, step 3).
+      /\b(shouldn'?t|should not) (use|run|require|have|be|need|go|depend|call|touch|change)\b/i,
+      /\b(it|they|this|that) should (be|use|live|have|apply|sit|come|go|run|stay)\b/i,
+      /\b(we|I) (don'?t |do not )?want to (run|keep|use|write|do|get|allow|compare|have|ship|release|publish|deploy)\b/i,
+      /\b(no longer|anymore|already (deleted|removed|retired))\b/i,
+      /\bI allow\b/i,
+      /\b(make sure|ensure) (we|that|all|every|each|it|to)\b/i,
       /\bI didn'?t ask for\b/i,
       /\bwhy (did|do|are) you (ask|add|stop|need)/i,
       /\b(it'?s|that'?s) (a bug|wrong|nonsense|an old instruction|the wrong)\b/i,
