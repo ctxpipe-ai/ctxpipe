@@ -104,22 +104,29 @@ describe("scopeName with more than one writer on one cache", () => {
       child.on("close", (code) => done({ code, output }))
     })
 
-  // A test process and a second task on the same volume can both make the
-  // key. Each process waits until all have started, and then each makes its
-  // scope name at the same time. Each writer must get the key that is on the
-  // disk, and no staged key file is left.
+  // Test files share one cache without the volume lock, so they can make the
+  // key at the same time. Each process says it is ready, and when all are
+  // ready, each makes its scope name at the same time. Each writer must get
+  // the key that is on the disk, and no staged key file is left.
   it("gives each writer the key of the first one", async () => {
     const paths = fileURLToPath(new URL("./paths.ts", import.meta.url))
     for (let round = 0; round < 5; round += 1) {
       const cache = mkdtempSync(join(tmpdir(), "scope-name-"))
       const go = `${cache}.go`
+      const ready = mkdtempSync(join(tmpdir(), "scope-ready-"))
       try {
-        const script = `const { existsSync } = await import("node:fs")
+        const script = `const { existsSync, writeFileSync } = await import("node:fs")
 const { scopeName } = await import(${JSON.stringify(paths)})
+writeFileSync(${JSON.stringify(ready)} + "/" + process.pid, "")
 while (!existsSync(${JSON.stringify(go)})) {}
 console.log(scopeName("org_a", "repo_a", ${JSON.stringify(cache)}))`
-        const runs = Array.from({ length: 8 }, () => bun(script))
-        await new Promise((resolve) => setTimeout(resolve, 1_000))
+        let ended = 0
+        const runs = Array.from({ length: 8 }, () =>
+          bun(script).finally(() => (ended += 1)),
+        )
+        // A child that fails before it is ready ends the wait too.
+        while (readdirSync(ready).length < 8 && ended === 0)
+          await new Promise((resolve) => setTimeout(resolve, 5))
         writeFileSync(go, "")
         const results = await Promise.all(runs)
         const name = createHmac(
@@ -134,6 +141,7 @@ console.log(scopeName("org_a", "repo_a", ${JSON.stringify(cache)}))`
         expect(readdirSync(cache)).toEqual([".scope-key"])
       } finally {
         rmSync(cache, { recursive: true, force: true })
+        rmSync(ready, { recursive: true, force: true })
         rmSync(go, { force: true })
       }
     }

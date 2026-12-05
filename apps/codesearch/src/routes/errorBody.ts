@@ -51,7 +51,7 @@ export const indexTokenDeniedResponse = {
   description: "Access denied: not the index token of the repository",
   content: {
     "application/json": {
-      schema: z.object({ error: z.literal("Access denied") }),
+      schema: z.object({ error: z.literal(tokenDeniedBody.error) }),
     },
   },
 }

@@ -13,11 +13,12 @@ try {
   if (error.code !== "ENOENT") throw error
 }
 const line = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${name}[ \\t]*=(.*)$`, "gm")
-// The last line for the name sets it. Only an empty value, also `""` or
-// `''`, gets a new token: each other text (a `#` too) can be a token that
-// Compose reads, and a new token empties the cache.
+// The last line for the name sets it. Only an empty value gets a new token:
+// nothing, `""` or `''`, each with a comment or not. A `#` right after `=`
+// starts a token that Compose reads, and a new token empties the cache.
 const assigned = [...text.matchAll(line)].at(-1)
-if (!assigned || /^\s*(?:""|'')?\s*$/.test(assigned[1])) {
+const empty = /^\s*(?:(?:""|'')\s*(?:#.*)?|\s#.*)?$/
+if (!assigned || empty.test(assigned[1])) {
   const token = `${name}=${randomBytes(16).toString("hex")}`
   text =
     assigned === undefined

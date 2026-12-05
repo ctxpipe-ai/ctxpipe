@@ -67,6 +67,9 @@ test("sets one token for an empty value in quotes or with spaces", () => {
     'CODESEARCH_DATA_TOKEN=""',
     "CODESEARCH_DATA_TOKEN = ",
     "export CODESEARCH_DATA_TOKEN=''",
+    'CODESEARCH_DATA_TOKEN="" # set at the first start',
+    "CODESEARCH_DATA_TOKEN='' # set at the first start",
+    "CODESEARCH_DATA_TOKEN= # set at the first start",
   ]) {
     const dir = mkdtempSync(join(tmpdir(), "data-token-"))
     writeFileSync(join(dir, ".env"), `${line}\nB=c\n`)
