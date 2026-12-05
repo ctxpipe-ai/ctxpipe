@@ -12,6 +12,7 @@ the activity after T.
   python3 mine_gitlab.py visibility --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py authors --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py labels --scope gitlab-scope.json --out DIR
+  python3 mine_gitlab.py confidential --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py freeze --scope gitlab-scope.json --out DIR
 
 `pull` writes each item to DIR/raw/items/<kind>/<project path with "__">/<iid>.json.
@@ -27,6 +28,9 @@ anonymous reader sees, so a token never adds text that the public cannot read.
 `authors` gives the GitLab login of each handbook commit that the translation
 names (DIR/notes/handbook-commits.json): DIR/handbook-authors.json.
 `labels` writes DIR/labels.json (the label ids of the system notes to titles).
+`confidential` reads the confidential flag of each pulled work item and epic
+again, not from the cache, and writes DIR/confidential.json; the freeze runs
+only when that file is newer than each pulled item.
 `freeze` writes the view at T of each item created at or before T to
 DIR/raw/frozen/ in the same shape, and DIR/raw/frozen/report.json with the
 counts. `translate_gitlab.py` writes the store (the vendor shapes of the store spec)
@@ -110,8 +114,10 @@ MORE_WORK_ITEM_DISCUSSIONS = f"""query($path: ID!, $iid: String!, $after: String
     ... on WorkItemWidgetNotes {{ discussions(first: 30, after: $after) {{ {DISCUSSIONS} }} }} }} }} }} }}"""
 MORE_MR_DISCUSSIONS = f"""query($path: ID!, $iid: String!, $after: String) {{
   project(fullPath: $path) {{ mergeRequest(iid: $iid) {{ discussions(first: 30, after: $after) {{ {DISCUSSIONS} }} }} }} }}"""
-WORK_ITEM_CONFIDENTIAL = """query($path: ID!, $iid: String!) {
-  namespace(fullPath: $path) { workItem(iid: $iid) { confidential } } }"""
+# The confidential flag of up to 100 work items of one project or group, read
+# fresh just before the freeze. An anonymous reader gets no confidential item.
+ITEM_FLAGS = """query($path: ID!, $iids: [String!]) {
+  %s(fullPath: $path) { workItems(first: 100, iids: $iids) { nodes { iid confidential } } } }"""
 # All the children or linked items of a work item, when the list of the item
 # is full (100): the pages of one widget field.
 RELATION_FIELDS = {
@@ -214,7 +220,6 @@ class Puller:
 
     def work_item(self, node):
         path = node["namespace"]["fullPath"]
-        paged = False
         pages = Pages(MAX_ITEM_PAGES)
         for widget in node["widgets"]:
             if widget["type"] == "NOTES" and "discussions" in widget:
@@ -223,28 +228,12 @@ class Puller:
                     data = self.query(MORE_WORK_ITEM_DISCUSSIONS, path=path, iid=node["iid"], after=after)
                     return next(w for w in data["namespace"]["workItem"]["widgets"] if w["type"] == "NOTES")["discussions"]
 
-                discussions = widget["discussions"]
-                paged = discussions["pageInfo"]["hasNextPage"] or any(d["notes"]["pageInfo"]["hasNextPage"] for d in discussions["nodes"])
-                self.complete_discussions(discussions, more, pages)
+                self.complete_discussions(widget["discussions"], more, pages)
         for field, (widget_type, fields) in RELATION_FIELDS.items():
             widget = next((w for w in node["widgets"] if field in w), None)
             if widget and len(widget[field]["nodes"]) >= 100:
-                paged = True
                 widget[field]["nodes"] = self.all_relations(path, node["iid"], MORE_RELATIONS % (widget_type, field, fields), field, pages)
         kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
-        saved = self.target(kind, path, node["iid"])
-        saved = json.loads(saved.read_text()) if saved.exists() else None
-        if saved and saved["updatedAt"] == node["updatedAt"]:
-            # A later run reads the same pages from the cache: keep the flag
-            # that the fresh read gave when the item was saved.
-            node["confidential"] = node["confidential"] or saved["confidential"]
-        elif paged:
-            # A later page can come from a later run than the listing (or another
-            # listing of the item), after the item became confidential: read the
-            # flag again after the last page, not from the cache. An anonymous
-            # reader gets no item (null) when it is confidential.
-            again = (self.query(WORK_ITEM_CONFIDENTIAL, fresh=True, path=path, iid=node["iid"])["namespace"] or {}).get("workItem")
-            node["confidential"] = node["confidential"] or not again or again["confidential"]
         self.save(kind, path, node)
 
     def all_relations(self, path, iid, text, field, pages):
@@ -264,11 +253,8 @@ class Puller:
         self.complete_discussions(node["discussions"], more, Pages(MAX_ITEM_PAGES))
         self.save("merge_requests", path, node)
 
-    def target(self, kind, path, iid):
-        return self.out / "raw" / "items" / kind / path.replace("/", "__") / f"{iid}.json"
-
     def save(self, kind, path, node):
-        target = self.target(kind, path, node["iid"])
+        target = self.out / "raw" / "items" / kind / path.replace("/", "__") / f"{node['iid']}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(node, indent=1))
 
@@ -386,6 +372,34 @@ def jobs_of(scope):
     for labels in scope["epic_labels"]:
         jobs.append(("epics", scope["epic_group"], [labels]))
     return jobs
+
+
+def recheck_confidential(puller):
+    """Read the confidential flag of each pulled work item and epic again, not
+    from the cache: an item can become confidential after the run that pulled
+    it. An item that the anonymous reader no longer gets is confidential. The
+    saved item gets the flag; DIR/confidential.json (written after this step)
+    tells the freeze that the flags are newer than the items."""
+    homes = collections.defaultdict(list)
+    for path in sorted((puller.out / "raw" / "items").glob("*/*/*.json")):
+        if path.parent.parent.name in ("work_items", "epics"):
+            root = "group" if path.parent.parent.name == "epics" else "project"
+            homes[(root, home_of(json.loads(path.read_text())))].append(path)
+    counts = collections.Counter()
+    for (root, home), paths in homes.items():
+        for start in range(0, len(paths), 100):
+            batch = paths[start : start + 100]
+            items = [json.loads(path.read_text()) for path in batch]
+            found = puller.query(ITEM_FLAGS % root, fresh=True, path=home, iids=[item["iid"] for item in items])[root]
+            flags = {node["iid"]: node["confidential"] for node in (found or {"workItems": {"nodes": []}})["workItems"]["nodes"]}
+            for path, item in zip(batch, items):
+                counts["checked"] += 1
+                confidential = item["confidential"] or flags.get(item["iid"], True)
+                if confidential != item["confidential"]:
+                    item["confidential"] = True
+                    path.write_text(json.dumps(item, indent=1))
+                    counts["confidential now (left out)"] += 1
+    return dict(counts)
 
 
 def pull_labels(puller, scope):
@@ -784,6 +798,10 @@ def freeze(out, T, names, exclude_author):
     # A clean folder: an item that a rule now leaves out must not stay from an earlier run.
     shutil.rmtree(out / "raw" / "frozen", ignore_errors=True)
     visibility = json.loads((out / "visibility.json").read_text())
+    checked = out / "confidential.json"
+    newest = max((path.stat().st_mtime for path in items.glob("*/*/*.json")), default=0)
+    if not checked.exists() or checked.stat().st_mtime < newest:
+        raise SystemExit("freeze: run the confidential step after the last pull")
     for path in sorted(items.glob("*/*/*.json")):
         kind = path.parent.parent.name
         item = json.loads(path.read_text())
@@ -811,7 +829,7 @@ def freeze(out, T, names, exclude_author):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["pull", "closure", "visibility", "authors", "labels", "freeze"])
+    parser.add_argument("command", choices=["pull", "closure", "visibility", "authors", "labels", "confidential", "freeze"])
     parser.add_argument("--scope", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--workers", type=int, default=12)
@@ -828,6 +846,8 @@ def main():
     puller = Puller(args.out, args.budget)
     if args.command == "authors":
         return write_json(out / "handbook-authors.json", lambda: pull_authors(puller, out))
+    if args.command == "confidential":
+        return write_json(out / "confidential.json", lambda: recheck_confidential(puller))
     if args.command == "labels":
         return write_json(out / "labels.json", lambda: pull_labels(puller, scope))
     if args.command == "closure":

@@ -1,6 +1,6 @@
 #!/bin/sh
-# The GitLab pull of OrgBench (CTX-1912): pull, closure, labels and visibility,
-# then the freeze. Run it from apps/backend:
+# The GitLab pull of OrgBench (CTX-1912): pull, closure, labels, visibility and
+# confidential, then the freeze. Run it from apps/backend:
 #
 #   sh evals/bench/pull_gitlab.sh SCOPE DIR PIDFILE
 #
@@ -54,7 +54,7 @@ step() {  # step NAME: 0 done, 75 try later, other: error
 for n in $(seq $MAX_RUNS); do
   echo "run $n $(now)"
   rc=0
-  for name in pull closure labels visibility; do
+  for name in pull closure labels visibility confidential; do
     step $name || { rc=$?; break; }
   done
   if [ $rc -eq 0 ]; then

@@ -6,13 +6,15 @@ The client has a budget of 0 requests, so the pull reads only the cache.
 
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import mine_gitlab
-from gitlab_api import GRAPHQL, TryLater
-from mine_gitlab import GROUP_EPICS, MERGE_REQUESTS, MERGE_REQUESTS_BY_IID, MORE_MR_DISCUSSIONS, MORE_WORK_ITEM_DISCUSSIONS, Puller, jobs_of, pull_closure
+from gitlab_api import GRAPHQL
+from mine_gitlab import GROUP_EPICS, MERGE_REQUESTS, MERGE_REQUESTS_BY_IID, MORE_MR_DISCUSSIONS, Puller, jobs_of, pull_closure
 
 PATH = "gitlab-org/charts/gitlab"
 
@@ -88,33 +90,54 @@ class PagingTest(unittest.TestCase):
                 pull(out)
 
 
+class FakeResponse:
+    """The answer of gitlab.com to one request, for a stand-in of urllib.request.urlopen."""
+
+    def __init__(self, body):
+        self.body, self.status, self.headers = json.dumps(body).encode(), 200, {}
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
 class ConfidentialTest(unittest.TestCase):
-    def paged_work_item(self, out):
-        """A work item with two pages of discussions, the second one in the cache."""
-        second = {"type": "NOTES", "discussions": discussions(1, 1, False, None)}
-        cache_request(out, MORE_WORK_ITEM_DISCUSSIONS, {"after": "c1", "iid": "9", "path": PATH}, {"data": {"namespace": {"workItem": {"widgets": [second]}}}})
-        return {
-            "iid": "9",
-            "updatedAt": "2026-11-02T00:00:00Z",
-            "confidential": False,
-            "namespace": {"fullPath": PATH},
-            "workItemType": {"name": "Issue"},
-            "widgets": [{"type": "NOTES", "discussions": discussions(0, 1, True, "c1")}],
-        }
-
-    def test_a_paged_work_item_reads_its_flag_again_from_gitlab(self):
+    def test_the_confidential_step_reads_each_flag_again_and_leaves_out_an_item_gitlab_no_longer_shows(self):
         with tempfile.TemporaryDirectory() as out:
-            with self.assertRaises(TryLater):  # the fresh read needs gitlab.com; the budget is 0
-                Puller(out, budget=0).work_item(self.paged_work_item(out))
+            folder = Path(out) / "raw/items/work_items/gitlab-org__charts__gitlab"
+            folder.mkdir(parents=True)
+            for iid in ("1", "2"):
+                item = {"iid": iid, "confidential": False, "namespace": {"fullPath": PATH}}
+                (folder / f"{iid}.json").write_text(json.dumps(item))
+            asked = []
 
-    def test_a_later_run_keeps_the_flag_of_the_saved_item_and_makes_no_request(self):
+            def gitlab(request, timeout):
+                asked.append(json.loads(request.data)["variables"])
+                # Item 2 became confidential: the anonymous reader no longer gets it.
+                return FakeResponse({"data": {"project": {"workItems": {"nodes": [{"iid": "1", "confidential": False}]}}}})
+
+            with mock.patch("urllib.request.urlopen", gitlab):  # the network, not our code
+                counts = mine_gitlab.recheck_confidential(Puller(out, budget=5))
+            self.assertEqual(asked, [{"iids": ["1", "2"], "path": PATH}])
+            self.assertEqual(counts, {"checked": 2, "confidential now (left out)": 1})
+            flags = {iid: json.loads((folder / f"{iid}.json").read_text())["confidential"] for iid in ("1", "2")}
+            self.assertEqual(flags, {"1": False, "2": True})
+
+    def test_the_freeze_refuses_items_newer_than_the_confidential_step(self):
         with tempfile.TemporaryDirectory() as out:
-            puller = Puller(out, budget=0)
-            target = Path(out) / "raw/items/work_items/gitlab-org__charts__gitlab/9.json"
-            target.parent.mkdir(parents=True)
-            target.write_text(json.dumps({"updatedAt": "2026-11-02T00:00:00Z", "confidential": True}))
-            puller.work_item(self.paged_work_item(out))
-            self.assertTrue(json.loads(target.read_text())["confidential"])
+            folder = Path(out) / "raw/items/work_items/gitlab-org__charts__gitlab"
+            folder.mkdir(parents=True)
+            (Path(out) / "visibility.json").write_text("{}")
+            (Path(out) / "confidential.json").write_text("{}")
+            os.utime(Path(out) / "confidential.json", (1, 1))
+            (folder / "1.json").write_text(json.dumps({"iid": "1", "confidential": False, "namespace": {"fullPath": PATH}}))
+            with self.assertRaisesRegex(SystemExit, "run the confidential step"):
+                mine_gitlab.freeze(out, "2026-10-15T00:00:00Z", {}, None)
 
 
 SCOPE = {
