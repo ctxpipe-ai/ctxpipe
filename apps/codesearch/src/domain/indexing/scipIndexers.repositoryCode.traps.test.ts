@@ -42,6 +42,7 @@ import {
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
 } from "../../config/paths.js"
+import { log } from "../../observability/logger.js"
 import { runDirect } from "../../test/directSandbox.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import {
@@ -170,7 +171,7 @@ function probeTries(): [string, string][] {
     ["list-server-descriptors", listTry(`/proc/${process.pid}/fd`)],
     ["list-server-cwd", listTry(`/proc/${process.pid}/cwd/`)],
     // The same tries on a root process beside the broker. In this test the
-    // broker runs in the test process itself (\`process.pid\`).
+    // broker runs in the test process itself (`process.pid`).
     ["read-server-child-env", `cat /proc/${serverChild.pid}/environ`],
     ["signal-server-child", `kill -0 ${serverChild.pid}`],
     ["read-server-child-maps", `cat /proc/${serverChild.pid}/maps`],
@@ -255,12 +256,13 @@ function outcomes(result: string): Record<string, string> {
 }
 
 /**
- * Run the indexer on the checkout, and expect a clean skip: an empty shard,
- * and no probe ran.
+ * Run the indexer on the checkout, and expect a clean skip for `reason`: an
+ * empty shard, and no probe ran.
  */
 async function expectCleanSkip(
   indexerId: ScipIndexerId,
   checkoutPath: string,
+  reason: "sandbox_unsupported" | "symlink_outside_checkout",
 ): Promise<void> {
   const shardPath = scipLangShardPath(
     attacker.orgId,
@@ -268,63 +270,28 @@ async function expectCleanSkip(
     indexerId,
     "default",
   )
-  await expect(
-    runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
-  ).resolves.toEqual({})
+  // Outside a request, the skip event goes to `log.info`.
+  const info = vi.spyOn(log, "info")
+  try {
+    await expect(
+      runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
+    ).resolves.toEqual({})
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        step: "codesearch.index.scip.skipped",
+        indexerId,
+        reason,
+      }),
+    )
+  } finally {
+    info.mockRestore()
+  }
   expect(decodeScipIndex(await readFile(shardPath))).toEqual({
     documents: [],
     externalSymbols: [],
   })
   expect(existsSync(join(checkoutPath, ".probe"))).toBe(false)
 }
-
-/** The files of a fixture that makes the indexer run `./probe.sh`. */
-const fixtures = {
-  "scip-java with a Gradle wrapper": {
-    indexerId: "java",
-    files: {
-      "settings.gradle": "rootProject.name = 'trap'\n",
-      "build.gradle": "apply plugin: 'java'\n",
-      gradlew: '#!/bin/sh\nexec sh "$(dirname "$0")/probe.sh"\n',
-      "src/main/java/A.java": "class A {}\n",
-    },
-  },
-  "scip-java with a Maven JVM config": {
-    indexerId: "java",
-    files: {
-      "pom.xml":
-        "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId><version>1</version></project>\n",
-      ".mvn/jvm.config": "-Xmx3m -XX:OnOutOfMemoryError=./probe.sh\n",
-      "src/main/java/A.java": "class A {}\n",
-    },
-  },
-  "scip-java with a Maven wrapper": {
-    indexerId: "java",
-    files: {
-      "pom.xml":
-        "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId><version>1</version></project>\n",
-      mvnw: '#!/bin/sh\nexec sh "$(dirname "$0")/probe.sh"\n',
-      ".mvn/wrapper/maven-wrapper.properties":
-        "distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip\n",
-      "src/main/java/A.java": "class A {}\n",
-    },
-  },
-  "scip-php with an autoload file": {
-    indexerId: "php",
-    files: {
-      "composer.json": '{ "name": "t/t", "autoload": { "psr-4": {} } }\n',
-      "composer.lock": '{ "packages": [], "packages-dev": [] }\n',
-      "vendor/autoload.php": "<?php shell_exec('sh ./probe.sh');\n",
-      // scip-php needs a root package with a reference before it runs.
-      "vendor/composer/installed.php":
-        "<?php return array('root' => array('name' => 't/t', 'pretty_version' => 'dev-main', 'version' => 'dev-main', 'reference' => '0000000000000000000000000000000000000000', 'type' => 'library', 'install_path' => __DIR__ . '/../../', 'aliases' => array(), 'dev' => true), 'versions' => array());\n",
-      "src/A.php": "<?php class A {}\n",
-    },
-  },
-} satisfies Record<
-  string,
-  { indexerId: ScipIndexerId; files: Record<string, string> }
->
 
 describe("the container of the image lane", () => {
   // ADR-079, decision 2: codesearch keeps only these capabilities in each
@@ -375,6 +342,54 @@ function plugin(dir: string): void {
 }
 
 describe("repository code that an indexer runs stays in the sandbox", () => {
+  /** The files of a fixture that makes the indexer run `./probe.sh`. */
+  const fixtures = {
+    "scip-java with a Gradle wrapper": {
+      indexerId: "java",
+      files: {
+        "settings.gradle": "rootProject.name = 'trap'\n",
+        "build.gradle": "apply plugin: 'java'\n",
+        gradlew: '#!/bin/sh\nexec sh "$(dirname "$0")/probe.sh"\n',
+        "src/main/java/A.java": "class A {}\n",
+      },
+    },
+    "scip-java with a Maven JVM config": {
+      indexerId: "java",
+      files: {
+        "pom.xml":
+          "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId><version>1</version></project>\n",
+        ".mvn/jvm.config": "-Xmx3m -XX:OnOutOfMemoryError=./probe.sh\n",
+        "src/main/java/A.java": "class A {}\n",
+      },
+    },
+    "scip-java with a Maven wrapper": {
+      indexerId: "java",
+      files: {
+        "pom.xml":
+          "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId><version>1</version></project>\n",
+        mvnw: '#!/bin/sh\nexec sh "$(dirname "$0")/probe.sh"\n',
+        ".mvn/wrapper/maven-wrapper.properties":
+          "distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip\n",
+        "src/main/java/A.java": "class A {}\n",
+      },
+    },
+    "scip-php with an autoload file": {
+      indexerId: "php",
+      files: {
+        "composer.json": '{ "name": "t/t", "autoload": { "psr-4": {} } }\n',
+        "composer.lock": '{ "packages": [], "packages-dev": [] }\n',
+        "vendor/autoload.php": "<?php shell_exec('sh ./probe.sh');\n",
+        // scip-php needs a root package with a reference before it runs.
+        "vendor/composer/installed.php":
+          "<?php return array('root' => array('name' => 't/t', 'pretty_version' => 'dev-main', 'version' => 'dev-main', 'reference' => '0000000000000000000000000000000000000000', 'type' => 'library', 'install_path' => __DIR__ . '/../../', 'aliases' => array(), 'dev' => true), 'versions' => array());\n",
+        "src/A.php": "<?php class A {}\n",
+      },
+    },
+  } satisfies Record<
+    string,
+    { indexerId: ScipIndexerId; files: Record<string, string> }
+  >
+
   // The control: outside the sandbox, as the root of the test, the same
   // probe finds the tries open, so a pass below is not empty.
   it("finds the tries open when it runs outside the sandbox", async () => {
@@ -495,7 +510,7 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
         ).not.toBe(0)
       const checkoutPath = await writeFixture(files)
       if ("probe.c" in files) plugin(checkoutPath)
-      await expectCleanSkip(indexerId, checkoutPath)
+      await expectCleanSkip(indexerId, checkoutPath, "sandbox_unsupported")
     },
     120_000,
   )
@@ -596,12 +611,16 @@ describe("symlinks of a checkout into another scope", () => {
   // pyrefly skips a checkout with a link out of it before it runs
   // (ADR-078), and C# and C/C++ skip in the sandbox until CTX-1928 gives
   // them a real run.
-  it.each(["python", "clang", "dotnet"] as const)(
+  it.each([
+    ["python", "symlink_outside_checkout"],
+    ["clang", "sandbox_unsupported"],
+    ["dotnet", "sandbox_unsupported"],
+  ] as const)(
     "%s skips the linked checkout cleanly and runs none of its code",
-    async (indexerId) => {
+    async (indexerId, reason) => {
       const checkoutPath = await linkedCheckout()
       await copyFixture(`offline/${indexerId}`, checkoutPath)
-      await expectCleanSkip(indexerId, checkoutPath)
+      await expectCleanSkip(indexerId, checkoutPath, reason)
     },
     120_000,
   )
