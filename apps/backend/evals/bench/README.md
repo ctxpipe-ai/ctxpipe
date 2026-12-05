@@ -28,6 +28,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `stack.sh`, `stack.yaml`, `hydrate-twin.ts`, `index-repos.ts` | The bench stack: the stores of the CTX arm on this host with the twin hydrated and its repositories indexed once, and the backends of checkouts on them (see [The bench stack](#the-bench-stack)). |
 | `requirements.in`, `requirements.txt` | The pinned Harbor release, and its lock with hashes (`uv pip compile --generate-hashes requirements.in`). |
 | `tasks/zulip-v2/`, `tasks/zulip-v1/` | The task sets of the Zulip twin (CTX-1664): one Harbor task folder for each task, and the manifest `dataset.json`. v1 is frozen. See [The Zulip task sets](#the-zulip-task-sets). |
+| `tasks/flink-v1/` | The task set of the Flink twin ([CTX-1911](https://linear.app/ctxpipe/issue/CTX-1911)): the same layout as `tasks/zulip-v2/`. See [The Flink task set](#the-flink-task-set). |
 | `zulip-v2-excluded.json`, `zulip-v1-excluded.json` | The tasks that an ORACLE run or a review removed, with the reason of each. |
 | `mine_zulip.py` | The miner of the candidate tasks of the Zulip twin. |
 | `mine_flink.py` | The miner of the decision-trail candidates of the Flink twin: a Jira issue, a dev@ thread or a pull request after T, and the pre-T records that it links (Jira, wiki, mail threads, pull requests) with one more link hop. It reads only local files. The vendor URL of each record comes from the `urls` and `refs` of the `flink-v1` twin. |
@@ -151,7 +152,7 @@ Before the panel judges, `judge` changes the citations of each arm to source URL
 
 ## The Flink task set
 
-`tasks/flink-v1/` holds the T5 tasks of the Flink twin (CTX-1911, twin `flink-v1` of `arms.json`: the context repo at `5aaf0d86`, T = 2026-09-15T00:00:00Z). The tasks have the layout and the `dataset.json` of `tasks/zulip-v2/`. The people keep their real public logins (`publicLogins`).
+`tasks/flink-v1/` holds the T5 tasks of the Flink twin ([CTX-1911](https://linear.app/ctxpipe/issue/CTX-1911), twin `flink-v1` of `arms.json`: the context repo at `5aaf0d86`, T = 2026-09-15T00:00:00Z). The tasks have the layout and the `dataset.json` of `tasks/zulip-v2/`. The people keep their real public logins (`publicLogins`).
 
 The set of 2026-12-02 came from the first 100 of the 234 trails of `mine_flink.py`: the drafter refused 20, 2 had a leak, the panel removed 14, the probe removed 3, the T5 quota of 60 removed 1, and the headroom check removed 5 (`dropped.headroom`). 55 tasks stayed: 39 `dev`, 10 `holdout` and 6 `sealed`. The sealed tasks are only in the private folder `sealed` of the twin. The model calls of the steps cost $10.33 (`spentUsd` of `dataset.json`).
 
