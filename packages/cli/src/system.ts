@@ -16,29 +16,53 @@ import {
   sep,
 } from "node:path"
 
+/** How long an agent CLI may take to answer `--version`. */
+export const PROBE_TIMEOUT_MS = 5_000
+
+const probes = new Map<string, "found" | "missing" | "no-answer">()
+
 /**
- * The result of `COMMAND --version`: `found`, `missing`, or `no-answer` when
- * the command ran but did not answer in 5 s. A broken install of an agent CLI
- * can wait forever, so the probe stops it: a command that ran exists.
+ * The result of `COMMAND --version`, once for each command in a process:
+ * `found`, `missing`, or `no-answer` when the command ran but did not answer
+ * in time. A broken install of an agent CLI can wait forever, so the probe
+ * stops it.
  */
 export function probeCommand(
   command: string,
 ): "found" | "missing" | "no-answer" {
   if (!command) return "missing"
+  const known = probes.get(command)
+  if (known) return known
   const result = spawnSync(command, ["--version"], {
     encoding: "utf8",
     stdio: "ignore",
-    timeout: 5_000,
+    timeout: PROBE_TIMEOUT_MS,
     killSignal: "SIGKILL",
   })
   const code = (result.error as NodeJS.ErrnoException | undefined)?.code
-  if (code === "ENOENT") return "missing"
-  if (code === "ETIMEDOUT") return "no-answer"
-  return result.status === 0 || result.status === 1 ? "found" : "missing"
+  const probe =
+    code === "ENOENT"
+      ? "missing"
+      : code === "ETIMEDOUT"
+        ? "no-answer"
+        : result.status === 0 || result.status === 1
+          ? "found"
+          : "missing"
+  probes.set(command, probe)
+  return probe
 }
 
+/** True when the command is installed: it answered, or it ran and did not answer. */
 export function commandExists(command: string): boolean {
   return probeCommand(command) !== "missing"
+}
+
+/**
+ * True when the command answered `--version`, so the CLI can run it. A
+ * command that did not answer would hang the CLI.
+ */
+export function commandAnswers(command: string): boolean {
+  return probeCommand(command) === "found"
 }
 
 export function openBrowser(url: string): boolean {

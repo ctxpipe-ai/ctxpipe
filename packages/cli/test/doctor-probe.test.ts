@@ -9,15 +9,20 @@ import { describe, expect, it } from "vitest"
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "..")
 const bin = join(pkgRoot, "bin", "ctxpipe.js")
 
-describe("ctxpipe doctor with an agent CLI that does not answer --version", () => {
-  it("ends, lists the agent, and says that its probe did not answer", () => {
-    // A stand-in `codex` that never answers, as a broken install can do. The
-    // PATH holds only it, so each other agent is missing on any host.
-    const dir = mkdtempSync(join(tmpdir(), "ctxpipe-hung-agent-"))
+// A PATH with only a stand-in `codex` that never answers, as a broken install
+// can do. Each other agent is then missing on any host.
+function hungCodex(): string {
+  const dir = mkdtempSync(join(tmpdir(), "ctxpipe-hung-agent-"))
+  writeFileSync(join(dir, "codex"), "#!/bin/sh\nexec /bin/sleep 60\n", {
+    mode: 0o755,
+  })
+  return dir
+}
+
+describe("an agent CLI that does not answer --version", () => {
+  it("doctor ends, lists the agent, and says that its probe did not answer", () => {
+    const dir = hungCodex()
     try {
-      writeFileSync(join(dir, "codex"), "#!/bin/sh\nexec /bin/sleep 60\n", {
-        mode: 0o755,
-      })
       const started = Date.now()
       const out = execFileSync(process.execPath, [bin, "doctor", "--json"], {
         encoding: "utf8",
@@ -37,6 +42,34 @@ describe("ctxpipe doctor with an agent CLI that does not answer --version", () =
       })
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  }, 40_000)
+
+  it("mcp add shows the agent's command and does not run it", () => {
+    const dir = hungCodex()
+    const home = mkdtempSync(join(tmpdir(), "ctxpipe-home-"))
+    try {
+      const out = execFileSync(
+        process.execPath,
+        [bin, "mcp", "add", "--scope", "user", "--client", "codex"].concat([
+          "--dry-run",
+          "--json",
+          "--non-interactive",
+        ]),
+        {
+          encoding: "utf8",
+          cwd: pkgRoot,
+          env: { ...process.env, PATH: dir, HOME: home },
+          timeout: 30_000,
+        },
+      )
+      expect(JSON.parse(out)).toEqual({
+        status: "dry-run",
+        operations: ["show Codex MCP add command"],
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
     }
   }, 40_000)
 })

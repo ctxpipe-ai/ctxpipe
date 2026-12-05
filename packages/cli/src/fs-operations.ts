@@ -199,7 +199,13 @@ export function applyOperation(op: Operation): ApplyOperationResult {
       encoding: "utf8",
       stdio: "pipe",
       env: op.env ? { ...process.env, ...op.env } : undefined,
+      timeout: 60_000,
+      killSignal: "SIGKILL",
     })
+    if (
+      (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
+    )
+      throw new Error(`${op.command.join(" ")} did not end in 60 s`)
     if (result.status !== 0) {
       throw new Error(
         `${op.command.join(" ")} failed: ${result.stderr || result.stdout}`,

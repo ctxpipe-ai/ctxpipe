@@ -44,11 +44,14 @@ describe("CLI help and argv", () => {
   })
 
   it("doctor --json still prints environment diagnostics", () => {
-    // A PATH with only Node: doctor then probes no agent CLI of the host.
+    // An empty PATH: doctor then probes no agent CLI of the host.
     const out = execFileSync(process.execPath, [bin, "doctor", "--json"], {
       encoding: "utf8",
       cwd: pkgRoot,
-      env: { ...process.env, PATH: dirname(process.execPath) },
+      env: {
+        ...process.env,
+        PATH: mkdtempSync(join(tmpdir(), "ctxpipe-path-")),
+      },
     })
     const data = JSON.parse(out) as { package?: string; node?: string }
     expect(data.package).toBe("ctxpipe")

@@ -41,7 +41,7 @@ import {
 import { planHostMemory } from "./memory/host-memory.js"
 import { buildMemoryUpgradeOperations } from "./memory/upgrade.js"
 import { promptConfirm, promptInitWizard, promptMcpWizard } from "./prompts.js"
-import { commandExists, probeCommand } from "./system.js"
+import { commandAnswers, PROBE_TIMEOUT_MS, probeCommand } from "./system.js"
 import {
   brandName,
   describeAppliedItem,
@@ -147,7 +147,7 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
   const memoryEnabled = answers.memory === true
   const mcpAuth = answers.mcp ? resolveMcpAuthMode(answers.auth) : "oauth"
 
-  const context = createOperationContext({ commandExists })
+  const context = createOperationContext({ commandExists: commandAnswers })
   const ctxpipeConfig = buildCtxpipeConfigOperation({
     baseUrl: answers.baseUrl,
     org,
@@ -305,7 +305,7 @@ export async function runMcpAdd(opts: McpAddRunOpts): Promise<void> {
     baseUrl: values.baseUrl,
     scope,
     auth: mcpAuth,
-    context: createOperationContext({ commandExists }),
+    context: createOperationContext({ commandExists: commandAnswers }),
   })
   // mcp add does not toggle memory; users opt-in through `ctxpipe memory init`.
 
@@ -334,7 +334,7 @@ export function runDoctor(opts: { json: boolean }): void {
       .filter(([, probe]) => probe === "no-answer")
       .map(([client]) => [
         client,
-        "The --version probe did not answer in 5 s.",
+        `The --version probe did not answer in ${PROBE_TIMEOUT_MS / 1_000} s.`,
       ]),
   ) as Partial<Record<Client, string>>
   const data = {
