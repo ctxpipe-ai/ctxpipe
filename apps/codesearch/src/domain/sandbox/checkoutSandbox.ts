@@ -374,9 +374,9 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
  * all jobs of the container share, and RSS does not count a file there. A
  * file that a process maps counts twice, so the limit is only stricter.
  *
- * The wrapper starts a scratch job only when /dev/shm holds no entry of
- * another uid or of root, and only one SCIP job runs at a time, so each page
- * and inode in use there is of this job. The counts of the file system also
+ * The wrapper starts a scratch job only when /dev/shm is empty, and only
+ * one SCIP job runs at a time, so each page and inode in use there is of
+ * this job. The counts of the file system also
  * hold a file that is removed but still open, and a file with no name, which
  * no listing shows. An empty file has no pages, but its inode is memory of
  * the container too, so more than 4096 inodes end the job as its memory

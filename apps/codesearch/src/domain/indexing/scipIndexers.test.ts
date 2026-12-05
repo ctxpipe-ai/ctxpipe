@@ -84,9 +84,11 @@ function writeFiles(root: string, files: Record<string, string>): void {
   }
 }
 
-// The process spans record the Node heap and the RSS limit of each indexer.
+// The issue of a C or C++ checkout with no compilation database.
 const CLANG_GAP =
   "C and C++ code intelligence is missing. The repository has no compile_commands.json file at its root, which scip-clang needs."
+
+// The process spans record the Node heap and the RSS limit of each indexer.
 const exporter = new InMemorySpanExporter()
 const provider = new NodeTracerProvider({
   spanProcessors: [new SimpleSpanProcessor(exporter)],

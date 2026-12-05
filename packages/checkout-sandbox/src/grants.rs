@@ -25,9 +25,9 @@
 //! - `scratch`: [`SCRATCH_DIR`], a folder that all jobs of the container
 //!   share, with the few rights that the wrapper gives it (CTX-1928). It is
 //!   given once. Only a SCIP job gets it, and only one SCIP job runs at a
-//!   time. The wrapper starts the job only when the folder holds no entry of
-//!   another uid or of root. The reaper removes each entry of the job uid in
-//!   this folder before the uid is free again.
+//!   time. The wrapper starts the job only when the folder is empty. The
+//!   reaper removes each entry of the job uid in this folder before the uid
+//!   is free again.
 //! - `env`: a `NAME=value` variable of the job. The job gets only these
 //!   variables, never the env of the broker.
 //!
