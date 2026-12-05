@@ -7,15 +7,19 @@ import { stringify } from "yaml"
 
 import { measuredGitFetch } from "../../services/git/fetch-bytes.js"
 import { workspaceRelativePath } from "../../services/git/root-folder.js"
+import { joinAreaSource } from "./area-file.js"
 import { parseYamlObject, splitFrontMatter } from "./front-matter.js"
 import {
+  AREA_PATH,
   disallowedPathReason,
+  fileSources,
   HOST_FIELDS,
   type PatchRejection,
   type PatchRule,
   type PatchStepInput,
   type PatchStepResult,
   readBlobs,
+  sourceIdentity,
   validatePatchStep,
 } from "./patch-validator.js"
 import { runGit } from "./run-git.js"
@@ -72,6 +76,13 @@ export type WithheldFile = { path: string; rules: PatchRule[] }
  * can keep it.
  */
 type WithheldReason = { rule: PatchRule; reason: string; files: number }
+
+/**
+ * A rule (`rule` is its topic key) or a note (null) of the run that a shared
+ * area file could not take at the publish join (CTX-1796). `limit` is the
+ * limit of the file that left it out: `60 rules`, `100 notes`, or `63 KiB`.
+ */
+type AreaLeftOut = { path: string; limit: string; rule: string | null }
 
 /** The broker refused the job. Do not retry the same job. */
 export class IngestRefRefusedError extends Error {
@@ -399,6 +410,9 @@ export async function pushIngestAssemble(input: {
         pinnedRevision: input.pinnedRevision,
         tree,
         conflicts,
+        // Each version is a file of this source: a join would keep only
+        // the evidence of the last shard.
+        joinSharedAreas: false,
         bundle: input.commit.bundle,
         merge: input.semanticMerge,
         rootPath,
@@ -437,8 +451,9 @@ export async function pushIngestAssemble(input: {
  * keeps its version on `current`, and the other files publish (CTX-1081).
  * Each other path is the run's file, which passed the validator in its
  * step. Returns the files and deletes from `current`, the withheld files
- * with the validator rule that rejected each, and each rule and reason of
- * the withheld files with its count of files.
+ * with the validator rule that rejected each, each rule and reason of
+ * the withheld files with its count of files, and each rule or note that
+ * a shared area file could not take.
  */
 export async function mergeIngestPublish(input: {
   runId: string
@@ -456,6 +471,7 @@ export async function mergeIngestPublish(input: {
   deletePaths: string[]
   withheld: WithheldFile[]
   withheldReasons: WithheldReason[]
+  areaLeftOut: AreaLeftOut[]
 }> {
   return withScratchRepository(async (repoDir) => {
     await fetchCommits(
@@ -515,17 +531,20 @@ export async function mergeIngestPublish(input: {
       .trim()
     const withheldFiles: WithheldFile[] = []
     const withheldReasons: WithheldReason[] = []
+    const areaLeftOut: AreaLeftOut[] = []
     if (conflicts.length) {
       const merged = await mergeConflicts(repoDir, {
         pinnedRevision: input.pinnedRevision,
         tree,
         conflicts,
+        joinSharedAreas: true,
         bundle: input.bundle,
         merge: input.semanticMerge,
         // The publish reads whole-repository paths.
         rootPath: "",
       })
       tree = merged.tree
+      areaLeftOut.push(...merged.areaLeftOut)
       const rulesOf = new Map<string, Set<PatchRule>>()
       const byReason = new Map<
         string,
@@ -574,7 +593,13 @@ export async function mergeIngestPublish(input: {
             },
       )
     }
-    return { files, deletePaths, withheld: withheldFiles, withheldReasons }
+    return {
+      files,
+      deletePaths,
+      withheld: withheldFiles,
+      withheldReasons,
+      areaLeftOut,
+    }
   })
 }
 
@@ -1084,13 +1109,18 @@ export type IngestConflictResolver = (
 /**
  * Resolve the paths that more than one shard changes, one round for each
  * further version: round `n` merges version `n` into the result so far.
+ * With `joinSharedAreas`, the host joins an area file that another source
+ * shares (`joinAreaSource`), and it rejects the file when the source does
+ * not join. `areaLeftOut` has each rule or note that a join left out. The
+ * model merges each other path.
  * Then the patch validator checks the merged files as one step on `tree`
- * (the pinned revision plus the other shards' ops). A model wrote them, so
- * they get the same checks as a step's files. The merged files get the
- * host fields of the file on the step's base, and the validator stamps them
- * again. Returns the validated tree and the rejections. A rejected file
- * keeps its version on `tree`; the caller decides whether a rejection
- * refuses the job or withholds the file.
+ * (the pinned revision plus the other shards' ops). The model or the join
+ * wrote them from the text of more than one run, so they get the same
+ * checks as a step's files. The merged files get the host fields of the
+ * file on the step's base, and the validator stamps them again. Returns
+ * the validated tree and the rejections. A rejected file keeps its version
+ * on `tree`; the caller decides whether a rejection refuses the job or
+ * withholds the file.
  */
 async function mergeConflicts(
   repoDir: string,
@@ -1098,13 +1128,18 @@ async function mergeConflicts(
     pinnedRevision: string
     tree: string
     conflicts: Array<{ path: string; versions: Array<string | null> }>
+    joinSharedAreas: boolean
     bundle: string
     merge: NonNullable<
       Parameters<typeof pushIngestAssemble>[0]["semanticMerge"]
     >
     rootPath: string
   },
-): Promise<{ tree: string; rejections: PatchRejection[] }> {
+): Promise<{
+  tree: string
+  rejections: PatchRejection[]
+  areaLeftOut: AreaLeftOut[]
+}> {
   const text = async (spec: string | null) =>
     spec === null
       ? null
@@ -1118,17 +1153,49 @@ async function mergeConflicts(
       await text(`${input.pinnedRevision}:${conflict.path}`).catch(() => null),
     )
   }
+  const source = sourceIdentity(input.merge.sourcePath)
+  const rejections: PatchRejection[] = []
+  const areaLeftOut: AreaLeftOut[] = []
+  // The area files that the source does not join: each keeps its version
+  // on `tree`.
+  const refusedAreaPaths = new Set<string>()
   for (let round = 1; ; round++) {
-    const open = input.conflicts.filter((c) => c.versions.length > round)
+    const open = input.conflicts.filter(
+      (c) => c.versions.length > round && !refusedAreaPaths.has(c.path),
+    )
     if (!open.length) break
     const asked: IngestMergeConflict[] = []
-    for (const conflict of open)
+    for (const conflict of open) {
+      const mergedSoFar = current.get(conflict.path) ?? null
+      const incoming = await text(conflict.versions[round] ?? null)
+      // An area file that another source shares: the host joins the
+      // evidence of this source with no model (concept section 5.3).
+      const path = workspaceRelativePath(input.rootPath, conflict.path) ?? ""
+      const joined =
+        input.joinSharedAreas &&
+        mergedSoFar !== null &&
+        AREA_PATH.test(path) &&
+        fileSources(mergedSoFar).some((s) => s !== source)
+          ? joinAreaSource({ current: mergedSoFar, incoming, source })
+          : undefined
+      if (joined && "refused" in joined) {
+        rejections.push({ path, rule: "shared_file", reason: joined.refused })
+        refusedAreaPaths.add(conflict.path)
+        continue
+      }
+      if (joined) {
+        for (const item of joined.leftOut) areaLeftOut.push({ path, ...item })
+        current.set(conflict.path, joined.text)
+        continue
+      }
       asked.push({
         path: conflict.path,
         base: base.get(conflict.path) ?? null,
-        current: current.get(conflict.path) ?? null,
-        incoming: await text(conflict.versions[round] ?? null),
+        current: mergedSoFar,
+        incoming,
       })
+    }
+    if (!asked.length) continue
     const resolved = await input.merge.resolve(asked)
     const paths = new Set(resolved.map((file) => file.path))
     if (
@@ -1156,11 +1223,11 @@ async function mergeConflicts(
   }
   const groups = new Map<string | undefined, typeof input.conflicts>()
   for (const conflict of input.conflicts) {
+    if (refusedAreaPaths.has(conflict.path)) continue
     const root = await rootOf(conflict)
     groups.set(root, [...(groups.get(root) ?? []), conflict])
   }
   let tree = input.tree
-  const rejections: PatchRejection[] = []
   for (const [root, conflicts] of groups) {
     const baseCommit = (
       await runGit(
@@ -1232,7 +1299,7 @@ async function mergeConflicts(
       await rm(stagedDir, { recursive: true, force: true })
     }
   }
-  return { tree, rejections }
+  return { tree, rejections, areaLeftOut }
 }
 
 /**

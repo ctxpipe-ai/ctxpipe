@@ -373,6 +373,61 @@ describe("document selection (concept 5.4)", () => {
       "readme packages/api/README.md",
     ])
   })
+
+  it("lists the guides of docs folders, the guides that most likely state rules first, in at most 256 KiB", () => {
+    const text = (bytes: number) => `# Guide\n${"x".repeat(bytes)}\n`
+    const repo = source("guides", [
+      {
+        days: 10,
+        files: {
+          "docs/contributing/code-style.md": text(10_000),
+          "docs/contributing/how-we-talk.md": text(10_000),
+          "docs/processes/api-design.md": text(10_000),
+          "handbook/onboarding.md": text(10_000),
+          "docs/development/testing.md": text(10_000),
+          "docs/development/setup.md": text(60_000),
+          // Larger than the 64 KiB that the agent reads.
+          "docs/guides/part-1.md": text(70_000),
+          "docs/guides/part-2.md": text(70_000),
+          "docs/guides/part-3.md": text(70_000),
+          "docs/guides/part-4.md": text(70_000),
+          "docs/api-guidelines.md": text(10_000),
+          // Not a guide: no guide folder and no rule word, or no docs folder.
+          "docs/tutorials/first-app.md": text(10),
+          "notes/code-style.md": text(10),
+          "docs/contributing/diagram.png": text(10),
+          "node_modules/x/docs/contributing/style.md": text(10),
+        },
+      },
+    ])
+    const { documents, skipped } = documentsScript(repo.dir, [
+      { path: "." },
+    ]) as {
+      documents: Array<{ path: string; class: string }>
+      skipped: Array<{ path: string | null; reason: string }>
+    }
+    // The folders of rules, then of processes, then the other docs; in each,
+    // a name with a rule word first. The guides that the budget cannot take
+    // stay out, and a smaller guide after them fills the rest.
+    expect(documents.map((d) => `${d.class} ${d.path}`)).toEqual([
+      "guide docs/contributing/code-style.md",
+      "guide docs/contributing/how-we-talk.md",
+      "guide docs/processes/api-design.md",
+      "guide handbook/onboarding.md",
+      "guide docs/development/testing.md",
+      "guide docs/development/setup.md",
+      "guide docs/guides/part-1.md",
+      "guide docs/guides/part-2.md",
+      "guide docs/api-guidelines.md",
+    ])
+    expect(skipped).toEqual(
+      ["docs/guides/part-3.md", "docs/guides/part-4.md"].map((path) => ({
+        path,
+        reason:
+          "The guides fill at most 256 KiB of read bytes, so this guide was left out",
+      })),
+    )
+  })
 })
 
 // ---- the skill on a shared context repository --------------------------------

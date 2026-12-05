@@ -3,6 +3,10 @@
 // comparison. The host validator (apps/backend/src/domain/ingestion/
 // area-file.ts) reads the same format; a test runs both on one file.
 //
+// The host also joins a source into a shared file at publish with
+// `joinSource` (`joinAreaSource` in area-file.ts): areas-lib.d.mts declares
+// the exports that the host uses.
+//
 // Format (a rule is one bullet; its facts are two-space sub-bullets):
 //   # <title>
 //   ## Summary          one paragraph
@@ -12,6 +16,8 @@
 //                         - source `<url>`, inferred from `<pattern>`: `<path>`, ...
 //   ## Repository notes - `<url>`: <text>
 //   ## Being replaced   rules, in the same form as Rules
+
+import { STEP_LIMITS } from "../../bin/stage-lib.mjs"
 
 /** About 20 area slugs. A new area outside this list needs the same five rules. */
 export const SEED_AREAS = [
@@ -42,6 +48,8 @@ export const MIN_NEW_AREA_RULES = 5
 /** The limits of the host format of an area file (`area-file.ts`). */
 export const MAX_RULES = 60
 export const MAX_NOTES = 100
+/** The validator adds host fields of at most 1 KiB to a file. */
+const MAX_JOINED_BYTES = STEP_LIMITS.fileBytes - 1024
 /** An area file of another source agrees at this share, or more, when no core rule conflicts. */
 export const SAME_SHARE = 0.7
 /** Below this share of agreeing rules, the practice is significantly different. */
@@ -280,6 +288,105 @@ export function renderAreaFile(front, area, human = []) {
     parts.push(`## Being replaced\n\n${replaced.map(ruleLines).join("\n\n")}`)
   const tail = human.length ? `\n${human.join("\n\n")}\n` : ""
   return `${front}\n${parts.join("\n\n")}\n${tail}`
+}
+
+/** The rules and notes of an area without `source`, and without a rule that has no evidence left. */
+export function withoutSource(area, source) {
+  const rules = []
+  for (const rule of area.rules) {
+    const sources = new Map(rule.sources)
+    sources.delete(source)
+    if (sources.size) rules.push({ ...rule, sources })
+  }
+  return { rules, notes: area.notes.filter((n) => n.source !== source) }
+}
+
+/**
+ * Join the rules and notes of `source` into an area file (concept section
+ * 5.3). The skill script uses it in a step, and the host uses it at publish
+ * (`joinAreaSource` in area-file.ts), so the two give the same file.
+ *
+ * `file` is { front, area, human }, as `parseAreaFile` gives it. `rules`
+ * are rules in the form of the file; each has the evidence of `source`.
+ * `notes` are note texts. With `keep`, the rules and notes that `source`
+ * has in the file stay; without it, they go first. A rule whose topic key
+ * the file has joins that rule. If the value or the section is different,
+ * the rule becomes a note.
+ *
+ * Returns { text, leftOut }. `leftOut` has one { limit, rule } for each
+ * rule or note that the file cannot take: `limit` is `60 rules`,
+ * `100 notes`, or `63 KiB`, and `rule` is the topic key of the rule, or
+ * null for a note. The rules and notes that the file had stay. `text` is
+ * null when the file is larger than 63 KiB with the evidence of `source`
+ * only: then the file must not change.
+ */
+export function joinSource({ file, source, rules, notes, keep = false }) {
+  const rest = keep
+    ? {
+        rules: file.area.rules.map((r) => ({
+          ...r,
+          sources: new Map(r.sources),
+        })),
+        notes: file.area.notes,
+      }
+    : withoutSource(file.area, source)
+  const joined = { rules: rest.rules, notes: [...rest.notes] }
+  const added = [] // the new rules and notes, in the order of the file
+  const leftOut = []
+  const addNote = (text) => {
+    if (joined.notes.some((n) => n.source === source && n.text === text)) return
+    if (joined.notes.length >= MAX_NOTES) {
+      leftOut.push({ limit: `${MAX_NOTES} notes`, rule: null })
+      return
+    }
+    const note = { source, text }
+    joined.notes.push(note)
+    added.push({ note })
+  }
+  for (const text of notes) addNote(text)
+  for (const rule of [...rules].sort((a, b) => (a.key < b.key ? -1 : 1))) {
+    const known = joined.rules.find((r) => r.key === rule.key)
+    if (!known && joined.rules.length >= MAX_RULES) {
+      leftOut.push({ limit: `${MAX_RULES} rules`, rule: rule.key })
+    } else if (!known) {
+      const shared = {
+        section: rule.section,
+        key: rule.key,
+        value: rule.value,
+        core: rule.core,
+        text: rule.text,
+        sources: new Map([[source, rule.sources.get(source)]]),
+      }
+      joined.rules.push(shared)
+      added.push({ rule: shared })
+    } else if (nameKey(known.value) !== nameKey(rule.value)) {
+      addNote(
+        `Uses \`${rule.value}\` for \`${rule.key}\`; the shared rule says \`${known.value}\`.`,
+      )
+    } else if (known.section !== rule.section) {
+      addNote(
+        rule.section === "replaced"
+          ? `The practice \`${rule.key}\` falls in this repository.`
+          : `This repository follows \`${rule.key}\`, which the shared file lists as being replaced.`,
+      )
+    } else known.sources.set(source, rule.sources.get(source))
+  }
+  const render = () =>
+    renderAreaFile(file.front, { ...file.area, ...joined }, file.human)
+  let text = render()
+  while (Buffer.byteLength(text) > MAX_JOINED_BYTES && added.length) {
+    const last = added.pop()
+    if (last.note) joined.notes.splice(joined.notes.indexOf(last.note), 1)
+    else joined.rules.splice(joined.rules.indexOf(last.rule), 1)
+    leftOut.push({ limit: "63 KiB", rule: last.rule?.key ?? null })
+    text = render()
+  }
+  // The evidence that the source adds to shared rules can still make the
+  // file too large.
+  return {
+    text: Buffer.byteLength(text) > MAX_JOINED_BYTES ? null : text,
+    leftOut,
+  }
 }
 
 /** Front matter text of a new area file. */

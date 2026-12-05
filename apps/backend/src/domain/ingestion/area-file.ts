@@ -1,6 +1,12 @@
 import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
+import {
+  compareRules,
+  joinSource,
+  parseAreaFile,
+} from "../../../ingest-skills/instruction-areas/scripts/areas-lib.mjs"
+
 /**
  * Instruction-area files (concept section 5, ADR-052 section 4). An area file
  * is shared: more than one source repository adds evidence to it. This module
@@ -404,4 +410,76 @@ export function checkAreaChange(input: {
     freshEvidence: [...new Set(fresh)],
     freshPatterns,
   }
+}
+
+/**
+ * Join the area file of a run into the area file that other sources share
+ * on the default branch (concept section 5.3), with no model. Runs that
+ * start from one pin each write a new area file. At publish, the file of a
+ * later run conflicts with the shared file of an earlier run. A model merge
+ * of the two files changes the summary or the rules of the other sources,
+ * so the validator withholds it, and the evidence of the later run is lost.
+ *
+ * The join is `joinSource` of the skill script: `current` without the
+ * evidence and notes of `source`, plus the evidence and notes of `source`
+ * in `incoming` (null: the source leaves the file). The front matter, the
+ * title, the summary, the human sections, and the rules and notes of each
+ * other source stay as they are. `leftOut` has one entry for each rule
+ * (its topic key) or note (null) of `source` that a limit of the file
+ * does not take.
+ *
+ * `refused` is the reason why the source does not join. A core rule of
+ * `source` has another value than the same rule of another source, so the
+ * practice is different (concept section 5.2). Or the file is larger than
+ * 63 KiB with the evidence of `source` only. The skill also calls a low
+ * share of equal topic keys different. The join does not: runs from one
+ * pin select their topic keys with no view of each other, so the share is
+ * low for one practice too.
+ *
+ * Returns undefined when a file is not in the area format. Then the caller
+ * uses the semantic merge.
+ */
+export function joinAreaSource(input: {
+  current: string
+  incoming: string | null
+  source: string
+}):
+  | { text: string; leftOut: Array<{ limit: string; rule: string | null }> }
+  | { refused: string }
+  | undefined {
+  const current = parseAreaFile(input.current)
+  const incoming =
+    input.incoming === null ? null : parseAreaFile(input.incoming)
+  if ("error" in current || (incoming && "error" in incoming)) return undefined
+  const { source } = input
+  const rules = (incoming?.area.rules ?? []).filter((r) =>
+    r.sources.has(source),
+  )
+  const coreConflict = compareRules(
+    rules.filter((r) => r.section === "rules"),
+    current.area.rules.filter(
+      (r) =>
+        r.section === "rules" &&
+        [...r.sources.keys()].some((s) => s !== source),
+    ),
+  ).conflicts[0]
+  if (coreConflict)
+    return {
+      refused:
+        "A core rule of this source has another value than the same rule of another source, so the practice is different and the source does not join the file",
+    }
+  const { text, leftOut } = joinSource({
+    file: current,
+    source,
+    rules,
+    notes: (incoming?.area.notes ?? [])
+      .filter((n) => n.source === source)
+      .map((n) => n.text),
+  })
+  if (text === null)
+    return {
+      refused:
+        "The area file would be larger than 63 KiB with the evidence of this source, so the source does not join the file",
+    }
+  return { text, leftOut }
 }
