@@ -111,24 +111,22 @@ model_key() {
   fi
 }
 
-auth_secret() {
-  if [ ! -s "$state/auth-secret" ]; then
+# A random value of the stack in the state file $1, of $2 random bytes as
+# hex: made once with mode 0600, then read again.
+state_secret() {
+  if [ ! -s "$state/$1" ]; then
     mkdir -p "$state"
-    (umask 077 && openssl rand -hex 32 >"$state/auth-secret")
+    (umask 077 && openssl rand -hex "$2" >"$state/$1")
   fi
-  cat "$state/auth-secret"
+  cat "$state/$1"
 }
+
+auth_secret() { state_secret auth-secret 32; }
 
 # The CODESEARCH_DATA_TOKEN of the codesearch services of the stack (ADR-079):
 # one random word for each host, made once. A codesearch of the sandbox
 # release refuses to start without it, and a new value empties its data.
-data_token() {
-  if [ ! -s "$state/codesearch-data-token" ]; then
-    mkdir -p "$state"
-    (umask 077 && openssl rand -hex 16 >"$state/codesearch-data-token")
-  fi
-  cat "$state/codesearch-data-token"
-}
+data_token() { state_secret codesearch-data-token 16; }
 
 # Runs a command in the folder $1 with only PATH, HOME and the values before
 # `--`: `backend_env [--pid-file FILE] DIR NAME=value... -- COMMAND...`, and
