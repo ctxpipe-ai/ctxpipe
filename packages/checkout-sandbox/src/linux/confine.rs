@@ -206,23 +206,16 @@ pub fn check_scratch(job_uid: u32) -> Result<(), String> {
             "{SCRATCH_DIR} is not a folder of root with mode 1777"
         ));
     }
-    let entries = std::fs::read_dir(SCRATCH_DIR).map_err(|e| format!("list {SCRATCH_DIR}: {e}"))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("list {SCRATCH_DIR}: {e}"))?;
-        // Not followed: the owner of the entry itself.
-        let owner = match std::fs::symlink_metadata(entry.path()) {
-            Ok(meta) => meta.uid(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("stat {}: {e}", entry.path().display())),
-        };
-        if owner != job_uid {
-            return Err(format!(
-                "{SCRATCH_DIR} holds {} of uid {owner}, so a scratch job does not start",
-                entry.path().display()
-            ));
-        }
+    match super::reap::scratch_entries()?
+        .into_iter()
+        .find(|(_, owner)| *owner != job_uid)
+    {
+        Some((path, owner)) => Err(format!(
+            "{SCRATCH_DIR} holds {} of uid {owner}, so a scratch job does not start",
+            path.display()
+        )),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Loads the seccomp filter of decision 5. `no_new_privs` is already set.

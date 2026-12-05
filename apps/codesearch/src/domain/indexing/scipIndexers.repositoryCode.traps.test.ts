@@ -43,6 +43,7 @@ import {
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
 } from "../../config/paths.js"
+import { writeCompilationDatabase } from "../../test/compilationDatabase.js"
 import { runDirect } from "../../test/directSandbox.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import {
@@ -504,25 +505,21 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
       "probe.c": PROBE_PLUGIN,
     })
     plugin(checkoutPath)
-    await writeFile(
-      join(checkoutPath, "compile_commands.json"),
-      JSON.stringify([
-        {
-          directory: checkoutPath,
-          file: "a.c",
-          arguments: [
-            "clang",
-            "-fplugin=./probe.so",
-            "-Xclang",
-            "-load",
-            "-Xclang",
-            "./probe.so",
-            "-c",
-            "a.c",
-          ],
-        },
-      ]),
-    )
+    await writeCompilationDatabase(checkoutPath, [
+      {
+        file: "a.c",
+        arguments: [
+          "clang",
+          "-fplugin=./probe.so",
+          "-Xclang",
+          "-load",
+          "-Xclang",
+          "./probe.so",
+          "-c",
+          "a.c",
+        ],
+      },
+    ])
     const shardPath = scipLangShardPath(
       attacker.orgId,
       attacker.repoId,
@@ -727,16 +724,9 @@ describe("symlinks of a checkout into another scope", () => {
         await appendFile(join(checkoutPath, "src/lib.rs"), "\nmod victim;\n")
       // scip-clang reads the files of its compilation database.
       if (indexerId === "clang")
-        await writeFile(
-          join(checkoutPath, "compile_commands.json"),
-          JSON.stringify([
-            {
-              directory: checkoutPath,
-              file: link,
-              arguments: ["cc", "-c", link],
-            },
-          ]),
-        )
+        await writeCompilationDatabase(checkoutPath, [
+          { file: link, arguments: ["cc", "-c", link] },
+        ])
       const victimSource = join(
         victimCheckout,
         "sources",

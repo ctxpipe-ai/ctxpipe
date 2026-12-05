@@ -98,7 +98,7 @@ fn scratch_owners() -> Result<std::collections::BTreeSet<u32>, String> {
 
 /// The entries of the scratch folder with their owners. An image with no
 /// scratch folder has none.
-fn scratch_entries() -> Result<Vec<(std::path::PathBuf, u32)>, String> {
+pub(super) fn scratch_entries() -> Result<Vec<(std::path::PathBuf, u32)>, String> {
     let dir = SCRATCH_DIR;
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,

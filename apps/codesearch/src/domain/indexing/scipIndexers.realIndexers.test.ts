@@ -24,6 +24,7 @@ import {
   INDEXER_CACHE_DIR,
   repositoryIndexerCacheDir,
 } from "../../config/paths.js"
+import { writeCompilationDatabase } from "../../test/compilationDatabase.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import {
   repoCheckoutPath,
@@ -140,18 +141,15 @@ it(
     const { paths, symbols } = await indexFixture(
       "scip-cpp",
       "clang",
-      // A compilation database needs absolute paths, so the test writes it
-      // for the temporary checkout.
       async (checkoutPath) => {
         const command = (file: string) => ({
-          directory: checkoutPath,
           file,
           arguments: ["clang++", "-std=c++17", "-c", file, "-o", "/dev/null"],
         })
-        await writeFile(
-          join(checkoutPath, "compile_commands.json"),
-          JSON.stringify([command("src/greeter.cpp"), command("src/main.cpp")]),
-        )
+        await writeCompilationDatabase(checkoutPath, [
+          command("src/greeter.cpp"),
+          command("src/main.cpp"),
+        ])
       },
     )
     expect(paths).toEqual(
@@ -1293,7 +1291,13 @@ describe("each real indexer with no network and a dependency that is not on disk
         `offline/${fixture}`,
         indexerId,
         async (checkoutPath) => {
-          if (indexerId === "clang") await writeOfflineCompdb(checkoutPath)
+          if (indexerId === "clang")
+            await writeCompilationDatabase(checkoutPath, [
+              {
+                file: "main.c",
+                arguments: ["cc", "-c", "main.c", "-o", "main.o"],
+              },
+            ])
         },
       )
 
@@ -1305,17 +1309,3 @@ describe("each real indexer with no network and a dependency that is not on disk
     },
   )
 })
-
-/** The compilation database of the offline C fixture, for its checkout. */
-async function writeOfflineCompdb(checkoutPath: string) {
-  await writeFile(
-    join(checkoutPath, "compile_commands.json"),
-    JSON.stringify([
-      {
-        directory: checkoutPath,
-        command: "cc -c main.c -o main.o",
-        file: "main.c",
-      },
-    ]),
-  )
-}

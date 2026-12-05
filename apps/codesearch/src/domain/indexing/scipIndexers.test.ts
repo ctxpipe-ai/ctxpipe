@@ -1610,99 +1610,79 @@ describe("runScipIndexer", () => {
   })
 
   // The build host of scip-dotnet needs a socket, and a job makes no socket
-  // (ADR-079, decision 5).
-  it("skips dotnet cleanly, with no run: the sandbox cannot run it", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
-    const shardPath = join(directory, "shards", "dotnet.scip")
-    writeFiles(checkoutPath, {
-      "App.csproj": "<Project />\n",
-      "A.cs": "class A {}\n",
-    })
-    const info = vi
-      .spyOn(observability.log, "info")
-      .mockImplementation(() => undefined)
-    const spawn = vi.fn()
-    vi.stubGlobal("Bun", { spawn })
+  // (ADR-079, decision 5). Root checks the compilation database of
+  // scip-clang, so a symlink skips as a missing file does: the outcome shows
+  // nothing of a path out of the checkout.
+  it.each<[string, ScipIndexerId, Record<string, string>, boolean, string]>([
+    [
+      "dotnet, which the sandbox cannot run",
+      "dotnet",
+      { "App.csproj": "<Project />\n", "A.cs": "class A {}\n" },
+      false,
+      "sandbox_unsupported",
+    ],
+    [
+      "scip-clang when the checkout has no compilation database",
+      "clang",
+      { "CMakeLists.txt": "project(app)\n" },
+      false,
+      "no_compilation_database",
+    ],
+    [
+      "scip-clang when the compilation database is a symlink to a file out of the checkout",
+      "clang",
+      { "CMakeLists.txt": "project(app)\n" },
+      true,
+      "no_compilation_database",
+    ],
+  ])(
+    "skips %s cleanly, with no run",
+    async (_, indexerId, files, link, reason) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      const shardPath = join(directory, "shards", `${indexerId}.scip`)
+      writeFiles(checkoutPath, files)
+      if (link) {
+        writeFileSync(join(directory, "private.json"), "[]")
+        symlinkSync(
+          join(directory, "private.json"),
+          join(checkoutPath, "compile_commands.json"),
+        )
+      }
+      const info = vi
+        .spyOn(observability.log, "info")
+        .mockImplementation(() => undefined)
+      const spawn = vi.fn()
+      vi.stubGlobal("Bun", { spawn })
 
-    try {
-      await expect(
-        runScipIndexer({
-          orgId: "org_test",
-          repoId: "repo_test",
-          indexerId: "dotnet",
-          checkoutPath,
-          shardPath,
-        }),
-      ).resolves.toEqual({})
-      expect(spawn).not.toHaveBeenCalled()
-      expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
-        documents: [],
-        externalSymbols: [],
-      })
-      expect(info).toHaveBeenCalledWith(
-        expect.objectContaining({
-          step: "codesearch.index.scip.skipped",
-          indexerId: "dotnet",
-          reason: "sandbox_unsupported",
-        }),
-      )
-    } finally {
-      vi.restoreAllMocks()
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
-
-  // Root checks the compilation database, so a symlink skips as a missing
-  // file does: the outcome shows nothing of a path out of the checkout.
-  it.each([
-    ["no compilation database", false],
-    ["a compilation database that is a symlink to a file out of it", true],
-  ])("skips scip-clang cleanly when the checkout has %s", async (_, link) => {
-    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
-    const shardPath = join(directory, "shards", "clang.scip")
-    writeFiles(checkoutPath, { "CMakeLists.txt": "project(app)\n" })
-    if (link) {
-      writeFileSync(join(directory, "private.json"), "[]")
-      symlinkSync(
-        join(directory, "private.json"),
-        join(checkoutPath, "compile_commands.json"),
-      )
-    }
-    const info = vi
-      .spyOn(observability.log, "info")
-      .mockImplementation(() => undefined)
-    const spawn = vi.fn()
-    vi.stubGlobal("Bun", { spawn })
-
-    try {
-      await expect(
-        runScipIndexer({
-          orgId: "org_test",
-          repoId: "repo_test",
-          indexerId: "clang",
-          checkoutPath,
-          shardPath,
-        }),
-      ).resolves.toEqual({})
-      expect(spawn).not.toHaveBeenCalled()
-      expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
-        documents: [],
-        externalSymbols: [],
-      })
-      expect(info).toHaveBeenCalledWith(
-        expect.objectContaining({
-          step: "codesearch.index.scip.skipped",
-          indexerId: "clang",
-          reason: "no_compilation_database",
-        }),
-      )
-    } finally {
-      vi.restoreAllMocks()
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
+      try {
+        await expect(
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId,
+            checkoutPath,
+            shardPath,
+          }),
+        ).resolves.toEqual({})
+        expect(spawn).not.toHaveBeenCalled()
+        expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
+          documents: [],
+          externalSymbols: [],
+        })
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            step: "codesearch.index.scip.skipped",
+            indexerId,
+            reason,
+          }),
+        )
+      } finally {
+        vi.restoreAllMocks()
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   it.each<[ScipIndexerId, Record<string, string>]>([
     ["clang", { "compile_commands.json": "[]", "main.c": "int main;" }],

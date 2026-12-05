@@ -318,11 +318,11 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
           if (polling) return
           polling = true
           void memoryOfUid(uid, job.scratch === true)
-            .then(({ mb, tooManyShmEntries }) => {
+            .then(({ mb, tooManyShmInodes }) => {
               peakRssMb = Math.max(peakRssMb, mb)
               if (
                 ((job.rssLimitMb !== undefined && mb > job.rssLimitMb) ||
-                  tooManyShmEntries) &&
+                  tooManyShmInodes) &&
                 !overMemoryLimit
               ) {
                 overMemoryLimit = true
@@ -382,9 +382,9 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
 async function memoryOfUid(
   uid: number,
   scratch: boolean,
-): Promise<{ mb: number; tooManyShmEntries: boolean }> {
+): Promise<{ mb: number; tooManyShmInodes: boolean }> {
   const rss = await rssOfUid(uid)
-  if (!scratch) return { mb: rss, tooManyShmEntries: false }
+  if (!scratch) return { mb: rss, tooManyShmInodes: false }
   // The count holds only while /dev/shm is the sticky folder of root that
   // the wrapper checked at the start. A runtime that changes it fails the
   // poll, so the job ends.
@@ -403,7 +403,7 @@ async function memoryOfUid(
   const inodes = shm.files - shm.ffree - 1
   return {
     mb: rss + bytes / 1024 / 1024,
-    tooManyShmEntries: inodes > 4096,
+    tooManyShmInodes: inodes > 4096,
   }
 }
 
