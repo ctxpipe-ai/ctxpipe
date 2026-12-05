@@ -1653,11 +1653,23 @@ describe("runScipIndexer", () => {
     }
   })
 
-  it("skips scip-clang cleanly when the checkout has no compilation database", async () => {
+  // Root checks the compilation database, so a symlink skips as a missing
+  // file does: the outcome shows nothing of a path out of the checkout.
+  it.each([
+    ["no compilation database", false],
+    ["a compilation database that is a symlink to a file out of it", true],
+  ])("skips scip-clang cleanly when the checkout has %s", async (_, link) => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
     const shardPath = join(directory, "shards", "clang.scip")
     writeFiles(checkoutPath, { "CMakeLists.txt": "project(app)\n" })
+    if (link) {
+      writeFileSync(join(directory, "private.json"), "[]")
+      symlinkSync(
+        join(directory, "private.json"),
+        join(checkoutPath, "compile_commands.json"),
+      )
+    }
     const info = vi
       .spyOn(observability.log, "info")
       .mockImplementation(() => undefined)

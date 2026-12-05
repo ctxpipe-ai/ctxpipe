@@ -9,7 +9,7 @@ use landlock::{
 
 use super::check;
 use crate::filter;
-use crate::grants::Grants;
+use crate::grants::{Grants, SCRATCH_DIR};
 
 /// The minimum Landlock ABI (ADR-079, decision 8).
 pub const MIN_ABI: i32 = 2;
@@ -156,18 +156,15 @@ pub fn apply_landlock(grants: &Grants) -> Result<(), String> {
     // only what scip-clang needs there: no folder, symlink, FIFO, socket,
     // device or link (`Refer`). Landlock needs no right for a path lookup;
     // Execute only runs a file, and scratch must not run files.
-    for path in &grants.scratch {
-        let access = match path.to_str() {
-            Some("/dev/shm") => {
-                AccessFs::MakeReg
-                    | AccessFs::ReadFile
-                    | AccessFs::WriteFile
-                    | AccessFs::Truncate
-                    | AccessFs::RemoveFile
-            }
-            _ => return Err(format!("{} is no scratch folder", path.display())),
-        };
-        rules.push((path.as_path(), access));
+    if grants.scratch {
+        rules.push((
+            std::path::Path::new(SCRATCH_DIR),
+            AccessFs::MakeReg
+                | AccessFs::ReadFile
+                | AccessFs::WriteFile
+                | AccessFs::Truncate
+                | AccessFs::RemoveFile,
+        ));
     }
     let mut ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
@@ -193,21 +190,39 @@ pub fn apply_landlock(grants: &Grants) -> Result<(), String> {
     Ok(())
 }
 
-/// A scratch grant is safe only in a folder of root with mode 1777: the
-/// sticky bit keeps each entry of another uid (ADR-079, decision 6). A
-/// runtime can mount /dev/shm in another way, so the wrapper checks.
-pub fn check_scratch(path: &std::path::Path) -> Result<(), String> {
+/// A scratch grant is safe only in a folder of root with mode 1777, where
+/// the sticky bit keeps each entry of another uid (ADR-079, decision 6), and
+/// only when the folder holds no entry of another uid or of root: the grant
+/// can read each file there. Only one SCIP job runs at a time, and only a
+/// scratch job can make an entry there, so no foreign entry can appear while
+/// the job runs. A runtime can mount /dev/shm in another way, so the wrapper
+/// checks.
+pub fn check_scratch(job_uid: u32) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     let meta =
-        std::fs::symlink_metadata(path).map_err(|e| format!("lstat {}: {e}", path.display()))?;
-    if meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o7777 == 0o1777 {
-        Ok(())
-    } else {
-        Err(format!(
-            "{} is not a folder of root with mode 1777",
-            path.display()
-        ))
+        std::fs::symlink_metadata(SCRATCH_DIR).map_err(|e| format!("lstat {SCRATCH_DIR}: {e}"))?;
+    if !(meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o7777 == 0o1777) {
+        return Err(format!(
+            "{SCRATCH_DIR} is not a folder of root with mode 1777"
+        ));
     }
+    let entries = std::fs::read_dir(SCRATCH_DIR).map_err(|e| format!("list {SCRATCH_DIR}: {e}"))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("list {SCRATCH_DIR}: {e}"))?;
+        // Not followed: the owner of the entry itself.
+        let owner = match std::fs::symlink_metadata(entry.path()) {
+            Ok(meta) => meta.uid(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("stat {}: {e}", entry.path().display())),
+        };
+        if owner != job_uid {
+            return Err(format!(
+                "{SCRATCH_DIR} holds {} of uid {owner}, so a scratch job does not start",
+                entry.path().display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Loads the seccomp filter of decision 5. `no_new_privs` is already set.

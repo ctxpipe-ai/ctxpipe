@@ -22,11 +22,12 @@
 //! - `read`: read and execute below this path.
 //! - `write`: read, write, make and remove below this path, but no FIFO,
 //!   device or UNIX socket file. A job makes no socket at all (`filter.rs`).
-//! - `scratch`: a folder that all jobs of the container share
-//!   ([`SCRATCH_DIRS`]), with the few rights that the folder table of the
-//!   wrapper gives it (CTX-1928). Only a SCIP job gets it, and only one SCIP
-//!   job runs at a time. The reaper removes each entry of the job uid in this
-//!   folder before the uid is free again.
+//! - `scratch`: [`SCRATCH_DIR`], a folder that all jobs of the container
+//!   share, with the few rights that the wrapper gives it (CTX-1928). It is
+//!   given once. Only a SCIP job gets it, and only one SCIP job runs at a
+//!   time. The wrapper starts the job only when the folder holds no entry of
+//!   another uid or of root. The reaper removes each entry of the job uid in
+//!   this folder before the uid is free again.
 //! - `env`: a `NAME=value` variable of the job. The job gets only these
 //!   variables, never the env of the broker.
 //!
@@ -44,11 +45,11 @@ pub const REAPER_UID_OFFSET: u32 = 1_000_000;
 /// gid is the gid of a job or of a reaper.
 pub const SCOPE_GIDS: std::ops::RangeInclusive<u32> = 2_000_000..=2_147_483_647;
 
-/// The folders that a `scratch` grant can name. scip-clang makes its worker
-/// queues in `/dev/shm`, a fixed path that no setting moves (ADR-079,
-/// decision 6). `/tmp` is not here: the MSBuild build host of scip-dotnet
-/// needs a socket there, and a job makes no socket (`filter.rs`).
-pub const SCRATCH_DIRS: [&str; 1] = ["/dev/shm"];
+/// The one folder that a `scratch` grant can name. scip-clang makes its
+/// worker queues in `/dev/shm`, a fixed path that no setting moves (ADR-079,
+/// decision 6). `/tmp` is not a scratch folder: the MSBuild build host of
+/// scip-dotnet needs a socket there, and a job makes no socket (`filter.rs`).
+pub const SCRATCH_DIR: &str = "/dev/shm";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Grants {
@@ -56,7 +57,7 @@ pub struct Grants {
     pub group: u32,
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
-    pub scratch: Vec<PathBuf>,
+    pub scratch: bool,
     pub env: Vec<(String, String)>,
 }
 
@@ -79,8 +80,8 @@ pub fn reaper_uid(job_uid: u32) -> Result<u32, String> {
 pub fn parse(text: &str) -> Result<Grants, String> {
     let mut uid = None;
     let mut group = None;
-    let (mut read, mut write, mut scratch, mut env) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut read, mut write, mut env) = (Vec::new(), Vec::new(), Vec::new());
+    let mut scratch = false;
     // A path or an env value can come from repository content, so a grant
     // must hold no control character that could split or end a line.
     if text.contains(['\r', '\0']) {
@@ -122,19 +123,16 @@ pub fn parse(text: &str) -> Result<Grants, String> {
             "read" => read.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "write" => write.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "scratch" => {
-                if !SCRATCH_DIRS.contains(&value) {
+                if value != SCRATCH_DIR {
                     return Err(format!(
-                        "{}: a scratch folder is one of {SCRATCH_DIRS:?}, not {value:?}",
+                        "{}: the scratch folder is {SCRATCH_DIR}, not {value:?}",
                         at()
                     ));
                 }
-                if scratch
-                    .iter()
-                    .any(|known: &PathBuf| known.as_os_str() == value)
-                {
-                    return Err(format!("{}: a second scratch line for {value}", at()));
+                if scratch {
+                    return Err(format!("{}: a second scratch line", at()));
                 }
-                scratch.push(PathBuf::from(value));
+                scratch = true;
             }
             "env" => env.push(variable(value).map_err(|e| format!("{}: {e}", at()))?),
             _ => return Err(format!("{}: unknown grant {key:?}", at())),
@@ -195,7 +193,7 @@ mod tests {
                 group: 2000001,
                 read: vec!["/data/a/checkout".into()],
                 write: vec!["/data/a/cache".into()],
-                scratch: vec!["/dev/shm".into()],
+                scratch: true,
                 env: vec![
                     ("PATH".into(), "/usr/bin:/bin".into()),
                     ("EMPTY".into(), String::new()),
@@ -205,12 +203,12 @@ mod tests {
     }
 
     #[test]
-    fn a_scratch_grant_names_only_a_known_folder_once() {
+    fn a_scratch_grant_names_only_dev_shm_once() {
         let head = "uid 100001\ngroup 2000001\n";
         for other in ["/tmp", "/var/tmp", "/tmp/x", "/dev/shm/", "/data", "/"] {
             let error = parse(&format!("{head}scratch {other}\n")).unwrap_err();
             assert!(
-                error.contains("a scratch folder is one of"),
+                error.contains("the scratch folder is /dev/shm"),
                 "{other}: {error}"
             );
         }

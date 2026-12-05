@@ -499,10 +499,12 @@ async function runScipIndexerInCheckout(
     await mkdir(dirname(shardPath), { recursive: true })
     return runDartIndexer({ ...input, shardPath })
   }
+  // Root reads the entry, so lstat follows no link of the repository: a
+  // symlink skips as a missing file does, whatever its target is.
   if (
     input.indexerId === "clang" &&
-    !(await stat(join(input.checkoutPath, "compile_commands.json")).then(
-      () => true,
+    !(await lstat(join(input.checkoutPath, "compile_commands.json")).then(
+      (entry) => entry.isFile(),
       () => false,
     ))
   ) {

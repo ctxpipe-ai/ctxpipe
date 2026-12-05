@@ -29,6 +29,28 @@ import { createVolumeLock } from "./volumeLock.js"
 // one of them run jobs at a time: a test can wait for it.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
+// A fault of the environment: the memory poll of the sandbox reads the
+// status of each process and the counts of /dev/shm through this module. A
+// test can make one of these reads fail while a real job runs. Each other
+// read goes to the real module.
+const fault = vi.hoisted(() => ({ statusRead: false, shmCounts: false }))
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>()
+  const failed = () =>
+    Promise.reject(Object.assign(new Error("EIO: i/o error"), { code: "EIO" }))
+  return {
+    ...fs,
+    readFile: ((path: Parameters<typeof fs.readFile>[0], ...rest: never[]) =>
+      fault.statusRead && /^\/proc\/\d+\/status$/.test(String(path))
+        ? failed()
+        : fs.readFile(path, ...rest)) as typeof fs.readFile,
+    statfs: ((path: Parameters<typeof fs.statfs>[0], ...rest: never[]) =>
+      fault.shmCounts && String(path) === "/dev/shm"
+        ? failed()
+        : fs.statfs(path, ...rest)) as typeof fs.statfs,
+  }
+})
+
 // The start path with the real wrapper of the codesearch image, as root, in
 // the codesearch image lane (ADR-079, decision 2).
 
@@ -289,37 +311,53 @@ describe("runInCheckoutSandbox", () => {
     expect(result.exitCode).toBe(143)
   })
 
-  // A name that is not UTF-8 does not decode to the name on the disk, so the
-  // watch must list and read the entries as bytes.
-  const shmNames = [
-    ["ASCII names", ""],
-    ["names that are not UTF-8", "$(printf '\\377')"],
-  ] as const
-
-  it.each(shmNames)(
-    "counts the files of the job in /dev/shm against its memory limit with %s, and the reaper removes them",
-    async (_, suffix) => {
-      const paths = await scope(`shm-memory-${suffix.length}`)
+  // RSS does not count a page in /dev/shm, and no listing shows a file that
+  // the job removed but holds open, or a file with no name. The counts of
+  // the file system hold each of them.
+  it.each([
+    ["a file there", `fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)`],
+    [
+      "a file that the job removed but holds open",
+      `fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600); os.unlink(path)`,
+    ],
+    [
+      "a file with no name",
+      `fd = os.open("/dev/shm", os.O_TMPFILE | os.O_RDWR, 0o600)`,
+    ],
+  ])(
+    "counts %s in /dev/shm against the memory limit of the job, and the reaper removes it",
+    async (_, open) => {
+      const paths = await scope(`shm-memory-${open.length}`)
       const { run } = sandbox()
       const result = await run(
         job(
           paths,
           [
-            "sh",
+            "python3",
+            "-I",
             "-c",
-            `p=/dev/shm/checkout-sandbox-memory-$(id -u); echo "$p"; head -c 41943040 /dev/zero > "$p-${suffix}" && sleep 20`,
+            `import os, time
+path = "/dev/shm/checkout-sandbox-memory-%d" % os.getuid()
+print(path, flush=True)
+${open}
+os.write(fd, b"\\0" * 41943040)
+time.sleep(20)`,
           ],
           { rssLimitMb: 20, scratch: true },
         ),
       )
-      expect(result.overMemoryLimit).toBe(true)
+      expect(result.overMemoryLimit, result.stderr).toBe(true)
       expect(result.peakRssMb).toBeGreaterThan(20)
       expect(result.exitCode).toBe(143)
       expect(await shmEntries(result.stdout.trim())).toEqual([])
     },
   )
 
-  it.each(shmNames)(
+  // The reaper lists /dev/shm as bytes, so a name that is not UTF-8 goes too.
+  it.each([
+    ["ASCII names", ""],
+    ["names that are not UTF-8", "$(printf '\\377')"],
+  ] as const)(
     "ends a job that makes more files in /dev/shm than an indexer needs, with %s, and the reaper removes them",
     async (_, suffix) => {
       const paths = await scope(`shm-entries-${suffix.length}`)
@@ -341,45 +379,42 @@ describe("runInCheckoutSandbox", () => {
     },
   )
 
-  it("ends a SCIP job when a memory poll fails, and the poll error does not escape", async () => {
-    const paths = await scope("poll-fails")
-    const { run } = sandbox()
-    const sleeping = async () => {
-      for (const pid of await readdir("/proc")) {
-        const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(
-          () => "",
-        )
-        if (argv === "sleep\u000020.4321\u0000") return true
+  it.each([
+    ["the read of a process status", "statusRead"],
+    ["the counts of /dev/shm", "shmCounts"],
+  ] as const)(
+    "ends a SCIP job when %s fails, and the poll error does not escape",
+    async (_, read) => {
+      const paths = await scope(`poll-fails-${read}`)
+      const { run } = sandbox()
+      const sleeping = async () => {
+        for (const pid of await readdir("/proc")) {
+          const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(
+            () => "",
+          )
+          if (argv === "sleep\u000020.4321\u0000") return true
+        }
+        return false
       }
-      return false
-    }
-    // A real fault: while the job runs, root (the owner of /dev/shm) cannot
-    // list it, so each memory poll fails with EACCES. The uids of the jobs
-    // and the reaper keep their rights. Root lists /dev/shm only under the
-    // data volume lock, and other test files change its mode under that lock
-    // too. This file holds the lock from its first job until its end, so the
-    // mode is read while the job runs and set back after the job.
-    let mode: number | undefined
-    const started = Date.now()
-    const result = run(
-      job(paths, ["sleep", "20.4321"], {
-        rssLimitMb: 10_000,
-        scratch: true,
-      }),
-    )
-    try {
-      while (!(await sleeping()))
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      mode = (await lstat("/dev/shm")).mode & 0o7777
-      await chmod("/dev/shm", 0o1377)
-      await result.catch(() => undefined)
-    } finally {
-      if (mode !== undefined) await chmod("/dev/shm", mode)
-    }
-
-    await expect(result).resolves.toMatchObject({ exitCode: 143 })
-    expect(Date.now() - started).toBeLessThan(15_000)
-  })
+      const started = Date.now()
+      const result = run(
+        job(paths, ["sleep", "20.4321"], {
+          rssLimitMb: 10_000,
+          scratch: true,
+        }),
+      )
+      try {
+        while (!(await sleeping()))
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        fault[read] = true
+        await result.catch(() => undefined)
+      } finally {
+        fault[read] = false
+      }
+      await expect(result).resolves.toMatchObject({ exitCode: 143 })
+      expect(Date.now() - started).toBeLessThan(15_000)
+    },
+  )
 
   it("throws a sandbox-unavailable error when the job cannot start, and frees the uid", async () => {
     const paths = await scope("unavailable")

@@ -21,7 +21,14 @@
  * gives each file of a job uid back to root.
  */
 import type { ChildProcess } from "node:child_process"
-import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises"
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  statfs,
+} from "node:fs/promises"
 
 import { DATA_VOLUME_DIR, VOLUME_LOCK_PATH } from "../../config/paths.js"
 import { flushEvlog, log } from "../../observability/logger.js"
@@ -359,16 +366,18 @@ function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
 
 /**
  * The memory in MB of a job uid: the summed RSS of its processes, and with
- * the scratch grant the pages of its files in /dev/shm. /dev/shm is memory
- * that all jobs of the container share, and RSS does not count a file there.
- * A file that a process maps counts twice, so the limit is only stricter.
+ * the scratch grant the pages in use in /dev/shm. /dev/shm is memory that
+ * all jobs of the container share, and RSS does not count a file there. A
+ * file that a process maps counts twice, so the limit is only stricter.
  *
- * An empty file in /dev/shm has no pages, but its inode is memory of the
- * container too. An indexer makes a few queues there, so more than
- * `entryLimit` entries of the uid end the job as its memory does. The owner
- * of each entry is read until the uid passes that limit. The listing holds
- * the names of all entries: Bun gives no names as bytes from a stream of
- * the folder.
+ * The wrapper starts a scratch job only when /dev/shm holds no entry of
+ * another uid or of root, and only one SCIP job runs at a time, so each page
+ * and inode in use there is of this job. The counts of the file system also
+ * hold a file that is removed but still open, and a file with no name, which
+ * no listing shows. An empty file has no pages, but its inode is memory of
+ * the container too, so more than 4096 inodes end the job as its memory
+ * does. A /dev/shm with no size or inode limit gives no counts, so the poll
+ * fails and the job ends.
  */
 async function memoryOfUid(
   uid: number,
@@ -376,37 +385,32 @@ async function memoryOfUid(
 ): Promise<{ mb: number; tooManyShmEntries: boolean }> {
   const rss = await rssOfUid(uid)
   if (!scratch) return { mb: rss, tooManyShmEntries: false }
-  const entryLimit = 4096
-  let bytes = 0
-  let shmEntries = 0
-  // A failed listing fails the poll, as a failed /proc listing does. An
-  // entry can go away between the listing and its lstat. The names stay
-  // bytes: a name that is not UTF-8 does not decode to the name on the disk.
-  const shm = Buffer.from("/dev/shm/")
-  for (const entry of await readdir("/dev/shm", { encoding: "buffer" })) {
-    const stats = await lstat(Buffer.concat([shm, entry])).catch((error) => {
-      if (error?.code === "ENOENT") return undefined
-      throw error
-    })
-    // The pages in use, not the size: a sparse file takes no memory.
-    if (stats?.uid !== uid) continue
-    bytes += stats.blocks * 512
-    shmEntries += 1
-    if (shmEntries > entryLimit) break
-  }
+  const shm = await statfs("/dev/shm")
+  if (shm.blocks === 0 || shm.files === 0)
+    throw new Error("/dev/shm has no size or inode limit to count")
+  const bytes = (shm.blocks - shm.bfree) * shm.bsize
+  // The folder itself is one inode.
+  const inodes = shm.files - shm.ffree - 1
   return {
     mb: rss + bytes / 1024 / 1024,
-    tooManyShmEntries: shmEntries > entryLimit,
+    tooManyShmEntries: inodes > 4096,
   }
 }
 
-/** The summed RSS in MB of the processes whose real uid is `uid`. */
+/**
+ * The summed RSS in MB of the processes whose real uid is `uid`. A process
+ * that ends between the listing and the read of its status is skipped; each
+ * other failed read fails the poll, so the job ends.
+ */
 async function rssOfUid(uid: number): Promise<number> {
   let kb = 0
   for (const entry of await readdir("/proc")) {
     if (!/^\d+$/.test(entry)) continue
     const status = await readFile(`/proc/${entry}/status`, "utf8").catch(
-      () => "",
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ESRCH") return ""
+        throw error
+      },
     )
     if (/^Uid:\s+(\d+)/m.exec(status)?.[1] !== String(uid)) continue
     kb += Number(/^VmRSS:\s+(\d+) kB/m.exec(status)?.[1] ?? 0)

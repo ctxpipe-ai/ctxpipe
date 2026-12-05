@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use std::os::unix::fs::MetadataExt;
 
 use super::{check, confine, proc_status_field};
-use crate::grants::{SCRATCH_DIRS, is_job_id, reaper_uid};
+use crate::grants::{SCRATCH_DIR, is_job_id, reaper_uid};
 use crate::{EXIT_REAPER_TIMEOUT, EXIT_UNAVAILABLE};
 
 pub fn main(uid: &str) -> i32 {
@@ -87,22 +87,19 @@ fn end_job_processes() -> i32 {
     EXIT_REAPER_TIMEOUT
 }
 
-/// The job uids (100000 to 999999) that own an entry in a scratch folder.
+/// The job uids (100000 to 999999) that own an entry in the scratch folder.
 fn scratch_owners() -> Result<std::collections::BTreeSet<u32>, String> {
-    let mut uids = std::collections::BTreeSet::new();
-    for dir in SCRATCH_DIRS {
-        for (_, owner) in scratch_entries(dir)? {
-            if is_job_id(owner) {
-                uids.insert(owner);
-            }
-        }
-    }
-    Ok(uids)
+    Ok(scratch_entries()?
+        .into_iter()
+        .map(|(_, owner)| owner)
+        .filter(|owner| is_job_id(*owner))
+        .collect())
 }
 
-/// The entries of a scratch folder with their owners. A folder that the
-/// image does not have has none.
-fn scratch_entries(dir: &str) -> Result<Vec<(std::path::PathBuf, u32)>, String> {
+/// The entries of the scratch folder with their owners. An image with no
+/// scratch folder has none.
+fn scratch_entries() -> Result<Vec<(std::path::PathBuf, u32)>, String> {
+    let dir = SCRATCH_DIR;
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -121,27 +118,25 @@ fn scratch_entries(dir: &str) -> Result<Vec<(std::path::PathBuf, u32)>, String> 
     Ok(found)
 }
 
-/// Removes each entry of the job uid in the scratch folders (ADR-079,
+/// Removes each entry of the job uid in the scratch folder (ADR-079,
 /// decision 6). The reaper runs it as the job uid after the last process of
 /// the uid ended, so the sticky bit of the folder lets it remove only the
 /// entries of the job, and no new entry can appear.
 fn clear_scratch(job_uid: u32) -> Result<(), Failure> {
-    for dir in SCRATCH_DIRS {
-        for (path, owner) in scratch_entries(dir).map_err(Failure::Left)? {
-            if owner != job_uid {
-                continue;
-            }
-            // The grant makes no folder, so a folder of the job uid is a
-            // failure too.
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(Failure::Left(format!(
-                        "remove the scratch entry {}: {e}",
-                        path.display()
-                    )));
-                }
+    for (path, owner) in scratch_entries().map_err(Failure::Left)? {
+        if owner != job_uid {
+            continue;
+        }
+        // The grant makes no folder, so a folder of the job uid is a failure
+        // too.
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(Failure::Left(format!(
+                    "remove the scratch entry {}: {e}",
+                    path.display()
+                )));
             }
         }
     }

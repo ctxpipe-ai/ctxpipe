@@ -1149,13 +1149,9 @@ if os.fork() == 0:
     expect(await exists(shm)).toBe(false)
   })
 
-  it("gives no folder, symlink, FIFO or socket there, nothing in /tmp, and no entry of another uid", async () => {
+  it("gives no folder, symlink, FIFO or socket there, and nothing in /tmp", async () => {
     const { uid: jobUid, folder } = await nextJob()
-    const other = `/dev/shm/scratch-other-${jobUid}`
     const rootTmp = `/tmp/scratch-root-${jobUid}`
-    await writeFile(other, "queue of another job")
-    await chown(other, jobUid + 1, jobUid + 1)
-    await chmod(other, 0o600)
     await writeFile(rootTmp, "a file of root")
     await chmod(rootTmp, 0o644)
     try {
@@ -1173,9 +1169,6 @@ if os.fork() == 0:
           // A link in the same folder needs only the right to make a file.
           // It names an inode of the job uid, so the reaper removes it.
           "shm-hard-link": `os.link("${own}", "/dev/shm/scratch-hard-${jobUid}")`,
-          "shm-hard-link-other-uid": `os.link("${other}", "/dev/shm/scratch-hard-other-${jobUid}")`,
-          "read-other-uid": `open("${other}").read()`,
-          "remove-other-uid": `os.unlink("${other}")`,
           "read-root-tmp": `open("${rootTmp}").read()`,
           "remove-root-tmp": `os.unlink("${rootTmp}")`,
           "shm-socket": `socket.socket(socket.AF_UNIX).bind("/dev/shm/scratch-sock-${jobUid}")`,
@@ -1190,23 +1183,50 @@ if os.fork() == 0:
         "tmp-fifo": "refused",
         "shm-fifo": "refused",
         "shm-hard-link": "ok",
-        "shm-hard-link-other-uid": "refused",
-        "read-other-uid": "refused",
-        "remove-other-uid": "refused",
         "read-root-tmp": "refused",
         "remove-root-tmp": "refused",
         "shm-socket": "refused",
       })
-      // Root has no DAC_OVERRIDE here, so the size shows that it is intact.
-      expect((await stat(other)).size).toBe("queue of another job".length)
       expect(await exists(rootTmp)).toBe(true)
       expect(await exists(own)).toBe(false)
       expect(await exists(`/dev/shm/scratch-hard-${jobUid}`)).toBe(false)
     } finally {
-      await rm(other, { force: true })
       await rm(rootTmp, { force: true })
     }
   })
+
+  // The grant can read each file in /dev/shm, also one of mode 0644 of
+  // another uid or of root. So the wrapper starts a scratch job only when
+  // the folder holds no entry of another uid or of root. Only one SCIP job
+  // runs at a time, and only a scratch job can make an entry there.
+  it.each([
+    ["another uid", 1, 0o644],
+    ["another uid", 1, 0o600],
+    ["root", undefined, 0o644],
+  ] as const)(
+    "starts no scratch job while /dev/shm holds an entry of %s (mode %o)",
+    async (_, uidOffset, mode) => {
+      const { uid: jobUid, folder } = await nextJob()
+      const foreign = `/dev/shm/scratch-foreign-${jobUid}`
+      await writeFile(foreign, "private data")
+      if (uidOffset !== undefined)
+        await chown(foreign, jobUid + uidOffset, jobUid + uidOffset)
+      await chmod(foreign, mode)
+      const owner = uidOffset === undefined ? 0 : jobUid + uidOffset
+      try {
+        const result = await run(
+          `${grants(jobUid, folder)}${scratch}`,
+          python(`print(open(${JSON.stringify(foreign)}).read())`),
+        )
+        expect(result.status, result.stderr).toBe(
+          `unavailable: /dev/shm holds ${foreign} of uid ${owner}, so a scratch job does not start\n`,
+        )
+        expect(result.stdout).toBe("")
+      } finally {
+        await rm(foreign, { force: true })
+      }
+    },
+  )
 
   // The scratch rights are safe only in a folder of root with mode 1777: the
   // sticky bit keeps each entry of another uid. A runtime can mount /dev/shm
