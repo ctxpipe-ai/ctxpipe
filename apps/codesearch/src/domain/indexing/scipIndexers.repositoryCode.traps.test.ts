@@ -22,6 +22,7 @@ import { createServer, type Server } from "node:net"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { initLogger } from "evlog"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 // config/paths.js reads these variables when it loads. As in production,
@@ -42,7 +43,6 @@ import {
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
 } from "../../config/paths.js"
-import { log } from "../../observability/logger.js"
 import { runDirect } from "../../test/directSandbox.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import {
@@ -270,22 +270,21 @@ async function expectCleanSkip(
     indexerId,
     "default",
   )
-  // Outside a request, the skip event goes to `log.info`.
-  const info = vi.spyOn(log, "info")
-  try {
-    await expect(
-      runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
-    ).resolves.toEqual({})
-    expect(info).toHaveBeenCalledWith(
+  // The log events of the run, through an in-memory drain of evlog.
+  const events: Record<string, unknown>[] = []
+  initLogger({ drain: ({ event }) => void events.push(event) })
+  await expect(
+    runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
+  ).resolves.toEqual({})
+  await vi.waitFor(() =>
+    expect(events).toContainEqual(
       expect.objectContaining({
         step: "codesearch.index.scip.skipped",
         indexerId,
         reason,
       }),
-    )
-  } finally {
-    info.mockRestore()
-  }
+    ),
+  )
   expect(decodeScipIndex(await readFile(shardPath))).toEqual({
     documents: [],
     externalSymbols: [],
