@@ -12,7 +12,7 @@ from pathlib import Path
 
 import mine_gitlab
 from gitlab_api import GRAPHQL, TryLater
-from mine_gitlab import MERGE_REQUESTS, MORE_MR_DISCUSSIONS, MORE_WORK_ITEM_DISCUSSIONS, Puller, jobs_of
+from mine_gitlab import GROUP_EPICS, MERGE_REQUESTS, MORE_MR_DISCUSSIONS, MORE_WORK_ITEM_DISCUSSIONS, Puller, jobs_of
 
 PATH = "gitlab-org/charts/gitlab"
 
@@ -139,6 +139,34 @@ class ScopeTest(unittest.TestCase):
             count = puller.run_list(("merge_requests", PATH, None), variables["since"], variables["until"], SCOPE)
             self.assertEqual((count, puller.errors), (1, []))
             self.assertTrue((Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab/7.json").exists())
+
+    def test_an_epics_list_of_the_group_saves_each_epic(self):
+        # The anonymous answer of gitlab.com to an epics page has this shape
+        # (asked on 5 Dec 2026 for group::gitaly). The epics "errors" of the
+        # old log were the budget stop: the epic lists came last in each burst.
+        with tempfile.TemporaryDirectory() as out:
+            variables = {
+                "after": None,
+                "created": "2025-10-15T00:00:00Z",
+                "labels": ["group::gitaly"],
+                "path": "gitlab-org",
+                "since": "2026-09-15T00:00:00Z",
+                "until": "2026-12-01T13:00:00Z",
+            }
+            epic = {
+                "iid": "21",
+                "updatedAt": "2026-11-02T00:00:00Z",
+                "confidential": False,
+                "namespace": {"fullPath": "gitlab-org"},
+                "workItemType": {"name": "Epic"},
+                "widgets": [{"type": "NOTES", "discussions": discussions(0, 1, False, None)}],
+            }
+            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [epic]}
+            cache_request(out, GROUP_EPICS, variables, {"data": {"group": {"workItems": page}}})
+            puller = Puller(out, budget=0)
+            count = puller.run_list(("epics", "gitlab-org", ["group::gitaly"]), variables["since"], variables["until"], SCOPE)
+            self.assertEqual((count, puller.errors), (1, []))
+            self.assertTrue((Path(out) / "raw/items/epics/gitlab-org/21.json").exists())
 
     def test_a_closure_only_project_has_no_list(self):
         self.assertEqual(

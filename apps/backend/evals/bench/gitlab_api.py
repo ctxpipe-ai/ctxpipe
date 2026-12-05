@@ -32,7 +32,8 @@ MIN_INTERVAL = 60 / 400
 
 class TryLater(Exception):
     """Stop this run; a later run continues from the cache. The request budget
-    of the run is used, or a 429 asks to wait more than five minutes."""
+    of the run is used, or a 429 asks to wait more than five minutes or comes
+    eight times."""
 
 
 class Client:
@@ -56,6 +57,7 @@ class Client:
         path = self.cache / key[:2] / f"{key}.json"
         if path.exists() and not fresh:
             return json.loads(path.read_text())
+        limited = False
         for attempt in range(8):
             with self.lock:
                 if self.budget is not None and self.requests >= self.budget:
@@ -82,11 +84,13 @@ class Client:
                 if error.code == 429 and wait > 300:
                     self.budget = 0  # the other lists of this run stop too
                     raise TryLater(f"429 {limit}: retry after {wait} s")
+                limited = error.code == 429
                 if error.code in (429, 500, 502, 503, 504):
                     time.sleep(wait or 15 * (attempt + 1))
                     continue
                 body, status, headers = error.read(), error.code, error.headers
             except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+                limited = False
                 print(f"{error!r} attempt {attempt}: {url} {(data or '')[-200:]}", file=sys.stderr, flush=True)
                 time.sleep(5 * (attempt + 1))
                 continue
@@ -104,7 +108,11 @@ class Client:
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(json.dumps(record))
             return record
-        # Eight 5xx answers or network errors in a row are a fault, not a "try later": the loop stops.
+        # Eight tries that end with a 429: try later. Eight that end with a 5xx
+        # or a network error: a fault, and the loop stops.
+        if limited:
+            self.budget = 0
+            raise TryLater(f"429 eight times: {url}")
         raise RuntimeError(f"gave up on {url}")
 
     def get(self, path, **params):
