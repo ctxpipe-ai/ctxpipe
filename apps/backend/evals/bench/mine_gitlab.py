@@ -390,9 +390,12 @@ def recheck_confidential(puller):
             batch = paths[start : start + 100]
             items = [json.loads(path.read_text()) for path in batch]
             found = puller.query(ITEM_FLAGS % root, fresh=True, path=home, iids=[item["iid"] for item in items])[root]
-            flags = {node["iid"]: node["confidential"] for node in (found or {"workItems": {"nodes": []}})["workItems"]["nodes"]}
+            # No project or group (the anonymous reader no longer sees it): each item is hidden.
+            nodes = found["workItems"]["nodes"] if found else []
+            flags = {node["iid"]: node["confidential"] for node in nodes}
             for path, item in zip(batch, items):
                 counts["checked"] += 1
+                # A saved true stays: a flag only goes from public to confidential here.
                 if not item["confidential"] and flags.get(item["iid"], True):
                     item["confidential"] = True
                     path.write_text(json.dumps(item, indent=1))
