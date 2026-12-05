@@ -1,21 +1,22 @@
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it } from "vitest"
 
 import { classifyText, observeCapture } from "../../src/memory/capture.js"
 
-function keeps(prompt: string): boolean {
-  return observeCapture({
-    host: "claude",
-    eventType: "UserPromptSubmit",
-    cwd: mkdtempSync(join(tmpdir(), "ctxpipe-capture-noise-")),
-    payload: { prompt },
-  }).wrote
-}
-
 describe("memory/capture noise", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-noise-"))
+  afterAll(() => rmSync(cwd, { recursive: true, force: true }))
+  const keeps = (prompt: string) =>
+    observeCapture({
+      host: "claude",
+      eventType: "UserPromptSubmit",
+      cwd,
+      payload: { prompt },
+    }).wrote
+
   it("does not match a cue in a code fence, a quote line, or a quoted string", () => {
     expect(
       classifyText(
