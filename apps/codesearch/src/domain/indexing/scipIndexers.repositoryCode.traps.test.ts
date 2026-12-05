@@ -270,20 +270,28 @@ async function expectCleanSkip(
     indexerId,
     "default",
   )
-  // The log events of the run, through an in-memory drain of evlog.
+  // The log events of the run, through an in-memory drain of evlog. The
+  // test setup turns evlog off again after the run.
   const events: Record<string, unknown>[] = []
-  initLogger({ drain: ({ event }) => void events.push(event) })
-  await expect(
-    runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
-  ).resolves.toEqual({})
-  await vi.waitFor(() =>
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        step: "codesearch.index.scip.skipped",
-        indexerId,
-        reason,
-      }),
-    ),
+  initLogger({
+    env: { service: "ctxpipe-codesearch-test" },
+    pretty: false,
+    silent: true,
+    drain: ({ event }) => void events.push(event),
+  })
+  try {
+    await expect(
+      runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
+    ).resolves.toEqual({})
+  } finally {
+    initLogger({ enabled: false, env: { service: "ctxpipe-codesearch-test" } })
+  }
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      step: "codesearch.index.scip.skipped",
+      indexerId,
+      reason,
+    }),
   )
   expect(decodeScipIndex(await readFile(shardPath))).toEqual({
     documents: [],
