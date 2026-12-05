@@ -133,7 +133,7 @@ def post_t_items(twin):
     """Each public live item of the scope created in (T, END], with its text and its project.
 
     As the freeze does, the miner reads only the items of a namespace that an
-    anonymous reader sees (DIR/visibility.json): a token can pull more."""
+    anonymous reader sees now (DIR/visibility.json)."""
     visibility = json.loads((twin.base / "visibility.json").read_text())
     require_confidential_step(twin.base)
     for path in sorted((twin.base / "raw" / "items").glob("*/*/*.json")):

@@ -54,7 +54,11 @@ class Client:
         key = hashlib.sha256((url + (data or "")).encode()).hexdigest()
         path = self.cache / key[:2] / f"{key}.json"
         if path.exists() and not fresh:
-            return json.loads(path.read_text())
+            record = json.loads(path.read_text())
+            # Only a read of this anonymous-only client counts: an older record
+            # has no proof that it was read with no token, so it is read again.
+            if record.get("anonymous"):
+                return record
         limited = False
         for attempt in range(8):
             with self.lock:
@@ -93,6 +97,7 @@ class Client:
                 time.sleep(5 * (attempt + 1))
                 continue
             record = {
+                "anonymous": True,
                 "url": url,
                 "status": status,
                 "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

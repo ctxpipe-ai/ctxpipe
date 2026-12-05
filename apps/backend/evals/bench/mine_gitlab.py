@@ -2,10 +2,11 @@
 
 The twin keeps what the GitLab GraphQL API returns: the work items (issues,
 tasks, epics) and the merge requests of the projects in SCOPE, each with all
-its discussions and notes. The REST notes endpoints need a token; GraphQL
-serves the public notes without one. The pull keeps the live state (also the
-activity after T): `freeze` makes the view at T from it, and the miner reads
-the activity after T.
+its discussions and notes. GraphQL serves the public notes to an anonymous
+reader (the REST notes endpoints do not). The pull is anonymous only
+(gitlab_api.Client), so it holds only public text. It keeps the live state
+(also the activity after T): `freeze` makes the view at T from it, and the
+miner reads the activity after T.
 
   python3 mine_gitlab.py pull --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py closure --scope gitlab-scope.json --out DIR
@@ -20,11 +21,11 @@ Each request is cached under DIR/raw/http, so a second run makes no request.
 `closure` pulls each item of a scoped project or of the epic group that a
 pulled item references and the pull did not get (one hop: the label filter
 and the window leave such items out).
-`visibility` asks gitlab.com, with no token and a cache of its own, what the
-public sees of each namespace of the pulled items (the visibility, and the
-access level of the issues and the merge requests of a project):
-DIR/visibility.json. The freeze and the miner keep only the items that an
-anonymous reader sees, so a token never adds text that the public cannot read.
+`visibility` asks gitlab.com again, not from the cache, what the public sees
+of each namespace of the pulled items (the visibility, and the access level
+of the issues and the merge requests of a project): DIR/visibility.json. The
+freeze and the miner keep only the items of a namespace that the public sees
+now.
 `authors` gives the GitLab login of each handbook commit that the translation
 names (DIR/notes/handbook-commits.json): DIR/handbook-authors.json.
 `labels` writes DIR/labels.json (the label ids of the system notes to titles).
@@ -142,9 +143,10 @@ PROJECT_LABELS = """query($path: ID!, $after: String) {
     pageInfo { hasNextPage endCursor } nodes { id title } } } }"""
 
 
-# The most pages that the lists of one item read, cached reads included. More
-# is a fault: the list stops with an error.
-MAX_ITEM_PAGES = 300
+# The most pages that the lists of one item read, cached reads included (also
+# the notes page that each discussion brings): more is a fault, and the list
+# stops with an error. A large merge request has some hundred discussions.
+MAX_ITEM_PAGES = 2000
 
 
 class Pages:
@@ -163,6 +165,8 @@ class Pages:
         a paging fault cannot loop on the cache without end."""
         cursor = page["pageInfo"]["endCursor"]
         self.read += 1  # `page`, also its first page and a cached read
+        if self.read > self.limit:
+            raise RuntimeError(f"paging stopped: list {name}, {self.read} pages read")
         self.seen.add((name, None))
         if not page["pageInfo"]["hasNextPage"] or (not cursor and not page["nodes"]):
             return None
@@ -274,7 +278,7 @@ class Puller:
                     self.work_item(node)
                     count += 1
         except Exception as error:  # keep the other lists; report this one
-            self.errors.append((job, f"{type(error).__name__}: {error}"))
+            self.errors.append((job, error))
             print("error", job, error, file=sys.stderr, flush=True)
         print(kind, path, labels, count, "requests", self.client.requests, flush=True)
         return count
@@ -350,7 +354,7 @@ def pull_closure(puller, scope):
                 for node in dig(puller.query(text, path=path, iids=iids), root, "workItems")["nodes"]:
                     puller.work_item(node)
         except Exception as error:
-            puller.errors.append((job, f"{type(error).__name__}: {error}"))
+            puller.errors.append((job, error))
             print("error", job, error, file=sys.stderr, flush=True)
 
     return jobs, run
@@ -425,16 +429,12 @@ def pull_labels(puller, scope):
     return labels
 
 
-def pull_visibility(out, budget):
+def pull_visibility(puller):
     """What an anonymous reader sees of each namespace of the pulled items: the
     visibility of the project or group, and for a project the access level of
     its issues and of its merge requests (a public project can keep them for
     its members)."""
-    # Access can change, so each run asks again: a cache of its own, emptied first.
-    cache = Path(out) / "raw" / "http-visibility"
-    shutil.rmtree(cache, ignore_errors=True)
-    client = Client(cache, budget)
-    homes = sorted({home_of(json.loads(path.read_text())) for path in (Path(out) / "raw" / "items").glob("*/*/*.json")})
+    homes = sorted({home_of(json.loads(path.read_text())) for path in (puller.out / "raw" / "items").glob("*/*/*.json")})
     seen = {}
     for start in range(0, len(homes), 10):
         batch = homes[start : start + 10]
@@ -443,11 +443,10 @@ def pull_visibility(out, budget):
             f" g{i}: group(fullPath: {json.dumps(h)}) {{ visibility }}"
             for i, h in enumerate(batch)
         )
-        body = client.graphql(f"{{ {fields} }}")
-        if body.get("errors"):
-            raise RuntimeError(json.dumps(body["errors"])[:500])
+        # Access can change, so each run asks again (not from the cache).
+        data = puller.query(f"{{ {fields} }}", fresh=True)
         for i, home in enumerate(batch):
-            project, group = body["data"].get(f"p{i}"), body["data"].get(f"g{i}")
+            project, group = data.get(f"p{i}"), data.get(f"g{i}")
             if project:
                 seen[home] = {
                     "visibility": project["visibility"],
@@ -706,7 +705,7 @@ def freeze_item(item, kind, home, T, names, counts):
     if item["createdAt"] > T:
         return None
     if item.get("confidential"):
-        # A token can see confidential items: they never enter the store.
+        # The confidential step found the item hidden from the public.
         counts["confidential items (left out)"] += 1
         return None
     frozen = json.loads(json.dumps(item))
@@ -846,9 +845,9 @@ def main():
         names = json.loads((out / "labels.json").read_text()) if (out / "labels.json").exists() else {}
         print(json.dumps(freeze(out, scope["T"], names), indent=1))
         return 0
-    if args.command == "visibility":
-        return write_json(out / "visibility.json", lambda: pull_visibility(out, args.budget))
     puller = Puller(args.out, args.budget)
+    if args.command == "visibility":
+        return write_json(out / "visibility.json", lambda: pull_visibility(puller))
     if args.command == "authors":
         return write_json(out / "handbook-authors.json", lambda: pull_authors(puller, out))
     if args.command == "confidential":
@@ -883,7 +882,7 @@ def finish(puller):
     """Exit 1 when a list stopped with an error that is not TryLater (a fault
     stops the loop); else exit 75 when TryLater stopped a list (a later run
     continues from the cache)."""
-    stopped = [job for job, error in puller.errors if error.startswith("TryLater")]
+    stopped = [job for job, error in puller.errors if isinstance(error, TryLater)]
     faults = len(puller.errors) - len(stopped)
     print(f"done; requests {puller.client.requests}; stopped to try later {len(stopped)}; other errors {faults}", flush=True)
     if faults:

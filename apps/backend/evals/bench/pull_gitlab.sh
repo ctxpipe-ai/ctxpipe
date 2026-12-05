@@ -18,7 +18,7 @@
 # PIDFILE must be in a .lead/ folder (the hand-over folder of the agent, for
 # example <worktree>/.lead/pull.pid), so that the next agent finds the pid. Stop the loop with
 # `kill $(cat PIDFILE)`: it stops its running step too.
-B=$(cd "$(dirname "$0")" && pwd)
+BENCH_DIR=$(cd "$(dirname "$0")" && pwd)
 SCOPE=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 DIR=$2
 case "$3" in
@@ -49,7 +49,7 @@ run() {  # run COMMAND...: in the background, so that the TERM trap can stop it
   return $rc
 }
 step() {  # step NAME: 0 done, 75 try later, other: error
-  run "$LIMIT" 50m python3 "$B/mine_gitlab.py" "$1" --scope "$SCOPE" --out . --budget $BUDGET --workers 4
+  run "$LIMIT" 50m python3 "$BENCH_DIR/mine_gitlab.py" "$1" --scope "$SCOPE" --out . --budget $BUDGET --workers 4
 }
 for n in $(seq $MAX_RUNS); do
   echo "run $n $(now)"
@@ -58,7 +58,7 @@ for n in $(seq $MAX_RUNS); do
     step $name || { rc=$?; break; }
   done
   if [ $rc -eq 0 ]; then
-    run "$LIMIT" 50m python3 "$B/mine_gitlab.py" freeze --scope "$SCOPE" --out . > notes/freeze-report.json
+    run "$LIMIT" 50m python3 "$BENCH_DIR/mine_gitlab.py" freeze --scope "$SCOPE" --out . > notes/freeze-report.json
     rc=$?
     echo "freeze $(now): rc=$rc"
     exit $rc

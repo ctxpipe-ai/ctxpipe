@@ -15,7 +15,7 @@ from unittest import mock
 
 import mine_gitlab
 import mine_gitlab_tasks
-from gitlab_api import GRAPHQL
+from gitlab_api import GRAPHQL, TryLater
 from mine_gitlab import GROUP_EPICS, MERGE_REQUESTS, MERGE_REQUESTS_BY_IID, MORE_MR_DISCUSSIONS, Puller, jobs_of, pull_closure
 
 PATH = "gitlab-org/charts/gitlab"
@@ -32,7 +32,7 @@ def cache_request(out, query, variables, answer):
     key = hashlib.sha256((GRAPHQL + body).encode()).hexdigest()
     target = Path(out) / "raw" / "http" / key[:2] / f"{key}.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps({"url": GRAPHQL, "status": 200, "body": answer}))
+    target.write_text(json.dumps({"anonymous": True, "url": GRAPHQL, "status": 200, "body": answer}))
 
 
 def cache_answer(out, after, page):
@@ -83,13 +83,22 @@ class PagingTest(unittest.TestCase):
     def test_the_page_limit_of_an_item_counts_cached_reads(self):
         # A chain of new cursors longer than the limit, each page in the cache:
         # the limit stops it after MAX_ITEM_PAGES pages read (the first page
-        # of the listing and 299 cached pages).
+        # of the listing and the cached pages after it).
         with tempfile.TemporaryDirectory() as out:
             cursors = ["MjQ"] + [f"c{n}" for n in range(mine_gitlab.MAX_ITEM_PAGES + 1)]
             for n, cursor in enumerate(cursors[:-1]):
                 cache_answer(out, cursor, discussions(20 + n, 1, True, cursors[n + 1]))
-            with self.assertRaisesRegex(RuntimeError, f"paging stopped: list discussions, cursor c298, {mine_gitlab.MAX_ITEM_PAGES} pages read"):
+            with self.assertRaisesRegex(RuntimeError, f"paging stopped: list discussions, cursor c{mine_gitlab.MAX_ITEM_PAGES - 2}, {mine_gitlab.MAX_ITEM_PAGES} pages read"):
                 pull(out)
+
+
+    def test_the_page_limit_counts_last_pages_too(self):
+        # Each discussion brings its one notes page: with the discussions page,
+        # the item reads one page more than the limit.
+        with tempfile.TemporaryDirectory() as out:
+            node = {"iid": "4962", "discussions": discussions(0, mine_gitlab.MAX_ITEM_PAGES, False, None)}
+            with self.assertRaisesRegex(RuntimeError, f"paging stopped: list .*, {mine_gitlab.MAX_ITEM_PAGES + 1} pages read"):
+                Puller(out, budget=0).merge_request(PATH, node)
 
 
 class FakeResponse:
@@ -130,6 +139,14 @@ class ConfidentialTest(unittest.TestCase):
             self.assertEqual(counts, {"checked": 3, "confidential now (left out)": 1, "public again": 1})
             flags = {iid: json.loads((folder / f"{iid}.json").read_text())["confidential"] for iid in ("1", "2", "3")}
             self.assertEqual(flags, {"1": False, "2": True, "3": False})
+
+    def test_a_cached_record_without_the_anonymous_mark_is_read_again(self):
+        with tempfile.TemporaryDirectory() as out:
+            cache_answer(out, "MjQ", discussions(0, 0, False, None))
+            record = next((Path(out) / "raw" / "http").glob("*/*.json"))
+            record.write_text(json.dumps({key: value for key, value in json.loads(record.read_text()).items() if key != "anonymous"}))
+            with self.assertRaises(TryLater):  # a new read needs gitlab.com; the budget is 0
+                Puller(out, budget=0).query(MORE_MR_DISCUSSIONS, after="MjQ", iid="4962", path=PATH)
 
     def test_the_pull_stops_when_a_token_is_set(self):
         with tempfile.TemporaryDirectory() as out, mock.patch.dict(os.environ, {"GITLAB_TOKEN": "a-token"}):
