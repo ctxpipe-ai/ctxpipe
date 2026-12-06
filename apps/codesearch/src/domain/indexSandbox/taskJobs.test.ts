@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -36,10 +37,16 @@ function job(script: string, more: Partial<SandboxJob> = {}): SandboxJob {
 
 const farAway = () => Date.now() + 600_000
 
+/**
+ * A process that still runs. A killed process whose parent ended stays a
+ * zombie (state `Z`) until PID 1 reaps it, and a PID 1 with no init (the
+ * runner of the task, a CI container) does not reap it. It runs no code, so
+ * it counts as ended.
+ */
 function alive(pid: number): boolean {
   try {
-    process.kill(pid, 0)
-    return true
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+    return stat[stat.lastIndexOf(")") + 2] !== "Z"
   } catch {
     return false
   }
