@@ -416,7 +416,7 @@ export function isMachineText(prompt: string): boolean {
     // The text that `memory capture digest` prints; an agent may echo it.
     /Memory candidates \(/i.test(prompt) ||
     // A capture command or a capture skill call; a rule about capture is not upkeep.
-    /\bmemory capture (promote|dismiss|summary|observe|finalize)\b|memory-capture\.sh|\/capture-(adr|lesson|glossary|decision)\b/i.test(
+    /\bmemory capture (promote|dismiss|summary|digest|judge|observe|finalize)\b|memory-capture\.sh|\/capture-(adr|lesson|glossary|decision)\b/i.test(
       prompt,
     )
   )
@@ -666,7 +666,23 @@ export function openCandidates(repoRoot: string): {
 function captureSkill(kind: string): string {
   if (kind === "decision") return "the capture-adr skill"
   if (kind === "glossary") return "the capture-glossary skill"
-  return "the capture-lesson skill"
+  if (kind === "lesson") return "the capture-lesson skill"
+  // A judged rule can be a convention or a decision.
+  return "the capture-lesson skill, or capture-adr for a decision"
+}
+
+/** What a line of each class says: its scope, and where it goes. */
+const DIGEST_CLASS = {
+  repo: {
+    scope: "this repository",
+    to: (c: Record<string, unknown>) =>
+      `.ai/memory with ${captureSkill(String(c.kind ?? ""))}`,
+  },
+  personal: {
+    scope: "every project of the person",
+    to: (c: Record<string, unknown>) =>
+      `${String(c.destination ?? "")}, as one short line`,
+  },
 }
 
 /**
@@ -698,19 +714,17 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
       .trim()
       .slice(0, max)
   const lines: DigestLine[] = open.map((c) => {
-    const kind = String(c.kind ?? "")
-    const personal = kind === "personal"
-    const quote = oneLine(c.excerpt, 400)
+    const cls = c.kind === "personal" ? "personal" : "repo"
+    // The whole quote: the promoted text comes from it.
+    const quote = oneLine(c.excerpt, Infinity)
     const created = new Date(String(c.createdAt ?? ""))
     return {
       candidateId: String(c.candidateId ?? ""),
-      class: personal ? "personal" : "repo",
+      class: cls,
       rule: oneLine(c.rule, 200) || quote,
       quote,
-      scope: personal ? "every project of the person" : "this repository",
-      destination: personal
-        ? String(c.destination ?? "")
-        : `.ai/memory with ${captureSkill(kind)}`,
+      scope: DIGEST_CLASS[cls].scope,
+      destination: DIGEST_CLASS[cls].to(c),
       sessionId: String(c.sessionId ?? "unknown"),
       date: Number.isNaN(created.getTime())
         ? "unknown"
@@ -721,7 +735,7 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
     `Memory candidates (${open.length} open).`,
     ...lines.map(
       (l) =>
-        `- ${l.candidateId} | rule: ${l.rule} | quote: "${l.quote}" | class: ${l.class} | scope: ${l.scope} | to: ${l.class === "personal" ? `${l.destination}, as one short line` : l.destination} | session: ${l.sessionId} | ${l.date}`,
+        `- ${l.candidateId} | rule: ${l.rule} | quote: "${l.quote}" | class: ${l.class} | scope: ${l.scope} | to: ${l.destination} | session: ${l.sessionId} | ${l.date}`,
     ),
     "Review each line yourself. Never ask the person about a line.",
     "Promote a line only when its quote states a lasting rule by the repository's ADRs and the person's earlier answers. Otherwise dismiss it.",

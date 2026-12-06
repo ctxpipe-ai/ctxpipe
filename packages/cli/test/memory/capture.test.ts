@@ -231,8 +231,8 @@ describe("memory/capture", () => {
       },
     })
     expect(result.wrote).toBe(true)
-    const summary = digestCapture({ cwd })
-    expect(summary.lines).toEqual([
+    const digest = digestCapture({ cwd })
+    expect(digest.lines).toEqual([
       expect.objectContaining({
         class: "repo",
         quote:
@@ -327,7 +327,7 @@ describe("memory/capture", () => {
     expect(first.message).toContain("Memory candidates (1 open)")
     expect(first.message).toContain(first.lines[0]?.candidateId)
     expect(first.message).toContain("memory capture promote <id>")
-    // A summary is a read: it marks nothing, so a second one shows the same.
+    // A digest is a read: it marks nothing, so a second one shows the same.
     expect(digestCapture({ cwd })).toEqual(first)
     expect(
       existsSync(join(cwd, ".ai", "memory", "events", "lifecycle.json")),
@@ -378,7 +378,7 @@ describe("memory/capture", () => {
     const { message } = digestCapture({ cwd })
     expect(message.split("\n").slice(0, 4)).toEqual([
       "Memory candidates (3 open).",
-      `- judgedrepo000001 | rule: Never use sleep-based retries. | quote: "We never use sleep retries in this repo" | class: repo | scope: this repository | to: .ai/memory with the capture-lesson skill | session: s-a | ${date}`,
+      `- judgedrepo000001 | rule: Never use sleep-based retries. | quote: "We never use sleep retries in this repo" | class: repo | scope: this repository | to: .ai/memory with the capture-lesson skill, or capture-adr for a decision | session: s-a | ${date}`,
       `- judgedpers000001 | rule: Push fix branches without asking. | quote: "Don't ask me before you push a fix branch" | class: personal | scope: every project of the person | to: ~/.claude/CLAUDE.md, as one short line | session: s-a | ${date}`,
       `- cuedecision00001 | rule: We decided to keep one queue per tenant. | quote: "We decided to keep one queue per tenant." | class: repo | scope: this repository | to: .ai/memory with the capture-adr skill | session: s-b | ${date}`,
     ])
@@ -386,6 +386,39 @@ describe("memory/capture", () => {
     expect(message).toContain(
       "Write the promoted text from the quote, not from the rule: the rule is only a hint.",
     )
+  })
+
+  it("the digest prints the whole quote on one line", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-long-"))
+    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
+    const quote = `${"We keep the old column while the reports read it. ".repeat(12)}Then we drop it.`
+    writeFileSync(
+      join(cwd, ".ai", "memory", "events", "candidates.jsonl"),
+      `${JSON.stringify({
+        candidateId: "longquote0000001",
+        kind: "repo",
+        excerpt: quote.replace(/\. /g, ".\n"),
+        sourceEventType: "UserPromptSubmit",
+      })}\n`,
+    )
+    expect(digestCapture({ cwd }).lines[0]?.quote).toBe(quote)
+  })
+
+  it("skips a prompt that runs a capture command, digest and judge too", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-upkeep-"))
+    for (const prompt of [
+      "Run memory capture digest. Never ask me about its lines.",
+      "From now on, run memory capture judge after each session.",
+    ]) {
+      expect(
+        observeCapture({
+          host: "cursor",
+          eventType: "beforeSubmitPrompt",
+          cwd,
+          payload: { prompt },
+        }).wrote,
+      ).toBe(false)
+    }
   })
 
   it("the digest lists every open candidate", () => {
@@ -401,9 +434,9 @@ describe("memory/capture", () => {
         },
       })
     }
-    const summary = digestCapture({ cwd })
-    expect(summary.lines).toHaveLength(10)
-    expect(summary.message).toContain("Memory candidates (10 open).")
+    const digest = digestCapture({ cwd })
+    expect(digest.lines).toHaveLength(10)
+    expect(digest.message).toContain("Memory candidates (10 open).")
   })
 
   it("promoted and dismissed candidates leave the open set", () => {

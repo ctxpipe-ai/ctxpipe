@@ -122,14 +122,18 @@ describe("memory/capture personal destination", () => {
   it("names the user instructions file of the capturing host, never .ai/memory", () => {
     vi.stubEnv("CLAUDE_CONFIG_DIR", "")
     vi.stubEnv("CODEX_HOME", "")
-    expect(capture("claude").lines[0]?.destination).toBe("~/.claude/CLAUDE.md")
-    expect(capture("codex").lines[0]?.destination).toBe("~/.codex/AGENTS.md")
+    expect(capture("claude").lines[0]?.destination).toBe(
+      "~/.claude/CLAUDE.md, as one short line",
+    )
+    expect(capture("codex").lines[0]?.destination).toBe(
+      "~/.codex/AGENTS.md, as one short line",
+    )
     expect(capture("cursor").lines[0]?.destination).toBe(
-      "the user instructions of your agent host",
+      "the user instructions of your agent host, as one short line",
     )
     vi.stubEnv("CLAUDE_CONFIG_DIR", "/home/dev/.claude-work")
     expect(capture("claude").lines[0]?.destination).toBe(
-      "/home/dev/.claude-work/CLAUDE.md",
+      "/home/dev/.claude-work/CLAUDE.md, as one short line",
     )
   })
 
