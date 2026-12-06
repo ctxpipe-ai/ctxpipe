@@ -162,7 +162,7 @@ import {
 } from "./workspace-sandbox-base.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
 
-export type TanstackWorkspaceChatMessage = {
+type TanstackWorkspaceChatMessage = {
   id?: string
   role: string
   content?: unknown

@@ -108,7 +108,7 @@ describe("the spawn sites of codesearch", () => {
     for (const file of files) {
       const text = await readFile(join(src, file), "utf8")
       if (
-        /\b(spawnBroker|spawnBrokerStreams|spawnBrokerChild|runBrokerCommand)\(/.test(
+        /\b(spawnBroker|spawnBrokerStreams|spawnBrokerChild|runBrokerCommand|spawnIsolatedTaskJob)\(/.test(
           text,
         )
       )
@@ -117,6 +117,13 @@ describe("the spawn sites of codesearch", () => {
     expect(commands.sort()).toEqual([
       // `tar` of the cutover export and import.
       "cutover/transfer.ts",
+      // `git archive` of the checkout tarball of an index run (ADR-081).
+      "domain/indexSandbox/checkoutTarball.ts",
+      // `tar` of the runner of an index run: the checkout in, the shards out.
+      "domain/indexSandbox/runner.ts",
+      // The jobs of an index run in its isolated sandbox, with no wrapper
+      // (ADR-081, decision 2): only on the start path of the runner.
+      "domain/indexSandbox/taskJobs.ts",
       // `chmod` and `du` on the indexer cache.
       "domain/indexing/indexerCache.ts",
       // git of the broker, on the shared clone and the checkouts.
@@ -136,10 +143,11 @@ describe("the spawn sites of codesearch", () => {
   })
 
   // ADR-079: each job of codesearch starts in the checkout sandbox. Only a
-  // test sets the start path (`useSandboxRunner`) or imports the stand-in.
+  // test sets the start path (`useSandboxRunner`) or imports the stand-in,
+  // and the runner of an index run in its isolated sandbox (ADR-081).
   // The backend test `codesearch-sandbox-policy.test.ts` checks the backend
   // side.
-  it("lets no production file change the start path of the jobs", async () => {
+  it("lets no production file but the index runner change the start path of the jobs", async () => {
     const src = join(import.meta.dirname, "..")
     const found: string[] = []
     for (const file of await readdir(src, { recursive: true })) {
@@ -150,8 +158,14 @@ describe("the spawn sites of codesearch", () => {
       // file imports one, statically, dynamically or for its side effects.
       if (!test && /["'](?:\.\.?\/)+test\//.test(text))
         found.push(`${file} imports`)
-      if (!test && /(?<!function )\buseSandboxRunner\(/.test(text))
+      // Outside the tests, only the runner of an index run in its isolated
+      // sandbox (ADR-081) sets the start path, and only it starts a job with
+      // no wrapper. `runTaskJob` refuses root.
+      const runner = file === join("domain", "indexSandbox", "runner.ts")
+      if (!test && !runner && /(?<!function )\buseSandboxRunner\(/.test(text))
         found.push(`${file} sets`)
+      if (!test && !runner && /(?<!function )\brunTaskJob\(/.test(text))
+        found.push(`${file} starts a job with no wrapper`)
     }
     expect(found).toEqual([])
   })

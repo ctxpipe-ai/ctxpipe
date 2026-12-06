@@ -107,7 +107,7 @@ export function fileType(path: string): FileType | null {
 }
 
 /** Why a file gives no text. The writer records it on a `failed` document. */
-export type ConversionFailure =
+type ConversionFailure =
   /** A file of more than 64 MiB, or a text of more than 16 MiB. */
   | "too-large"
   /** A PDF of more than 2,000 pages. */

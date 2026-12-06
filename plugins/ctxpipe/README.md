@@ -82,7 +82,6 @@ Direct marketplace installation works from this repository. Public discovery
 requires a separate submission to Anthropic's community Plugin Directory:
 
 - `https://claude.ai/admin-settings/directory/submissions/plugins/new`
-- `https://platform.claude.com/plugins/submit`
 
 After this change is merged, submit the plugin's **main-branch subdirectory**:
 

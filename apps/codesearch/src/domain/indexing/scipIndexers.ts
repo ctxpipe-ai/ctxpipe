@@ -473,6 +473,13 @@ async function verifyShard(
 }
 
 /**
+ * The result of one SCIP indexer run. `issue`: the repository shows the gap.
+ * `skipped`: the indexer skipped the whole checkout (or each of its roots),
+ * and the shard is empty: the first reason by root name.
+ */
+type ScipRunResult = { issue?: string; skipped?: SkipReason }
+
+/**
  * Run one SCIP indexer fail-closed and write its index to the requested shard.
  * Indexers with output flags write there directly. TypeScript returns an
  * `issue` when only some of its projects could be indexed.
@@ -496,7 +503,7 @@ export function runScipIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   return withCheckoutLock(input.checkoutPath, () =>
     runScipIndexerInCheckout(input),
   )
@@ -509,7 +516,7 @@ export function runScipIndexer(input: {
  */
 async function runScipIndexerInCheckout(
   input: Parameters<typeof runScipIndexer>[0],
-): Promise<{ issue?: string }> {
+): Promise<ScipRunResult> {
   try {
     return await runScipIndexerOfLanguage(input)
   } catch (error) {
@@ -522,13 +529,14 @@ async function runScipIndexerInCheckout(
     )
     return {
       issue: `Code intelligence (${input.indexerId}) is missing. ${SKIP_GAPS.timeout}.`,
+      skipped: "timeout",
     }
   }
 }
 
 async function runScipIndexerOfLanguage(
   input: Parameters<typeof runScipIndexer>[0],
-): Promise<{ issue?: string }> {
+): Promise<ScipRunResult> {
   const shardPath = resolve(input.shardPath)
 
   const outside =
@@ -586,6 +594,7 @@ async function runScipIndexerOfLanguage(
     await skipWithEmptyShard("clang", shardPath, "no_compilation_database")
     return {
       issue: `C and C++ code intelligence is missing. ${SKIP_GAPS.no_compilation_database}.`,
+      skipped: "no_compilation_database",
     }
   }
 
@@ -622,7 +631,12 @@ async function runScipIndexerOfLanguage(
   if (skipReason) {
     await skipWithEmptyShard(indexerId, shardPath, skipReason)
     const gap = skipGap(skipReason, undefined)
-    return gap ? { issue: `PHP code intelligence is missing. ${gap}.` } : {}
+    return gap
+      ? {
+          issue: `PHP code intelligence is missing. ${gap}.`,
+          skipped: skipReason,
+        }
+      : { skipped: skipReason }
   }
   await mkdir(dirname(shardPath), { recursive: true })
   const generatedPath = join(resolve(input.checkoutPath), "index.scip")
@@ -665,11 +679,11 @@ async function skipWithEmptyShard(
   shardPath: string,
   reason: SkipReason,
   error?: unknown,
-): Promise<{ issue?: string }> {
+): Promise<ScipRunResult> {
   await mkdir(dirname(shardPath), { recursive: true })
   skipIndexer({ indexerId }, reason, error)
   await writeEmptyShard(shardPath)
-  return {}
+  return { skipped: reason }
 }
 
 /**
@@ -803,7 +817,7 @@ async function runTypeScriptIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const workspace = await scanTypeScriptWorkspace(input.checkoutPath)
   const { configPaths, standaloneConfig, cleanup } =
     await prepareTypeScriptWorkspace(input.checkoutPath, workspace)
@@ -884,7 +898,7 @@ async function runTypeScriptIndexer(input: {
       }
       // An Index holding only empty metadata: valid, and not a 0-byte file.
       await writeFile(input.shardPath, new Uint8Array([0x0a, 0x00]))
-      return timedOut.length > 0 ? { issue } : {}
+      return timedOut.length > 0 ? { issue, skipped: "timeout" } : {}
     }
     const [onlyShard] = shards
     if (shards.length === 1 && onlyShard) {
@@ -1002,22 +1016,25 @@ async function indexTypeScriptProject(input: {
  * The reason codes of `codesearch.index.scip.skipped`. The CTX-1863 alert
  * reads them; apps/codesearch/AGENTS.md points here.
  */
-type SkipReason =
-  | "sandbox_unsupported"
-  | "no_compilation_database"
-  | "no_vendor_directory"
-  | "vendor_without_reference"
-  | "php_parser_conflict"
-  | "no_build_root"
-  | "build_failed"
-  | "no_semanticdb"
-  | "kotlin_compiler_incompatible"
-  | "no_package"
-  | "pubspec_unreadable"
-  | "index_failed"
-  | "no_module"
-  | "symlink_outside_checkout"
-  | "timeout"
+export const SKIP_REASONS = [
+  "sandbox_unsupported",
+  "no_compilation_database",
+  "no_vendor_directory",
+  "vendor_without_reference",
+  "php_parser_conflict",
+  "no_build_root",
+  "build_failed",
+  "no_semanticdb",
+  "kotlin_compiler_incompatible",
+  "no_package",
+  "pubspec_unreadable",
+  "index_failed",
+  "no_module",
+  "symlink_outside_checkout",
+  "timeout",
+] as const
+
+type SkipReason = (typeof SKIP_REASONS)[number]
 
 /**
  * Why a skip leaves code with no index, in words that a user can act on, or
@@ -1187,7 +1204,7 @@ async function runRustIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const { roots, unreadable } = await findCargoRoots(input.checkoutPath)
   const configPath = join(
     dirname(input.shardPath),
@@ -1253,12 +1270,12 @@ async function runJavaIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const roots = await findJavaRoots(input.checkoutPath)
   if (roots.length === 0) {
     skipIndexer({ indexerId: "java" }, "no_build_root")
     await writeEmptyShard(input.shardPath)
-    return {}
+    return { skipped: "no_build_root" }
   }
   return runRootIndexer({
     ...input,
@@ -1306,12 +1323,12 @@ async function runDartIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const { packages, unreadable } = await findDartPackages(input.checkoutPath)
   if (packages.length === 0 && unreadable.length === 0) {
     skipIndexer({ indexerId: "dart" }, "no_package")
     await writeEmptyShard(input.shardPath)
-    return {}
+    return { skipped: "no_package" }
   }
   const cleanup = await writeDartPackageConfigs(input.checkoutPath, packages)
   try {
@@ -1365,12 +1382,12 @@ async function runGoIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const runs = await findGoRuns(input.checkoutPath)
   if (runs.length === 0) {
     skipIndexer({ indexerId: "go" }, "no_module")
     await writeEmptyShard(input.shardPath)
-    return {}
+    return { skipped: "no_module" }
   }
   const workspaceOf = new Map(runs.map((run) => [run.module, run.workspace]))
   const runDir = (module: string) => workspaceOf.get(module) ?? module
@@ -1456,14 +1473,16 @@ async function runRootIndexer(input: {
    */
   withoutDependenciesArgv?: (root: string, shard: string) => string[]
   skipReason?: (error: unknown) => SkipReason | undefined
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const shards: string[] = []
   const failed = [...(input.unreadable ?? [])]
   let skippedCount = 0
   // The skipped roots with a gap (`skipGap`), each with its cause.
   const gaps: { root: string; gap: string }[] = []
+  const skips: { root: string; reason: SkipReason }[] = []
   const skip = (root: string, reason: SkipReason, error?: unknown) => {
     skippedCount += 1
+    skips.push({ root, reason })
     skipIndexer({ indexerId: input.indexerId, root }, reason, error)
     const gap = skipGap(reason, error)
     if (gap) gaps.push({ root, gap })
@@ -1527,8 +1546,10 @@ async function runRootIndexer(input: {
     // that the issue text is the same on each host.
     const byRoot = (a: { root: string }, b: { root: string }) =>
       a.root < b.root ? -1 : a.root > b.root ? 1 : 0
+    const skipped =
+      shards.length === 0 ? [...skips].sort(byRoot)[0]?.reason : undefined
     const missing = [...failed, ...gaps].map(({ root }) => root || ".").sort()
-    if (missing.length === 0) return {}
+    if (missing.length === 0) return skipped ? { skipped } : {}
     const names = missing.slice(0, 3)
     const more = missing.length > 3 ? ` and ${missing.length - 3} more` : ""
     const causes = [
@@ -1536,6 +1557,7 @@ async function runRootIndexer(input: {
     ].join("")
     return {
       issue: `${input.issueLabel} is incomplete: ${missing.length} of ${total} ${input.rootsLabel} could not be indexed (${names.join(", ")}${more})${causes ? `.${causes}` : ""}`,
+      ...(skipped ? { skipped } : {}),
     }
   } catch (error) {
     await removeFileBestEffort(input.shardPath)

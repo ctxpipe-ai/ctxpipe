@@ -757,6 +757,7 @@ public class MavenWrapperMain {
     expect(result).toEqual({
       issue:
         "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build failed.",
+      skipped: "build_failed",
     })
   },
 )
@@ -793,6 +794,7 @@ describe("a Maven build at the checkout of a revision key (CTX-1929)", () => {
       expect(result).toEqual({
         issue:
           "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build failed.",
+        skipped: "build_failed",
       })
     },
   )
@@ -1272,6 +1274,8 @@ describe("each real indexer with no network and a dependency that is not on disk
     expected: { symbol: RegExp } | "empty"
     /** The issue of a skip with a gap (CTX-1929). */
     issue?: string
+    /** The reason of a skip of the whole checkout. */
+    skipped?: string
     allowedLookups?: RegExp
   }>([
     { fixture: "go", indexerId: "go", expected: { symbol: /Greet\(\)/ } },
@@ -1290,6 +1294,7 @@ describe("each real indexer with no network and a dependency that is not on disk
       expected: "empty",
       issue:
         "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build cannot download its plugins or dependencies, because indexers run with no network.",
+      skipped: "build_failed",
     },
     { fixture: "dart", indexerId: "dart", expected: { symbol: /greet/ } },
     { fixture: "ruby", indexerId: "ruby", expected: { symbol: /greet/ } },
@@ -1300,16 +1305,22 @@ describe("each real indexer with no network and a dependency that is not on disk
       expected: "empty",
       issue:
         "PHP code intelligence is missing. The repository has no vendor folder, and indexers download no dependencies.",
+      skipped: "no_vendor_directory",
     },
     { fixture: "debian", indexerId: "debian", expected: { symbol: /fx/ } },
     { fixture: "clang", indexerId: "clang", expected: { symbol: /greet/ } },
     // The build host of scip-dotnet needs a socket, and a job makes no
     // socket: a clean skip, with no run (ADR-079, decision 5).
-    { fixture: "dotnet", indexerId: "dotnet", expected: "empty" },
+    {
+      fixture: "dotnet",
+      indexerId: "dotnet",
+      expected: "empty",
+      skipped: "sandbox_unsupported",
+    },
   ])(
     "$indexerId indexes or skips cleanly, with no name lookup",
     { timeout: 300_000 },
-    async ({ fixture, indexerId, expected, issue }) => {
+    async ({ fixture, indexerId, expected, issue, skipped }) => {
       lookups.length = 0
       const { result, paths, symbols } = await indexFixture(
         `offline/${fixture}`,
@@ -1325,7 +1336,10 @@ describe("each real indexer with no network and a dependency that is not on disk
         },
       )
 
-      expect(result).toEqual(issue ? { issue } : {})
+      expect(result).toEqual({
+        ...(issue ? { issue } : {}),
+        ...(skipped ? { skipped } : {}),
+      })
       if (expected === "empty") expect(paths).toEqual([])
       else
         expect(symbols).toContainEqual(expect.stringMatching(expected.symbol))

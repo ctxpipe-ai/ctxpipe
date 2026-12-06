@@ -476,7 +476,9 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual({})
+        ).resolves.toEqual(
+          indexerId === "python" ? { skipped: "symlink_outside_checkout" } : {},
+        )
         if (indexerId !== "python") {
           expect(spawn).toHaveBeenCalledTimes(1)
           return
@@ -1205,7 +1207,7 @@ describe("runScipIndexer", () => {
           checkoutPath,
           shardPath,
         }),
-      ).resolves.toEqual({})
+      ).resolves.toEqual({ skipped: "no_module" })
       expect(spawn).not.toHaveBeenCalled()
       expect(decodeScipIndex(readFileSync(shardPath)).documents ?? []).toEqual(
         [],
@@ -1367,7 +1369,7 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual(result)
+        ).resolves.toEqual({ ...result, skipped: reason })
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
           externalSymbols: [],
@@ -1416,6 +1418,7 @@ describe("runScipIndexer", () => {
         ).resolves.toEqual({
           issue:
             "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build cannot download its plugins or dependencies, because indexers run with no network.",
+          skipped: "build_failed",
         })
       } finally {
         await rm(directory, { recursive: true, force: true })
@@ -1576,6 +1579,7 @@ describe("runScipIndexer", () => {
           {
             issue:
               "Dart code intelligence is incomplete: 2 of 2 packages could not be indexed (., tool). scip_dart could not index the package with only the packages of the repository, because indexers download no packages. A pubspec.yaml file does not parse.",
+            skipped: "index_failed",
           },
         ],
         [
@@ -1584,9 +1588,14 @@ describe("runScipIndexer", () => {
           {
             issue:
               "Dart code intelligence is incomplete: 1 of 1 packages could not be indexed (tool). A pubspec.yaml file does not parse.",
+            skipped: "pubspec_unreadable",
           },
         ],
-        [{ "lib/a.dart": "void main() {}\n" }, [["no_package", undefined]], {}],
+        [
+          { "lib/a.dart": "void main() {}\n" },
+          [["no_package", undefined]],
+          { skipped: "no_package" },
+        ],
       ] as const) {
         info.mockClear()
         await rm(checkoutPath, { recursive: true, force: true })
@@ -1675,7 +1684,7 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual(outcome)
+        ).resolves.toEqual({ ...outcome, skipped: reason })
         expect(spawn).not.toHaveBeenCalled()
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
@@ -1890,6 +1899,7 @@ describe("runScipIndexer", () => {
           }),
         ).resolves.toEqual({
           issue: `PHP code intelligence is missing. ${causes[reason]}.`,
+          skipped: reason,
         })
         expect(spawn).not.toHaveBeenCalled()
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
