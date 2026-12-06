@@ -726,3 +726,9 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** workflow
 - **Date:** 2026-12-09
 - **Source:** CTO, flow review of 2026-12-09: a PR's approval was dismissed by merges of `main` and it waited 2.5 days (CTX-2043)
+
+### The dependency autoupdater must work; do not pin or hold back a dependency without a real, current problem
+- **Rule:** The dependency autoupdater (the weekly Renovate batch of the factory) must work: each run must land its update or show why it stopped. Keep every dependency unpinned, and let the autoupdater move it. Pin a dependency, or hold it below a version, only for an actual problem that exists now. Write that problem and the condition that ends the hold next to the pin. When the problem is gone, remove the pin. A pin that has no current problem is a defect: fix it, do not keep it.
+- **Category:** tooling
+- **Date:** 2026-12-06
+- **Source:** CTO decision after a weekly batch stopped silently and a stale hold kept pnpm 12 back: "autoupdater must work, and all dependencies should be unpinned unless there's some actual problem"
