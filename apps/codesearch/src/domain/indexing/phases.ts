@@ -927,9 +927,7 @@ export async function phaseScipLanguage(
   await writeStep(`scip:${params.language}` as IndexingStepKey, [
     ...params.detectedLanguages,
   ])
-  // The route gives only the issue; the skip reason is for the run report
-  // of an index run in its isolated sandbox.
-  return result.issue === undefined ? {} : { issue: result.issue }
+  return result
 }
 
 export async function phaseMergeScip(

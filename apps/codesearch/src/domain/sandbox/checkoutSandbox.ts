@@ -33,7 +33,6 @@ import {
 import { DATA_VOLUME_DIR, VOLUME_LOCK_PATH } from "../../config/paths.js"
 import { flushEvlog, log } from "../../observability/logger.js"
 import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
-import { runTaskJob } from "../indexSandbox/taskJobs.js"
 import {
   createJobUidPool,
   type JobUidPool,
@@ -646,29 +645,14 @@ let startPath: SandboxRunner = runInCheckoutSandbox
 
 /**
  * Sets the start path of each job of this process: the one test seam of the
- * sandbox. Only a test calls it, with the stand-in `runDirect` or with a
- * runner of its own. A process that does not call it starts each job with
- * `runInCheckoutSandbox`. The policy test in `brokerSpawn.test.ts` refuses a
- * call outside the tests.
+ * sandbox. A test calls it, with the stand-in `runDirect` or with a runner of
+ * its own. Outside the tests, only the runner of an index run in its isolated
+ * sandbox calls it, with `runTaskJob` (ADR-081, decision 2). A process that
+ * does not call it starts each job with `runInCheckoutSandbox`. The policy
+ * test in `brokerSpawn.test.ts` refuses each other call.
  */
 export function useSandboxRunner(runner: SandboxRunner): void {
   startPath = runner
-}
-
-/**
- * Sets the start path of the jobs of an index run in its isolated sandbox
- * (ADR-081, decision 2): each job starts with no wrapper (`runTaskJob`), and
- * ends at the latest at `jobsEndMs`. The VM of the task is the boundary.
- * Only the runner calls it (`brokerSpawn.test.ts`). It refuses root: the
- * query server runs as root, and there each job starts in the checkout
- * sandbox.
- */
-export function useIsolatedTaskJobs(jobsEndMs: number): void {
-  if (process.getuid?.() === 0)
-    throw new Error(
-      "The jobs of an index run start with no wrapper only in the isolated sandbox, which runs no process as root",
-    )
-  startPath = (job) => runTaskJob(job, jobsEndMs)
 }
 
 /** Starts a job on the start path of this process. */

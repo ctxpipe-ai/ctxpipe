@@ -18,9 +18,8 @@
  * no runner file into the checkout. Its process is not dumpable, so a job
  * cannot read its env or its memory.
  */
-import { randomUUID } from "node:crypto"
 import { createWriteStream, openAsBlob } from "node:fs"
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
@@ -41,7 +40,7 @@ import {
 } from "../repositories/paths.js"
 import {
   startSandboxJob,
-  useIsolatedTaskJobs,
+  useSandboxRunner,
 } from "../sandbox/checkoutSandbox.js"
 import { isZoektShardBasenameForName } from "../zoekt/shardPrefix.js"
 import { zoektIndexArgv } from "../zoekt/zoektIndex.js"
@@ -57,6 +56,7 @@ import {
   shardTarballEntry,
 } from "./contract.js"
 import { makeProcessNotDumpable } from "./notDumpable.js"
+import { runTaskJob } from "./taskJobs.js"
 import { startRunnerTelemetry } from "./telemetry.js"
 
 /**
@@ -109,7 +109,8 @@ export async function runIndexSandbox(input: {
   )
   hardStop.unref()
   // The jobs end 60 s before the deadline, so that the uploads fit.
-  useIsolatedTaskJobs(deadlineMs - 60_000)
+  const jobsEndMs = deadlineMs - 60_000
+  useSandboxRunner((job) => runTaskJob(job, jobsEndMs))
   const telemetry = startRunnerTelemetry({
     endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
     runId: config.runId,
@@ -126,8 +127,13 @@ export async function runIndexSandbox(input: {
     })
     return 1
   } finally {
+    // The deadline holds through the export: a slow intake gets what is
+    // left of the run time, at most 10 s.
+    await Promise.race([
+      telemetry.shutdown(),
+      new Promise((done) => setTimeout(done, 10_000).unref()),
+    ])
     clearTimeout(hardStop)
-    await telemetry.shutdown()
   }
 }
 
@@ -138,12 +144,18 @@ async function readConfig(
 ): Promise<IndexRunConfig> {
   if (url === "") throw new Error(`${INDEX_RUN_CONFIG_URL_ENV} is not set`)
   const response = await request("config GET", url, { method: "GET" })
-  const length = Number(response.headers.get("content-length") ?? "0")
-  if (length > INDEX_RUN_CONFIG_MAX_BYTES)
-    throw new Error("The config object is too large")
-  const body = Buffer.from(await response.arrayBuffer())
-  if (body.length > INDEX_RUN_CONFIG_MAX_BYTES)
-    throw new Error("The config object is too large")
+  // Read at most the limit: a larger body stops the read.
+  const chunks: Uint8Array[] = []
+  let bytes = 0
+  for await (const chunk of response.body ?? []) {
+    bytes += chunk.length
+    if (bytes > INDEX_RUN_CONFIG_MAX_BYTES) {
+      await response.body?.cancel()
+      throw new Error("The config object is too large")
+    }
+    chunks.push(chunk)
+  }
+  const body = Buffer.concat(chunks)
   let json: unknown
   try {
     json = JSON.parse(body.toString("utf8"))
@@ -310,6 +322,9 @@ async function runZoekt(input: {
       Branches: [{ Name: "HEAD", Version: "" }],
     }),
   )
+  // The fields of the checkout sandbox (`orgId`, `scopeGid`, `read`,
+  // `write`) have no effect on the start path of the runner: the VM of the
+  // task is the boundary.
   const result = await startSandboxJob({
     kind: "zoekt",
     orgId: RUN_REPOSITORY.orgId,
@@ -362,6 +377,9 @@ async function writeShardTarball(
   stagingDir: string,
   tarball: string,
 ): Promise<void> {
+  // A run with no member (each step skipped or failed) still gives an empty
+  // tarball, so that the report goes up.
+  await mkdir(stagingDir, { recursive: true })
   for (const member of members) {
     const target = join(stagingDir, member.name)
     await mkdir(join(target, ".."), { recursive: true })
@@ -375,7 +393,7 @@ async function writeShardTarball(
       await source.close()
     }
   }
-  const list = join(stagingDir, `.members.${randomUUID()}`)
+  const list = join(stagingDir, ".members")
   await writeFile(list, members.map(({ name }) => `${name}\n`).join(""))
   await runBrokerCommand(
     [
@@ -394,8 +412,6 @@ async function writeShardTarball(
     ],
     stagingDir,
   )
-  if (!(await stat(tarball)).isFile())
-    throw new Error("The shard tarball is not a file")
 }
 
 /**

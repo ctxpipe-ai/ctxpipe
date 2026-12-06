@@ -12,6 +12,9 @@
  * - The wall-clock limit is the limit of the job, and at most the time to
  *   the end of the jobs of the run.
  * - The memory of a SCIP job is the summed RSS of the processes of its group.
+ *
+ * It refuses root: the query server runs as root, and there each job starts
+ * in the checkout sandbox. Only the runner calls it (`brokerSpawn.test.ts`).
  */
 import { readdir, readFile } from "node:fs/promises"
 import { constants } from "node:os"
@@ -23,6 +26,10 @@ export async function runTaskJob(
   job: SandboxJob,
   jobsEndMs: number,
 ): Promise<SandboxResult> {
+  if (process.getuid?.() === 0)
+    throw new Error(
+      "A job starts with no wrapper only in the isolated sandbox, which runs no process as root",
+    )
   const timeoutMs = Math.min(job.timeoutMs ?? Infinity, jobsEndMs - Date.now())
   // The end of the jobs of the run is past: the job does not start.
   if (timeoutMs <= 0)

@@ -8,6 +8,8 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -202,6 +204,45 @@ describe("indexerCacheEnv", () => {
     expect(indexerCacheEnv("/c", "/t")).toMatchObject({
       CARGO_HOME: "/c/cargo",
     })
+  })
+
+  // An index run in its isolated sandbox runs its jobs with no wrapper
+  // (ADR-081), so this env keeps the downloads of the build tools off: a
+  // JVM (Maven, Gradle and their wrappers) and curl get a proxy that
+  // answers nothing. Here a server that answers stands for a registry.
+  it("keeps the downloads of a JVM and of curl off, also from a server that answers", async () => {
+    const server = createServer((_req, res) => res.end("artifact"))
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/a.jar`
+    const fetchJava = join(base, "Fetch.java")
+    await writeFile(
+      fetchJava,
+      `public class Fetch { public static void main(String[] a) throws Exception {
+        System.out.print(new String(new java.net.URL(a[0]).openStream().readAllBytes()));
+      } }`,
+    )
+    const run = (argv: string[], env: Record<string, string | undefined>) =>
+      promisify(execFile)(argv[0] as string, argv.slice(1), { env }).then(
+        ({ stdout }) => stdout,
+        () => "refused",
+      )
+    const cacheDir = scope("org_a", "repo_a").cacheDir
+    const tempDir = join(base, "tmp")
+    await mkdir(tempDir, { recursive: true })
+    const offline = {
+      PATH: process.env.PATH,
+      ...indexerCacheEnv(cacheDir, tempDir),
+    }
+    try {
+      // The control: the server answers when the env has no proxy.
+      expect(await run(["curl", "-sS", url], { PATH: process.env.PATH })).toBe(
+        "artifact",
+      )
+      expect(await run(["curl", "-sS", url], offline)).toBe("refused")
+      expect(await run(["java", fetchJava, url], offline)).toBe("refused")
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()))
+    }
   })
 
   it("keeps Go, Cargo and Maven off their registries", () => {

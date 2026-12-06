@@ -2,12 +2,9 @@ import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
-import {
-  type SandboxJob,
-  useIsolatedTaskJobs,
-} from "../sandbox/checkoutSandbox.js"
+import type { SandboxJob } from "../sandbox/checkoutSandbox.js"
 import { runTaskJob } from "./taskJobs.js"
 
 // The start path of the jobs of an index run in its isolated sandbox
@@ -48,7 +45,22 @@ function alive(pid: number): boolean {
   }
 }
 
+describe("runTaskJob as root", () => {
+  it("refuses to start a job, as in the query server", async () => {
+    expect(process.getuid?.()).toBe(0)
+    await expect(runTaskJob(job("true"), farAway())).rejects.toThrow(/root/)
+  })
+})
+
 describe("runTaskJob", () => {
+  // The runner is the non-root user of the image. The forks pool runs this
+  // file in a worker process of its own, so the worker drops root for good.
+  beforeAll(() => {
+    process.setgroups?.([])
+    process.setgid?.(10001)
+    process.setuid?.(10001)
+  })
+
   it("runs the argv in the cwd with only the env of the job, and gives its exit code and output", async () => {
     process.env.TASK_JOBS_SECRET = "runner-only"
     try {
@@ -145,10 +157,5 @@ describe("runTaskJob", () => {
         farAway(),
       ),
     ).rejects.toThrow(/data path/)
-  })
-
-  it("cannot become the start path of a process that runs as root", () => {
-    expect(process.getuid?.()).toBe(0)
-    expect(() => useIsolatedTaskJobs(farAway())).toThrow(/root/)
   })
 })

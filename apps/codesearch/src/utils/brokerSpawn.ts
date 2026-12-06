@@ -122,9 +122,8 @@ export function spawnBrokerChild(
  * A job of an index run in its isolated sandbox (ADR-081, decision 2): an
  * indexer or `zoekt-index`, as a child of the runner. The VM of the task is
  * the boundary, and the runner has no capability, so the job starts with no
- * wrapper. The argv holds no data path, as for each other child. Only the
- * start path of the runner calls it (`useIsolatedTaskJobs`, which refuses
- * root).
+ * wrapper. The argv holds no data path, as for each other child. Only
+ * `runTaskJob` calls it, and it refuses root.
  */
 export function spawnIsolatedTaskJob(
   argv: [string, ...string[]],

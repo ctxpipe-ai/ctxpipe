@@ -141,10 +141,11 @@ describe("the spawn sites of codesearch", () => {
   })
 
   // ADR-079: each job of codesearch starts in the checkout sandbox. Only a
-  // test sets the start path (`useSandboxRunner`) or imports the stand-in.
+  // test sets the start path (`useSandboxRunner`) or imports the stand-in,
+  // and the runner of an index run in its isolated sandbox (ADR-081).
   // The backend test `codesearch-sandbox-policy.test.ts` checks the backend
   // side.
-  it("lets no production file change the start path of the jobs", async () => {
+  it("lets no production file but the index runner change the start path of the jobs", async () => {
     const src = join(import.meta.dirname, "..")
     const found: string[] = []
     for (const file of await readdir(src, { recursive: true })) {
@@ -155,16 +156,14 @@ describe("the spawn sites of codesearch", () => {
       // file imports one, statically, dynamically or for its side effects.
       if (!test && /["'](?:\.\.?\/)+test\//.test(text))
         found.push(`${file} imports`)
-      if (!test && /(?<!function )\buseSandboxRunner\(/.test(text))
+      // Outside the tests, only the runner of an index run in its isolated
+      // sandbox (ADR-081) sets the start path, and only it starts a job with
+      // no wrapper. `runTaskJob` refuses root.
+      const runner = file === join("domain", "indexSandbox", "runner.ts")
+      if (!test && !runner && /(?<!function )\buseSandboxRunner\(/.test(text))
         found.push(`${file} sets`)
-      // The jobs with no wrapper (ADR-081): only the runner of an index run
-      // sets them, and the setter refuses root.
-      if (
-        !test &&
-        file !== join("domain", "indexSandbox", "runner.ts") &&
-        /(?<!function )\buseIsolatedTaskJobs\(/.test(text)
-      )
-        found.push(`${file} sets the isolated task jobs`)
+      if (!test && !runner && /(?<!function )\brunTaskJob\(/.test(text))
+        found.push(`${file} starts a job with no wrapper`)
     }
     expect(found).toEqual([])
   })

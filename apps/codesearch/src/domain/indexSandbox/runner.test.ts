@@ -1,6 +1,13 @@
 import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs"
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -17,6 +24,7 @@ import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
 import { removeJobTrees } from "../sandbox/ownership.js"
 import { checkStagedShards } from "../zoekt/shardMetadata.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
+import { zoektIndexArgv } from "../zoekt/zoektIndex.js"
 import {
   INDEX_RUN_CONFIG_URL_ENV,
   INDEX_SANDBOX_EXIT_CODE,
@@ -50,14 +58,29 @@ const fixtures = fileURLToPath(
   new URL("../../../test/fixtures/offline/", import.meta.url),
 )
 
-/** A checkout with Go, TypeScript, Python and Rust code, and C# that skips. */
+/**
+ * A checkout with each offline fixture: Go, TypeScript, Python, Rust, Ruby,
+ * Dart and Debian index; Java (no download), C# and PHP (no vendor folder)
+ * skip.
+ */
 let checkoutTar: string
 let scratch: string
 
 beforeAll(() => {
   scratch = mkdtempSync(join(tmpdir(), "index-run-test-"))
   const checkout = join(scratch, "checkout")
-  for (const fixture of ["go", "ts", "python", "rust", "dotnet"])
+  for (const fixture of [
+    "go",
+    "ts",
+    "python",
+    "java-maven",
+    "rust",
+    "ruby",
+    "dotnet",
+    "dart",
+    "php",
+    "debian",
+  ])
     cpSync(join(fixtures, fixture), join(checkout, fixture), {
       recursive: true,
     })
@@ -79,7 +102,13 @@ type Recorded = {
 }
 
 /** The bucket of the run and the OTLP intake, on loopback. */
-async function startServer(options: { markerThere?: boolean } = {}) {
+async function startServer(
+  options: {
+    markerThere?: boolean
+    checkout?: string
+    deadlineMs?: number
+  } = {},
+) {
   const runId = randomBytes(16).toString("hex")
   const objects = new Map<string, Buffer>()
   if (options.markerThere) objects.set("/run/started", Buffer.alloc(0))
@@ -99,7 +128,7 @@ async function startServer(options: { markerThere?: boolean } = {}) {
       if (req.method === "GET" && path === "/run/config.json") {
         res.end(JSON.stringify(config))
       } else if (req.method === "GET" && path === "/run/checkout.tar") {
-        res.end(readFileSync(checkoutTar))
+        res.end(readFileSync(options.checkout ?? checkoutTar))
       } else if (req.method === "PUT" && path.startsWith("/run/")) {
         if (req.headers["if-none-match"] === "*" && objects.has(path)) {
           res.statusCode = 412
@@ -122,7 +151,9 @@ async function startServer(options: { markerThere?: boolean } = {}) {
   const config: Record<string, unknown> = {
     version: 1,
     runId,
-    deadline: new Date(Date.now() + 15 * 60_000).toISOString(),
+    deadline: new Date(
+      Date.now() + (options.deadlineMs ?? 15 * 60_000),
+    ).toISOString(),
     tarball: { getUrl: signed("checkout.tar") },
     startMarker: { putUrl: signed("started") },
     outputs: {
@@ -159,7 +190,7 @@ function containerEnv(): Record<string, string> {
 }
 
 /** An object that the runner put in the bucket. */
-function object(
+function bucketObject(
   server: { objects: Map<string, Buffer> },
   path: string,
 ): Buffer {
@@ -303,7 +334,7 @@ describe("the runner of an index run", () => {
           expect(headers.traceparent).toBeUndefined()
 
         const report = indexRunReportSchema.parse(
-          JSON.parse(object(server, "/run/report.json").toString()),
+          JSON.parse(bucketObject(server, "/run/report.json").toString()),
         )
         expect(report.runId).toBe(server.runId)
         expect(
@@ -316,12 +347,21 @@ describe("the runner of an index run", () => {
           { indexer: "go", outcome: "indexed" },
           { indexer: "typescript", outcome: "indexed" },
           { indexer: "python", outcome: "indexed" },
+          { indexer: "java", outcome: "skipped", skipReason: "build_failed" },
           { indexer: "rust", outcome: "indexed" },
+          { indexer: "ruby", outcome: "indexed" },
           {
             indexer: "dotnet",
             outcome: "skipped",
             skipReason: "sandbox_unsupported",
           },
+          { indexer: "dart", outcome: "indexed" },
+          {
+            indexer: "php",
+            outcome: "skipped",
+            skipReason: "no_vendor_directory",
+          },
+          { indexer: "debian", outcome: "indexed" },
           { indexer: "zoekt", outcome: "indexed" },
         ])
 
@@ -329,8 +369,8 @@ describe("the runner of an index run", () => {
         const out = await mkdtemp(join(tmpdir(), "index-run-out-"))
         try {
           const tarball = join(out, "shards.tar")
-          await writeFile(tarball, object(server, "/run/shards.tar"))
-          const ustar = ustarHeaders(object(server, "/run/shards.tar"))
+          await writeFile(tarball, bucketObject(server, "/run/shards.tar"))
+          const ustar = ustarHeaders(bucketObject(server, "/run/shards.tar"))
           expect(ustar.headers.every(({ ok }) => ok)).toBe(true)
           expect(ustar.zeroBlocks).toBeGreaterThanOrEqual(2)
           expect(ustar.zeroEnd).toBe(true)
@@ -343,6 +383,9 @@ describe("the runner of an index run", () => {
             "scip/typescript.scip",
             "scip/python.scip",
             "scip/rust.scip",
+            "scip/ruby.scip",
+            "scip/dart.scip",
+            "scip/debian.scip",
             "zoekt/0.zoekt",
           ])
           for (const { name } of members)
@@ -364,7 +407,8 @@ describe("the runner of an index run", () => {
           ).resolves.toBeUndefined()
 
           // Today's path on the same checkout: the same documents, symbols
-          // and occurrences in each SCIP shard.
+          // and occurrences in each SCIP shard, the same skip reasons, and
+          // as many Zoekt shards from today's zoekt-index command.
           const repo = { orgId: "org_runnertest", repoId: "repo_today" }
           const checkoutPath = repoCheckoutPath(repo.orgId, repo.repoId)
           mkdirSync(checkoutPath, { recursive: true })
@@ -372,38 +416,50 @@ describe("the runner of an index run", () => {
             spawnSync("tar", ["-xf", checkoutTar, "-C", checkoutPath]).status,
           ).toBe(0)
           const languages = await detectLanguages(checkoutPath)
-          expect(languages).toEqual([
-            "go",
-            "typescript",
-            "python",
-            "rust",
-            "dotnet",
-          ])
-          for (const indexerId of [
-            "go",
-            "typescript",
-            "python",
-            "rust",
-          ] as const) {
+          expect([...languages, "zoekt"]).toEqual(
+            report.indexers.map(({ indexer }) => indexer),
+          )
+          for (const indexerId of languages) {
             const shardPath = scipLangShardPath(
               repo.orgId,
               repo.repoId,
               indexerId,
             )
-            await runScipIndexer({
+            const today = await runScipIndexer({
               ...repo,
               indexerId,
               checkoutPath,
               shardPath,
             })
-            const today = documentsOf(await readFile(shardPath))
-            expect(today.length).toBeGreaterThan(0)
+            const entry = report.indexers.find((e) => e.indexer === indexerId)
+            expect(today.skipped, indexerId).toBe(entry?.skipReason)
+            if (entry?.outcome !== "indexed") continue
             expect(
               documentsOf(
                 await readFile(join(out, shardTarballEntry.scip(indexerId))),
               ),
-            ).toEqual(today)
+              indexerId,
+            ).toEqual(documentsOf(await readFile(shardPath)))
           }
+          const todayZoekt = join(out, "zoekt-today")
+          mkdirSync(todayZoekt)
+          const meta = join(out, "zoekt-today.meta.json")
+          await writeFile(
+            meta,
+            JSON.stringify({ ID: zoekt.repoId, Name: zoekt.name }),
+          )
+          expect(
+            spawnSync(
+              zoektIndexArgv(todayZoekt, meta)[0] as string,
+              zoektIndexArgv(todayZoekt, meta).slice(1),
+              {
+                cwd: checkoutPath,
+              },
+            ).status,
+          ).toBe(0)
+          expect(readdirSync(todayZoekt).length).toBe(
+            members.filter(({ name }) => name.startsWith("zoekt/")).length,
+          )
         } finally {
           await rm(out, { recursive: true, force: true })
         }
@@ -474,6 +530,45 @@ describe("the runner of an index run", () => {
         expect(
           server.requests.map(({ method, path }) => `${method} ${path}`),
         ).toEqual(["GET /run/config.json"])
+      } finally {
+        await server.stop()
+      }
+    },
+  )
+
+  it(
+    "starts no job in the last 60 s before the deadline, and still uploads an empty tarball and the report",
+    { timeout: 120_000 },
+    async () => {
+      const empty = join(scratch, "empty.tar")
+      mkdirSync(join(scratch, "empty"))
+      expect(
+        spawnSync("tar", ["-cf", empty, "-C", join(scratch, "empty"), "."])
+          .status,
+      ).toBe(0)
+      // The jobs of the run end 60 s before the deadline: none starts.
+      const server = await startServer({ checkout: empty, deadlineMs: 50_000 })
+      try {
+        const run = await runEntry({ configUrl: server.configUrl })
+        expect(run.code, run.output).toBe(INDEX_SANDBOX_EXIT_CODE.ok)
+        const report = indexRunReportSchema.parse(
+          JSON.parse(bucketObject(server, "/run/report.json").toString()),
+        )
+        expect(
+          report.indexers.map(({ indexer, outcome, skipReason }) => ({
+            indexer,
+            outcome,
+            skipReason,
+          })),
+        ).toEqual([
+          { indexer: "zoekt", outcome: "skipped", skipReason: "timeout" },
+        ])
+        const tarball = bucketObject(server, "/run/shards.tar")
+        expect(ustarHeaders(tarball)).toEqual({
+          headers: [],
+          zeroBlocks: 20,
+          zeroEnd: true,
+        })
       } finally {
         await server.stop()
       }
