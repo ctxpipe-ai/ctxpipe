@@ -66,7 +66,18 @@ function report(overrides: Record<string, unknown> = {}) {
         skips: { no_compilation_database: 1 },
         durationMs: 3,
       },
-      { indexer: "php", outcome: "failed", durationMs: 5 },
+      {
+        indexer: "php",
+        outcome: "failed",
+        failure: { class: "exit", exitCode: 255 },
+        durationMs: 5,
+      },
+      {
+        indexer: "rust",
+        outcome: "failed",
+        failure: { class: "memory" },
+        durationMs: 5,
+      },
       { indexer: "zoekt", outcome: "indexed", durationMs: 900 },
     ],
     totalMs: 40079,
@@ -307,7 +318,61 @@ describe("the run report", () => {
       {
         indexer: "go",
         outcome: "failed",
+        failure: { class: "other" },
         issue: { kind: "missing", gap: "timeout" },
+        durationMs: 1,
+      },
+    ],
+    [
+      "a failed SCIP step with no failure class",
+      { indexer: "go", outcome: "failed", durationMs: 1 },
+    ],
+    [
+      "a failure class on a step that did not fail",
+      {
+        indexer: "go",
+        outcome: "indexed",
+        failure: { class: "other" },
+        durationMs: 1,
+      },
+    ],
+    [
+      "a failure as free text",
+      { indexer: "go", outcome: "failed", failure: "exit 1", durationMs: 1 },
+    ],
+    [
+      "an unknown failure class",
+      {
+        indexer: "go",
+        outcome: "failed",
+        failure: { class: "segfault" },
+        durationMs: 1,
+      },
+    ],
+    [
+      "an exit code above 255",
+      {
+        indexer: "go",
+        outcome: "failed",
+        failure: { class: "exit", exitCode: 256 },
+        durationMs: 1,
+      },
+    ],
+    [
+      "an exit code on another class",
+      {
+        indexer: "go",
+        outcome: "failed",
+        failure: { class: "memory", exitCode: 1 },
+        durationMs: 1,
+      },
+    ],
+    [
+      "a failure with a text key",
+      {
+        indexer: "go",
+        outcome: "failed",
+        failure: { class: "other", message: "stderr" },
         durationMs: 1,
       },
     ],

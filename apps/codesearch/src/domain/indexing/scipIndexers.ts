@@ -1191,6 +1191,58 @@ export function scipIssueText(
 }
 
 /**
+ * The class of a failed indexer run, as the SCIP alert classes the error of
+ * its phase (ctxpipe Services, "SCIP indexer failing"). The run report of a
+ * sandbox carries the class, never the error text (ADR-081, decision 2).
+ */
+export type ScipFailure =
+  | { class: "exit"; exitCode: number }
+  | {
+      class: "memory" | "did_not_start" | "no_index" | "empty_index" | "other"
+    }
+
+/**
+ * The class of the error of a failed indexer run, with the patterns of the
+ * SCIP alert, in its order.
+ */
+export function scipFailureOf(error: unknown): ScipFailure {
+  if (isMemoryFitFailure(error)) return { class: "memory" }
+  const message = errorMessage(error)
+  if (/failed to start/.test(message)) return { class: "did_not_start" }
+  const exit = /failed with exit code ([0-9]+)/.exec(message)?.[1]
+  if (exit !== undefined && Number(exit) <= 255)
+    return { class: "exit", exitCode: Number(exit) }
+  if (/did not produce/.test(message)) return { class: "no_index" }
+  if (/empty shard/.test(message)) return { class: "empty_index" }
+  return { class: "other" }
+}
+
+/**
+ * The error text of a failed indexer run in a sandbox, from its class: the
+ * SCIP alert gives it the same class as the error of the in-container path.
+ */
+export function scipFailureText(
+  indexerId: ScipIndexerId,
+  failure: ScipFailure,
+): string {
+  const indexer = `SCIP indexer "${indexerId}"`
+  switch (failure.class) {
+    case "memory":
+      return CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY
+    case "did_not_start":
+      return `${indexer} failed to start in the index run`
+    case "exit":
+      return `${indexer} failed with exit code ${failure.exitCode} in the index run`
+    case "no_index":
+      return `${indexer} did not produce an index in the index run`
+    case "empty_index":
+      return `${indexer} produced an empty shard in the index run`
+    case "other":
+      return `${indexer} failed in the index run`
+  }
+}
+
+/**
  * What the run report of a sandbox needs from the indexer runs of one step
  * (ADR-081, decision 2): the issue as codes, and the count of each skip
  * reason that the runs logged.

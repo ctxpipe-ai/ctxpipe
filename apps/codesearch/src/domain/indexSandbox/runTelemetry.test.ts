@@ -59,6 +59,7 @@ const report: IndexRunReport = {
     {
       indexer: "rust",
       outcome: "failed",
+      failure: { class: "exit", exitCode: 101 },
       skips: { build_failed: 1 },
       durationMs: 400,
     },

@@ -39,6 +39,7 @@ import { detectLanguages } from "../indexing/detectLanguages.js"
 import { indexerChildEnv } from "../indexing/indexerChildEnv.js"
 import {
   runScipIndexer,
+  scipFailureOf,
   type ScipRunRecord,
   withScipRunRecord,
 } from "../indexing/scipIndexers.js"
@@ -262,7 +263,7 @@ async function runIndexRun(input: {
           indexer,
           error: errorMessage(error),
         })
-        return { outcome: "failed" as const }
+        return { outcome: "failed" as const, failure: scipFailureOf(error) }
       }
     })()
     const { skips, kept, cut } = skipsWithin(record.skips ?? {}, skipsLeft)

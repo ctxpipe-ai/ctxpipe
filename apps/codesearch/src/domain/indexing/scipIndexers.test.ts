@@ -36,6 +36,9 @@ import {
   runScipIndexer,
   SCIP_INDEXER_ARGV,
   SCIP_INDEXER_OUTPUT_FLAG,
+  type ScipFailure,
+  scipFailureOf,
+  scipFailureText,
   type ScipRunRecord,
   scipIssueText,
   slotCpuShare,
@@ -2207,5 +2210,67 @@ describe("the record of an indexer run for the run report", () => {
     expect(scipIssueText("php", { kind: "missing", gap: "timeout" })).toBe(
       "Code intelligence (php) is missing. The indexer did not end in its time limit.",
     )
+  })
+})
+
+// The run report gives a failed step as a closed failure class, never as
+// text. The broker gives the error text of the phase from the class, and the
+// SCIP alert reads the class from that text, with these patterns of its
+// query (ctxpipe Services, "SCIP indexer failing").
+describe("the failure class of an indexer run", () => {
+  function alertClass(error: string): string {
+    if (/didn't fit available memory/.test(error)) return "memory"
+    if (/failed to start/.test(error)) return "did not start"
+    const exit = /failed with exit code ([0-9]+)/.exec(error)?.[1]
+    if (exit) return `exit ${exit}`
+    if (/did not produce/.test(error)) return "no index"
+    if (/empty shard/.test(error)) return "empty index"
+    return "other error"
+  }
+
+  it.each<[ScipFailure, string]>([
+    [{ class: "memory" }, "memory"],
+    [{ class: "did_not_start" }, "did not start"],
+    [{ class: "exit", exitCode: 1 }, "exit 1"],
+    [{ class: "exit", exitCode: 255 }, "exit 255"],
+    [{ class: "no_index" }, "no index"],
+    [{ class: "empty_index" }, "empty index"],
+    [{ class: "other" }, "other error"],
+  ])(
+    "gives %j the text of the alert class %s, and reads it back",
+    (failure, cls) => {
+      const text = scipFailureText("go", failure)
+      expect(alertClass(text)).toBe(cls)
+      expect(scipFailureOf(new Error(text))).toEqual(failure)
+    },
+  )
+
+  it("reads the class of today's errors", () => {
+    expect(
+      scipFailureOf(
+        new Error(
+          'SCIP indexer "go" failed with exit code 2 (scip-go index)\nstderr: x',
+        ),
+      ),
+    ).toEqual({ class: "exit", exitCode: 2 })
+    expect(
+      scipFailureOf(new Error("Codebase didn't fit available memory")),
+    ).toEqual({ class: "memory" })
+    expect(
+      scipFailureOf(
+        new Error(
+          'SCIP indexer "go" exited successfully but did not produce /data/x.scip',
+        ),
+      ),
+    ).toEqual({ class: "no_index" })
+    expect(
+      scipFailureOf(
+        new Error('SCIP indexer "go" produced an empty shard at /data/x.scip'),
+      ),
+    ).toEqual({ class: "empty_index" })
+    expect(scipFailureOf(new Error("ENOENT: no such file"))).toEqual({
+      class: "other",
+    })
+    expect(scipFailureOf("not an error")).toEqual({ class: "other" })
   })
 })

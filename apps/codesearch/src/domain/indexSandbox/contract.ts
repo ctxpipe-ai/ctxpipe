@@ -19,6 +19,7 @@ import {
 } from "../indexing/detectLanguages.js"
 import {
   SCIP_GAPS,
+  type ScipFailure,
   type ScipIssue,
   SKIP_REASONS,
   type SkipReason,
@@ -181,12 +182,33 @@ const issue = z
     "An issue has at most `total` missing, at most `missing` timed out, and each gap once",
   ) satisfies z.ZodType<ScipIssue>
 
+/**
+ * The class of a failed SCIP step (`ScipFailure`), never the error text.
+ * The broker gives the error text of the phase from it (`scipFailureText`).
+ */
+const failure = z.discriminatedUnion("class", [
+  z.strictObject({
+    class: z.literal("exit"),
+    exitCode: z.number().int().min(0).max(255),
+  }),
+  z.strictObject({
+    class: z.enum([
+      "memory",
+      "did_not_start",
+      "no_index",
+      "empty_index",
+      "other",
+    ]),
+  }),
+]) satisfies z.ZodType<ScipFailure>
+
 const reportEntry = z
   .strictObject({
     indexer: z.enum(INDEX_RUN_STEPS),
     outcome: z.enum(["indexed", "skipped", "failed"]),
     skipReason: z.enum(SKIP_REASONS).optional(),
     issue: issue.optional(),
+    failure: failure.optional(),
     /**
      * How many times the step logged each skip reason (one skip of the
      * checkout, or one for each root). The broker logs as many skips, so the
@@ -211,6 +233,13 @@ const reportEntry = z
   .refine(
     (entry) => entry.outcome !== "failed" || entry.issue === undefined,
     "A failed step has no issue: its phase fails",
+  )
+  .refine(
+    (entry) =>
+      entry.outcome === "failed"
+        ? entry.indexer === "zoekt" || entry.failure !== undefined
+        : entry.failure === undefined,
+    "A failed SCIP step has a failure class, and only a failed step has one",
   )
 
 /** The count of the skips of the steps of a report. */

@@ -300,6 +300,12 @@ describe("readRunReport", () => {
         skips: { no_vendor_directory: 1 },
         durationMs: 3,
       },
+      {
+        indexer: "rust",
+        outcome: "failed",
+        failure: { class: "exit", exitCode: 101 },
+        durationMs: 4,
+      },
       { indexer: "zoekt", outcome: "indexed", durationMs: 900 },
     ],
     totalMs: 2200,
@@ -326,6 +332,20 @@ describe("readRunReport", () => {
       },
     ],
     ["a text in a number field", { ...report, totalMs: "2200" }],
+    [
+      "a failure as free text",
+      {
+        ...report,
+        indexers: [
+          {
+            indexer: "go",
+            outcome: "failed",
+            failure: { class: "other", message: "see /etc/passwd" },
+            durationMs: 1,
+          },
+        ],
+      },
+    ],
     [
       "an issue as free text",
       {
