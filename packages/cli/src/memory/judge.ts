@@ -121,7 +121,11 @@ export function personMessages(raw: string): PersonMessage[] {
     if (e.type === "assistant") {
       if (text) agent = text
     } else if (e.type === "user" && text?.trim() && !isMachineText(text)) {
-      out.push({ text, prevAgent: agent.slice(-800) })
+      // Redact the whole reply first: a cut can split a <private> block.
+      out.push({
+        text,
+        prevAgent: redactText(agent, Infinity).text.slice(-800),
+      })
     }
   }
   return out
@@ -606,7 +610,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
         // The model gets the redacted text, and the quote check reads it too.
         const batch = fresh.slice(0, BATCH).map((m) => ({
           text: redactText(m.text, Infinity).text,
-          prevAgent: redactText(m.prevAgent).text,
+          prevAgent: m.prevAgent,
         }))
         const task = redactText(messages[0]?.text ?? "").text
         const rows = judgeBatch(task, batch, route, routePath)

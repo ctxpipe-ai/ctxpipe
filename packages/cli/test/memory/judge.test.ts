@@ -48,6 +48,15 @@ const assistant = (text: string) => ({
 })
 
 describe("memory/judge transcript", () => {
+  it("redacts the agent's whole reply before it takes the end of it", () => {
+    const raw = claudeTranscript([
+      assistant(`<private>${"secret ".repeat(200)}</private> Which runner?`),
+      user("The small one, always."),
+    ])
+    const [message] = personMessages(raw)
+    expect(message?.prevAgent).toBe("[REDACTED] Which runner?")
+  })
+
   it("takes the person's messages of a Claude Code transcript, each with the agent's text before it", () => {
     const raw = claudeTranscript([
       user("Fix the flaky upload test."),
