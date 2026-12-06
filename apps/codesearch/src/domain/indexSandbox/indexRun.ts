@@ -1,0 +1,498 @@
+/**
+ * The broker side of an index run in a sandbox (ADR-081, decision 2): one
+ * isolated ECS task for each index run of one repository at one commit.
+ *
+ * 1. The broker writes the checkout tarball and puts it in the run bucket.
+ * 2. It writes the config object: the presigned URLs of the run's own
+ *    objects, the run id and the deadline. No secret, no trace context.
+ * 3. It starts the task with one presigned GET URL of the config object (5
+ *    minutes), and no other override.
+ * 4. When the start marker is there, it deletes the config object, so its
+ *    URL is single use in effect.
+ * 5. It waits for the task. At the deadline it stops the task: the run is a
+ *    timeout. On a taken start marker (exit code 3), the run fails and the
+ *    broker raises an alarm. It reads the output only on exit code 0, with
+ *    the strict readers.
+ * 6. It deletes each object of the run.
+ */
+import { randomBytes } from "node:crypto"
+import { createReadStream } from "node:fs"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Readable } from "node:stream"
+
+import {
+  DescribeTasksCommand,
+  type ECSClient,
+  RunTaskCommand,
+  StopTaskCommand,
+  type Task,
+} from "@aws-sdk/client-ecs"
+import {
+  DeleteObjectCommand,
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  NotFound,
+  PutObjectCommand,
+  type S3Client,
+} from "@aws-sdk/client-s3"
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
+import { SpanStatusCode, trace } from "@opentelemetry/api"
+
+import { log } from "../../observability/logger.js"
+import type { ZoektRepo } from "../zoekt/pinManager.js"
+import { writeCheckoutTarball } from "./checkoutTarball.js"
+import {
+  INDEX_RUN_CONFIG_URL_ENV,
+  INDEX_SANDBOX_CONTAINER_NAME,
+  INDEX_SANDBOX_EXIT_CODE,
+  type IndexRunConfig,
+  type IndexRunReport,
+  indexRunConfigSchema,
+} from "./contract.js"
+import {
+  readRunReport,
+  readShardTarball,
+  type ShardTarballFiles,
+} from "./runOutputs.js"
+import { emitRunReport } from "./runTelemetry.js"
+
+/** Where the index runs go: the run bucket, and the ECS task of a run. */
+type IndexSandboxTarget = {
+  s3: S3Client
+  bucket: string
+  ecs: ECSClient
+  cluster: string
+  taskDefinition: string
+  capacityProvider: string
+  subnets: string[]
+  securityGroups: string[]
+}
+
+/** An index run that did not give output. */
+export class IndexRunFailedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "IndexRunFailedError"
+  }
+}
+
+/** The keys of the objects of a run. The key holds no org or repository id. */
+function runKeys(runId: string) {
+  return {
+    config: `${runId}/config.json`,
+    tarball: `${runId}/checkout.tar`,
+    startMarker: `${runId}/start`,
+    shards: `${runId}/shards.tar`,
+    report: `${runId}/report.json`,
+  }
+}
+
+/**
+ * The presigned URLs of a run, from `s3Client()` (no checksum in a PUT URL:
+ * the checksum would be the one of an empty body). Each URL is for one
+ * object of the run, and each URL in the config object ends at the run
+ * deadline. The PUT of the start marker signs `If-None-Match: *`, so S3
+ * refuses it without that header, and the second PUT gives 412. The GET URL
+ * of the config object ends after 5 minutes (a cold start takes about
+ * 129 s), or at the deadline when that is earlier.
+ */
+export async function presignRunUrls(input: {
+  s3: S3Client
+  bucket: string
+  runId: string
+  deadline: Date
+}): Promise<{
+  config: Pick<IndexRunConfig, "tarball" | "startMarker" | "outputs">
+  configGetUrl: string
+}> {
+  const keys = runKeys(input.runId)
+  const expiresIn = Math.max(
+    1,
+    Math.ceil((input.deadline.getTime() - Date.now()) / 1000),
+  )
+  const Bucket = input.bucket
+  const sign = async (
+    command: GetObjectCommand | PutObjectCommand,
+    seconds = expiresIn,
+    signableHeaders?: Set<string>,
+  ) => {
+    const url = await getSignedUrl(input.s3, command, {
+      expiresIn: seconds,
+      signableHeaders,
+    })
+    if (/[?&]x-amz-(?:checksum-[a-z0-9]+|sdk-checksum-algorithm)=/i.test(url))
+      throw new Error(
+        "The S3 client signs a checksum into a presigned PUT URL: use s3Client(), with requestChecksumCalculation WHEN_REQUIRED",
+      )
+    return url
+  }
+  return {
+    config: {
+      tarball: {
+        getUrl: await sign(new GetObjectCommand({ Bucket, Key: keys.tarball })),
+      },
+      startMarker: {
+        putUrl: await sign(
+          new PutObjectCommand({
+            Bucket,
+            Key: keys.startMarker,
+            IfNoneMatch: "*",
+          }),
+          expiresIn,
+          new Set(["if-none-match"]),
+        ),
+      },
+      outputs: {
+        shards: {
+          putUrl: await sign(
+            new PutObjectCommand({ Bucket, Key: keys.shards }),
+          ),
+        },
+        report: {
+          putUrl: await sign(
+            new PutObjectCommand({ Bucket, Key: keys.report }),
+          ),
+        },
+      },
+    },
+    configGetUrl: await sign(
+      new GetObjectCommand({ Bucket, Key: keys.config }),
+      Math.min(300, expiresIn),
+    ),
+  }
+}
+
+/** The result of a run whose task stopped, or that the deadline stopped. */
+type IndexRunResult =
+  | {
+      status: "done"
+      runId: string
+      report: IndexRunReport
+      files: ShardTarballFiles
+    }
+  /** The run did not end before its deadline: a skip with the reason `timeout`. */
+  | { status: "timeout"; runId: string }
+
+/**
+ * Does one index run of `commit` of the shared clone in a sandbox task. On
+ * `done`, the checked output is in `outputDir` (which must not exist): the
+ * caller decides the result from these files. The report gives only the
+ * outcomes and the timings of the run, from closed lists. Each other end
+ * throws `IndexRunFailedError` (or the error of S3 or ECS), and leaves no
+ * `outputDir`. Each object of the run is deleted at the end.
+ */
+type RunInput = {
+  target: IndexSandboxTarget
+  sharedClonePath: string
+  commit: string
+  /** The Zoekt id and Name that the broker expects in each shard. */
+  zoekt: ZoektRepo
+  outputDir: string
+  /** The time of the run, from the upload of its checkout tarball. */
+  runMs: number
+  pollMs?: number
+  /**
+   * Tests only: the config schema with the loopback URLs of the S3 test
+   * server. A production file cannot make that schema: the contract test
+   * refuses each production file that names its option.
+   */
+  configSchema?: typeof indexRunConfigSchema
+}
+
+export async function runIndexSandbox(
+  input: RunInput,
+): Promise<IndexRunResult> {
+  const runId = randomBytes(16).toString("hex")
+  // The span of the run. The sandbox exports no telemetry: the spans of its
+  // steps come from the run report, under this span (`emitRunReport`).
+  return trace
+    .getTracer("codesearch")
+    .startActiveSpan(
+      "index.sandbox.run",
+      { attributes: { "index.sandbox.run_id": runId } },
+      async (span) => {
+        try {
+          const result = await run(input, runId)
+          span.setAttribute("index.sandbox.outcome", result.status)
+          return result
+        } catch (error) {
+          span.setAttribute("index.sandbox.outcome", "failed")
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: error instanceof Error ? error.message : String(error),
+          })
+          throw error
+        } finally {
+          span.end()
+        }
+      },
+    )
+}
+
+async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
+  const { target } = input
+  const { s3, bucket: Bucket } = target
+  const keys = runKeys(runId)
+  const pollMs = input.pollMs ?? 5000
+  let taskArn: string | undefined
+  let stopped = false
+  try {
+    await putCheckoutTarball(input, keys.tarball)
+    const deadline = new Date(Date.now() + input.runMs)
+    const urls = await presignRunUrls({ s3, bucket: Bucket, runId, deadline })
+    const config = (input.configSchema ?? indexRunConfigSchema).parse({
+      version: 1,
+      runId,
+      deadline: deadline.toISOString(),
+      zoekt: { repoId: input.zoekt.zoektRepoId, name: input.zoekt.zoektName },
+      ...urls.config,
+    } satisfies IndexRunConfig)
+    await s3.send(
+      new PutObjectCommand({
+        Bucket,
+        Key: keys.config,
+        Body: JSON.stringify(config),
+        ContentType: "application/json",
+      }),
+    )
+    taskArn = await startTask(target, runId, urls.configGetUrl)
+    log.info({ step: "codesearch.index.sandbox.started", runId })
+
+    let configDeleted = false
+    let task: Task | undefined
+    for (;;) {
+      if (
+        !configDeleted &&
+        (await objectExists(s3, Bucket, keys.startMarker))
+      ) {
+        await s3.send(new DeleteObjectCommand({ Bucket, Key: keys.config }))
+        configDeleted = true
+      }
+      task = await describeTask(target, taskArn)
+      stopped = task?.lastStatus === "STOPPED"
+      if (task && stopped) break
+      if (Date.now() >= deadline.getTime()) {
+        await stopTask(target, taskArn, pollMs, runId, "deadline")
+        stopped = true
+        log.info({ step: "codesearch.index.sandbox.timeout", runId })
+        return { status: "timeout", runId }
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs))
+    }
+
+    // A task that stopped after the deadline (between two polls) is a
+    // timeout too, also when it exited with 0.
+    const endedAt = task.executionStoppedAt ?? task.stoppedAt
+    if (!endedAt || endedAt.getTime() > deadline.getTime()) {
+      log.info({ step: "codesearch.index.sandbox.timeout", runId })
+      return { status: "timeout", runId }
+    }
+
+    const exitCode = task.containers?.find(
+      (container) => container.name === INDEX_SANDBOX_CONTAINER_NAME,
+    )?.exitCode
+    if (exitCode === INDEX_SANDBOX_EXIT_CODE.startMarkerTaken) {
+      log.error({ step: "codesearch.index.sandbox.start_marker_taken", runId })
+      throw new IndexRunFailedError(
+        "The start marker of the index run was already there: another party read its config first",
+      )
+    }
+    if (exitCode !== INDEX_SANDBOX_EXIT_CODE.ok)
+      throw new IndexRunFailedError(
+        exitCode === undefined
+          ? `The index run stopped with no exit code: ${task.stoppedReason ?? "no reason"}`
+          : `The index run failed with exit code ${exitCode}`,
+      )
+
+    const report = await readRunReport(
+      await objectBody(s3, Bucket, keys.report),
+      runId,
+    )
+    const files = await readShardTarball({
+      source: await objectBody(s3, Bucket, keys.shards),
+      targetDir: input.outputDir,
+      zoekt: input.zoekt,
+    })
+    emitRunReport(report, endedAt.getTime())
+    return { status: "done", runId, report, files }
+  } finally {
+    // An error of the broker while the task runs: the task must not run on.
+    if (taskArn && !stopped)
+      await stopTask(target, taskArn, pollMs, runId, "broker_error").catch(
+        (error: unknown) =>
+          log.error({
+            step: "codesearch.index.sandbox.stop_failed",
+            runId,
+            error,
+          }),
+      )
+    // The lifecycle rule of the bucket deletes each object after one day,
+    // so a failed delete only logs. DeleteObjects can answer 200 with an
+    // error for each object that it did not delete.
+    await s3
+      .send(
+        new DeleteObjectsCommand({
+          Bucket,
+          Delete: {
+            Objects: Object.values(keys).map((Key) => ({ Key })),
+            Quiet: true,
+          },
+        }),
+      )
+      .then(({ Errors }) => {
+        if (Errors?.length)
+          throw new Error(
+            `S3 did not delete ${Errors.length} objects: ${Errors.map((error) => error.Code ?? "no code").join(", ")}`,
+          )
+      })
+      .catch((error: unknown) =>
+        log.error({
+          step: "codesearch.index.sandbox.delete_failed",
+          runId,
+          error,
+        }),
+      )
+  }
+}
+
+async function putCheckoutTarball(
+  input: {
+    target: IndexSandboxTarget
+    sharedClonePath: string
+    commit: string
+  },
+  Key: string,
+): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "codesearch-run-"))
+  try {
+    const path = join(dir, "checkout.tar")
+    const { bytes } = await writeCheckoutTarball({
+      sharedClonePath: input.sharedClonePath,
+      commit: input.commit,
+      outputPath: path,
+    })
+    await input.target.s3.send(
+      new PutObjectCommand({
+        Bucket: input.target.bucket,
+        Key,
+        Body: createReadStream(path),
+        ContentLength: bytes,
+      }),
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Starts the task of a run. The only override is the config URL in the env
+ * of the runner container: never a task role, an execution role or a
+ * command (ADR-081, decision 3).
+ */
+async function startTask(
+  target: IndexSandboxTarget,
+  runId: string,
+  configGetUrl: string,
+): Promise<string> {
+  const response = await target.ecs.send(
+    new RunTaskCommand({
+      cluster: target.cluster,
+      taskDefinition: target.taskDefinition,
+      count: 1,
+      capacityProviderStrategy: [{ capacityProvider: target.capacityProvider }],
+      networkConfiguration: {
+        awsvpcConfiguration: {
+          subnets: target.subnets,
+          securityGroups: target.securityGroups,
+          assignPublicIp: "DISABLED",
+        },
+      },
+      overrides: {
+        containerOverrides: [
+          {
+            name: INDEX_SANDBOX_CONTAINER_NAME,
+            environment: [
+              { name: INDEX_RUN_CONFIG_URL_ENV, value: configGetUrl },
+            ],
+          },
+        ],
+      },
+      enableExecuteCommand: false,
+      clientToken: runId,
+    }),
+  )
+  const taskArn = response.tasks?.[0]?.taskArn
+  if (!taskArn)
+    throw new IndexRunFailedError(
+      `ECS started no index task: ${(response.failures ?? [])
+        .map((failure) => failure.reason ?? "no reason")
+        .join(", ")}`,
+    )
+  return taskArn
+}
+
+async function describeTask(
+  target: IndexSandboxTarget,
+  taskArn: string,
+): Promise<Task | undefined> {
+  const response = await target.ecs.send(
+    new DescribeTasksCommand({ cluster: target.cluster, tasks: [taskArn] }),
+  )
+  return response.tasks?.[0]
+}
+
+/**
+ * Stops the task, and waits up to 2 minutes until ECS reports it stopped.
+ * When ECS does not, the broker logs it: the task can still run.
+ */
+async function stopTask(
+  target: IndexSandboxTarget,
+  taskArn: string,
+  pollMs: number,
+  runId: string,
+  cause: "deadline" | "broker_error",
+): Promise<void> {
+  await target.ecs.send(
+    new StopTaskCommand({
+      cluster: target.cluster,
+      task: taskArn,
+      reason:
+        cause === "deadline"
+          ? "The index run passed its deadline"
+          : "The broker of the index run failed",
+    }),
+  )
+  const until = Date.now() + 120_000
+  while (Date.now() < until) {
+    if ((await describeTask(target, taskArn))?.lastStatus === "STOPPED") return
+    await new Promise((resolve) => setTimeout(resolve, pollMs))
+  }
+  log.error({ step: "codesearch.index.sandbox.stop_unconfirmed", runId })
+}
+
+async function objectExists(
+  s3: S3Client,
+  Bucket: string,
+  Key: string,
+): Promise<boolean> {
+  try {
+    await s3.send(new HeadObjectCommand({ Bucket, Key }))
+    return true
+  } catch (error) {
+    if (error instanceof NotFound) return false
+    throw error
+  }
+}
+
+async function objectBody(
+  s3: S3Client,
+  Bucket: string,
+  Key: string,
+): Promise<AsyncIterable<Uint8Array>> {
+  const response = await s3.send(new GetObjectCommand({ Bucket, Key }))
+  if (!response.Body) throw new IndexRunFailedError(`The run gave no ${Key}`)
+  return response.Body as Readable
+}

@@ -85,15 +85,16 @@ export function spawnBroker<
 
 /**
  * A child with Node streams for its stdin, stdout and stderr, after
- * {@link assertBrokerArgv}.
+ * {@link assertBrokerArgv}. With `env`, the child gets only that env.
  */
 export function spawnBrokerStreams(
   argv: [string, ...string[]],
   cwd: string,
+  env?: Record<string, string>,
 ): ChildProcessByStdio<Writable, Readable, Readable> {
   assertBrokerArgv(argv)
   const [command, ...args] = argv
-  return spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] })
+  return spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
 }
 
 /**
