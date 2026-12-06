@@ -192,7 +192,8 @@ function hostCommandLine(): string | null {
     return (
       basename(program) === "claude" ||
       (/^(node|bun|sh|bash)$/.test(basename(program)) &&
-        (basename(script) === "claude" || script.includes("/claude-code/")))
+        (basename(script) === "claude" ||
+          script.endsWith("/@anthropic-ai/claude-code/cli.js")))
     )
   }
   for (let pid = process.ppid, n = 0; pid > 1 && n < 30; n += 1) {
