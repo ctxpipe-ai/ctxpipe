@@ -1002,22 +1002,25 @@ async function indexTypeScriptProject(input: {
  * The reason codes of `codesearch.index.scip.skipped`. The CTX-1863 alert
  * reads them; apps/codesearch/AGENTS.md points here.
  */
-type SkipReason =
-  | "sandbox_unsupported"
-  | "no_compilation_database"
-  | "no_vendor_directory"
-  | "vendor_without_reference"
-  | "php_parser_conflict"
-  | "no_build_root"
-  | "build_failed"
-  | "no_semanticdb"
-  | "kotlin_compiler_incompatible"
-  | "no_package"
-  | "pubspec_unreadable"
-  | "index_failed"
-  | "no_module"
-  | "symlink_outside_checkout"
-  | "timeout"
+export const SKIP_REASONS = [
+  "sandbox_unsupported",
+  "no_compilation_database",
+  "no_vendor_directory",
+  "vendor_without_reference",
+  "php_parser_conflict",
+  "no_build_root",
+  "build_failed",
+  "no_semanticdb",
+  "kotlin_compiler_incompatible",
+  "no_package",
+  "pubspec_unreadable",
+  "index_failed",
+  "no_module",
+  "symlink_outside_checkout",
+  "timeout",
+] as const
+
+type SkipReason = (typeof SKIP_REASONS)[number]
 
 /**
  * Why a skip leaves code with no index, in words that a user can act on, or

@@ -4,20 +4,8 @@ import { join } from "node:path"
 
 import { readContainedDirectory } from "../repositories/paths.js"
 
-export type ScipIndexerId =
-  | "go"
-  | "typescript"
-  | "python"
-  | "java"
-  | "rust"
-  | "clang"
-  | "ruby"
-  | "dotnet"
-  | "dart"
-  | "php"
-  | "debian"
-
-const INDEXER_ORDER: readonly ScipIndexerId[] = [
+/** The SCIP indexers, in the order of an index run. */
+export const SCIP_INDEXER_IDS = [
   "go",
   "typescript",
   "python",
@@ -30,6 +18,8 @@ const INDEXER_ORDER: readonly ScipIndexerId[] = [
   "php",
   "debian",
 ] as const
+
+export type ScipIndexerId = (typeof SCIP_INDEXER_IDS)[number]
 
 export const SKIP_DIRS: ReadonlySet<string> = new Set([
   ".git",
@@ -171,5 +161,5 @@ export async function detectLanguages(
     }
   }
 
-  return INDEXER_ORDER.filter((id) => found.has(id))
+  return SCIP_INDEXER_IDS.filter((id) => found.has(id))
 }
