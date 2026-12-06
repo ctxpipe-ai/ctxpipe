@@ -689,10 +689,12 @@ describe("the runner of an index run", () => {
           "#!/bin/sh",
           // The work folder: the checkout is <work>/repo-cache/<scope>/checkouts/<name>.
           'W=$(cd "$(dirname "$0")/../../../.." && pwd)',
+          // A job of the run cannot gain privileges (a setuid binary).
+          `sed -n 's/^NoNewPrivs:[[:space:]]*/NoNewPrivs=/p' /proc/self/status >> ${probe}`,
           "sleep 900 > /dev/null 2>&1 &",
           `setsid sh -c 'while :; do echo alive >> ${probe}; [ -e "$0/zoekt.meta.json" ] && echo zoekt >> ${probe}; [ -e "$0/out" ] && echo package >> ${probe}; sleep 0.02; done' "$W" > /dev/null 2>&1 &`,
           // The watcher writes once before the job ends.
-          `while [ ! -s ${probe} ]; do sleep 0.02; done`,
+          `until grep -q alive ${probe}; do sleep 0.02; done`,
           "exit 1",
           "",
         ].join("\n"),
@@ -721,7 +723,10 @@ describe("the runner of an index run", () => {
         // packaging. No process of the jobs runs after the run (a zombie
         // that no init reaps runs no code).
         const seen = new Set(readFileSync(probe, "utf8").split("\n"))
-        expect([...seen].filter(Boolean).sort()).toEqual(["alive"])
+        expect([...seen].filter(Boolean).sort()).toEqual([
+          "NoNewPrivs=1",
+          "alive",
+        ])
         expect(processesRunning("sleep 900")).toEqual([])
         expect(processesOfUid(RUNNER_UID)).toEqual([])
         // The process of another uid still runs.
@@ -758,7 +763,7 @@ describe("the runner of an index run", () => {
           "bun",
           [
             "-e",
-            `${notDumpable ? `(await import(${JSON.stringify(module)})).makeProcessNotDumpable();` : ""} console.log("ready"); setTimeout(() => {}, 30_000)`,
+            `${notDumpable ? `(await import(${JSON.stringify(module)})).restrictRunnerProcess();` : ""} console.log("ready"); setTimeout(() => {}, 30_000)`,
           ],
           {
             uid: RUNNER_UID,

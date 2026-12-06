@@ -60,7 +60,7 @@ import {
   indexRunReportSchema,
   shardTarballEntry,
 } from "./contract.js"
-import { makeProcessNotDumpable } from "./notDumpable.js"
+import { restrictRunnerProcess } from "./notDumpable.js"
 import { runTaskJob } from "./taskJobs.js"
 
 /**
@@ -91,8 +91,9 @@ export async function runIndexSandbox(input: {
     })
     return 1
   }
-  // Before any job starts: no job reads the env or the memory of the runner.
-  makeProcessNotDumpable()
+  // Before any job starts: no job reads the env or the memory of the runner,
+  // and no job gains a privilege.
+  restrictRunnerProcess()
   const configUrl = process.env[INDEX_RUN_CONFIG_URL_ENV] ?? ""
   // No child of the runner inherits the config URL.
   delete process.env[INDEX_RUN_CONFIG_URL_ENV]
