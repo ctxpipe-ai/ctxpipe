@@ -1,6 +1,6 @@
 # ADR-065: Light CI jobs, the test shards, the screenshots, the Storybook plays and the light deploy jobs run on GitHub-hosted arm runners; the other Docker jobs stay on Blacksmith
 
-**Status:** Accepted (amended: the Terraform jobs and the job that started PR Deploy are gone with the Railway deploy, [CTX-1220](https://linear.app/ctxpipe/issue/CTX-1220); revised 2026-11-22: the test shards, the screenshots, the Storybook plays and the light deploy jobs move, and short Blacksmith jobs use 2 vCPU, [CTX-1505](https://linear.app/ctxpipe/issue/CTX-1505)) | **Date:** 2026-11-14 | **Tags:** ci, cost, factory
+**Status:** Accepted (amended: the Terraform jobs and the job that started PR Deploy are gone with the Railway deploy, [CTX-1220](https://linear.app/ctxpipe/issue/CTX-1220); revised 2026-11-22: the test shards, the screenshots, the Storybook plays and the light deploy jobs move, and short Blacksmith jobs use 2 vCPU, [CTX-1505](https://linear.app/ctxpipe/issue/CTX-1505); amended 2026-12-06: the GitHub-hosted label is `ubuntu-26.04-arm`, [CTX-1959](https://linear.app/ctxpipe/issue/CTX-1959)) | **Date:** 2026-11-14 | **Tags:** ci, cost, factory
 
 ## Context
 
@@ -108,3 +108,7 @@ B3 of the same cost review ([CTX-1505](https://linear.app/ctxpipe/issue/CTX-1505
   The plays end long before the test shards, in each of the 23 Blacksmith runs and in this run, so they are not on the critical path.
 - **Concurrency.** A full run has 5 more GitHub-hosted jobs, about 35 at a time at its peak (the full run of PR #1023 had at most 21). Two full runs at their peak can pass the limit of 60, and then GitHub queues the later jobs. The plays end about 8 minutes before the Merge gate, so a short queue of a plays job does not delay the gate.
 - To revert the fourth part, set the `runs-on` of both plays jobs back to `blacksmith-4vcpu-ubuntu-2404-arm` and remove its comment. The change of the play runner can stay: it uses `/dev/shm` only where `/dev/shm` is a large tmpfs.
+
+## Amendment 2026-12-06: Ubuntu 26.04
+
+Each job of this ADR that runs on a GitHub-hosted runner uses `ubuntu-26.04-arm` in place of `ubuntu-24.04-arm` ([CTX-1959](https://linear.app/ctxpipe/issue/CTX-1959)). GitHub made the image generally available on 2026-09-17. The weekly dependency batch reads the label and moves it to the next image (factory `machines/deps/renovate`). The steps do not change: Node, pnpm, Bun, Go and git come from pinned setup actions or builds, and the screenshots run in the pinned Playwright image, so the toolchain record and the baselines stay the same. The Blacksmith labels stay on Ubuntu 24.04: no datasource lists them. The other sections keep the label of their date.

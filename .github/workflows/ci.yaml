@@ -78,7 +78,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.lint != '')
     # github-hosted: no Docker and no host program in a key (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,7 +156,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.typecheck != '')
     # github-hosted: no Docker; Bun is pinned (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -227,7 +227,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.test-shards != '')
     # github-hosted: free for a public repository; Docker and service containers run there too (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     strategy:
       fail-fast: false
       matrix:
@@ -440,7 +440,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.package-tests != '')
     # github-hosted: no Docker; the CLI tests use the pinned git (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     env:
       EVENT: ${{ github.event_name }}
     steps:
@@ -515,7 +515,7 @@ jobs:
       github.event_name == 'pull_request') &&
       needs.merge-gate-plan.outputs.mode != 'gate'
     # github-hosted: the Vitest reports of the shards hold absolute paths of the GitHub-hosted workspace (/home/runner/work), so this job runs where the shards run (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - name: Require every test job
         env:
@@ -860,7 +860,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.packages != '')
     # github-hosted: package builds without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: corepack enable
@@ -920,7 +920,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.cargo != '')
     # github-hosted: Cargo builds without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # Build scripts and procedural macros of the crates run in this job, so it
     # has no secret and only reads the repository (ADR-077, decision 2).
     permissions:
@@ -1005,7 +1005,7 @@ jobs:
       ((needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.storybook-build != '') ||
       needs.merge-gate-plan.outputs.storybook-preview == 'build')
     # github-hosted: a static build without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The Storybook preview job downloads the build by this id.
     outputs:
       storybook-static-id: ${{ steps.preserve.outputs.artifact-id }}
@@ -1055,7 +1055,7 @@ jobs:
       # `cache` or `build` from the selection, else `build` in a full run.
       PREVIEW: ${{ needs.merge-gate-select.outputs.storybook-preview || (needs.merge-gate-manifest.outputs.mode == 'full' && 'build') || '' }}
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       # The GitHub Deployment of the preview (environment `storybook`).
@@ -1166,7 +1166,7 @@ jobs:
       github.event_name == 'pull_request') &&
       needs.merge-gate-plan.outputs.mode != 'gate'
     # github-hosted: Playwright runs on the runner, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1212,7 +1212,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.storybook-plays != '')
     # github-hosted: Playwright runs on the runner, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The id of the result artifact of each shard: the job Nightly tickets
     # downloads only these, not an artifact of another job with the same name.
     outputs:
@@ -1337,7 +1337,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.storybook-visual != '')
     # github-hosted: the capture runs in the pinned Playwright image, so the runner does not change a screenshot (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The id of the result artifact of each shard: the job Nightly tickets
     # downloads only these, not an artifact of another job with the same name.
     outputs:
@@ -1746,7 +1746,7 @@ jobs:
       github.event_name == 'pull_request')
     continue-on-error: true
     # github-hosted: a short job; it uses the pinned git (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
       record: ${{ steps.mode.outputs.record }}
@@ -1879,7 +1879,7 @@ jobs:
       needs.merge-gate-manifest.outputs.definitions == 'true'
     continue-on-error: true
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
     outputs:
@@ -1942,7 +1942,7 @@ jobs:
       needs.merge-gate-manifest.outputs.mode == 'select'
     continue-on-error: true
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -2187,7 +2187,7 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       id-token: write
@@ -2338,7 +2338,7 @@ jobs:
     continue-on-error: true
     environment: workbench
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -2590,7 +2590,7 @@ jobs:
       (github.event_name == 'pull_request' || needs.nightly-plan.result == 'success')
     continue-on-error: true
     # github-hosted: a short job; it shares the merge-gate-pr cache with Merge gate (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -2757,7 +2757,7 @@ jobs:
     if: |
       always() && github.event_name == 'pull_request'
     # github-hosted: a short job; it shares the merge-gate-pr cache with Merge gate plan (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
