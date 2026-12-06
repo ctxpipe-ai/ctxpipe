@@ -36,7 +36,8 @@ export const COLLECTABLE_CHECKOUT_KEY = new RegExp(`^rev:${SHA}$`)
 
 /**
  * Deletes one checkout key of a repository from disk: the clone directory,
- * its `.scip` files, and its Zoekt shards (under the pin lock, so a search
+ * its `.scip` files, the folder of its index run in a sandbox, and its Zoekt
+ * shards (under the pin lock, so a search
  * cannot pin the shards again during the delete). It first deletes the
  * artifacts of the key in the shard store; an S3 error throws. A key that has no files
  * deletes nothing, so a second call is safe.
@@ -55,6 +56,7 @@ export async function deleteCheckoutFromDisk(input: {
     .filter(
       (name) =>
         name === folder ||
+        name === `${folder}.index-run` ||
         (name.startsWith(`${folder}.`) && name.endsWith(".scip")),
     )
     .map((name) => join(checkoutsDir, name))
@@ -69,7 +71,8 @@ export async function deleteCheckoutFromDisk(input: {
   const sharedPath = repoSharedClonePath(input.orgId, input.repoId)
   await withSharedClone(sharedPath, async () => {
     for (const path of paths)
-      if (path.endsWith(".scip")) await rm(path, { force: true })
+      if (path.endsWith(".scip") || path.endsWith(".index-run"))
+        await rm(path, { recursive: true, force: true })
       else await removeCheckoutWorktree({ sharedPath, checkoutPath: path })
   })
   await purgeZoektName(zoektName)
@@ -92,8 +95,8 @@ async function entrySize(path: string): Promise<number> {
 
 /**
  * Deletes the files of one repository that no checkout row names, so that
- * no reader can reach them: a checkout directory or `.scip` file of a key
- * with no row, a Zoekt shard of a key with no row, and a temporary file that
+ * no reader can reach them: a checkout directory, `.scip` file or index run
+ * folder of a key with no row, a Zoekt shard of a key with no row, and a temporary file that
  * a stopped index build left, and the shard store artifacts of a key with
  * no row (an S3 error throws). It keeps the published key and each key in
  * `rowKeys`, and each file that changed in the last `minAgeMs`. The caller
@@ -153,7 +156,7 @@ export async function sweepRepositoryDisk(input: {
       const size = await entrySize(path)
       // A stopped swap leaves a `.tmp` worktree directory; `pruneWorktrees`
       // below drops its registration.
-      if (name.endsWith(".scip") || temporary)
+      if (name.endsWith(".scip") || name.endsWith(".index-run") || temporary)
         await rm(path, { recursive: true, force: true })
       else await removeCheckoutWorktree({ sharedPath, checkoutPath: path })
       result.deletedEntries += 1

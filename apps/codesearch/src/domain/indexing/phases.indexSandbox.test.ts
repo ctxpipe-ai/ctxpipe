@@ -27,10 +27,6 @@ import { git } from "../../test/gitHttpServer.js"
 import { tar, zoektShard } from "../../test/indexSandboxFixtures.js"
 import { startS3Server } from "../../test/s3Server.js"
 
-// The image lane runs test files in parallel; a run of the broker polls
-// ECS every 5 s.
-vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
-
 // config/paths.js reads these variables when it loads.
 const { zoektDir, repoCache } = await vi.hoisted(async () => {
   const { testDataFolder } = await import("../../test/dataFolders.js")
@@ -48,7 +44,12 @@ import {
   type IndexRunReport,
   shardTarballEntry,
 } from "../indexSandbox/contract.js"
-import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
+import { runIndexSandbox } from "../indexSandbox/indexRun.js"
+import {
+  indexRunDir,
+  repoCheckoutPath,
+  scipLangShardPath,
+} from "../repositories/paths.js"
 import {
   closeZoektDirs,
   prepareRepositoryScope,
@@ -58,6 +59,7 @@ import { removeJobTrees } from "../sandbox/ownership.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import {
   type IndexPhaseRepoContext,
+  phaseDetectLanguages,
   phaseMergeScip,
   phaseScipLanguage,
   phaseZoekt,
@@ -65,23 +67,14 @@ import {
 
 const loopbackConfig = indexRunConfigSchemaWith({ loopbackHttpForTests: true })
 
-// The broker's production config schema refuses each URL that is not on the
-// regional S3 host, and no production entry point can loosen it
-// (contract.test.ts). The phases need Bun (git), where msw cannot answer the
-// AWS SDK. So the run bucket is the S3 test server, and this mock gives the
-// real broker the loopback schema of the tests, as indexRun.test.ts does.
-vi.mock("../indexSandbox/indexRun.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../indexSandbox/indexRun.js")>()
-  return {
-    ...actual,
-    runIndexSandbox: (input: Parameters<typeof actual.runIndexSandbox>[0]) =>
-      actual.runIndexSandbox({
-        ...input,
-        configSchema: indexRunConfigSchemaWith({ loopbackHttpForTests: true }),
-      }),
-  }
-})
+/**
+ * The real broker, with the loopback config schema of the S3 test server and
+ * a short poll of ECS. The broker's production config schema refuses each URL
+ * that is not on the regional S3 host, and no production entry point can
+ * loosen it (contract.test.ts).
+ */
+const broker: typeof runIndexSandbox = (input) =>
+  runIndexSandbox({ ...input, configSchema: loopbackConfig, pollMs: 20 })
 
 /*
  * The index path of ADR-081 decision 9. With the six INDEX_SANDBOX_*
@@ -342,17 +335,28 @@ describe("the sandbox path of the index phases", () => {
       }
     })
 
+    // The shards of the checkout before the run. The Zoekt phase changes
+    // none of them: each SCIP phase installs its own.
+    const shard = (language: string) =>
+      scipLangShardPath(ORG, ctx.repoId, language, ctx.checkoutKey)
+    for (const language of ["go", "java", "python"])
+      await writeFile(shard(language), `kept ${language}`)
+
     // The phases run under the span of the index run, as under the request
     // of each phase in production.
     await trace
       .getTracer("test")
       .startActiveSpan("index-run", async (parent) => {
-        await phaseZoekt(ctx)
+        await phaseZoekt(ctx, broker)
         parent.end()
       })
+    for (const language of ["go", "java", "python"])
+      expect(await readFile(shard(language), "utf8")).toBe(`kept ${language}`)
     const detected = ["go", "java", "python", "rust"]
     const scip = (language: string) =>
       phaseScipLanguage(ctx, { language, detectedLanguages: detected })
+    await expect(scip("go")).resolves.toEqual({})
+    // A second try of a phase installs the same shard.
     await expect(scip("go")).resolves.toEqual({})
     await expect(scip("java")).resolves.toEqual({
       issue:
@@ -374,8 +378,6 @@ describe("the sandbox path of the index phases", () => {
     ).toEqual([`${encodeURIComponent(ctx.zoektName)}_v16.00000.zoekt`])
     // The SCIP shards: the run's own bytes, an empty shard for a skip, and
     // none for a failure. The merge of today reads them.
-    const shard = (language: string) =>
-      scipLangShardPath(ORG, ctx.repoId, language, ctx.checkoutKey)
     expect(await readFile(shard("go"))).toEqual(Buffer.from(goIndex))
     expect(decodeScipIndex(await readFile(shard("java")))).toEqual({
       documents: [],
@@ -383,6 +385,10 @@ describe("the sandbox path of the index phases", () => {
     })
     await expect(readFile(shard("python"))).rejects.toThrow(/ENOENT/)
     await phaseMergeScip(ctx, { detectedLanguages: ["go", "java"] })
+    // The merge deletes the run folder: its copies are of no more use.
+    await expect(
+      readdir(indexRunDir(ORG, ctx.repoId, ctx.checkoutKey)),
+    ).rejects.toThrow(/ENOENT/)
     expect(
       decodeScipIndex(await readFile(ctx.scipIndexPath)).documents?.map(
         (document) => (document as { relativePath: string }).relativePath,
@@ -424,6 +430,7 @@ describe("the sandbox path of the index phases", () => {
     ).toEqual([
       ["zoekt", false],
       ["scip:go", false],
+      ["scip:go", false],
       ["scip:java", false],
       ["scip:python", true],
       ["scip:rust", true],
@@ -437,7 +444,7 @@ describe("the sandbox path of the index phases", () => {
       taskState = "exitLate"
     }
 
-    await expect(phaseZoekt(ctx)).rejects.toThrow(
+    await expect(phaseZoekt(ctx, broker)).rejects.toThrow(
       "The index run did not end before its deadline",
     )
     await expect(
@@ -456,13 +463,60 @@ describe("the sandbox path of the index phases", () => {
     expect(jobStarts).toEqual([])
   })
 
+  // On a partial ingest, detect selects a language only when the change
+  // touches it or its shard is missing: a language that it does not select
+  // keeps its shard, as on the in-container path.
+  it("keeps the shard of a language that a partial ingest does not select", async () => {
+    const ctx = await context("repo_sandboxd")
+    const shard = scipLangShardPath(ORG, ctx.repoId, "go", ctx.checkoutKey)
+    await writeFile(shard, "kept go")
+    runner = fakeRunner(async (config) => ({
+      report: {
+        version: 1,
+        runId: config.runId,
+        indexers: [
+          {
+            indexer: "go",
+            outcome: "failed",
+            failure: { class: "memory" },
+            durationMs: 40,
+          },
+          { indexer: "zoekt", outcome: "indexed", durationMs: 10 },
+        ],
+        totalMs: 60,
+      },
+      members: [
+        {
+          name: shardTarballEntry.zoekt(0),
+          data: await zoektShard(join(root, "shard-d"), {
+            zoektRepoId: ctx.zoektRepoId,
+            zoektName: ctx.zoektName,
+          }),
+        },
+      ],
+    }))
+
+    await phaseZoekt(ctx, broker)
+    await expect(
+      phaseDetectLanguages(ctx, {
+        ingestMode: "partial",
+        // A Python path: the checkout has no Python.
+        changedPaths: ["app.py"],
+        deletedPaths: [],
+        renames: [],
+      }),
+    ).resolves.toEqual({ detectedLanguages: ["go"], languagesToIndex: [] })
+    expect(await readFile(shard, "utf8")).toBe("kept go")
+    expect(jobStarts).toEqual([])
+  })
+
   // The control of the trap: with no setting, the phases run their jobs in
   // this container, so the trap fires.
   it("runs the jobs in this container with none of the settings", async () => {
     const ctx = await context("repo_sandboxc")
     for (const name of Object.keys(settings())) vi.stubEnv(name, "")
 
-    await expect(phaseZoekt(ctx)).rejects.toThrow(
+    await expect(phaseZoekt(ctx, broker)).rejects.toThrow(
       "An in-container zoekt job started",
     )
     expect(jobStarts).toEqual(["zoekt"])

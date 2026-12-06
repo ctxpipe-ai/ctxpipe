@@ -179,7 +179,10 @@ describe("index phase pipeline admission", () => {
       (
         await app.request("/repo_aaaaaa/index/zoekt", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Prefer: "respond-async",
+          },
           body: JSON.stringify({}),
         })
       ).status,

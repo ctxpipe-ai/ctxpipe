@@ -43,14 +43,18 @@ import {
 } from "../graph/scipProto.js"
 import type { IndexingStepKey } from "../indexingSteps.js"
 import { trySetRepositoryIndexingStep } from "../indexingSteps.js"
-import { INDEX_RUN_MS, indexSandboxTarget } from "../indexSandbox/indexPath.js"
+import {
+  INDEX_RUN_MS,
+  indexSandboxTarget,
+  onIndexSandboxPath,
+} from "../indexSandbox/indexPath.js"
 import {
   IndexRunFailedError,
   type IndexSandboxTarget,
   runIndexSandbox,
 } from "../indexSandbox/indexRun.js"
 import {
-  indexRunOutcomePath,
+  indexRunDir,
   readJobOutputFile,
   scipLangShardPath,
 } from "../repositories/paths.js"
@@ -871,12 +875,20 @@ export async function phaseCloneCheckout(
  * the checked Zoekt shards, and it writes the SCIP shards and their outcomes
  * for the SCIP phases. No index job starts in this container then.
  */
-export async function phaseZoekt(ctx: IndexPhaseRepoContext): Promise<void> {
+/**
+ * The Zoekt phase. On the sandbox path (ADR-081, decision 9), it is the one
+ * index run of the checkout. `runSandbox` is the broker; a test gives it the
+ * real broker with the settings of its local servers.
+ */
+export async function phaseZoekt(
+  ctx: IndexPhaseRepoContext,
+  runSandbox: typeof runIndexSandbox = runIndexSandbox,
+): Promise<void> {
   const writeStep = monotonicWriteStep(ctx)
   await writeStep("indexing_search")
   const target = indexSandboxTarget()
   if (target) {
-    await withPhase("zoekt", () => indexInSandbox(ctx, target))
+    await withPhase("zoekt", () => indexInSandbox(ctx, target, runSandbox))
     return
   }
   await withPhase("zoekt", () =>
@@ -898,8 +910,9 @@ export async function phaseZoekt(ctx: IndexPhaseRepoContext): Promise<void> {
 
 /**
  * The outcome of each SCIP indexer of the last index run of a checkout in a
- * sandbox. The broker writes it from the strict run report, with the issue
- * text and the error text that it gives from the codes of the report.
+ * sandbox, in `outcome.json` of its run folder (`indexRunDir`). The broker
+ * writes it from the strict run report, with the issue text and the error
+ * text that it gives from the codes of the report.
  */
 const indexRunOutcomeSchema = z.strictObject({
   commit: z.string(),
@@ -918,31 +931,31 @@ type IndexRunOutcome = z.infer<typeof indexRunOutcomeSchema>
 /**
  * The index run of the checkout in a sandbox (ADR-081). The SCIP shards and
  * their outcomes come first, so that a Zoekt failure does not stop the SCIP
- * phases, as on the in-container path. A run past its deadline gives no
- * output: each language that the checkout has skips with `timeout`, and the
- * Zoekt phase fails.
+ * phases, as on the in-container path. They go to the run folder of the
+ * checkout, not to the shards of the checkout: on a partial ingest, a
+ * language that detect does not select keeps its shard, as on the
+ * in-container path. A run past its deadline gives no output: each language
+ * that the checkout has skips with `timeout`, and the Zoekt phase fails.
  */
 async function indexInSandbox(
   ctx: IndexPhaseRepoContext,
   target: IndexSandboxTarget,
+  runSandbox: typeof runIndexSandbox,
 ): Promise<void> {
   const commit = await readGitHead(ctx.sharedClonePath, ctx.clonePath)
   if (!commit)
     throw new Error("Cannot index a repository without an immutable Git HEAD")
   const repo = { zoektRepoId: ctx.zoektRepoId, zoektName: ctx.zoektName }
-  const outcomePath = indexRunOutcomePath(
-    ctx.orgId,
-    ctx.repoId,
-    ctx.checkoutKey,
-  )
-  // An older outcome never serves the SCIP phases of this run.
-  await rm(outcomePath, { force: true })
+  const runDir = indexRunDir(ctx.orgId, ctx.repoId, ctx.checkoutKey)
+  // An older run never serves the SCIP phases of this run.
+  await rm(runDir, { recursive: true, force: true })
+  await mkdir(runDir)
   // The output goes to the cold volume, so that the Zoekt install is a rename.
   const stagingRoot = zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR)
   await mkdir(stagingRoot, { recursive: true })
   const outputDir = join(stagingRoot, randomUUID())
   try {
-    const result = await runIndexSandbox({
+    const result = await runSandbox({
       target,
       sharedClonePath: ctx.sharedClonePath,
       commit,
@@ -951,11 +964,8 @@ async function indexInSandbox(
       runMs: INDEX_RUN_MS,
     })
     const indexers: IndexRunOutcome["indexers"] = {}
-    const shardPath = (indexerId: string) =>
-      scipLangShardPath(ctx.orgId, ctx.repoId, indexerId, ctx.checkoutKey)
     if (result.status === "timeout") {
       for (const indexerId of await detectLanguages(ctx.clonePath)) {
-        await writeEmptyShard(shardPath(indexerId))
         indexers[indexerId] = {
           outcome: "skipped",
           issue: scipIssueText(indexerId, { kind: "missing", gap: "timeout" }),
@@ -968,12 +978,9 @@ async function indexInSandbox(
     } else {
       for (const entry of result.report.indexers) {
         if (entry.indexer === "zoekt") continue
-        const path = shardPath(entry.indexer)
         const indexed = result.files.scip[entry.indexer]
         if (entry.outcome === "indexed" && indexed)
-          await moveFile(indexed, path)
-        else if (entry.outcome === "skipped") await writeEmptyShard(path)
-        else await rm(path, { force: true })
+          await moveFile(indexed, join(runDir, `${entry.indexer}.scip`))
         // An indexed step with no shard in the tarball gave no index.
         const failure =
           entry.outcome === "indexed" && !indexed
@@ -990,12 +997,12 @@ async function indexInSandbox(
         }
       }
     }
-    const temporary = `${outcomePath}.${randomUUID()}.tmp`
+    const temporary = join(runDir, `outcome.json.${randomUUID()}.tmp`)
     await writeFile(
       temporary,
       JSON.stringify({ commit, indexers } satisfies IndexRunOutcome),
     )
-    await rename(temporary, outcomePath)
+    await rename(temporary, join(runDir, "outcome.json"))
 
     if (result.status === "timeout")
       throw new IndexRunFailedError(
@@ -1042,22 +1049,25 @@ async function moveFile(from: string, to: string): Promise<void> {
 }
 
 /**
- * The outcome of one SCIP indexer in the index run of the checkout's commit
- * (`indexInSandbox`): no job runs. A failed indexer, or no outcome of this
- * commit, fails the phase.
+ * Installs the shard of one SCIP indexer from the index run of the
+ * checkout's commit (`indexInSandbox`): no job runs. An indexed shard is a
+ * copy from the run folder, so that a second try of the phase installs it
+ * again (a reader refuses a file with two links). A skip gets an empty shard. A failed indexer removes the shard and
+ * fails the phase, and so does no outcome of this commit.
  */
-async function indexRunOutcome(
+async function installIndexRunOutcome(
   ctx: IndexPhaseRepoContext,
   language: string,
+  shardPath: string,
 ): Promise<{ issue?: string }> {
+  const runDir = indexRunDir(ctx.orgId, ctx.repoId, ctx.checkoutKey)
   const commit = await readGitHead(ctx.sharedClonePath, ctx.clonePath)
-  const text = await readFile(
-    indexRunOutcomePath(ctx.orgId, ctx.repoId, ctx.checkoutKey),
-    "utf8",
-  ).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return undefined
-    throw error
-  })
+  const text = await readFile(join(runDir, "outcome.json"), "utf8").catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined
+      throw error
+    },
+  )
   const run =
     text === undefined
       ? undefined
@@ -1067,10 +1077,18 @@ async function indexRunOutcome(
     throw new IndexRunFailedError(
       `The index run of this commit gave no outcome for ${language}`,
     )
-  if (outcome.outcome === "failed")
+  if (outcome.outcome === "failed") {
+    await rm(shardPath, { force: true })
     throw new IndexRunFailedError(
       outcome.error ?? `SCIP indexer "${language}" failed in the index run`,
     )
+  }
+  if (outcome.outcome === "skipped") await writeEmptyShard(shardPath)
+  else {
+    const temporary = `${shardPath}.${randomUUID()}.tmp`
+    await copyFile(join(runDir, `${language}.scip`), temporary)
+    await rename(temporary, shardPath)
+  }
   return outcome.issue ? { issue: outcome.issue } : {}
 }
 
@@ -1137,8 +1155,8 @@ export async function phaseScipLanguage(
     ctx.checkoutKey,
   )
   const result = await withPhase(`scip:${params.language}`, () =>
-    indexSandboxTarget()
-      ? indexRunOutcome(ctx, params.language)
+    onIndexSandboxPath()
+      ? installIndexRunOutcome(ctx, params.language, shardPath)
       : runScipIndexer({
           indexerId: params.language as ScipIndexerId,
           orgId: ctx.orgId,
@@ -1213,6 +1231,13 @@ export async function phaseMergeScip(
       await uploadScipIndex(checkout, ctx.scipIndexPath)
     })
     throw error
+  } finally {
+    // The SCIP phases installed their shards from the index run in a
+    // sandbox: its copies are of no more use.
+    await rm(indexRunDir(ctx.orgId, ctx.repoId, ctx.checkoutKey), {
+      recursive: true,
+      force: true,
+    })
   }
 }
 

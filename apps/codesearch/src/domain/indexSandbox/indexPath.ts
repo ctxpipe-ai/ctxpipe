@@ -7,6 +7,7 @@
  */
 import { ECSClient } from "@aws-sdk/client-ecs"
 
+import { INDEX_SANDBOX_SETTINGS } from "../../config/env.js"
 import { s3Client } from "../store/shardStore.js"
 import type { IndexSandboxTarget } from "./indexRun.js"
 
@@ -20,35 +21,26 @@ import type { IndexSandboxTarget } from "./indexRun.js"
 export const INDEX_RUN_MS = 45 * 60_000
 
 /**
- * The target of the index runs on the sandbox path, or undefined. The start
- * of codesearch (`parseEnv`) refuses a part of the six settings, so each one
- * is set here, or none is.
+ * True on the sandbox path. The start of codesearch (`parseEnv`) refuses a
+ * part of the six settings, so each one is set here, or none is.
  */
+export function onIndexSandboxPath(): boolean {
+  return INDEX_SANDBOX_SETTINGS.every((name) => process.env[name])
+}
+
+/** The target of the index runs on the sandbox path, or undefined. */
 export function indexSandboxTarget(): IndexSandboxTarget | undefined {
-  const setting = (name: string) => process.env[name] || undefined
-  const cluster = setting("INDEX_SANDBOX_CLUSTER")
-  const capacityProvider = setting("INDEX_SANDBOX_CAPACITY_PROVIDER")
-  const subnet = setting("INDEX_SANDBOX_SUBNET")
-  const securityGroup = setting("INDEX_SANDBOX_SECURITY_GROUP")
-  const bucket = setting("INDEX_SANDBOX_BUCKET")
-  const taskDefinition = setting("INDEX_SANDBOX_TASK_FAMILY")
-  if (
-    !cluster ||
-    !capacityProvider ||
-    !subnet ||
-    !securityGroup ||
-    !bucket ||
-    !taskDefinition
-  )
-    return undefined
+  if (!onIndexSandboxPath()) return undefined
+  const setting = (name: (typeof INDEX_SANDBOX_SETTINGS)[number]) =>
+    process.env[name] ?? ""
   return {
     s3: s3Client(),
-    bucket,
+    bucket: setting("INDEX_SANDBOX_BUCKET"),
     ecs: new ECSClient({}),
-    cluster,
-    taskDefinition,
-    capacityProvider,
-    subnets: [subnet],
-    securityGroups: [securityGroup],
+    cluster: setting("INDEX_SANDBOX_CLUSTER"),
+    taskDefinition: setting("INDEX_SANDBOX_TASK_FAMILY"),
+    capacityProvider: setting("INDEX_SANDBOX_CAPACITY_PROVIDER"),
+    subnets: [setting("INDEX_SANDBOX_SUBNET")],
+    securityGroups: [setting("INDEX_SANDBOX_SECURITY_GROUP")],
   }
 }

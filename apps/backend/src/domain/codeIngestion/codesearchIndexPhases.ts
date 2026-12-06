@@ -184,15 +184,17 @@ export async function codesearchIndexCloneCheckout(
 }
 
 /**
- * Build the Zoekt index. codesearch answers 202 and runs the phase on (an
- * index run in a sandbox holds the time of each SCIP indexer too); an older
- * codesearch answers 200 when the phase is done.
+ * Build the Zoekt index. This client asks for 202 (`Prefer: respond-async`,
+ * RFC 7240): codesearch then answers 202 and continues the phase, and this
+ * client reads it back (an index run in a sandbox holds the time of each
+ * SCIP indexer too). An older codesearch answers 200 when the phase is done.
  */
 export async function codesearchIndexZoekt(
   auth: CodesearchIndexAuth,
 ): Promise<void> {
   const res = await codesearchPhaseFetch("/index/zoekt", auth, {
     method: "POST",
+    headers: { Prefer: "respond-async" },
     body: JSON.stringify({}),
   })
   if (res.status === 202) {

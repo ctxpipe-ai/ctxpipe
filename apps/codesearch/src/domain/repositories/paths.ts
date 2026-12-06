@@ -97,16 +97,18 @@ export function scipLangShardPath(
 }
 
 /**
- * The outcome of each SCIP indexer of the last index run in a sandbox of a
- * checkout (ADR-081), beside its `.scip` files: the Zoekt phase writes it,
- * and each SCIP phase reads its own indexer from it.
+ * The folder of the last index run in a sandbox of a checkout (ADR-081),
+ * beside its `.scip` files. The Zoekt phase writes the outcome of each SCIP
+ * indexer (`outcome.json`) and each indexed shard (`<indexer>.scip`) in it.
+ * Each SCIP phase installs its own indexer from it. Checkout GC deletes it
+ * with the checkout.
  */
-export function indexRunOutcomePath(
+export function indexRunDir(
   orgId: string,
   repoId: string,
   checkoutKey: string = DEFAULT_CHECKOUT_KEY,
 ): string {
-  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutFolderName(checkoutKey)}.index-run.json`
+  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutFolderName(checkoutKey)}.index-run`
 }
 
 /** True when a repo-relative path has a `.git` segment, in any letter case. */

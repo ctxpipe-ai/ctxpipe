@@ -127,12 +127,16 @@ const scipLangResponseSchema = z
   })
   .openapi("IndexScipLangResponse")
 
+const okResponseSchema = z
+  .object({ ok: z.literal(true) })
+  .openapi("IndexPhaseOkResponse")
+
 const phaseAcceptedSchema = z
   .object({
     ok: z.literal(true),
     status: z.literal("running"),
   })
-  .openapi("IndexScipLangAccepted")
+  .openapi("IndexPhaseAccepted")
 
 const phaseStatusSchema = z
   .object({
@@ -140,7 +144,7 @@ const phaseStatusSchema = z
     issue: z.string().optional(),
     error: z.string().optional(),
   })
-  .openapi("IndexScipLangStatus")
+  .openapi("IndexPhaseStatus")
 
 const scipLangRequestSchema = z
   .object({
@@ -208,14 +212,21 @@ const zoektRoute = createRoute({
     },
   },
   responses: {
+    200: {
+      content: { "application/json": { schema: okResponseSchema } },
+      description:
+        "Zoekt index built (a request with no `Prefer: respond-async`)",
+    },
     202: {
       content: { "application/json": { schema: phaseAcceptedSchema } },
-      description: "Zoekt phase accepted; read it back until it settles",
+      description:
+        "Zoekt phase accepted (a request with `Prefer: respond-async`); read it back until it settles",
     },
     404: repositoryNotFoundResponse,
     403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
+    500: { description: "Zoekt indexing failed" },
   },
 })
 
@@ -431,9 +442,9 @@ type PhaseRun =
   | { status: "failed"; error: string }
 
 /**
- * The phases that run on after their POST answers 202, and that the backend
- * reads back: each SCIP language, and Zoekt (an index run in a sandbox holds
- * the time of each SCIP indexer too, ADR-081).
+ * The phases that continue after their POST answers 202, and that the
+ * backend reads back: each SCIP language, and Zoekt (an index run in a
+ * sandbox holds the time of each SCIP indexer too, ADR-081).
  */
 const phaseRuns = new Map<string, PhaseRun>()
 
@@ -473,6 +484,73 @@ function phaseRunStatus(
       200,
     )
   return c.json({ status: "running" as const }, 200)
+}
+
+/**
+ * Starts a phase that continues after its POST answers 202. A POST of a
+ * phase that runs gets 202 again, and starts nothing.
+ */
+async function startDetachedPhase(
+  c: {
+    json: (body: unknown, status: 202 | 404 | 429 | 503) => Response
+  },
+  input: {
+    db: NonNullable<AppEnv["Variables"]["db"]>
+    orgId: string
+    repoId: string
+    checkoutKey: string
+    /** `zoekt`, or `scip:<lang>`. */
+    phase: string
+    failure: string
+    run: (ctx: IndexPhaseRepoContext) => Promise<{ issue?: string }>
+  },
+): Promise<Response> {
+  const key = phaseRunKey(
+    input.orgId,
+    input.repoId,
+    input.checkoutKey,
+    input.phase,
+  )
+  if (phaseRuns.get(key)?.status === "running") {
+    return c.json({ ok: true as const, status: "running" as const }, 202)
+  }
+  const acquired = tryAcquireIndexPipeline(input.repoId)
+  if (!acquired.ok) {
+    return c.json({ error: "Index pipeline capacity exceeded" }, 429)
+  }
+  phaseRuns.set(key, { status: "running" })
+  const resolved = await resolvePhaseContext(
+    input.db,
+    input.orgId,
+    input.repoId,
+    { checkoutKey: input.checkoutKey },
+  )
+  if (!resolved.ok) {
+    phaseRuns.delete(key)
+    releaseIndexPipelineReference(input.repoId)
+    return phaseContextErrorResponse(c, resolved)
+  }
+  const { ctx } = resolved
+  void runDetachedPhase({
+    key,
+    repoId: input.repoId,
+    phase: input.phase,
+    ctx,
+    failure: input.failure,
+    run: () => input.run(ctx),
+  })
+  return c.json({ ok: true as const, status: "running" as const }, 202)
+}
+
+/** The Zoekt phase, with its log line. */
+async function indexZoekt(
+  ctx: IndexPhaseRepoContext,
+): Promise<{ issue?: string }> {
+  getLogger().set({ step: "codesearch.index.phase.http", phase: "zoekt" })
+  getLogger().info("codesearch index phase zoekt")
+  flushWorkflowLog()
+  await phaseZoekt(ctx)
+  return {}
 }
 
 async function runDetachedPhase(input: {
@@ -619,39 +697,45 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
     const checkoutKey = checkoutKeyFromAuth(auth, repoId)
-    const key = phaseRunKey(auth.orgId, repoId, checkoutKey, "zoekt")
-    if (phaseRuns.get(key)?.status === "running") {
-      return c.json({ ok: true as const, status: "running" as const }, 202)
-    }
-    const acquired = tryAcquireIndexPipeline(repoId)
-    if (!acquired.ok) {
-      return c.json({ error: "Index pipeline capacity exceeded" }, 429)
-    }
-    phaseRuns.set(key, { status: "running" })
-    const resolved = await resolvePhaseContext(db, auth.orgId, repoId, {
-      checkoutKey,
-    })
-    if (!resolved.ok) {
-      phaseRuns.delete(key)
-      releaseIndexPipelineReference(repoId)
-      return phaseContextErrorResponse(c, resolved)
-    }
-    const { ctx } = resolved
-    void runDetachedPhase({
-      key,
-      repoId,
-      phase: "zoekt",
-      ctx,
-      failure: "Zoekt indexing failed",
-      run: async () => {
-        getLogger().set({ step: "codesearch.index.phase.http", phase: "zoekt" })
-        getLogger().info("codesearch index phase zoekt")
-        flushWorkflowLog()
-        await phaseZoekt(ctx)
-        return {}
-      },
-    })
-    return c.json({ ok: true as const, status: "running" as const }, 202)
+    // A backend that reads the phase back asks for 202 (RFC 7240). An older
+    // backend gets the answer when the phase ends, as before. Thus the
+    // deploy order of the backend and codesearch does not matter.
+    if (/\brespond-async\b/i.test(c.req.header("prefer") ?? ""))
+      return startDetachedPhase(c, {
+        db,
+        orgId: auth.orgId,
+        repoId,
+        checkoutKey,
+        phase: "zoekt",
+        failure: "Zoekt indexing failed",
+        run: indexZoekt,
+      })
+    return withIndexPipelineAdmission(c, repoId, () =>
+      withRepositoryIndexOperation(repoId, async () => {
+        const resolved = await resolvePhaseContext(db, auth.orgId, repoId, {
+          checkoutKey,
+        })
+        if (!resolved.ok) {
+          return phaseContextErrorResponse(c, resolved)
+        }
+        try {
+          await withLogger(
+            createLogger({ repositoryId: resolved.ctx.repoId, phase: "zoekt" }),
+            () => indexZoekt(resolved.ctx),
+          )
+          return c.json({ ok: true as const }, 200)
+        } catch (error) {
+          if (isTransientDbConnectionError(error)) {
+            return c.json({ error: "Database connection lost" }, 503)
+          }
+          const message = userFacingIndexingError(
+            error,
+            "Zoekt indexing failed",
+          )
+          return c.json({ error: message }, 500)
+        }
+      }),
+    )
   })
 
   app.openapi(zoektStatusRoute, async (c) => {
@@ -727,38 +811,19 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     if (!auth) throw new Error("Missing auth context")
     const { repoId, lang } = c.req.valid("param")
     const body = c.req.valid("json")
-    const checkoutKey = checkoutKeyFromAuth(auth, repoId)
-    const key = phaseRunKey(auth.orgId, repoId, checkoutKey, `scip:${lang}`)
-    if (phaseRuns.get(key)?.status === "running") {
-      return c.json({ ok: true as const, status: "running" as const }, 202)
-    }
-    const acquired = tryAcquireIndexPipeline(repoId)
-    if (!acquired.ok) {
-      return c.json({ error: "Index pipeline capacity exceeded" }, 429)
-    }
-    phaseRuns.set(key, { status: "running" })
-    const resolved = await resolvePhaseContext(db, auth.orgId, repoId, {
-      checkoutKey,
-    })
-    if (!resolved.ok) {
-      phaseRuns.delete(key)
-      releaseIndexPipelineReference(repoId)
-      return phaseContextErrorResponse(c, resolved)
-    }
-    const { ctx } = resolved
-    void runDetachedPhase({
-      key,
+    return startDetachedPhase(c, {
+      db,
+      orgId: auth.orgId,
       repoId,
+      checkoutKey: checkoutKeyFromAuth(auth, repoId),
       phase: `scip:${lang}`,
-      ctx,
       failure: "SCIP indexing failed",
-      run: () =>
+      run: (ctx) =>
         phaseScipLanguage(ctx, {
           language: lang,
           detectedLanguages: body.detectedLanguages,
         }),
     })
-    return c.json({ ok: true as const, status: "running" as const }, 202)
   })
 
   app.openapi(scipLangStatusRoute, async (c) => {

@@ -28,7 +28,7 @@ function areEd25519PublicKeys(value: string): boolean {
 }
 
 /** The six settings of the sandbox path of the index runs (ADR-081). */
-const INDEX_SANDBOX_SETTINGS = [
+export const INDEX_SANDBOX_SETTINGS = [
   "INDEX_SANDBOX_CLUSTER",
   "INDEX_SANDBOX_CAPACITY_PROVIDER",
   "INDEX_SANDBOX_SUBNET",

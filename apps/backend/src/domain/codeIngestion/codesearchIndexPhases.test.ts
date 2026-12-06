@@ -149,13 +149,18 @@ describe("codesearchIndexZoekt when the phase is accepted", () => {
     expect(polls).toBe(0)
   })
 
-  it("waits out a headers timeout and returns when the phase succeeds", async () => {
+  it("asks for 202, waits out a headers timeout and returns when the phase succeeds", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     let polls = 0
+    let prefer: string | null = null
     server.use(
-      http.post(`${base}/:repositoryId/index/zoekt`, () =>
-        HttpResponse.json({ ok: true, status: "running" }, { status: 202 }),
-      ),
+      http.post(`${base}/:repositoryId/index/zoekt`, ({ request }) => {
+        prefer = request.headers.get("prefer")
+        return HttpResponse.json(
+          { ok: true, status: "running" },
+          { status: 202 },
+        )
+      }),
       http.get(`${base}/:repositoryId/index/zoekt`, () => {
         polls += 1
         if (polls === 1) return HttpResponse.json({ status: "running" })
@@ -173,6 +178,8 @@ describe("codesearchIndexZoekt when the phase is accepted", () => {
     await expect(
       codesearchIndexZoekt({ repositoryId: "repo_1", orgId: "org_1" }),
     ).resolves.toBeUndefined()
+    // codesearch answers 202 only to a client that asks for it (RFC 7240).
+    expect(prefer).toBe("respond-async")
     expect(polls).toBe(3)
   })
 
