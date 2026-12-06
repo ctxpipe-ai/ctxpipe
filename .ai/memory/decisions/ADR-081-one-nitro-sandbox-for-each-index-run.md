@@ -78,10 +78,18 @@ The codesearch query server (the Bun server) and the git broker in it stay trust
 - **The task security group** has no inbound rule, and egress only on 443.
 - **The instance security group** has no inbound rule. The parent instance answered no port in the probe.
 - **IMDS and the ECS endpoints:** link-local traffic does not go through a security group or a NACL, and the sandbox serves its own surrogates there. With no task role, the credentials endpoint gives 404, and IMDS gave nothing. The task metadata endpoint gives the cluster and the task ARN. This is accepted (no secret).
-- **Two options for the CTO** (200d6c13 prices both, in `nitro-probe/cost/`):
-  - **A. NAT egress.** The task subnet routes 0.0.0.0/0 to a NAT gateway. Logs reach CloudWatch, and the runner can reach any HTTPS host (CTO decision 1). A NAT gateway costs $0.045 an hour ($32.85 a month) and $0.045 a GB.
-  - **B. No egress.** The task subnet has no default route: only the S3 gateway endpoint (free) and a CloudWatch Logs interface endpoint in the task subnet (an endpoint ENI in the same subnet does not cross the NACL). Without the Logs endpoint, no log event leaves the sandbox (probed: the log stream is made, but it stays empty).
-- In both options, the parent instance pulls the image over its own network, not the network of the task.
+- **The image pull is on the instance path, not the task path.** The instance is in its own subnet, and it pulls the image over its own network. The probe proved the split: the task had no route out of the VPC, and the instance still pulled the image from GHCR.
+- **Three options for the CTO.** The prices are network costs alone, one AZ, USD a month at the expected use (see the cost section):
+
+  | Option | The task subnet | The instance | Network cost | Probed |
+  | --- | --- | --- | --- | --- |
+  | **A. NAT egress** | 0.0.0.0/0 to a NAT gateway ($0.045 an hour and $0.045 a GB). Logs reach CloudWatch through the NAT, and a run can reach any HTTPS host (CTO decision 1). | A public IPv4 ($0.005 an hour) for the image pull | 35.24 | The NAT path: no. The rest: yes. |
+  | **B1. No task egress** | No default route. Only the S3 gateway endpoint (free) and a CloudWatch Logs interface endpoint in the task subnet (an endpoint ENI in the same subnet does not cross the NACL). | A public IPv4; it pulls the image from GHCR | 9.61 | Yes, except the Logs endpoint |
+  | **B2. Fully private** | As B1 | No IPv4. A copy of the image in ECR, and six interface endpoints: `ecr.api`, `ecr.dkr`, `ecs`, `ecs-agent`, `ecs-telemetry`, `logs`. The ECR layers come through the S3 gateway endpoint. | 44.26 | No [ASSUMED 3] |
+
+- Under A, if the instances also go behind the NAT (no IPv4), each new instance pulls the 1.485 GB image through it: $30.76 a month more.
+- Under B1 and B2, no log event leaves the sandbox without the Logs endpoint (probed: the log stream is made, but it stays empty).
+- B1 costs the least, and its tasks have no path to the internet. B2 also removes the public IPv4 of the trusted instance, for $34.65 a month more.
 
 ### 4. Docker Compose self-host
 
@@ -93,13 +101,13 @@ The codesearch query server (the Bun server) and the git broker in it stay trust
 
 ### 5. The CDK moves codesearch off Fargate
 
-Isolated tasks run only on ECS Managed Instances. The CDK self-host runs the index runs on a Managed Instances capacity provider, and the query server moves off Fargate to the same cluster as a normal task. Self-host gets one compute platform.
+Isolated tasks run only on ECS Managed Instances. The CDK self-host runs the index runs on a Managed Instances capacity provider and leaves Fargate for them. The query server runs all day, so on Managed Instances it would keep one instance up all month ($146.77). It stays a normal task on Fargate, with a smaller size (0.25 vCPU and 2 GB for small, 0.5 vCPU and 4 GB for medium), because it no longer runs indexer jobs. The cost section prices this shape.
 
 ### 6. Capacity: a warm floor or scale to zero
 
 - A new instance adds about 100 s to the first run (128.9 s against 28.4 s warm, m8g.xlarge). The capacity provider ends an idle instance after `infrastructureOptimization.scaleInAfter`.
 - **Scale to zero:** the lowest cost. Each first run after a quiet period waits about 2 minutes more.
-- **A warm floor of one m8g.xlarge:** $146.78 a month on demand ($0.17952 EC2 and $0.02154 management fee an hour). It holds two runs at once with no cold join.
+- **A warm floor of one m8g.xlarge:** $146.77 a month on demand, plus the network ($0.17952 EC2 and $0.02154 management fee an hour). It holds two runs at once with no cold join.
 - The CTO selects one for hosted. The CDK default is scale to zero, with a setting for a warm floor.
 
 ### 7. What this ADR deletes from ADR-079
@@ -153,21 +161,43 @@ The same platform can run the agent sandboxes: one isolated task for each agent 
 
 ## Cost
 
-From the cost model of 200d6c13 (`nitro-probe/cost/model-output.md`, us-west-2, on demand, 7 days of production use: 338 runs with SCIP jobs, 775 runs without). That model ran before the probe, with m7g.xlarge, 2 sandboxes on each instance, a 30 s start and a 15-minute idle tail. The m8g lines use the m8g.xlarge price that the probe read ($0.20106 an hour with the fee). 200d6c13 reruns the model with the probe numbers.
+From the cost model of 200d6c13, rerun with the probe numbers (`nitro-probe/cost/model-output.md` and its README, private notes). The basis:
 
-| Shape (USD a month) | Low | Expected | Peak |
+- us-west-2, on demand, prices from the AWS Price List API on 2026-12-06. m8g.xlarge: $0.17952 an hour EC2 and $0.02154 an hour Managed Instances fee. Two runs on each instance.
+- The production use of 2026-11-29 to 2026-12-05: 1,113 index runs, 338 of them with SCIP jobs, 51 to 252 runs a day.
+- A warm start of 28 s, a cold start of 129 s, and an index time of 61 s (the probe).
+
+**Nitro, hosted** (USD a month; each option column is the total with its network cost):
+
+| Scenario | Instance hours | Compute: EC2, fee, EBS, S3 | Total A: NAT | Total B1: no task egress | Total B2: fully private |
+| --- | --- | --- | --- | --- | --- |
+| Low: the 2 quiet days, up 9 hours a day | 284 | 58.15 | 92.51 | 66.88 | 102.41 |
+| Expected: the measured week, up 14.6 hours a day, 15 cold starts a day | 459 | 94.08 | 129.32 | 103.69 | 138.34 |
+| Peak: one instance warm all day, a second one 4 hours a day, the peak day each day | 852 | 174.39 | 211.59 | 185.96 | 218.64 |
+
+**The totals with the query server** (USD a month):
+
+| Shape | Low | Expected | Peak |
 | --- | --- | --- | --- |
-| Today, hosted: the codesearch share of the shared host, EBS and S3 | | 61 | |
-| Nitro, hosted, m7g.xlarge (EC2, fee, EBS, IPv4, S3) | 52 | 91 | 163 |
-| Nitro, hosted, m8g.xlarge (the same instance hours) | 58 | 100 | 178 |
-| The query server alone after the move | | 19 | |
-| Warm floor: one instance all month (m7g / m8g) | | 133 / 147 | |
-| NAT gateway (option A) | | 33 + $0.045 a GB | |
-| Self-host CDK small / medium: Fargate today → the new shape | | 34 → 42 / 71 → 98 | |
+| Today, hosted: the codesearch share of the shared r7g.large, 150 GB gp3, S3 | | 61.16 | |
+| The query server alone after the move: an r7g.medium share, 50 GB gp3, S3 | | 19.05 | |
+| Nitro and the query server, A | 111.56 | 148.37 | 230.64 |
+| Nitro and the query server, B1 | 85.93 | 122.74 | 205.01 |
+| Nitro and the query server, B2 | 121.46 | 157.39 | 237.69 |
+| Self-host CDK small: Fargate and EFS today → a smaller Fargate query server and Managed Instances | | 33.75 → 44.33 | |
+| Self-host CDK medium: the same | | 70.51 → 103.88 | |
 
-- Low: the 2 quiet days (up 9 hours a day). Expected: the measured week (up 15.6 hours a day). Peak: one instance warm all day and a second one 4 hours a day.
-- One run costs $0.0071 alone and $0.0045 with two on one m8g.xlarge (the probe task times). Most of the monthly cost is the idle tail, not the run time ($19 a month).
-- The self-host lines price the query server on Fargate. The rerun prices it on Managed Instances (decision 5).
+- **The idle tail is most of the cost.** The pure run time (warm start and index, one run on each instance, no idle tail) is 119 instance hours: $24.03 a month. A warm floor of one m8g.xlarge is $146.77 a month, plus the network.
+- **The query server line at $19.05** needs the shared host to shrink from r7g.large to r7g.medium. ClickHouse and codesearch then share 1 vCPU. On the same r7g.large, the line is $51.52.
+- **Self-host:** the index runs use one m8g.xlarge 4 hours a day (small) or 10 hours a day (medium). The self-host VPC already has one NAT gateway, so option A adds no NAT hours there.
+
+**The three assumptions that remain** (marked `[ASSUMED]` in the model):
+
+1. **[ASSUMED 1] A 15-minute idle tail** after each run sets the instance hours, the largest term. The probe did not measure how fast Managed Instances ends an idle instance (`scaleInAfter`, decision 6).
+2. **[ASSUMED 2] 30 GB of gp3 for each instance** while it runs. The probe did not measure the volumes of a Managed Instances instance.
+3. **[ASSUMED 3] The endpoint set of B2** is the set that AWS lists for ECS in private subnets. The probe did not test B2.
+
+The model has smaller inputs that change a total by less than $1 a month (1 GB of logs and 1 GB of task egress a month, the S3 requests) and the sizes of the query server and of self-host. The cost README lists them.
 
 ## Consequences
 
@@ -176,7 +206,7 @@ From the cost model of 200d6c13 (`nitro-probe/cost/model-output.md`, us-west-2, 
 - C# can index again (the socket ban goes).
 - Each run starts in 28 s warm or about 129 s cold, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50).
 - Go and Rust start with an empty cache in each run.
-- Hosted pays for idle instances or for cold starts (decision 6), and for NAT or a Logs endpoint (decision 3).
+- Hosted pays for idle instances or for cold starts (decision 6), and for the network option of decision 3. At the expected use, hosted codesearch costs $123 to $157 a month with the query server, against $61 today.
 - Each runtime has its own runner path: an ECS task on AWS, a container on Compose. The runner and the in and out format are the same.
 - **Residue:** ECS makes an EC2 instant fleet for each instance that it starts. The records stay `active` after the instances end, and the account cannot delete them (an explicit deny on `ec2:TerminateInstances` for managed instances). They hold no capacity and cost nothing.
 
