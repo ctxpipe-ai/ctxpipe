@@ -70,6 +70,7 @@ RUN cargo build --release --locked \
 
 # ── Stage 4: Dart SDK and scip_dart ─────────────────────────────────────────
 FROM dart:3.14.0@sha256:c78970229c8944bd6076caf4e5977ef569ba66750d301a2149f63b41a6725cec AS dart-tools
+# renovate: datasource=dart depName=scip_dart
 ARG SCIP_DART_VERSION=1.6.2
 ENV PUB_CACHE=/opt/pub-cache
 # pub makes the package folder 0700. The jobs of the checkout sandbox run as
@@ -199,6 +200,7 @@ ENV CARGO_HOME=/usr/local/cargo \
     GOTOOLCHAIN=local \
     PATH="/opt/java/openjdk/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/pub-cache/bin:${PATH}"
 
+# renovate: datasource=packagist depName=davidrjenni/scip-php
 ARG SCIP_PHP_VERSION=0.0.2
 # scip-php reads its own dependencies from `<its package>/vendor`. A global
 # install puts them in the global vendor folder, so a link gives scip-php that

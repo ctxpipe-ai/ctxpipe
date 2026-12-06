@@ -26,7 +26,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `tiers.py` | The tasks of a tier, the verdict of the smoke tier, and `pick-smoke` (the smoke list from a baseline). |
 | `mint-key.ts` | Makes an org API key on a local stack (a generation, plan §5.4). |
 | `stack.sh`, `stack.yaml`, `hydrate-twin.ts`, `index-repos.ts` | The bench stack: the stores of the CTX arm on this host with the twin hydrated and its repositories indexed once, and the backends of checkouts on them (see [The bench stack](#the-bench-stack)). |
-| `requirements.in`, `requirements.txt` | The pinned Harbor release, and its lock with hashes (`uv pip compile --generate-hashes requirements.in`). |
+| `requirements.in`, `requirements.txt` | The pinned Harbor release, and its lock with hashes (`uv pip compile --generate-hashes --python-version=3.12 requirements.in -o requirements.txt`, the command in its header: the weekly dependency batch runs it again for each update). |
 | `tasks/zulip-v2/`, `tasks/zulip-v1/` | The task sets of the Zulip twin (CTX-1664): one Harbor task folder for each task, and the manifest `dataset.json`. v1 is frozen. See [The Zulip task sets](#the-zulip-task-sets). |
 | `tasks/flink-v1/` | The task set of the Flink twin ([CTX-1911](https://linear.app/ctxpipe/issue/CTX-1911)): the same layout as `tasks/zulip-v2/`. See [The Flink task set](#the-flink-task-set). |
 | `zulip-v2-excluded.json`, `zulip-v1-excluded.json` | The tasks that an ORACLE run or a review removed, with the reason of each. |
