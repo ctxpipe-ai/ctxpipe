@@ -153,6 +153,20 @@ export function redactText(
   return { text, redacted }
 }
 
+/**
+ * The text with each quoted string ("…" or “…”) replaced. A quoted string can
+ * wrap a line, but a blank line ends it.
+ */
+export function replaceQuotedStrings(
+  text: string,
+  replace: (quoted: string) => string,
+): string {
+  return text.replace(
+    /"(?:[^"\\\n]|\\.|\n(?!\s*\n))*"|“(?:[^”\n]|\n(?!\s*\n))*”/g,
+    replace,
+  )
+}
+
 /** The text without its code fences and `>` quote lines: text that the person quotes, not states. */
 export function withoutQuotedBlocks(input: string): string {
   return input.replace(
@@ -176,8 +190,8 @@ export function classifyText(
   // excerpt gets it back. A quoted string can wrap a line, but a blank line
   // ends it.
   const quoted: string[] = []
-  const text = withoutQuotedBlocks(input).replace(
-    /"(?:[^"\\\n]|\\.|\n(?!\s*\n))*"|“(?:[^”\n]|\n(?!\s*\n))*”/g,
+  const text = replaceQuotedStrings(
+    withoutQuotedBlocks(input),
     (q) => `\ue000${quoted.push(q) - 1}\ue000`,
   )
   // A blank line or a list item starts a new part; a line break inside a part

@@ -26,6 +26,7 @@ import {
   isMachineText,
   personalDestination,
   redactText,
+  replaceQuotedStrings,
   withoutQuotedBlocks,
 } from "./capture.js"
 import { resolveEventsRoot } from "./paths.js"
@@ -454,16 +455,20 @@ const squash = (text: string) =>
     .toLowerCase()
 
 /**
- * True when the quote is the person's own text: it is in the message without
- * its code fences and `>` quote lines, and no part of it comes from inside a
- * quoted string ("…" or “…”) unless the quote keeps that string whole.
+ * True when the quote is the person's own text: the whole quote is in the
+ * message without its code fences and `>` quote lines, and no part of it
+ * comes from inside a quoted string ("…" or “…”) unless the quote keeps that
+ * string whole.
  */
 export function quoteIsOwn(quote: string, message: string): boolean {
+  const source = withoutQuotedBlocks(message)
+  if (!squash(source).includes(squash(quote))) return false
+  // Each quoted string as one token: the quote must still match.
   const own = (text: string) =>
-    squash(text.replace(/"[^"\n]*"|“[^”\n]*”/g, "\u0001"))
+    squash(replaceQuotedStrings(text, () => " \ue001 "))
   const q = own(quote)
-  if (!/[a-z].*[a-z].*[a-z]/.test(q.replace(/\u0001/g, ""))) return false
-  return own(withoutQuotedBlocks(message)).includes(q)
+  if (!/[a-z].*[a-z].*[a-z]/.test(q.replace(/\ue001/g, ""))) return false
+  return own(source).includes(q)
 }
 
 /**
@@ -542,7 +547,8 @@ function judgeDir(cwd: string): string {
 
 /**
  * The files of a session's judge in the judge folder: the lock, the state
- * (the judged count, and the spend of the session for a cost check), the
+ * (the judged count, and the spend of the session: the acceptance run of
+ * CTX-1849 reads it to check the cost of each session), the
  * route of the latest prompt, and the last failure.
  */
 function sessionPaths(dir: string, sessionId: string) {
