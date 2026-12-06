@@ -650,7 +650,29 @@ describe("memory/judge run", () => {
     expect(observeUnderHost(t, payload).judge).toBeDefined()
     expect(JSON.parse(readFileSync(join(dir, `${key}.json`), "utf8"))).toEqual({
       judged: 2,
+      first: 2,
     })
+  })
+
+  it("sends as the task the first message on the route of the session, not an earlier one", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      claudeTranscript([user("The old private task."), user("Fix the build.")]),
+    )
+    idle(t.transcript)
+    writeFileSync(
+      t.answer,
+      line({ id: "m1", class: "none", quote: "", rule: "" }),
+    )
+    const dir = join(t.repo, ".ai", "memory", "events", "judge")
+    mkdirSync(dir, { recursive: true })
+    const key = createHash("sha256").update("s-14").digest("hex").slice(0, 16)
+    writeFileSync(join(dir, `${key}.json`), line({ judged: 1, first: 1 }))
+    await runJudge({ sessionId: "s-14", transcript: t.transcript, cwd: t.repo })
+    const log = readFileSync(t.calls, "utf8")
+    expect(log).toContain('Session task: "Fix the build."')
+    expect(log).not.toContain("The old private task.")
   })
 
   it("stops a running judge when a later prompt of the session goes to the cues", () => {

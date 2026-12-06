@@ -328,7 +328,8 @@ export function startJudge(
     const said = personMessages(readFileSync(session.transcript, "utf8"))
     const judged =
       said.at(-1)?.text === session.prompt ? said.length - 1 : said.length
-    writeFileSync(files.state, JSON.stringify({ judged }))
+    // `first`: the first message on this route, which the judge sends as the task.
+    writeFileSync(files.state, JSON.stringify({ judged, first: judged }))
   }
   // The route of the session's latest prompt: a judge of an older route stops.
   writeFileSync(files.route, route)
@@ -581,7 +582,8 @@ function judgeDir(cwd: string): string {
 
 /**
  * The files of a session's judge in the judge folder: the lock, the state
- * (the judged count), the route of the latest prompt, and the last failure.
+ * (the judged count, and the first message on the route of the session), the
+ * route of the latest prompt, and the last failure.
  */
 function sessionPaths(dir: string, sessionId: string) {
   const key = createHash("sha256").update(sessionId).digest("hex").slice(0, 16)
@@ -642,7 +644,9 @@ export async function runJudge(session: JudgeSession): Promise<void> {
           text: redactText(m.text, Infinity).text,
           prevAgent: m.prevAgent,
         }))
-        const task = redactText(messages[0]?.text ?? "").text
+        // The task is the first message that went to this route.
+        const first = typeof state.first === "number" ? state.first : 0
+        const task = redactText(messages[first]?.text ?? "").text
         const rows = judgeBatch(task, batch, route, routePath)
         // Only the messages before the first one with no row count as judged.
         const done = rows.findIndex((row) => !row)
@@ -664,11 +668,15 @@ export async function runJudge(session: JudgeSession): Promise<void> {
           })
         })
         // A later prompt on another route can have moved the count on.
-        const now = readJson(statePath).judged
+        const now = readJson(statePath)
         writeFileSync(
           statePath,
           JSON.stringify({
-            judged: Math.max(judged + count, typeof now === "number" ? now : 0),
+            ...now,
+            judged: Math.max(
+              judged + count,
+              typeof now.judged === "number" ? now.judged : 0,
+            ),
           }),
         )
         if (count < batch.length) {
