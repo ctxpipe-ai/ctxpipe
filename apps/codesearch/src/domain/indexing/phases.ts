@@ -870,15 +870,12 @@ export async function phaseCloneCheckout(
 }
 
 /**
- * The Zoekt phase. On the sandbox path (ADR-081), it is the one index run of
- * the checkout: Zoekt and each SCIP indexer, in a sandbox task. It installs
- * the checked Zoekt shards, and it writes the SCIP shards and their outcomes
- * for the SCIP phases. No index job starts in this container then.
- */
-/**
  * The Zoekt phase. On the sandbox path (ADR-081, decision 9), it is the one
- * index run of the checkout. `runSandbox` is the broker; a test gives it the
- * real broker with the settings of its local servers.
+ * index run of the checkout: Zoekt and each SCIP indexer, in a sandbox task.
+ * It installs the checked Zoekt shards, and it stages the SCIP shards and
+ * their outcomes for the SCIP phases. No index job starts in this container
+ * then. `runSandbox` is the broker; a test gives it the real broker with the
+ * settings of its local servers.
  */
 export async function phaseZoekt(
   ctx: IndexPhaseRepoContext,

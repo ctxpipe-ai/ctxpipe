@@ -83,8 +83,9 @@ const broker: typeof runIndexSandbox = (input) =>
  * this container. The job start of this process is a trap: each call fails
  * the test.
  *
- * S3 is the S3 test server. ECS has no local server, so a small HTTP server
- * answers its API with the answers recorded from real tasks
+ * S3 is the S3 test server. ECS has no local server, and the phases need
+ * Bun (git), where msw cannot answer the AWS SDK. So a small HTTP server
+ * answers the ECS API with the answers recorded from real tasks
  * (`indexRun.test.ts`), and a fake runner does what the runner does, with
  * only the presigned URLs. The runner e2e (`runner.test.ts`) shows that the
  * real runner gives the index of today's path on the fixtures: here, the
