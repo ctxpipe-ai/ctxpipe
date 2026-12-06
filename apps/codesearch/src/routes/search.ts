@@ -82,12 +82,15 @@ async function zoektClientErrorMessage(res: Response): Promise<string> {
 }
 
 /**
- * A checkout is a git worktree, so its root has a `.git` file that names the
- * shared clone. Zoekt skips a `.git` directory but indexes that file, so the
- * response drops it. Codesearch never reads or searches inside `.git`.
+ * The response keeps only the files of the repositories that the route sent
+ * to Zoekt in `RepoIDs`. A checkout is a git worktree, so its root has a
+ * `.git` file that names the shared clone. Zoekt skips a `.git` directory but
+ * indexes that file, so the response drops it. Codesearch never reads or
+ * searches inside `.git`.
  */
-function withoutWorktreeGitFiles(
+function searchedFiles(
   record: Record<string, unknown>,
+  repoIds: number[],
 ): Record<string, unknown> {
   const result =
     record.Result && typeof record.Result === "object"
@@ -96,11 +99,10 @@ function withoutWorktreeGitFiles(
   if (Array.isArray(result.Files))
     result.Files = result.Files.filter(
       (file) =>
-        !(
-          file &&
-          typeof file === "object" &&
-          hasGitSegment(String(file.FileName))
-        ),
+        file &&
+        typeof file === "object" &&
+        repoIds.includes(file.RepositoryID) &&
+        !hasGitSegment(String(file.FileName)),
     )
   return record
 }
@@ -257,7 +259,7 @@ export function registerSearchRoutes(app: OpenAPIHono<AppEnv>) {
         string,
         unknown
       >
-      return c.json(withoutWorktreeGitFiles(data), 200)
+      return c.json(searchedFiles(data, repoIds), 200)
     } catch {
       return c.json({ error: "Zoekt webserver is unavailable" }, 503)
     }

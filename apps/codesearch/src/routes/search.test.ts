@@ -248,6 +248,38 @@ describe("POST /search", () => {
     expect(lastSearchBody).toBe(JSON.stringify({ Q: "needle", RepoIDs: [1] }))
   })
 
+  it("returns only the files of the repositories that it searched", async () => {
+    server.use(
+      http.post(zoektSearch, () =>
+        HttpResponse.json({
+          Result: {
+            Files: [
+              { FileName: "a.go", RepositoryID: 1 },
+              { FileName: "b.go", RepositoryID: 2 },
+              { FileName: "c.go" },
+            ],
+          },
+        }),
+      ),
+    )
+    const db = mockDb([
+      { ...alpha, zoektRepoId: 1 },
+      { ...beta, zoektRepoId: 2 },
+    ])
+    const app = createTestApp(db)
+
+    const res = await app.request("/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ Q: "needle", RepoIDs: [1] }),
+    })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      Result: { Files: [{ FileName: "a.go", RepositoryID: 1 }] },
+    })
+  })
+
   it("returns 503 when warmup times out", async () => {
     await writeColdShard(zoektRepositoryName(alpha))
     server.use(

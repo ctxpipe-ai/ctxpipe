@@ -131,38 +131,101 @@ describe("checkStagedShards", () => {
     for (const [name, metadata, repos] of cases) {
       const staging = join(root, `synthetic-${name.replace(" ", "-")}`)
       await mkdir(staging)
-      await writeFile(join(staging, shard), syntheticShard(metadata, repos))
+      await writeFile(
+        join(staging, shard),
+        syntheticShard([
+          ["metaData", 0, metadata],
+          ["repoMetaData", 0, repos],
+        ]),
+      )
       const check = checkStagedShards(staging, own)
       if (name === "canonical")
         await expect(check, name).resolves.toBeUndefined()
       else await expect(check, name).rejects.toThrow(/broken Zoekt shard/)
     }
   })
+
+  it("reads the table of contents as Zoekt does: it refuses a repeated tag and a metadata section of another kind", async () => {
+    const shard = `${zoektShardFilePrefix(own.zoektName)}v17.00000.zoekt`
+    const metadata = `{"IndexFormatVersion":17}`
+    const repoOf = (id: number) => `[{"ID":${id},"Name":"${own.zoektName}"}]`
+    const cases = [
+      [
+        // Zoekt skips a section whose kind is not the kind that it reads.
+        "repoMetaData of the compound kind after a simple one",
+        [
+          ["metaData", 0, metadata],
+          ["repoMetaData", 0, repoOf(victim.zoektRepoId)],
+          ["repoMetaData", 1, repoOf(own.zoektRepoId)],
+        ],
+      ],
+      [
+        "repoMetaData twice",
+        [
+          ["metaData", 0, metadata],
+          ["repoMetaData", 0, repoOf(victim.zoektRepoId)],
+          ["repoMetaData", 0, repoOf(own.zoektRepoId)],
+        ],
+      ],
+      [
+        "repoMetaData of the compound kind only",
+        [
+          ["metaData", 0, metadata],
+          ["repoMetaData", 1, repoOf(own.zoektRepoId)],
+        ],
+      ],
+      [
+        "metaData of the compound kind",
+        [
+          ["metaData", 1, metadata],
+          ["repoMetaData", 0, repoOf(own.zoektRepoId)],
+        ],
+      ],
+      [
+        "another tag twice",
+        [
+          ["metaData", 0, metadata],
+          ["repoMetaData", 0, repoOf(own.zoektRepoId)],
+          ["languages", 0, ""],
+          ["languages", 0, ""],
+        ],
+      ],
+    ] as const
+    for (const [name, sections] of cases) {
+      const staging = join(root, `toc-${name.replaceAll(" ", "-")}`)
+      await mkdir(staging)
+      await writeFile(join(staging, shard), syntheticShard(sections))
+      await expect(checkStagedShards(staging, own), name).rejects.toThrow(
+        /broken Zoekt shard/,
+      )
+    }
+  })
 })
 
 /**
- * A shard with only the two metadata sections and a tagged table of contents
- * (zoekt `index/write.go`): the bytes of each section, the table, and the
- * offset and size of the table as the last 8 bytes.
+ * A shard with only the given sections and a tagged table of contents (zoekt
+ * `index/write.go`): the bytes of each section, the table, and the offset and
+ * size of the table as the last 8 bytes. A section of kind 0 (simple) has one
+ * range; a section of kind 1 (compound) also has an empty index range.
  */
-function syntheticShard(metadata: string, repos: string): Buffer {
+function syntheticShard(
+  sections: ReadonlyArray<readonly [tag: string, kind: 0 | 1, text: string]>,
+): Buffer {
   const u32 = (value: number) => {
     const bytes = Buffer.alloc(4)
     bytes.writeUInt32BE(value)
     return bytes
   }
-  const sections = [
-    ["metaData", Buffer.from(metadata)],
-    ["repoMetaData", Buffer.from(repos)],
-  ] as const
   const body: Buffer[] = []
   const toc: Buffer[] = [u32(0)]
   let offset = 0
-  for (const [tag, bytes] of sections) {
+  for (const [tag, kind, text] of sections) {
+    const bytes = Buffer.from(text)
     body.push(bytes)
-    // The tag (uvarint length and bytes), the kind 0 (simple), the range.
-    toc.push(Buffer.from([tag.length]), Buffer.from(tag), Buffer.from([0]))
+    // The tag (uvarint length and bytes), the kind and the ranges.
+    toc.push(Buffer.from([tag.length]), Buffer.from(tag), Buffer.from([kind]))
     toc.push(u32(offset), u32(bytes.length))
+    if (kind === 1) toc.push(u32(0), u32(0))
     offset += bytes.length
   }
   const table = Buffer.concat(toc)
