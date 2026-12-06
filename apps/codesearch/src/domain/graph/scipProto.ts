@@ -196,8 +196,8 @@ async function documentInsideCheckout(
  * decoding them. Language shards concatenate. With `dedupe` (TypeScript
  * projects, which re-index the projects they reference) the first metadata,
  * document per path, and external symbol per name win. With
- * `checkoutPath`, documents whose path ends outside the checkout or has a
- * `.git` segment are dropped, and the result counts them.
+ * `checkoutPath`, documents whose path is absolute, ends outside the
+ * checkout or has a `.git` segment are dropped, and the result counts them.
  */
 export async function mergeScipShardFiles(
   shardPaths: readonly string[],

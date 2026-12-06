@@ -645,8 +645,8 @@ export async function publishMergedScipIndex(input: {
   shardPaths: readonly string[]
   outputPath: string
   /**
-   * Documents whose path ends outside this checkout are dropped, and the
-   * index log counts them.
+   * Documents whose path is absolute, ends outside this checkout or has a
+   * `.git` segment are dropped, and the index log counts them.
    */
   checkoutPath: string
 }): Promise<{ shardCount: number }> {
