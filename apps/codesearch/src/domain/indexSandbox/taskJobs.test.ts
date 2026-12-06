@@ -123,6 +123,27 @@ describe("runTaskJob", () => {
     expect(alive(child)).toBe(false)
   })
 
+  it("ends a process that left the group of the job before it returns", async () => {
+    const result = await runTaskJob(
+      // The process writes its own pid after setsid: setsid can fork.
+      job(
+        "setsid sh -c 'echo $$ > child.pid; exec sleep 60' > /dev/null 2>&1 & while [ ! -s child.pid ]; do sleep 0.01; done; exit 0",
+      ),
+      farAway(),
+    )
+    expect(result).toMatchObject({ exitCode: 0, timedOut: false })
+    const child = Number(await readFile(join(cwd, "child.pid"), "utf8"))
+    expect(alive(child)).toBe(false)
+  })
+
+  it("runs one job at a time", async () => {
+    const first = runTaskJob(job("sleep 1"), farAway())
+    await expect(runTaskJob(job("true"), farAway())).rejects.toThrow(
+      /one at a time/,
+    )
+    expect(await first).toMatchObject({ exitCode: 0 })
+  })
+
   it("ends the job at the end of the jobs of the run, before its own limit", async () => {
     const started = Date.now()
     const result = await runTaskJob(

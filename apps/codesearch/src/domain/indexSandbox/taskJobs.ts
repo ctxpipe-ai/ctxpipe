@@ -12,6 +12,11 @@
  * - The wall-clock limit is the limit of the job, and at most the time to
  *   the end of the jobs of the run.
  * - The memory of a SCIP job is the summed RSS of the processes of its group.
+ * - After each job, the runner ends each process of its uid but itself
+ *   (`endJobProcesses`): also a process that left the group of the job. So
+ *   no process of a job runs during a later job, the packaging or the
+ *   uploads. The jobs run one at a time, and the runner starts its own
+ *   children (`tar`) only before the first job and after the last one.
  *
  * It refuses root: the query server runs as root, and there each job starts
  * in the checkout sandbox. Only the runner calls it (`brokerSpawn.test.ts`).
@@ -22,6 +27,9 @@ import { constants } from "node:os"
 import { spawnIsolatedTaskJob } from "../../utils/brokerSpawn.js"
 import type { SandboxJob, SandboxResult } from "../sandbox/checkoutSandbox.js"
 
+/** A job runs: the end of a job ends each process of the uid. */
+let jobRunning = false
+
 export async function runTaskJob(
   job: SandboxJob,
   jobsEndMs: number,
@@ -30,6 +38,7 @@ export async function runTaskJob(
     throw new Error(
       "A job starts with no wrapper only in the isolated sandbox, which runs no process as root",
     )
+  if (jobRunning) throw new Error("The jobs of an index run run one at a time")
   const timeoutMs = Math.min(job.timeoutMs ?? Infinity, jobsEndMs - Date.now())
   // The end of the jobs of the run is past: the job does not start.
   if (timeoutMs <= 0)
@@ -42,6 +51,22 @@ export async function runTaskJob(
       peakRssMb: 0,
     }
 
+  jobRunning = true
+  try {
+    return await runJob(job, timeoutMs)
+  } finally {
+    try {
+      await endJobProcesses()
+    } finally {
+      jobRunning = false
+    }
+  }
+}
+
+async function runJob(
+  job: SandboxJob,
+  timeoutMs: number,
+): Promise<SandboxResult> {
   const env = Object.fromEntries(
     Object.entries(job.env).filter(
       (entry): entry is [string, string] => entry[1] !== undefined,
@@ -149,6 +174,55 @@ export async function runTaskJob(
     clearInterval(watch)
     endGroup()
   }
+}
+
+/**
+ * Ends each process of the uid of the runner but the runner itself:
+ * `kill(-1)` reaches each process that the runner may signal, but never
+ * itself or PID 1. The runner is not root and has no capability, so it can
+ * signal only the processes of its own uid: the jobs of the run. Then it
+ * waits until none of them runs code (a zombie that no init reaps runs no
+ * code).
+ */
+async function endJobProcesses(): Promise<void> {
+  const uid = process.getuid?.()
+  if (uid === undefined || uid === 0) return
+  try {
+    process.kill(-1, "SIGKILL")
+  } catch {
+    // No process to signal.
+  }
+  for (const end = Date.now() + 5_000; ;) {
+    const left = await processesOfUid(uid)
+    if (left === 0) return
+    if (Date.now() > end)
+      throw new Error(`${left} processes of the jobs still run after SIGKILL`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/**
+ * The count of the processes of `uid` that run code, but the runner and
+ * PID 1: no zombie.
+ */
+async function processesOfUid(uid: number): Promise<number> {
+  let count = 0
+  for (const entry of await readdir("/proc")) {
+    if (!/^\d+$/.test(entry)) continue
+    if (entry === "1" || entry === String(process.pid)) continue
+    const status = await readFile(`/proc/${entry}/status`, "utf8").catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ESRCH") return ""
+        throw error
+      },
+    )
+    if (
+      /^Uid:\s+(\d+)/m.exec(status)?.[1] === String(uid) &&
+      !/^State:\s+Z/m.test(status)
+    )
+      count++
+  }
+  return count
 }
 
 /**

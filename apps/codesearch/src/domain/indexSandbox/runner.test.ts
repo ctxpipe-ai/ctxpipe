@@ -299,6 +299,25 @@ function processesRunning(command: string): number[] {
   return found
 }
 
+/** The processes of this uid that run code: no zombie (`/proc`). */
+function processesOfUid(uid: number): number[] {
+  const found: number[] = []
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue
+    try {
+      const status = readFileSync(`/proc/${entry}/status`, "utf8")
+      if (
+        /^Uid:\s+(\d+)/m.exec(status)?.[1] === String(uid) &&
+        !/^State:\s+Z/m.test(status)
+      )
+        found.push(Number(entry))
+    } catch {
+      // The process ended between the listing and the read.
+    }
+  }
+  return found
+}
+
 /** The members of a tarball: their type letter and name (`tar -tv`). */
 function tarMembers(tarball: string): { type: string; name: string }[] {
   const listing = spawnSync("tar", ["-tvf", tarball], { encoding: "utf8" })
@@ -647,12 +666,16 @@ describe("the runner of an index run", () => {
   )
 
   it(
-    "ends at once when a job leaves processes behind, with no init that reaps them",
+    "ends each process of a job before the next job and the packaging, and no process of another uid",
     { timeout: 300_000 },
     async () => {
-      // The Gradle wrapper of the checkout, which scip-java runs: it leaves
-      // one process in the group of the job, and one that leaves the group.
-      // Neither holds an output of the job.
+      // The Gradle wrapper of the checkout, which scip-java runs, leaves two
+      // processes: one in the group of the job, and a watcher that leaves
+      // the group (setsid). While it runs, the watcher writes "alive" to the
+      // probe file, and "zoekt" or "package" when it sees the meta file of
+      // the Zoekt job or the staging folder of the packaging in the work
+      // folder of the run. Neither process holds an output of the job.
+      const probe = `/tmp/index-run-probe-${randomBytes(8).toString("hex")}`
       const dir = join(scratch, "orphans")
       mkdirSync(join(dir, "src", "main", "java"), { recursive: true })
       writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'o'\n")
@@ -660,11 +683,23 @@ describe("the runner of an index run", () => {
       writeFileSync(join(dir, "src", "main", "java", "A.java"), "class A {}\n")
       writeFileSync(
         join(dir, "gradlew"),
-        "#!/bin/sh\nsleep 900 > /dev/null 2>&1 &\nsetsid sleep 901 > /dev/null 2>&1 &\nexit 1\n",
+        [
+          "#!/bin/sh",
+          // The work folder: the checkout is <work>/repo-cache/<scope>/checkouts/<name>.
+          'W=$(cd "$(dirname "$0")/../../../.." && pwd)',
+          "sleep 900 > /dev/null 2>&1 &",
+          `setsid sh -c 'while :; do echo alive >> ${probe}; [ -e "$0/zoekt.meta.json" ] && echo zoekt >> ${probe}; [ -e "$0/out" ] && echo package >> ${probe}; sleep 0.02; done' "$W" > /dev/null 2>&1 &`,
+          // The watcher writes once before the job ends.
+          `while [ ! -s ${probe} ]; do sleep 0.02; done`,
+          "exit 1",
+          "",
+        ].join("\n"),
         { mode: 0o755 },
       )
       const tarball = join(scratch, "orphans.tar")
       expect(spawnSync("tar", ["-cf", tarball, "-C", dir, "."]).status).toBe(0)
+      // A process of another uid: the runner must not reach it.
+      const other = spawn("sleep", ["902"], { uid: 10002, gid: 10002 })
 
       const server = await startServer({ checkout: tarball })
       try {
@@ -680,23 +715,21 @@ describe("the runner of an index run", () => {
           "java",
           "zoekt",
         ])
-        // The runner ended the group of the job: none of its processes runs
-        // (a zombie that no init reaps runs no code). The process that left
-        // the group shows that the wrapper ran; in the task, the VM ends
-        // with the runner.
-        const outOfGroup = processesRunning("sleep 901")
-        try {
-          expect(processesRunning("sleep 900")).toEqual([])
-          expect(outOfGroup).toHaveLength(1)
-        } finally {
-          for (const pid of outOfGroup)
-            spawnSync("kill", ["-9", String(pid)], {
-              uid: RUNNER_UID,
-              gid: RUNNER_UID,
-            })
-        }
+        // The watcher ran, and it ended before the Zoekt job and before the
+        // packaging. No process of the jobs runs after the run (a zombie
+        // that no init reaps runs no code).
+        const seen = new Set(readFileSync(probe, "utf8").split("\n"))
+        expect([...seen].filter(Boolean).sort()).toEqual(["alive"])
+        expect(processesRunning("sleep 900")).toEqual([])
+        expect(processesOfUid(RUNNER_UID)).toEqual([])
+        // The process of another uid still runs.
+        expect(processesRunning("sleep 902")).toEqual([other.pid])
       } finally {
         await server.stop()
+        // A run that failed can leave processes of the runner user.
+        spawnSync("kill", ["-9", "-1"], { uid: RUNNER_UID, gid: RUNNER_UID })
+        spawnSync("rm", ["-f", probe], { uid: RUNNER_UID, gid: RUNNER_UID })
+        spawnSync("kill", ["-9", String(other.pid)], { uid: 10002, gid: 10002 })
       }
     },
   )
