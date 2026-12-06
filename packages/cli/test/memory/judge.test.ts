@@ -333,6 +333,25 @@ describe("memory/judge run", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "")
     // A login with no account.
     writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
+    // Another login token for a resumed prompt stops the judge of the old token.
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
+    expect(
+      observeUnderHost(t, { ...payload, session_id: "s-10" }).judge,
+    ).toBeDefined()
+    const key = createHash("sha256").update("s-10").digest("hex").slice(0, 16)
+    const route = join(
+      t.repo,
+      ".ai",
+      "memory",
+      "events",
+      "judge",
+      `${key}.route`,
+    )
+    const first = readFileSync(route, "utf8")
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-2")
+    observeUnderHost(t, { ...payload, session_id: "s-10" })
+    expect(readFileSync(route, "utf8")).not.toBe(first)
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "")
     writeFileSync(join(t.config, ".claude.json"), "{}")
     expect(
       observeUnderHost(t, {

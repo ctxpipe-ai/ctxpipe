@@ -245,10 +245,11 @@ function providerRoute(): Route | null {
     : key
   if (!id) return null
   const settings = userProviderSettings()
-  // The provider variables of the session process are part of the route too.
+  // The provider and login variables of the session process are part of the
+  // route too, such as CLAUDE_CODE_OAUTH_TOKEN.
   const env = Object.entries(process.env)
     .filter(([name]) =>
-      /^(ANTHROPIC_|CLAUDE_CODE_USE_|AWS_|CLAUDE_CONFIG_DIR$)/.test(name),
+      /^(ANTHROPIC_|CLAUDE_CODE_|AWS_|CLAUDE_CONFIG_DIR$)/.test(name),
     )
     .sort(([a], [b]) => a.localeCompare(b))
   const hash = createHash("sha256")
