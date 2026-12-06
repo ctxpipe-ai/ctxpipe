@@ -236,8 +236,6 @@ export async function readRunReport(
       if (part.length === 0) break
       parts.push(part)
     }
-  } catch {
-    throw new Error("The run report has more than 64 KiB")
   } finally {
     await reader.close()
   }

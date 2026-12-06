@@ -297,7 +297,9 @@ describe("readRunReport", () => {
     const large = Buffer.from(
       `${JSON.stringify(report)}${" ".repeat(64 * 1024)}`,
     )
-    await expect(readRunReport(chunks(large), runId)).rejects.toThrow(/64 KiB/)
+    await expect(readRunReport(chunks(large), runId)).rejects.toThrow(
+      /more than 65536 bytes/,
+    )
   })
 
   it("refuses a report that is not JSON, with no text of it in the error", async () => {

@@ -27,15 +27,14 @@ import { brokerGitEnv } from "../../utils/git.js"
  * keep their attributes. The env is `brokerGitEnv`: no hook, no global
  * config, no filter driver.
  *
- * A tarball larger than `maxBytes`, or git that runs longer than
- * `timeoutMs`, stops the write; then the partial file is removed.
+ * A tarball larger than `maxBytes`, or git that runs longer than 10
+ * minutes, stops the write; then the partial file is removed.
  */
 export async function writeCheckoutTarball(input: {
   sharedClonePath: string
   commit: string
   outputPath: string
   maxBytes?: number
-  timeoutMs?: number
 }): Promise<{ bytes: number }> {
   const maxBytes = input.maxBytes ?? 4 * 1024 ** 3
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(input.commit))
@@ -76,10 +75,7 @@ export async function writeCheckoutTarball(input: {
       child.on("error", reject)
       child.on("close", resolve)
     })
-    const timer = setTimeout(
-      () => child.kill("SIGKILL"),
-      input.timeoutMs ?? 10 * 60_000,
-    )
+    const timer = setTimeout(() => child.kill("SIGKILL"), 10 * 60_000)
     let bytes = 0
     try {
       await pipeline(

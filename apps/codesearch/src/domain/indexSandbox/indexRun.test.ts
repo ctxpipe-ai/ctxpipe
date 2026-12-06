@@ -86,6 +86,7 @@ const events: Array<Record<string, unknown>> = []
 
 /** The ECS states of the task, each one a recorded DescribeTasks answer. */
 type TaskState =
+  | "exitLate"
   | "provisioning"
   | "running"
   | "exit0"
@@ -263,6 +264,14 @@ beforeAll(async () => {
       JSON.stringify(exit0).replace('"exitCode":0', '"exitCode":1'),
     ) as Recorded,
     stopped: await recording("describetasks-stopped-by-user"),
+    // Made by hand: the recorded exit 0, with the stop times one hour from
+    // now, after the deadline of each run of these tests.
+    exitLate: JSON.parse(
+      JSON.stringify(exit0).replace(
+        /"(executionStoppedAt|stoppedAt)":[0-9.]+/g,
+        `"$1":${Date.now() / 1000 + 3600}`,
+      ),
+    ) as Recorded,
   }
 })
 
@@ -473,6 +482,18 @@ describe("runIndexSandbox", () => {
         task: runTaskAnswer.tasks[0]?.["taskArn"],
       }),
     ])
+    expect(await s3Server.keys()).toEqual([])
+  })
+
+  it("reports a task that exits with 0 after the deadline as a timeout, and reads no output", async () => {
+    runner = async (configUrl, task) => {
+      await honestRunner(configUrl, task)
+      task.state = "exitLate"
+    }
+    const result = await run()
+    expect(result.status).toBe("timeout")
+    expect(stopTaskBodies).toEqual([])
+    expect(await readdir(root)).not.toContain(`output-${outputCount}`)
     expect(await s3Server.keys()).toEqual([])
   })
 

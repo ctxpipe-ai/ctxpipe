@@ -91,11 +91,11 @@ function runKeys(runId: string) {
 /**
  * The presigned URLs of a run, from `s3Client()` (no checksum in a PUT URL:
  * the checksum would be the one of an empty body). Each URL is for one
- * object of the run, and
- * each URL of the config object ends at the run deadline. The PUT of the
- * start marker signs `If-None-Match: *`, so S3 refuses it without that
- * header, and the second PUT gives 412. The GET URL of the config object
- * ends after 5 minutes (a cold start takes about 129 s).
+ * object of the run, and each URL in the config object ends at the run
+ * deadline. The PUT of the start marker signs `If-None-Match: *`, so S3
+ * refuses it without that header, and the second PUT gives 412. The GET URL
+ * of the config object ends after 5 minutes (a cold start takes about
+ * 129 s), or at the deadline when that is earlier.
  */
 export async function presignRunUrls(input: {
   s3: S3Client
@@ -158,7 +158,7 @@ export async function presignRunUrls(input: {
     },
     configGetUrl: await sign(
       new GetObjectCommand({ Bucket, Key: keys.config }),
-      300,
+      Math.min(300, expiresIn),
     ),
   }
 }
@@ -189,7 +189,7 @@ export async function runIndexSandbox(input: {
   /** The Zoekt id and Name that the broker expects in each shard. */
   zoekt: ZoektRepo
   outputDir: string
-  /** The time from now to the run deadline. */
+  /** The time of the run, from the upload of its checkout tarball. */
   runMs: number
   pollMs?: number
   /**
@@ -203,12 +203,12 @@ export async function runIndexSandbox(input: {
   const { s3, bucket: Bucket } = target
   const runId = randomBytes(16).toString("hex")
   const keys = runKeys(runId)
-  const deadline = new Date(Date.now() + input.runMs)
   const pollMs = input.pollMs ?? 5000
   let taskArn: string | undefined
   let stopped = false
   try {
     await putCheckoutTarball(input, keys.tarball)
+    const deadline = new Date(Date.now() + input.runMs)
     const urls = await presignRunUrls({ s3, bucket: Bucket, runId, deadline })
     const config = (input.configSchema ?? indexRunConfigSchema).parse({
       version: 1,
@@ -242,12 +242,20 @@ export async function runIndexSandbox(input: {
       stopped = task?.lastStatus === "STOPPED"
       if (task && stopped) break
       if (Date.now() >= deadline.getTime()) {
-        await stopTask(target, taskArn, pollMs)
+        await stopTask(target, taskArn, pollMs, runId, "deadline")
         stopped = true
         log.info({ step: "codesearch.index.sandbox.timeout", runId })
         return { status: "timeout", runId }
       }
       await new Promise((resolve) => setTimeout(resolve, pollMs))
+    }
+
+    // A task that stopped after the deadline (between two polls) is a
+    // timeout too, also when it exited with 0.
+    const endedAt = task.executionStoppedAt ?? task.stoppedAt
+    if (!endedAt || endedAt.getTime() > deadline.getTime()) {
+      log.info({ step: "codesearch.index.sandbox.timeout", runId })
+      return { status: "timeout", runId }
     }
 
     const exitCode = task.containers?.find(
@@ -279,15 +287,17 @@ export async function runIndexSandbox(input: {
   } finally {
     // An error of the broker while the task runs: the task must not run on.
     if (taskArn && !stopped)
-      await stopTask(target, taskArn, pollMs).catch((error: unknown) =>
-        log.error({
-          step: "codesearch.index.sandbox.stop_failed",
-          runId,
-          error,
-        }),
+      await stopTask(target, taskArn, pollMs, runId, "broker_error").catch(
+        (error: unknown) =>
+          log.error({
+            step: "codesearch.index.sandbox.stop_failed",
+            runId,
+            error,
+          }),
       )
     // The lifecycle rule of the bucket deletes each object after one day,
-    // so a failed delete only logs.
+    // so a failed delete only logs. DeleteObjects can answer 200 with an
+    // error for each object that it did not delete.
     await s3
       .send(
         new DeleteObjectsCommand({
@@ -298,6 +308,12 @@ export async function runIndexSandbox(input: {
           },
         }),
       )
+      .then(({ Errors }) => {
+        if (Errors?.length)
+          throw new Error(
+            `S3 did not delete ${Errors.length} objects: ${Errors.map((error) => error.Code ?? "no code").join(", ")}`,
+          )
+      })
       .catch((error: unknown) =>
         log.error({
           step: "codesearch.index.sandbox.delete_failed",
@@ -394,17 +410,25 @@ async function describeTask(
   return response.tasks?.[0]
 }
 
-/** Stops the task, and waits up to 2 minutes until ECS reports it stopped. */
+/**
+ * Stops the task, and waits up to 2 minutes until ECS reports it stopped.
+ * When ECS does not, the broker logs it: the task can still run.
+ */
 async function stopTask(
   target: IndexSandboxTarget,
   taskArn: string,
   pollMs: number,
+  runId: string,
+  cause: "deadline" | "broker_error",
 ): Promise<void> {
   await target.ecs.send(
     new StopTaskCommand({
       cluster: target.cluster,
       task: taskArn,
-      reason: "The index run passed its deadline",
+      reason:
+        cause === "deadline"
+          ? "The index run passed its deadline"
+          : "The broker of the index run failed",
     }),
   )
   const until = Date.now() + 120_000
@@ -412,6 +436,7 @@ async function stopTask(
     if ((await describeTask(target, taskArn))?.lastStatus === "STOPPED") return
     await new Promise((resolve) => setTimeout(resolve, pollMs))
   }
+  log.error({ step: "codesearch.index.sandbox.stop_unconfirmed", runId })
 }
 
 async function objectExists(
