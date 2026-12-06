@@ -21,6 +21,7 @@ import {
   runMemoryCaptureFinalize,
   runMemoryCaptureObserve,
   runMemoryCapturePromote,
+  runMemoryCaptureJudge,
   runMemoryCaptureSummary,
   runMemoryDoctor,
   runMemoryInit,
@@ -496,6 +497,26 @@ MCP auth:
     .action(async (rawOpts: Record<string, unknown>) => {
       const opts = rawOpts as { host: string; event: string }
       await runMemoryCaptureObserve({ host: opts.host, event: opts.event })
+    })
+
+  capture
+    .command("judge")
+    .description(
+      "Judge the person's messages of one session with a small model of the host, after the turn (started detached by the observe hook; fail-open).",
+    )
+    .requiredOption("--host <name>", "Host id: claude | codex")
+    .requiredOption("--session <id>", "The session id of the hook payload")
+    .requiredOption(
+      "--transcript <path>",
+      "The transcript path of the hook payload",
+    )
+    .action(async (rawOpts: Record<string, unknown>) => {
+      const opts = rawOpts as {
+        host: string
+        session: string
+        transcript: string
+      }
+      await runMemoryCaptureJudge(opts)
     })
 
   capture
