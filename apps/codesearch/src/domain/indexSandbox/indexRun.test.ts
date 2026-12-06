@@ -12,6 +12,12 @@ import { join } from "node:path"
 
 import { ECSClient } from "@aws-sdk/client-ecs"
 import { S3Client } from "@aws-sdk/client-s3"
+import { SpanStatusCode } from "@opentelemetry/api"
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base"
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { initLogger } from "evlog"
 import { http, HttpResponse } from "msw"
 import { setupServer } from "msw/node"
@@ -76,6 +82,11 @@ async function recording(name: string): Promise<Recorded> {
   const path = join(import.meta.dirname, "recordings", "ecs", `${name}.json`)
   return JSON.parse(await readFile(path, "utf8")) as Recorded
 }
+
+const spans = new InMemorySpanExporter()
+const tracerProvider = new NodeTracerProvider({
+  spanProcessors: [new SimpleSpanProcessor(spans)],
+})
 
 let s3Server: Awaited<ReturnType<typeof startS3Server>>
 let root: string
@@ -219,6 +230,7 @@ function run(overrides: { runMs?: number } = {}) {
 }
 
 beforeAll(async () => {
+  tracerProvider.register()
   initLogger({
     env: { service: "codesearch-test", environment: "test" },
     pretty: false,
@@ -281,6 +293,7 @@ beforeEach(() => {
   runTaskBodies = []
   stopTaskBodies = []
   events.length = 0
+  spans.reset()
   runner = honestRunner
 })
 
@@ -290,6 +303,7 @@ afterEach(() => {
 })
 
 afterAll(async () => {
+  await tracerProvider.shutdown()
   ecsServer.close()
   await s3Server?.stop()
   await rm(root, { recursive: true, force: true })
@@ -304,6 +318,31 @@ describe("runIndexSandbox", () => {
     expect(Object.keys(result.files.scip)).toEqual(["go"])
     expect(result.files.zoektShards).toHaveLength(1)
     expect(await s3Server.keys()).toEqual([])
+  })
+
+  it("emits the span of the run, with the spans of the report under it", async () => {
+    const result = await run()
+    const finished = spans.getFinishedSpans()
+    const runSpan = finished.find((span) => span.name === "index.sandbox.run")
+    expect(runSpan?.attributes).toEqual({
+      "index.sandbox.run_id": result.runId,
+      "index.sandbox.outcome": "done",
+    })
+    const steps = finished.filter(
+      (span) =>
+        span.parentSpanContext?.spanId === runSpan?.spanContext().spanId,
+    )
+    expect(steps.map((span) => [span.name, span.attributes])).toEqual([
+      [
+        "scip.indexer.process",
+        {
+          "scip.indexer": "go",
+          "scip.outcome": "indexed",
+          "scip.duration_ms": 10,
+        },
+      ],
+      ["zoekt.index", { "zoekt.outcome": "indexed", "zoekt.duration_ms": 5 }],
+    ])
   })
 
   it("starts the task with only the config URL, and no role override", async () => {
@@ -437,6 +476,11 @@ describe("runIndexSandbox", () => {
     )
     expect(await s3Server.keys()).toEqual([])
     expect(await readdir(root)).not.toContain(`output-${outputCount}`)
+    // The run span says so, and no span of the report comes from the run.
+    const finished = spans.getFinishedSpans()
+    expect(finished.map((span) => span.name)).toEqual(["index.sandbox.run"])
+    expect(finished[0]?.attributes["index.sandbox.outcome"]).toBe("failed")
+    expect(finished[0]?.status.code).toBe(SpanStatusCode.ERROR)
   })
 
   it("fails a run with another exit code, and reads no output", async () => {

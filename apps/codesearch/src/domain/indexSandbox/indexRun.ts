@@ -39,6 +39,7 @@ import {
   type S3Client,
 } from "@aws-sdk/client-s3"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
+import { SpanStatusCode, trace } from "@opentelemetry/api"
 
 import { log } from "../../observability/logger.js"
 import type { ZoektRepo } from "../zoekt/pinManager.js"
@@ -56,6 +57,7 @@ import {
   readShardTarball,
   type ShardTarballFiles,
 } from "./runOutputs.js"
+import { emitRunReport } from "./runTelemetry.js"
 
 /** Where the index runs go: the run bucket, and the ECS task of a run. */
 type IndexSandboxTarget = {
@@ -182,7 +184,7 @@ type IndexRunResult =
  * throws `IndexRunFailedError` (or the error of S3 or ECS), and leaves no
  * `outputDir`. Each object of the run is deleted at the end.
  */
-export async function runIndexSandbox(input: {
+type RunInput = {
   target: IndexSandboxTarget
   sharedClonePath: string
   commit: string
@@ -198,10 +200,41 @@ export async function runIndexSandbox(input: {
    * refuses each production file that names its option.
    */
   configSchema?: typeof indexRunConfigSchema
-}): Promise<IndexRunResult> {
+}
+
+export async function runIndexSandbox(
+  input: RunInput,
+): Promise<IndexRunResult> {
+  const runId = randomBytes(16).toString("hex")
+  // The span of the run. The sandbox exports no telemetry: the spans of its
+  // steps come from the run report, under this span (`emitRunReport`).
+  return trace
+    .getTracer("codesearch")
+    .startActiveSpan(
+      "index.sandbox.run",
+      { attributes: { "index.sandbox.run_id": runId } },
+      async (span) => {
+        try {
+          const result = await run(input, runId)
+          span.setAttribute("index.sandbox.outcome", result.status)
+          return result
+        } catch (error) {
+          span.setAttribute("index.sandbox.outcome", "failed")
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: error instanceof Error ? error.message : String(error),
+          })
+          throw error
+        } finally {
+          span.end()
+        }
+      },
+    )
+}
+
+async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
   const { target } = input
   const { s3, bucket: Bucket } = target
-  const runId = randomBytes(16).toString("hex")
   const keys = runKeys(runId)
   const pollMs = input.pollMs ?? 5000
   let taskArn: string | undefined
@@ -283,6 +316,7 @@ export async function runIndexSandbox(input: {
       targetDir: input.outputDir,
       zoekt: input.zoekt,
     })
+    emitRunReport(report, endedAt.getTime())
     return { status: "done", runId, report, files }
   } finally {
     // An error of the broker while the task runs: the task must not run on.
