@@ -6,7 +6,7 @@ export const WORKSPACE_WRITE_STATUSES = {
   read_only: "read_only",
 } as const
 
-export type WorkspaceWriteStatus =
+type WorkspaceWriteStatus =
   (typeof WORKSPACE_WRITE_STATUSES)[keyof typeof WORKSPACE_WRITE_STATUSES]
 
 export const WRITE_STATUS_REASONS = {

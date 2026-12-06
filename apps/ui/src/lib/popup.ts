@@ -31,7 +31,7 @@ type GithubPopupFlowState = {
 
 export type GithubSetupPopupResult = { status: GithubSetupRegistrationStatus }
 
-export type GithubSetupRegistrationStatus =
+type GithubSetupRegistrationStatus =
   | "no_result"
   | "registered"
   | "registration_failed"

@@ -176,7 +176,7 @@ async function buildThreadFiles(input: {
   }
 }
 
-export type SlackCaptureErrorCode =
+type SlackCaptureErrorCode =
   | "not_in_channel"
   | "missing_scope"
   | "channel_archived"

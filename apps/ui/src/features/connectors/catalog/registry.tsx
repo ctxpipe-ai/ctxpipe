@@ -42,7 +42,7 @@ export type ConnectionType = OrgConnectionListItem["type"]
  * What the Connectors page opens after a start: the setup dialog of the
  * connector. A start that makes a draft first gives its connection id.
  */
-export type SetupTarget = { connectionId?: string }
+type SetupTarget = { connectionId?: string }
 
 /** A setup that the Connectors page must open. */
 export type SetupRequest = SetupTarget & { type: ConnectionType }

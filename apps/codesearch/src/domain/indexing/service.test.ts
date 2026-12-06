@@ -1,10 +1,19 @@
 import { existsSync } from "node:fs"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { initLogger } from "evlog"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { createLogger, withLogger } from "../../observability/logger.js"
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
 import {
   discardScipShardFiles,
@@ -184,6 +193,63 @@ describe("publishMergedScipIndex", () => {
     expect(decodeScipIndex(await readFile(outputPath))).toMatchObject({
       documents: [{ relativePath: "src/main.ts" }],
     })
+  })
+
+  it("drops each document outside the checkout and counts it in the log", async () => {
+    const directory = await createTemporaryDirectory()
+    const checkoutPath = join(directory, "checkout")
+    await mkdir(join(checkoutPath, "pkg"), { recursive: true })
+    await writeFile(join(checkoutPath, "pkg", "main.go"), "package main\n")
+    const shardPath = join(directory, "go.scip")
+    const outputPath = join(directory, "index.scip")
+    // The shape of a cgo file of the Go build cache in a Go index.
+    const cacheFile =
+      "script/mock/../../../../indexer-cache/0a1b/cache/go-build/56/5660-d"
+    await writeFile(
+      shardPath,
+      encodeScipIndex({
+        documents: [
+          { relativePath: "pkg/main.go" },
+          { relativePath: cacheFile },
+          { relativePath: "/usr/local/go/src/fmt/print.go" },
+          { relativePath: join(checkoutPath, "pkg", "main.go") },
+        ],
+        externalSymbols: [],
+      }),
+    )
+    const emitted: Array<Record<string, unknown>> = []
+    initLogger({
+      env: { service: "codesearch-test", environment: "test" },
+      pretty: false,
+      silent: true,
+      drain: (ctx) => {
+        emitted.push(ctx.event as Record<string, unknown>)
+      },
+    })
+    try {
+      await withLogger(createLogger({ repoId: "repo_1" }), () =>
+        publishMergedScipIndex({
+          detectedLanguages: ["go"],
+          shardPaths: [shardPath],
+          outputPath,
+          checkoutPath,
+        }),
+      )
+    } finally {
+      initLogger({ enabled: false, env: { service: "codesearch-test" } })
+    }
+
+    expect(
+      decodeScipIndex(await readFile(outputPath)).documents?.map(
+        (document) => (document as { relativePath: string }).relativePath,
+      ),
+    ).toEqual(["pkg/main.go"])
+    expect(emitted).toContainEqual(
+      expect.objectContaining({
+        step: "codesearch.index.scip.documents_dropped",
+        documents: 3,
+      }),
+    )
   })
 
   it("writes an empty index when no languages were detected", async () => {

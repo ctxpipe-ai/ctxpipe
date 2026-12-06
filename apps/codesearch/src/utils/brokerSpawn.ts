@@ -85,15 +85,16 @@ export function spawnBroker<
 
 /**
  * A child with Node streams for its stdin, stdout and stderr, after
- * {@link assertBrokerArgv}.
+ * {@link assertBrokerArgv}. With `env`, the child gets only that env.
  */
 export function spawnBrokerStreams(
   argv: [string, ...string[]],
   cwd: string,
+  env?: Record<string, string>,
 ): ChildProcessByStdio<Writable, Readable, Readable> {
   assertBrokerArgv(argv)
   const [command, ...args] = argv
-  return spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] })
+  return spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
 }
 
 /**
@@ -106,6 +107,21 @@ export function spawnBrokerChild(
   options: SpawnOptions,
 ): ChildProcess {
   assertBrokerArgv(argv)
+  const [command, ...args] = argv
+  return spawn(command, args, options)
+}
+
+/**
+ * A job of an index run in its isolated sandbox (ADR-081, decision 2): an
+ * indexer or `zoekt-index`, as a child of the runner. The VM of the task is
+ * the boundary, and no process of another repository or of the broker runs
+ * in it, so the job starts with no wrapper and no argv rule (ADR-081,
+ * decision 7). Only `runTaskJob` calls it, and it refuses root.
+ */
+export function spawnIsolatedTaskJob(
+  argv: [string, ...string[]],
+  options: SpawnOptions,
+): ChildProcess {
   const [command, ...args] = argv
   return spawn(command, args, options)
 }

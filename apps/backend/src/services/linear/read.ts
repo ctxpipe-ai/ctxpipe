@@ -102,7 +102,7 @@ export type LoadedDocument = {
   creator: LinearActorFragment | null
 }
 
-export type LoadedUpdate = {
+type LoadedUpdate = {
   body: string
   health: string
   createdAt: Date
@@ -174,7 +174,7 @@ export type LoadedInitiative = {
   actors: LinearActorFragment[]
 }
 
-export type LinearFollowConnection =
+type LinearFollowConnection =
   | "issue-comments"
   | "issue-attachments"
   | "issue-labels"

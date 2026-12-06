@@ -50,7 +50,7 @@ export type FileReferences = {
 }
 
 /** One relation of a file to a reference key. */
-export type ReferenceLink = {
+type ReferenceLink = {
   key: string
   predicate: "LINKS_TO" | "CHANGED" | "MENTIONS" | "PART_OF" | "HAS_LABEL"
   /** 1, except for a `MENTIONS` link: the confidence of its rule. */

@@ -1,5 +1,5 @@
 /** Stable codes stored on `connections.config.provisionErrorCode` (and UI copy). */
-export const FORGE_PROVISION_ERROR_CODES = [
+const FORGE_PROVISION_ERROR_CODES = [
   "forge_missing_operator_email",
   "forge_auth_failed",
   "forge_developer_space_noninteractive",

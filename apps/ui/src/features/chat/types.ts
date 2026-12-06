@@ -63,7 +63,7 @@ export type ConversationDetail = Omit<ConversationDetailRead, "messages"> & {
   messages: ChatMessage[]
 }
 
-export type ConversationListPage = {
+type ConversationListPage = {
   items: ConversationListItem[]
   pageInfo: {
     hasNextPage: boolean

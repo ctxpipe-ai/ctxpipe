@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "ctxpipe",
   "displayName": "ctxpipe",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Organization engineering context for Claude. Connects the hosted ctxpipe MCP and teaches Claude the loop ask, open, follow: when a task touches how or why the organization built something, search its issues, pull requests, chat threads, docs and decisions, open the hits, and follow their linked items.",
   "author": {
     "name": "ctxpipe",
@@ -11,5 +11,7 @@
   "homepage": "https://github.com/ctxpipe-ai/ctxpipe/tree/main/plugins/ctxpipe",
   "repository": "https://github.com/ctxpipe-ai/ctxpipe",
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "privacyPolicyUrl": "https://ctxpipe.ai/privacy",
   "keywords": ["mcp", "ctxpipe", "context", "search", "engineering"]
 }
