@@ -222,8 +222,11 @@ let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
 const rawClient = (url: string) => clickHouse.client(url)
 
 /** The count of the running ClickHouse queries of the org `orgId`. */
-async function runningQueriesOf(url: string, orgId: string): Promise<number> {
-  const result = await rawClient(url).query({
+async function runningQueriesOf(
+  client: ClickHouseClient,
+  orgId: string,
+): Promise<number> {
+  const result = await client.query({
     query: `SELECT count() AS count FROM system.processes
       WHERE position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
     query_params: { orgId },
@@ -650,7 +653,7 @@ describe("search", () => {
       queryVector,
     )
     const admin = rawClient(storeUrl)
-    const running = () => runningQueriesOf(storeUrl, slow.orgId)
+    const running = () => runningQueriesOf(admin, slow.orgId)
     const slowScope = {
       orgId: slow.orgId,
       heads: [
@@ -725,8 +728,9 @@ describe("search", () => {
     // terms 16 MB, and the count of the terms 81 MB.
     // The memory limit below is for each user. A query of the slow search of
     // the abort test that still runs would count against it.
+    const admin = rawClient(storeUrl)
     await expect
-      .poll(() => runningQueriesOf(storeUrl, slow.orgId), {
+      .poll(() => runningQueriesOf(admin, slow.orgId), {
         interval: 20,
         timeout: 15_000,
       })
@@ -738,7 +742,6 @@ describe("search", () => {
     await fill("guide", "v-near-", 60, "plain words", nearQuery(1))
     await fill("guide", "m-common-", 500, common.join(" "), opposite)
     await fill("guide", "z-rare-", 1, [...common, ...rare].join(" "), opposite)
-    const admin = rawClient(storeUrl)
     await admin.command({
       query: `ALTER USER ctxpipe_reader SETTINGS max_threads = 2,
         max_memory_usage_for_user = 150000000`,

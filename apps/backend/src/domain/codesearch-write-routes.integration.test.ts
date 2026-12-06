@@ -156,14 +156,19 @@ function readRepository(org: string, id: string) {
   })
 }
 
+/** Sends a request of a backend client to the real codesearch app. */
+function forwardToCodesearch(request: Request) {
+  return app.request(new URL(request.url).pathname, {
+    method: request.method,
+    headers: request.headers,
+    body: request.method === "GET" ? undefined : request.body,
+    duplex: "half",
+  } as RequestInit)
+}
+
 const codesearch = useMswServer(
   http.post("http://codesearch.test/:repoId/purge", ({ request }) =>
-    app.request(new URL(request.url).pathname, {
-      method: "POST",
-      headers: request.headers,
-      body: request.body,
-      duplex: "half",
-    } as RequestInit),
+    forwardToCodesearch(request),
   ),
 )
 
@@ -601,14 +606,11 @@ describe("the subject that the backend signs for each codesearch write route", (
     const statuses: Array<[string, number]> = []
     codesearch.use(
       http.all("http://codesearch.test/*", async ({ request }) => {
-        const url = new URL(request.url)
-        const response = await app.request(url.pathname, {
-          method: request.method,
-          headers: request.headers,
-          body: request.method === "GET" ? undefined : request.body,
-          duplex: "half",
-        } as RequestInit)
-        statuses.push([`${request.method} ${url.pathname}`, response.status])
+        const response = await forwardToCodesearch(request)
+        statuses.push([
+          `${request.method} ${new URL(request.url).pathname}`,
+          response.status,
+        ])
         return response
       }),
     )
