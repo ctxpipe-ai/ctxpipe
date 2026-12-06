@@ -54,7 +54,7 @@ jobs:
     name: Plan the image builds
     if: (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main')
     # github-hosted: a short job that reads the GitHub API (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -168,7 +168,7 @@ jobs:
       - build_images_amd64
       - build_images_arm64
     # github-hosted: a short job that only writes manifest lists to GHCR; it starts no container (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # It only reads the digest artifacts of this run and writes manifests.
     permissions:
       packages: write
@@ -246,7 +246,7 @@ jobs:
     needs:
       - publish_images
     # github-hosted: a short job that reads artifacts (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
     outputs:
@@ -301,7 +301,7 @@ jobs:
     needs:
       - ecr_digests
     # github-hosted: a short copy job; the push roles have no runner condition (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # Only this job names the environment, and the environment admits only
     # main. The push roles trust only the OIDC subject of this environment,
     # so no other job of this repo can push to the ECR.
@@ -419,7 +419,7 @@ jobs:
     name: Release
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' && github.event_name == 'push' }}
     # github-hosted: a package build and the npm publish, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     needs:
       - publish_images
       - ecr_digests
@@ -507,7 +507,7 @@ jobs:
     needs: release
     if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.version-pr != '' }}
     # github-hosted: a short job of git and GitHub API calls, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       checks: write
       contents: read
@@ -556,7 +556,7 @@ jobs:
     name: Deploy Forge app (production)
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' && (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main') }}
     # github-hosted: an install and the Forge CLI, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     environment: production
     needs: ecr_digests
     # It reads the repository only: dependency code runs next to the token.
@@ -602,7 +602,7 @@ jobs:
     name: Plan the canary
     if: github.event_name == 'push'
     # github-hosted: a short job that reads npm and git (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
     outputs:
@@ -634,7 +634,7 @@ jobs:
       - release
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && !inputs.deploy) || (needs.canary_plan.outputs.publish == 'true' && needs.release.result == 'success')) }}
     # github-hosted: a package build and the npm publish, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       id-token: write

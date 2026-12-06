@@ -124,13 +124,13 @@ on:
 jobs:
   # outside-gate: the merge gate itself
   merge-gate-plan:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
   lint:
     needs: merge-gate-plan
     if: |
       !cancelled() &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.lint != '')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - run: node scripts/checks/selected.mjs out plan.json lint
   report: # after the lint job
@@ -167,13 +167,13 @@ jobs:
   self-host:
     needs: merge-gate-plan
     if: needs.merge-gate-plan.outputs.self-host != ''
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - run: pnpm --filter @ctxpipe/aws-cdk-self-host typecheck
   own-script:
     needs: merge-gate-plan
     if: needs.merge-gate-plan.outputs.own-script != ''
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - run: bash scripts/ci/own-check.sh
   # outside-manifest: the image is the result of its check (stepResults)
@@ -203,7 +203,7 @@ jobs:
   // A job key that the guard cannot read fails.
   const inline = check({
     ".github/workflows/x.yaml":
-      "on: pull_request\njobs:\n  build: { runs-on: ubuntu-24.04-arm }\n",
+      "on: pull_request\njobs:\n  build: { runs-on: ubuntu-26.04-arm }\n",
   })
   assert.match(inline.stderr, /x\.yaml:3: a job key that the guard cannot read/)
 })

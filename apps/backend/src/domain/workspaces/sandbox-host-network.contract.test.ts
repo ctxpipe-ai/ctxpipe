@@ -151,7 +151,8 @@ describe.each([
         const dindIp = await docker(
           "inspect",
           "--format",
-          "{{.NetworkSettings.IPAddress}}",
+          // Its address on the default bridge: Docker 29 drops the top-level NetworkSettings.IPAddress.
+          "{{.NetworkSettings.Networks.bridge.IPAddress}}",
           name,
         )
         /** The backend, from outside the host, to a published agent port. */
