@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   classifyText,
   observeCapture,
-  summarizeCapture,
+  digestCapture,
 } from "../../src/memory/capture.js"
 
 describe("memory/capture recall", () => {
@@ -116,36 +116,33 @@ describe("memory/capture personal destination", () => {
       cwd,
       payload: { prompt: "Don't ask me before you post the status." },
     })
-    return summarizeCapture({ cwd })
+    return digestCapture({ cwd })
   }
 
   it("names the user instructions file of the capturing host, never .ai/memory", () => {
     vi.stubEnv("CLAUDE_CONFIG_DIR", "")
     vi.stubEnv("CODEX_HOME", "")
-    expect(capture("claude").candidates[0]?.destination).toBe(
-      "~/.claude/CLAUDE.md",
-    )
-    expect(capture("codex").candidates[0]?.destination).toBe(
-      "~/.codex/AGENTS.md",
-    )
-    expect(capture("cursor").candidates[0]?.destination).toBe(
+    expect(capture("claude").lines[0]?.destination).toBe("~/.claude/CLAUDE.md")
+    expect(capture("codex").lines[0]?.destination).toBe("~/.codex/AGENTS.md")
+    expect(capture("cursor").lines[0]?.destination).toBe(
       "the user instructions of your agent host",
     )
     vi.stubEnv("CLAUDE_CONFIG_DIR", "/home/dev/.claude-work")
-    expect(capture("claude").candidates[0]?.destination).toBe(
+    expect(capture("claude").lines[0]?.destination).toBe(
       "/home/dev/.claude-work/CLAUDE.md",
     )
   })
 
   it("tells the agent to add one line to that file, or to dismiss a line that is there", () => {
     const { message } = capture("claude")
-    expect(message).toContain("[personal]")
-    expect(message).not.toContain("capture skill")
+    expect(message).toContain("class: personal")
+    expect(message).not.toContain("capture-lesson skill")
     expect(message).toContain(
-      "Add it as one short line to the file that it names.",
+      "A personal line goes as one short line to the file that it names, never to .ai/memory.",
     )
+    expect(message).toContain("If the file already has that line, dismiss it.")
     expect(message).toContain(
-      "If the file already has that line, dismiss the candidate.",
+      "In your report, list each line that you added to that file.",
     )
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-lesson-"))
     observeCapture({
@@ -154,8 +151,8 @@ describe("memory/capture personal destination", () => {
       cwd,
       payload: { prompt: "Never use the shared queue." },
     })
-    const lesson = summarizeCapture({ cwd }).message
-    expect(lesson).not.toContain("[personal]")
-    expect(lesson).toContain("capture skill")
+    const lesson = digestCapture({ cwd }).message
+    expect(lesson).not.toContain("class: personal")
+    expect(lesson).toContain("to: .ai/memory with the capture-lesson skill")
   })
 })

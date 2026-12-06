@@ -6,7 +6,7 @@ import {
   parseHost,
   readStdinJson,
   resolveRepoRoot,
-  summarizeCapture,
+  digestCapture,
   type CaptureHost,
 } from "./capture.js"
 import { resolveCaptureHost } from "./harness.js"
@@ -81,9 +81,9 @@ export async function runMemoryCaptureJudge(opts: {
   process.exitCode = 0
 }
 
-/** Print the open candidates for a review on request. */
-export async function runMemoryCaptureSummary(): Promise<void> {
-  process.stdout.write(`${summarizeCapture().message}\n`)
+/** Print the digest of the open candidates for a review on request (`digest` and `summary`). */
+export async function runMemoryCaptureDigest(): Promise<void> {
+  process.stdout.write(`${digestCapture().message}\n`)
   process.exitCode = 0
 }
 

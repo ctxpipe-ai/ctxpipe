@@ -63,7 +63,7 @@ describe("memory doctor", () => {
     expect(before.candidates).toEqual({
       name: "candidates",
       status: "warn",
-      detail: "1 open — review with `npx -y ctxpipe memory capture summary`",
+      detail: "1 open — review with `npx -y ctxpipe memory capture digest`",
     })
     expect(before.uncommitted).toEqual({
       name: "uncommitted",
@@ -101,7 +101,7 @@ describe("memory doctor", () => {
 
     const checks = doctorChecks(cwd)
     expect(checks.candidates?.detail).toBe(
-      "1 open — review with `bash .agents/hooks/memory-capture.sh memory capture summary`",
+      "1 open — review with `bash .agents/hooks/memory-capture.sh memory capture digest`",
     )
     expect(checks["capture-hooks"]?.detail).toBe(
       "no agent host has a memory capture hook — run `bash .agents/hooks/memory-capture.sh memory init`",

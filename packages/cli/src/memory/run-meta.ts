@@ -194,7 +194,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
       detail:
         status.openCandidates === 0
           ? "no open candidates"
-          : `${status.openCandidates} open — review with \`${runner} memory capture summary\``,
+          : `${status.openCandidates} open — review with \`${runner} memory capture digest\``,
     },
     judgeCheck(status.judgeFailures),
   ]

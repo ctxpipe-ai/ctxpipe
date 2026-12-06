@@ -562,7 +562,7 @@ describe("memory init with a capture script of the repository", () => {
       join(cwd, ".agents", "rules", "ai-memory.md"),
       "utf8",
     )
-    expect(rule).toContain(`bash ${script} memory capture summary`)
+    expect(rule).toContain(`bash ${script} memory capture digest`)
     expect(rule).toContain(`bash ${script} memory doctor`)
     const written = readdirSync(cwd, { recursive: true, encoding: "utf8" })
       .filter((file) => !file.startsWith(".git/"))
