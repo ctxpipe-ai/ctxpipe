@@ -34,12 +34,14 @@ import {
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  NotFound,
   PutObjectCommand,
   type S3Client,
 } from "@aws-sdk/client-s3"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 
 import { log } from "../../observability/logger.js"
+import type { ZoektRepo } from "../zoekt/pinManager.js"
 import { writeCheckoutTarball } from "./checkoutTarball.js"
 import {
   INDEX_RUN_CONFIG_URL_ENV,
@@ -56,7 +58,7 @@ import {
 } from "./runOutputs.js"
 
 /** Where the index runs go: the run bucket, and the ECS task of a run. */
-export type IndexSandboxTarget = {
+type IndexSandboxTarget = {
   s3: S3Client
   bucket: string
   ecs: ECSClient
@@ -185,12 +187,16 @@ export async function runIndexSandbox(input: {
   sharedClonePath: string
   commit: string
   /** The Zoekt id and Name that the broker expects in each shard. */
-  zoekt: { zoektRepoId: number; zoektName: string }
+  zoekt: ZoektRepo
   outputDir: string
   /** The time from now to the run deadline. */
   runMs: number
   pollMs?: number
-  /** Tests only: the schema with the loopback URLs of the S3 test server. */
+  /**
+   * Tests only: the config schema with the loopback URLs of the S3 test
+   * server. A production file cannot make that schema: the contract test
+   * refuses each production file that names its option.
+   */
   configSchema?: typeof indexRunConfigSchema
 }): Promise<IndexRunResult> {
   const { target } = input
@@ -417,7 +423,7 @@ async function objectExists(
     await s3.send(new HeadObjectCommand({ Bucket, Key }))
     return true
   } catch (error) {
-    if ((error as { name?: string }).name === "NotFound") return false
+    if (error instanceof NotFound) return false
     throw error
   }
 }

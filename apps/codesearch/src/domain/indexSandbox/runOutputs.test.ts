@@ -13,6 +13,7 @@ import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { tar, zoektShard } from "../../test/indexSandboxFixtures.js"
 import { zoektShardFilePrefix } from "../zoekt/shardPrefix.js"
 import { readRunReport, readShardTarball } from "./runOutputs.js"
 
@@ -36,81 +37,15 @@ let root: string
 let ownShard: Buffer
 let otherShard: Buffer
 
-/** One shard that `zoekt-index` writes for `repo`. */
-async function shardOf(repo: typeof own, name: string): Promise<Buffer> {
-  const source = join(root, `${name}-source`)
-  const index = join(root, `${name}-index`)
-  await mkdir(source)
-  await mkdir(index)
-  await writeFile(join(source, "main.go"), "package main\n")
-  const meta = join(root, `${name}.meta.json`)
-  await writeFile(
-    meta,
-    JSON.stringify({
-      ID: repo.zoektRepoId,
-      Name: repo.zoektName,
-      URL: "",
-      Branches: [{ Name: "HEAD", Version: "" }],
-    }),
-  )
-  execFileSync("zoekt-index", ["-index", index, "-meta", meta, source])
-  const [file] = await readdir(index)
-  if (!file) throw new Error("zoekt-index wrote no shard")
-  return readFile(join(index, file))
-}
-
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "codesearch-run-outputs-"))
-  ownShard = await shardOf(own, "own")
-  otherShard = await shardOf(other, "other")
+  ownShard = await zoektShard(join(root, "own"), own)
+  otherShard = await zoektShard(join(root, "other"), other)
 })
 
 afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
-
-type Entry = {
-  name: string
-  data?: Buffer
-  type?: string
-  linkname?: string
-  magic?: string
-  prefix?: string
-  /** A size field that differs from the data length. */
-  size?: number
-  badChecksum?: boolean
-}
-
-function octal(value: number, length: number): string {
-  return `${value.toString(8).padStart(length - 1, "0")}\0`
-}
-
-/** A tar header and data, as a hostile run can write it. */
-function tarEntry(entry: Entry): Buffer {
-  const data = entry.data ?? Buffer.alloc(0)
-  const header = Buffer.alloc(512)
-  header.write(entry.name, 0, 100, "utf8")
-  header.write(octal(0o644, 8), 100, "ascii")
-  header.write(octal(0, 8), 108, "ascii")
-  header.write(octal(0, 8), 116, "ascii")
-  header.write(octal(entry.size ?? data.length, 12), 124, "ascii")
-  header.write(octal(0, 12), 136, "ascii")
-  header.write(entry.type ?? "0", 156, "ascii")
-  header.write(entry.linkname ?? "", 157, 100, "utf8")
-  header.write(entry.magic ?? "ustar\u000000", 257, "binary")
-  header.write(entry.prefix ?? "", 345, 155, "utf8")
-  header.fill(" ", 148, 156)
-  let sum = 0
-  for (const byte of header) sum += byte
-  if (entry.badChecksum) sum += 1
-  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "ascii")
-  const padding = Buffer.alloc((512 - (data.length % 512)) % 512)
-  return Buffer.concat([header, data, padding])
-}
-
-function tar(entries: Entry[], end = Buffer.alloc(1024)): Buffer {
-  return Buffer.concat([...entries.map(tarEntry), end])
-}
 
 async function* chunks(buffer: Buffer, size = 700): AsyncIterable<Uint8Array> {
   for (let at = 0; at < buffer.length; at += size)
@@ -146,6 +81,44 @@ describe("readShardTarball", () => {
       "go index",
     )
     expect((await stat(targetDir)).mode & 0o777).toBe(0o700)
+  })
+
+  it("reads an archive of the system tar in ustar format, as the runner writes it", async () => {
+    const source = join(root, "system-tar")
+    await mkdir(join(source, "scip"), { recursive: true })
+    await mkdir(join(source, "zoekt"))
+    await writeFile(join(source, "scip", "go.scip"), "go index")
+    await writeFile(join(source, "zoekt", "0.zoekt"), ownShard)
+    // The members are named one by one: no directory entry.
+    const archive = execFileSync(
+      "tar",
+      [
+        "--format=ustar",
+        "-cf",
+        "-",
+        "-C",
+        source,
+        "scip/go.scip",
+        "zoekt/0.zoekt",
+      ],
+      { env: { PATH: process.env.PATH, COPYFILE_DISABLE: "1" } },
+    )
+    const result = await readShardTarball({
+      source: chunks(archive),
+      targetDir: newTarget(),
+      zoekt: own,
+    })
+    expect(Object.keys(result.scip)).toEqual(["go"])
+    expect(result.zoektShards).toHaveLength(1)
+  })
+
+  it("accepts an archive with no member, padded to the tar record size", async () => {
+    const result = await readShardTarball({
+      source: chunks(Buffer.alloc(10_240)),
+      targetDir: newTarget(),
+      zoekt: own,
+    })
+    expect(result).toEqual({ zoektShards: [], scip: {} })
   })
 
   it("accepts an empty tarball", async () => {

@@ -117,6 +117,8 @@ describe("the spawn sites of codesearch", () => {
     expect(commands.sort()).toEqual([
       // `tar` of the cutover export and import.
       "cutover/transfer.ts",
+      // `git archive` of the checkout tarball of an index run (ADR-081).
+      "domain/indexSandbox/checkoutTarball.ts",
       // `tar` of the runner of an index run: the checkout in, the shards out.
       "domain/indexSandbox/runner.ts",
       // The jobs of an index run in its isolated sandbox, with no wrapper

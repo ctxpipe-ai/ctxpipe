@@ -16,6 +16,7 @@ import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { git } from "../../test/indexSandboxFixtures.js"
 import { writeCheckoutTarball } from "./checkoutTarball.js"
 
 /*
@@ -27,21 +28,6 @@ import { writeCheckoutTarball } from "./checkoutTarball.js"
 let root: string
 let sharedClone: string
 let commit: string
-
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
-      HOME: cwd,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_AUTHOR_NAME: "a",
-      GIT_AUTHOR_EMAIL: "a@example.com",
-      GIT_COMMITTER_NAME: "a",
-      GIT_COMMITTER_EMAIL: "a@example.com",
-    },
-  }).trim()
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "codesearch-checkout-tarball-"))

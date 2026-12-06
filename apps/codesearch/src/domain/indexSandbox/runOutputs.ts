@@ -8,6 +8,7 @@ import { type FileHandle, mkdir, open, rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import type { ScipIndexerId } from "../indexing/detectLanguages.js"
+import type { ZoektRepo } from "../zoekt/pinManager.js"
 import { checkStagedShards } from "../zoekt/shardMetadata.js"
 import { zoektShardFilePrefix } from "../zoekt/shardPrefix.js"
 import {
@@ -141,7 +142,7 @@ export type ShardTarballFiles = {
 export async function readShardTarball(input: {
   source: AsyncIterable<Uint8Array>
   targetDir: string
-  zoekt: { zoektRepoId: number; zoektName: string }
+  zoekt: ZoektRepo
   limits?: Partial<typeof SHARD_TARBALL_LIMITS>
 }): Promise<ShardTarballFiles> {
   const limits = { ...SHARD_TARBALL_LIMITS, ...input.limits }

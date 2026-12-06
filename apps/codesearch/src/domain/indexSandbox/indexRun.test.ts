@@ -26,12 +26,12 @@ import {
   vi,
 } from "vitest"
 
+import { git, tar, zoektShard } from "../../test/indexSandboxFixtures.js"
 import { startS3Server } from "../../test/s3Server.js"
 import { s3Client } from "../store/shardStore.js"
 import {
   INDEX_RUN_CONFIG_URL_ENV,
   INDEX_SANDBOX_CONTAINER_NAME,
-  INDEX_SANDBOX_EXIT_CODE,
   type IndexRunConfig,
   indexRunConfigSchema,
   indexRunConfigSchemaWith,
@@ -49,6 +49,13 @@ import {
  * deadline, and the output. S3 is a real S3-compatible server (versitygw).
  * ECS has no local server, so msw answers its HTTP API, and a fake runner
  * does what the runner does: it uses only the presigned URLs.
+ *
+ * The ECS answers are recorded from real tasks in the self-host sandbox
+ * account (2026-12-06, a Fargate cluster, a container named `runner`, the
+ * same RunTask body as the broker), then sanitized: each id, account,
+ * address and name is a placeholder (`recordings/ecs/`, the wire JSON). The
+ * exit code 3 and the stop at the deadline are recorded too. The failure
+ * states that a healthy task cannot show are marked where they are made.
  */
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
@@ -59,6 +66,16 @@ const credentials = {
   accessKeyId: "AKIDTEST",
   secretAccessKey: "ecs-test-secret",
 }
+const ecsUrl = "https://ecs.us-west-2.amazonaws.com/"
+const amzJson = { "content-type": "application/x-amz-json-1.1" }
+
+type Recorded = Record<string, unknown> & {
+  tasks: Array<Record<string, unknown>>
+}
+async function recording(name: string): Promise<Recorded> {
+  const path = join(import.meta.dirname, "recordings", "ecs", `${name}.json`)
+  return JSON.parse(await readFile(path, "utf8")) as Recorded
+}
 
 let s3Server: Awaited<ReturnType<typeof startS3Server>>
 let root: string
@@ -67,121 +84,55 @@ let commit: string
 let shard: Buffer
 const events: Array<Record<string, unknown>> = []
 
-/** What the fake ECS saw, and what each task does. */
-type Task = {
-  arn: string
-  status: "PROVISIONING" | "RUNNING" | "STOPPED"
-  exitCode?: number
-  stopReason?: string
-}
-let tasks: Task[]
+/** The ECS states of the task, each one a recorded DescribeTasks answer. */
+type TaskState =
+  | "provisioning"
+  | "running"
+  | "exit0"
+  | "exit3"
+  | "exit1"
+  | "stopped"
+type Task = { state: TaskState }
+let describeAnswers: Record<TaskState, Recorded>
+let runTaskAnswer: Recorded
+let stopTaskAnswer: Recorded
+let task: Task
 let runTaskBodies: Array<Record<string, unknown>>
 let stopTaskBodies: Array<Record<string, unknown>>
-/** The runner of the next task: it gets the config URL. */
+/** The runner of the task: it gets the config URL. */
 let runner: (configUrl: string, task: Task) => Promise<void>
 
 const ecsServer = setupServer(
-  http.post("https://ecs.us-west-2.amazonaws.com/", async ({ request }) => {
-    const target = request.headers.get("x-amz-target") ?? ""
+  http.post(ecsUrl, async ({ request }) => {
+    const action = request.headers.get("x-amz-target")?.split(".")[1] ?? ""
     const body = (await request.json()) as Record<string, unknown>
-    const json = (value: Record<string, unknown>) =>
-      HttpResponse.json(value, {
-        headers: { "content-type": "application/x-amz-json-1.1" },
-      })
-    if (target.endsWith(".RunTask")) {
+    if (action === "RunTask") {
       runTaskBodies.push(body)
-      const task: Task = {
-        arn: `arn:aws:ecs:us-west-2:000000000000:task/c/${tasks.length + 1}`,
-        status: "PROVISIONING",
-      }
-      tasks.push(task)
       const overrides = body["overrides"] as {
         containerOverrides: Array<{ environment: Array<{ value: string }> }>
       }
       const configUrl =
         overrides.containerOverrides[0]?.environment[0]?.value ?? ""
-      void runner(configUrl, task).catch((error: unknown) => {
-        task.status = "STOPPED"
-        task.exitCode = 99
-        task.stopReason = String(error)
+      void runner(configUrl, task).catch(() => {
+        task.state = "exit1"
       })
-      return json({
-        tasks: [{ taskArn: task.arn, lastStatus: task.status }],
-        failures: [],
-      })
+      return HttpResponse.json(runTaskAnswer, { headers: amzJson })
     }
-    if (target.endsWith(".DescribeTasks")) {
-      const arns = body["tasks"] as string[]
-      return json({
-        tasks: tasks
-          .filter((task) => arns.includes(task.arn))
-          .map((task) => ({
-            taskArn: task.arn,
-            lastStatus: task.status,
-            stoppedReason: task.stopReason,
-            containers: [
-              { name: INDEX_SANDBOX_CONTAINER_NAME, exitCode: task.exitCode },
-            ],
-          })),
-        failures: [],
+    if (action === "DescribeTasks")
+      return HttpResponse.json(describeAnswers[task.state], {
+        headers: amzJson,
       })
-    }
-    if (target.endsWith(".StopTask")) {
+    if (action === "StopTask") {
       stopTaskBodies.push(body)
-      const task = tasks.find((each) => each.arn === body["task"])
-      if (task) {
-        task.status = "STOPPED"
-        task.stopReason = "Task stopped by user"
-      }
-      return json({ task: { taskArn: task?.arn, lastStatus: "STOPPED" } })
+      task.state = "stopped"
+      return HttpResponse.json(stopTaskAnswer, { headers: amzJson })
     }
     return HttpResponse.json(
-      { message: `unexpected ${target}` },
+      { message: `unexpected ${action}` },
       { status: 400 },
     )
   }),
 )
-
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
-      HOME: cwd,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_AUTHOR_NAME: "a",
-      GIT_AUTHOR_EMAIL: "a@example.com",
-      GIT_COMMITTER_NAME: "a",
-      GIT_COMMITTER_EMAIL: "a@example.com",
-    },
-  }).trim()
-
-function octal(value: number, length: number): string {
-  return `${value.toString(8).padStart(length - 1, "0")}\0`
-}
-
-/** A POSIX ustar archive, as the runner writes it. */
-function ustar(entries: Array<{ name: string; data: Buffer }>): Buffer {
-  const parts: Buffer[] = []
-  for (const { name, data } of entries) {
-    const header = Buffer.alloc(512)
-    header.write(name, 0, 100, "utf8")
-    header.write(octal(0o644, 8), 100, "ascii")
-    header.write(octal(0, 8), 108, "ascii")
-    header.write(octal(0, 8), 116, "ascii")
-    header.write(octal(data.length, 12), 124, "ascii")
-    header.write(octal(0, 12), 136, "ascii")
-    header.write("0", 156, "ascii")
-    header.write("ustar\u000000", 257, "binary")
-    header.fill(" ", 148, 156)
-    let sum = 0
-    for (const byte of header) sum += byte
-    header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "ascii")
-    parts.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512))
-  }
-  return Buffer.concat([...parts, Buffer.alloc(1024)])
-}
 
 const report = (runId: string) => ({
   version: 1,
@@ -208,12 +159,11 @@ const putMarker = (config: IndexRunConfig) =>
 
 /** The runner of the contract: marker, checkout, outputs, exit 0. */
 async function honestRunner(configUrl: string, task: Task): Promise<void> {
-  task.status = "RUNNING"
+  task.state = "running"
   const config = await getConfig(configUrl)
   const marker = await putMarker(config)
   if (marker.status === 412) {
-    task.status = "STOPPED"
-    task.exitCode = INDEX_SANDBOX_EXIT_CODE.startMarkerTaken
+    task.state = "exit3"
     return
   }
   if (!marker.ok) throw new Error(`marker PUT gave ${marker.status}`)
@@ -226,7 +176,7 @@ async function honestRunner(configUrl: string, task: Task): Promise<void> {
     .trim()
     .split("\n")
   if (!files.includes("main.go")) throw new Error("no main.go in the tarball")
-  const shards = ustar([
+  const shards = tar([
     { name: shardTarballEntry.scip("go"), data: Buffer.from("scip of go") },
     { name: shardTarballEntry.zoekt(0), data: shard },
   ])
@@ -236,8 +186,7 @@ async function honestRunner(configUrl: string, task: Task): Promise<void> {
   }
   await put(config.outputs.shards.putUrl, new Blob([new Uint8Array(shards)]))
   await put(config.outputs.report.putUrl, JSON.stringify(report(config.runId)))
-  task.status = "STOPPED"
-  task.exitCode = INDEX_SANDBOX_EXIT_CODE.ok
+  task.state = "exit0"
 }
 
 function target() {
@@ -299,26 +248,27 @@ beforeAll(async () => {
     "shared.git",
   )
   sharedClone = join(root, "shared.git")
-  const index = join(root, "zoekt-index")
-  await mkdir(index)
-  const meta = join(root, "meta.json")
-  await writeFile(
-    meta,
-    JSON.stringify({
-      ID: zoekt.zoektRepoId,
-      Name: zoekt.zoektName,
-      URL: "",
-      Branches: [{ Name: "HEAD", Version: "" }],
-    }),
-  )
-  execFileSync("zoekt-index", ["-index", index, "-meta", meta, source])
-  const [file] = await readdir(index)
-  shard = await readFile(join(index, file ?? ""))
+  shard = await zoektShard(join(root, "shard"), zoekt)
+  runTaskAnswer = await recording("runtask")
+  stopTaskAnswer = await recording("stoptask")
+  const exit0 = await recording("describetasks-exit0")
+  describeAnswers = {
+    provisioning: await recording("describetasks-provisioning"),
+    running: await recording("describetasks-running"),
+    exit0,
+    exit3: await recording("describetasks-exit3"),
+    // Made by hand: the recorded exit 0 with exit code 1, the failure of a
+    // runner that a healthy task cannot show.
+    exit1: JSON.parse(
+      JSON.stringify(exit0).replace('"exitCode":0', '"exitCode":1'),
+    ) as Recorded,
+    stopped: await recording("describetasks-stopped-by-user"),
+  }
 })
 
 beforeEach(() => {
   s3Server.stubEnv("unused")
-  tasks = []
+  task = { state: "provisioning" }
   runTaskBodies = []
   stopTaskBodies = []
   events.length = 0
@@ -327,6 +277,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  ecsServer.resetHandlers()
 })
 
 afterAll(async () => {
@@ -431,8 +382,7 @@ describe("runIndexSandbox", () => {
         if (replay === 404) break
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
-      task.status = "STOPPED"
-      task.exitCode = 1
+      task.state = "exit1"
     }
     await expect(run()).rejects.toBeInstanceOf(IndexRunFailedError)
     expect(replay).toBe(404)
@@ -448,8 +398,7 @@ describe("runIndexSandbox", () => {
       ).status
       expect((await putMarker(config)).ok).toBe(true)
       second = (await putMarker(config)).status
-      task.status = "STOPPED"
-      task.exitCode = 1
+      task.state = "exit1"
     }
     await expect(run()).rejects.toBeInstanceOf(IndexRunFailedError)
     expect(withoutHeader).toBe(403)
@@ -484,7 +433,7 @@ describe("runIndexSandbox", () => {
   it("fails a run with another exit code, and reads no output", async () => {
     runner = async (configUrl, task) => {
       await honestRunner(configUrl, task)
-      task.exitCode = 1
+      task.state = "exit1"
     }
     await expect(run()).rejects.toThrow(/exit code 1/)
     expect(await s3Server.keys()).toEqual([])
@@ -496,16 +445,17 @@ describe("runIndexSandbox", () => {
       await putMarker(config)
       await fetch(config.outputs.shards.putUrl, {
         method: "PUT",
-        body: new Uint8Array(
-          ustar([{ name: "scip/../../escape", data: Buffer.from("x") }]),
-        ),
+        body: new Blob([
+          new Uint8Array(
+            tar([{ name: "scip/../../escape", data: Buffer.from("x") }]),
+          ),
+        ]),
       })
       await fetch(config.outputs.report.putUrl, {
         method: "PUT",
         body: JSON.stringify(report(config.runId)),
       })
-      task.status = "STOPPED"
-      task.exitCode = 0
+      task.state = "exit0"
     }
     await expect(run()).rejects.toThrow(/unexpected entry name/)
     expect(await s3Server.keys()).toEqual([])
@@ -513,51 +463,61 @@ describe("runIndexSandbox", () => {
 
   it("stops a run at its deadline, and reports it as a timeout", async () => {
     runner = async (_, task) => {
-      task.status = "RUNNING"
+      task.state = "running"
     }
     const result = await run({ runMs: 300 })
     expect(result.status).toBe("timeout")
     expect(stopTaskBodies).toEqual([
-      expect.objectContaining({ cluster: "index-runs", task: tasks[0]?.arn }),
+      expect.objectContaining({
+        cluster: "index-runs",
+        task: runTaskAnswer.tasks[0]?.["taskArn"],
+      }),
     ])
     expect(await s3Server.keys()).toEqual([])
   })
 
   it("stops the task when the broker fails while the task runs", async () => {
     runner = async (_, task) => {
-      task.status = "RUNNING"
+      task.state = "running"
     }
     ecsServer.use(
-      http.post("https://ecs.us-west-2.amazonaws.com/", async ({ request }) => {
-        if (
-          !(request.headers.get("x-amz-target") ?? "").endsWith(
-            ".DescribeTasks",
-          )
-        )
+      http.post(ecsUrl, ({ request }) => {
+        const action = request.headers.get("x-amz-target") ?? ""
+        if (!action.endsWith(".DescribeTasks") || stopTaskBodies.length > 0)
           return undefined
-        if (stopTaskBodies.length === 0)
-          return HttpResponse.json({ message: "throttled" }, { status: 400 })
-        return undefined
+        // Made by hand: the throttling error of the ECS JSON API.
+        return HttpResponse.json(
+          { __type: "ThrottlingException", message: "Rate exceeded" },
+          { status: 400, headers: amzJson },
+        )
       }),
     )
-    await expect(run()).rejects.toThrow(/throttled/)
+    await expect(run()).rejects.toThrow(/Rate exceeded/)
     expect(stopTaskBodies).toHaveLength(1)
     expect(await s3Server.keys()).toEqual([])
-    ecsServer.resetHandlers()
   })
 
   it("fails when ECS starts no task, and deletes the run objects", async () => {
     ecsServer.use(
-      http.post("https://ecs.us-west-2.amazonaws.com/", () =>
+      http.post(ecsUrl, () =>
+        // Made by hand: a RunTask that finds no capacity, in the failure
+        // shape of the recorded RunTask answer.
         HttpResponse.json(
-          { tasks: [], failures: [{ reason: "RESOURCE:CPU" }] },
-          { headers: { "content-type": "application/x-amz-json-1.1" } },
+          {
+            failures: [
+              {
+                arn: "arn:aws:ecs:us-west-2:000000000000:container-instance/index-runs/00000000000000000000000000000009",
+                reason: "RESOURCE:CPU",
+              },
+            ],
+            tasks: [],
+          },
+          { headers: amzJson },
         ),
       ),
     )
     await expect(run()).rejects.toThrow(/RESOURCE:CPU/)
     expect(await s3Server.keys()).toEqual([])
-    ecsServer.resetHandlers()
   })
 })
 
