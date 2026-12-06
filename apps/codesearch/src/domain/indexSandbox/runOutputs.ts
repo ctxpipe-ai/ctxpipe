@@ -1,0 +1,259 @@
+/**
+ * The strict readers of the output of an index run (ADR-081, decision 2).
+ * The run executes repository code, so each byte that it returns is hostile
+ * data: the shard tarball and the run report.
+ */
+import { constants } from "node:fs"
+import { type FileHandle, mkdir, open, rm } from "node:fs/promises"
+import { join } from "node:path"
+
+import type { ScipIndexerId } from "../indexing/detectLanguages.js"
+import { checkStagedShards } from "../zoekt/shardMetadata.js"
+import { zoektShardFilePrefix } from "../zoekt/shardPrefix.js"
+import {
+  INDEX_RUN_REPORT_MAX_BYTES,
+  type IndexRunReport,
+  indexRunReportSchema,
+  shardTarballEntry,
+} from "./contract.js"
+
+/**
+ * The size limits of a shard tarball. The sandbox has 20 GiB of disk, and
+ * the largest SCIP index of a run today is below 1 GiB.
+ */
+const SHARD_TARBALL_LIMITS = {
+  fileBytes: 2 * 1024 ** 3,
+  totalBytes: 4 * 1024 ** 3,
+}
+
+const BLOCK = 512
+
+/** Reads exact byte counts from a stream, and counts all bytes. */
+class ByteReader {
+  private readonly iterator: AsyncIterator<Uint8Array>
+  private buffer: Buffer = Buffer.alloc(0)
+  private total = 0
+
+  constructor(
+    source: AsyncIterable<Uint8Array>,
+    private readonly totalBytes: number,
+  ) {
+    this.iterator = source[Symbol.asyncIterator]()
+  }
+
+  /** Up to `max` bytes, or an empty buffer at the end of the stream. */
+  async next(max: number): Promise<Buffer> {
+    if (this.buffer.length === 0) {
+      const chunk = await this.iterator.next()
+      if (chunk.done) return Buffer.alloc(0)
+      this.total += chunk.value.length
+      if (this.total > this.totalBytes)
+        throw new Error(
+          `The output has more than ${this.totalBytes} bytes in all`,
+        )
+      this.buffer = Buffer.from(chunk.value)
+    }
+    const part = this.buffer.subarray(0, max)
+    this.buffer = this.buffer.subarray(part.length)
+    return part
+  }
+
+  /** Exactly `length` bytes; a shorter stream fails. */
+  async exact(length: number): Promise<Buffer> {
+    const parts: Buffer[] = []
+    let read = 0
+    while (read < length) {
+      const part = await this.next(length - read)
+      if (part.length === 0) throw new Error("The tarball ends inside an entry")
+      parts.push(part)
+      read += part.length
+    }
+    return Buffer.concat(parts)
+  }
+
+  async close(): Promise<void> {
+    await this.iterator.return?.()
+  }
+}
+
+/** A header field up to its first NUL; each byte after the NUL is NUL. */
+function field(header: Buffer, start: number, length: number): string {
+  const bytes = header.subarray(start, start + length)
+  const end = bytes.indexOf(0)
+  const value = end === -1 ? bytes : bytes.subarray(0, end)
+  if (end !== -1 && bytes.subarray(end).some((byte) => byte !== 0))
+    throw new Error("A tar header field has bytes after its end")
+  if (value.some((byte) => byte < 0x20 || byte > 0x7e))
+    throw new Error("A tar header field is not printable ASCII")
+  return value.toString("ascii")
+}
+
+/** An octal number field: digits, then NUL or space. */
+function octalField(header: Buffer, start: number, length: number): number {
+  const text = header
+    .subarray(start, start + length)
+    .toString("ascii")
+    .replace(/[\0 ]+$/, "")
+  if (!/^[0-7]{1,11}$/.test(text))
+    throw new Error("A tar header has a number field that is not octal")
+  return Number.parseInt(text, 8)
+}
+
+/**
+ * The name and the size of one POSIX ustar header of a regular file. Each
+ * other entry type (a link, a device, a FIFO, a directory, a pax or GNU
+ * extension header) fails, and so does a header with another magic, a
+ * prefix, a link name or a wrong checksum.
+ */
+function regularFileHeader(header: Buffer): { name: string; size: number } {
+  let sum = 0
+  for (let index = 0; index < BLOCK; index += 1)
+    sum += index >= 148 && index < 156 ? 0x20 : (header[index] ?? 0)
+  if (octalField(header, 148, 8) !== sum)
+    throw new Error("A tar header has a wrong checksum")
+  if (header.subarray(257, 265).toString("binary") !== "ustar\u000000")
+    throw new Error("A tar header is not POSIX ustar")
+  const type = header[156]
+  if (type !== 0x30 && type !== 0)
+    throw new Error("A tar entry is not a regular file")
+  if (field(header, 157, 100) !== "" || field(header, 345, 155) !== "")
+    throw new Error("A tar header has a link name or a name prefix")
+  return { name: field(header, 0, 100), size: octalField(header, 124, 12) }
+}
+
+/** The files of a shard tarball after the checks. */
+export type ShardTarballFiles = {
+  /** The Zoekt shards, under their real names. */
+  zoektShards: string[]
+  scip: Partial<Record<ScipIndexerId, string>>
+}
+
+/**
+ * Reads the shard tarball of a run into `targetDir`, which this function
+ * makes (mode 0700; it must not exist). It accepts only POSIX ustar
+ * regular-file entries with the names of the contract
+ * (`shardTarballEntry`), each name once, with a size limit for each file
+ * and for the whole tarball, and only zero bytes after the two end blocks.
+ * It writes each Zoekt shard under its real name and checks the repository
+ * id and the name in its metadata against `zoekt` (never against a value of
+ * the run). When a check fails, it removes `targetDir`, so nothing stays.
+ */
+export async function readShardTarball(input: {
+  source: AsyncIterable<Uint8Array>
+  targetDir: string
+  zoekt: { zoektRepoId: number; zoektName: string }
+  limits?: Partial<typeof SHARD_TARBALL_LIMITS>
+}): Promise<ShardTarballFiles> {
+  const limits = { ...SHARD_TARBALL_LIMITS, ...input.limits }
+  const zoektDir = join(input.targetDir, "zoekt")
+  const scipDir = join(input.targetDir, "scip")
+  await mkdir(input.targetDir, { mode: 0o700 })
+  const reader = new ByteReader(input.source, limits.totalBytes)
+  try {
+    await mkdir(zoektDir, { mode: 0o700 })
+    await mkdir(scipDir, { mode: 0o700 })
+    const files: ShardTarballFiles = { zoektShards: [], scip: {} }
+    for (;;) {
+      const header = await reader.exact(BLOCK)
+      if (header.every((byte) => byte === 0)) break
+      const { name, size } = regularFileHeader(header)
+      const entry = shardTarballEntry.parse(name)
+      if (!entry) throw new Error("The tarball has an unexpected entry name")
+      if (size > limits.fileBytes)
+        throw new Error(
+          `A tarball entry has more than ${limits.fileBytes} bytes`,
+        )
+      let path: string
+      if (entry.kind === "zoekt") {
+        const shardName = `${zoektShardFilePrefix(input.zoekt.zoektName)}v16.${String(entry.n).padStart(5, "0")}.zoekt`
+        path = join(zoektDir, shardName)
+        files.zoektShards.push(path)
+      } else {
+        path = join(scipDir, `${entry.indexer}.scip`)
+        files.scip[entry.indexer] = path
+      }
+      // O_EXCL: a duplicate name fails.
+      const file = await open(
+        path,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+        0o600,
+      )
+      try {
+        await copyBytes(reader, file, size)
+      } finally {
+        await file.close()
+      }
+      await reader.exact((BLOCK - (size % BLOCK)) % BLOCK)
+    }
+    if (!(await reader.exact(BLOCK)).every((byte) => byte === 0))
+      throw new Error("The tarball has no second end block")
+    for (;;) {
+      const rest = await reader.next(64 * 1024)
+      if (rest.length === 0) break
+      if (rest.some((byte) => byte !== 0))
+        throw new Error("The tarball has data after its end")
+    }
+    await checkStagedShards(zoektDir, input.zoekt)
+    files.zoektShards.sort()
+    return files
+  } catch (error) {
+    await rm(input.targetDir, { recursive: true, force: true })
+    throw error
+  } finally {
+    await reader.close()
+  }
+}
+
+async function copyBytes(
+  reader: ByteReader,
+  file: FileHandle,
+  size: number,
+): Promise<void> {
+  let left = size
+  while (left > 0) {
+    const part = await reader.next(Math.min(left, 1024 * 1024))
+    if (part.length === 0) throw new Error("The tarball ends inside an entry")
+    await file.write(part)
+    left -= part.length
+  }
+}
+
+/**
+ * Reads the run report: at most 64 KiB, JSON, the strict schema of the
+ * contract, and the run id of this run. The error of a refused report holds
+ * no text of the report, only the paths and the codes of the failed checks.
+ */
+export async function readRunReport(
+  source: AsyncIterable<Uint8Array>,
+  runId: string,
+): Promise<IndexRunReport> {
+  const reader = new ByteReader(source, INDEX_RUN_REPORT_MAX_BYTES)
+  const parts: Buffer[] = []
+  try {
+    for (;;) {
+      const part = await reader.next(INDEX_RUN_REPORT_MAX_BYTES)
+      if (part.length === 0) break
+      parts.push(part)
+    }
+  } catch {
+    throw new Error("The run report has more than 64 KiB")
+  } finally {
+    await reader.close()
+  }
+  let json: unknown
+  try {
+    json = JSON.parse(Buffer.concat(parts).toString("utf8"))
+  } catch {
+    throw new Error("The run report is not JSON")
+  }
+  const result = indexRunReportSchema.safeParse(json)
+  if (!result.success)
+    throw new Error(
+      `The run report does not match its schema: ${result.error.issues
+        .map((issue) => `${issue.path.join(".")} (${issue.code})`)
+        .join(", ")}`,
+    )
+  if (result.data.runId !== runId)
+    throw new Error("The run report is for another run")
+  return result.data
+}
