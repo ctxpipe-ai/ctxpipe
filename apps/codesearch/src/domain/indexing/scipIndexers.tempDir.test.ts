@@ -66,7 +66,9 @@ it("puts the caches in the cache of the repository and the temp files in a job f
   expect(tmp.endsWith("/tmp")).toBe(true)
   expect(seen.env).toMatchObject({
     GOTMPDIR: tmp,
-    JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${tmp} -Duser.home=${join(cacheDir, "home")}`,
+    JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${tmp} -Duser.home=${join(cacheDir, "home")} -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -Dhttp.nonProxyHosts=`,
+    http_proxy: "http://127.0.0.1:9",
+    HTTPS_PROXY: "http://127.0.0.1:9",
     CARGO_HOME: join(cacheDir, "cargo"),
     HOME: join(cacheDir, "home"),
     GOPATH: join(cacheDir, "go"),

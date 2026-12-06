@@ -645,10 +645,11 @@ let startPath: SandboxRunner = runInCheckoutSandbox
 
 /**
  * Sets the start path of each job of this process: the one test seam of the
- * sandbox. Only a test calls it, with the stand-in `runDirect` or with a
- * runner of its own. A process that does not call it starts each job with
- * `runInCheckoutSandbox`. The policy test in `brokerSpawn.test.ts` refuses a
- * call outside the tests.
+ * sandbox. A test calls it, with the stand-in `runDirect` or with a runner of
+ * its own. Outside the tests, only the runner of an index run in its isolated
+ * sandbox calls it, with `runTaskJob` (ADR-081, decision 2). A process that
+ * does not call it starts each job with `runInCheckoutSandbox`. The policy
+ * test in `brokerSpawn.test.ts` refuses each other call.
  */
 export function useSandboxRunner(runner: SandboxRunner): void {
   startPath = runner

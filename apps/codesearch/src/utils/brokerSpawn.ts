@@ -111,6 +111,21 @@ export function spawnBrokerChild(
 }
 
 /**
+ * A job of an index run in its isolated sandbox (ADR-081, decision 2): an
+ * indexer or `zoekt-index`, as a child of the runner. The VM of the task is
+ * the boundary, and no process of another repository or of the broker runs
+ * in it, so the job starts with no wrapper and no argv rule (ADR-081,
+ * decision 7). Only `runTaskJob` calls it, and it refuses root.
+ */
+export function spawnIsolatedTaskJob(
+  argv: [string, ...string[]],
+  options: SpawnOptions,
+): ChildProcess {
+  const [command, ...args] = argv
+  return spawn(command, args, options)
+}
+
+/**
  * Runs a short command in `cwd` after {@link assertBrokerArgv}, and returns
  * its stdout. A failed command throws.
  */
