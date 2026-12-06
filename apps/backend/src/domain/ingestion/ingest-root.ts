@@ -38,7 +38,7 @@ export type RootExec = (
  * stdout than the worker keeps, so a part of it is not in `stdout`.
  * `stopped`: a `stop` ended the command, so its exit code is not its own.
  */
-export type RootResult = ExecResult & {
+type RootResult = ExecResult & {
   stdoutTruncated?: boolean
   stopped?: boolean
 }

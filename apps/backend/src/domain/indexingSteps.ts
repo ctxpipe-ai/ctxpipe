@@ -18,7 +18,7 @@ const BASE_STEP_KEYS = [
   "finalizing",
 ] as const
 
-export type BaseStepKey = (typeof BASE_STEP_KEYS)[number]
+type BaseStepKey = (typeof BASE_STEP_KEYS)[number]
 
 /** A full step key: either a base key or a `scip:<lang>` key. */
 export type IndexingStepKey = BaseStepKey | `scip:${string}`

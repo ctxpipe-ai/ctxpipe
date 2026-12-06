@@ -159,7 +159,7 @@ This repository is public. **Never** put the name, slug, email, username, id (`o
 - **Backend logging**: In `apps/backend`, use **evlog** (`getLogger()` or `log` from `src/observability/logger.ts`) — not `console.*`. See [apps/backend/AGENTS.md](apps/backend/AGENTS.md) (Logging).
 - **Formatting**: run `pnpm format` before a commit. CI runs `pnpm format:check`.
 - **Versions**: write a range in package.json; the lockfile pins.
-- **Unused code**: CI runs **`pnpm knip`** ([knip.json](knip.json)). It fails on an unused file, export, or dependency. Delete the unused code. When you add a file that a tool starts by path (a script, a Dockerfile `CMD`, a CI step), add it to `entry` in `knip.json`.
+- **Unused code**: CI runs **`pnpm knip`** ([knip.json](knip.json)). It fails on an unused file, export, or dependency. Delete the unused code. When you add a file that a tool starts by path (a script, a Dockerfile `CMD`, a CI step), add it to `entry` in `knip.json`. When a test or a script runs a host tool that no npm package gives (for example `jq` or `setpriv`), add the tool to `ignoreBinaries` of its workspace in `knip.json`.
 
 ## Testing
 

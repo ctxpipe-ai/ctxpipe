@@ -3,6 +3,10 @@ import { spawnSync } from "node:child_process"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
+const prerequisites = fileURLToPath(
+  new URL("../checks/prerequisites.mjs", import.meta.url),
+)
+
 test("missing git is a failed prerequisite, never an optional test skip", () => {
   const result = spawnSync(
     process.execPath,
@@ -31,7 +35,7 @@ test("chat sandbox builds even when its tag exists, loads the image and holds it
     )
     const result = spawnSync(
       process.execPath,
-      ["scripts/checks/prerequisites.mjs", "chat-sandbox-image"],
+      [prerequisites, "chat-sandbox-image"],
       {
         encoding: "utf8",
         env: {
@@ -111,7 +115,7 @@ process.stdout.write(JSON.stringify(${JSON.stringify(digests ?? null)} ?? [repo 
     )
     const result = spawnSync(
       process.execPath,
-      ["scripts/checks/prerequisites.mjs", "contract-images"],
+      [prerequisites, "contract-images"],
       { encoding: "utf8", env: { ...process.env, PATH: dir } },
     )
     const calls = readFileSync(log, "utf8").trim().split("\n")
@@ -183,11 +187,10 @@ test("the bun prerequisite needs the version of the engines", async () => {
       `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(`${version}\n`)})\n`,
       { mode: 0o755 },
     )
-    return spawnSync(
-      process.execPath,
-      ["scripts/checks/prerequisites.mjs", "bun"],
-      { encoding: "utf8", env: { ...process.env, PATH: dir } },
-    )
+    return spawnSync(process.execPath, [prerequisites, "bun"], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: dir },
+    })
   }
   try {
     const older = run("1.4.2")
@@ -236,10 +239,8 @@ done
     )
     const bin = join(dir, "checkout/.tools/bin")
     const cache = join(dir, "cache")
-    const module = new URL(
-      "../checks/prerequisites/zoekt.mjs",
-      import.meta.url,
-    ).href
+    const module = new URL("../checks/prerequisites/zoekt.mjs", import.meta.url)
+      .href
     const run = () =>
       new Promise((resolve) => {
         const child = spawn(
@@ -288,18 +289,14 @@ process.stdout.write(env.PATH.split(":")[0])`,
 })
 
 test("postgres: with no Postgres at the address, the error names pnpm dev:infra", () => {
-  const result = spawnSync(
-    process.execPath,
-    ["scripts/checks/prerequisites.mjs", "postgres"],
-    {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        // Port 9 (discard): nothing listens on it.
-        DATABASE_URL: "postgresql://ctxpipe_app:ctxpipe@127.0.0.1:9/ctxpipe",
-      },
+  const result = spawnSync(process.execPath, [prerequisites, "postgres"], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      // Port 9 (discard): nothing listens on it.
+      DATABASE_URL: "postgresql://ctxpipe_app:ctxpipe@127.0.0.1:9/ctxpipe",
     },
-  )
+  })
   assert.equal(result.status, 1)
   assert.match(
     result.stdout,
@@ -315,7 +312,8 @@ test("postgres: without DATABASE_URL, the database is the one of this checkout o
   const { join } = await import("node:path")
   const dir = mkdtempSync(join(tmpdir(), "prerequisite-database-"))
   try {
-    const git = (...args) => spawnSync("git", args, { cwd: dir, encoding: "utf8" })
+    const git = (...args) =>
+      spawnSync("git", args, { cwd: dir, encoding: "utf8" })
     const main = join(dir, "main")
     spawnSync("git", ["init", "-q", "-b", "main", main])
     spawnSync("git", ["-C", main, "commit", "-q", "--allow-empty", "-m", "x"], {
@@ -327,7 +325,16 @@ test("postgres: without DATABASE_URL, the database is the one of this checkout o
         GIT_COMMITTER_EMAIL: "t@example.com",
       },
     })
-    git("-C", main, "worktree", "add", "-q", "-b", "Feature/Fast.Check", join(dir, "linked"))
+    git(
+      "-C",
+      main,
+      "worktree",
+      "add",
+      "-q",
+      "-b",
+      "Feature/Fast.Check",
+      join(dir, "linked"),
+    )
     assert.equal(
       databaseUrl({}, main),
       "postgresql://ctxpipe_app:ctxpipe@localhost:5433/ctxpipe",
@@ -388,11 +395,10 @@ test("auth-secret: the runner gets the test AUTH_SECRET of CI from the process o
 // unref(), so a call to it threw in the result handler, and the run waited
 // forever for a prerequisite.
 test("a run under Bun gets the result of a prerequisite and exits", () => {
-  const result = spawnSync(
-    "bun",
-    ["scripts/checks/prerequisites.mjs", "auth-secret"],
-    { encoding: "utf8", timeout: 30_000 },
-  )
+  const result = spawnSync("bun", [prerequisites, "auth-secret"], {
+    encoding: "utf8",
+    timeout: 30_000,
+  })
   assert.equal(result.error, undefined)
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout, "ready auth-secret\n")
