@@ -219,6 +219,8 @@ function observeUnderHost(
       env: { ...process.env, CTXPIPE_MEMORY_CAPTURE_DEBUG: "1" },
     },
   )
+  // A failed entry (for example, no bun on the PATH) shows its stderr here.
+  expect(run.status, run.stderr).toBe(0)
   expect(run.stdout).toBe("")
   return JSON.parse(run.stderr.trim().split("\n").pop() ?? "{}") as Record<
     string,
