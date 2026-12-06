@@ -279,7 +279,7 @@ WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/codesearch/package.json apps/codesearch/package.json
-# The runtime stage leaves apps/backend/certs in /app. pnpm 11 refuses a frozen
+# The runtime stage leaves apps/backend/certs in /app. pnpm refuses a frozen
 # install of every importer when apps/backend exists without its package.json,
 # so install only codesearch and the root (the trace code of scripts/checks).
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \

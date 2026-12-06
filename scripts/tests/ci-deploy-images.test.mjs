@@ -267,9 +267,6 @@ test("a change to the cost job's source builds only its image", async () => {
 // dependency graph.
 const rootLockfile = readFileSync(join(root, "pnpm-lock.yaml"), "utf8")
 const envDocument = /^---\n[\s\S]*?\n---\n/.exec(rootLockfile)?.[0]
-const { packageManager } = JSON.parse(
-  readFileSync(join(root, "package.json"), "utf8"),
-)
 
 // A pnpm workspace with the image packages, each with one dependency, and its
 // lockfile with the given integrity of codesearch's dependency. With `pnpm12`,
@@ -312,7 +309,10 @@ function workspace(codesearchIntegrity, { pnpm12 = false } = {}) {
     "package.json": JSON.stringify({
       name: "fixture",
       private: true,
-      packageManager: pnpm12 ? packageManager : "pnpm@10.12.1",
+      packageManager: pnpm12
+        ? JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+            .packageManager
+        : "pnpm@10.12.1",
     }),
     "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
     "turbo.json": "{}\n",
@@ -381,16 +381,32 @@ test("without a working turbo, a lockfile change builds every image that install
   }
 })
 
-test("turbo is the lockfile's platform binary, checked against its sha512 integrity", async () => {
+// The turbo platform package of this host: its folder name and package name.
+function turboPackage() {
   const os = { darwin: "darwin", linux: "linux", win32: "windows" }[
     process.platform
   ]
   const arch = { arm64: "arm64", x64: "64" }[process.arch]
-  const name = `@turbo/${os}-${arch}`
+  return { platform: `${os}-${arch}`, name: `@turbo/${os}-${arch}` }
+}
+
+// Runs `run` with no TURBO_BIN, so that turboBinary downloads turbo.
+async function withoutTurboBin(run) {
+  const turbo = process.env.TURBO_BIN
+  delete process.env.TURBO_BIN
+  try {
+    await run()
+  } finally {
+    process.env.TURBO_BIN = turbo
+  }
+}
+
+test("turbo is the lockfile's platform binary, checked against its sha512 integrity", async () => {
+  const { platform, name } = turboPackage()
   const dir = mkdtempSync(join(tmpdir(), "turbo-registry-"))
-  mkdirSync(join(dir, `${os}-${arch}`, "bin"), { recursive: true })
-  writeFileSync(join(dir, `${os}-${arch}`, "bin", "turbo"), "#!/bin/sh\n")
-  execFileSync("tar", ["-czf", "turbo.tgz", `${os}-${arch}`], { cwd: dir })
+  mkdirSync(join(dir, platform, "bin"), { recursive: true })
+  writeFileSync(join(dir, platform, "bin", "turbo"), "#!/bin/sh\n")
+  execFileSync("tar", ["-czf", "turbo.tgz", platform], { cwd: dir })
   const tarball = readFileSync(join(dir, "turbo.tgz"))
   const integrity = `sha512-${createHash("sha512").update(tarball).digest("base64")}`
   const lockfile = (entry) =>
@@ -400,14 +416,12 @@ test("turbo is the lockfile's platform binary, checked against its sha512 integr
     )
   server.use(
     http.get(
-      `https://registry.npmjs.org/${name}/-/${os}-${arch}-9.9.9.tgz`,
+      `https://registry.npmjs.org/${name}/-/${platform}-9.9.9.tgz`,
       () => HttpResponse.arrayBuffer(tarball),
     ),
   )
   const work = () => mkdtempSync(join(tmpdir(), "turbo-work-"))
-  const turbo = process.env.TURBO_BIN
-  delete process.env.TURBO_BIN
-  try {
+  await withoutTurboBin(async () => {
     lockfile(
       `\n  '${name}@9.9.9':\n    resolution: {integrity: ${integrity}}\n`,
     )
@@ -419,17 +433,11 @@ test("turbo is the lockfile's platform binary, checked against its sha512 integr
     await assert.rejects(turboBinary(dir, work()), /integrity/)
     lockfile("")
     await assert.rejects(turboBinary(dir, work()), /resolves no/)
-  } finally {
-    process.env.TURBO_BIN = turbo
-  }
+  })
 })
 
 test("turbo comes from the dependency graph of this repo's pnpm 12 lockfile, after its env document", async () => {
-  const os = { darwin: "darwin", linux: "linux", win32: "windows" }[
-    process.platform
-  ]
-  const arch = { arm64: "arm64", x64: "64" }[process.arch]
-  const name = `@turbo/${os}-${arch}`
+  const { platform, name } = turboPackage()
   const version = new RegExp(`^ {2}'${name}@(\\d+\\.\\d+\\.\\d+)':$`, "m").exec(
     rootLockfile.slice(envDocument.length),
   )?.[1]
@@ -437,25 +445,21 @@ test("turbo comes from the dependency graph of this repo's pnpm 12 lockfile, aft
   let fetched = 0
   server.use(
     http.get(
-      `https://registry.npmjs.org/${name}/-/${os}-${arch}-${version}.tgz`,
+      `https://registry.npmjs.org/${name}/-/${platform}-${version}.tgz`,
       () => {
         fetched++
         return HttpResponse.arrayBuffer(Buffer.from("not the tarball"))
       },
     ),
   )
-  const turbo = process.env.TURBO_BIN
-  delete process.env.TURBO_BIN
-  try {
-    // The entry is found and its integrity is checked: a wrong tarball fails.
-    await assert.rejects(
+  // The entry is found and its integrity is checked: a wrong tarball fails.
+  await withoutTurboBin(() =>
+    assert.rejects(
       turboBinary(root, mkdtempSync(join(tmpdir(), "turbo-work-"))),
       /integrity/,
-    )
-    assert.equal(fetched, 1)
-  } finally {
-    process.env.TURBO_BIN = turbo
-  }
+    ),
+  )
+  assert.equal(fetched, 1)
 })
 
 test("a change to the deploy workflow or to this plan builds every image", async () => {

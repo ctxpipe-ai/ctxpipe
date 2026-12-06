@@ -31,7 +31,7 @@ FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa
 WORKDIR /app
 ENV CI=true
 # This stage has the node_modules of the deps stage but no workspace files. Do
-# not let pnpm 11 install again before the build (verifyDepsBeforeRun).
+# not let pnpm install again before the build (verifyDepsBeforeRun).
 ENV PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false
 RUN npm install -g --allow-scripts=pnpm pnpm@12.24.0
 COPY --from=deps /app/node_modules ./node_modules
