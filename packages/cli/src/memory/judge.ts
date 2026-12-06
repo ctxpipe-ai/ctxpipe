@@ -538,6 +538,19 @@ function judgeDir(cwd: string): string {
 }
 
 /**
+ * Stop a running judge of this session before its next call: a prompt of the
+ * session goes to the cues, so its provider route is not the judge's route.
+ */
+export function stopJudge(session: Omit<JudgeSession, "transcript">): void {
+  const key = createHash("sha256")
+    .update(session.sessionId)
+    .digest("hex")
+    .slice(0, 16)
+  const route = join(judgeDir(session.cwd), `${key}.route`)
+  if (existsSync(route)) writeFileSync(route, "")
+}
+
+/**
  * The files of a session's judge in the inbox: the lock, the state (the
  * judged count, and the spend for a person who checks the cost), and the
  * route of the latest prompt. The inbox ignores itself before any write.

@@ -521,15 +521,33 @@ describe("memory/judge run", () => {
       t.answer,
       line({ id: "m1", class: "task", quote: "", rule: "" }),
     )
-    const routeFile = join(t.repo, ".ai", "memory", "events", "judge")
-    mkdirSync(routeFile, { recursive: true })
+    const judgeDir = join(t.repo, ".ai", "memory", "events", "judge")
+    mkdirSync(judgeDir, { recursive: true })
     const key = createHash("sha256").update("s-8").digest("hex").slice(0, 16)
-    writeFileSync(join(routeFile, `${key}.route`), "another-route")
+    writeFileSync(join(judgeDir, `${key}.route`), "another-route")
     await runJudge({ sessionId: "s-8", transcript: t.transcript, cwd: t.repo })
     expect(existsSync(t.calls)).toBe(false)
     expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
       "the provider route of the host login changed or is missing",
     ])
+  })
+
+  it("stops a running judge when a later prompt of the session goes to the cues", () => {
+    const t = setup()
+    writeFileSync(t.transcript, claudeTranscript([user("Fix the build.")]))
+    const payload = {
+      prompt: "Next step, please.",
+      session_id: "s-9",
+      transcript_path: t.transcript,
+      cwd: t.repo,
+    }
+    const dir = join(t.repo, ".ai", "memory", "events", "judge")
+    mkdirSync(dir, { recursive: true })
+    const key = createHash("sha256").update("s-9").digest("hex").slice(0, 16)
+    writeFileSync(join(dir, `${key}.route`), "the-old-route")
+    // A resume with a settings file: the prompt goes to the cues.
+    observeUnderHost(t, payload, ["--settings", "./bedrock.json"])
+    expect(readFileSync(join(dir, `${key}.route`), "utf8")).toBe("")
   })
 
   it("records a failure of the host CLI for memory doctor and does not throw", async () => {

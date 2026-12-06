@@ -8,7 +8,7 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
-import { type JudgeSession, judgeRoute } from "./judge.js"
+import { type JudgeSession, judgeRoute, stopJudge } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
 
 export { resolveRepoRoot } from "./paths.js"
@@ -452,6 +452,7 @@ export function observeCapture(opts: {
   if (transcript) {
     return { wrote: false, judge: { sessionId, transcript, cwd: repoRoot } }
   }
+  if (opts.host === "claude") stopJudge({ sessionId, cwd: repoRoot })
 
   const redacted = redactText(prompt)
   const c = classifyText(redacted.text, opts.host)
