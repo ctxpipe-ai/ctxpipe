@@ -14,7 +14,9 @@
  *
  * The runner reads only the config object, the tarball and its own work
  * folder, and it writes only through the PUT URLs. It holds no git command:
- * git stays in the broker. It never logs a URL of the config.
+ * git stays in the broker. It never logs a URL of the config, and it writes
+ * no runner file into the checkout. Its process is not dumpable, so a job
+ * cannot read its env or its memory.
  */
 import { randomUUID } from "node:crypto"
 import { createWriteStream, openAsBlob } from "node:fs"
@@ -53,6 +55,7 @@ import {
   indexRunReportSchema,
   shardTarballEntry,
 } from "./contract.js"
+import { makeProcessNotDumpable } from "./notDumpable.js"
 import { startRunnerTelemetry } from "./telemetry.js"
 
 /**
@@ -81,6 +84,8 @@ export async function runIndexSandbox(input: {
     })
     return 1
   }
+  // Before any job starts: no job reads the env or the memory of the runner.
+  makeProcessNotDumpable()
   let config: IndexRunConfig
   try {
     config = await readConfig(

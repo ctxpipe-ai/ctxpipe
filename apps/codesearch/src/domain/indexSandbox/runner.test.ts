@@ -480,4 +480,47 @@ describe("the runner of an index run", () => {
       await server.stop()
     }
   })
+
+  it(
+    "hides the env and the memory of the runner from a process of its uid",
+    { timeout: 60_000 },
+    async () => {
+      const module = fileURLToPath(new URL("./notDumpable.ts", import.meta.url))
+      const read = async (notDumpable: boolean) => {
+        // The runner holds the config URL in its env.
+        const holder = spawn(
+          "bun",
+          [
+            "-e",
+            `${notDumpable ? `(await import(${JSON.stringify(module)})).makeProcessNotDumpable();` : ""} console.log("ready"); setTimeout(() => {}, 30_000)`,
+          ],
+          {
+            uid: RUNNER_UID,
+            gid: RUNNER_UID,
+            env: { PATH: process.env.PATH, RUNNER_MARK: "config-url-mark" },
+            stdio: ["ignore", "pipe", "inherit"],
+          },
+        )
+        try {
+          await new Promise<void>((ready) =>
+            holder.stdout.once("data", () => ready()),
+          )
+          // A job: another process of the same uid.
+          return ["environ", "mem"].map(
+            (file) =>
+              spawnSync(
+                "sh",
+                ["-c", `head -c 1 /proc/${holder.pid}/${file} > /dev/null`],
+                { uid: RUNNER_UID, gid: RUNNER_UID },
+              ).status,
+          )
+        } finally {
+          holder.kill("SIGKILL")
+        }
+      }
+      // The control: a dumpable process gives its env to the same uid.
+      expect((await read(false))[0]).toBe(0)
+      expect(await read(true)).toEqual([1, 1])
+    },
+  )
 })
