@@ -256,7 +256,6 @@
   "apps/ui/src/routes/[.]notion.setup.tsx": ["NOTION_SETUP_RESULT_KEY"],
   "apps/ui/src/routes/onboarding.tsx": ["FINISH_ERROR"],
   "packages/cli/src/auth.ts": ["KEYRING_SERVICE"],
-  "packages/cli/src/memory/capture.ts": ["SUMMARY_BATCH"],
   "packages/cli/src/memory/seed.ts": ["GITIGNORE_EVENTS_BLOCK"],
   "packages/cli/src/ui.ts": ["PIXEL_MARK", "PIXEL_PIPE"],
   "scripts/ci/check-test-policy.mjs": ["GATE0"]

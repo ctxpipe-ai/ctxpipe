@@ -62,10 +62,13 @@ memory keeps those lessons:
    linked worktree, so that a removed worktree does not lose them. They stay on
    your machine. That folder is gitignored.
 2. **The agent decides, when you ask.** Ask an agent to review the memory
-   candidates. It lists them with `memory capture summary`, writes the ones worth
+   candidates. It lists them with `memory capture digest`, writes the ones worth
    keeping into the right file (for example `lessons-learned.md`, or a new
-   decision record), and discards the rest. No hook interrupts a turn to ask for
-   this. Hooks never write lasting memory themselves.
+   decision record), and discards the rest. It decides each line by your
+   repository's decision records and your earlier answers, and it does not ask
+   you about the lines. It lists each line that it adds to your own instructions
+   file. No hook interrupts a turn to ask for this. Hooks never write lasting
+   memory themselves.
 3. **You commit it with the work.** Memory changes go in the same commit and pull
    request as the code they came from. `memory status` and `memory doctor` list
    the memory files that are not committed yet.

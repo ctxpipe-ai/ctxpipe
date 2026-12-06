@@ -413,10 +413,10 @@ export function isMachineText(prompt: string): boolean {
     // A comment that a tracker app relays: its first line names the comment
     // and its author, and the text follows.
     /^\s*New comment (?:on|by|from)\b[^\n]*:\s*\n/i.test(prompt) ||
-    // The text that `memory capture summary` prints; an agent may echo it.
+    // The text that `memory capture digest` prints; an agent may echo it.
     /Memory candidates \(/i.test(prompt) ||
     // A capture command or a capture skill call; a rule about capture is not upkeep.
-    /\bmemory capture (promote|dismiss|summary|observe|finalize)\b|memory-capture\.sh|\/capture-(adr|lesson|glossary|decision)\b/i.test(
+    /\bmemory capture (promote|dismiss|summary|digest|judge|observe|finalize)\b|memory-capture\.sh|\/capture-(adr|lesson|glossary|decision)\b/i.test(
       prompt,
     )
   )
@@ -530,19 +530,26 @@ export function appendCandidate(
   return true
 }
 
-type SummaryCandidate = {
+/** One ready line of the digest. */
+type DigestLine = {
   candidateId: string
-  kind: string
+  /** `repo` or `personal`; a cue candidate of a repository kind is `repo`. */
+  class: "repo" | "personal"
+  /** The judge's one-line rule, or the excerpt of a cue candidate. */
+  rule: string
+  /** The person's own words. */
+  quote: string
+  scope: string
   destination: string
-  excerpt: string
+  sessionId: string
+  /** The local date when capture wrote the candidate (YYYY-MM-DD). */
+  date: string
 }
 
-type CaptureSummary = {
+type CaptureDigest = {
   message: string
-  /** The first SUMMARY_BATCH open candidates. */
-  candidates: SummaryCandidate[]
-  /** All open candidates: not promoted, not dismissed, from a person's prompt. */
-  open: number
+  /** Each open candidate: not promoted, not dismissed, from a person's prompt. */
+  lines: DigestLine[]
   parseErrors: number
 }
 
@@ -567,8 +574,6 @@ function readCandidates(repoRoot: string): {
     .filter((x): x is Record<string, unknown> => x !== null)
   return { candidates, parseErrors }
 }
-
-const SUMMARY_BATCH = 8
 
 /** Terminal states of a candidate. A candidate in neither list is open. */
 type CandidateLifecycleState = {
@@ -657,12 +662,38 @@ export function openCandidates(repoRoot: string): {
   }
 }
 
+/** The capture skill for each repository kind of a candidate. */
+function captureSkill(kind: string): string {
+  if (kind === "decision") return "the capture-adr skill"
+  if (kind === "glossary") return "the capture-glossary skill"
+  if (kind === "lesson") return "the capture-lesson skill"
+  // A judged rule can be a convention or a decision.
+  return "the capture-lesson skill, or capture-adr for a decision"
+}
+
+/** What a line of each class says: its scope, and where it goes. */
+const DIGEST_CLASS = {
+  repo: {
+    scope: "this repository",
+    to: (c: Record<string, unknown>) =>
+      `.ai/memory with ${captureSkill(String(c.kind ?? ""))}`,
+  },
+  personal: {
+    scope: "every project of the person",
+    to: (c: Record<string, unknown>) =>
+      `${String(c.destination ?? "")}, as one short line`,
+  },
+}
+
 /**
- * The inbox review that `memory capture summary` prints on request. No hook
- * shows it: a Stop hook that continued the turn with it cost 82% of the memory
- * tokens and almost never produced memory (ADR-024).
+ * The digest of the inbox that `memory capture digest` (and `summary`)
+ * prints on request: each open candidate as one ready line, and the rule for
+ * the agent that reviews it. No hook shows it: a Stop hook that continued the
+ * turn with it cost 82% of the memory tokens and almost never produced
+ * memory (ADR-024). A judged candidate holds a rule and a quote; a cue
+ * candidate shows its excerpt as both.
  */
-export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
+export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
   const { candidates: open, parseErrors } = openCandidates(
     resolveRepoRoot(opts.cwd),
   )
@@ -673,44 +704,56 @@ export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
   if (open.length === 0) {
     return {
       message: ["No open memory candidates.", ...parseWarnings].join("\n"),
-      candidates: [],
-      open: 0,
+      lines: [],
       parseErrors,
     }
   }
-  const listed: SummaryCandidate[] = open.slice(0, SUMMARY_BATCH).map((c) => ({
-    candidateId: String(c.candidateId ?? ""),
-    kind: String(c.kind ?? ""),
-    destination: String(c.destination ?? ""),
-    excerpt: String(c.excerpt ?? "").slice(0, 220),
-  }))
-  const showing =
-    listed.length < open.length ? `, showing ${listed.length}` : ""
-  const lines = [
-    `Memory candidates (${open.length} open${showing}).`,
-    ...listed.map(
-      (c, i) =>
-        `${i + 1}. [${c.kind}] ${c.candidateId} → ${c.destination}: ${c.excerpt.replace(/\n/g, " ")}`,
+  const oneLine = (value: unknown, max: number) =>
+    String(value ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, max)
+  const lines: DigestLine[] = open.map((c) => {
+    const cls = c.kind === "personal" ? "personal" : "repo"
+    // The whole quote: the promoted text comes from it.
+    const quote = oneLine(c.excerpt, Infinity)
+    const created = new Date(String(c.createdAt ?? ""))
+    return {
+      candidateId: String(c.candidateId ?? ""),
+      class: cls,
+      rule: oneLine(c.rule, 200) || quote,
+      quote,
+      scope: DIGEST_CLASS[cls].scope,
+      destination: DIGEST_CLASS[cls].to(c),
+      sessionId: String(c.sessionId ?? "unknown"),
+      date: Number.isNaN(created.getTime())
+        ? "unknown"
+        : created.toLocaleDateString("en-CA"),
+    }
+  })
+  const message = [
+    `Memory candidates (${open.length} open).`,
+    ...lines.map(
+      (l) =>
+        `- ${l.candidateId} | rule: ${l.rule} | quote: "${l.quote}" | class: ${l.class} | scope: ${l.scope} | to: ${l.destination} | session: ${l.sessionId} | ${l.date}`,
     ),
-    ...(listed.some((c) => c.kind !== "personal")
+    "Review each line yourself. Never ask the person about a line.",
+    "Promote a line only when its quote states a lasting rule by the repository's ADRs and the person's earlier answers. Otherwise dismiss it.",
+    "Write the promoted text from the quote, not from the rule: the rule is only a hint.",
+    ...(lines.some((l) => l.class === "repo")
       ? [
-          "Promote only a lasting rule. Write a repository rule with a capture skill, and update the matching index.md.",
+          "A repo line goes to .ai/memory with the skill that it names. Update the matching index.md.",
         ]
       : []),
-    ...(listed.some((c) => c.kind === "personal")
+    ...(lines.some((l) => l.class === "personal")
       ? [
-          "A [personal] candidate is a preference of the person, not a rule of the repository. Add it as one short line to the file that it names. Never add it to .ai/memory. If the file already has that line, dismiss the candidate.",
+          "A personal line goes as one short line to the file that it names, never to .ai/memory. If the file already has that line, dismiss it. In your report, list each line that you added to that file.",
         ]
       : []),
-    "Then run `memory capture promote <id>`, and `memory capture dismiss <id>` for the rest.",
+    "Then run `memory capture promote <id>` for each promoted line, and `memory capture dismiss <id>` for the rest.",
     ...parseWarnings,
-  ]
-  return {
-    message: lines.join("\n"),
-    candidates: listed,
-    open: open.length,
-    parseErrors,
-  }
+  ].join("\n")
+  return { message, lines, parseErrors }
 }
 
 export function readStdinJson(): Promise<Record<string, unknown>> {
