@@ -101,6 +101,7 @@ function searchedFiles(
       (file) =>
         file &&
         typeof file === "object" &&
+        typeof file.RepositoryID === "number" &&
         repoIds.includes(file.RepositoryID) &&
         !hasGitSegment(String(file.FileName)),
     )

@@ -67,8 +67,8 @@ async function readShardRepositories(
       if (ranges === 0) throw new Error(`${path}: unknown section kind ${kind}`)
       const first = { off: reader.u32(), sz: reader.u32() }
       if (ranges === 2) reader.skip(8)
-      // Zoekt reads the entries in sequence and skips an entry whose kind is
-      // not the kind of its section, so the broker and Zoekt read the same
+      // Zoekt reads the entries in sequence. It skips an entry whose kind is
+      // not the kind of its section. Thus the broker and Zoekt read the same
       // section only when each tag occurs once and the two metadata sections
       // are simple sections, as Zoekt writes them.
       if (
