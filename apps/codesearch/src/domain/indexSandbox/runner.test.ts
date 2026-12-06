@@ -280,6 +280,25 @@ function runEntry(input: {
   )
 }
 
+/**
+ * The processes that run this command line (`/proc`). A zombie runs no code,
+ * and it has no command line left.
+ */
+function processesRunning(command: string): number[] {
+  const found: number[] = []
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue
+    try {
+      const cmdline = readFileSync(`/proc/${entry}/cmdline`, "utf8")
+      if (cmdline.split("\0").join(" ").trim() === command)
+        found.push(Number(entry))
+    } catch {
+      // The process ended between the listing and the read.
+    }
+  }
+  return found
+}
+
 /** The members of a tarball: their type letter and name (`tar -tv`). */
 function tarMembers(tarball: string): { type: string; name: string }[] {
   const listing = spawnSync("tar", ["-tvf", tarball], { encoding: "utf8" })
@@ -621,6 +640,61 @@ describe("the runner of an index run", () => {
           zeroBlocks: 20,
           zeroEnd: true,
         })
+      } finally {
+        await server.stop()
+      }
+    },
+  )
+
+  it(
+    "ends at once when a job leaves processes behind, with no init that reaps them",
+    { timeout: 300_000 },
+    async () => {
+      // The Gradle wrapper of the checkout, which scip-java runs: it leaves
+      // one process in the group of the job, and one that leaves the group.
+      // Neither holds an output of the job.
+      const dir = join(scratch, "orphans")
+      mkdirSync(join(dir, "src", "main", "java"), { recursive: true })
+      writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'o'\n")
+      writeFileSync(join(dir, "build.gradle"), "apply plugin: 'java'\n")
+      writeFileSync(join(dir, "src", "main", "java", "A.java"), "class A {}\n")
+      writeFileSync(
+        join(dir, "gradlew"),
+        "#!/bin/sh\nsleep 900 > /dev/null 2>&1 &\nsetsid sleep 901 > /dev/null 2>&1 &\nexit 1\n",
+        { mode: 0o755 },
+      )
+      const tarball = join(scratch, "orphans.tar")
+      expect(spawnSync("tar", ["-cf", tarball, "-C", dir, "."]).status).toBe(0)
+
+      const server = await startServer({ checkout: tarball })
+      try {
+        const started = Date.now()
+        const run = await runEntry({ configUrl: server.configUrl })
+        expect(run.code, run.output).toBe(INDEX_SANDBOX_EXIT_CODE.ok)
+        // The deadline is 15 min away: the run does not wait for it.
+        expect(Date.now() - started).toBeLessThan(60_000)
+        const report = indexRunReportSchema.parse(
+          JSON.parse(bucketObject(server, "/run/report.json").toString()),
+        )
+        expect(report.indexers.map(({ indexer }) => indexer)).toEqual([
+          "java",
+          "zoekt",
+        ])
+        // The runner ended the group of the job: none of its processes runs
+        // (a zombie that no init reaps runs no code). The process that left
+        // the group shows that the wrapper ran; in the task, the VM ends
+        // with the runner.
+        const outOfGroup = processesRunning("sleep 901")
+        try {
+          expect(processesRunning("sleep 900")).toEqual([])
+          expect(outOfGroup).toHaveLength(1)
+        } finally {
+          for (const pid of outOfGroup)
+            spawnSync("kill", ["-9", String(pid)], {
+              uid: RUNNER_UID,
+              gid: RUNNER_UID,
+            })
+        }
       } finally {
         await server.stop()
       }
