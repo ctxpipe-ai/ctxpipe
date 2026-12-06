@@ -4,6 +4,7 @@ The tests write the answers of gitlab.com into the cache folder of the client.
 The client has a budget of 0 requests, so the pull reads only the cache.
 """
 
+import collections
 import hashlib
 import json
 import os
@@ -301,6 +302,35 @@ class ScopeTest(unittest.TestCase):
             jobs_of(SCOPE),
             [("work_items", PATH, None), ("merge_requests", PATH, None), ("epics", "gitlab-org", ["group::gitaly"])],
         )
+
+
+class FreezeTest(unittest.TestCase):
+    def test_a_partial_item_keeps_its_live_state_and_not_a_state_from_its_first_page(self):
+        # Closed in March (a note on the first page), reopened later (a note on
+        # a page that the pull did not read), unchanged since June: open at T.
+        close = {"id": "n1", "body": "closed", "system": True, "internal": False, "createdAt": "2026-03-01T00:00:00Z", "updatedAt": "2026-03-01T00:00:00Z", "author": {"username": "someone"}, "systemNoteMetadata": {"action": "closed"}}
+        page = discussions(0, 1, True, "MzA")
+        page["nodes"][0]["notes"]["nodes"] = [close]
+        item = {
+            "iid": "5",
+            "title": "Move the registry",
+            "description": "The plan.",
+            "state": "opened",
+            "createdAt": "2026-02-01T00:00:00Z",
+            "updatedAt": "2026-06-01T00:00:00Z",
+            "mergedAt": None,
+            "closedAt": None,
+            "discussions": page,
+            "partial_discussions": True,
+            "assignees": {"nodes": []},
+            "reviewers": {"nodes": []},
+            "labels": {"nodes": []},
+        }
+        counts = collections.Counter()
+        frozen = mine_gitlab.freeze_item(item, "merge_requests", PATH, "2026-10-15T00:00:00Z", {}, counts)
+        self.assertEqual((frozen["state"], frozen["title"], frozen["description"]), ("opened", "Move the registry", "The plan."))
+        self.assertEqual(frozen["twin"]["flags"], ["partial_discussions"])
+        self.assertEqual(counts["partial_discussions"], 1)
 
 
 class MinerTest(unittest.TestCase):

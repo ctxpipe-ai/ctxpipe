@@ -770,6 +770,14 @@ def freeze_item(item, kind, home, T, names, counts):
             discussion["notes"]["nodes"] = nodes
             kept.append(discussion)
     discussions["nodes"] = kept
+    if item.get("partial_discussions"):
+        # The item did not change after T (see above), so its live title, state,
+        # description, labels and people are its view at T. Its notes are only
+        # the first page: a later note (a reopen, an edit) is not in them, so
+        # they must not rebuild the state.
+        frozen["twin"] = {"T": T, "flags": ["partial_discussions"]}
+        counts["partial_discussions"] += 1
+        return frozen
     # Description: the body at T.
     live = item.get("description") if kind == "merge_requests" else (widget_of(item, "DESCRIPTION") or {}).get("description")
     text, unknown = description_at(item, live, notes, T)
