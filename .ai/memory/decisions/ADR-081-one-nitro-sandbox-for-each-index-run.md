@@ -1,6 +1,6 @@
 # ADR-081: One Nitro sandbox for each index run
 
-**Status:** Accepted 2026-12-06 | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
+**Status:** Accepted 2026-12-06 (amended 2026-12-06, [CTX-1949](https://linear.app/ctxpipe/issue/CTX-1949): hosted locks the run bucket with an RCP, not a bucket policy) | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
 
 Ticket: [CTX-1937](https://linear.app/ctxpipe/issue/CTX-1937). Epic: [CTX-1858](https://linear.app/ctxpipe/issue/CTX-1858). Evidence (private): [the Nitro probe and the capacity replay](https://linear.app/ctxpipe/document/adr-081-evidence-the-nitro-probe-and-the-capacity-replay-2026-12-06-273df34d779c).
 
@@ -92,9 +92,11 @@ The codesearch query server (the Bun server) and the git broker in it stay trust
   - Each URL is for one object, uses the regional S3 host, and ends with the run deadline. (The S3 gateway endpoint routes only the regional addresses: a URL on the global host timed out in the probe.) The task has no S3 rights.
   - The broker deletes the objects of a run after it reads the output. A lifecycle rule of the bucket deletes each object after one day as a second guard.
   - **The lock of the run bucket.** A presigned URL works only with the rights of its signer, so a principal outside the VPC that reads a URL cannot use it.
-    - Hosted: a resource control policy (RCP) of aws-core denies each object action and each listing of the run bucket to every principal but the broker role, and to each request that does not come from the hosted VPC (`aws:SourceVpc`). It also denies a write of the bucket's policy or ACL to every principal. The run bucket has no bucket policy, and the guard job has no right on the bucket: a guard change merges on the gate, so a bucket policy that it wrote could give the objects to another account of the organization, or remove the lock.
+    - Hosted: a resource control policy (RCP) locks the run bucket. aws-core, the factory machine of the organization policies, holds it (`stacks/org/rcps.ts`, `production-index-runs`).
+    - The RCP denies each object action and each listing of the run bucket to each principal except the broker role (`codesearch-task`). It also denies them to each request that does not come from the hosted VPC (`aws:SourceVpc`). Only an AWS service (ECS) assumes the broker role.
+    - The RCP denies `s3:PutBucketPolicy`, `s3:DeleteBucketPolicy` and `s3:PutBucketAcl` on the run bucket to each principal. The run bucket has no bucket policy.
+    - The guard job of the factory (the only job that changes the guard stacks) has no right on the run bucket. A guard change merges on the gate. A bucket policy that it wrote could give the objects to another account of the organization, or remove the lock.
     - The CDK self-host: no RCP of ours reaches the account of a self-hoster. A bucket policy of the CDK stack refuses each request on the run bucket that does not come through the S3 endpoint of the task subnet or the S3 endpoint of the broker's subnets (`aws:SourceVpce`).
-    - Changed 2026-12-06 (CTX-1949): hosted uses the RCP in place of the bucket policy.
   - **Who can read the config URL.** A reader of the URL who also has a run in the task subnet could fetch the config of another run there. Thus:
     - Each role of the account except the broker role gets an explicit deny of `ecs:DescribeTasks` on the tasks of the index cluster, the read-only audit role too. No EventBridge rule forwards the task events of the index cluster.
     - The CloudTrail record of `RunTask` holds the overrides, so the URL too. Each role of the account except a break-glass role gets an explicit deny of `cloudtrail:LookupEvents` and of reads of the trail log objects, in each account that holds them.
@@ -218,6 +220,7 @@ For each runtime, in the release test of that runtime: the traps of the probe (I
 
 - Hosted: from the sandbox, these give a timeout: the internet, the private address of the NAT instance, an RFC 1918 address outside the VPC CIDR, the collector ports other than the intake port, and a service of the app subnets.
 - Hosted and CDK: through its S3 endpoint, a run reaches no app bucket, and a presigned PUT URL to a bucket of another account is refused. A presigned URL of a run, used from outside the VPC, is refused. The config URL of one run, replayed from another run after the start marker, gives 404. A role other than the broker role gets `AccessDenied` for `ecs:DescribeTasks` on the index cluster, and a role other than the break-glass role gets `AccessDenied` for `cloudtrail:LookupEvents` and for a trail log object. A start marker that is already there (412) stops the run and raises the alarm. A run-task call of the broker role with a `taskRoleArn` override (also with the execution role ARN) is refused or never made.
+- Hosted: a role other than the broker role, from inside the hosted VPC, gets `AccessDenied` for an object and for a listing of the run bucket. `s3:PutBucketPolicy`, `s3:DeleteBucketPolicy` and `s3:PutBucketAcl` on the run bucket give `AccessDenied`, also to the guard role and the deploy role.
 - Hosted and CDK: a lookup of a name under a test-controlled domain reaches the resolver. The trap records the path that this ADR accepts, so that the audits and the self-hosters see it.
 - Hosted: a record that the sandbox sends with another service name, environment, organization attribute, trace id, span name or log body arrives with the fixed service name and environment, `ctxpipe.source=index-sandbox`, a span name from the fixed list, and the rest under `untrusted.`.
 - Compose: the run container has no network interface except loopback, no capability, and a non-root user. The narrow runner refuses a mount outside its run root and a run id whose folder exists. codesearch refuses an output file that is a symlink or a FIFO, and the read does not block.
