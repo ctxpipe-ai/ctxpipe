@@ -18,6 +18,7 @@ import {
   type ScipIndexerId,
 } from "../indexing/detectLanguages.js"
 import {
+  SCIP_FAILURE_CLASSES,
   SCIP_GAPS,
   type ScipFailure,
   type ScipIssue,
@@ -192,13 +193,7 @@ const failure = z.discriminatedUnion("class", [
     exitCode: z.number().int().min(0).max(255),
   }),
   z.strictObject({
-    class: z.enum([
-      "memory",
-      "did_not_start",
-      "no_index",
-      "empty_index",
-      "other",
-    ]),
+    class: z.enum(SCIP_FAILURE_CLASSES),
   }),
 ]) satisfies z.ZodType<ScipFailure>
 
@@ -242,16 +237,6 @@ const reportEntry = z
     "A failed SCIP step has a failure class, and only a failed step has one",
   )
 
-/** The count of the skips of the steps of a report. */
-function reportSkips(
-  indexers: ReadonlyArray<{ skips?: Partial<Record<string, number>> }>,
-): number {
-  let sum = 0
-  for (const { skips } of indexers)
-    for (const times of Object.values(skips ?? {})) sum += times ?? 0
-  return sum
-}
-
 /**
  * The skips of a step that fit in `left`, the part of the budget of the
  * report that the steps before it did not use, in the order of the skip
@@ -291,10 +276,12 @@ export const indexRunReportSchema = z
       report.indexers.length,
     "A report has each step once",
   )
-  .refine(
-    (report) => reportSkips(report.indexers) <= INDEX_RUN_REPORT_MAX_SKIPS,
-    `A report counts at most ${INDEX_RUN_REPORT_MAX_SKIPS} skips`,
-  )
+  .refine((report) => {
+    let skips = 0
+    for (const entry of report.indexers)
+      for (const times of Object.values(entry.skips ?? {})) skips += times ?? 0
+    return skips <= INDEX_RUN_REPORT_MAX_SKIPS
+  }, `A report counts at most ${INDEX_RUN_REPORT_MAX_SKIPS} skips`)
 
 export type IndexRunReport = z.infer<typeof indexRunReportSchema>
 

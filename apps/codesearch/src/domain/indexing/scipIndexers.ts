@@ -1197,9 +1197,16 @@ export function scipIssueText(
  */
 export type ScipFailure =
   | { class: "exit"; exitCode: number }
-  | {
-      class: "memory" | "did_not_start" | "no_index" | "empty_index" | "other"
-    }
+  | { class: (typeof SCIP_FAILURE_CLASSES)[number] }
+
+/** The classes of a failure with no exit code. */
+export const SCIP_FAILURE_CLASSES = [
+  "memory",
+  "did_not_start",
+  "no_index",
+  "empty_index",
+  "other",
+] as const
 
 /**
  * The class of the error of a failed indexer run, with the patterns of the
