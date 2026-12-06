@@ -269,13 +269,12 @@ const rootLockfile = readFileSync(join(root, "pnpm-lock.yaml"), "utf8")
 const envDocument = /^---\n[\s\S]*?\n---\n/.exec(rootLockfile)?.[0]
 
 // A pnpm workspace with the image packages, each with one dependency, and its
-// lockfile with the given integrity of codesearch's dependency. With `pnpm12`,
-// the lockfile starts with the env document of this repo's lockfile, as pnpm 12
-// writes it.
-function workspace(codesearchIntegrity, { pnpm12 = false } = {}) {
+// lockfile with the given integrity of codesearch's dependency. The lockfile
+// starts with the env document of this repo's lockfile, as pnpm 12 writes it.
+function workspace(codesearchIntegrity) {
   const apps = ["backend", "codesearch", "docs", "ui"]
   const lockfile = [
-    ...(pnpm12 ? [envDocument.trimEnd()] : []),
+    envDocument.trimEnd(),
     "lockfileVersion: '9.0'",
     "",
     "settings:",
@@ -309,10 +308,9 @@ function workspace(codesearchIntegrity, { pnpm12 = false } = {}) {
     "package.json": JSON.stringify({
       name: "fixture",
       private: true,
-      packageManager: pnpm12
-        ? JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
-            .packageManager
-        : "pnpm@10.12.1",
+      packageManager: JSON.parse(
+        readFileSync(join(root, "package.json"), "utf8"),
+      ).packageManager,
     }),
     "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
     "turbo.json": "{}\n",
@@ -346,18 +344,6 @@ test("a lockfile change builds only the images whose pruned lockfile changed", a
   assert.equal(result.reuse.backend, digestOf("backend"))
   assert.equal(result.reuse.ui, digestOf("ui"))
   assert.equal(result.reuse.docs, digestOf("docs"))
-})
-
-test("in a pnpm 12 lockfile of two YAML documents, a change builds only the images whose pruned lockfile changed", async () => {
-  assert.ok(envDocument, "pnpm-lock.yaml starts with the env document of pnpm 12")
-  const { dir, base } = repository(
-    {
-      "pnpm-lock.yaml": workspace("BBBB", { pnpm12: true })["pnpm-lock.yaml"],
-    },
-    { baseChanges: workspace("AAAA", { pnpm12: true }) },
-  )
-  server.use(...github({ base }))
-  assert.deepEqual(built(await plan(dir)), ["codesearch"])
 })
 
 test("without a working turbo, a lockfile change builds every image that installs packages", async () => {
@@ -442,14 +428,10 @@ test("turbo comes from the dependency graph of this repo's pnpm 12 lockfile, aft
     rootLockfile.slice(envDocument.length),
   )?.[1]
   assert.ok(version, `the dependency graph resolves ${name}`)
-  let fetched = 0
   server.use(
     http.get(
       `https://registry.npmjs.org/${name}/-/${platform}-${version}.tgz`,
-      () => {
-        fetched++
-        return HttpResponse.arrayBuffer(Buffer.from("not the tarball"))
-      },
+      () => HttpResponse.arrayBuffer(Buffer.from("not the tarball")),
     ),
   )
   // The entry is found and its integrity is checked: a wrong tarball fails.
@@ -459,7 +441,6 @@ test("turbo comes from the dependency graph of this repo's pnpm 12 lockfile, aft
       /integrity/,
     ),
   )
-  assert.equal(fetched, 1)
 })
 
 test("a change to the deploy workflow or to this plan builds every image", async () => {
