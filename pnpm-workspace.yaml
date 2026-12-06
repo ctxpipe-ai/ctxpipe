@@ -42,9 +42,9 @@ allowBuilds:
   sharp: false
   ssh2: false
 
-# pnpm 11 runs an install before `pnpm run` when node_modules is out of date.
-# CI and the Docker builds install with --filter and --prod, so keep the pnpm 10
-# behavior.
+# pnpm (since 11) runs an install before `pnpm run` when node_modules is out of
+# date. CI and the Docker builds install with --filter and --prod, so keep the
+# pnpm 10 behavior.
 verifyDepsBeforeRun: false
 
 overrides:

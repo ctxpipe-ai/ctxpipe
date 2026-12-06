@@ -119,7 +119,7 @@ FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS deps
 WORKDIR /app
 ENV CI=true
-RUN npm install -g pnpm@11.28.13
+RUN npm install -g --allow-scripts=pnpm pnpm@12.24.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/codesearch/package.json apps/codesearch/package.json
@@ -285,12 +285,12 @@ RUN cd /tmp/maven-seed \
   && JAVA_TOOL_OPTIONS=-Duser.home=/opt/maven-seed scip-java index --output /tmp/maven-seed.scip \
   && test -d /opt/maven-seed/.m2/repository \
   && rm -rf /tmp/maven-seed /tmp/maven-seed.scip
-RUN npm install -g pnpm@11.28.13
+RUN npm install -g --allow-scripts=pnpm pnpm@12.24.0
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/codesearch/package.json apps/codesearch/package.json
-# The runtime stage leaves apps/backend/certs in /app. pnpm 11 refuses a frozen
+# The runtime stage leaves apps/backend/certs in /app. pnpm refuses a frozen
 # install of every importer when apps/backend exists without its package.json,
 # so install only codesearch and the root (the trace code of scripts/checks).
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
