@@ -221,11 +221,15 @@ class Puller:
         for discussion in discussions["nodes"]:
             self.complete_notes(discussion, pages)
 
-    def work_item(self, node):
+    def work_item(self, node, closure=None):
+        """Complete and save a work item. `closure`: see `closure_item`."""
         path = node["namespace"]["fullPath"]
         pages = Pages(MAX_ITEM_PAGES)
         for widget in node["widgets"]:
             if widget["type"] == "NOTES" and "discussions" in widget:
+                if closure == "light":
+                    node["partial_discussions"] = more_pages(widget["discussions"])
+                    continue
 
                 def more(after):
                     data = self.query(MORE_WORK_ITEM_DISCUSSIONS, path=path, iid=node["iid"], after=after)
@@ -237,7 +241,7 @@ class Puller:
             if widget and len(widget[field]["nodes"]) >= 100:
                 widget[field]["nodes"] = self.all_relations(path, node["iid"], MORE_RELATIONS % (widget_type, field, fields), field, pages)
         kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
-        self.save(kind, path, node)
+        self.save(kind, path, node, closure)
 
     def all_relations(self, path, iid, text, field, pages):
         nodes, after = [], None
@@ -249,18 +253,25 @@ class Puller:
             if not after:
                 return nodes
 
-    def merge_request(self, path, node):
+    def merge_request(self, path, node, closure=None):
+        """Complete and save a merge request. `closure`: see `closure_item`."""
+
         def more(after):
             return self.query(MORE_MR_DISCUSSIONS, path=path, iid=node["iid"], after=after)["project"]["mergeRequest"]["discussions"]
 
-        self.complete_discussions(node["discussions"], more, Pages(MAX_ITEM_PAGES))
-        self.save("merge_requests", path, node)
+        if closure == "light":
+            node["partial_discussions"] = more_pages(node["discussions"])
+        else:
+            self.complete_discussions(node["discussions"], more, Pages(MAX_ITEM_PAGES))
+        self.save("merge_requests", path, node, closure)
 
-    def save(self, kind, path, node):
+    def save(self, kind, path, node, closure=None):
         target = self.out / "raw" / "items" / kind / path.replace("/", "__") / f"{node['iid']}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         # The mark of this anonymous-only pull: the confidential step hides an item without it.
-        target.write_text(json.dumps({**node, "anonymous": True}, indent=1))
+        # A closure item has the mark `closure`: it is never a source of the closure.
+        marks = {"anonymous": True, **({"closure": True} if closure else {})}
+        target.write_text(json.dumps({**node, **marks}, indent=1))
 
     def run_list(self, job, since, until, scope):
         """The items of one list of the scope: created after `created_after`
@@ -285,6 +296,21 @@ class Puller:
         return count
 
 
+def more_pages(discussions):
+    """True when a discussions page, or the notes page of one of its
+    discussions, has a next page."""
+    return discussions["pageInfo"]["hasNextPage"] or any(d["notes"]["pageInfo"]["hasNextPage"] for d in discussions["nodes"])
+
+
+def closure_item(node, T):
+    """How the closure keeps a linked item: "full" (each page) when it changed
+    after T, because the freeze needs its notes after T to undo them; else
+    "light": the answer by iid only (the first 30 discussions), with
+    `partial_discussions` when more pages exist. An item with no change after T
+    has the same state now as at T."""
+    return "full" if node["updatedAt"] > T else "light"
+
+
 def texts_of(node):
     """The texts of an item that can hold a reference: its description, its
     notes, and the URLs of its parent, children and linked items."""
@@ -306,8 +332,10 @@ def texts_of(node):
 
 
 def missing_references(out, scope):
-    """The references of the pulled items to an item of a scoped project or of
-    the epic group that the pull did not get: {(kind, path): {iid}}."""
+    """The references of the list items updated after T (the source of the
+    trails) to an item of a scoped project or of the epic group that the pull
+    did not get: {(kind, path): {iid}}. One hop: a closure item is never a
+    source, so a later run does not follow its links."""
     from gitlab_refs import refs
 
     items = Path(out) / "raw" / "items"
@@ -318,7 +346,8 @@ def missing_references(out, scope):
         node = json.loads(path.read_text())
         home = home_of(node)
         have.add((kind, home, int(node["iid"])))
-        texts.append(("\n".join(texts_of(node)), home, kind == "epic"))
+        if not node.get("closure") and node["updatedAt"] > scope["T"]:
+            texts.append(("\n".join(texts_of(node)), home, kind == "epic"))
     scoped = {p["path"] for p in scope["projects"]}
     wanted = collections.defaultdict(set)
     for text, home, is_group in texts:
@@ -349,11 +378,11 @@ def pull_closure(puller, scope):
                 for node in dig(puller.query(MERGE_REQUESTS_BY_IID, path=path, iids=iids), "project", "mergeRequests")["nodes"]:
                     # A reference does not bring back a merge request that the scope leaves out.
                     if login(node) != scope["exclude_author"]:
-                        puller.merge_request(path, node)
+                        puller.merge_request(path, node, closure_item(node, scope["T"]))
             else:
                 text, root = (GROUP_WORK_ITEMS_BY_IID, "group") if kind == "epic" else (PROJECT_WORK_ITEMS_BY_IID, "project")
                 for node in dig(puller.query(text, path=path, iids=iids), root, "workItems")["nodes"]:
-                    puller.work_item(node)
+                    puller.work_item(node, closure_item(node, scope["T"]))
         except Exception as error:
             puller.errors.append((job, error))
             print("error", job, error, file=sys.stderr, flush=True)
@@ -710,6 +739,10 @@ def freeze_item(item, kind, home, T, names, counts):
         # The confidential step found the item hidden from the public.
         counts["confidential items (left out)"] += 1
         return None
+    if item.get("partial_discussions") and item["updatedAt"] > T:
+        # The view at T needs each note after T; a partial item lacks some.
+        counts["partial items changed after T (left out)"] += 1
+        return None
     frozen = json.loads(json.dumps(item))
     discussions = notes_of(frozen)
     notes = sorted((n for d in discussions["nodes"] for n in d["notes"]["nodes"]), key=lambda n: n["createdAt"])
@@ -825,6 +858,8 @@ def freeze(out, T, names):
             counts[f"{kind}: created after T"] += 1
             continue
         counts[f"{kind}: frozen"] += 1
+        if frozen.get("partial_discussions"):
+            counts[f"partial discussions (first 30 only): {home}"] += 1
         target = out / "raw" / "frozen" / path.relative_to(items)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(frozen, indent=1))
