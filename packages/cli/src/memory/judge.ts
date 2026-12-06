@@ -310,10 +310,28 @@ export function judgeRoute(
  * It runs the same entry as this process (the CLI, or the in-repo hook entry)
  * with `memory capture judge`.
  */
-export function startJudge(session: JudgeSession): void {
-  // The route of the session's latest prompt: a judge of an older route stops.
+export function startJudge(
+  session: JudgeSession & {
+    /** The prompt of the hook; the transcript can hold it already. */
+    prompt: string
+  },
+): void {
   const files = sessionFiles(session)
-  writeFileSync(files.route, providerRoute()?.id ?? "")
+  const route = providerRoute()?.id ?? ""
+  const before = existsSync(files.route)
+    ? readFileSync(files.route, "utf8")
+    : null
+  if (before !== route) {
+    // The earlier messages of the session went to another route, or to a
+    // route that capture did not see: they count as judged, so that the judge
+    // never sends them to a route that did not get them.
+    const said = personMessages(readFileSync(session.transcript, "utf8"))
+    const judged =
+      said.at(-1)?.text === session.prompt ? said.length - 1 : said.length
+    writeFileSync(files.state, JSON.stringify({ judged }))
+  }
+  // The route of the session's latest prompt: a judge of an older route stops.
+  writeFileSync(files.route, route)
   const child = spawn(
     process.execPath,
     [
@@ -329,7 +347,19 @@ export function startJudge(session: JudgeSession): void {
     ],
     { cwd: session.cwd, detached: true, stdio: "ignore" },
   )
-  child.on("error", () => undefined)
+  child.on("error", (err) => {
+    try {
+      writeFileSync(
+        files.failure,
+        JSON.stringify({
+          at: new Date().toISOString(),
+          error: `the judge did not start: ${redactText(err.message, 200).text}`,
+        }),
+      )
+    } catch {
+      // fail-open
+    }
+  })
   child.unref()
 }
 
@@ -567,14 +597,14 @@ function sessionPaths(dir: string, sessionId: string) {
 /**
  * Stop a running judge of this session before its next call: a prompt of the
  * session goes to the cues, so its provider route is not the judge's route.
+ * A later judge of the session skips the messages before that prompt.
  */
 export function stopJudge(session: Omit<JudgeSession, "transcript">): void {
-  const { route } = sessionPaths(judgeDir(session.cwd), session.sessionId)
-  if (existsSync(route)) writeFileSync(route, "")
+  writeFileSync(sessionFiles(session).route, "")
 }
 
 /** The session's judge files. The inbox ignores itself before any write. */
-function sessionFiles(session: JudgeSession) {
+function sessionFiles(session: Omit<JudgeSession, "transcript">) {
   const dir = join(ensureEventsDir(session.cwd), "judge")
   mkdirSync(dir, { recursive: true })
   return sessionPaths(dir, session.sessionId)
@@ -633,7 +663,14 @@ export async function runJudge(session: JudgeSession): Promise<void> {
             host: "claude",
           })
         })
-        writeFileSync(statePath, JSON.stringify({ judged: judged + count }))
+        // A later prompt on another route can have moved the count on.
+        const now = readJson(statePath).judged
+        writeFileSync(
+          statePath,
+          JSON.stringify({
+            judged: Math.max(judged + count, typeof now === "number" ? now : 0),
+          }),
+        )
         if (count < batch.length) {
           throw new Error("the model gave no row for a message")
         }

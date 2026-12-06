@@ -192,6 +192,9 @@ function observeUnderHost(
   payload: Record<string, unknown>,
   hostFlags: string[] = [],
 ): Record<string, unknown> {
+  // An idle transcript: a judge that the hook starts ends at once, and no
+  // judge process waits after the test.
+  if (typeof payload.transcript_path === "string") idle(payload.transcript_path)
   const run = spawnSync(
     "sh",
     [
@@ -256,7 +259,8 @@ describe("memory/judge run", () => {
       }),
     )
     const payload = {
-      prompt: "From now on, never use the shared runner.",
+      // The transcript can hold the prompt of the hook already.
+      prompt: "We never use sleep retries in this repo.",
       session_id: "s-1",
       transcript_path: t.transcript,
       cwd: t.repo,
@@ -265,7 +269,12 @@ describe("memory/judge run", () => {
       observeUnderHost(t, payload, ["--settings", '{"fastMode":false}']),
     ).toEqual({
       wrote: false,
-      judge: { sessionId: "s-1", transcript: t.transcript, cwd: t.repo },
+      judge: {
+        sessionId: "s-1",
+        transcript: t.transcript,
+        cwd: t.repo,
+        prompt: "We never use sleep retries in this repo.",
+      },
     })
     for (let i = 0; i < 50 && candidates(t.repo).length === 0; i += 1) {
       await new Promise((r) => setTimeout(r, 100))
@@ -615,6 +624,33 @@ describe("memory/judge run", () => {
     expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
       "the provider route of the host login changed or is missing",
     ])
+  })
+
+  it("skips the earlier messages of a session whose route changed, or that it did not see", () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      claudeTranscript([user("Use the gateway."), user("Fix the build.")]),
+    )
+    const payload = {
+      prompt: "Next step, please.",
+      session_id: "s-13",
+      transcript_path: t.transcript,
+      cwd: t.repo,
+    }
+    const dir = join(t.repo, ".ai", "memory", "events", "judge")
+    const key = createHash("sha256").update("s-13").digest("hex").slice(0, 16)
+    // A prompt on the cues first, then one on the judge's route.
+    observeUnderHost(
+      t,
+      { ...payload, prompt: "From now on, never use the cache." },
+      ["--settings", "./bedrock.json"],
+    )
+    expect(readFileSync(join(dir, `${key}.route`), "utf8")).toBe("")
+    expect(observeUnderHost(t, payload).judge).toBeDefined()
+    expect(JSON.parse(readFileSync(join(dir, `${key}.json`), "utf8"))).toEqual({
+      judged: 2,
+    })
   })
 
   it("stops a running judge when a later prompt of the session goes to the cues", () => {

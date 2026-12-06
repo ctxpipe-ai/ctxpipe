@@ -376,7 +376,7 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
 type ObserveResult = {
   wrote: boolean
   /** The session whose judge the hook starts, instead of the cues. */
-  judge?: JudgeSession
+  judge?: JudgeSession & { prompt: string }
 }
 
 function isJsonObject(text: string): boolean {
@@ -464,7 +464,10 @@ export function observeCapture(opts: {
   // candidate: the judge reads this prompt from the transcript (ADR-024).
   const transcript = judgeRoute(opts.host, opts.payload, repoRoot)
   if (transcript) {
-    return { wrote: false, judge: { sessionId, transcript, cwd: repoRoot } }
+    return {
+      wrote: false,
+      judge: { sessionId, transcript, cwd: repoRoot, prompt },
+    }
   }
   if (opts.host === "claude") stopJudge({ sessionId, cwd: repoRoot })
 
