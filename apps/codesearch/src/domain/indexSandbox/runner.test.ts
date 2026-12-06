@@ -39,8 +39,7 @@ import {
 // The runner of an index run (ADR-081), end to end in the codesearch image:
 // the entry of the task as a non-root uid with Bun, the real indexers and
 // zoekt-index, the jobs with no wrapper, and the uploads. The runner is a
-// separate process, so the bucket and the OTLP intake are a real HTTP server
-// on loopback (msw cannot reach another process). The same checkout then
+// separate process, so the bucket is a real HTTP server on loopback (msw cannot reach another process). The same checkout then
 // goes through today's path (the checkout sandbox, as root), and each SCIP
 // shard must hold the same documents and symbols.
 
@@ -145,7 +144,7 @@ type Recorded = {
   body: Buffer
 }
 
-/** The bucket of the run and the OTLP intake, on loopback. */
+/** The bucket of the run, on loopback. It records each request. */
 async function startServer(
   options: {
     markerThere?: boolean
@@ -181,8 +180,6 @@ async function startServer(
         }
         objects.set(path, body)
         res.end()
-      } else if (req.method === "POST" && path.startsWith("/v1/")) {
-        res.end("{}")
       } else {
         res.statusCode = 404
         res.end()
@@ -246,6 +243,7 @@ function bucketObject(
 /** Starts the entry of the task with Bun, as `uid`, and gives its exit code. */
 function runEntry(input: {
   configUrl: string
+  /** An OTLP endpoint in the env of the runner, which it must not use. */
   otlpEndpoint?: string
   uid?: number
   workDir?: string
@@ -554,34 +552,12 @@ describe("the runner of an index run", () => {
           await rm(out, { recursive: true, force: true })
         }
 
-        // OTLP: spans and logs, each with the run id, and no URL of the run.
-        const otlp = server.requests.filter(({ path }) =>
-          path.startsWith("/v1/"),
-        )
-        expect(new Set(otlp.map(({ path }) => path))).toEqual(
-          new Set(["/v1/traces", "/v1/logs"]),
-        )
-        for (const { body } of otlp) {
-          expect(body.toString()).toContain(server.runId)
-          expect(body.toString()).not.toContain("X-Amz-Signature")
-          expect(body.toString()).not.toContain("/run/")
-        }
-        const traces = otlp
-          .filter(({ path }) => path === "/v1/traces")
-          .map(({ body }) => body.toString())
-          .join("\n")
-        for (const name of [
-          "index_run",
-          "index_run.start_marker",
-          "index_run.download",
-          "index_run.extract",
-          "index_run.detect",
-          "index_run.indexer",
-          "index_run.zoekt",
-          "index_run.package",
-          "index_run.upload",
-        ])
-          expect(traces).toContain(`"${name}"`)
+        // The runner sends nothing but the requests of its presigned URLs:
+        // no telemetry (the broker reports the run from its report), also
+        // with an OTLP endpoint in its env.
+        expect(
+          server.requests.map(({ method, path }) => `${method} ${path}`),
+        ).toEqual(runRequests.map(({ method, path }) => `${method} ${path}`))
       } finally {
         await server.stop()
       }

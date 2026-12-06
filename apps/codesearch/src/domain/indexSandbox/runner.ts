@@ -17,6 +17,11 @@
  * git stays in the broker. It never logs a URL of the config, and it writes
  * no runner file into the checkout. Its process is not dumpable, so a job
  * cannot read its env or its memory.
+ *
+ * It sends no telemetry: the only connections of the run are the presigned
+ * URLs. The run report carries the outcome and the time of each step, and
+ * the broker reports the run from it, as on each runtime. Its logs go to
+ * stdout only.
  */
 import { createWriteStream, openAsBlob } from "node:fs"
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
@@ -25,9 +30,9 @@ import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import type { ReadableStream as WebReadableStream } from "node:stream/web"
 
-import { type Span, SpanStatusCode, trace } from "@opentelemetry/api"
+import { initLogger } from "evlog"
 
-import { log } from "../../observability/logger.js"
+import { codesearchLogRedact, log } from "../../observability/logger.js"
 import { runBrokerCommand } from "../../utils/brokerSpawn.js"
 import { childArgv } from "../indexing/childArgv.js"
 import { detectLanguages } from "../indexing/detectLanguages.js"
@@ -57,7 +62,6 @@ import {
 } from "./contract.js"
 import { makeProcessNotDumpable } from "./notDumpable.js"
 import { runTaskJob } from "./taskJobs.js"
-import { startRunnerTelemetry } from "./telemetry.js"
 
 /**
  * The repository of the run inside the VM: the folder names of the checkout
@@ -75,6 +79,11 @@ export async function runIndexSandbox(input: {
   configSchema?: typeof indexRunConfigSchema
 }): Promise<number> {
   const startMs = performance.now()
+  initLogger({
+    env: { service: "codesearch-index-runner" },
+    pretty: false,
+    redact: codesearchLogRedact,
+  })
   if (process.getuid?.() === 0) {
     log.error({
       step: "codesearch.index_run.root_refused",
@@ -111,15 +120,8 @@ export async function runIndexSandbox(input: {
   // The jobs end 60 s before the deadline, so that the uploads fit.
   const jobsEndMs = deadlineMs - 60_000
   useSandboxRunner((job) => runTaskJob(job, jobsEndMs))
-  const telemetry = startRunnerTelemetry({
-    endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
-    runId: config.runId,
-  })
   try {
-    return await phase("index_run", (span) => {
-      span.setAttribute("index_run.id", config.runId)
-      return runIndexRun({ config, workDir: input.workDir, startMs })
-    })
+    return await runIndexRun({ config, workDir: input.workDir, startMs })
   } catch (error) {
     log.error({
       step: "codesearch.index_run.failed",
@@ -127,12 +129,6 @@ export async function runIndexSandbox(input: {
     })
     return 1
   } finally {
-    // The deadline holds through the export: a slow intake gets what is
-    // left of the run time, at most 10 s.
-    await Promise.race([
-      telemetry.shutdown(),
-      new Promise((done) => setTimeout(done, 10_000).unref()),
-    ])
     clearTimeout(hardStop)
   }
 }
@@ -174,21 +170,18 @@ async function runIndexRun(input: {
   startMs: number
 }): Promise<number> {
   const { config, workDir } = input
-  const taken = await phase("index_run.start_marker", async () => {
-    const response = await request(
-      "start marker PUT",
-      config.startMarker.putUrl,
-      {
-        method: "PUT",
-        headers: { "If-None-Match": "*" },
-        body: new Uint8Array(),
-      },
-      [412],
-    )
-    await response.body?.cancel()
-    return response.status === 412
-  })
-  if (taken) {
+  const marker = await request(
+    "start marker PUT",
+    config.startMarker.putUrl,
+    {
+      method: "PUT",
+      headers: { "If-None-Match": "*" },
+      body: new Uint8Array(),
+    },
+    [412],
+  )
+  await marker.body?.cancel()
+  if (marker.status === 412) {
     log.error({
       step: "codesearch.index_run.start_marker_taken",
       message: "The start marker was there: no indexer runs",
@@ -197,31 +190,25 @@ async function runIndexRun(input: {
   }
 
   const tarball = join(workDir, "checkout.tar")
-  await phase("index_run.download", async () => {
-    const response = await request("tarball GET", config.tarball.getUrl, {
-      method: "GET",
-    })
-    if (!response.body) throw new Error("The tarball GET gave no body")
-    await pipeline(
-      Readable.fromWeb(response.body as unknown as WebReadableStream),
-      createWriteStream(tarball, { flags: "wx" }),
-    )
+  const download = await request("tarball GET", config.tarball.getUrl, {
+    method: "GET",
   })
+  if (!download.body) throw new Error("The tarball GET gave no body")
+  await pipeline(
+    Readable.fromWeb(download.body as unknown as WebReadableStream),
+    createWriteStream(tarball, { flags: "wx" }),
+  )
   const checkoutPath = repoCheckoutPath(
     RUN_REPOSITORY.orgId,
     RUN_REPOSITORY.repoId,
   )
-  await phase("index_run.extract", async () => {
-    await mkdir(checkoutPath, { recursive: true })
-    await runBrokerCommand(
-      ["tar", "-xf", tarball, "--no-same-owner"],
-      checkoutPath,
-    )
-    await rm(tarball)
-  })
-  const languages = await phase("index_run.detect", () =>
-    detectLanguages(checkoutPath),
+  await mkdir(checkoutPath, { recursive: true })
+  await runBrokerCommand(
+    ["tar", "-xf", tarball, "--no-same-owner"],
+    checkoutPath,
   )
+  await rm(tarball)
+  const languages = await detectLanguages(checkoutPath)
 
   const entries: IndexRunReport["indexers"] = []
   const members: { name: string; path: string }[] = []
@@ -232,8 +219,7 @@ async function runIndexRun(input: {
       indexer,
     )
     const started = performance.now()
-    const outcome = await phase("index_run.indexer", async (span) => {
-      span.setAttribute("index_run.indexer", indexer)
+    const outcome = await (async () => {
       try {
         const result = await runScipIndexer({
           ...RUN_REPOSITORY,
@@ -253,14 +239,12 @@ async function runIndexRun(input: {
         })
         return { outcome: "failed" as const }
       }
-    })
+    })()
     entries.push({ indexer, ...outcome, durationMs: elapsedMs(started) })
   }
 
   const zoektStarted = performance.now()
-  const zoekt = await phase("index_run.zoekt", () =>
-    runZoekt({ config, workDir, checkoutPath }),
-  )
+  const zoekt = await runZoekt({ config, workDir, checkoutPath })
   if (zoekt.outcome === "indexed") members.push(...zoekt.members)
   entries.push({
     indexer: "zoekt",
@@ -270,9 +254,7 @@ async function runIndexRun(input: {
   })
 
   const shardTarball = join(workDir, "shards.tar")
-  await phase("index_run.package", () =>
-    writeShardTarball(members, join(workDir, "out"), shardTarball),
-  )
+  await writeShardTarball(members, join(workDir, "out"), shardTarball)
   const report = indexRunReportSchema.parse({
     version: 1,
     runId: config.runId,
@@ -282,15 +264,13 @@ async function runIndexRun(input: {
   const reportBody = new TextEncoder().encode(JSON.stringify(report))
   if (reportBody.length > INDEX_RUN_REPORT_MAX_BYTES)
     throw new Error("The run report is larger than the broker reads")
-  await phase("index_run.upload", async () => {
-    await request("shards PUT", config.outputs.shards.putUrl, {
-      method: "PUT",
-      body: await openAsBlob(shardTarball),
-    })
-    await request("report PUT", config.outputs.report.putUrl, {
-      method: "PUT",
-      body: reportBody,
-    })
+  await request("shards PUT", config.outputs.shards.putUrl, {
+    method: "PUT",
+    body: await openAsBlob(shardTarball),
+  })
+  await request("report PUT", config.outputs.report.putUrl, {
+    method: "PUT",
+    body: reportBody,
   })
   log.info({ step: "codesearch.index_run.done", ...report })
   return INDEX_SANDBOX_EXIT_CODE.ok
@@ -437,25 +417,6 @@ async function request(
     throw new Error(`The ${what} gave HTTP ${response.status}`)
   }
   return response
-}
-
-/** Runs `fn` in a span of the fixed list of runner phase names. */
-function phase<T>(name: string, fn: (span: Span) => Promise<T>): Promise<T> {
-  return trace
-    .getTracer("codesearch-index-runner")
-    .startActiveSpan(name, async (span) => {
-      try {
-        return await fn(span)
-      } catch (error) {
-        span.setStatus({
-          code: SpanStatusCode.ERROR,
-          message: errorMessage(error),
-        })
-        throw error
-      } finally {
-        span.end()
-      }
-    })
 }
 
 function elapsedMs(startMs: number): number {
