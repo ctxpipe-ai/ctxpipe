@@ -723,16 +723,18 @@ export async function writeMergedScipIndex(
   await mkdir(dirname(outputPath), { recursive: true })
   const temporaryPath = `${outputPath}.${randomUUID()}.tmp`
   try {
-    const result =
-      shardPaths.length === 0
-        ? await writeFile(
-            temporaryPath,
-            encodeScipIndex({ documents: [], externalSymbols: [] }),
-          ).then(() => ({ droppedDocuments: 0 }))
-        : await mergeScipShardFiles(shardPaths, temporaryPath, {
-            dedupe: false,
-            checkoutPath,
-          })
+    let result = { droppedDocuments: 0 }
+    if (shardPaths.length === 0) {
+      await writeFile(
+        temporaryPath,
+        encodeScipIndex({ documents: [], externalSymbols: [] }),
+      )
+    } else {
+      result = await mergeScipShardFiles(shardPaths, temporaryPath, {
+        dedupe: false,
+        checkoutPath,
+      })
+    }
     await rename(temporaryPath, outputPath)
     return result
   } finally {

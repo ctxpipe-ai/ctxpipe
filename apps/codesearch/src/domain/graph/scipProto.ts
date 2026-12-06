@@ -1,5 +1,5 @@
 import { open, realpath } from "node:fs/promises"
-import { relative, resolve, sep } from "node:path"
+import { isAbsolute, relative, resolve, sep } from "node:path"
 
 import { parse, Reader, Writer } from "protobufjs"
 
@@ -164,14 +164,15 @@ function firstString(message: Uint8Array): string | undefined {
 
 /**
  * True when a document path stays inside the checkout and outside `.git`:
- * the path text does not climb out or have a `.git` segment, and the real
- * path of an existing file obeys the same rules.
+ * the path text is relative, does not climb out or have a `.git` segment,
+ * and the real path of an existing file obeys the same rules.
  */
 async function documentInsideCheckout(
   checkoutPath: string,
   realCheckoutPath: string,
   relativePath: string,
 ): Promise<boolean> {
+  if (isAbsolute(relativePath)) return false
   const inside = (root: string, path: string) =>
     path === root || path.startsWith(`${root}${sep}`)
   const root = resolve(checkoutPath)

@@ -212,6 +212,7 @@ describe("publishMergedScipIndex", () => {
           { relativePath: "pkg/main.go" },
           { relativePath: cacheFile },
           { relativePath: "/usr/local/go/src/fmt/print.go" },
+          { relativePath: join(checkoutPath, "pkg", "main.go") },
         ],
         externalSymbols: [],
       }),
@@ -246,7 +247,7 @@ describe("publishMergedScipIndex", () => {
     expect(emitted).toContainEqual(
       expect.objectContaining({
         step: "codesearch.index.scip.documents_dropped",
-        documents: 2,
+        documents: 3,
       }),
     )
   })
