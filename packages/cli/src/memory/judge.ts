@@ -342,10 +342,15 @@ export function startJudge(
     // never sends them to a route that did not get them.
     const raw = readFileSync(session.transcript, "utf8")
     const said = personMessages(raw)
-    const current = said.at(-1)?.text === session.prompt ? said.at(-1) : null
+    const lines = jsonLines(raw).length
+    // The transcript can hold the prompt already, as its last line. A message
+    // with the same text before that is an earlier prompt.
+    const last = said.at(-1)
+    const current =
+      last?.text === session.prompt && last.line === lines - 1 ? last : null
     // `firstLine`: the transcript line where this route starts. A message, a
     // reply or a task before it does not go to this route.
-    const firstLine = current ? current.line : jsonLines(raw).length
+    const firstLine = current ? current.line : lines
     writeFileSync(
       files.state,
       JSON.stringify({

@@ -198,21 +198,20 @@ function observeUnderHost(
   t: ReturnType<typeof setup>,
   payload: Record<string, unknown>,
   hostFlags: string[] = [],
+  // The CLI by default; the in-repo hook runs the hook entry with bun.
+  entry: string[] = [
+    process.execPath,
+    BIN,
+    ...["memory", "capture", "observe", "--host", "claude"],
+    ...["--event", "UserPromptSubmit"],
+  ],
 ): Record<string, unknown> {
   // An idle transcript: a judge that the hook starts ends at once, and no
   // judge process waits after the test.
   if (typeof payload.transcript_path === "string") idle(payload.transcript_path)
   const run = spawnSync(
     "sh",
-    [
-      join(t.root, "host", "claude"),
-      ...hostFlags,
-      "--",
-      process.execPath,
-      BIN,
-      ...["memory", "capture", "observe", "--host", "claude"],
-      ...["--event", "UserPromptSubmit"],
-    ],
+    [join(t.root, "host", "claude"), ...hostFlags, "--", ...entry],
     {
       cwd: t.repo,
       input: line(payload),
@@ -285,6 +284,76 @@ describe("memory/judge run", () => {
     expect(candidates(t.repo).map((c) => [c.kind, c.rule])).toEqual([
       ["repo", "Never use sleep-based retries."],
     ])
+  })
+
+  it("starts the judge from the in-repo hook entry too", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      claudeTranscript([user("We never use sleep retries in this repo.")]),
+    )
+    writeFileSync(
+      t.answer,
+      line({
+        id: "m1",
+        class: "repo",
+        quote: "We never use sleep retries in this repo",
+        rule: "Never use sleep-based retries.",
+      }),
+    )
+    const hook = join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../src/memory/observe-hook.ts",
+    )
+    expect(
+      observeUnderHost(
+        t,
+        {
+          prompt: "We never use sleep retries in this repo.",
+          session_id: "s-16",
+          transcript_path: t.transcript,
+          cwd: t.repo,
+        },
+        [],
+        ["bun", hook, "--host", "claude", "--event", "UserPromptSubmit"],
+      ),
+    ).toEqual({ wrote: false, judge: true })
+    for (let i = 0; i < 50 && candidates(t.repo).length === 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    expect(candidates(t.repo).map((c) => c.rule)).toEqual([
+      "Never use sleep-based retries.",
+    ])
+  })
+
+  it("does not take an earlier prompt with the same text as the current one", () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      claudeTranscript([user("go on"), assistant("The old private reply.")]),
+    )
+    // The hook runs before the transcript holds the new "go on".
+    expect(
+      observeUnderHost(t, {
+        prompt: "go on",
+        session_id: "s-17",
+        transcript_path: t.transcript,
+        cwd: t.repo,
+      }).judge,
+    ).toBe(true)
+    const key = createHash("sha256").update("s-17").digest("hex").slice(0, 16)
+    const state = join(
+      t.repo,
+      ".ai",
+      "memory",
+      "events",
+      "judge",
+      `${key}.json`,
+    )
+    expect(JSON.parse(readFileSync(state, "utf8"))).toEqual({
+      judged: 1,
+      firstLine: 2,
+    })
   })
 
   it("uses the cues when the judge cannot show the provider route of the session", () => {
