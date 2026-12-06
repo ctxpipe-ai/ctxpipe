@@ -1,6 +1,6 @@
 # ADR-081: One Nitro sandbox for each index run
 
-**Status:** Accepted 2026-12-06 | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
+**Status:** Accepted 2026-12-06 (amended 2026-12-06, [CTX-1949](https://linear.app/ctxpipe/issue/CTX-1949): the CTO drops the CloudTrail denies; no bucket policy on hosted; no OTLP from the sandbox, the broker emits the run report) | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
 
 Ticket: [CTX-1937](https://linear.app/ctxpipe/issue/CTX-1937). Epic: [CTX-1858](https://linear.app/ctxpipe/issue/CTX-1858). Evidence (private): [the Nitro probe and the capacity replay](https://linear.app/ctxpipe/document/adr-081-evidence-the-nitro-probe-and-the-capacity-replay-2026-12-06-273df34d779c).
 
@@ -38,7 +38,7 @@ The root cause is the shared container. On 2026-12-06 the CTO dropped the decisi
 
 When the CTO accepted this ADR (2026-12-06), the CTO decided four more points:
 
-5. The task subnet routes out through the NAT instance that hosted already has, with no NAT gateway and no CloudWatch Logs endpoint. The NACL and the security group allow only what the OTLP path and S3 need. Telemetry goes over OTLP to ClickStack, as for each other service.
+5. The task subnet routes out through the NAT instance that hosted already has, with no NAT gateway and no CloudWatch Logs endpoint. The NACL and the security group allow only S3. A run sends no telemetry of its own: it returns its timings and outcomes in the run report, and the broker emits them (amended 2026-12-06, see decision 3).
 6. Git stays out of the sandbox. The package managers stay offline by default (the CTO's decision of 2026-12-01). Downloads are a separate option for a later decision.
 7. Capacity is one small instance that is always on, plus autoscaled m8g.xlarge instances above it.
 8. In the CDK, the query server stays on Fargate. Only the index runs leave Fargate.
@@ -87,15 +87,17 @@ The codesearch query server (the Bun server) and the git broker in it stay trust
   - The runner issue confirms that the isolated mode accepts these settings. If the mode refuses one, the runner issue records the refusal and the VM stays the boundary.
 - **Data in and out:**
   - The broker makes the checkout tarball from the commit (no `.git`, no hooks) and puts it in the bucket of the index runs.
-  - It gives the task one presigned GET URL for a config object. Run-task overrides hold at most 8,192 characters, and one presigned URL with a session token is about 1.5 KB. The config URL ends 5 minutes after the task is created (a cold start takes about 129 s). A reader of the task description (`ecs:DescribeTasks`) or of the `RunTask` record in CloudTrail can see it, so the bucket policy below makes it useless outside the VPC.
+  - It gives the task one presigned GET URL for a config object. Run-task overrides hold at most 8,192 characters, and one presigned URL with a session token is about 1.5 KB. The config URL ends 5 minutes after the task is created (a cold start takes about 129 s). A reader of the task description (`ecs:DescribeTasks`) or of the `RunTask` record in CloudTrail can see it, so the lock of the run bucket below makes it useless outside the VPC.
   - The config object holds the presigned GET URL of the tarball, the presigned PUT URLs of the shards and the run report, and a random run id. It holds no trace context of the broker.
   - Each URL is for one object, uses the regional S3 host, and ends with the run deadline. (The S3 gateway endpoint routes only the regional addresses: a URL on the global host timed out in the probe.) The task has no S3 rights.
   - The broker deletes the objects of a run after it reads the output. A lifecycle rule of the bucket deletes each object after one day as a second guard.
-  - **The bucket policy** refuses each request on the run bucket that does not come through the S3 endpoint of the task subnet or the S3 endpoint of the broker's subnets (`aws:SourceVpce`). A presigned URL works only with the rights of its signer, so a principal outside the VPC that reads a URL cannot use it.
+  - **The lock of the run bucket.** A presigned URL works only with the rights of its signer, so a principal outside the VPC that reads a URL cannot use it.
+    - Hosted (amended 2026-12-06): the run bucket has no bucket policy. It is private, and only the broker role has S3 rights on it. The broker role has an explicit deny of each request on the run bucket that does not come through one of the two S3 endpoints (`aws:SourceVpce`). These are the S3 endpoint of the task subnet and the S3 endpoint of the broker's subnets. There is no resource control policy and no bucket policy of the guard job.
+    - The CDK self-host: a bucket policy of its stack refuses each request on the run bucket that does not come through the two S3 endpoints (`aws:SourceVpce`).
   - **Who can read the config URL.** A reader of the URL who also has a run in the task subnet could fetch the config of another run there. Thus:
     - Each role of the account except the broker role gets an explicit deny of `ecs:DescribeTasks` on the tasks of the index cluster, the read-only audit role too. No EventBridge rule forwards the task events of the index cluster.
-    - The CloudTrail record of `RunTask` holds the overrides, so the URL too. Each role of the account except a break-glass role gets an explicit deny of `cloudtrail:LookupEvents` and of reads of the trail log objects, in each account that holds them.
-    - The config URL is single-use in effect. The first request of the runner is a conditional PUT (`If-None-Match: *`) of a start marker, and the broker then deletes the config object. If that PUT gives 412, another party was first: the runner stops the run, and the broker marks it failed and raises an alarm.
+    - The CloudTrail record of `RunTask` holds the overrides, so the URL too. There is no CloudTrail deny, no trail-bucket policy and no break-glass reader role (the CTO's decision, 2026-12-06). In production, only the admins can read that record today. A member of the ViewOnly group (empty on 2026-12-06) could read it too. The broker role's `aws:SourceVpce` deny limits the URL to the two S3 endpoints. An S3 gateway endpoint serves only the subnets whose route tables name it: the task subnet and the app subnets. So the URL then works for each workload in the task subnet or the app subnets: our services and the other runs, not a person outside the VPC. It works only before the runner takes the config. The admins can read the run objects directly. Decision 10 tests this for the read-only audit role. The 5-minute expiry of the config URL and the deletion of the config object limit what a reader of the record can do. The 412 alarm below catches only a reader who puts the start marker before the runner.
+    - The config URL is single-use in effect. After the config GET, the first request of the runner is a conditional PUT (`If-None-Match: *`) of a start marker, and the broker then deletes the config object. If that PUT gives 412, another party was first: the runner stops the run, and the broker marks it failed and raises an alarm.
 - **The output is untrusted data.**
   - The broker reads the returned shard tarball with a strict reader. It accepts only regular files with the expected names, with a size limit for each file and for the whole tarball, and no link. It checks each Zoekt shard (the repository id and name in its metadata) as ADR-079 decision 4 does today.
   - The broker reads the run report with a strict schema and a size limit: each skip reason from a closed list, and numbers for the timings. It logs no free text of the report. It decides the result of a run from its own checks of the shards.
@@ -106,34 +108,25 @@ The codesearch query server (the Bun server) and the git broker in it stay trust
 
 - **The task subnet** is a new subnet of the hosted VPC, in the zone of the NAT instance (`Network.natAzId` in `machines/hosted`, factory repo). Its route table sends the S3 prefix list to an S3 gateway endpoint of its own (below), and `0.0.0.0/0` to the NAT instance (a t4g.nano that Agent Vault and AgentCore already use). There is no NAT gateway, no Logs endpoint and no public IPv4.
 - **An S3 gateway endpoint of its own.** The existing S3 gateway endpoint serves the app subnets, and bucket policies can trust it. So the route table of the task subnet gets a second S3 gateway endpoint (free). Its policy allows only `s3:GetObject` and `s3:PutObject` on the bucket of the index runs. Thus a run reaches no app bucket, and no bucket of another account through a presigned URL that the run code brings.
-- **Only S3 and the OTLP intake, through the gates.** The task security group has no inbound rule. Its egress is 443 to the S3 prefix list and the intake port to the collector address. Nothing else passes the security group, except DNS to the VPC resolver (below). The NAT instance does not admit the task subnet. So the route to the NAT instance carries nothing until the downloads option of decision 11 opens both gates.
+- **Only S3, through the gates.** The task security group has no inbound rule. Its egress is 443 to the S3 prefix list only. Nothing else passes the security group, except DNS to the VPC resolver (below). The NAT instance does not admit the task subnet. So the route to the NAT instance carries nothing until the downloads option of decision 11 opens both gates.
 - **Its NACL**, in this order:
-  1. It allows the OTLP intake below: the collector address on the intake port, and the return traffic.
-  2. It drops all private and shared ranges in both directions: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, and each IPv6 range of the VPC (if any) with fc00::/7. These ranges hold the VPC CIDR, peered VPCs, and a Transit Gateway or VPN route.
-  3. It allows the rest (S3 has public addresses).
+  1. It drops all private and shared ranges in both directions: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, and each IPv6 range of the VPC (if any) with fc00::/7. These ranges hold the VPC CIDR, peered VPCs, and a Transit Gateway or VPN route. There is no exception: a run sends no telemetry.
+  2. It allows the rest (S3 has public addresses).
 
   A NACL acts at the subnet edge, and the parent instance, the other tasks and the internal services are in other subnets. The probe proved it: a peer that the task security group allowed was reachable without the NACL and not with it. The private address of the NAT instance stays blocked.
 - **The instance security group** has no inbound rule. The parent instance answered no port in the probe. The instances pull the codesearch image from the hosted ECR through the existing `ecr.api` and `ecr.dkr` endpoints and the S3 gateway endpoint. They reach the ECS control plane through the NAT instance, from their own subnet.
 - **IMDS and the ECS endpoints:** link-local traffic does not go through a security group or a NACL, and the sandbox serves its own surrogates there. With no task role, the credentials endpoint gives 404, and IMDS gave nothing. The task metadata endpoint gives the cluster and the task ARN. This is accepted (no secret).
 - **The VPC resolver stays reachable.** No security group or NACL filters the Amazon DNS server of the VPC. So repository code can look up public names, which can carry data out in the query. A DNS Firewall acts on a whole VPC, and the CTO put the task subnet in the hosted VPC, with its NAT instance (CTO decision 5). ADR-061 decision 16 keeps the AgentCore sandboxes in a VPC of their own for this reason.
   - **What the resolver answers in the hosted VPC:** the public names; the private zone `ctxpipe.internal` (the Cloud Map names of the app services and the ClickHouse node); the private zone `observability.internal` (the collector); the private DNS names of the interface endpoints (`ecr.api`, `ecr.dkr`, `logs`, `secretsmanager`, `bedrock-agentcore`); and the EC2 host names of the VPC.
-  - **No connection to those names.** Each private name resolves to a private address. The NACL drops all private ranges, and the security group allows no private destination, except the one intake port of the collector.
+  - **No connection to those names.** Each private name resolves to a private address. The NACL drops all private ranges, and the security group allows no private destination.
   - **Accepted under CTO decision 1** (2026-12-06: a run may have normal egress; only secrets, credentials and routes to internals or IMDS are forbidden). The data that a run can send out in a query is the checkout of its own repository, which it can already read.
   - A trap records the path (decision 10). This ADR builds no VPC of its own and no DNS Firewall for the runs.
 - **The broker's rights.** The broker may run only the index task definition, on its cluster (an `ecs:cluster` condition). It may pass only the execution role, with `iam:PassedToService` set to `ecs-tasks.amazonaws.com`. The execution role trusts `ecs-tasks.amazonaws.com` too, so IAM alone does not stop a role override. Thus:
   - The broker never sets a `taskRoleArn` or an `executionRoleArn` override. A test of its run-task call checks this.
   - The execution role can only pull the codesearch image from its ECR repository. So a run that got it would get no other right.
-- **Telemetry: an OTLP intake of its own.** Repository code runs in the same VM as the runner, so each record that reaches the intake can be forged. Thus:
-  - The runs send to a new port on the ClickStack collector host (`collector.observability.internal`), with its own pipeline. It is not the previews' port 4513, but it follows the same pattern.
-  - The port accepts only OTLP over HTTP, traces and logs, with a size limit for each request and a rate limit. It accepts no metrics.
-  - The pipeline sets a fixed service name and the environment of the deploy on each record, and `ctxpipe.source=index-sandbox`.
-  - It keeps a span name only when it is on a fixed list of runner phase names. It replaces each other span name with one fixed name.
-  - It moves each other attribute, each event name and each log body under `untrusted.`.
-  - The runner sends the run id of its config object as an attribute, and the pipeline keeps it under `untrusted.` too.
-  - The organization, the repository and the result of a run come only from the broker's own spans, which also record the run id. No record of the intake joins a trace of the broker.
-  - The NACL and the task security group allow only this port of the collector. The collector security group admits the task subnet on this port only. So a run reaches no other collector port.
+- **Telemetry: the run report only** (amended 2026-12-06). A run sends no OTLP, and no port of the collector opens to repository code. The runner returns its timings and outcomes only in the strict run report, as on self-host. The broker reads the report with its strict reader and emits the spans and logs. The organization, the repository and the run id come from the broker's own state. Thus there is one telemetry path on every runtime. The task definition has no OTLP endpoint.
 - **S3:** each presigned URL carries the rights of the broker for one object of the run bucket.
-- **The self-host CDK** has the same NACL, security group, S3 gateway endpoint and broker rules, with the NAT gateway of its own VPC (`natGateways: 1`) in place of the NAT instance. The run there exports no OTLP: the endpoint of the operator needs a header secret, and a run gets no secret. The broker logs the parsed run report. The resolver path is the same: in the VPC of an operator, the resolver can also answer the private zones and the forwarded domains of that operator. The self-host docs state it, and the CDK release test runs the resolver trap.
+- **The self-host CDK** has the same NACL, security group, S3 gateway endpoint and broker rules, with the NAT gateway of its own VPC (`natGateways: 1`) in place of the NAT instance. As on hosted, the run exports no OTLP, and the broker emits the parsed run report. The resolver path is the same: in the VPC of an operator, the resolver can also answer the private zones and the forwarded domains of that operator. The self-host docs state it, and the CDK release test runs the resolver trap.
 
 ### 4. Docker Compose self-host
 
@@ -203,7 +196,7 @@ The build removes each item and its tests when no runtime uses the in-container 
 
 ### 9. The migration order
 
-1. **Hosted** first: the capacity provider and its always-on instance, the task definition, the task subnet with its route and its gates, its NACL, its security groups, the OTLP intake, the reduced wrapper of ast-grep, and the broker path behind a setting of the deploy. Then the index runs of all organizations move.
+1. **Hosted** first: the capacity provider and its always-on instance, the task definition, the task subnet with its route and its gates, its NACL, its security groups, the reduced wrapper of ast-grep, and the broker path behind a setting of the deploy. Then the index runs of all organizations move.
 2. **The CDK self-host:** the Managed Instances capacity provider for the index runs, the same task definition, and the smaller Fargate query server.
 3. **Docker Compose:** the run container and its narrow runner.
 
@@ -213,10 +206,11 @@ Each step ships the traps of decision 10 for its runtime before any organization
 
 For each runtime, in the release test of that runtime: the traps of the probe (IMDS, the credentials endpoint, AWS credentials, the parent ports, a peer service of the VPC, the gateway), each with its control. Also:
 
-- Hosted: from the sandbox, these give a timeout: the internet, the private address of the NAT instance, an RFC 1918 address outside the VPC CIDR, the collector ports other than the intake port, and a service of the app subnets.
-- Hosted and CDK: through its S3 endpoint, a run reaches no app bucket, and a presigned PUT URL to a bucket of another account is refused. A presigned URL of a run, used from outside the VPC, is refused. The config URL of one run, replayed from another run after the start marker, gives 404. A role other than the broker role gets `AccessDenied` for `ecs:DescribeTasks` on the index cluster, and a role other than the break-glass role gets `AccessDenied` for `cloudtrail:LookupEvents` and for a trail log object. A start marker that is already there (412) stops the run and raises the alarm. A run-task call of the broker role with a `taskRoleArn` override (also with the execution role ARN) is refused or never made.
+- Hosted: from the sandbox, these give a timeout: the internet, the private address of the NAT instance, an RFC 1918 address outside the VPC CIDR, each port of the collector, and a service of the app subnets.
+- Hosted and CDK: through its S3 endpoint, a run reaches no app bucket, and a presigned PUT URL to a bucket of another account is refused. A presigned URL of a run, used from outside the VPC, is refused. The config URL of one run, replayed from another run after the start marker, gives 404. A role other than the broker role gets `AccessDenied` for `ecs:DescribeTasks` on the index cluster. A start marker that is already there (412) stops the run and raises the alarm. A run-task call of the broker role with a `taskRoleArn` override (also with the execution role ARN) is refused or never made.
 - Hosted and CDK: a lookup of a name under a test-controlled domain reaches the resolver. The trap records the path that this ADR accepts, so that the audits and the self-hosters see it.
-- Hosted: a record that the sandbox sends with another service name, environment, organization attribute, trace id, span name or log body arrives with the fixed service name and environment, `ctxpipe.source=index-sandbox`, a span name from the fixed list, and the rest under `untrusted.`.
+- Each runtime: the broker's spans and logs of a run come from its parsed report, and a run report with an unknown field is refused.
+- Hosted: the read-only audit role of production gets `AccessDenied` for `cloudtrail:LookupEvents`, for a log object of the organization trail, for a CloudTrail log group (if one exists), and for `s3:GetObject` on the run bucket. This tests the premise of the CTO's decision of 2026-12-06.
 - Compose: the run container has no network interface except loopback, no capability, and a non-root user. The narrow runner refuses a mount outside its run root and a run id whose folder exists. codesearch refuses an output file that is a symlink or a FIFO, and the read does not block.
 - ast-grep: a crafted reader cannot list the data folder, open a file of another checkout, read `/proc` (the argv and the env of the query server), make a socket, start a process (`fork`, `clone` without `CLONE_THREAD`, `clone3`), or use `io_uring`, `userfaultfd`, `perf_event_open` or `bpf`. On the hosted 6.1 kernel, it cannot signal, limit or move the query server through any call of the seccomp list above: the signal calls (also `kill(0)` and a negative pid), `setpriority(PRIO_USER, 0)`, `ioprio_set(IOPRIO_WHO_USER, 0)`, `pidfd_open`, `pidfd_send_signal`, `fcntl(F_SETOWN)` with `F_SETSIG` on a pipe, `ioctl(FIOSETOWN)`, `prlimit64`, `setpriority`, the `sched_set*` calls, `ioprio_set`, `process_madvise`, `move_pages`, `migrate_pages` and `kcmp`.
 - Each runtime: the repository-code traps of ADR-079 decision 9 (a build script, a tsconfig plugin, a Cargo build script) run in the sandbox and reach nothing of another repository.
@@ -259,7 +253,7 @@ The basis (the method and the raw numbers are in the private evidence document):
 
 - us-west-2, on demand. m8g.xlarge: $0.17952 an hour EC2 and $0.02154 an hour Managed Instances fee (AWS Price List API, 2026-12-06).
 - A replay of the 1,113 index runs of 2026-11-29 to 2026-12-05 (production traces), against the capacity of decision 6. A run that finds no free slot starts an m8g.xlarge, which is ready 129 s later. A run takes the slot that frees first.
-- The network adds no NAT hours and no endpoint hours: the NAT instance and the ECR endpoints exist, and a run sends nothing through the NAT instance. Each new instance pulls the 1.485 GB image through the ECR endpoint ($0.01 a GB). OTLP to the collector stays in the zone.
+- The network adds no NAT hours and no endpoint hours: the NAT instance and the ECR endpoints exist, and a run sends nothing through the NAT instance. Each new instance pulls the 1.485 GB image through the ECR endpoint ($0.01 a GB).
 - The query server, today's hosted cost and the self-host lines come from an earlier cost model (the evidence document, section 3).
 
 **Nitro, hosted** (USD a month; the m8g.xlarge floor with two runs on each instance; each run holds its slot for today's wall time plus 28 s, [ASSUMED 3]):
@@ -313,8 +307,8 @@ The S3 requests change a total by less than $1 a month.
 - Each run starts in 28 s on a warm instance, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). 2 to 3% of the runs wait up to about 2 minutes more for a new instance.
 - Go and Rust start with an empty cache in each run.
 - Hosted codesearch costs about $193 a month at the expected use, against $61 today. The always-on instance is most of the difference.
-- A run reaches only the run bucket, its OTLP intake and the VPC resolver. It sends nothing through the shared NAT instance until the downloads option.
-- Runner telemetry is OTLP on hosted, with each free-text part marked as untrusted, and the parsed run report on self-host.
+- A run reaches only the run bucket and the VPC resolver. It sends nothing through the shared NAT instance until the downloads option.
+- Runner telemetry is the parsed run report on every runtime: the broker emits it.
 - ast-grep keeps a small wrapper of its own in the query server.
 - Each runtime has its own runner path: an ECS task on AWS, a container on Compose. The runner and the in and out format are the same.
 - **Residue:** ECS makes an EC2 instant fleet for each instance that it starts. The records stay `active` after the instances end, and the account cannot delete them (an explicit deny on `ec2:TerminateInstances` for managed instances). They hold no capacity and cost nothing.
@@ -330,7 +324,10 @@ The S3 requests change a total by less than $1 a month.
 - **Per-job namespaces with bubblewrap or nsjail on EC2.** The CTO considered them too fragile. A new `/proc` in a container also needs unmasked `/proc` paths, and an ECS task definition cannot set a seccomp profile or `systempaths`.
 - **An AgentCore microVM for each hosted run, and a container for each self-host run on an index host.** Replaced by one platform for hosted and the CDK, with the isolation of a VM and capacity as instances.
 - **The confidential mode (`CONFIDENTIAL_SANDBOX`).** It protects the run from the parent instance, which is ours and trusted. It needs an attestation policy and gives nothing here.
-- **A NAT gateway, a CloudWatch Logs endpoint, or a fully private network with six new interface endpoints.** The CTO selected the NAT instance and OTLP: they exist, and they cost no new hours.
+- **A NAT gateway, a CloudWatch Logs endpoint, or a fully private network with six new interface endpoints.** The CTO selected the NAT instance: it exists, and it costs no new hours.
+- **An OTLP intake for the runs** (a port of the collector with a rate limit, and a pipeline that marks the free text as untrusted). Rejected 2026-12-06 ([CTX-1949](https://linear.app/ctxpipe/issue/CTX-1949)): the broker emits the telemetry of a run from the parsed report, so repository code reaches no port of the collector.
+- **CloudTrail denies, a trail-bucket policy and a break-glass reader role.** Rejected by the CTO on 2026-12-06: in production only the admins can read the `RunTask` record, and they can read the run objects directly.
+- **A bucket policy or a resource control policy on hosted's run bucket.** Rejected by the epic lead's ruling of 2026-12-06. The private bucket, the broker-only rights and the broker role's `aws:SourceVpce` deny are sufficient. Each extra policy is one more place that can open the bucket.
 - **Scale to zero for hosted.** The CTO selected one instance that is always on, so that most runs start warm.
 - **A bridge network for Compose runs.** A Compose run needs no network, and a bridge needs host firewall rules in two chains. It comes back only with the downloads option of decision 11.
 - **ast-grep in an isolated task.** A warm start of 28 s is too slow for a request, and the task would need a copy of the checkout for each request.

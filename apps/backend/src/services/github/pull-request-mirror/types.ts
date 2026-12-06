@@ -25,7 +25,7 @@ export type GithubPrReview = {
   submittedAt: string | null
 }
 
-export type GithubPrComment = {
+type GithubPrComment = {
   id: number
   kind: "conversation" | "review"
   author: GithubActor

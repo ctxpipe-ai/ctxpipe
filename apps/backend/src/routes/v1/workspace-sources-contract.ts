@@ -62,7 +62,7 @@ const PendingSourceChangeSchema = z
   })
   .openapi("PendingWorkspaceSourceChange")
 
-export const WorkspaceSourceListResponseSchema = z
+const WorkspaceSourceListResponseSchema = z
   .object({
     /** The folder of the source files in the Workspace repository. */
     path: z.string(),
@@ -154,7 +154,7 @@ export const WorkspaceSourceChangeResultSchema = z
   })
   .openapi("WorkspaceSourceChangeResult")
 
-export const WorkspaceSourceBatchResultSchema = z
+const WorkspaceSourceBatchResultSchema = z
   .object({
     outcome: z.literal("pull_request"),
     /** The path of each added file, in request order. */
@@ -315,7 +315,7 @@ const ConnectionUsageItemSchema = z
   })
   .openapi("ConnectionUsageItem")
 
-export const ConnectionUsageResponseSchema = z
+const ConnectionUsageResponseSchema = z
   .object({ items: z.array(ConnectionUsageItemSchema) })
   .openapi("ConnectionUsageResponse")
 

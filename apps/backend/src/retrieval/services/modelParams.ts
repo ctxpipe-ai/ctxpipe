@@ -39,7 +39,7 @@ const samplingParamsSchema = z
 
 const providerNamespaceSchema = z.record(z.string(), z.unknown())
 
-export const modelParamsSchema = z
+const modelParamsSchema = z
   .object({
     reasoning: reasoningParamsSchema.optional(),
     text: textParamsSchema.optional(),

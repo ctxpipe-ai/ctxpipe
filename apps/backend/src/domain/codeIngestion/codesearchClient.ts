@@ -7,7 +7,7 @@ import { withTransientHttpRetry } from "../../lib/withTransientHttpRetry.js"
 import { RepositoryGoneError } from "./repositoryGone.js"
 import { capturedSourceRevision } from "./source-revision-context.js"
 
-export type FileEntry = { name: string; path: string; type: "file" | "dir" }
+type FileEntry = { name: string; path: string; type: "file" | "dir" }
 
 type GlobFilesRequest = {
   pattern: string

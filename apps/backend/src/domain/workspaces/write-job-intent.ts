@@ -111,7 +111,7 @@ const writeJobKindSchema = z.enum([
 ])
 
 /** Shared enqueue + workflow input. Kind-specific fields stay on the payload. */
-export const workspaceWriteJobInputSchema = writeJobBaseSchema.extend({
+const workspaceWriteJobInputSchema = writeJobBaseSchema.extend({
   kind: writeJobKindSchema,
   /** Retired: the capture of the old pipeline. An old payload still parses. */
   extraction: z.record(z.string(), z.unknown()).optional(),

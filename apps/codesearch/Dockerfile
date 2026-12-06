@@ -255,6 +255,12 @@ ENV NODE_EXTRA_CA_CERTS=/app/apps/backend/certs/rds-global-bundle.pem
 COPY apps/codesearch/start.sh /start.sh
 RUN chmod +x /start.sh
 
+# The user of the runner of an index run in its isolated sandbox (ADR-081,
+# decision 2). The index task definition runs the image as this uid, with
+# no capability: `bun apps/codesearch/src/domain/indexSandbox/main.ts`.
+RUN useradd --system --uid 10001 --user-group --no-create-home \
+    --home-dir /nonexistent --shell /usr/sbin/nologin index-runner
+
 RUN mkdir -p /data/zoekt-index /data/repo-cache
 
 EXPOSE 3001

@@ -7,7 +7,7 @@ export type JobWorktreeExec = (
   },
 ) => Promise<{ stdout: string; stderr: string; exitCode: number }>
 
-export type JobWorktreeFs = {
+type JobWorktreeFs = {
   write: (
     path: string,
     data: string,

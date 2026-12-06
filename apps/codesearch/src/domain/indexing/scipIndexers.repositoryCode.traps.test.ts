@@ -283,7 +283,7 @@ async function expectCleanSkip(
   try {
     await expect(
       runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
-    ).resolves.toEqual({})
+    ).resolves.toEqual({ skipped: reason })
   } finally {
     initLogger({ enabled: false, env: { service: "ctxpipe-codesearch-test" } })
   }

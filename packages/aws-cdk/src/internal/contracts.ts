@@ -40,7 +40,7 @@ export interface ResolvedCtxPipeEmail {
 }
 
 /** A DNS record that a DNS admin writes (the output `DnsRecords`). */
-export interface CtxPipeDnsRecord {
+interface CtxPipeDnsRecord {
   readonly name: string
   readonly type: "CNAME"
   readonly value: string
@@ -52,12 +52,12 @@ export interface CtxPipeResolvedDefaults {
   readonly defaultImageTag: string
 }
 
-export interface CtxPipeTaskSize {
+interface CtxPipeTaskSize {
   readonly cpu: number
   readonly memoryLimitMiB: number
 }
 
-export interface CtxPipeServiceScaleProfile {
+interface CtxPipeServiceScaleProfile {
   readonly backendDesiredCount: number
   readonly workerDesiredCount: number
   readonly uiDesiredCount: number
@@ -92,14 +92,14 @@ export interface CtxPipeSizeProfile {
   readonly knowledgeStore: CtxPipeKnowledgeStoreProfile
 }
 
-export interface CtxPipeKnowledgeStoreProfile {
+interface CtxPipeKnowledgeStoreProfile {
   /** A Graviton (arm64) type. */
   readonly instanceType: ec2.InstanceType
   /** The EBS volume of the hot parts and the cache of the cold parts. */
   readonly dataVolumeSizeGiB: number
 }
 
-export interface CtxPipeSandboxHostProfile {
+interface CtxPipeSandboxHostProfile {
   readonly instanceType: ec2.InstanceType
   readonly dockerVolumeSizeGiB: number
   /** Checked entries that Agent Vault may dial, after the backend subnets. */
