@@ -275,6 +275,38 @@ describe("memory/judge run", () => {
         ["--settings", '{"env":{"A":"1"}}'],
       ),
     ).toEqual(cues)
+    // A --setting-sources flag without the user settings; with them, the judge runs.
+    expect(
+      observeUnderHost(
+        t,
+        {
+          ...payload,
+          session_id: "s-4",
+          prompt: "From now on, never use the disk.",
+        },
+        ["--setting-sources=project,local"],
+      ),
+    ).toEqual(cues)
+    expect(
+      observeUnderHost(t, { ...payload, session_id: "s-5" }, [
+        "--setting-sources=user,project,local",
+      ]).judge,
+    ).toBeDefined()
+    // A settings file with a provider key in the folder where the session started.
+    const sub = join(t.repo, "apps", "web")
+    mkdirSync(join(sub, ".claude"), { recursive: true })
+    writeFileSync(
+      join(sub, ".claude", "settings.json"),
+      line({ env: { B: "1" } }),
+    )
+    expect(
+      observeUnderHost(t, {
+        ...payload,
+        session_id: "s-6",
+        cwd: sub,
+        prompt: "From now on, never use the proxy.",
+      }),
+    ).toEqual(cues)
     // A project settings file with a provider key.
     mkdirSync(join(t.repo, ".claude"))
     writeFileSync(
@@ -390,17 +422,20 @@ describe("memory/judge run", () => {
       t.answer,
       line({ id: "m1", class: "task", quote: "", rule: "" }),
     )
-    const waits: number[] = []
-    await runJudge({
-      sessionId: "s-2",
-      transcript: t.transcript,
-      cwd: t.repo,
-      sleep: async (ms) => {
-        waits.push(ms)
-        idle(t.transcript)
-      },
-    })
-    expect(waits).toHaveLength(1)
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] })
+    try {
+      const run = runJudge({
+        sessionId: "s-2",
+        transcript: t.transcript,
+        cwd: t.repo,
+      })
+      // The session is active: no call yet.
+      expect(existsSync(t.calls)).toBe(false)
+      await vi.advanceTimersByTimeAsync(21 * 60_000)
+      await run
+    } finally {
+      vi.useRealTimers()
+    }
     expect(readFileSync(t.calls, "utf8").match(/^--- /gm)).toHaveLength(1)
   })
 
@@ -450,6 +485,22 @@ describe("memory/judge run", () => {
     expect(judgeFailures(t.repo)).toEqual([])
   })
 
+  it("stops before a call when the provider route changes", async () => {
+    const t = setup()
+    writeFileSync(t.transcript, claudeTranscript([user("Fix the build.")]))
+    idle(t.transcript)
+    // The fake CLI changes the user settings during the first call, and gives no row.
+    writeFileSync(t.answer, "")
+    writeFileSync(
+      join(t.root, "bin", "claude"),
+      `#!/bin/sh\ncat >/dev/null\necho '{"env":{"FOO":"2"}}' > "${t.config}/settings.json"\necho '{"result":"","total_cost_usd":0}'\n`,
+    )
+    await runJudge({ sessionId: "s-7", transcript: t.transcript, cwd: t.repo })
+    expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
+      "the provider route of the host login changed or is missing",
+    ])
+  })
+
   it("records a failure of the host CLI for memory doctor and does not throw", async () => {
     const t = setup()
     writeFileSync(t.transcript, claudeTranscript([user("Fix the build.")]))
@@ -490,5 +541,15 @@ describe("memory/judge run", () => {
     })
     expect(candidates(t.repo)).toHaveLength(1)
     expect(existsSync(join(worktree, ".ai", "memory", "events"))).toBe(false)
+    // The inbox keeps its candidates out of git, also when the main checkout has no rule for it.
+    expect(
+      execFileSync(
+        "git",
+        ["-C", t.repo, "status", "--porcelain", "--untracked-files=all"],
+        {
+          encoding: "utf8",
+        },
+      ),
+    ).toBe("?? .ai/memory/events/.gitkeep\n")
   })
 })

@@ -282,6 +282,10 @@ function ensureEventsDir(repoRoot: string): string {
   mkdirSync(root, { recursive: true })
   const keep = join(root, ".gitkeep")
   if (!existsSync(keep)) writeFileSync(keep, "")
+  // The inbox can be in the main checkout, whose .gitignore may lack the
+  // events rule of `memory init`: this file keeps the candidates out of git.
+  const ignore = join(root, ".gitignore")
+  if (!existsSync(ignore)) writeFileSync(ignore, "*\n!.gitkeep\n")
   return root
 }
 
@@ -473,7 +477,7 @@ export function appendCandidate(
   repoRoot: string,
   c: {
     sessionId: string
-    kind: string
+    kind: ClassificationKind | "repo"
     destination: string
     excerpt: string
     /** The judge's one-line rule; a cue candidate has none. */

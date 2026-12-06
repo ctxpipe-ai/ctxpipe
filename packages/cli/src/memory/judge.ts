@@ -17,7 +17,7 @@ import {
   appendFileSync,
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { basename, delimiter, join } from "node:path"
+import { basename, delimiter, dirname, join, relative } from "node:path"
 
 import { isObject, parseJsonObject } from "../mcp/json.js"
 import {
@@ -203,8 +203,14 @@ function hostCommandLine(): string | null {
   return null
 }
 
-/** True when a `--settings` launch flag of Claude Code can change the provider route. */
+/**
+ * True when a launch flag of Claude Code can change the provider route: a
+ * `--settings` flag with a file or a provider key, or a `--setting-sources`
+ * flag without `user` (the judge's call loads the user settings).
+ */
 export function launchFlagsSetProvider(args: string): boolean {
+  const sources = /(?:^|\s)--setting-sources(?:=|\s+)(\S*)/.exec(args)
+  if (sources && !sources[1]?.split(",").includes("user")) return true
   const value = /(?:^|\s)--settings(?:=|\s+)(\S)/.exec(args)
   if (!value) return false
   // A settings file: its keys are not known here.
@@ -214,12 +220,15 @@ export function launchFlagsSetProvider(args: string): boolean {
   )
 }
 
+/** The provider route of the judge's call, and a hash of it. */
+type Route = { id: string; settings: Record<string, unknown> }
+
 /**
- * A hash of the provider route of the judge's call: the account of the host
- * login and the provider keys of the user settings. Null when the login has
- * no account that the judge can read.
+ * The provider route of the judge's call: the provider keys of the user
+ * settings, and a hash of them and of the account of the host login. Null
+ * when the login has no account that the judge can read.
  */
-function routeId(): string | null {
+function providerRoute(): Route | null {
   const config = readJson(
     process.env.CLAUDE_CONFIG_DIR
       ? join(process.env.CLAUDE_CONFIG_DIR, ".claude.json")
@@ -231,9 +240,11 @@ function routeId(): string | null {
       ? `${account.accountUuid}/${String(account.organizationUuid ?? "")}`
       : process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || ""
   if (!id) return null
-  return createHash("sha256")
-    .update(`${id}\n${JSON.stringify(userProviderSettings())}`)
+  const settings = userProviderSettings()
+  const hash = createHash("sha256")
+    .update(`${id}\n${JSON.stringify(settings)}`)
     .digest("hex")
+  return { id: hash, settings }
 }
 
 /**
@@ -252,12 +263,24 @@ export function judgeRoute(
   if (host !== "claude") return null
   const transcript = payload.transcript_path
   if (typeof transcript !== "string" || !existsSync(transcript)) return null
-  if (!onPath("claude") || !routeId()) return null
-  const projectSetsProvider = ["settings.json", "settings.local.json"].some(
-    (name) => {
-      const settings = readJson(join(repoRoot, ".claude", name))
+  if (!onPath("claude") || !providerRoute()) return null
+  // Claude Code reads the project settings of the folder where the session
+  // started, which can be below the repository root.
+  const folders = new Set<string>()
+  if (process.env.CLAUDE_PROJECT_DIR)
+    folders.add(process.env.CLAUDE_PROJECT_DIR)
+  let folder = typeof payload.cwd === "string" ? payload.cwd : repoRoot
+  while (!relative(repoRoot, folder).startsWith("..")) {
+    folders.add(folder)
+    if (folder === repoRoot || dirname(folder) === folder) break
+    folder = dirname(folder)
+  }
+  folders.add(repoRoot)
+  const projectSetsProvider = [...folders].some((dir) =>
+    ["settings.json", "settings.local.json"].some((name) => {
+      const settings = readJson(join(dir, ".claude", name))
       return PROVIDER_KEYS.some((key) => key in settings)
-    },
+    }),
   )
   if (projectSetsProvider) return null
   const args = hostCommandLine()
@@ -292,10 +315,18 @@ export function startJudge(session: JudgeSession): void {
   child.unref()
 }
 
-/** The parts of a message that the model gets: a long message goes in parts of PART characters. */
-function parts(text: string): string[] {
-  const out: string[] = []
-  for (let i = 0; i < text.length; i += PART) out.push(text.slice(i, i + PART))
+/**
+ * The parts of a message that the model gets, with their row ids: a long
+ * message goes in parts of PART characters (`m2`, `m2.2`, …).
+ */
+function parts(text: string, i: number): Array<{ id: string; text: string }> {
+  const out: Array<{ id: string; text: string }> = []
+  for (let at = 0, p = 1; at === 0 || at < text.length; at += PART, p += 1) {
+    out.push({
+      id: `m${i + 1}${p > 1 ? `.${p}` : ""}`,
+      text: text.slice(at, at + PART),
+    })
+  }
   return out
 }
 
@@ -310,12 +341,12 @@ function judgeInput(
     "Messages:",
   ]
   messages.forEach((m, i) => {
-    parts(m.text).forEach((part, p) => {
+    parts(m.text, i).forEach((part, p) => {
       lines.push(
         JSON.stringify({
-          id: `m${i + 1}${p > 0 ? `.${p + 1}` : ""}`,
+          id: part.id,
           prevAgent: p === 0 ? m.prevAgent : "",
-          text: part,
+          text: part.text,
         }),
       )
     })
@@ -347,7 +378,10 @@ function parseRows(text: string): Map<string, JudgeRow> {
 }
 
 /** One call of `claude -p` with a small model: no tools, MCP servers, settings files, hooks or saved session. */
-function callModel(input: string): { text: string; costUsd: number } {
+function callModel(
+  input: string,
+  route: Route,
+): { text: string; costUsd: number } {
   const cli = onPath("claude")
   if (!cli) throw new Error("claude is not on the PATH")
   // A private empty folder: the call loads no project instructions or settings.
@@ -358,7 +392,7 @@ function callModel(input: string): { text: string; costUsd: number } {
     const settings = join(dir, "settings.json")
     writeFileSync(
       settings,
-      JSON.stringify({ ...userProviderSettings(), disableAllHooks: true }),
+      JSON.stringify({ ...route.settings, disableAllHooks: true }),
       { mode: 0o600 },
     )
     const run = spawnSync(
@@ -423,16 +457,22 @@ export function quoteIsOwn(quote: string, message: string): boolean {
 function judgeBatch(
   task: string,
   messages: PersonMessage[],
+  route: Route,
 ): { rows: Array<JudgeRow | undefined>; costUsd: number } {
   const input = judgeInput(task, messages)
-  const ids = messages.map((m, i) =>
-    parts(m.text).map((_, p) => `m${i + 1}${p > 0 ? `.${p + 1}` : ""}`),
-  )
+  const ids = messages.map((m, i) => parts(m.text, i).map((part) => part.id))
   let costUsd = 0
   let rows = new Map<string, JudgeRow>()
   // A missing row is asked for once more.
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const call = callModel(input)
+    // The route is checked again before each call, and the call uses the
+    // settings that were checked.
+    if (providerRoute()?.id !== route.id) {
+      throw new Error(
+        "the provider route of the host login changed or is missing",
+      )
+    }
+    const call = callModel(input, route)
     costUsd += call.costUsd
     rows = parseRows(call.text)
     if (ids.flat().every((id) => rows.has(id))) break
@@ -486,11 +526,7 @@ function judgeDir(cwd: string): string {
  * judges an idle session. A failure goes to `judge/failures.jsonl` for
  * `memory doctor`, and a later success clears it. It never reaches the host.
  */
-export async function runJudge(
-  session: JudgeSession & { sleep?: (ms: number) => Promise<void> },
-): Promise<void> {
-  const sleep =
-    session.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
+export async function runJudge(session: JudgeSession): Promise<void> {
   const dir = judgeDir(session.cwd)
   mkdirSync(dir, { recursive: true })
   const key = createHash("sha256")
@@ -499,10 +535,10 @@ export async function runJudge(
     .slice(0, 16)
   const lock = join(dir, `${key}.lock`)
   if (!takeLock(lock)) return
-  // The judged count and the spend of the session.
+  // The judged count of the session, and its spend for a person who checks the cost.
   const statePath = join(dir, `${key}.json`)
   try {
-    const route = routeId()
+    const route = providerRoute()
     for (;;) {
       const messages = personMessages(readFileSync(session.transcript, "utf8"))
       const state = readJson(statePath)
@@ -511,17 +547,14 @@ export async function runJudge(
       const fresh = messages.slice(judged)
       const idle = Date.now() - statSync(session.transcript).mtimeMs >= IDLE_MS
       if (fresh.length >= BATCH || (idle && fresh.length > 0)) {
-        if (!route || routeId() !== route) {
-          throw new Error(
-            "the provider route of the host login changed or is missing",
-          )
-        }
+        if (!route) throw new Error("the host login has no account")
+        // The model gets the redacted text, and the quote check reads it too.
         const batch = fresh.slice(0, BATCH).map((m) => ({
           text: redactText(m.text, Infinity).text,
           prevAgent: redactText(m.prevAgent).text,
         }))
         const task = redactText(messages[0]?.text ?? "").text
-        const result = judgeBatch(task, batch)
+        const result = judgeBatch(task, batch, route)
         // Only the messages before the first one with no row count as judged.
         const done = result.rows.findIndex((row) => !row)
         const count = done === -1 ? batch.length : done
@@ -555,7 +588,7 @@ export async function runJudge(
         continue
       }
       if (idle) return
-      await sleep(POLL_MS)
+      await new Promise((r) => setTimeout(r, POLL_MS))
     }
   } catch (err) {
     try {
