@@ -349,8 +349,9 @@ describe("the run report", () => {
     ).toBe(true)
   })
 
-  // The broker logs one event for each counted skip: a report of repository
-  // code cannot make it log more than INDEX_RUN_REPORT_MAX_SKIPS events.
+  // A report holds each step once, and the broker logs one event for each
+  // counted skip: a report of repository code cannot make it log more than
+  // INDEX_RUN_REPORT_MAX_SKIPS events.
   it("refuses a report with the same step twice", () => {
     const entry = { indexer: "go", outcome: "indexed", durationMs: 1 }
     expect(

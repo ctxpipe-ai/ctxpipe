@@ -872,7 +872,7 @@ async function runTypeScriptIndexer(input: {
       outcome.status === "timeout" ? [dir] : [],
     )
     const missing = [...failed.map(({ dir }) => dir), ...timedOut]
-    const issue = () =>
+    const recordedIssue = () =>
       recordIssue(
         "typescript",
         {
@@ -911,7 +911,9 @@ async function runTypeScriptIndexer(input: {
       }
       // An Index holding only empty metadata: valid, and not a 0-byte file.
       await writeFile(input.shardPath, new Uint8Array([0x0a, 0x00]))
-      return timedOut.length > 0 ? { issue: issue(), skipped: "timeout" } : {}
+      return timedOut.length > 0
+        ? { issue: recordedIssue(), skipped: "timeout" }
+        : {}
     }
     const [onlyShard] = shards
     if (shards.length === 1 && onlyShard) {
@@ -920,7 +922,7 @@ async function runTypeScriptIndexer(input: {
       await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
     }
     await verifyShard("typescript", input.shardPath)
-    return missing.length === 0 ? {} : { issue: issue() }
+    return missing.length === 0 ? {} : { issue: recordedIssue() }
   } catch (error) {
     await removeFileBestEffort(input.shardPath)
     throw error
