@@ -22,7 +22,7 @@ Decide whether the user wants ctxpipe to capture this Slack thread into the orga
 Set capture to true when the user wants to persist, save, capture, snapshot, or keep this thread, including terse confirmations like "yes", "do it", or "please".
 Set capture to false if the message is a question, joke, greeting, or any request that capture cannot fulfill. Do not invent answers about the repository or product.`
 
-export type SlackMentionErrorCode =
+type SlackMentionErrorCode =
   | SlackCaptureResult["errorCode"]
   | "model_not_configured"
   /** No Workspace has a Slack source with the channel (ADR-050). */

@@ -42,7 +42,7 @@
     "@changesets/cli": "^3.0.3",
     "@jridgewell/sourcemap-codec": "^1.5.5",
     "concurrently": "^10.0.7",
-    "knip": "5.88.1",
+    "knip": "6.49.0",
     "msw": "^3.0.7",
     "opencode-ai": "1.19.5",
     "oxfmt": "^0.79.0",

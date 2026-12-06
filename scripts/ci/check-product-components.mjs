@@ -96,16 +96,16 @@ const storySupport = (file) =>
   /(^|\/)mocks\//.test(file) ||
   /(^|[^a-zA-Z])stor(y|ies)|Stor(y|ies)/.test(basename(file))
 const component = (file) => file.endsWith(".tsx") && !storySupport(file)
-const unused = [
-  ...report.files.filter(component).map((file) => `${file} (no product import)`),
-  ...report.issues
-    .filter(({ file }) => component(file))
-    .flatMap(({ file, exports }) =>
-      exports
-        .filter(({ name }) => /^[A-Z]/.test(name))
-        .map(({ name, line }) => `${file}:${line} ${name}`),
-    ),
-]
+// The knip JSON report has one row for each file. An unused file has an entry
+// in its `files` array.
+const unused = report.issues
+  .filter(({ file }) => component(file))
+  .flatMap(({ file, files, exports }) => [
+    ...(files.length > 0 ? [`${file} (no product import)`] : []),
+    ...exports
+      .filter(({ name }) => /^[A-Z]/.test(name))
+      .map(({ name, line }) => `${file}:${line} ${name}`),
+  ])
 
 if (unused.length > 0) {
   console.error(

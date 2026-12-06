@@ -23,7 +23,7 @@ import { wrapSandboxHandles } from "./sandbox-process-guards.js"
  * Hosted runs AgentCore, self-host runs Docker; unsandboxed is explicit
  * only.
  */
-export const SANDBOX_PROVIDERS = ["docker", "agentcore", "unsandboxed"] as const
+const SANDBOX_PROVIDERS = ["docker", "agentcore", "unsandboxed"] as const
 
 export type SandboxProvider = (typeof SANDBOX_PROVIDERS)[number]
 

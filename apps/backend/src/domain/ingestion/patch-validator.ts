@@ -56,7 +56,7 @@ export type PatchRule =
   | "suspected_secret"
 
 export type PatchRejection = { path: string; rule: PatchRule; reason: string }
-export type AcceptedOp = { op: "create" | "update" | "delete"; path: string }
+type AcceptedOp = { op: "create" | "update" | "delete"; path: string }
 
 export type PatchStepResult = {
   tree: string

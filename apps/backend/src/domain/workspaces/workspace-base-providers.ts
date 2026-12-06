@@ -87,7 +87,7 @@ export async function removeDockerObject(
 }
 
 /** A base build in progress: a running builder to clone into and capture. */
-export type WorkspaceBaseBuild = {
+type WorkspaceBaseBuild = {
   /** Recorded on the base row at once, so a lost build is cleaned up. */
   builderId: string
   handle: SandboxHandle

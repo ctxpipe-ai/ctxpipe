@@ -31,7 +31,7 @@ type AreaEvidence = {
   pattern?: string
 }
 
-export type AreaRule = {
+type AreaRule = {
   section: "rules" | "replaced"
   key: string
   value: string
@@ -40,7 +40,7 @@ export type AreaRule = {
   sources: Map<string, AreaEvidence>
 }
 
-export type AreaNote = { source: string; text: string }
+type AreaNote = { source: string; text: string }
 
 export type AreaFile = {
   title: string

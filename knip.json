@@ -1,5 +1,5 @@
 {
-  "$schema": "https://unpkg.com/knip@5.88.1/schema.json",
+  "$schema": "https://unpkg.com/knip@6.49.0/schema.json",
   "rules": {
     "duplicates": "off"
   },
@@ -8,7 +8,8 @@
     ".": {
       "entry": ["scripts/**/*.{mjs,js,ts}"],
       "project": ["scripts/**/*.{mjs,js,ts}"],
-      "ignoreDependencies": ["vitest", "@ast-grep/cli", "opencode-ai"]
+      "ignoreDependencies": ["vitest", "opencode-ai"],
+      "ignoreBinaries": ["factory", "jq"]
     },
     "apps/backend": {
       "entry": [
@@ -26,36 +27,24 @@
         "src/db/recover-connector-content-cli.ts",
         "src/db/set-org-feature.ts",
         "src/routes/mcp.conformance.server.ts",
-        "src/db/migrate.ts",
         "src/db/test-database.ts"
       ],
       "project": ["src/**/*.{ts,tsx}", "test/**/*.ts", "evals/**/*.ts", "*.ts"],
-      "ignore": ["src/services/linear/*.generated.ts"],
-      "ignoreDependencies": [
-        "@forge/cli",
-        "@graphql-codegen/typed-document-node",
-        "@graphql-codegen/typescript-operations",
-        "@modelcontextprotocol/conformance"
-      ]
+      "ignoreDependencies": ["@forge/cli"],
+      "ignoreBinaries": ["openssl", "zoekt-webserver"]
     },
     "apps/ui": {
       "entry": [
-        "src/router.tsx",
-        "src/server.ts",
         "src/lib/serverTelemetryNitroPlugin.ts",
+        "src/cosmograph/style.module.css",
         "src/routes/**/*.{ts,tsx}",
         "src/**/*.stories.tsx",
         "src/**/*.test.{ts,tsx}",
         "src/**/*.typecheck.ts",
         ".storybook/*.{ts,tsx}"
       ],
-      "project": ["src/**/*.{ts,tsx}", ".storybook/**/*.{ts,tsx}"],
-      "ignoreDependencies": [
-        "tailwindcss-animate",
-        "tailwindcss-react-aria-components",
-        "tw-animate-css",
-        "jsdom"
-      ]
+      "project": ["src/**/*.{ts,tsx,css,mdx}", ".storybook/**/*.{ts,tsx}"],
+      "ignoreDependencies": ["jsdom"]
     },
     "apps/codesearch": {
       "entry": [
@@ -67,18 +56,31 @@
         "scripts/*.{ts,mjs}",
         "src/**/*.test.ts"
       ],
-      "project": ["src/**/*.ts", "scripts/**/*.{ts,mjs}"]
+      "project": ["src/**/*.ts", "scripts/**/*.{ts,mjs}"],
+      "ignoreBinaries": [
+        "clang",
+        "flock",
+        "gcc",
+        "jar",
+        "javac",
+        "pyrefly",
+        "scip-typescript",
+        "setpriv",
+        "versitygw",
+        "zoekt-index",
+        "zoekt-webserver"
+      ]
     },
     "apps/docs": {
-      "entry": ["app/**/*.{ts,tsx}", "source.config.ts", "lib/**/*.{ts,tsx}"],
-      "project": ["**/*.{ts,tsx}"]
+      "entry": ["app/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}"],
+      "project": ["**/*.{ts,tsx,mdx}"]
     },
     "packages/cli": {
       "entry": ["src/cli.ts", "src/memory/observe-hook.ts", "test/**/*.ts"],
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },
     "packages/visual-review": {
-      "entry": ["src/**/*.test.ts", "src/command.ts"],
+      "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts"]
     },
     "packages/aws-cdk": {
@@ -86,7 +88,7 @@
       "project": ["src/**/*.ts", "scripts/*.mjs"]
     },
     "examples/aws-cdk-self-host": {
-      "entry": ["bin/app.ts", "scripts/*.ts", "scripts/**/*.test.ts"],
+      "entry": ["scripts/*.ts", "scripts/**/*.test.ts"],
       "project": ["**/*.ts"]
     },
     "ops/observability/cost-telemetry": {

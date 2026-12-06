@@ -57,7 +57,7 @@ export type PurgeScope = { orgId: string; workspaceId: string | null }
 export type PurgeCounts = Record<(typeof KNOWLEDGE_TABLES)[number], number>
 
 /** A part of a knowledge table, by its name in `system.parts`. */
-export type PurgedPart = {
+type PurgedPart = {
   table: (typeof KNOWLEDGE_TABLES)[number]
   part: string
 }
@@ -118,7 +118,7 @@ export type KnowledgeChunk = {
   embeddingKey?: string
 }
 
-export type KnowledgeRelation = {
+type KnowledgeRelation = {
   srcDoc: string
   srcChunk: number
   predicate: string
@@ -142,7 +142,7 @@ export type KnowledgeRelation = {
 export type TreeHead = { branch: string; treeVersion: number }
 
 /** The head that a read uses for one Workspace. */
-export type WorkspaceHead = TreeHead & {
+type WorkspaceHead = TreeHead & {
   workspaceId: string
   /**
    * For a branch that is not the default branch: the head of the default
@@ -204,7 +204,7 @@ export type FileVersionRows = DocumentRows & {
 }
 
 /** The fields of a stored file version that a tree row copies. */
-export type StoredFileVersion = {
+type StoredFileVersion = {
   status: "active" | "failed"
   kind: string
   /**
@@ -340,7 +340,7 @@ type KnowledgeGraph = {
 }
 
 /** The reading of one image by one vision model (`image_texts`). */
-export type ImageTextRow = {
+type ImageTextRow = {
   blobSha: string
   /** The vision model of the request (`MODEL_VISION_NAME`). */
   model: string

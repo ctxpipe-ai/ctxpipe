@@ -3,9 +3,6 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "imports": {
-    "#/*": "./src/*"
-  },
   "scripts": {
     "dev": "portless ui.ctxpipe vite dev --host 0.0.0.0",
     "build": "vite build",
