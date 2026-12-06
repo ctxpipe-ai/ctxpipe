@@ -10,7 +10,7 @@ import {
   type CaptureHost,
 } from "./capture.js"
 import { resolveCaptureHost } from "./harness.js"
-import { type JudgeHost, runJudge, startJudge } from "./judge.js"
+import { runJudge, startJudge } from "./judge.js"
 
 function hostFor(
   flag: string,
@@ -68,9 +68,8 @@ export async function runMemoryCaptureJudge(opts: {
   transcript: string
 }): Promise<void> {
   try {
-    if (opts.host === "claude" || opts.host === "codex") {
+    if (opts.host === "claude") {
       await runJudge({
-        host: opts.host satisfies JudgeHost,
         sessionId: opts.session,
         transcript: opts.transcript,
         cwd: process.cwd(),

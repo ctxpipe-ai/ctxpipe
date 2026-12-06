@@ -504,7 +504,7 @@ MCP auth:
     .description(
       "Judge the person's messages of one session with a small model of the host, after the turn (started detached by the observe hook; fail-open).",
     )
-    .requiredOption("--host <name>", "Host id: claude | codex")
+    .requiredOption("--host <name>", "Host id: claude")
     .requiredOption("--session <id>", "The session id of the hook payload")
     .requiredOption(
       "--transcript <path>",

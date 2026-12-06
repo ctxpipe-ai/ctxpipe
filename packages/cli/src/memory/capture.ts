@@ -8,7 +8,7 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
-import { type JudgeHost, judgeRoute } from "./judge.js"
+import { type JudgeSession, judgeRoute } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
 
 export { resolveRepoRoot } from "./paths.js"
@@ -139,7 +139,11 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
 
 const MAX_TEXT = 2000
 
-export function redactText(input: string): { text: string; redacted: boolean } {
+/** Redact secrets, and cut the text at `max` characters. */
+export function redactText(
+  input: string,
+  max = MAX_TEXT,
+): { text: string; redacted: boolean } {
   let text = input
   let redacted = false
   for (const [pattern, replacement] of SECRET_PATTERNS) {
@@ -147,7 +151,7 @@ export function redactText(input: string): { text: string; redacted: boolean } {
     if (next !== text) redacted = true
     text = next
   }
-  if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}…`
+  if (text.length > max) text = `${text.slice(0, max)}…`
   return { text, redacted }
 }
 
@@ -356,12 +360,7 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
 type ObserveResult = {
   wrote: boolean
   /** The session whose judge the hook starts, instead of the cues. */
-  judge?: {
-    host: JudgeHost
-    sessionId: string
-    transcript: string
-    cwd: string
-  }
+  judge?: JudgeSession
 }
 
 function isJsonObject(text: string): boolean {
@@ -447,9 +446,9 @@ export function observeCapture(opts: {
     "unknown"
   // A host whose CLI can judge the session after the turn gets no cue
   // candidate: the judge reads this prompt from the transcript (ADR-024).
-  const route = judgeRoute(opts.host, opts.payload, repoRoot)
-  if (route) {
-    return { wrote: false, judge: { ...route, sessionId, cwd: repoRoot } }
+  const transcript = judgeRoute(opts.host, opts.payload, repoRoot)
+  if (transcript) {
+    return { wrote: false, judge: { sessionId, transcript, cwd: repoRoot } }
   }
 
   const redacted = redactText(prompt)
@@ -497,7 +496,7 @@ export function appendCandidate(
     kind: c.kind,
     destination: c.destination,
     excerpt: c.excerpt,
-    ...(c.rule === undefined ? {} : { rule: c.rule, source: "judge" }),
+    ...(c.rule === undefined ? {} : { rule: c.rule }),
     redactionStatus: c.redacted ? "redacted" : "clean",
     createdAt: new Date().toISOString(),
     sourceHost: c.host,

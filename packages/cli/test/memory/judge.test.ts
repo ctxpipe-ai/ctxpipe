@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
   existsSync,
@@ -24,6 +24,11 @@ import {
   quoteIsOwn,
   runJudge,
 } from "../../src/memory/judge.js"
+
+const BIN = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../bin/ctxpipe.js",
+)
 
 const line = (value: unknown) => JSON.stringify(value)
 
@@ -53,58 +58,12 @@ describe("memory/judge transcript", () => {
       user("<task-notification>done</task-notification>"),
       { type: "system", content: "compacted" },
     ])
-    expect(personMessages("claude", raw)).toEqual([
+    expect(personMessages(raw)).toEqual([
       { text: "Fix the flaky upload test.", prevAgent: "" },
       {
         text: "No. We never use sleep retries here.",
         prevAgent: "Should I add a retry with a sleep?",
       },
-    ])
-  })
-
-  it("takes the person's messages of a Codex transcript once", () => {
-    const raw = [
-      {
-        type: "session_meta",
-        payload: { model_provider: "openai", cwd: "/x" },
-      },
-      {
-        type: "response_item",
-        payload: {
-          type: "message",
-          role: "user",
-          content: [{ type: "input_text", text: "# AGENTS.md instructions" }],
-        },
-      },
-      { type: "event_msg", payload: { type: "user_message", message: "Hi" } },
-      {
-        type: "event_msg",
-        payload: {
-          type: "item_completed",
-          item: {
-            type: "UserMessage",
-            content: [{ type: "text", text: "Hi" }],
-          },
-        },
-      },
-      {
-        type: "response_item",
-        payload: {
-          type: "message",
-          role: "assistant",
-          content: [{ type: "output_text", text: "Which runner?" }],
-        },
-      },
-      {
-        type: "event_msg",
-        payload: { type: "user_message", message: "Always the small one." },
-      },
-    ]
-      .map(line)
-      .join("\n")
-    expect(personMessages("codex", raw)).toEqual([
-      { text: "Hi", prevAgent: "" },
-      { text: "Always the small one.", prevAgent: "Which runner?" },
     ])
   })
 })
@@ -122,25 +81,15 @@ describe("memory/judge quote", () => {
 })
 
 describe("memory/judge launch flags", () => {
-  it("finds a flag that can change the provider route", () => {
-    expect(
-      launchFlagsSetProvider("claude", 'claude --settings {"fastMode":false}'),
-    ).toBe(false)
-    expect(
-      launchFlagsSetProvider("claude", 'claude --settings {"env":{"A":"1"}}'),
-    ).toBe(true)
-    expect(launchFlagsSetProvider("claude", "claude --settings ./s.json")).toBe(
+  it("finds a --settings flag that can change the provider route", () => {
+    expect(launchFlagsSetProvider('claude --settings {"fastMode":false}')).toBe(
+      false,
+    )
+    expect(launchFlagsSetProvider('claude --settings {"env":{"A":"1"}}')).toBe(
       true,
     )
-    expect(launchFlagsSetProvider("claude", "claude --model opus")).toBe(false)
-    expect(launchFlagsSetProvider("codex", "codex --profile work")).toBe(true)
-    expect(launchFlagsSetProvider("codex", "codex -c model_provider=x")).toBe(
-      true,
-    )
-    expect(launchFlagsSetProvider("codex", "codex --oss")).toBe(true)
-    expect(
-      launchFlagsSetProvider("codex", "codex -c sandbox=x app-server"),
-    ).toBe(false)
+    expect(launchFlagsSetProvider("claude --settings ./s.json")).toBe(true)
+    expect(launchFlagsSetProvider("claude --model opus")).toBe(false)
   })
 })
 
@@ -162,12 +111,23 @@ function setup() {
     `#!/bin/sh
 cat >> "${calls}"
 printf '\n--- %s\n' "$*" >> "${calls}"
+while [ $# -gt 0 ]; do
+  if [ "$1" = --settings ]; then cat "$2" >> "${calls}"; echo >> "${calls}"; fi
+  shift
+done
 code=$(cat "${exit}")
 if [ "$code" != 0 ]; then echo boom >&2; exit "$code"; fi
 node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({result:fs.readFileSync(process.argv[1],"utf8"),total_cost_usd:0.0005}))' "${answer}"
 `,
   )
   chmodSync(join(bin, "claude"), 0o755)
+  // A fake Claude Code process: it runs the command after "--" as its child,
+  // and its own flags stand for the launch flags of the host.
+  mkdirSync(join(root, "host"))
+  writeFileSync(
+    join(root, "host", "claude"),
+    `while [ "$1" != -- ]; do shift; done\nshift\n"$@"\n`,
+  )
   const config = join(root, "config")
   mkdirSync(config)
   writeFileSync(
@@ -184,6 +144,37 @@ node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({result:fs.r
   vi.stubEnv("CLAUDE_CONFIG_DIR", config)
   const transcript = join(root, "session.jsonl")
   return { root, repo, calls, answer, exit, transcript, config }
+}
+
+/** Run the prompt hook of the built CLI under the fake Claude Code process, and return its result. */
+function observeUnderHost(
+  t: ReturnType<typeof setup>,
+  payload: Record<string, unknown>,
+  hostFlags: string[] = [],
+): Record<string, unknown> {
+  const run = spawnSync(
+    "sh",
+    [
+      join(t.root, "host", "claude"),
+      ...hostFlags,
+      "--",
+      process.execPath,
+      BIN,
+      ...["memory", "capture", "observe", "--host", "claude"],
+      ...["--event", "UserPromptSubmit"],
+    ],
+    {
+      cwd: t.repo,
+      input: line(payload),
+      encoding: "utf8",
+      env: { ...process.env, CTXPIPE_MEMORY_CAPTURE_DEBUG: "1" },
+    },
+  )
+  expect(run.stdout).toBe("")
+  return JSON.parse(run.stderr.trim().split("\n").pop() ?? "{}") as Record<
+    string,
+    unknown
+  >
 }
 
 function idle(path: string) {
@@ -208,7 +199,44 @@ describe("memory/judge run", () => {
     vi.unstubAllEnvs()
   })
 
-  it("routes a Claude Code prompt to the judge, and to the cues without a route", () => {
+  it("starts a detached judge from the prompt hook of Claude Code, and the judge writes the candidate", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      claudeTranscript([user("We never use sleep retries in this repo.")]),
+    )
+    idle(t.transcript)
+    writeFileSync(
+      t.answer,
+      line({
+        id: "m1",
+        class: "repo",
+        quote: "We never use sleep retries in this repo",
+        rule: "Never use sleep-based retries.",
+      }),
+    )
+    const payload = {
+      prompt: "From now on, never use the shared runner.",
+      session_id: "s-1",
+      transcript_path: t.transcript,
+      cwd: t.repo,
+    }
+    expect(
+      observeUnderHost(t, payload, ["--settings", '{"fastMode":false}']),
+    ).toEqual({
+      wrote: false,
+      judge: { sessionId: "s-1", transcript: t.transcript, cwd: t.repo },
+    })
+    for (let i = 0; i < 50 && candidates(t.repo).length === 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    // The judge read the transcript, not the prompt of the payload.
+    expect(candidates(t.repo).map((c) => [c.kind, c.rule])).toEqual([
+      ["repo", "Never use sleep-based retries."],
+    ])
+  })
+
+  it("uses the cues when the judge cannot show the provider route of the session", () => {
     const t = setup()
     writeFileSync(t.transcript, claudeTranscript([user("Fix the build.")]))
     const payload = {
@@ -217,37 +245,57 @@ describe("memory/judge run", () => {
       transcript_path: t.transcript,
       cwd: t.repo,
     }
-    expect(judgeRoute("claude", payload, t.repo)).toEqual({
-      host: "claude",
-      transcript: t.transcript,
-    })
-    const result = observeCapture({
-      host: "claude",
-      eventType: "UserPromptSubmit",
-      payload,
-    })
-    expect(result.wrote).toBe(false)
-    expect(result.judge).toMatchObject({ host: "claude", sessionId: "s-1" })
-    expect(candidates(t.repo)).toEqual([])
-
-    // No route: another host, no transcript, a project provider key, or no login.
+    const cues = { wrote: true }
+    // Another host, Codex included, or no transcript.
+    expect(judgeRoute("codex", payload, t.repo)).toBeNull()
     expect(judgeRoute("cursor", payload, t.repo)).toBeNull()
     expect(
-      judgeRoute("claude", { ...payload, transcript_path: undefined }, t.repo),
-    ).toBeNull()
+      observeUnderHost(t, { ...payload, transcript_path: undefined }),
+    ).toEqual(cues)
+    // A launch flag that names a settings file, or sets a provider key.
+    expect(
+      observeUnderHost(
+        t,
+        {
+          ...payload,
+          session_id: "s-2",
+          prompt: "From now on, never use the cache.",
+        },
+        ["--settings", "./s.json"],
+      ),
+    ).toEqual(cues)
+    expect(
+      observeUnderHost(
+        t,
+        {
+          ...payload,
+          session_id: "s-3",
+          prompt: "From now on, never use the queue.",
+        },
+        ["--settings", '{"env":{"A":"1"}}'],
+      ),
+    ).toEqual(cues)
+    // A project settings file with a provider key.
     mkdirSync(join(t.repo, ".claude"))
     writeFileSync(
       join(t.repo, ".claude", "settings.local.json"),
       line({ apiKeyHelper: "./key.sh" }),
     )
-    expect(judgeRoute("claude", payload, t.repo)).toBeNull()
     expect(
-      observeCapture({ host: "claude", eventType: "UserPromptSubmit", payload })
-        .wrote,
-    ).toBe(true)
+      observeUnderHost(t, {
+        ...payload,
+        prompt: "From now on, never use the bucket.",
+      }),
+    ).toEqual(cues)
+    // A login with no account.
     writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
     writeFileSync(join(t.config, ".claude.json"), "{}")
-    expect(judgeRoute("claude", payload, t.repo)).toBeNull()
+    expect(
+      observeUnderHost(t, {
+        ...payload,
+        prompt: "From now on, never use the mirror.",
+      }),
+    ).toEqual(cues)
   })
 
   it("judges an idle session once, keeps only rules whose quote is the person's own, and records nothing twice", async () => {
@@ -289,7 +337,6 @@ describe("memory/judge run", () => {
       ].join("\n"),
     )
     await runJudge({
-      host: "claude",
       sessionId: "s-1",
       transcript: t.transcript,
       cwd: t.repo,
@@ -298,7 +345,9 @@ describe("memory/judge run", () => {
     expect(log.match(/^--- /gm)).toHaveLength(1)
     // The call has no tools, settings files, hooks or saved session, and keeps the user's provider keys.
     expect(log).toContain("--tools  --strict-mcp-config --setting-sources ")
+    // The user's provider keys go in a settings file, not on the command line.
     expect(log).toContain('{"env":{"FOO":"1"},"disableAllHooks":true}')
+    expect(log).not.toMatch(/^--- .*FOO/m)
     expect(log).toContain("--no-session-persistence")
     expect(log).toContain(
       '"text":"No. We never use sleep retries in this repo."',
@@ -322,15 +371,10 @@ describe("memory/judge run", () => {
         ],
       ],
     )
-    expect(kept[0]).toMatchObject({
-      sessionId: "s-1",
-      source: "judge",
-      sourceHost: "claude",
-    })
+    expect(kept[0]).toMatchObject({ sessionId: "s-1", sourceHost: "claude" })
 
     // The same session again: no new message, so no call.
     await runJudge({
-      host: "claude",
       sessionId: "s-1",
       transcript: t.transcript,
       cwd: t.repo,
@@ -348,7 +392,6 @@ describe("memory/judge run", () => {
     )
     const waits: number[] = []
     await runJudge({
-      host: "claude",
       sessionId: "s-2",
       transcript: t.transcript,
       cwd: t.repo,
@@ -361,56 +404,50 @@ describe("memory/judge run", () => {
     expect(readFileSync(t.calls, "utf8").match(/^--- /gm)).toHaveLength(1)
   })
 
-  it("starts the judge from the prompt hook of the CLI, detached, and the judge writes the candidate", async () => {
+  it("judges a long message in parts, and keeps a message with no row for the next run", async () => {
     const t = setup()
+    const long = `${"Context line. ".repeat(300)}We never deploy on Fridays.`
     writeFileSync(
       t.transcript,
-      claudeTranscript([user("We never use sleep retries in this repo.")]),
+      claudeTranscript([user(long), user("Next one."), user("Last one.")]),
     )
     idle(t.transcript)
+    // The model answers for m1 (two parts) and m3, not m2.
     writeFileSync(
       t.answer,
-      line({
-        id: "m1",
-        class: "repo",
-        quote: "We never use sleep retries in this repo",
-        rule: "Never use sleep-based retries.",
-      }),
-    )
-    const bin = join(
-      dirname(fileURLToPath(import.meta.url)),
-      "../../bin/ctxpipe.js",
-    )
-    const out = execFileSync(
-      process.execPath,
       [
-        bin,
-        "memory",
-        "capture",
-        "observe",
-        "--host",
-        "claude",
-        "--event",
-        "UserPromptSubmit",
-      ],
-      {
-        cwd: t.repo,
-        encoding: "utf8",
-        input: line({
-          prompt: "Next step, please.",
-          session_id: "s-4",
-          transcript_path: t.transcript,
-          cwd: t.repo,
+        line({ id: "m1", class: "task", quote: "", rule: "" }),
+        line({
+          id: "m1.2",
+          class: "repo",
+          quote: "We never deploy on Fridays",
+          rule: "No deploys on Fridays.",
         }),
-      },
+        line({ id: "m3", class: "none", quote: "", rule: "" }),
+      ].join("\n"),
     )
-    expect(out).toBe("")
-    for (let i = 0; i < 100 && candidates(t.repo).length === 0; i += 1) {
-      await new Promise((r) => setTimeout(r, 100))
-    }
+    await runJudge({ sessionId: "s-5", transcript: t.transcript, cwd: t.repo })
     expect(candidates(t.repo).map((c) => c.rule)).toEqual([
-      "Never use sleep-based retries.",
+      "No deploys on Fridays.",
     ])
+    // Two calls: the first answer had no row for m2, so the judge asked again.
+    expect(readFileSync(t.calls, "utf8").match(/^--- /gm)).toHaveLength(2)
+    expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
+      "the model gave no row for a message",
+    ])
+    // The next run starts at m2, and a success clears the failure.
+    writeFileSync(
+      t.answer,
+      [
+        line({ id: "m1", class: "none", quote: "", rule: "" }),
+        line({ id: "m2", class: "none", quote: "", rule: "" }),
+      ].join("\n"),
+    )
+    await runJudge({ sessionId: "s-5", transcript: t.transcript, cwd: t.repo })
+    expect(readFileSync(t.calls, "utf8")).toContain(
+      '"id":"m2","prevAgent":"","text":"Last one."',
+    )
+    expect(judgeFailures(t.repo)).toEqual([])
   })
 
   it("records a failure of the host CLI for memory doctor and does not throw", async () => {
@@ -419,7 +456,6 @@ describe("memory/judge run", () => {
     idle(t.transcript)
     writeFileSync(t.exit, "1")
     await runJudge({
-      host: "claude",
       sessionId: "s-3",
       transcript: t.transcript,
       cwd: t.repo,
