@@ -548,7 +548,8 @@ describe("a plain git read of an https host", () => {
       "-subj",
       "/CN=git.example.test",
       "-addext",
-      "subjectAltName=DNS:git.example.test",
+      // The address git dials too, so the check that fails is the trust in the issuer, not the name.
+      "subjectAltName=DNS:git.example.test,IP:127.0.0.1",
       "-keyout",
       file("key"),
       "-out",
@@ -588,7 +589,9 @@ describe("a plain git read of an https host", () => {
       await expect(
         resolvePlainGitTip("https://git.example.org/team/app.git"),
       ).rejects.toThrow(
-        /SSL certificate problem|server certificate verification failed|certificate verify failed/,
+        // GnuTLS builds say "server certificate verification failed" or, from curl 8.18 (Ubuntu 26.04),
+        // "SSL certificate verification failed: certificate signer not trusted".
+        /SSL certificate problem|certificate verification failed|certificate verify failed/,
       )
     } finally {
       vi.unstubAllEnvs()
