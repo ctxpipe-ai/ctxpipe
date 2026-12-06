@@ -41,7 +41,7 @@
     "connectivityAt": "2026-12-06T11:15:43.986000+11:00",
     "containers": [
       {
-        "containerArn": "arn:aws:ecs:us-west-2:123456789012:container/ctx1920-recording/00000000000000000000000000000004/2c3809df-8e26-42c6-820d-41978f1c3ba4",
+        "containerArn": "arn:aws:ecs:us-west-2:123456789012:container/ctx1920-recording/00000000000000000000000000000004/00000000-0000-0000-0000-000000000007",
         "taskArn": "arn:aws:ecs:us-west-2:123456789012:task/ctx1920-recording/00000000000000000000000000000004",
         "name": "sleep",
         "image": "public.ecr.aws/docker/library/busybox:latest",
