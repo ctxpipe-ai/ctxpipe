@@ -9,9 +9,7 @@ import { createVolumeLock } from "../domain/sandbox/volumeLock.js"
  * holds the lock, no other file runs that reap. Returns the release.
  */
 export async function holdVolumeLock(): Promise<() => Promise<void>> {
-  const lock = createVolumeLock(VOLUME_LOCK_PATH, (reason) => {
-    throw new Error(reason)
-  })
+  const lock = createVolumeLock(VOLUME_LOCK_PATH)
   await lock.lock()
   return () => lock.unlock()
 }

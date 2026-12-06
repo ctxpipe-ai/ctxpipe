@@ -34,6 +34,17 @@ import { enqueueRepositoryIngestionWorkflow } from "../openworkflow/enqueue-repo
 import { repositoryDeletion } from "../openworkflow/workflows/repository-deletion.js"
 import { repositoryIngestionOrchestrator } from "../openworkflow/workflows/repository-ingestion-orchestrator.js"
 import {
+  codesearchIndexCloneCheckout,
+  codesearchIndexDetectLanguages,
+  codesearchIndexMergeScip,
+  codesearchIndexScipLang,
+  codesearchIndexZoekt,
+} from "./codeIngestion/codesearchIndexPhases.js"
+import {
+  collectRepositoryCheckouts,
+  sweepRepositoryDisk,
+} from "./codesearchCheckoutGc.js"
+import {
   deleteRepositoryWithCodesearchData,
   purgeOrgDataBeforeAuthDelete,
 } from "./repositoryDeletion.js"
@@ -145,14 +156,19 @@ function readRepository(org: string, id: string) {
   })
 }
 
+/** Sends a request of a backend client to the real codesearch app. */
+function forwardToCodesearch(request: Request) {
+  return app.request(new URL(request.url).pathname, {
+    method: request.method,
+    headers: request.headers,
+    body: request.method === "GET" ? undefined : request.body,
+    duplex: "half",
+  } as RequestInit)
+}
+
 const codesearch = useMswServer(
   http.post("http://codesearch.test/:repoId/purge", ({ request }) =>
-    app.request(new URL(request.url).pathname, {
-      method: "POST",
-      headers: request.headers,
-      body: request.body,
-      duplex: "half",
-    } as RequestInit),
+    forwardToCodesearch(request),
   ),
 )
 
@@ -554,4 +570,100 @@ describe("the delete paths of a repository", () => {
     expect(existsSync(repo.file)).toBe(false)
     expect(existsSync(repo.shard)).toBe(false)
   })
+})
+
+describe("a delete that replays the records of an older run", () => {
+  it("does not take an old record of the mark as the mark: it marks and purges", async () => {
+    const repo = await seedRepository(orgId)
+    // A durable workflow replays each recorded step by its name. An older run
+    // recorded a truthy result under the old name of the mark.
+    const replayed: string[] = []
+    const result = await deleteRepositoryWithCodesearchData(
+      { orgId, repositoryId: repo.id },
+      <T>(name: string, run: () => Promise<T>) => {
+        // The one old record: `true` under the old name of the mark.
+        if (name === "mark-unindexing") {
+          replayed.push(name)
+          return Promise.resolve(true as T)
+        }
+        return run()
+      },
+    )
+    expect(replayed).toEqual([])
+    expect(result).toEqual({ found: true, deleted: true })
+    expect(await readRepository(orgId, repo.id)).toBeNull()
+    expect(existsSync(repo.file)).toBe(false)
+  })
+})
+
+// A change of the subject that a codesearch route requires ships in two
+// releases (apps/codesearch/docs/indexing-operations.md). This contract pins
+// the subject of each backend client to its route: a client that signs
+// another subject gets 403 here, and CI fails.
+describe("the subject that the backend signs for each codesearch write route", () => {
+  it("is the subject that the route requires", async () => {
+    const repo = await seedRepository(orgId)
+    const statuses: Array<[string, number]> = []
+    codesearch.use(
+      http.all("http://codesearch.test/*", async ({ request }) => {
+        const response = await forwardToCodesearch(request)
+        statuses.push([
+          `${request.method} ${new URL(request.url).pathname}`,
+          response.status,
+        ])
+        return response
+      }),
+    )
+    const auth = { orgId, repositoryId: repo.id }
+    // Each call reaches the route; a phase may then fail on the missing
+    // clone, which is not the subject.
+    const settle = (call: Promise<unknown>) => call.catch(() => undefined)
+    await settle(codesearchIndexCloneCheckout(auth, {}))
+    await settle(codesearchIndexZoekt(auth))
+    await settle(
+      codesearchIndexDetectLanguages(auth, {
+        ingestMode: "full",
+        changedPaths: [],
+        deletedPaths: [],
+        renames: [],
+      }),
+    )
+    await settle(codesearchIndexScipLang(auth, "typescript", ["typescript"]))
+    await settle(codesearchIndexMergeScip(auth, ["typescript"]))
+    // An old checkout of a revision that no run uses: the collection asks
+    // codesearch to delete it (`checkouts/delete`).
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000)
+    await withOrgDbContext(orgId, (db) =>
+      db.insert(repositoryCheckouts).values({
+        id: `checkout_old_${repo.id}`,
+        orgId,
+        repositoryId: repo.id,
+        checkoutKey: `rev:${"a".repeat(40)}`,
+        createdAt: twoHoursAgo,
+        updatedAt: twoHoursAgo,
+      }),
+    )
+    await collectRepositoryCheckouts({
+      orgId,
+      repositoryId: repo.id,
+      liveShas: [],
+    })
+    await sweepRepositoryDisk(orgId, repo.id, [])
+    await deleteRepositoryWithCodesearchData({ orgId, repositoryId: repo.id })
+
+    const routes = statuses.map(([route]) => route.replace(repo.id, "{repoId}"))
+    for (const route of [
+      "POST /{repoId}/index/clone-checkout",
+      "POST /{repoId}/index/zoekt",
+      "POST /{repoId}/index/detect-languages",
+      "POST /{repoId}/index/scip/typescript",
+      "GET /{repoId}/index/scip/typescript",
+      "POST /{repoId}/index/merge-scip",
+      "POST /{repoId}/checkouts/delete",
+      "POST /{repoId}/checkouts/sweep",
+      "POST /{repoId}/purge",
+    ])
+      expect(routes, route).toContain(route)
+    expect(statuses.filter(([, status]) => status === 403)).toEqual([])
+  }, 60_000)
 })

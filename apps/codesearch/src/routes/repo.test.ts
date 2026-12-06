@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, renameSync } from "node:fs"
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import {
   mkdir,
   mkdtemp,
@@ -1184,5 +1184,49 @@ describe("Workspace token reads", () => {
     )
     expect(res.status).toBe(403)
     expect(getIndexableRepositoryMock).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /{repoId}/index, a failed run", () => {
+  it("answers with no path in the data of codesearch", async () => {
+    getIndexableRepositoryMock.mockResolvedValue({
+      ...MOCK_REPO,
+      name: "ctxpipe",
+      zoektRepoId: 7,
+    })
+    // A file where the scope folder of the repository goes: the clone fails
+    // with an error that names a path in the data.
+    const scope = repositoryScopeDir("org_mock123", "repo_abcdef27")
+    rmSync(scope, { recursive: true, force: true })
+    mkdirSync(join(scope, ".."), { recursive: true })
+    writeFileSync(scope, "not a folder")
+    try {
+      // The index token of the backend for the repository.
+      const app = new OpenAPIHono<AppEnv>()
+      app.use("*", async (c, next) => {
+        c.set("db", {} as AppEnv["Variables"]["db"])
+        c.set("auth", {
+          sub: "repo-index:repo_abcdef27",
+          orgId: "org_mock123",
+          principal: "service",
+        } as AppEnv["Variables"]["auth"])
+        await next()
+      })
+      registerRepoRoutes(app)
+      const res = await app.request("/repo_abcdef27/index", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          targetHash: "a".repeat(40),
+          githubToken: "test-token",
+        }),
+      })
+      expect(res.status).toBe(500)
+      const body = JSON.stringify(await res.json())
+      expect(body).toContain("<data>")
+      expect(body).not.toContain(cacheRoot)
+    } finally {
+      rmSync(scope, { force: true })
+    }
   })
 })

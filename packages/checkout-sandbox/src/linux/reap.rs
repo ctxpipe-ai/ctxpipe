@@ -35,11 +35,23 @@ pub fn main(uid: &str) -> i32 {
 /// processes of each job uid that has one, removes the entries of each job
 /// uid in the scratch folder, and then checks that no process and no scratch
 /// entry of the job uid range is left. Only then it removes each folder that
-/// a crashed self-test left in /tmp.
+/// a crashed self-test left in /tmp. An entry of another owner in the
+/// scratch folder stays, and it stops each scratch job (`check_scratch`): a
+/// `scratch blocked:` line on stderr names each one, and codesearch logs it.
 pub fn main_all() -> i32 {
     let code = end_job_processes();
     if code != 0 {
         return code;
+    }
+    // `end_job_processes` listed the folder just now, so a list error here
+    // is rare; it gives no line, as no entry is known.
+    if let Ok(entries) = scratch_entries() {
+        for (path, owner) in entries {
+            eprintln!(
+                "scratch blocked: {SCRATCH_DIR} holds {} of uid {owner}, so no scratch job starts until it is removed",
+                path.display()
+            );
+        }
     }
     match super::self_test::remove_leftovers() {
         Ok(()) => 0,

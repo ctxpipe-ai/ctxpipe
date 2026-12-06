@@ -15,6 +15,7 @@ import {
   withRepositoryIndexOperation,
   withRepositoryPurgeOperation,
 } from "../domain/indexing/indexConcurrency.js"
+import { userFacingIndexingError } from "../domain/indexing/memoryFitError.js"
 import { cloneAndIndexRepository } from "../domain/indexing/service.js"
 import {
   COLLECTABLE_CHECKOUT_KEY,
@@ -759,11 +760,17 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
           200,
         )
       } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : "Clone/index execution failed"
-        return c.json({ error: message }, 500)
+        // The error text of the index phases: no path in the data of
+        // codesearch.
+        return c.json(
+          {
+            error: userFacingIndexingError(
+              error,
+              "Clone/index execution failed",
+            ),
+          },
+          500,
+        )
       }
     })
   })

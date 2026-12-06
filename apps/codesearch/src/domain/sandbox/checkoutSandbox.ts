@@ -124,8 +124,8 @@ type Dependencies = {
 
 export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
   // A fatal error of this sandbox. In production, `onFatal` also sets
-  // `processFatal`, which a lost volume lock sets too. A test gives its own
-  // `onFatal`, and this value then stops only the sandbox of that test.
+  // `processFatal`. A test gives its own `onFatal`, and this value then stops
+  // only the sandbox of that test.
   let fatal: SandboxFatalError | undefined
   const stopped = () => fatal ?? processFatal
   return async function run(job: SandboxJob): Promise<SandboxResult> {
@@ -473,7 +473,10 @@ function track<T>(work: Promise<T>): Promise<T> {
   rootWork.add(work)
   return work.finally(() => rootWork.delete(work))
 }
-/** Set when this process holds the volume lock: root helpers can run. */
+/**
+ * Set when this process holds the volume lock: root helpers can run. The
+ * lock is held until the exit, which frees it.
+ */
 let volumeLocked = false
 /** Set by `stopSandbox`: no new job starts. */
 let stopRequested = false
@@ -505,9 +508,7 @@ function holdVolume(): Promise<void> {
  */
 async function takeVolume(): Promise<void> {
   await mkdir(DATA_VOLUME_DIR, { recursive: true })
-  await createVolumeLock(VOLUME_LOCK_PATH, (reason) => {
-    void exitOnSandboxFatal(new SandboxFatalError(reason))
-  }).lock()
+  await createVolumeLock(VOLUME_LOCK_PATH).lock()
   // A stop while this process waited for the lock: no root helper starts,
   // and the exit frees the lock.
   if (stopRequested) return new Promise<never>(() => {})
@@ -525,6 +526,7 @@ async function takeVolume(): Promise<void> {
           throw new Error(
             `the reap of the job uids before the recovery failed (exit ${reaped.code}): ${reaped.stderr.trim()}`,
           )
+        warnOfBlockedScratch(reaped.stderr)
         const recovered = await recoverJobFiles(DATA_VOLUME_DIR)
         if (recovered > 0)
           log.warn({
@@ -594,7 +596,7 @@ export function stopSandbox(): Promise<void> {
     const reaped = await runToEnd(CHECKOUT_SANDBOX_BINARY, ["reap-all"], "", {
       duringStop: true,
     }).catch((error: Error) => ({ code: null, stderr: error.message }))
-    if (reaped.code === 0) return
+    if (reaped.code === 0) return warnOfBlockedScratch(reaped.stderr)
     log.error({
       step: "codesearch.sandbox.stop_reap_failed",
       message: `checkout sandbox: a job process is left at the stop (exit ${reaped.code}); codesearch keeps the volume lock until the container ends`,
@@ -604,6 +606,22 @@ export function stopSandbox(): Promise<void> {
     await new Promise<never>(() => {})
   })()
   return stopping
+}
+
+/**
+ * `reap-all` keeps each entry of another owner in /dev/shm (only the entries
+ * of a job uid go), and such an entry stops each scratch job: scip-clang
+ * then does not run. Each `scratch blocked:` line of `reap-all` names one
+ * entry, so the cause is in the logs before a job fails.
+ */
+function warnOfBlockedScratch(stderr: string): void {
+  for (const line of stderr.split("\n")) {
+    if (!line.startsWith("scratch blocked: ")) continue
+    log.warn({
+      step: "codesearch.sandbox.scratch_blocked",
+      message: `checkout sandbox: ${line.slice("scratch blocked: ".length)}`,
+    })
+  }
 }
 
 /** The start path of a job: `runInCheckoutSandbox`, or a test stand-in. */

@@ -32,6 +32,7 @@ import {
 import { buildNoLandlockLauncher } from "../../test/noLandlockLauncher.js"
 import { processesOf } from "../../test/processes.js"
 import { holdVolumeLock } from "../../test/volumeLockHold.js"
+import { JOB_UID_PARTS } from "./jobUidPool.js"
 import { removeJobTrees } from "./ownership.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
@@ -97,13 +98,18 @@ afterEach(async () => {
   await release?.()
 })
 
-/** A job uid of its own for each test, and a job folder that it owns. */
-async function nextJob() {
-  uid += 1
-  const folder = join(job, String(uid))
+/** A job folder named `name` that `jobUid` owns. */
+async function jobOf(jobUid: number, name: string) {
+  const folder = join(job, name)
   await mkdir(folder)
-  await chown(folder, uid, uid)
-  return { uid, folder }
+  await chown(folder, jobUid, jobUid)
+  return { uid: jobUid, folder }
+}
+
+/** A job uid of its own for each test, and a job folder that it owns. */
+function nextJob() {
+  uid += 1
+  return jobOf(uid, String(uid))
 }
 
 // The scope gid of the job: its one supplementary group (CTX-1893).
@@ -1096,6 +1102,14 @@ print(json.dumps({"found": found, **counts}))
 // reaper removes each entry of the job uid before the uid is free again.
 describe("the scratch folder", () => {
   const scratch = "scratch /dev/shm\n"
+
+  // Only the SCIP job uid gets the scratch grant (`grants.rs`). This file
+  // holds the volume lock in each test, so no job of another file has it.
+  let scipJobs = 0
+  function scipJob() {
+    scipJobs += 1
+    return jobOf(JOB_UID_PARTS.scip.first, `scip-${scipJobs}`)
+  }
   const exists = (path: string) =>
     stat(path).then(
       () => true,
@@ -1129,7 +1143,7 @@ sys.stdout.flush()`,
     )
 
   it("lets a SCIP job use a file in /dev/shm, and the reaper removes it, also while a process of the job holds it", async () => {
-    const { uid: jobUid, folder } = await nextJob()
+    const { uid: jobUid, folder } = await scipJob()
     const shm = `/dev/shm/scratch-trap-${jobUid}`
     const result = await run(
       `${grants(jobUid, folder)}${scratch}`,
@@ -1150,7 +1164,7 @@ if os.fork() == 0:
   })
 
   it("gives no folder, symlink, FIFO or socket there, and nothing in /tmp", async () => {
-    const { uid: jobUid, folder } = await nextJob()
+    const { uid: jobUid, folder } = await scipJob()
     const rootTmp = `/tmp/scratch-root-${jobUid}`
     await writeFile(rootTmp, "a file of root")
     await chmod(rootTmp, 0o644)
@@ -1209,7 +1223,7 @@ if os.fork() == 0:
   ] as const)(
     "starts no scratch job while /dev/shm holds an entry of %s",
     async (_, uidOffset, mode) => {
-      const { uid: jobUid, folder } = await nextJob()
+      const { uid: jobUid, folder } = await scipJob()
       const foreign = `/dev/shm/scratch-foreign-${jobUid}`
       await writeFile(foreign, "private data")
       if (uidOffset !== undefined)
@@ -1237,7 +1251,7 @@ if os.fork() == 0:
   // list /dev/shm, so the next job opens the names of the first job, and the
   // test checks them as root too.
   it("leaves nothing in /dev/shm for the next scratch job, of another scope", async () => {
-    const { uid: jobUid, folder } = await nextJob()
+    const { uid: jobUid, folder } = await scipJob()
     const names = ["queue", "private"].map(
       (name) => `/dev/shm/scratch-scope-a-${name}-${jobUid}`,
     )
@@ -1284,7 +1298,7 @@ for path in sys.argv[1:]:
   ] as const)(
     "refuses a job with the scratch grant when %s is not a sticky folder of root (%s)",
     async (path, _, change) => {
-      const { uid: jobUid, folder } = await nextJob()
+      const { uid: jobUid, folder } = await scipJob()
       const before = await lstat(path)
       if ("mode" in change) await chmod(path, change.mode)
       else await chown(path, change.owner, change.owner)
@@ -1303,6 +1317,20 @@ for path in sys.argv[1:]:
       }
     },
   )
+
+  // The wrapper itself refuses the grant to each other job uid, so the rule
+  // "one scratch job at a time" does not rest on the caller only.
+  it("refuses the scratch grant to a job uid other than the SCIP job uid", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(`${grants(jobUid, folder)}${scratch}`, [
+      "touch",
+      join(folder, "ran"),
+    ])
+    expect(result.status).toBe(
+      `unavailable: only the SCIP job uid ${JOB_UID_PARTS.scip.first} gets the scratch grant, not the uid ${jobUid}\n`,
+    )
+    expect(await exists(join(folder, "ran"))).toBe(false)
+  })
 
   it("gives a job with no scratch grant nothing in /tmp or /dev/shm", async () => {
     const { uid: jobUid, folder } = await nextJob()
@@ -1324,7 +1352,7 @@ for path in sys.argv[1:]:
   // second layer: Landlock needs no right for a path lookup. A scratch job
   // gets no right in /tmp, so it tries a file of root there.
   it("runs no file in the scratch folder or in /tmp", async () => {
-    const { uid: jobUid, folder } = await nextJob()
+    const { uid: jobUid, folder } = await scipJob()
     const rootTool = `/tmp/scratch-exec-${jobUid}`
     const ownTmp = `/tmp/scratch-own-exec-${jobUid}`
     const ownShm = `/dev/shm/scratch-exec-${jobUid}`
@@ -1361,7 +1389,7 @@ for path in sys.argv[1:]:
   it.each(["/tmp", "/var/tmp"])(
     "refuses a scratch grant for %s",
     async (path) => {
-      const { uid: jobUid, folder } = await nextJob()
+      const { uid: jobUid, folder } = await scipJob()
       const result = await run(`${grants(jobUid, folder)}scratch ${path}\n`, [
         "true",
       ])
@@ -1371,7 +1399,9 @@ for path in sys.argv[1:]:
     },
   )
 
-  it("removes at a start the scratch entries of a job uid that has no process left", async () => {
+  // An entry of another owner stays, and it stops each scratch job. The
+  // start says so, with the path and the owner (CTX-1920).
+  it("removes at a start the scratch entries of a job uid that has no process left, and names each entry that it keeps", async () => {
     const { uid: jobUid } = await nextJob()
     const left = `/dev/shm/scratch-left-${jobUid}`
     const rootEntry = `/dev/shm/scratch-root-${jobUid}`
@@ -1383,6 +1413,10 @@ for path in sys.argv[1:]:
       expect(result.status, result.stderr).toBe(0)
       expect(await exists(left)).toBe(false)
       expect(await exists(rootEntry)).toBe(true)
+      expect(result.stderr).toContain(
+        `scratch blocked: /dev/shm holds ${rootEntry} of uid 0, so no scratch job starts until it is removed\n`,
+      )
+      expect(result.stderr).not.toContain(left)
     } finally {
       for (const path of [left, rootEntry]) await rm(path, { force: true })
     }
