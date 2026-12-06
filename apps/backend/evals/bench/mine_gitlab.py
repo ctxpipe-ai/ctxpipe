@@ -221,13 +221,14 @@ class Puller:
         for discussion in discussions["nodes"]:
             self.complete_notes(discussion, pages)
 
-    def work_item(self, node, closure=None):
-        """Complete and save a work item. `closure`: see `closure_item`."""
+    def work_item(self, node, closure=False, light=False):
+        """Complete and save a work item. `closure`: the closure pulled it.
+        `light`: keep its first page of discussions (see `light_closure`)."""
         path = node["namespace"]["fullPath"]
         pages = Pages(MAX_ITEM_PAGES)
         for widget in node["widgets"]:
             if widget["type"] == "NOTES" and "discussions" in widget:
-                if closure == "light":
+                if light:
                     node["partial_discussions"] = more_pages(widget["discussions"])
                     continue
 
@@ -253,19 +254,20 @@ class Puller:
             if not after:
                 return nodes
 
-    def merge_request(self, path, node, closure=None):
-        """Complete and save a merge request. `closure`: see `closure_item`."""
+    def merge_request(self, path, node, closure=False, light=False):
+        """Complete and save a merge request. `closure`: the closure pulled it.
+        `light`: keep its first page of discussions (see `light_closure`)."""
 
         def more(after):
             return self.query(MORE_MR_DISCUSSIONS, path=path, iid=node["iid"], after=after)["project"]["mergeRequest"]["discussions"]
 
-        if closure == "light":
+        if light:
             node["partial_discussions"] = more_pages(node["discussions"])
         else:
             self.complete_discussions(node["discussions"], more, Pages(MAX_ITEM_PAGES))
         self.save("merge_requests", path, node, closure)
 
-    def save(self, kind, path, node, closure=None):
+    def save(self, kind, path, node, closure=False):
         target = self.out / "raw" / "items" / kind / path.replace("/", "__") / f"{node['iid']}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         # The mark of this anonymous-only pull: the confidential step hides an item without it.
@@ -302,13 +304,13 @@ def more_pages(discussions):
     return discussions["pageInfo"]["hasNextPage"] or any(d["notes"]["pageInfo"]["hasNextPage"] for d in discussions["nodes"])
 
 
-def closure_item(node, T):
-    """How the closure keeps a linked item: "full" (each page) when it changed
-    after T, because the freeze needs its notes after T to undo them; else
-    "light": the answer by iid only (the first 30 discussions), with
-    `partial_discussions` when more pages exist. An item with no change after T
-    has the same state now as at T."""
-    return "full" if node["updatedAt"] > T else "light"
+def light_closure(node, T):
+    """True when the closure keeps only the answer by iid of a linked item (its
+    first 30 discussions, with `partial_discussions` when more pages exist): the
+    item did not change after T, so its state now is its state at T. An item
+    that changed after T gets each page, because the freeze needs its notes
+    after T to undo them."""
+    return node["updatedAt"] <= T
 
 
 def texts_of(node):
@@ -378,11 +380,11 @@ def pull_closure(puller, scope):
                 for node in dig(puller.query(MERGE_REQUESTS_BY_IID, path=path, iids=iids), "project", "mergeRequests")["nodes"]:
                     # A reference does not bring back a merge request that the scope leaves out.
                     if login(node) != scope["exclude_author"]:
-                        puller.merge_request(path, node, closure_item(node, scope["T"]))
+                        puller.merge_request(path, node, closure=True, light=light_closure(node, scope["T"]))
             else:
                 text, root = (GROUP_WORK_ITEMS_BY_IID, "group") if kind == "epic" else (PROJECT_WORK_ITEMS_BY_IID, "project")
                 for node in dig(puller.query(text, path=path, iids=iids), root, "workItems")["nodes"]:
-                    puller.work_item(node, closure_item(node, scope["T"]))
+                    puller.work_item(node, closure=True, light=light_closure(node, scope["T"]))
         except Exception as error:
             puller.errors.append((job, error))
             print("error", job, error, file=sys.stderr, flush=True)

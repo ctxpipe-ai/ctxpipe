@@ -248,23 +248,30 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(puller.errors, [])
             self.assertEqual(sorted(p.name for p in pulled.parent.iterdir()), ["1.json", "6.json"])
 
-    def test_the_closure_is_one_hop_from_the_list_items_updated_after_t(self):
-        # The growth of 6 Dec (2,590, then 2,623, then 3,146 targets): a closure
-        # item that a later run read as a source. Saved items only, no network.
+    def test_a_second_run_of_the_closure_does_not_grow_its_target(self):
+        # The growth of 6 Dec (2,590, then 2,623, then 3,146 targets): a run
+        # read the items of the closure of the run before as sources. Here the
+        # first run pulls !5, which changed after T and links !9; the second
+        # run must not want !9. Cached answers only, no network.
         with tempfile.TemporaryDirectory() as out:
             folder = Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab"
             folder.mkdir(parents=True)
 
-            def save(iid, updated, description, **marks):
+            def mr(iid, updated, description):
                 url = f"https://gitlab.com/{PATH}/-/merge_requests/{iid}"
-                item = {"iid": iid, "webUrl": url, "updatedAt": updated, "description": description, "discussions": discussions(0, 0, False, None)}
-                (folder / f"{iid}.json").write_text(json.dumps({**item, **marks}))
+                return {"iid": iid, "webUrl": url, "updatedAt": updated, "author": {"username": "someone"}, "description": description, "discussions": discussions(0, 0, False, None)}
 
-            save("1", "2026-11-02T00:00:00Z", "Needs !5 and !6.")  # a list item after T
-            save("2", "2026-09-20T00:00:00Z", "See !7.")  # a list item before T: not a source
-            save("5", "2026-01-02T00:00:00Z", "Older: !9.", closure=True)  # pulled by the closure
-            scope = SCOPE
-            self.assertEqual(dict(mine_gitlab.missing_references(out, scope)), {("mr", PATH): {6}})
+            (folder / "1.json").write_text(json.dumps(mr("1", "2026-11-02T00:00:00Z", "Needs !5.")))  # a list item after T
+            (folder / "2.json").write_text(json.dumps(mr("2", "2026-09-20T00:00:00Z", "See !7.")))  # a list item before T: not a source
+            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [mr("5", "2026-11-05T00:00:00Z", "Then !9.")]}
+            cache_request(out, MERGE_REQUESTS_BY_IID, {"iids": ["5"], "path": PATH}, {"data": {"project": {"mergeRequests": page}}})
+            self.assertEqual(dict(mine_gitlab.missing_references(out, SCOPE)), {("mr", PATH): {5}})
+            puller = Puller(out, budget=0)
+            jobs, run = pull_closure(puller, SCOPE)
+            for job in jobs:
+                run(job)
+            self.assertEqual(puller.errors, [])
+            self.assertEqual(dict(mine_gitlab.missing_references(out, SCOPE)), {})
 
     def test_a_light_closure_item_keeps_its_first_page_and_an_item_changed_after_t_reads_all(self):
         with tempfile.TemporaryDirectory() as out:
