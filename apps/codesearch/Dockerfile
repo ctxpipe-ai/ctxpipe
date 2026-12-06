@@ -179,8 +179,11 @@ COPY --from=checkout-sandbox /checkout-sandbox /usr/local/bin/checkout-sandbox
 # The RUSTUP_* and RUSTC* variables pin the Rust toolchain and the compiler of
 # the indexer to the ones of this image. RUSTUP_TOOLCHAIN is the version of
 # the rust-tools stage: `rustc --version` below fails the build when they
-# differ. CTX-1864 tracks the isolation of indexer processes.
+# differ. The weekly dependency batch moves RUST_VERSION and that stage's
+# image together. CTX-1864 tracks the isolation of indexer processes.
 # GOTOOLCHAIN=local: the indexers use the Go toolchain of the image.
+# renovate: datasource=docker depName=rust
+ARG RUST_VERSION=1.99.1
 ENV CARGO_HOME=/usr/local/cargo \
     COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/opt/composer \
@@ -193,7 +196,7 @@ ENV CARGO_HOME=/usr/local/cargo \
     RUSTC_WRAPPER="" \
     RUSTUP_AUTO_INSTALL=0 \
     RUSTUP_HOME=/usr/local/rustup \
-    RUSTUP_TOOLCHAIN=1.99.1 \
+    RUSTUP_TOOLCHAIN=${RUST_VERSION} \
     GOPATH=/tmp/ctxpipe-go \
     GOMODCACHE=/tmp/ctxpipe-go/pkg/mod \
     GOCACHE=/tmp/ctxpipe-go/cache \
