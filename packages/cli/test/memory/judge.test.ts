@@ -498,6 +498,35 @@ describe("memory/judge run", () => {
     expect(readFileSync(t.calls, "utf8").match(/^--- /gm)).toHaveLength(1)
   })
 
+  it("judges a batch of 20 while the session is active, but not the newest message, whose turn can still run", async () => {
+    const t = setup()
+    const said = Array.from({ length: 21 }, (_, i) => user(`Step ${i + 1}.`))
+    writeFileSync(t.transcript, claudeTranscript(said))
+    writeFileSync(
+      t.answer,
+      Array.from({ length: 20 }, (_, i) =>
+        line({ id: `m${i + 1}`, class: "none", quote: "", rule: "" }),
+      ).join("\n"),
+    )
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] })
+    try {
+      const run = runJudge({
+        sessionId: "s-12",
+        transcript: t.transcript,
+        cwd: t.repo,
+      })
+      const first = readFileSync(t.calls, "utf8")
+      expect(first.match(/^--- /gm)).toHaveLength(1)
+      expect(first).toContain('"text":"Step 20."')
+      expect(first).not.toContain('"text":"Step 21."')
+      await vi.advanceTimersByTimeAsync(21 * 60_000)
+      await run
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(readFileSync(t.calls, "utf8")).toContain('"text":"Step 21."')
+  })
+
   it("judges a long message in parts, and keeps a message with no row for the next run", async () => {
     const t = setup()
     const long = `${"Context line. ".repeat(300)}We never deploy on Fridays.`

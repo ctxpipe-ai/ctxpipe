@@ -392,10 +392,7 @@ function parseRows(text: string): Map<string, JudgeRow> {
 }
 
 /** One call of `claude -p` with a small model: no tools, MCP servers, settings files, hooks or saved session. */
-function callModel(
-  input: string,
-  route: Route,
-): { text: string; costUsd: number } {
+function callModel(input: string, route: Route): string {
   const cli = onPath("claude")
   if (!cli) throw new Error("claude is not on the PATH")
   // A private empty folder: the call loads no project instructions or settings.
@@ -438,10 +435,7 @@ function callModel(
         `claude -p failed: ${String(out.result ?? run.stderr ?? run.error ?? "").slice(0, 200)}`,
       )
     }
-    return {
-      text: out.result,
-      costUsd: typeof out.total_cost_usd === "number" ? out.total_cost_usd : 0,
-    }
+    return out.result
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -493,10 +487,9 @@ function judgeBatch(
   route: Route,
   /** The route file of the session: the route of its latest prompt. */
   routePath: string,
-): { rows: Array<JudgeRow | undefined>; costUsd: number } {
+): Array<JudgeRow | undefined> {
   const input = judgeInput(task, messages)
   const ids = messages.map((m, i) => parts(m.text, i).map((part) => part.id))
-  let costUsd = 0
   let rows = new Map<string, JudgeRow>()
   // A missing row is asked for once more.
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -510,21 +503,16 @@ function judgeBatch(
         "the provider route of the host login changed or is missing",
       )
     }
-    const call = callModel(input, route)
-    costUsd += call.costUsd
-    rows = parseRows(call.text)
+    rows = parseRows(callModel(input, route))
     if (ids.flat().every((id) => rows.has(id))) break
   }
-  return {
-    rows: ids.map((partIds) => {
-      if (!partIds.every((id) => rows.has(id))) return undefined
-      const all = partIds.map((id) => rows.get(id) as JudgeRow)
-      return (
-        all.find((r) => r.class === "repo" || r.class === "personal") ?? all[0]
-      )
-    }),
-    costUsd,
-  }
+  return ids.map((partIds) => {
+    if (!partIds.every((id) => rows.has(id))) return undefined
+    const all = partIds.map((id) => rows.get(id) as JudgeRow)
+    return (
+      all.find((r) => r.class === "repo" || r.class === "personal") ?? all[0]
+    )
+  })
 }
 
 /** Take the lock of a session: a file with the pid, made in one step. A lock of a dead process is taken over. */
@@ -559,9 +547,7 @@ function judgeDir(cwd: string): string {
 
 /**
  * The files of a session's judge in the judge folder: the lock, the state
- * (the judged count, and the spend of the session: the acceptance run of
- * CTX-1849 reads it to check the cost of each session), the
- * route of the latest prompt, and the last failure.
+ * (the judged count), the route of the latest prompt, and the last failure.
  */
 function sessionPaths(dir: string, sessionId: string) {
   const key = createHash("sha256").update(sessionId).digest("hex").slice(0, 16)
@@ -611,9 +597,10 @@ export async function runJudge(session: JudgeSession): Promise<void> {
       const messages = personMessages(readFileSync(session.transcript, "utf8"))
       const state = readJson(statePath)
       const judged = typeof state.judged === "number" ? state.judged : 0
-      const spent = typeof state.costUsd === "number" ? state.costUsd : 0
-      const fresh = messages.slice(judged)
       const idle = Date.now() - statSync(session.transcript).mtimeMs >= IDLE_MS
+      // The turn of the newest message can still run: it waits for the idle
+      // point, so a batch holds only messages whose turn ended.
+      const fresh = messages.slice(judged, idle ? undefined : -1)
       if (fresh.length >= BATCH || (idle && fresh.length > 0)) {
         if (!route) throw new Error("the host login has no account")
         // The model gets the redacted text, and the quote check reads it too.
@@ -622,12 +609,12 @@ export async function runJudge(session: JudgeSession): Promise<void> {
           prevAgent: redactText(m.prevAgent).text,
         }))
         const task = redactText(messages[0]?.text ?? "").text
-        const result = judgeBatch(task, batch, route, routePath)
+        const rows = judgeBatch(task, batch, route, routePath)
         // Only the messages before the first one with no row count as judged.
-        const done = result.rows.findIndex((row) => !row)
+        const done = rows.findIndex((row) => !row)
         const count = done === -1 ? batch.length : done
         batch.slice(0, count).forEach((message, i) => {
-          const row = result.rows[i]
+          const row = rows[i]
           if (!row || (row.class !== "repo" && row.class !== "personal")) return
           if (!quoteIsOwn(row.quote, message.text)) return
           appendCandidate(session.cwd, {
@@ -642,13 +629,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
             host: "claude",
           })
         })
-        writeFileSync(
-          statePath,
-          JSON.stringify({
-            judged: judged + count,
-            costUsd: spent + result.costUsd,
-          }),
-        )
+        writeFileSync(statePath, JSON.stringify({ judged: judged + count }))
         if (count < batch.length) {
           throw new Error("the model gave no row for a message")
         }
