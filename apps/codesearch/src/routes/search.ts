@@ -10,7 +10,7 @@ import { assertNotInOrgDbContext, withOrgDbContext } from "../db/client.js"
 import { repositories, repositoryCheckouts } from "../db/schema.js"
 import { hasGitSegment } from "../domain/repositories/paths.js"
 import { publishedRepositoryCheckoutKey } from "../domain/repositories/service.js"
-import { pinRepos } from "../domain/zoekt/pinManager.js"
+import { pinRepos, type ZoektRepo } from "../domain/zoekt/pinManager.js"
 import { zoektRepositoryName } from "../domain/zoekt/shardPrefix.js"
 import {
   waitUntilZoektReposLoaded,
@@ -88,9 +88,9 @@ async function zoektClientErrorMessage(res: Response): Promise<string> {
  * the shared clone. Zoekt skips a `.git` directory but indexes that file, so
  * the response drops it. Codesearch never reads or searches inside `.git`.
  */
-function searchedFiles(
+function onlySearchedRepositories(
   record: Record<string, unknown>,
-  searched: ReadonlyArray<{ zoektRepoId: number; zoektName: string }>,
+  searched: ReadonlyArray<ZoektRepo>,
 ): Record<string, unknown> {
   const result =
     record.Result && typeof record.Result === "object"
@@ -268,7 +268,7 @@ export function registerSearchRoutes(app: OpenAPIHono<AppEnv>) {
         string,
         unknown
       >
-      return c.json(searchedFiles(data, toPin), 200)
+      return c.json(onlySearchedRepositories(data, toPin), 200)
     } catch {
       return c.json({ error: "Zoekt webserver is unavailable" }, 503)
     }
