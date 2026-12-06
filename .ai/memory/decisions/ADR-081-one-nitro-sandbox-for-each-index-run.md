@@ -183,12 +183,12 @@ The build removes each item and its tests when no runtime uses the in-container 
 - **The no-download rule** and the clean skips of each indexer (ADR-079 decision 5).
 - **The volume lock** (ADR-079 decision 2). It keeps a waiting task from emptying the hot Zoekt folder of the running task.
 - **A reduced wrapper for ast-grep.** Structural search runs at request time, and a warm sandbox start (28 s) is too slow for a request. ast-grep runs no repository code, but it parses hostile files with native parsers. So it keeps `checkout-sandbox` in a reduced form, with the fail-closed rules of ADR-079 decision 8 (a minimum Landlock ABI, the start self-test, no off switch):
-  - one fixed non-root reader uid, with `no_new_privs` and an empty env;
+  - the uid of the query server (decision 7 makes it non-root with no capability, so no uid change is possible), with `no_new_privs` and an empty env;
   - Landlock: read on its one checkout and the system folders only, with no `/proc`, no `/dev/shm` and no other data folder, so that it cannot list a folder of another repository or read the argv of git;
-  - a seccomp filter with no socket, no new process (threads only), no `ptrace`, no `process_vm_readv`, and no signal to another process;
+  - a seccomp filter with no socket, no new process (threads only), no `ptrace`, no `process_vm_readv`, and a signal only to its own process. So it cannot signal the query server, although it has the same uid;
   - a memory limit and a time limit. At the time limit, the broker ends its one process.
 
-  This needs no uid pool, no ownership walk, no scope gid and no git lock. The keyed scope names of ADR-079 decision 6 stay, and Landlock refuses to list the data folders. So `stat` of a folder of another repository needs the scope key, which only the query server reads.
+  Without `/proc`, it cannot read the argv or the env of the query server or of git. This needs no uid pool, no ownership walk, no scope gid, no capability and no git lock. The keyed scope names of ADR-079 decision 6 stay, and Landlock refuses to list the data folders. So `stat` of a folder of another repository needs the scope key, which only the query server reads.
 
 ### 9. The migration order
 
@@ -207,7 +207,7 @@ For each runtime, in the release test of that runtime: the traps of the probe (I
 - Hosted and CDK: a lookup of a name under a test-controlled domain reaches the resolver. The trap records the path that this ADR accepts, so that the audits and the self-hosters see it.
 - Hosted: a record that the sandbox sends with another service name, environment, organization attribute, trace id, span name or log body arrives with the fixed service name and environment, `ctxpipe.source=index-sandbox`, a span name from the fixed list, and the rest under `untrusted.`.
 - Compose: the run container has no network interface except loopback, no capability, and a non-root user. The narrow runner refuses a mount outside its run root and a run id whose folder exists. codesearch refuses an output file that is a symlink or a FIFO, and the read does not block.
-- ast-grep: a crafted reader cannot list the data folder, open a file of another checkout, read `/proc`, make a socket, or start a process.
+- ast-grep: a crafted reader cannot list the data folder, open a file of another checkout, read `/proc` (the argv and the env of the query server), make a socket, start a process, or signal the query server.
 - Each runtime: the repository-code traps of ADR-079 decision 9 (a build script, a tsconfig plugin, a Cargo build script) run in the sandbox and reach nothing of another repository.
 - Each runtime: a run cannot read the broker env, the argv of git, or a file of another run.
 - Each runtime: the broker refuses a returned tarball with a link, an unexpected name or too many bytes, and a run report outside its schema.
