@@ -666,6 +666,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The package tests run the in-repo memory hook entry with bun, as
+      # .agents/hooks/memory-capture.sh does.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
       # The canary holds the newest state of @ctxpipe/aws-cdk, also when the
       # version PR consumed its changesets. This changeset is only in this
       # checkout: it makes the snapshot version the package.
