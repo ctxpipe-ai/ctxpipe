@@ -15,10 +15,23 @@ import { z } from "zod"
 
 import { SCIP_INDEXER_IDS } from "../indexing/detectLanguages.js"
 import { SKIP_REASONS } from "../indexing/scipIndexers.js"
-import {
-  isZoektShardBasenameForName,
-  zoektRepositoryIdentity,
-} from "../zoekt/shardPrefix.js"
+import { zoektRepositoryIdentity } from "../zoekt/shardPrefix.js"
+
+/** The name of the one container of the index task definition. */
+export const INDEX_SANDBOX_CONTAINER_NAME = "runner"
+
+/**
+ * The env var of the presigned GET URL of the config object: the only
+ * container override of a run.
+ */
+export const INDEX_RUN_CONFIG_URL_ENV = "INDEX_RUN_CONFIG_URL"
+
+/**
+ * The exit codes of the runner. The broker reads the outputs only after
+ * `ok`. `startMarkerTaken`: the start marker was already there (HTTP 412),
+ * so another party read the config first, and no indexer ran.
+ */
+export const INDEX_SANDBOX_EXIT_CODE = { ok: 0, startMarkerTaken: 3 } as const
 
 /** The largest run report that the broker reads. */
 export const INDEX_RUN_REPORT_MAX_BYTES = 64 * 1024
@@ -31,19 +44,30 @@ export const INDEX_RUN_CONFIG_MAX_BYTES = 16 * 1024
  * S3 host, virtual-hosted (`<bucket>.s3.<region>.amazonaws.com`) or path
  * style (`s3.<region>.amazonaws.com`). The S3 gateway endpoint of the task
  * subnet routes only the regional addresses (ADR-081, decision 2).
+ *
+ * `loopbackHttpForTests` also accepts plain HTTP on a loopback address (an
+ * S3-compatible server of a test). No production file passes it
+ * (`contract.test.ts`).
  */
-const s3ObjectUrl = z
-  .url({
-    protocol: /^https$/,
-    hostname:
-      /^(?:[a-z0-9][a-z0-9.-]*\.)?s3\.[a-z]{2}(?:-[a-z]+)+-\d\.amazonaws\.com$/,
-  })
-  .refine((url) => {
+function s3ObjectUrl(options: { loopbackHttpForTests?: boolean }) {
+  const regionalS3 =
+    /^(?:[a-z0-9][a-z0-9.-]*\.)?s3\.[a-z]{2}(?:-[a-z]+)+-\d\.amazonaws\.com$/
+  return z.url().refine((url) => {
     const parsed = new URL(url)
-    return (
-      parsed.username === "" && parsed.password === "" && parsed.port === ""
+    if (parsed.username !== "" || parsed.password !== "") return false
+    if (
+      options.loopbackHttpForTests &&
+      parsed.protocol === "http:" &&
+      ["127.0.0.1", "[::1]", "localhost"].includes(parsed.hostname)
     )
-  }, "A presigned URL has no user, password or port")
+      return true
+    return (
+      parsed.protocol === "https:" &&
+      parsed.port === "" &&
+      regionalS3.test(parsed.hostname)
+    )
+  }, "Not a presigned URL on the regional S3 host")
+}
 
 /** A random run id: 32 lowercase hex characters. */
 const runId = z.string().regex(/^[0-9a-f]{32}$/)
@@ -62,32 +86,43 @@ const zoektName = z
     "Not a Zoekt repository Name",
   )
 
-export const indexRunConfigSchema = z.strictObject({
-  version: z.literal(1),
-  runId,
-  /** The end of the run, in UTC. */
-  deadline: z.iso.datetime(),
-  tarball: z.strictObject({ getUrl: s3ObjectUrl }),
-  /** The first request of the runner: a PUT with `If-None-Match: *`. */
-  startMarker: z.strictObject({ putUrl: s3ObjectUrl }),
-  outputs: z.strictObject({
-    shards: z.strictObject({ putUrl: s3ObjectUrl }),
-    report: z.strictObject({ putUrl: s3ObjectUrl }),
-  }),
-  /**
-   * The identity of the run's own repository in the metadata of its Zoekt
-   * shards. The broker checks each shard against the values that it
-   * expects itself, never against a value from the run.
-   */
-  zoekt: z.strictObject({
-    repoId: z
-      .number()
-      .int()
-      .positive()
-      .max(2 ** 32 - 1),
-    name: zoektName,
-  }),
-})
+/** The schema of the config object. Production uses `indexRunConfigSchema`. */
+export function indexRunConfigSchemaWith(options: {
+  loopbackHttpForTests?: boolean
+}) {
+  const url = s3ObjectUrl(options)
+  return z.strictObject({
+    version: z.literal(1),
+    runId,
+    /** The end of the run, in UTC. */
+    deadline: z.iso.datetime(),
+    tarball: z.strictObject({ getUrl: url }),
+    /**
+     * The first request of the runner: a PUT with `If-None-Match: *`, which
+     * the broker signs into the URL.
+     */
+    startMarker: z.strictObject({ putUrl: url }),
+    outputs: z.strictObject({
+      shards: z.strictObject({ putUrl: url }),
+      report: z.strictObject({ putUrl: url }),
+    }),
+    /**
+     * The identity of the run's own repository in the metadata of its Zoekt
+     * shards. The broker checks each shard against the values that it
+     * expects itself, never against a value from the run.
+     */
+    zoekt: z.strictObject({
+      repoId: z
+        .number()
+        .int()
+        .positive()
+        .max(2 ** 32 - 1),
+      name: zoektName,
+    }),
+  })
+}
+
+export const indexRunConfigSchema = indexRunConfigSchemaWith({})
 
 export type IndexRunConfig = z.infer<typeof indexRunConfigSchema>
 
@@ -96,7 +131,8 @@ export const INDEX_RUN_STEPS = [...SCIP_INDEXER_IDS, "zoekt"] as const
 
 export type IndexRunStep = (typeof INDEX_RUN_STEPS)[number]
 
-const durationMs = z.number().int().nonnegative()
+/** A time in ms, at most one day. */
+const durationMs = z.number().int().min(0).max(86_400_000)
 
 const reportEntry = z
   .strictObject({
@@ -123,22 +159,22 @@ export type IndexRunReport = z.infer<typeof indexRunReportSchema>
 const scipIndexers: ReadonlySet<string> = new Set(SCIP_INDEXER_IDS)
 
 /**
- * The entry names of the shard tarball: plain ustar, regular files only, no
- * directory entries and no links. `scip/<indexer>.scip` for each indexer
- * whose outcome is `indexed` (a skip gives no entry), and
- * `zoekt/<prefix>_v16.<5 digits>.zoekt` for each Zoekt shard, where the
- * prefix is the expected Name.
+ * The member names of the shard tarball: plain ustar, regular files only, no
+ * directory entries, no links and no duplicate name. `scip/<indexer>.scip`
+ * for each indexer whose outcome is `indexed` (a skip gives no member), and
+ * `zoekt/<n>.zoekt` for each Zoekt shard, with `n` from 0 to 999 and no
+ * leading zero. A real Zoekt shard name is longer than the 100 bytes of a
+ * ustar name, so the broker renames each shard after its checks.
  */
 export const shardTarballEntry = {
   scip: (indexer: (typeof SCIP_INDEXER_IDS)[number]) => `scip/${indexer}.scip`,
-  zoekt: (basename: string) => `zoekt/${basename}`,
-  /** The kind of an entry name, or null for each other name. */
+  zoekt: (n: number) => `zoekt/${n}.zoekt`,
+  /** The kind of a member name, or null for each other name. */
   parse(
     name: string,
-    expectedZoektName: string,
   ):
     | { kind: "scip"; indexer: (typeof SCIP_INDEXER_IDS)[number] }
-    | { kind: "zoekt"; basename: string }
+    | { kind: "zoekt"; n: number }
     | null {
     const scip = /^scip\/([a-z]+)\.scip$/.exec(name)?.[1]
     if (scip !== undefined)
@@ -148,12 +184,7 @@ export const shardTarballEntry = {
             indexer: scip as (typeof SCIP_INDEXER_IDS)[number],
           }
         : null
-    const basename = /^zoekt\/([^/]+_v16\.\d{5}\.zoekt)$/.exec(name)?.[1]
-    if (
-      basename !== undefined &&
-      isZoektShardBasenameForName(basename, expectedZoektName)
-    )
-      return { kind: "zoekt", basename }
-    return null
+    const n = /^zoekt\/(0|[1-9]\d{0,2})\.zoekt$/.exec(name)?.[1]
+    return n === undefined ? null : { kind: "zoekt", n: Number(n) }
   },
 }

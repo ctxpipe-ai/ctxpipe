@@ -1,8 +1,12 @@
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
+
 import { describe, expect, it } from "vitest"
 
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import {
   indexRunConfigSchema,
+  indexRunConfigSchemaWith,
   indexRunReportSchema,
   shardTarballEntry,
 } from "./contract.js"
@@ -154,6 +158,10 @@ describe("the run report", () => {
       { indexer: "go", outcome: "indexed", durationMs: 1.5 },
     ],
     [
+      "more than one day",
+      { indexer: "go", outcome: "indexed", durationMs: 86_400_001 },
+    ],
+    [
       "free text",
       { indexer: "go", outcome: "failed", durationMs: 1, error: "stderr" },
     ],
@@ -185,20 +193,60 @@ describe("the run report", () => {
   })
 })
 
+describe("the loopback option for tests", () => {
+  const local = "http://127.0.0.1:7070/index-runs/run/checkout.tar"
+
+  it("accepts plain HTTP on a loopback address only with the option", () => {
+    const value = config({ tarball: { getUrl: local } })
+    expect(indexRunConfigSchema.safeParse(value).success).toBe(false)
+    expect(
+      indexRunConfigSchemaWith({ loopbackHttpForTests: true }).safeParse(value)
+        .success,
+    ).toBe(true)
+  })
+
+  it("still refuses another plain HTTP host with the option", () => {
+    const value = config({
+      tarball: { getUrl: "http://169.254.169.254/latest/meta-data/" },
+    })
+    expect(
+      indexRunConfigSchemaWith({ loopbackHttpForTests: true }).safeParse(value)
+        .success,
+    ).toBe(false)
+  })
+
+  it("is passed by no production file", async () => {
+    const src = join(import.meta.dirname, "..", "..")
+    const found: string[] = []
+    for (const file of await readdir(src, { recursive: true })) {
+      if (!/\.ts$/.test(file) || /\.test\.ts$/.test(file)) continue
+      if (file.startsWith(`test${"/"}`)) continue
+      if (file === join("domain", "indexSandbox", "contract.ts")) continue
+      const text = await readFile(join(src, file), "utf8")
+      if (text.includes("loopbackHttpForTests")) found.push(file)
+    }
+    expect(found).toEqual([])
+  })
+})
+
 describe("the names in the shard tarball", () => {
-  it("names a SCIP shard by its indexer", () => {
+  it("names a SCIP shard by its indexer and a Zoekt shard by its number", () => {
     expect(shardTarballEntry.scip("go")).toBe("scip/go.scip")
+    expect(shardTarballEntry.zoekt(0)).toBe("zoekt/0.zoekt")
   })
 
   it("reads each name that the runner writes", () => {
-    expect(shardTarballEntry.parse("scip/typescript.scip", zoektName)).toEqual({
+    expect(shardTarballEntry.parse("scip/typescript.scip")).toEqual({
       kind: "scip",
       indexer: "typescript",
     })
-    const shard = `${encodeURIComponent(zoektName)}_v16.00000.zoekt`
-    expect(shardTarballEntry.parse(`zoekt/${shard}`, zoektName)).toEqual({
+    expect(shardTarballEntry.parse("zoekt/0.zoekt")).toEqual({
       kind: "zoekt",
-      basename: shard,
+      n: 0,
+    })
+    expect(shardTarballEntry.parse("zoekt/999.zoekt")).toEqual({
+      kind: "zoekt",
+      n: 999,
     })
   })
 
@@ -209,11 +257,13 @@ describe("the names in the shard tarball", () => {
     "./scip/go.scip",
     "scip/../go.scip",
     "go.scip",
-    `zoekt/${encodeURIComponent(zoektRepositoryName({ orgId: "org_a", repoId: "repo_c" }))}_v16.00000.zoekt`,
-    `zoekt/${encodeURIComponent(zoektName)}_v16.00000.zoekt.meta`,
-    `zoekt/${encodeURIComponent(zoektName)}_v16.0000.zoekt`,
-    `zoekt/x/${encodeURIComponent(zoektName)}_v16.00000.zoekt`,
+    "zoekt/1000.zoekt",
+    "zoekt/01.zoekt",
+    "zoekt/-1.zoekt",
+    "zoekt/1.zoekt.meta",
+    "zoekt/x/1.zoekt",
+    `zoekt/${encodeURIComponent(zoektName)}_v16.00000.zoekt`,
   ])("refuses the name %s", (name) => {
-    expect(shardTarballEntry.parse(name, zoektName)).toBeNull()
+    expect(shardTarballEntry.parse(name)).toBeNull()
   })
 })
