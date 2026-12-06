@@ -234,6 +234,9 @@ describe("checkouts as worktrees of one shared clone", () => {
     const ctx = context("repo_remove", key)
     await phaseCloneCheckout(ctx, { targetHash: shas[5] })
     await writeFile(`${ctx.clonePath}.scip`, "scip")
+    // The run folder of an index run in a sandbox (ADR-081).
+    await mkdir(`${ctx.clonePath}.index-run`)
+    await writeFile(`${ctx.clonePath}.index-run/go.scip`, "scip")
     await deleteCheckoutFromDisk({
       orgId: ORG,
       repoId: "repo_remove",
@@ -241,6 +244,7 @@ describe("checkouts as worktrees of one shared clone", () => {
     })
     await expect(stat(ctx.clonePath)).rejects.toThrow()
     await expect(stat(`${ctx.clonePath}.scip`)).rejects.toThrow()
+    await expect(stat(`${ctx.clonePath}.index-run`)).rejects.toThrow()
     expect(await worktreeList("repo_remove")).not.toContain(ctx.clonePath)
     // The shared clone stays for the next run.
     expect(
@@ -278,6 +282,10 @@ describe("sweepRepositoryDisk", () => {
     await mkdir(legacyWorkspace, { recursive: true })
     await writeFile(at(orphan, ".scip"), "x")
     await writeFile(at(withRow, ".scip.123.tmp"), "x")
+    for (const key of [orphan, withRow]) {
+      await mkdir(at(key, ".index-run"))
+      await writeFile(join(at(key, ".index-run"), "outcome.json"), "{}")
+    }
     await mkdir(zoektDir, { recursive: true })
     for (const path of [
       shard(orphan),
@@ -308,6 +316,8 @@ describe("sweepRepositoryDisk", () => {
       at(withRow),
       at(orphan, ".scip"),
       at(withRow, ".scip.123.tmp"),
+      at(orphan, ".index-run"),
+      at(withRow, ".index-run"),
       legacyWorkspace,
     ])
       await utimes(path, old, old)
@@ -335,6 +345,8 @@ describe("sweepRepositoryDisk", () => {
       )
     expect(await exists(at(orphan))).toBe(false)
     expect(await exists(at(orphan, ".scip"))).toBe(false)
+    expect(await exists(at(orphan, ".index-run"))).toBe(false)
+    expect(await exists(at(withRow, ".index-run"))).toBe(true)
     expect(await exists(legacyWorkspace)).toBe(false)
     expect(await exists(at(withRow, ".scip.123.tmp"))).toBe(false)
     expect(await exists(shard(orphan))).toBe(false)
@@ -347,7 +359,7 @@ describe("sweepRepositoryDisk", () => {
     expect(await exists(other)).toBe(true)
     expect(await exists(copy(orphan))).toBe(false)
     expect(await exists(copy(withRow))).toBe(true)
-    expect(result.deletedEntries).toBe(6)
+    expect(result.deletedEntries).toBe(7)
     expect(result.deletedBytes).toBeGreaterThan(0)
     expect(result.publishedMissing).toBe(false)
     expect(await worktreeList(repoId)).not.toContain(at(orphan))

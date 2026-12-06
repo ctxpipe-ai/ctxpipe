@@ -1382,7 +1382,7 @@ function phpArrayBody(source: string, key: string): string | undefined {
 }
 
 /** An Index holding only empty metadata: valid, and not a 0-byte file. */
-async function writeEmptyShard(shardPath: string): Promise<void> {
+export async function writeEmptyShard(shardPath: string): Promise<void> {
   await writeFile(shardPath, new Uint8Array([0x0a, 0x00]))
 }
 

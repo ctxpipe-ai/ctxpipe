@@ -60,7 +60,7 @@ import {
 import { emitRunReport } from "./runTelemetry.js"
 
 /** Where the index runs go: the run bucket, and the ECS task of a run. */
-type IndexSandboxTarget = {
+export type IndexSandboxTarget = {
   s3: S3Client
   bucket: string
   ecs: ECSClient
