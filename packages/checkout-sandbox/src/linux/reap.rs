@@ -43,16 +43,15 @@ pub fn main_all() -> i32 {
     if code != 0 {
         return code;
     }
-    match scratch_entries() {
-        Ok(entries) => {
-            for (path, owner) in entries {
-                eprintln!(
-                    "scratch blocked: {SCRATCH_DIR} holds {} of uid {owner}, so no scratch job starts until it is removed",
-                    path.display()
-                );
-            }
+    // `end_job_processes` listed the folder just now, so a list error here
+    // is rare; it gives no line, as no entry is known.
+    if let Ok(entries) = scratch_entries() {
+        for (path, owner) in entries {
+            eprintln!(
+                "scratch blocked: {SCRATCH_DIR} holds {} of uid {owner}, so no scratch job starts until it is removed",
+                path.display()
+            );
         }
-        Err(e) => eprintln!("scratch blocked: {e}"),
     }
     match super::self_test::remove_leftovers() {
         Ok(()) => 0,

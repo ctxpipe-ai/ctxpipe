@@ -628,7 +628,24 @@ describe("the subject that the backend signs for each codesearch write route", (
     )
     await settle(codesearchIndexScipLang(auth, "typescript", ["typescript"]))
     await settle(codesearchIndexMergeScip(auth, ["typescript"]))
-    await collectRepositoryCheckouts({ orgId, repositoryId: repo.id })
+    // An old checkout of a revision that no run uses: the collection asks
+    // codesearch to delete it (`checkouts/delete`).
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000)
+    await withOrgDbContext(orgId, (db) =>
+      db.insert(repositoryCheckouts).values({
+        id: `checkout_old_${repo.id}`,
+        orgId,
+        repositoryId: repo.id,
+        checkoutKey: `rev:${"a".repeat(40)}`,
+        createdAt: twoHoursAgo,
+        updatedAt: twoHoursAgo,
+      }),
+    )
+    await collectRepositoryCheckouts({
+      orgId,
+      repositoryId: repo.id,
+      liveShas: [],
+    })
     await sweepRepositoryDisk(orgId, repo.id, [])
     await deleteRepositoryWithCodesearchData({ orgId, repositoryId: repo.id })
 
@@ -640,6 +657,7 @@ describe("the subject that the backend signs for each codesearch write route", (
       "POST /{repoId}/index/scip/typescript",
       "GET /{repoId}/index/scip/typescript",
       "POST /{repoId}/index/merge-scip",
+      "POST /{repoId}/checkouts/delete",
       "POST /{repoId}/checkouts/sweep",
       "POST /{repoId}/purge",
     ])

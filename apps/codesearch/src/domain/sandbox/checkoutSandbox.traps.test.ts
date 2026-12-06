@@ -98,13 +98,18 @@ afterEach(async () => {
   await release?.()
 })
 
-/** A job uid of its own for each test, and a job folder that it owns. */
-async function nextJob() {
-  uid += 1
-  const folder = join(job, String(uid))
+/** A job folder named `name` that `jobUid` owns. */
+async function jobOf(jobUid: number, name: string) {
+  const folder = join(job, name)
   await mkdir(folder)
-  await chown(folder, uid, uid)
-  return { uid, folder }
+  await chown(folder, jobUid, jobUid)
+  return { uid: jobUid, folder }
+}
+
+/** A job uid of its own for each test, and a job folder that it owns. */
+function nextJob() {
+  uid += 1
+  return jobOf(uid, String(uid))
 }
 
 // The scope gid of the job: its one supplementary group (CTX-1893).
@@ -1101,13 +1106,9 @@ describe("the scratch folder", () => {
   // Only the SCIP job uid gets the scratch grant (`grants.rs`). This file
   // holds the volume lock in each test, so no job of another file has it.
   let scipJobs = 0
-  async function scipJob() {
-    const uid = JOB_UID_PARTS.scip.first
+  function scipJob() {
     scipJobs += 1
-    const folder = join(job, `scip-${scipJobs}`)
-    await mkdir(folder)
-    await chown(folder, uid, uid)
-    return { uid, folder }
+    return jobOf(JOB_UID_PARTS.scip.first, `scip-${scipJobs}`)
   }
   const exists = (path: string) =>
     stat(path).then(
