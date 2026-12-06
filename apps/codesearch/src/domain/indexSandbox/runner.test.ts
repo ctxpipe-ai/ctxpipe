@@ -23,7 +23,12 @@ import { repositoryScopeDir, scopeKeyPath } from "../../config/paths.js"
 import { writeCompilationDatabase } from "../../test/compilationDatabase.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import { detectLanguages } from "../indexing/detectLanguages.js"
-import { runScipIndexer } from "../indexing/scipIndexers.js"
+import {
+  runScipIndexer,
+  type ScipRunRecord,
+  scipIssueText,
+  withScipRunRecord,
+} from "../indexing/scipIndexers.js"
 import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
 import { removeJobTrees } from "../sandbox/ownership.js"
 import { checkStagedShards } from "../zoekt/shardMetadata.js"
@@ -520,14 +525,31 @@ describe("the runner of an index run", () => {
               repo.repoId,
               indexerId,
             )
-            const today = await runScipIndexer({
-              ...repo,
-              indexerId,
-              checkoutPath,
-              shardPath,
-            })
+            const record: ScipRunRecord = {}
+            const today = await withScipRunRecord(record, () =>
+              runScipIndexer({
+                ...repo,
+                indexerId,
+                checkoutPath,
+                shardPath,
+              }),
+            )
             const entry = report.indexers.find((e) => e.indexer === indexerId)
             expect(today.skipped, indexerId).toBe(entry?.skipReason)
+            // The same issue and skip counts as codes: the broker gives the
+            // text of the repository status from them.
+            expect(entry?.issue, indexerId).toEqual(record.issue)
+            expect(entry?.skips, indexerId).toEqual(record.skips)
+            // The text from the codes is today's text with no root name.
+            expect(
+              entry?.issue && scipIssueText(indexerId, entry.issue),
+              indexerId,
+            ).toBe(
+              today.issue?.replace(
+                / could not be indexed \([^)]*\)/,
+                " could not be indexed",
+              ),
+            )
             if (entry?.outcome !== "indexed") continue
             expect(
               documentsOf(

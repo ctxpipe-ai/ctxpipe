@@ -17,7 +17,14 @@ import {
   SCIP_INDEXER_IDS,
   type ScipIndexerId,
 } from "../indexing/detectLanguages.js"
-import { SKIP_REASONS } from "../indexing/scipIndexers.js"
+import {
+  SCIP_FAILURE_CLASSES,
+  SCIP_GAPS,
+  type ScipFailure,
+  type ScipIssue,
+  SKIP_REASONS,
+  type SkipReason,
+} from "../indexing/scipIndexers.js"
 import { zoektRepositoryIdentity } from "../zoekt/shardPrefix.js"
 
 /**
@@ -43,6 +50,14 @@ export const INDEX_SANDBOX_EXIT_CODE = { ok: 0, startMarkerTaken: 3 } as const
 
 /** The largest run report that the broker reads. */
 export const INDEX_RUN_REPORT_MAX_BYTES = 64 * 1024
+
+/**
+ * The most skips that one run report counts, over all its steps. The broker
+ * logs one event for each counted skip, so the report of a run cannot make
+ * it log more. The most SCIP jobs of one index run in production from
+ * 2026-11-29 to 2026-12-06 was 360.
+ */
+export const INDEX_RUN_REPORT_MAX_SKIPS = 1000
 
 /** The largest config object that the runner reads. */
 export const INDEX_RUN_CONFIG_MAX_BYTES = 16 * 1024
@@ -140,11 +155,63 @@ const INDEX_RUN_STEPS = [...SCIP_INDEXER_IDS, "zoekt"] as const
 /** A time in ms, at most one day. */
 const durationMs = z.number().int().min(0).max(86_400_000)
 
+/** A count of roots or projects. */
+const count = z.number().int().min(0).max(100_000)
+
+/**
+ * The issue of a SCIP step as codes and counts (`ScipIssue`), never as text
+ * and never with a root name. The broker gives the text of the repository
+ * status from it (`scipIssueText`).
+ */
+const issue = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("missing"), gap: z.enum(SCIP_GAPS) }),
+    z.strictObject({
+      kind: z.literal("incomplete"),
+      missing: count.min(1),
+      total: count.min(1),
+      timedOut: count,
+      gaps: z.array(z.enum(SCIP_GAPS)).max(SCIP_GAPS.length),
+    }),
+  ])
+  .refine(
+    (value) =>
+      value.kind === "missing" ||
+      (value.missing <= value.total &&
+        value.timedOut <= value.missing &&
+        new Set(value.gaps).size === value.gaps.length),
+    "An issue has at most `total` missing, at most `missing` timed out, and each gap once",
+  ) satisfies z.ZodType<ScipIssue>
+
+/**
+ * The class of a failed SCIP step (`ScipFailure`), never the error text.
+ * The broker gives the error text of the phase from it (`scipFailureText`).
+ */
+const failure = z.discriminatedUnion("class", [
+  z.strictObject({
+    class: z.literal("exit"),
+    exitCode: z.number().int().min(0).max(255),
+  }),
+  z.strictObject({
+    class: z.enum(SCIP_FAILURE_CLASSES),
+  }),
+]) satisfies z.ZodType<ScipFailure>
+
 const reportEntry = z
   .strictObject({
     indexer: z.enum(INDEX_RUN_STEPS),
     outcome: z.enum(["indexed", "skipped", "failed"]),
     skipReason: z.enum(SKIP_REASONS).optional(),
+    issue: issue.optional(),
+    failure: failure.optional(),
+    /**
+     * How many times the step logged each skip reason (one skip of the
+     * checkout, or one for each root). The broker logs as many skips, so the
+     * counts of the SCIP dashboard are those of the in-container path.
+     */
+    skips: z
+      .partialRecord(z.enum(SKIP_REASONS), z.number().int().min(1))
+      .optional(),
     durationMs,
   })
   .refine(
@@ -152,13 +219,69 @@ const reportEntry = z
       (entry.outcome === "skipped") === (entry.skipReason !== undefined),
     "A skip has a reason, and only a skip has one",
   )
+  .refine(
+    (entry) =>
+      entry.indexer !== "zoekt" ||
+      (entry.issue === undefined && entry.skips === undefined),
+    "The Zoekt step has no issue and no skip count",
+  )
+  .refine(
+    (entry) => entry.outcome !== "failed" || entry.issue === undefined,
+    "A failed step has no issue: its phase fails",
+  )
+  .refine(
+    (entry) =>
+      entry.outcome === "failed"
+        ? entry.indexer === "zoekt" || entry.failure !== undefined
+        : entry.failure === undefined,
+    "A failed SCIP step has a failure class, and only a failed step has one",
+  )
 
-export const indexRunReportSchema = z.strictObject({
-  version: z.literal(1),
-  runId,
-  indexers: z.array(reportEntry).max(32),
-  totalMs: durationMs,
-})
+/**
+ * The skips of a step that fit in `left`, the part of the budget of the
+ * report that the steps before it did not use, in the order of the skip
+ * reasons, and how many it cuts. A step with more skips keeps its outputs.
+ */
+export function skipsWithin(
+  skips: Partial<Record<SkipReason, number>>,
+  left: number,
+): { skips?: Partial<Record<SkipReason, number>>; kept: number; cut: number } {
+  const within: Partial<Record<SkipReason, number>> = {}
+  let kept = 0
+  let cut = 0
+  for (const reason of SKIP_REASONS) {
+    const times = skips[reason] ?? 0
+    const take = Math.min(times, left - kept)
+    if (take > 0) within[reason] = take
+    kept += take
+    cut += times - take
+  }
+  return {
+    ...(kept > 0 ? { skips: within } : {}),
+    kept,
+    cut,
+  }
+}
+
+export const indexRunReportSchema = z
+  .strictObject({
+    version: z.literal(1),
+    runId,
+    indexers: z.array(reportEntry).max(32),
+    totalMs: durationMs,
+  })
+  .refine(
+    (report) =>
+      new Set(report.indexers.map(({ indexer }) => indexer)).size ===
+      report.indexers.length,
+    "A report has each step once",
+  )
+  .refine((report) => {
+    let skips = 0
+    for (const entry of report.indexers)
+      for (const times of Object.values(entry.skips ?? {})) skips += times ?? 0
+    return skips <= INDEX_RUN_REPORT_MAX_SKIPS
+  }, `A report counts at most ${INDEX_RUN_REPORT_MAX_SKIPS} skips`)
 
 export type IndexRunReport = z.infer<typeof indexRunReportSchema>
 

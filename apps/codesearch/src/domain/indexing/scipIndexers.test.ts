@@ -36,7 +36,13 @@ import {
   runScipIndexer,
   SCIP_INDEXER_ARGV,
   SCIP_INDEXER_OUTPUT_FLAG,
+  type ScipFailure,
+  scipFailureOf,
+  scipFailureText,
+  type ScipRunRecord,
+  scipIssueText,
   slotCpuShare,
+  withScipRunRecord,
 } from "./scipIndexers.js"
 
 // The indexers of these tests run directly, not in the checkout sandbox:
@@ -2017,5 +2023,254 @@ describe("runScipIndexer", () => {
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
+  })
+})
+
+// The run report of a sandbox carries the issue of a run as codes and counts,
+// and the count of each skip reason, never free text (ADR-081, decision 2).
+// The broker gives the issue text from the codes: the text of today's path
+// with no root name.
+describe("the record of an indexer run for the run report", () => {
+  it("records the issue and each skip of the roots, and gives today's text from the codes", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    writeFiles(checkoutPath, {
+      "app/pom.xml": "<project/>",
+      "legacy/pom.xml": "<project/>",
+      "offline/pom.xml": "<project/>",
+    })
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn((argv: string[], options?: { cwd?: string }) => {
+        const root = relative(checkoutPath, options?.cwd as string)
+        if (root === "offline")
+          return fakeSubprocess(
+            Promise.resolve(1),
+            "Could not transfer artifact org.example:lib:pom:1.0 from/to central",
+          )
+        if (root === "app")
+          writeFileSync(
+            outputOf(argv),
+            encodeScipIndex({ documents: [{ relativePath: "Main.java" }] }),
+          )
+        return fakeSubprocess(Promise.resolve(0))
+      }),
+    })
+    const record: ScipRunRecord = {}
+
+    try {
+      const result = await withScipRunRecord(record, () =>
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "java",
+          checkoutPath,
+          shardPath: join(directory, "shards", "java.scip"),
+        }),
+      )
+
+      expect(record).toEqual({
+        issue: {
+          kind: "incomplete",
+          missing: 2,
+          total: 3,
+          timedOut: 0,
+          gaps: ["no_semanticdb", "build_offline"],
+        },
+        skips: { no_semanticdb: 1, build_failed: 1 },
+      })
+      const { issue } = record
+      if (!issue) throw new Error("The run recorded no issue")
+      expect(result.issue).toBe(
+        scipIssueText("java", issue, ["legacy", "offline"]),
+      )
+      expect(scipIssueText("java", issue)).toBe(
+        "Java code intelligence is incomplete: 2 of 3 build roots could not be indexed. The build gave no compiler output for scip-java, which can happen when the build sets its own compiler options. The build cannot download its plugins or dependencies, because indexers run with no network.",
+      )
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("records a skip of the whole checkout with its gap", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    writeFiles(checkoutPath, { "CMakeLists.txt": "project(app)\n" })
+    vi.stubGlobal("Bun", { spawn: vi.fn() })
+    const record: ScipRunRecord = {}
+
+    try {
+      const result = await withScipRunRecord(record, () =>
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "clang",
+          checkoutPath,
+          shardPath: join(directory, "shards", "clang.scip"),
+        }),
+      )
+
+      expect(record).toEqual({
+        issue: { kind: "missing", gap: "no_compilation_database" },
+        skips: { no_compilation_database: 1 },
+      })
+      const { issue } = record
+      if (!issue) throw new Error("The run recorded no issue")
+      expect(scipIssueText("clang", issue)).toBe(CLANG_GAP)
+      expect(result).toEqual({
+        issue: CLANG_GAP,
+        skipped: "no_compilation_database",
+      })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps the skips of a run that fails", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    writeFiles(checkoutPath, {
+      "legacy/pom.xml": "<project/>",
+      "large/pom.xml": "<project/>",
+    })
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn((_argv: string[], options?: { cwd?: string }) =>
+        fakeSubprocess(
+          Promise.resolve(
+            relative(checkoutPath, options?.cwd as string) === "large"
+              ? 137
+              : 0,
+          ),
+        ),
+      ),
+    })
+    const record: ScipRunRecord = {}
+
+    try {
+      await expect(
+        withScipRunRecord(record, () =>
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId: "java",
+            checkoutPath,
+            shardPath: join(directory, "shards", "java.scip"),
+          }),
+        ),
+      ).rejects.toThrow()
+      expect(record).toEqual({ skips: { no_semanticdb: 1 } })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("records nothing outside a record", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    writeFiles(checkoutPath, { "CMakeLists.txt": "project(app)\n" })
+    vi.stubGlobal("Bun", { spawn: vi.fn() })
+    const record: ScipRunRecord = {}
+
+    try {
+      await withScipRunRecord(record, async () => undefined)
+      await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
+        indexerId: "clang",
+        checkoutPath,
+        shardPath: join(directory, "shards", "clang.scip"),
+      })
+      expect(record).toEqual({})
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it.each<[string, string[], string]>([
+    [
+      "with the names of today's path",
+      ["packages/a", "packages/b", "packages/c", "packages/d"],
+      "TypeScript code intelligence is incomplete: 4 of 6 projects could not be indexed (packages/a, packages/b, packages/c and 1 more). The indexer did not end in its time limit for 2 of them",
+    ],
+    [
+      "with no name, from the run report",
+      [],
+      "TypeScript code intelligence is incomplete: 4 of 6 projects could not be indexed. The indexer did not end in its time limit for 2 of them",
+    ],
+  ])("gives the text of a TypeScript workspace %s", (_, names, text) => {
+    expect(
+      scipIssueText(
+        "typescript",
+        { kind: "incomplete", missing: 4, total: 6, timedOut: 2, gaps: [] },
+        names,
+      ),
+    ).toBe(text)
+  })
+
+  it("gives the generic text of a timeout of the whole checkout", () => {
+    expect(scipIssueText("php", { kind: "missing", gap: "timeout" })).toBe(
+      "Code intelligence (php) is missing. The indexer did not end in its time limit.",
+    )
+  })
+})
+
+// The run report gives a failed step as a closed failure class, never as
+// text. The broker gives the error text of the phase from the class, and the
+// SCIP alert reads the class from that text, with these patterns of its
+// query (ctxpipe Services, "SCIP indexer failing").
+describe("the failure class of an indexer run", () => {
+  function alertClass(error: string): string {
+    if (/didn't fit available memory/.test(error)) return "memory"
+    if (/failed to start/.test(error)) return "did not start"
+    const exit = /failed with exit code ([0-9]+)/.exec(error)?.[1]
+    if (exit) return `exit ${exit}`
+    if (/did not produce/.test(error)) return "no index"
+    if (/empty shard/.test(error)) return "empty index"
+    return "other error"
+  }
+
+  it.each<[ScipFailure, string]>([
+    [{ class: "memory" }, "memory"],
+    [{ class: "did_not_start" }, "did not start"],
+    [{ class: "exit", exitCode: 1 }, "exit 1"],
+    [{ class: "exit", exitCode: 255 }, "exit 255"],
+    [{ class: "no_index" }, "no index"],
+    [{ class: "empty_index" }, "empty index"],
+    [{ class: "other" }, "other error"],
+  ])(
+    "gives %j the text of the alert class %s, and reads it back",
+    (failure, cls) => {
+      const text = scipFailureText("go", failure)
+      expect(alertClass(text)).toBe(cls)
+      expect(scipFailureOf(new Error(text))).toEqual(failure)
+    },
+  )
+
+  it("reads the class of today's errors", () => {
+    expect(
+      scipFailureOf(
+        new Error(
+          'SCIP indexer "go" failed with exit code 2 (scip-go index)\nstderr: x',
+        ),
+      ),
+    ).toEqual({ class: "exit", exitCode: 2 })
+    expect(
+      scipFailureOf(new Error("Codebase didn't fit available memory")),
+    ).toEqual({ class: "memory" })
+    expect(
+      scipFailureOf(
+        new Error(
+          'SCIP indexer "go" exited successfully but did not produce /data/x.scip',
+        ),
+      ),
+    ).toEqual({ class: "no_index" })
+    expect(
+      scipFailureOf(
+        new Error('SCIP indexer "go" produced an empty shard at /data/x.scip'),
+      ),
+    ).toEqual({ class: "empty_index" })
+    expect(scipFailureOf(new Error("ENOENT: no such file"))).toEqual({
+      class: "other",
+    })
+    expect(scipFailureOf("not an error")).toEqual({ class: "other" })
   })
 })

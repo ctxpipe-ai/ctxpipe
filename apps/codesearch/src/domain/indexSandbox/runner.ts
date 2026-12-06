@@ -37,7 +37,12 @@ import { runBrokerCommand } from "../../utils/brokerSpawn.js"
 import { childArgv } from "../indexing/childArgv.js"
 import { detectLanguages } from "../indexing/detectLanguages.js"
 import { indexerChildEnv } from "../indexing/indexerChildEnv.js"
-import { runScipIndexer } from "../indexing/scipIndexers.js"
+import {
+  runScipIndexer,
+  scipFailureOf,
+  type ScipRunRecord,
+  withScipRunRecord,
+} from "../indexing/scipIndexers.js"
 import {
   openJobOutputFile,
   repoCheckoutPath,
@@ -53,12 +58,14 @@ import {
   INDEX_RUN_CONFIG_MAX_BYTES,
   INDEX_RUN_CONFIG_URL_ENV,
   INDEX_RUN_REPORT_MAX_BYTES,
+  INDEX_RUN_REPORT_MAX_SKIPS,
   INDEX_SANDBOX_EXIT_CODE,
   type IndexRunConfig,
   indexRunConfigSchema,
   type IndexRunReport,
   indexRunReportSchema,
   shardTarballEntry,
+  skipsWithin,
 } from "./contract.js"
 import { restrictRunnerProcess } from "./notDumpable.js"
 import { runTaskJob } from "./taskJobs.js"
@@ -217,6 +224,9 @@ async function runIndexRun(input: {
   const languages = await detectLanguages(checkoutPath)
 
   const entries: IndexRunReport["indexers"] = []
+  // The report counts at most INDEX_RUN_REPORT_MAX_SKIPS skips: the broker
+  // logs one event for each.
+  let skipsLeft = INDEX_RUN_REPORT_MAX_SKIPS
   const members: { name: string; path: string }[] = []
   for (const indexer of languages) {
     const shardPath = scipLangShardPath(
@@ -225,28 +235,47 @@ async function runIndexRun(input: {
       indexer,
     )
     const started = performance.now()
+    // The issue and the skips of the run, as codes and counts: the report
+    // carries no text of the run (contract.ts).
+    const record: ScipRunRecord = {}
     const outcome = await (async () => {
       try {
-        const result = await runScipIndexer({
-          ...RUN_REPOSITORY,
-          indexerId: indexer,
-          checkoutPath,
-          shardPath,
-        })
+        const result = await withScipRunRecord(record, () =>
+          runScipIndexer({
+            ...RUN_REPOSITORY,
+            indexerId: indexer,
+            checkoutPath,
+            shardPath,
+          }),
+        )
+        const issue = record.issue ? { issue: record.issue } : {}
         if (result.skipped)
-          return { outcome: "skipped" as const, skipReason: result.skipped }
+          return {
+            outcome: "skipped" as const,
+            skipReason: result.skipped,
+            ...issue,
+          }
         members.push({ name: shardTarballEntry.scip(indexer), path: shardPath })
-        return { outcome: "indexed" as const }
+        return { outcome: "indexed" as const, ...issue }
       } catch (error) {
         log.warn({
           step: "codesearch.index_run.indexer_failed",
           indexer,
           error: errorMessage(error),
         })
-        return { outcome: "failed" as const }
+        return { outcome: "failed" as const, failure: scipFailureOf(error) }
       }
     })()
-    entries.push({ indexer, ...outcome, durationMs: elapsedMs(started) })
+    const { skips, kept, cut } = skipsWithin(record.skips ?? {}, skipsLeft)
+    skipsLeft -= kept
+    if (cut > 0)
+      log.warn({ step: "codesearch.index_run.skips_cut", indexer, cut })
+    entries.push({
+      indexer,
+      ...outcome,
+      ...(skips ? { skips } : {}),
+      durationMs: elapsedMs(started),
+    })
   }
 
   const zoektStarted = performance.now()
