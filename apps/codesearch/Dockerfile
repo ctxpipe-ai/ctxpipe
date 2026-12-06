@@ -70,6 +70,7 @@ RUN cargo build --release --locked \
 
 # ── Stage 4: Dart SDK and scip_dart ─────────────────────────────────────────
 FROM dart:3.14.0@sha256:c78970229c8944bd6076caf4e5977ef569ba66750d301a2149f63b41a6725cec AS dart-tools
+# renovate: datasource=dart depName=scip_dart
 ARG SCIP_DART_VERSION=1.6.2
 ENV PUB_CACHE=/opt/pub-cache
 # pub makes the package folder 0700. The jobs of the checkout sandbox run as
@@ -178,8 +179,11 @@ COPY --from=checkout-sandbox /checkout-sandbox /usr/local/bin/checkout-sandbox
 # The RUSTUP_* and RUSTC* variables pin the Rust toolchain and the compiler of
 # the indexer to the ones of this image. RUSTUP_TOOLCHAIN is the version of
 # the rust-tools stage: `rustc --version` below fails the build when they
-# differ. CTX-1864 tracks the isolation of indexer processes.
+# differ. The weekly dependency batch moves RUST_VERSION and that stage's
+# image together. CTX-1864 tracks the isolation of indexer processes.
 # GOTOOLCHAIN=local: the indexers use the Go toolchain of the image.
+# renovate: datasource=docker depName=rust
+ARG RUST_VERSION=1.99.1
 ENV CARGO_HOME=/usr/local/cargo \
     COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/opt/composer \
@@ -192,13 +196,14 @@ ENV CARGO_HOME=/usr/local/cargo \
     RUSTC_WRAPPER="" \
     RUSTUP_AUTO_INSTALL=0 \
     RUSTUP_HOME=/usr/local/rustup \
-    RUSTUP_TOOLCHAIN=1.99.1 \
+    RUSTUP_TOOLCHAIN=${RUST_VERSION} \
     GOPATH=/tmp/ctxpipe-go \
     GOMODCACHE=/tmp/ctxpipe-go/pkg/mod \
     GOCACHE=/tmp/ctxpipe-go/cache \
     GOTOOLCHAIN=local \
     PATH="/opt/java/openjdk/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/pub-cache/bin:${PATH}"
 
+# renovate: datasource=packagist depName=davidrjenni/scip-php
 ARG SCIP_PHP_VERSION=0.0.2
 # scip-php reads its own dependencies from `<its package>/vendor`. A global
 # install puts them in the global vendor folder, so a link gives scip-php that
