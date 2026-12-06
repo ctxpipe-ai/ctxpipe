@@ -41,9 +41,15 @@ export type JudgeSession = {
 
 /**
  * A message of the person, with the end of the agent's message before it.
- * `replyAfter`: the number of the person's messages before that reply.
+ * `line` and `replyLine`: the transcript lines of the message and of that
+ * reply (-1 when there is none).
  */
-type PersonMessage = { text: string; prevAgent: string; replyAfter: number }
+type PersonMessage = {
+  text: string
+  prevAgent: string
+  line: number
+  replyLine: number
+}
 
 type JudgeClass = "repo" | "personal" | "task" | "none"
 
@@ -117,22 +123,23 @@ function jsonLines(raw: string): Array<Record<string, unknown>> {
 export function personMessages(raw: string): PersonMessage[] {
   const out: PersonMessage[] = []
   let agent = ""
-  let replyAfter = 0
-  for (const e of jsonLines(raw)) {
+  let replyLine = -1
+  for (const [line, e] of jsonLines(raw).entries()) {
     if (e.isSidechain || e.isMeta || e.isCompactSummary) continue
     if (!isObject(e.message)) continue
     const text = blockText(e.message.content)
     if (e.type === "assistant") {
       if (text) {
         agent = text
-        replyAfter = out.length
+        replyLine = line
       }
     } else if (e.type === "user" && text?.trim() && !isMachineText(text)) {
       // Redact the whole reply first: a cut can split a <private> block.
       out.push({
         text,
         prevAgent: redactText(agent, Infinity).text.slice(-800),
-        replyAfter,
+        line,
+        replyLine,
       })
     }
   }
@@ -333,11 +340,19 @@ export function startJudge(
     // The earlier messages of the session went to another route, or to a
     // route that capture did not see: they count as judged, so that the judge
     // never sends them to a route that did not get them.
-    const said = personMessages(readFileSync(session.transcript, "utf8"))
-    const judged =
-      said.at(-1)?.text === session.prompt ? said.length - 1 : said.length
-    // `first`: the first message on this route, which the judge sends as the task.
-    writeFileSync(files.state, JSON.stringify({ judged, first: judged }))
+    const raw = readFileSync(session.transcript, "utf8")
+    const said = personMessages(raw)
+    const current = said.at(-1)?.text === session.prompt ? said.at(-1) : null
+    // `firstLine`: the transcript line where this route starts. A message, a
+    // reply or a task before it does not go to this route.
+    const firstLine = current ? current.line : jsonLines(raw).length
+    writeFileSync(
+      files.state,
+      JSON.stringify({
+        judged: said.filter((m) => m.line < firstLine).length,
+        firstLine,
+      }),
+    )
   }
   // The route of the session's latest prompt: a judge of an older route stops.
   writeFileSync(files.route, route)
@@ -590,7 +605,8 @@ function judgeDir(cwd: string): string {
 
 /**
  * The files of a session's judge in the judge folder: the lock, the state
- * (the judged count, and the first message on the route of the session), the
+ * (the judged count, and the transcript line where the route of the session
+ * starts), the
  * route of the latest prompt, and the last failure.
  */
 function sessionPaths(dir: string, sessionId: string) {
@@ -648,15 +664,18 @@ export async function runJudge(session: JudgeSession): Promise<void> {
       if (fresh.length >= BATCH || (idle && fresh.length > 0)) {
         if (!route) throw new Error("the host login has no account")
         // The model gets the redacted text, and the quote check reads it too.
-        // The task is the first message that went to this route.
-        const first = typeof state.first === "number" ? state.first : 0
+        // Nothing from before the line where this route starts goes to it:
+        // the task is the first message on the route, and an agent reply
+        // from before that line is left out.
+        const firstLine =
+          typeof state.firstLine === "number" ? state.firstLine : 0
         const batch = fresh.slice(0, BATCH).map((m) => ({
           text: redactText(m.text, Infinity).text,
-          // An agent reply from before the first message on this route came
-          // from the earlier route: it does not go to this one.
-          prevAgent: m.replyAfter > first || first === 0 ? m.prevAgent : "",
+          prevAgent: m.replyLine >= firstLine ? m.prevAgent : "",
         }))
-        const task = redactText(messages[first]?.text ?? "").text
+        const task = redactText(
+          messages.find((m) => m.line >= firstLine)?.text ?? "",
+        ).text
         const rows = judgeBatch(task, batch, route, routePath)
         // Only the messages before the first one with no row count as judged.
         const done = rows.findIndex((row) => !row)

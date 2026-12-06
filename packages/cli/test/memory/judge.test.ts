@@ -69,11 +69,17 @@ describe("memory/judge transcript", () => {
       { type: "system", content: "compacted" },
     ])
     expect(personMessages(raw)).toEqual([
-      { text: "Fix the flaky upload test.", prevAgent: "", replyAfter: 0 },
+      {
+        text: "Fix the flaky upload test.",
+        prevAgent: "",
+        line: 0,
+        replyLine: -1,
+      },
       {
         text: "No. We never use sleep retries here.",
         prevAgent: "Should I add a retry with a sleep?",
-        replyAfter: 1,
+        line: 5,
+        replyLine: 1,
       },
     ])
   })
@@ -646,7 +652,7 @@ describe("memory/judge run", () => {
     expect(observeUnderHost(t, payload).judge).toBe(true)
     expect(JSON.parse(readFileSync(join(dir, `${key}.json`), "utf8"))).toEqual({
       judged: 2,
-      first: 2,
+      firstLine: 2,
     })
   })
 
@@ -670,11 +676,42 @@ describe("memory/judge run", () => {
     const dir = join(t.repo, ".ai", "memory", "events", "judge")
     mkdirSync(dir, { recursive: true })
     const key = createHash("sha256").update("s-14").digest("hex").slice(0, 16)
-    writeFileSync(join(dir, `${key}.json`), line({ judged: 1, first: 1 }))
+    // The route starts at line 2, after the old task and the old reply.
+    writeFileSync(join(dir, `${key}.json`), line({ judged: 1, firstLine: 2 }))
     await runJudge({ sessionId: "s-14", transcript: t.transcript, cwd: t.repo })
     const log = readFileSync(t.calls, "utf8")
     expect(log).toContain('Session task: "Fix the build."')
     expect(log).not.toContain("The old private task.")
+    expect(log).not.toContain("The old private reply.")
+  })
+
+  it("sends no agent reply of an earlier route when the session had only machine prompts before the switch", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      claudeTranscript([
+        user("<task-notification>build done</task-notification>"),
+        assistant("The old private reply."),
+        user("Fix the build."),
+      ]),
+    )
+    idle(t.transcript)
+    writeFileSync(
+      t.answer,
+      line({ id: "m1", class: "none", quote: "", rule: "" }),
+    )
+    // The hook of the new route's first prompt, which the transcript holds already.
+    observeUnderHost(t, {
+      prompt: "Fix the build.",
+      session_id: "s-15",
+      transcript_path: t.transcript,
+      cwd: t.repo,
+    })
+    for (let i = 0; i < 50 && !existsSync(t.calls); i += 1) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    const log = readFileSync(t.calls, "utf8")
+    expect(log).toContain('"text":"Fix the build."')
     expect(log).not.toContain("The old private reply.")
   })
 
