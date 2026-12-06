@@ -183,7 +183,11 @@ describe("index phase pipeline admission", () => {
           body: JSON.stringify({}),
         })
       ).status,
-    ).toBe(500)
+    ).toBe(202)
+    await vi.waitFor(async () => {
+      const status = await app.request("/repo_aaaaaa/index/zoekt")
+      expect(await status.json()).toMatchObject({ status: "failed" })
+    })
     expect((await postClone(app, "repo_bbbbbb")).status).toBe(429)
     expect((await postMerge(app, "repo_aaaaaa")).status).toBe(200)
     expect((await postClone(app, "repo_bbbbbb")).status).toBe(200)

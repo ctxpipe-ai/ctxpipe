@@ -127,6 +127,99 @@ describe("codesearchIndexZoekt", () => {
   })
 })
 
+// A sandbox index run holds the time of each SCIP indexer, so the Zoekt
+// phase answers 202 and the backend reads it back, as for a SCIP language.
+// An older codesearch answers 200 when the phase is done: the backend takes
+// both, so the deploy order of the two does not matter.
+describe("codesearchIndexZoekt when the phase is accepted", () => {
+  it("returns when an older codesearch answers 200, with no read back", async () => {
+    let polls = 0
+    server.use(
+      http.post(`${base}/:repositoryId/index/zoekt`, () =>
+        HttpResponse.json({ ok: true }),
+      ),
+      http.get(`${base}/:repositoryId/index/zoekt`, () => {
+        polls += 1
+        return HttpResponse.json({ status: "succeeded" })
+      }),
+    )
+    await expect(
+      codesearchIndexZoekt({ repositoryId: "repo_1", orgId: "org_1" }),
+    ).resolves.toBeUndefined()
+    expect(polls).toBe(0)
+  })
+
+  it("waits out a headers timeout and returns when the phase succeeds", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    let polls = 0
+    server.use(
+      http.post(`${base}/:repositoryId/index/zoekt`, () =>
+        HttpResponse.json({ ok: true, status: "running" }, { status: 202 }),
+      ),
+      http.get(`${base}/:repositoryId/index/zoekt`, () => {
+        polls += 1
+        if (polls === 1) return HttpResponse.json({ status: "running" })
+        if (polls === 2) {
+          const error = nodeError("fetch failed", "UND_ERR_HEADERS_TIMEOUT")
+          error.cause = nodeError(
+            "Headers Timeout Error",
+            "UND_ERR_HEADERS_TIMEOUT",
+          )
+          throw error
+        }
+        return HttpResponse.json({ status: "succeeded" })
+      }),
+    )
+    await expect(
+      codesearchIndexZoekt({ repositoryId: "repo_1", orgId: "org_1" }),
+    ).resolves.toBeUndefined()
+    expect(polls).toBe(3)
+  })
+
+  it("throws the error of a failed phase, with the memory-fit message for a memory failure", async () => {
+    server.use(
+      http.post(`${base}/:repositoryId/index/zoekt`, () =>
+        HttpResponse.json({ ok: true, status: "running" }, { status: 202 }),
+      ),
+      http.get(`${base}/:repositoryId/index/zoekt`, () =>
+        HttpResponse.json({
+          status: "failed",
+          error: "The index run did not end before its deadline",
+        }),
+      ),
+    )
+    await expect(
+      codesearchIndexZoekt({ repositoryId: "repo_1", orgId: "org_1" }),
+    ).rejects.toThrow("The index run did not end before its deadline")
+
+    server.use(
+      http.get(`${base}/:repositoryId/index/zoekt`, () =>
+        HttpResponse.json({
+          status: "failed",
+          error: "zoekt-index failed with exit code 137",
+        }),
+      ),
+    )
+    await expect(
+      codesearchIndexZoekt({ repositoryId: "repo_1", orgId: "org_1" }),
+    ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
+  })
+
+  it("throws when codesearch lost the phase", async () => {
+    server.use(
+      http.post(`${base}/:repositoryId/index/zoekt`, () =>
+        HttpResponse.json({ ok: true, status: "running" }, { status: 202 }),
+      ),
+      http.get(`${base}/:repositoryId/index/zoekt`, () =>
+        HttpResponse.json({ error: "not started" }, { status: 404 }),
+      ),
+    )
+    await expect(
+      codesearchIndexZoekt({ repositoryId: "repo_1", orgId: "org_1" }),
+    ).rejects.toThrow("codesearch index zoekt status was lost")
+  })
+})
+
 describe("codesearchIndexScipLang", () => {
   it("rewrites a fetch failure to the memory-fit message after the retries", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})

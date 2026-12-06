@@ -32,7 +32,10 @@ vi.mock("../observability/logger.js", () => ({
 }))
 
 import { errorFromIndexerExit } from "../domain/indexing/memoryFitError.js"
-import { registerIndexPhaseRoutes } from "./indexPhases.js"
+import {
+  registerIndexPhaseRoutes,
+  resetPhaseRunsForTests,
+} from "./indexPhases.js"
 
 function createTestApp() {
   const app = new OpenAPIHono<AppEnv>()
@@ -55,6 +58,7 @@ describe("POST /{repoId}/index/zoekt", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetIndexPipelineAdmissionForTests()
+    resetPhaseRunsForTests()
     getAccessibleRepositoryMock.mockResolvedValue({
       id: "repo_aaaaaa",
       orgId: "org_mock123",
@@ -68,6 +72,51 @@ describe("POST /{repoId}/index/zoekt", () => {
       gitUrl: "https://github.com/acme/web.git",
       zoektRepoId: 1,
     })
+  })
+
+  // An index run in a sandbox holds the time of each SCIP indexer too, so
+  // the Zoekt phase answers 202 and the backend reads it back (ADR-081).
+  it("accepts the Zoekt phase and reports it on a follow-up read without starting a second index", async () => {
+    let finish: (() => void) | undefined
+    phaseZoektMock.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    const app = createTestApp()
+    const post = () =>
+      app.request("/repo_aaaaaa/index/zoekt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      })
+
+    const started = await post()
+    expect(started.status).toBe(202)
+    await expect(started.json()).resolves.toEqual({
+      ok: true,
+      status: "running",
+    })
+    expect(phaseZoektMock).toHaveBeenCalledTimes(1)
+
+    expect((await post()).status).toBe(202)
+    expect(phaseZoektMock).toHaveBeenCalledTimes(1)
+
+    const running = await app.request("/repo_aaaaaa/index/zoekt")
+    await expect(running.json()).resolves.toEqual({ status: "running" })
+
+    if (!finish) throw new Error("phase did not start")
+    finish()
+    await vi.waitFor(async () => {
+      const done = await app.request("/repo_aaaaaa/index/zoekt")
+      expect(await done.json()).toEqual({ status: "succeeded" })
+    })
+  })
+
+  it("reports 404 for a Zoekt phase that was not started", async () => {
+    const app = createTestApp()
+    expect((await app.request("/repo_aaaaaa/index/zoekt")).status).toBe(404)
   })
 
   it("returns the canonical memory-fit error when zoekt-index is SIGKILL'd", async () => {
@@ -85,9 +134,13 @@ describe("POST /{repoId}/index/zoekt", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     })
-    expect(res.status).toBe(500)
-    await expect(res.json()).resolves.toEqual({
-      error: CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY,
+    expect(res.status).toBe(202)
+    await vi.waitFor(async () => {
+      const status = await app.request("/repo_aaaaaa/index/zoekt")
+      expect(await status.json()).toEqual({
+        status: "failed",
+        error: CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY,
+      })
     })
   })
 })

@@ -77,6 +77,7 @@ try {
     "src/domain/indexing/phases.worktrees.test.ts",
     "src/domain/indexing/phases.brokerGit.test.ts",
     "src/domain/indexing/phases.shardStore.test.ts",
+    "src/domain/indexing/phases.indexSandbox.test.ts",
     "src/cutover/cutover.test.ts",
   ]
   for (const file of bun)
