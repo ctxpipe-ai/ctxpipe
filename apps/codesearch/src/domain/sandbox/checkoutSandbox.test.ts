@@ -21,7 +21,7 @@ import {
   type SandboxJob,
   SandboxUnavailableError,
 } from "./checkoutSandbox.js"
-import { createJobUidPool } from "./jobUidPool.js"
+import { createJobUidPool, JOB_UID_PARTS } from "./jobUidPool.js"
 import { CHECKOUT_SANDBOX_BINARY, removeJobTrees } from "./ownership.js"
 import { createVolumeLock } from "./volumeLock.js"
 
@@ -33,6 +33,7 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 // the codesearch image lane (ADR-079, decision 2).
 
 const scopeGid = 2_000_011
+const scipUid = JOB_UID_PARTS.scip.first
 let base = ""
 
 beforeAll(async () => {
@@ -67,7 +68,8 @@ function sandbox(
     return lock
   }
   const pool = createJobUidPool(hold, {
-    scip: { first: 170_000, size: 1 },
+    // The SCIP uid of production: only it gets the scratch grant (`grants.rs`).
+    scip: JOB_UID_PARTS.scip,
     zoekt: { first: 170_010, size: 1 },
     astgrep: { first: 170_100, size: 2, perOrg: 1 },
   })
@@ -144,7 +146,7 @@ describe("runInCheckoutSandbox", () => {
 
     expect(result).toMatchObject({
       exitCode: 0,
-      stdout: `170000\n170000 ${scopeGid}\n1\nmain170000\n`,
+      stdout: `${scipUid}\n${scipUid} ${scopeGid}\n1\nmain${scipUid}\n`,
       overMemoryLimit: false,
     })
     expect(await readFile(join(paths.job, "out.txt"), "utf8")).toBe("out\n")
@@ -154,8 +156,8 @@ describe("runInCheckoutSandbox", () => {
       join(paths.job, "out.txt"),
     ])
       expect(await owner(path)).toBe("0:0")
-    expect(await pool.take("scip", "org_b")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await pool.take("scip", "org_b")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   // A walk by full path fails on a tree deeper than PATH_MAX: codesearch
@@ -181,8 +183,8 @@ describe("runInCheckoutSandbox", () => {
       }).stdout.length
     expect(entries()).toBe(1400 + 3)
     expect(entries("(", "!", "-uid", "0", "-o", "!", "-gid", "0", ")")).toBe(0)
-    expect(await pool.take("scip", "org_b")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await pool.take("scip", "org_b")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   it("starts no wrapper when the cwd of the job is a symlink that an earlier job put there", async () => {
@@ -196,8 +198,8 @@ describe("runInCheckoutSandbox", () => {
     ).rejects.toThrow("the cwd of the job is not a real folder in its grants")
     // The uid goes back to the pool, and the files go back to root.
     expect(await owner(paths.checkout)).toBe("0:0")
-    expect(await pool.take("scip", "org_b")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await pool.take("scip", "org_b")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   it("gives a reader only its job folder to write", async () => {
@@ -446,8 +448,8 @@ time.sleep(20)`,
     expect(result.timedOut).toBe(true)
     expect(result.exitCode).toBe(143)
     expect(Date.now() - started).toBeLessThan(10_000)
-    expect(await pool.take("scip", "org_b")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await pool.take("scip", "org_b")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   it("throws a sandbox-unavailable error when the job cannot start, and frees the uid", async () => {
@@ -458,8 +460,8 @@ time.sleep(20)`,
     ).rejects.toBeInstanceOf(SandboxUnavailableError)
     await expect(readdir(paths.checkout)).resolves.toEqual(["main.txt"])
     expect(await owner(paths.checkout)).toBe("0:0")
-    expect(await pool.take("scip", "org_a")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await pool.take("scip", "org_a")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   it.each([
@@ -478,8 +480,8 @@ time.sleep(20)`,
         run(job(paths, ["true"], overrides as Partial<SandboxJob>)),
       ).rejects.toThrow("control character")
       // The uid was never taken: the next take gets the first uid.
-      expect(await pool.take("scip", "org_a")).toBe(170_000)
-      await pool.give(170_000)
+      expect(await pool.take("scip", "org_a")).toBe(scipUid)
+      await pool.give(scipUid)
     },
   )
 
@@ -494,7 +496,7 @@ time.sleep(20)`,
       gone,
       `#!/bin/sh
 if [ "$1" = reap ]; then exec ${CHECKOUT_SANDBOX_BINARY} "$@"; fi
-setpriv --reuid 170000 --regid 170000 --clear-groups setsid sleep 300 3>&- 4>&- &
+setpriv --reuid ${scipUid} --regid ${scipUid} --clear-groups setsid sleep 300 3>&- 4>&- &
 exit 3
 `,
     )
@@ -503,9 +505,9 @@ exit 3
     await expect(run(job(paths, ["true"]))).rejects.toThrow(
       "ended with no result",
     )
-    expect(await processesOf(170_000)).toEqual([])
-    expect(await pool.take("scip", "org_a")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await processesOf(scipUid)).toEqual([])
+    expect(await pool.take("scip", "org_a")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   it("keeps the uid, starts no other job, and calls onFatal when the reaper cannot start", async () => {

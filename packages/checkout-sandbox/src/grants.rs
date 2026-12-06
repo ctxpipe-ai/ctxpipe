@@ -5,7 +5,7 @@
 //! (ADR-079, decision 7).
 //!
 //! ```text
-//! uid 160001
+//! uid 100000
 //! group 2000001
 //! read /data/repo-cache/<scope name>/checkouts/default
 //! write /data/indexer-cache/<scope name>/cache
@@ -24,8 +24,9 @@
 //!   device or UNIX socket file. A job makes no socket at all (`filter.rs`).
 //! - `scratch`: [`SCRATCH_DIR`], a folder that all jobs of the container
 //!   share, with the few rights that the wrapper gives it (CTX-1928). It is
-//!   given once. Only a SCIP job gets it, and only one SCIP job runs at a
-//!   time. The wrapper starts the job only when the folder is empty. The
+//!   given once. Only the SCIP job uid ([`SCRATCH_JOB_UID`]) gets it, so the
+//!   wrapper itself keeps the rule that only one SCIP job uses the folder at
+//!   a time. The wrapper starts the job only when the folder is empty. The
 //!   reaper removes each entry of the job uid in this folder before the uid
 //!   is free again.
 //! - `env`: a `NAME=value` variable of the job. The job gets only these
@@ -50,6 +51,11 @@ pub const SCOPE_GIDS: std::ops::RangeInclusive<u32> = 2_000_000..=2_147_483_647;
 /// decision 6). `/tmp` is not a scratch folder: the MSBuild build host of
 /// scip-dotnet needs a socket there, and a job makes no socket (`filter.rs`).
 pub const SCRATCH_DIR: &str = "/dev/shm";
+
+/// The one job uid that can get the scratch grant: the one uid of the SCIP
+/// part of the job uid pool (`JOB_UID_PARTS.scip` in codesearch). Only one
+/// job of this uid runs at a time, so no two jobs share the scratch folder.
+pub const SCRATCH_JOB_UID: u32 = 100_000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Grants {
@@ -140,6 +146,11 @@ pub fn parse(text: &str) -> Result<Grants, String> {
     }
     let uid = uid.ok_or("the grants have no uid")?;
     reaper_uid(uid)?;
+    if scratch && uid != SCRATCH_JOB_UID {
+        return Err(format!(
+            "only the SCIP job uid {SCRATCH_JOB_UID} gets the scratch grant, not the uid {uid}"
+        ));
+    }
     let group = group.ok_or("the grants have no group")?;
     Ok(Grants {
         uid,
@@ -183,13 +194,13 @@ mod tests {
     #[test]
     fn parses_a_full_grant_set() {
         let grants = parse(
-            "uid 160001\ngroup 2000001\nread /data/a/checkout\nwrite /data/a/cache\nscratch /dev/shm\nenv PATH=/usr/bin:/bin\nenv EMPTY=\n",
+            "uid 100000\ngroup 2000001\nread /data/a/checkout\nwrite /data/a/cache\nscratch /dev/shm\nenv PATH=/usr/bin:/bin\nenv EMPTY=\n",
         )
         .unwrap();
         assert_eq!(
             grants,
             Grants {
-                uid: 160001,
+                uid: 100000,
                 group: 2000001,
                 read: vec!["/data/a/checkout".into()],
                 write: vec!["/data/a/cache".into()],
@@ -203,8 +214,26 @@ mod tests {
     }
 
     #[test]
+    fn a_scratch_grant_needs_the_scip_job_uid() {
+        for uid in [100001, 100010, 100100, 160001] {
+            let error =
+                parse(&format!("uid {uid}\ngroup 2000001\nscratch /dev/shm\n")).unwrap_err();
+            assert!(
+                error.contains("only the SCIP job uid 100000 gets the scratch grant"),
+                "{uid}: {error}"
+            );
+        }
+        // The uid line can come after the scratch line.
+        assert!(
+            parse("scratch /dev/shm\nuid 100000\ngroup 2000001\n")
+                .unwrap()
+                .scratch
+        );
+    }
+
+    #[test]
     fn a_scratch_grant_names_only_dev_shm_once() {
-        let head = "uid 100001\ngroup 2000001\n";
+        let head = "uid 100000\ngroup 2000001\n";
         for other in ["/tmp", "/var/tmp", "/tmp/x", "/dev/shm/", "/data", "/"] {
             let error = parse(&format!("{head}scratch {other}\n")).unwrap_err();
             assert!(
