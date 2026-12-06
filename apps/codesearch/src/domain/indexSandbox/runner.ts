@@ -139,7 +139,12 @@ async function readConfig(
   schema: typeof indexRunConfigSchema,
 ): Promise<IndexRunConfig> {
   if (url === "") throw new Error(`${INDEX_RUN_CONFIG_URL_ENV} is not set`)
-  const response = await request("config GET", url, { method: "GET" })
+  // The deadline of the run is in the config: until then, one time limit
+  // holds the request and the whole body read.
+  const response = await request("config GET", url, {
+    method: "GET",
+    signal: AbortSignal.timeout(30_000),
+  })
   // Read at most the limit: a larger body stops the read.
   const chunks: Uint8Array[] = []
   let bytes = 0

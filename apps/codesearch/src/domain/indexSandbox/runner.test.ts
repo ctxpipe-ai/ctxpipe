@@ -148,6 +148,8 @@ type Recorded = {
 async function startServer(
   options: {
     markerThere?: boolean
+    /** The config response starts and never ends. */
+    configStalls?: boolean
     checkout?: string
     deadlineMs?: number
   } = {},
@@ -169,7 +171,8 @@ async function startServer(
         body,
       })
       if (req.method === "GET" && path === "/run/config.json") {
-        res.end(JSON.stringify(config))
+        if (options.configStalls) res.write('{"version":1')
+        else res.end(JSON.stringify(config))
       } else if (req.method === "GET" && path === "/run/checkout.tar") {
         res.end(readFileSync(options.checkout ?? checkoutTar))
       } else if (req.method === "PUT" && path.startsWith("/run/")) {
@@ -210,7 +213,11 @@ async function startServer(
     objects,
     requests,
     configUrl: signed("config.json"),
-    stop: () => new Promise<void>((done) => server.close(() => done())),
+    stop: () =>
+      new Promise<void>((done) => {
+        server.close(() => done())
+        server.closeAllConnections()
+      }),
   }
 }
 
@@ -593,6 +600,25 @@ describe("the runner of an index run", () => {
           "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
         const run = await runEntry({ configUrl: server.configUrl })
         expect(run.code, run.output).toBe(1)
+        expect(
+          server.requests.map(({ method, path }) => `${method} ${path}`),
+        ).toEqual(["GET /run/config.json"])
+      } finally {
+        await server.stop()
+      }
+    },
+  )
+
+  it(
+    "fails before the start marker when the config response does not end",
+    { timeout: 120_000 },
+    async () => {
+      const server = await startServer({ configStalls: true })
+      try {
+        const started = Date.now()
+        const run = await runEntry({ configUrl: server.configUrl })
+        expect(run.code, run.output).toBe(1)
+        expect(Date.now() - started).toBeLessThan(60_000)
         expect(
           server.requests.map(({ method, path }) => `${method} ${path}`),
         ).toEqual(["GET /run/config.json"])

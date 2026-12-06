@@ -59,14 +59,6 @@ export function assertBrokerArgv(argv: readonly string[]): void {
     throw new Error(
       `${argv[0]} runs only in the checkout sandbox (ADR-079, decision 4)`,
     )
-  assertNoDataPath(argv)
-}
-
-/**
- * Throws for the first element of `argv` that holds a path below a data
- * folder (ADR-079, decision 7).
- */
-function assertNoDataPath(argv: readonly string[]): void {
   argv.forEach((part, index) => {
     if (brokerDataRoots().some((root) => part.includes(`${root}${sep}`)))
       throw new Error(
@@ -121,15 +113,14 @@ export function spawnBrokerChild(
 /**
  * A job of an index run in its isolated sandbox (ADR-081, decision 2): an
  * indexer or `zoekt-index`, as a child of the runner. The VM of the task is
- * the boundary, and the runner has no capability, so the job starts with no
- * wrapper. The argv holds no data path, as for each other child. Only
- * `runTaskJob` calls it, and it refuses root.
+ * the boundary, and no process of another repository or of the broker runs
+ * in it, so the job starts with no wrapper and no argv rule (ADR-081,
+ * decision 7). Only `runTaskJob` calls it, and it refuses root.
  */
 export function spawnIsolatedTaskJob(
   argv: [string, ...string[]],
   options: SpawnOptions,
 ): ChildProcess {
-  assertNoDataPath(argv)
   const [command, ...args] = argv
   return spawn(command, args, options)
 }

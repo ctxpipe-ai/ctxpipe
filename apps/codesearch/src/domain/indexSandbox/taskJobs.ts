@@ -7,13 +7,12 @@
  *
  * - The job is the leader of a process group of its own. At its wall-clock
  *   limit or above its memory limit, the runner ends each process of the
- *   group. When the leader exits, the runner ends each process of the group
- *   that is left.
+ *   group.
  * - The wall-clock limit is the limit of the job, and at most the time to
  *   the end of the jobs of the run.
  * - The memory of a SCIP job is the summed RSS of the processes of its group.
- * - After each job, the runner ends each process of its uid but itself
- *   (`endJobProcesses`): also a process that left the group of the job. So
+ * - When the leader exits, the runner ends each process of its uid but
+ *   itself (`endJobProcesses`): also a process that left the group. So
  *   no process of a job runs during a later job, the packaging or the
  *   uploads. The jobs run one at a time, and the runner starts its own
  *   children (`tar`) only before the first job and after the last one.
@@ -55,11 +54,7 @@ export async function runTaskJob(
   try {
     return await runJob(job, timeoutMs)
   } finally {
-    try {
-      await endJobProcesses()
-    } finally {
-      jobRunning = false
-    }
+    jobRunning = false
   }
 }
 
@@ -152,15 +147,10 @@ async function runJob(
         resolve(code ?? 128 + (signal ? constants.signals[signal] : 0))
       })
     })
-    // A process that left the group can still hold the pipes open: wait for
-    // them a short time only.
-    endGroup()
-    await Promise.race([
-      Promise.all([stdout.closed, stderr.closed]),
-      new Promise((done) => setTimeout(done, 5_000)),
-    ])
-    child.stdout?.destroy()
-    child.stderr?.destroy()
+    // Each process of the job ends, also one that left its group: then no
+    // process holds the pipes of the job.
+    await endJobProcesses()
+    await Promise.all([stdout.closed, stderr.closed])
     return {
       exitCode,
       stdout: stdout.text(),
@@ -172,7 +162,6 @@ async function runJob(
   } finally {
     clearTimeout(deadline)
     clearInterval(watch)
-    endGroup()
   }
 }
 
@@ -193,7 +182,7 @@ async function endJobProcesses(): Promise<void> {
     // No process to signal.
   }
   for (const end = Date.now() + 5_000; ;) {
-    const left = await processesOfUid(uid)
+    const left = await runningProcessCount(uid)
     if (left === 0) return
     if (Date.now() > end)
       throw new Error(`${left} processes of the jobs still run after SIGKILL`)
@@ -205,7 +194,7 @@ async function endJobProcesses(): Promise<void> {
  * The count of the processes of `uid` that run code, but the runner and
  * PID 1: no zombie.
  */
-async function processesOfUid(uid: number): Promise<number> {
+async function runningProcessCount(uid: number): Promise<number> {
   let count = 0
   for (const entry of await readdir("/proc")) {
     if (!/^\d+$/.test(entry)) continue

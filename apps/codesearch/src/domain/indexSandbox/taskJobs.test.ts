@@ -136,6 +136,16 @@ describe("runTaskJob", () => {
     expect(alive(child)).toBe(false)
   })
 
+  it("returns at once when a process that left the group holds the output", async () => {
+    const started = Date.now()
+    const result = await runTaskJob(
+      job("setsid sleep 60 & echo out; exit 0"),
+      farAway(),
+    )
+    expect(result).toMatchObject({ exitCode: 0, stdout: "out\n" })
+    expect(Date.now() - started).toBeLessThan(3_000)
+  })
+
   it("runs one job at a time", async () => {
     const first = runTaskJob(job("sleep 1"), farAway())
     await expect(runTaskJob(job("true"), farAway())).rejects.toThrow(
@@ -175,15 +185,5 @@ describe("runTaskJob", () => {
     expect(result.overMemoryLimit).toBe(true)
     expect(result.timedOut).toBe(false)
     expect(result.peakRssMb).toBeGreaterThan(100)
-  })
-
-  it("refuses a data path in the argv", async () => {
-    const { REPO_CACHE_DIR } = await import("../../config/paths.js")
-    await expect(
-      runTaskJob(
-        job("true", { argv: ["cat", join(REPO_CACHE_DIR, "x")] }),
-        farAway(),
-      ),
-    ).rejects.toThrow(/data path/)
   })
 })
