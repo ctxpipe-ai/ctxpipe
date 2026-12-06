@@ -322,7 +322,12 @@ describe("the sandbox path of the index phases", () => {
               skips: { build_failed: 1 },
               durationMs: 30,
             },
-            { indexer: "python", outcome: "failed", durationMs: 20 },
+            {
+              indexer: "python",
+              outcome: "failed",
+              failure: { class: "exit", exitCode: 1 },
+              durationMs: 20,
+            },
             { indexer: "zoekt", outcome: "indexed", durationMs: 10 },
           ],
           totalMs: 120,
@@ -354,7 +359,7 @@ describe("the sandbox path of the index phases", () => {
         "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed. The build cannot download its plugins or dependencies, because indexers run with no network.",
     })
     await expect(scip("python")).rejects.toThrow(
-      'SCIP indexer "python" failed in the index run',
+      'SCIP indexer "python" failed with exit code 1 in the index run',
     )
     await expect(scip("rust")).rejects.toThrow(
       "The index run of this commit gave no outcome for rust",

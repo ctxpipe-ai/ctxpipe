@@ -90,6 +90,7 @@ import { withJobHeartbeat } from "./jobHeartbeat.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
 import {
   runScipIndexer,
+  scipFailureText,
   scipIssueText,
   writeEmptyShard,
 } from "./scipIndexers.js"
@@ -898,7 +899,7 @@ export async function phaseZoekt(ctx: IndexPhaseRepoContext): Promise<void> {
 /**
  * The outcome of each SCIP indexer of the last index run of a checkout in a
  * sandbox. The broker writes it from the strict run report, with the issue
- * text that it gives from the codes of the report.
+ * text and the error text that it gives from the codes of the report.
  */
 const indexRunOutcomeSchema = z.strictObject({
   commit: z.string(),
@@ -907,6 +908,7 @@ const indexRunOutcomeSchema = z.strictObject({
     z.strictObject({
       outcome: z.enum(["indexed", "skipped", "failed"]),
       issue: z.string().optional(),
+      error: z.string().optional(),
     }),
   ),
 })
@@ -972,11 +974,18 @@ async function indexInSandbox(
           await moveFile(indexed, path)
         else if (entry.outcome === "skipped") await writeEmptyShard(path)
         else await rm(path, { force: true })
+        // An indexed step with no shard in the tarball gave no index.
+        const failure =
+          entry.outcome === "indexed" && !indexed
+            ? ({ class: "no_index" } as const)
+            : entry.failure
         indexers[entry.indexer] = {
-          outcome:
-            entry.outcome === "indexed" && !indexed ? "failed" : entry.outcome,
+          outcome: failure ? "failed" : entry.outcome,
           ...(entry.issue
             ? { issue: scipIssueText(entry.indexer, entry.issue) }
+            : {}),
+          ...(failure
+            ? { error: scipFailureText(entry.indexer, failure) }
             : {}),
         }
       }
@@ -1060,7 +1069,7 @@ async function indexRunOutcome(
     )
   if (outcome.outcome === "failed")
     throw new IndexRunFailedError(
-      `SCIP indexer "${language}" failed in the index run`,
+      outcome.error ?? `SCIP indexer "${language}" failed in the index run`,
     )
   return outcome.issue ? { issue: outcome.issue } : {}
 }
