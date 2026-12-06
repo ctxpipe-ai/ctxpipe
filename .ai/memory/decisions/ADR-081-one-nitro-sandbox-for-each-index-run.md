@@ -87,10 +87,11 @@ The codesearch query server (the Bun server) and the git broker in it stay trust
   - The runner issue confirms that the isolated mode accepts these settings. If the mode refuses one, the runner issue records the refusal and the VM stays the boundary.
 - **Data in and out:**
   - The broker makes the checkout tarball from the commit (no `.git`, no hooks) and puts it in the bucket of the index runs.
-  - It gives the task one presigned GET URL for a config object. Run-task overrides hold at most 8,192 characters, and one presigned URL with a session token is about 1.5 KB. The config URL ends 5 minutes after the task is created (a cold start takes about 129 s), because a reader of the task description can see it.
+  - It gives the task one presigned GET URL for a config object. Run-task overrides hold at most 8,192 characters, and one presigned URL with a session token is about 1.5 KB. The config URL ends 5 minutes after the task is created (a cold start takes about 129 s). A reader of the task description (`ecs:DescribeTasks`) or of the `RunTask` record in CloudTrail can see it, so the bucket policy below makes it useless outside the VPC.
   - The config object holds the presigned GET URL of the tarball, the presigned PUT URLs of the shards and the run report, and a random run id. It holds no trace context of the broker.
   - Each URL is for one object, uses the regional S3 host, and ends with the run deadline. (The S3 gateway endpoint routes only the regional addresses: a URL on the global host timed out in the probe.) The task has no S3 rights.
   - The broker deletes the objects of a run after it reads the output. A lifecycle rule of the bucket deletes each object after one day as a second guard.
+  - **The bucket policy** refuses each request on the run bucket that does not come through the S3 endpoint of the task subnet or the S3 endpoint of the broker's subnets (`aws:SourceVpce`). A presigned URL works only with the rights of its signer, so a principal outside the VPC that reads a URL cannot use it.
 - **The output is untrusted data.**
   - The broker reads the returned shard tarball with a strict reader. It accepts only regular files with the expected names, with a size limit for each file and for the whole tarball, and no link. It checks each Zoekt shard (the repository id and name in its metadata) as ADR-079 decision 4 does today.
   - The broker reads the run report with a strict schema and a size limit: each skip reason from a closed list, and numbers for the timings. It logs no free text of the report. It decides the result of a run from its own checks of the shards.
@@ -186,10 +187,10 @@ The build removes each item and its tests when no runtime uses the in-container 
 - **A reduced wrapper for ast-grep.** Structural search runs at request time, and a warm sandbox start (28 s) is too slow for a request. ast-grep runs no repository code, but it parses hostile files with native parsers. So it keeps `checkout-sandbox` in a reduced form, with the fail-closed rules of ADR-079 decision 8 (a minimum Landlock ABI, the start self-test, no off switch):
   - the uid of the query server (decision 7 makes it non-root with no capability, so no uid change is possible), with `no_new_privs` and an empty env;
   - Landlock: read on its one checkout and the system folders only, with no `/proc`, no `/dev/shm` and no other data folder, so that it cannot list a folder of another repository or read the argv of git;
-  - a seccomp filter. The hosted kernel is 6.1, below Landlock ABI 6, so Landlock has no signal scope there, and the signal rule comes from seccomp alone:
-    - `kill`, `tgkill`, `tkill`, `rt_sigqueueinfo` and `pidfd_send_signal` only with its own pid or tgid as a constant argument; `pidfd_open` refused. So it cannot signal the query server, although it has the same uid;
-    - no new process: `fork`, `vfork`, `clone` without `CLONE_THREAD`, and `clone3` refused (threads only);
-    - also refused: each socket, `ptrace`, `process_vm_readv`, `io_uring_setup` and the other `io_uring` calls, `userfaultfd`, `perf_event_open` and `bpf`;
+  - a seccomp **allow-list**: only the calls that ast-grep needs (from a trace of its test corpus), and each other call refused. The hosted kernel is 6.1, below Landlock ABI 6, so Landlock has no signal scope there. Thus the rules against the query server, which has the same uid, come from seccomp alone:
+    - a call that names a process (a pid, a tgid or a process group) is allowed only with its own pid or tgid as a constant argument, or with 0 for itself: `kill`, `tgkill`, `tkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`, `prlimit64`, `setpriority`, `sched_setaffinity`, `sched_setparam`, `sched_setscheduler`, `sched_setattr` and `ioprio_set`;
+    - `fcntl` only with commands that set no owner and no signal (no `F_SETOWN`, `F_SETOWN_EX` or `F_SETSIG`), and `ioctl` only with the commands of the allow-list (no `FIOSETOWN` or `SIOCSPGRP`);
+    - refused: `pidfd_open`, `pidfd_send_signal`, `pidfd_getfd`, `process_madvise`, `process_vm_readv`, `process_vm_writev`, `move_pages`, `migrate_pages`, `kcmp`, `ptrace`, each socket, `fork`, `vfork`, `clone` without `CLONE_THREAD`, `clone3` (threads only), `io_uring_setup` and the other `io_uring` calls, `userfaultfd`, `perf_event_open` and `bpf`;
   - a memory limit and a time limit. At the time limit, the broker ends its one process.
 
   Without `/proc`, it cannot read the argv or the env of the query server or of git. This needs no uid pool, no ownership walk, no scope gid, no capability and no git lock. The keyed scope names of ADR-079 decision 6 stay, and Landlock refuses to list the data folders. So `stat` of a folder of another repository needs the scope key, which only the query server reads.
@@ -207,11 +208,11 @@ Each step ships the traps of decision 10 for its runtime before any organization
 For each runtime, in the release test of that runtime: the traps of the probe (IMDS, the credentials endpoint, AWS credentials, the parent ports, a peer service of the VPC, the gateway), each with its control. Also:
 
 - Hosted: from the sandbox, these give a timeout: the internet, the private address of the NAT instance, an RFC 1918 address outside the VPC CIDR, the collector ports other than the intake port, and a service of the app subnets.
-- Hosted and CDK: through its S3 endpoint, a run reaches no app bucket, and a presigned PUT URL to a bucket of another account is refused. A run-task call of the broker role with a `taskRoleArn` override (also with the execution role ARN) is refused or never made.
+- Hosted and CDK: through its S3 endpoint, a run reaches no app bucket, and a presigned PUT URL to a bucket of another account is refused. A presigned URL of a run, used from outside the VPC, is refused. A run-task call of the broker role with a `taskRoleArn` override (also with the execution role ARN) is refused or never made.
 - Hosted and CDK: a lookup of a name under a test-controlled domain reaches the resolver. The trap records the path that this ADR accepts, so that the audits and the self-hosters see it.
 - Hosted: a record that the sandbox sends with another service name, environment, organization attribute, trace id, span name or log body arrives with the fixed service name and environment, `ctxpipe.source=index-sandbox`, a span name from the fixed list, and the rest under `untrusted.`.
 - Compose: the run container has no network interface except loopback, no capability, and a non-root user. The narrow runner refuses a mount outside its run root and a run id whose folder exists. codesearch refuses an output file that is a symlink or a FIFO, and the read does not block.
-- ast-grep: a crafted reader cannot list the data folder, open a file of another checkout, read `/proc` (the argv and the env of the query server), make a socket, start a process (`fork`, `clone` without `CLONE_THREAD`, `clone3`), or use `io_uring`, `userfaultfd`, `perf_event_open` or `bpf`. On the hosted 6.1 kernel, it cannot signal the query server through any of `kill`, `tgkill`, `tkill`, `rt_sigqueueinfo`, `pidfd_open` and `pidfd_send_signal`.
+- ast-grep: a crafted reader cannot list the data folder, open a file of another checkout, read `/proc` (the argv and the env of the query server), make a socket, start a process (`fork`, `clone` without `CLONE_THREAD`, `clone3`), or use `io_uring`, `userfaultfd`, `perf_event_open` or `bpf`. On the hosted 6.1 kernel, it cannot signal, limit or move the query server through any call of the seccomp list above: the signal calls, `pidfd_open`, `pidfd_send_signal`, `fcntl(F_SETOWN)` with `F_SETSIG` on a pipe, `ioctl(FIOSETOWN)`, `prlimit64`, `setpriority`, the `sched_set*` calls, `ioprio_set`, `process_madvise`, `move_pages`, `migrate_pages` and `kcmp`.
 - Each runtime: the repository-code traps of ADR-079 decision 9 (a build script, a tsconfig plugin, a Cargo build script) run in the sandbox and reach nothing of another repository.
 - Each runtime: a run cannot read the broker env, the argv of git, or a file of another run.
 - Each runtime: the broker refuses a returned tarball with a link, an unexpected name or too many bytes, and a run report outside its schema.
@@ -263,7 +264,7 @@ The basis (the method and the raw numbers are in the private evidence document):
 | Expected: the measured week | 4,836 | 146.77 | 111.0 | 22.32 | 5.30 | 174.40 | 193.45 |
 | Peak: the peak day, each day | 7,665 | 146.77 | 238.2 | 47.89 | 7.08 | 201.74 | 220.79 |
 
-- At the expected use, 3.1% of the runs wait for a new instance (at most 129 s). At the low use, none waits.
+- At the expected use, 35 of the 1,113 runs of the week (3.1%) wait for a new instance at today's wall time (at most 129 s), and 22 (2.0%) at the probed speed (the floor table below). At the low use, none waits.
 - At the probed speed (each run 0.59 times its time of today), the expected total is $161.72. With a 5-minute idle tail, it is $160.82.
 
 **The floor types** (USD a month, at the probed speed of each type; m7g at today's time, because the probe did not measure it):
@@ -303,7 +304,7 @@ The S3 requests change a total by less than $1 a month.
 - No index run shares a kernel, a process list, a network or a disk with another run, of the same or of another organization. The rules that guarded the shared container go.
 - Clones never wait for an index job. The 429 stall of 2026-12-05 cannot happen again in this form.
 - C# can index again (the socket ban goes).
-- Each run starts in 28 s on a warm instance, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). About 3% of runs wait about 2 minutes more for a new instance.
+- Each run starts in 28 s on a warm instance, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). 2 to 3% of the runs wait up to about 2 minutes more for a new instance.
 - Go and Rust start with an empty cache in each run.
 - Hosted codesearch costs about $193 a month at the expected use, against $61 today. The always-on instance is most of the difference.
 - A run reaches only the run bucket, its OTLP intake and the VPC resolver. It sends nothing through the shared NAT instance until the downloads option.
