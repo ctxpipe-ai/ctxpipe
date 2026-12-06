@@ -1,22 +1,26 @@
 import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import {
+  chownSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs"
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { repositoryScopeDir, scopeKeyPath } from "../../config/paths.js"
+import { writeCompilationDatabase } from "../../test/compilationDatabase.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import { detectLanguages } from "../indexing/detectLanguages.js"
 import { runScipIndexer } from "../indexing/scipIndexers.js"
@@ -59,15 +63,29 @@ const fixtures = fileURLToPath(
 )
 
 /**
- * A checkout with each offline fixture: Go, TypeScript, Python, Rust, Ruby,
- * Dart and Debian index; Java (no download), C# and PHP (no vendor folder)
- * skip.
+ * A checkout with each offline fixture: Go, TypeScript, Python, Rust, C,
+ * Ruby, Dart and Debian index; Java (no download), C# and PHP (no vendor
+ * folder) skip.
  */
 let checkoutTar: string
 let scratch: string
+/** The work folder of the full run, so that its checkout path is known. */
+let runWork: string
+
+/**
+ * scip-clang needs a compilation database with absolute paths, so each
+ * checkout of the C fixture gets its own.
+ */
+const clangCommands = [
+  {
+    file: "clang/main.c",
+    arguments: ["cc", "-c", "clang/main.c", "-o", "clang/main.o"],
+  },
+]
 
 beforeAll(() => {
   scratch = mkdtempSync(join(tmpdir(), "index-run-test-"))
+  runWork = mkdtempSync(join(tmpdir(), "index-run-work-"))
   const checkout = join(scratch, "checkout")
   for (const fixture of [
     "go",
@@ -75,6 +93,7 @@ beforeAll(() => {
     "python",
     "java-maven",
     "rust",
+    "clang",
     "ruby",
     "dotnet",
     "dart",
@@ -84,6 +103,26 @@ beforeAll(() => {
     cpSync(join(fixtures, fixture), join(checkout, fixture), {
       recursive: true,
     })
+  // The checkout path of the runner: the checkout of its one repository
+  // (runner.ts) in the repository cache of its work folder. The scope folder
+  // name comes from the key of that cache, so the test makes the key and
+  // gives it to the runner user.
+  const runCache = join(runWork, "repo-cache")
+  const runnerCheckout = join(
+    repositoryScopeDir("org_indexrun", "repo_indexrun", runCache),
+    relative(
+      repositoryScopeDir("org_indexrun", "repo_indexrun"),
+      repoCheckoutPath("org_indexrun", "repo_indexrun"),
+    ),
+  )
+  for (const path of [scopeKeyPath(runCache), runCache, runWork])
+    chownSync(path, RUNNER_UID, RUNNER_UID)
+  writeFileSync(
+    join(checkout, "compile_commands.json"),
+    JSON.stringify(
+      clangCommands.map((entry) => ({ directory: runnerCheckout, ...entry })),
+    ),
+  )
   checkoutTar = join(scratch, "checkout.tar")
   const tar = spawnSync("tar", ["-cf", checkoutTar, "-C", checkout, "."])
   expect(tar.status).toBe(0)
@@ -91,6 +130,11 @@ beforeAll(() => {
 
 afterAll(async () => {
   rmSync(scratch, { recursive: true, force: true })
+  // The files of the runner user, in the sticky /tmp: that user removes them.
+  expect(
+    spawnSync("rm", ["-rf", runWork], { uid: RUNNER_UID, gid: RUNNER_UID })
+      .status,
+  ).toBe(0)
   await removeJobTrees([cacheRoot])
 })
 
@@ -204,10 +248,14 @@ function runEntry(input: {
   configUrl: string
   otlpEndpoint?: string
   uid?: number
+  workDir?: string
 }): Promise<{ code: number | null; output: string }> {
   const child = spawn(
     "bun",
-    [fileURLToPath(new URL("../../test/indexRunChild.ts", import.meta.url))],
+    [
+      fileURLToPath(new URL("../../test/indexRunChild.ts", import.meta.url)),
+      ...(input.workDir ? [input.workDir] : []),
+    ],
     {
       cwd: "/",
       uid: input.uid ?? RUNNER_UID,
@@ -311,6 +359,7 @@ describe("the runner of an index run", () => {
         const run = await runEntry({
           configUrl: server.configUrl,
           otlpEndpoint: server.base,
+          workDir: runWork,
         })
         expect(run.output).not.toContain("X-Amz-Signature")
         expect(run.code, run.output).toBe(INDEX_SANDBOX_EXIT_CODE.ok)
@@ -349,6 +398,7 @@ describe("the runner of an index run", () => {
           { indexer: "python", outcome: "indexed" },
           { indexer: "java", outcome: "skipped", skipReason: "build_failed" },
           { indexer: "rust", outcome: "indexed" },
+          { indexer: "clang", outcome: "indexed" },
           { indexer: "ruby", outcome: "indexed" },
           {
             indexer: "dotnet",
@@ -383,6 +433,7 @@ describe("the runner of an index run", () => {
             "scip/typescript.scip",
             "scip/python.scip",
             "scip/rust.scip",
+            "scip/clang.scip",
             "scip/ruby.scip",
             "scip/dart.scip",
             "scip/debian.scip",
@@ -415,6 +466,7 @@ describe("the runner of an index run", () => {
           expect(
             spawnSync("tar", ["-xf", checkoutTar, "-C", checkoutPath]).status,
           ).toBe(0)
+          await writeCompilationDatabase(checkoutPath, clangCommands)
           const languages = await detectLanguages(checkoutPath)
           expect([...languages, "zoekt"]).toEqual(
             report.indexers.map(({ indexer }) => indexer),
