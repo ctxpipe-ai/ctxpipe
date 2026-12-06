@@ -205,6 +205,45 @@ function tarMembers(tarball: string): { type: string; name: string }[] {
     }))
 }
 
+/**
+ * The headers of a tarball, as the strict reader of the broker checks them:
+ * POSIX ustar magic and version, a correct checksum, an empty prefix, type
+ * '0', and only zero bytes after the last member.
+ */
+function ustarHeaders(tarball: Buffer) {
+  const headers: { name: string; ok: boolean }[] = []
+  let offset = 0
+  for (;;) {
+    const header = tarball.subarray(offset, offset + 512)
+    if (header.every((byte) => byte === 0)) break
+    const field = (start: number, end: number) =>
+      header
+        .subarray(start, end)
+        .toString("latin1")
+        .replace(/[\0 ]+$/, "")
+    let sum = 8 * 32
+    for (const [index, byte] of header.entries())
+      if (index < 148 || index >= 156) sum += byte
+    headers.push({
+      name: field(0, 100),
+      ok:
+        header.subarray(257, 263).toString("latin1") === "ustar\0" &&
+        header.subarray(263, 265).toString("latin1") === "00" &&
+        Number.parseInt(field(148, 156), 8) === sum &&
+        field(345, 500) === "" &&
+        header[156] === 0x30,
+    })
+    const size = Number.parseInt(field(124, 136), 8)
+    offset += 512 + Math.ceil(size / 512) * 512
+  }
+  const rest = tarball.subarray(offset)
+  return {
+    headers,
+    zeroBlocks: rest.length / 512,
+    zeroEnd: rest.every((byte) => byte === 0),
+  }
+}
+
 function documentsOf(shard: Buffer) {
   return (
     (decodeScipIndex(shard).documents ?? []) as {
@@ -281,6 +320,10 @@ describe("the runner of an index run", () => {
         try {
           const tarball = join(out, "shards.tar")
           await writeFile(tarball, server.objects.get("/run/shards.tar")!)
+          const ustar = ustarHeaders(server.objects.get("/run/shards.tar")!)
+          expect(ustar.headers.every(({ ok }) => ok)).toBe(true)
+          expect(ustar.zeroBlocks).toBeGreaterThanOrEqual(2)
+          expect(ustar.zeroEnd).toBe(true)
           const members = tarMembers(tarball)
           expect(members.map(({ type }) => type)).toEqual(
             members.map(() => "-"),
