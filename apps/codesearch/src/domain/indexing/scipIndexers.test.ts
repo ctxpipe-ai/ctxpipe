@@ -36,7 +36,10 @@ import {
   runScipIndexer,
   SCIP_INDEXER_ARGV,
   SCIP_INDEXER_OUTPUT_FLAG,
+  type ScipRunRecord,
+  scipIssueText,
   slotCpuShare,
+  withScipRunRecord,
 } from "./scipIndexers.js"
 
 // The indexers of these tests run directly, not in the checkout sandbox:
@@ -2017,5 +2020,188 @@ describe("runScipIndexer", () => {
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
+  })
+})
+
+// The run report of a sandbox carries the issue of a run as codes and counts,
+// and the count of each skip reason, never free text (ADR-081, decision 2).
+// The broker gives the issue text from the codes: the text of today's path
+// with no root name.
+describe("the record of an indexer run for the run report", () => {
+  it("records the issue and each skip of the roots, and gives today's text from the codes", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    writeFiles(checkoutPath, {
+      "app/pom.xml": "<project/>",
+      "legacy/pom.xml": "<project/>",
+      "offline/pom.xml": "<project/>",
+    })
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn((argv: string[], options?: { cwd?: string }) => {
+        const root = relative(checkoutPath, options?.cwd as string)
+        if (root === "offline")
+          return fakeSubprocess(
+            Promise.resolve(1),
+            "Could not transfer artifact org.example:lib:pom:1.0 from/to central",
+          )
+        if (root === "app")
+          writeFileSync(
+            outputOf(argv),
+            encodeScipIndex({ documents: [{ relativePath: "Main.java" }] }),
+          )
+        return fakeSubprocess(Promise.resolve(0))
+      }),
+    })
+    const record: ScipRunRecord = {}
+
+    try {
+      const result = await withScipRunRecord(record, () =>
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "java",
+          checkoutPath,
+          shardPath: join(directory, "shards", "java.scip"),
+        }),
+      )
+
+      expect(record).toEqual({
+        issue: {
+          kind: "incomplete",
+          missing: 2,
+          total: 3,
+          timedOut: 0,
+          gaps: ["no_semanticdb", "build_offline"],
+        },
+        skips: { no_semanticdb: 1, build_failed: 1 },
+      })
+      expect(result.issue).toBe(
+        scipIssueText("java", record.issue!, ["legacy", "offline"]),
+      )
+      expect(scipIssueText("java", record.issue!)).toBe(
+        "Java code intelligence is incomplete: 2 of 3 build roots could not be indexed. The build gave no compiler output for scip-java, which can happen when the build sets its own compiler options. The build cannot download its plugins or dependencies, because indexers run with no network.",
+      )
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("records a skip of the whole checkout with its gap", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    writeFiles(checkoutPath, { "CMakeLists.txt": "project(app)\n" })
+    vi.stubGlobal("Bun", { spawn: vi.fn() })
+    const record: ScipRunRecord = {}
+
+    try {
+      const result = await withScipRunRecord(record, () =>
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "clang",
+          checkoutPath,
+          shardPath: join(directory, "shards", "clang.scip"),
+        }),
+      )
+
+      expect(record).toEqual({
+        issue: { kind: "missing", gap: "no_compilation_database" },
+        skips: { no_compilation_database: 1 },
+      })
+      expect(scipIssueText("clang", record.issue!)).toBe(CLANG_GAP)
+      expect(result).toEqual({
+        issue: CLANG_GAP,
+        skipped: "no_compilation_database",
+      })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps the skips of a run that fails", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    writeFiles(checkoutPath, {
+      "legacy/pom.xml": "<project/>",
+      "large/pom.xml": "<project/>",
+    })
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn((_argv: string[], options?: { cwd?: string }) =>
+        fakeSubprocess(
+          Promise.resolve(
+            relative(checkoutPath, options?.cwd as string) === "large"
+              ? 137
+              : 0,
+          ),
+        ),
+      ),
+    })
+    const record: ScipRunRecord = {}
+
+    try {
+      await expect(
+        withScipRunRecord(record, () =>
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId: "java",
+            checkoutPath,
+            shardPath: join(directory, "shards", "java.scip"),
+          }),
+        ),
+      ).rejects.toThrow()
+      expect(record).toEqual({ skips: { no_semanticdb: 1 } })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("records nothing outside a record", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    writeFiles(checkoutPath, { "CMakeLists.txt": "project(app)\n" })
+    vi.stubGlobal("Bun", { spawn: vi.fn() })
+    const record: ScipRunRecord = {}
+
+    try {
+      await withScipRunRecord(record, async () => undefined)
+      await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
+        indexerId: "clang",
+        checkoutPath,
+        shardPath: join(directory, "shards", "clang.scip"),
+      })
+      expect(record).toEqual({})
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it.each<[string, string[], string]>([
+    [
+      "with the names of today's path",
+      ["packages/a", "packages/b", "packages/c", "packages/d"],
+      "TypeScript code intelligence is incomplete: 4 of 6 projects could not be indexed (packages/a, packages/b, packages/c and 1 more). The indexer did not end in its time limit for 2 of them",
+    ],
+    [
+      "with no name, from the run report",
+      [],
+      "TypeScript code intelligence is incomplete: 4 of 6 projects could not be indexed. The indexer did not end in its time limit for 2 of them",
+    ],
+  ])("gives the text of a TypeScript workspace %s", (_, names, text) => {
+    expect(
+      scipIssueText(
+        "typescript",
+        { kind: "incomplete", missing: 4, total: 6, timedOut: 2, gaps: [] },
+        names,
+      ),
+    ).toBe(text)
+  })
+
+  it("gives the generic text of a timeout of the whole checkout", () => {
+    expect(scipIssueText("php", { kind: "missing", gap: "timeout" })).toBe(
+      "Code intelligence (php) is missing. The indexer did not end in its time limit.",
+    )
   })
 })

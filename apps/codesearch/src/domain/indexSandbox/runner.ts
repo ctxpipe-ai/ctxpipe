@@ -37,7 +37,11 @@ import { runBrokerCommand } from "../../utils/brokerSpawn.js"
 import { childArgv } from "../indexing/childArgv.js"
 import { detectLanguages } from "../indexing/detectLanguages.js"
 import { indexerChildEnv } from "../indexing/indexerChildEnv.js"
-import { runScipIndexer } from "../indexing/scipIndexers.js"
+import {
+  runScipIndexer,
+  type ScipRunRecord,
+  withScipRunRecord,
+} from "../indexing/scipIndexers.js"
 import {
   openJobOutputFile,
   repoCheckoutPath,
@@ -225,18 +229,28 @@ async function runIndexRun(input: {
       indexer,
     )
     const started = performance.now()
+    // The issue and the skips of the run, as codes and counts: the report
+    // carries no text of the run (contract.ts).
+    const record: ScipRunRecord = {}
     const outcome = await (async () => {
       try {
-        const result = await runScipIndexer({
-          ...RUN_REPOSITORY,
-          indexerId: indexer,
-          checkoutPath,
-          shardPath,
-        })
+        const result = await withScipRunRecord(record, () =>
+          runScipIndexer({
+            ...RUN_REPOSITORY,
+            indexerId: indexer,
+            checkoutPath,
+            shardPath,
+          }),
+        )
+        const issue = record.issue ? { issue: record.issue } : {}
         if (result.skipped)
-          return { outcome: "skipped" as const, skipReason: result.skipped }
+          return {
+            outcome: "skipped" as const,
+            skipReason: result.skipped,
+            ...issue,
+          }
         members.push({ name: shardTarballEntry.scip(indexer), path: shardPath })
-        return { outcome: "indexed" as const }
+        return { outcome: "indexed" as const, ...issue }
       } catch (error) {
         log.warn({
           step: "codesearch.index_run.indexer_failed",
@@ -246,7 +260,12 @@ async function runIndexRun(input: {
         return { outcome: "failed" as const }
       }
     })()
-    entries.push({ indexer, ...outcome, durationMs: elapsedMs(started) })
+    entries.push({
+      indexer,
+      ...outcome,
+      ...(record.skips ? { skips: record.skips } : {}),
+      durationMs: elapsedMs(started),
+    })
   }
 
   const zoektStarted = performance.now()

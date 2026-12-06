@@ -17,7 +17,11 @@ import {
   SCIP_INDEXER_IDS,
   type ScipIndexerId,
 } from "../indexing/detectLanguages.js"
-import { SKIP_REASONS } from "../indexing/scipIndexers.js"
+import {
+  SCIP_GAPS,
+  type ScipIssue,
+  SKIP_REASONS,
+} from "../indexing/scipIndexers.js"
 import { zoektRepositoryIdentity } from "../zoekt/shardPrefix.js"
 
 /**
@@ -140,17 +144,71 @@ const INDEX_RUN_STEPS = [...SCIP_INDEXER_IDS, "zoekt"] as const
 /** A time in ms, at most one day. */
 const durationMs = z.number().int().min(0).max(86_400_000)
 
+/** A count of roots or projects. */
+const count = z.number().int().min(0).max(100_000)
+
+/**
+ * The issue of a SCIP step as codes and counts (`ScipIssue`), never as text
+ * and never with a root name. The broker gives the text of the repository
+ * status from it (`scipIssueText`).
+ */
+const issue = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("missing"), gap: z.enum(SCIP_GAPS) }),
+    z.strictObject({
+      kind: z.literal("incomplete"),
+      missing: count.min(1),
+      total: count.min(1),
+      timedOut: count,
+      gaps: z.array(z.enum(SCIP_GAPS)).max(SCIP_GAPS.length),
+    }),
+  ])
+  .refine(
+    (value) =>
+      value.kind === "missing" ||
+      (value.missing <= value.total &&
+        value.timedOut <= value.missing &&
+        new Set(value.gaps).size === value.gaps.length),
+    "An issue has at most `total` missing, at most `missing` timed out, and each gap once",
+  ) satisfies z.ZodType<ScipIssue>
+
 const reportEntry = z
   .strictObject({
     indexer: z.enum(INDEX_RUN_STEPS),
     outcome: z.enum(["indexed", "skipped", "failed"]),
     skipReason: z.enum(SKIP_REASONS).optional(),
+    issue: issue.optional(),
+    /**
+     * How many times the step logged each skip reason (one skip of the
+     * checkout, or one for each root). The broker logs as many skips, so the
+     * counts of the SCIP dashboard are those of the in-container path.
+     */
+    skips: z
+      .partialRecord(z.enum(SKIP_REASONS), z.number().int().min(1).max(1000))
+      .optional(),
     durationMs,
   })
   .refine(
     (entry) =>
       (entry.outcome === "skipped") === (entry.skipReason !== undefined),
     "A skip has a reason, and only a skip has one",
+  )
+  .refine(
+    (entry) =>
+      entry.indexer === "zoekt" ||
+      entry.skipReason === undefined ||
+      (entry.skips?.[entry.skipReason] ?? 0) >= 1,
+    "A SCIP skip counts its own reason",
+  )
+  .refine(
+    (entry) =>
+      entry.indexer !== "zoekt" ||
+      (entry.issue === undefined && entry.skips === undefined),
+    "The Zoekt step has no issue and no skip count",
+  )
+  .refine(
+    (entry) => entry.outcome !== "failed" || entry.issue === undefined,
+    "A failed step has no issue: its phase fails",
   )
 
 export const indexRunReportSchema = z.strictObject({

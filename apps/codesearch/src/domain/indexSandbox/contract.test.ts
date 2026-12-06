@@ -40,7 +40,29 @@ function report(overrides: Record<string, unknown> = {}) {
         indexer: "dotnet",
         outcome: "skipped",
         skipReason: "sandbox_unsupported",
+        skips: { sandbox_unsupported: 1 },
         durationMs: 2,
+      },
+      {
+        indexer: "java",
+        outcome: "indexed",
+        issue: {
+          kind: "incomplete",
+          missing: 2,
+          total: 5,
+          timedOut: 0,
+          gaps: ["no_semanticdb", "build_offline"],
+        },
+        skips: { no_semanticdb: 1, build_failed: 1, no_build_root: 3 },
+        durationMs: 61_000,
+      },
+      {
+        indexer: "clang",
+        outcome: "skipped",
+        skipReason: "no_compilation_database",
+        issue: { kind: "missing", gap: "no_compilation_database" },
+        skips: { no_compilation_database: 1 },
+        durationMs: 3,
       },
       { indexer: "php", outcome: "failed", durationMs: 5 },
       { indexer: "zoekt", outcome: "indexed", durationMs: 900 },
@@ -165,6 +187,138 @@ describe("the run report", () => {
       "free text",
       { indexer: "go", outcome: "failed", durationMs: 1, error: "stderr" },
     ],
+    [
+      "a skip with no count of its reason",
+      {
+        indexer: "go",
+        outcome: "skipped",
+        skipReason: "no_module",
+        skips: { timeout: 1 },
+        durationMs: 1,
+      },
+    ],
+    [
+      "an unknown skip reason in the counts",
+      { indexer: "go", outcome: "indexed", skips: { nope: 1 }, durationMs: 1 },
+    ],
+    [
+      "a count of 0",
+      {
+        indexer: "go",
+        outcome: "indexed",
+        skips: { timeout: 0 },
+        durationMs: 1,
+      },
+    ],
+    [
+      "a count above 1000",
+      {
+        indexer: "go",
+        outcome: "indexed",
+        skips: { timeout: 1001 },
+        durationMs: 1,
+      },
+    ],
+    [
+      "counts on the Zoekt entry",
+      {
+        indexer: "zoekt",
+        outcome: "skipped",
+        skipReason: "timeout",
+        skips: { timeout: 1 },
+        durationMs: 1,
+      },
+    ],
+    [
+      "an issue as free text",
+      {
+        indexer: "go",
+        outcome: "indexed",
+        issue: "Go is missing",
+        durationMs: 1,
+      },
+    ],
+    [
+      "an issue with an unknown gap",
+      {
+        indexer: "php",
+        outcome: "skipped",
+        skipReason: "no_vendor_directory",
+        skips: { no_vendor_directory: 1 },
+        issue: { kind: "missing", gap: "nope" },
+        durationMs: 1,
+      },
+    ],
+    [
+      "an issue with an extra key",
+      {
+        indexer: "go",
+        outcome: "indexed",
+        issue: {
+          kind: "incomplete",
+          missing: 1,
+          total: 2,
+          timedOut: 0,
+          gaps: [],
+          roots: ["a"],
+        },
+        durationMs: 1,
+      },
+    ],
+    [
+      "an issue with more missing than total",
+      {
+        indexer: "go",
+        outcome: "indexed",
+        issue: {
+          kind: "incomplete",
+          missing: 3,
+          total: 2,
+          timedOut: 0,
+          gaps: [],
+        },
+        durationMs: 1,
+      },
+    ],
+    [
+      "an issue with more timed out than missing",
+      {
+        indexer: "typescript",
+        outcome: "indexed",
+        issue: {
+          kind: "incomplete",
+          missing: 1,
+          total: 2,
+          timedOut: 2,
+          gaps: [],
+        },
+        durationMs: 1,
+      },
+    ],
+    [
+      "an issue with a gap twice",
+      {
+        indexer: "go",
+        outcome: "indexed",
+        issue: {
+          kind: "incomplete",
+          missing: 2,
+          total: 2,
+          timedOut: 0,
+          gaps: ["build_failed", "build_failed"],
+        },
+        durationMs: 1,
+      },
+    ],
+    [
+      "an issue on a failed entry",
+      {
+        indexer: "go",
+        outcome: "failed",
+        issue: { kind: "missing", gap: "timeout" },
+        durationMs: 1,
+      },
+    ],
   ])("refuses an entry with %s", (_label, entry) => {
     expect(
       indexRunReportSchema.safeParse(report({ indexers: [entry] })).success,
@@ -176,7 +330,27 @@ describe("the run report", () => {
       indexer: "typescript",
       outcome: "skipped",
       skipReason: "timeout",
+      skips: { timeout: 4 },
+      issue: {
+        kind: "incomplete",
+        missing: 4,
+        total: 4,
+        timedOut: 4,
+        gaps: [],
+      },
       durationMs: 152_000,
+    }
+    expect(
+      indexRunReportSchema.safeParse(report({ indexers: [entry] })).success,
+    ).toBe(true)
+  })
+
+  it("accepts a Zoekt step past its time with no skip count", () => {
+    const entry = {
+      indexer: "zoekt",
+      outcome: "skipped",
+      skipReason: "timeout",
+      durationMs: 1,
     }
     expect(
       indexRunReportSchema.safeParse(report({ indexers: [entry] })).success,

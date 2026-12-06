@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import {
   lstat,
@@ -528,7 +529,7 @@ async function runScipIndexerInCheckout(
       error,
     )
     return {
-      issue: `Code intelligence (${input.indexerId}) is missing. ${SKIP_GAPS.timeout}.`,
+      issue: issueOf(input.indexerId, { kind: "missing", gap: "timeout" }),
       skipped: "timeout",
     }
   }
@@ -593,7 +594,10 @@ async function runScipIndexerOfLanguage(
   ) {
     await skipWithEmptyShard("clang", shardPath, "no_compilation_database")
     return {
-      issue: `C and C++ code intelligence is missing. ${SKIP_GAPS.no_compilation_database}.`,
+      issue: issueOf("clang", {
+        kind: "missing",
+        gap: "no_compilation_database",
+      }),
       skipped: "no_compilation_database",
     }
   }
@@ -633,7 +637,7 @@ async function runScipIndexerOfLanguage(
     const gap = skipGap(skipReason, undefined)
     return gap
       ? {
-          issue: `PHP code intelligence is missing. ${gap}.`,
+          issue: issueOf(indexerId, { kind: "missing", gap }),
           skipped: skipReason,
         }
       : { skipped: skipReason }
@@ -868,9 +872,18 @@ async function runTypeScriptIndexer(input: {
       outcome.status === "timeout" ? [dir] : [],
     )
     const missing = [...failed.map(({ dir }) => dir), ...timedOut]
-    const names = missing.slice(0, 3).map((dir) => dir || ".")
-    const more = missing.length > 3 ? ` and ${missing.length - 3} more` : ""
-    const issue = `TypeScript code intelligence is incomplete: ${missing.length} of ${workspace.projects.length} projects could not be indexed (${names.join(", ")}${more})${timedOut.length > 0 ? `. ${SKIP_GAPS.timeout} for ${timedOut.length} of them` : ""}`
+    const issue = () =>
+      issueOf(
+        "typescript",
+        {
+          kind: "incomplete",
+          missing: missing.length,
+          total: workspace.projects.length,
+          timedOut: timedOut.length,
+          gaps: [],
+        },
+        missing.map((dir) => dir || "."),
+      )
     const incidental =
       !workspace.monorepo &&
       !workspace.projects.some((project) => project.dir === "")
@@ -898,7 +911,7 @@ async function runTypeScriptIndexer(input: {
       }
       // An Index holding only empty metadata: valid, and not a 0-byte file.
       await writeFile(input.shardPath, new Uint8Array([0x0a, 0x00]))
-      return timedOut.length > 0 ? { issue, skipped: "timeout" } : {}
+      return timedOut.length > 0 ? { issue: issue(), skipped: "timeout" } : {}
     }
     const [onlyShard] = shards
     if (shards.length === 1 && onlyShard) {
@@ -907,7 +920,7 @@ async function runTypeScriptIndexer(input: {
       await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
     }
     await verifyShard("typescript", input.shardPath)
-    return missing.length === 0 ? {} : { issue }
+    return missing.length === 0 ? {} : { issue: issue() }
   } catch (error) {
     await removeFileBestEffort(input.shardPath)
     throw error
@@ -1037,21 +1050,32 @@ export const SKIP_REASONS = [
 type SkipReason = (typeof SKIP_REASONS)[number]
 
 /**
- * Why a skip leaves code with no index, in words that a user can act on, or
- * null when the skip is clean: there is nothing to index. A skip with a gap
- * is still no failure (the phase succeeds, and the SCIP alert stays quiet),
- * but its phase gives an `issue`, so the repository is
- * `complete_with_issues` and shows the gap (CTX-1929).
+ * The gaps of a skip: why a skip leaves code with no index, as codes of a
+ * closed list. The run report of a sandbox carries the code, never the text
+ * (ADR-081, decision 2), and `scipIssueText` gives the same text on each
+ * path.
  */
-const SKIP_GAPS: Record<SkipReason, string | null> = {
-  no_build_root: null,
-  no_package: null,
-  no_module: null,
-  // The sandbox cannot run scip-dotnet: its build host needs a socket.
-  sandbox_unsupported: null,
-  // A refusal for safety, not a missing build (ADR-078, decision 3).
-  symlink_outside_checkout: null,
+export const SCIP_GAPS = [
+  "build_failed",
+  "build_offline",
+  "no_compilation_database",
+  "no_semanticdb",
+  "kotlin_compiler_incompatible",
+  "pubspec_unreadable",
+  "index_failed",
+  "no_vendor_directory",
+  "vendor_without_reference",
+  "php_parser_conflict",
+  "timeout",
+] as const
+
+type ScipGap = (typeof SCIP_GAPS)[number]
+
+/** The text of each gap, in words that a user can act on. */
+const GAP_TEXT: Record<ScipGap, string> = {
   build_failed: "The build failed",
+  build_offline:
+    "The build cannot download its plugins or dependencies, because indexers run with no network",
   no_compilation_database:
     "The repository has no compile_commands.json file at its root, which scip-clang needs",
   no_semanticdb:
@@ -1071,19 +1095,141 @@ const SKIP_GAPS: Record<SkipReason, string | null> = {
 }
 
 /**
+ * The gap of each skip reason, or null when the skip is clean: there is
+ * nothing to index. A skip with a gap is still no failure (the phase
+ * succeeds, and the SCIP alert stays quiet), but its phase gives an
+ * `issue`, so the repository is `complete_with_issues` and shows the gap
+ * (CTX-1929).
+ */
+const SKIP_GAPS: Record<SkipReason, ScipGap | null> = {
+  no_build_root: null,
+  no_package: null,
+  no_module: null,
+  // The sandbox cannot run scip-dotnet: its build host needs a socket.
+  sandbox_unsupported: null,
+  // A refusal for safety, not a missing build (ADR-078, decision 3).
+  symlink_outside_checkout: null,
+  build_failed: "build_failed",
+  no_compilation_database: "no_compilation_database",
+  no_semanticdb: "no_semanticdb",
+  kotlin_compiler_incompatible: "kotlin_compiler_incompatible",
+  pubspec_unreadable: "pubspec_unreadable",
+  index_failed: "index_failed",
+  no_vendor_directory: "no_vendor_directory",
+  vendor_without_reference: "vendor_without_reference",
+  php_parser_conflict: "php_parser_conflict",
+  timeout: "timeout",
+}
+
+/**
  * The gap of a skip (`SKIP_GAPS`). A Java build that cannot download its
  * plugins or dependencies says so: each indexer runs with no network
  * (ADR-079), so most Maven and Gradle builds stop there.
  */
-function skipGap(reason: SkipReason, error: unknown): string | null {
+function skipGap(reason: SkipReason, error: unknown): ScipGap | null {
   if (
     reason === "build_failed" &&
     /could not (?:be )?resolve|could not transfer|could not GET|UnknownHostException|unknown host|offline mode|Non-resolvable/i.test(
       errorMessage(error),
     )
   )
-    return "The build cannot download its plugins or dependencies, because indexers run with no network"
+    return "build_offline"
   return SKIP_GAPS[reason]
+}
+
+/**
+ * The issue of an indexer run as codes and counts, with no root name: the
+ * run report of a sandbox carries it (`contract.ts`).
+ *
+ * - `missing`: the indexer indexed no code, because of one gap.
+ * - `incomplete`: `missing` of `total` roots or projects got no index.
+ *   `timedOut` of them passed their time limit (TypeScript projects).
+ *   `gaps` are the gaps of the skipped roots, in the order of the root
+ *   names, each once.
+ */
+export type ScipIssue =
+  | { kind: "missing"; gap: ScipGap }
+  | {
+      kind: "incomplete"
+      missing: number
+      total: number
+      timedOut: number
+      gaps: ScipGap[]
+    }
+
+/** The words of the issue of each indexer that has one. */
+const ISSUE_LABELS: Partial<
+  Record<ScipIndexerId, { language: string; units?: string }>
+> = {
+  typescript: { language: "TypeScript code intelligence", units: "projects" },
+  rust: {
+    language: "Rust code intelligence",
+    units: "Cargo workspace roots",
+  },
+  java: { language: "Java code intelligence", units: "build roots" },
+  dart: { language: "Dart code intelligence", units: "packages" },
+  go: { language: "Go code intelligence", units: "Go modules" },
+  clang: { language: "C and C++ code intelligence" },
+  php: { language: "PHP code intelligence" },
+}
+
+/**
+ * The issue text of the repository status. `names`: the roots or projects
+ * with no index, in the order of the issue. The in-container path has the
+ * names; the run report of a sandbox has none, so its text names no root.
+ */
+export function scipIssueText(
+  indexerId: ScipIndexerId,
+  issue: ScipIssue,
+  names: readonly string[] = [],
+): string {
+  const generic = `Code intelligence (${indexerId})`
+  const label = ISSUE_LABELS[indexerId]
+  if (issue.kind === "missing")
+    return `${issue.gap === "timeout" ? generic : (label?.language ?? generic)} is missing. ${GAP_TEXT[issue.gap]}.`
+  const more = names.length > 3 ? ` and ${names.length - 3} more` : ""
+  const listed =
+    names.length > 0 ? ` (${names.slice(0, 3).join(", ")}${more})` : ""
+  const timedOut =
+    issue.timedOut > 0
+      ? `. ${GAP_TEXT.timeout} for ${issue.timedOut} of them`
+      : ""
+  const causes = issue.gaps.map((gap) => ` ${GAP_TEXT[gap]}.`).join("")
+  return `${label?.language ?? generic} is incomplete: ${issue.missing} of ${issue.total} ${label?.units ?? "roots"} could not be indexed${listed}${timedOut}${causes ? `.${causes}` : ""}`
+}
+
+/**
+ * What the run report of a sandbox needs from the indexer runs of one step
+ * (ADR-081, decision 2): the issue as codes, and the count of each skip
+ * reason that the runs logged.
+ */
+export type ScipRunRecord = {
+  issue?: ScipIssue
+  skips?: Partial<Record<SkipReason, number>>
+}
+
+const runRecords = new AsyncLocalStorage<ScipRunRecord>()
+
+/**
+ * Runs `fn`, and writes the issue and the skips of each SCIP indexer run in
+ * it to `record`. The record keeps what it got when `fn` throws.
+ */
+export function withScipRunRecord<T>(
+  record: ScipRunRecord,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return runRecords.run(record, fn)
+}
+
+/** The issue text, with the issue in the record of the run (if any). */
+function issueOf(
+  indexerId: ScipIndexerId,
+  issue: ScipIssue,
+  names?: readonly string[],
+): string {
+  const record = runRecords.getStore()
+  if (record) record.issue = issue
+  return scipIssueText(indexerId, issue, names)
 }
 
 /**
@@ -1095,6 +1241,12 @@ function skipIndexer(
   reason: SkipReason,
   error?: unknown,
 ): void {
+  const record = runRecords.getStore()
+  if (record)
+    record.skips = {
+      ...record.skips,
+      [reason]: (record.skips?.[reason] ?? 0) + 1,
+    }
   tryEmitIndexEvent("codesearch.index.scip.skipped", {
     indexerId: input.indexerId,
     reason,
@@ -1243,8 +1395,6 @@ async function runRustIndexer(input: {
         root,
         error: new Error("Cargo.toml does not parse"),
       })),
-      issueLabel: "Rust code intelligence",
-      rootsLabel: "Cargo workspace roots",
       rssLimitMb: indexerProcessMemoryMb(),
       inputs: [configPath, noDepsConfigPath],
       argv: (root, shard) => argv(root, shard, configPath),
@@ -1281,8 +1431,6 @@ async function runJavaIndexer(input: {
     ...input,
     indexerId: "java",
     roots,
-    issueLabel: "Java code intelligence",
-    rootsLabel: "build roots",
     runIn: (root) => ({ dir: root }),
     argv: (_, shard) => [
       ...SCIP_INDEXER_ARGV.java,
@@ -1340,8 +1488,6 @@ async function runDartIndexer(input: {
         root,
         reason: "pubspec_unreadable" as const,
       })),
-      issueLabel: "Dart code intelligence",
-      rootsLabel: "packages",
       runIn: (root) => ({ dir: root }),
       argv: (_, shard) => [
         ...SCIP_INDEXER_ARGV.dart,
@@ -1395,8 +1541,6 @@ async function runGoIndexer(input: {
     ...input,
     indexerId: "go",
     roots: runs.map(({ module }) => module),
-    issueLabel: "Go code intelligence",
-    rootsLabel: "Go modules",
     rssLimitMb: indexerProcessMemoryMb(),
     runIn: (module) => {
       const workspace = workspaceOf.get(module)
@@ -1450,8 +1594,6 @@ async function runRootIndexer(input: {
   unreadable?: ReadonlyArray<{ root: string; error: unknown }>
   /** Roots that skip before a run, with the reason of each. */
   skipped?: ReadonlyArray<{ root: string; reason: SkipReason }>
-  issueLabel: string
-  rootsLabel: string
   /**
    * The checkout-relative folder that the process of a root runs in, and that
    * the paths of its shard are relative to, and the env of the process. By
@@ -1478,7 +1620,7 @@ async function runRootIndexer(input: {
   const failed = [...(input.unreadable ?? [])]
   let skippedCount = 0
   // The skipped roots with a gap (`skipGap`), each with its cause.
-  const gaps: { root: string; gap: string }[] = []
+  const gaps: { root: string; gap: ScipGap }[] = []
   const skips: { root: string; reason: SkipReason }[] = []
   const skip = (root: string, reason: SkipReason, error?: unknown) => {
     skippedCount += 1
@@ -1550,13 +1692,18 @@ async function runRootIndexer(input: {
       shards.length === 0 ? [...skips].sort(byRoot)[0]?.reason : undefined
     const missing = [...failed, ...gaps].map(({ root }) => root || ".").sort()
     if (missing.length === 0) return skipped ? { skipped } : {}
-    const names = missing.slice(0, 3)
-    const more = missing.length > 3 ? ` and ${missing.length - 3} more` : ""
-    const causes = [
-      ...new Set([...gaps].sort(byRoot).map(({ gap }) => ` ${gap}.`)),
-    ].join("")
     return {
-      issue: `${input.issueLabel} is incomplete: ${missing.length} of ${total} ${input.rootsLabel} could not be indexed (${names.join(", ")}${more})${causes ? `.${causes}` : ""}`,
+      issue: issueOf(
+        input.indexerId,
+        {
+          kind: "incomplete",
+          missing: missing.length,
+          total,
+          timedOut: 0,
+          gaps: [...new Set([...gaps].sort(byRoot).map(({ gap }) => gap))],
+        },
+        missing,
+      ),
       ...(skipped ? { skipped } : {}),
     }
   } catch (error) {

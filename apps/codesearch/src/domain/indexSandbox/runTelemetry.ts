@@ -15,8 +15,9 @@ import type { IndexRunReport } from "./contract.js"
  * Emits one span for each entry of the report, in the active context (the
  * span of the run), and the logs of the run. The span names and attributes
  * are those of the in-process indexers (`scip.indexer.process`,
- * `scip.indexer`, `scip.outcome`), and each skip logs
- * `codesearch.index.scip.skipped`, which the SCIP alert reads. The runner
+ * `scip.indexer`, `scip.outcome`). Each skip that the step counted logs
+ * `codesearch.index.scip.skipped` once, as the in-process indexers log one
+ * for the checkout or for each root: the SCIP dashboard counts them. The runner
  * runs the entries one after the other, so the spans follow each other,
  * from `totalMs` before `endedAtMs` (the end of the task).
  */
@@ -50,11 +51,13 @@ export function emitRunReport(report: IndexRunReport, endedAtMs: number): void {
       span.setStatus({ code: SpanStatusCode.ERROR })
     at += entry.durationMs
     span.end(at)
-    if (entry.indexer !== "zoekt" && entry.skipReason)
-      tryEmitIndexEvent("codesearch.index.scip.skipped", {
-        indexerId: entry.indexer,
-        reason: entry.skipReason,
-      })
+    if (entry.indexer !== "zoekt")
+      for (const [reason, times] of Object.entries(entry.skips ?? {}))
+        for (let time = 0; time < times; time += 1)
+          tryEmitIndexEvent("codesearch.index.scip.skipped", {
+            indexerId: entry.indexer,
+            reason,
+          })
   }
   tryEmitIndexEvent("codesearch.index.sandbox.report", {
     runId: report.runId,

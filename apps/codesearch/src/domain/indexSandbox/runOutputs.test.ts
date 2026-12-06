@@ -279,11 +279,25 @@ describe("readRunReport", () => {
     version: 1,
     runId,
     indexers: [
-      { indexer: "go", outcome: "indexed", durationMs: 1200 },
+      {
+        indexer: "go",
+        outcome: "indexed",
+        issue: {
+          kind: "incomplete",
+          missing: 1,
+          total: 2,
+          timedOut: 0,
+          gaps: ["build_offline"],
+        },
+        skips: { build_failed: 1 },
+        durationMs: 1200,
+      },
       {
         indexer: "php",
         outcome: "skipped",
         skipReason: "no_vendor_directory",
+        issue: { kind: "missing", gap: "no_vendor_directory" },
+        skips: { no_vendor_directory: 1 },
         durationMs: 3,
       },
       { indexer: "zoekt", outcome: "indexed", durationMs: 900 },
@@ -312,6 +326,41 @@ describe("readRunReport", () => {
       },
     ],
     ["a text in a number field", { ...report, totalMs: "2200" }],
+    [
+      "an issue as free text",
+      {
+        ...report,
+        indexers: [
+          {
+            indexer: "go",
+            outcome: "indexed",
+            issue: "Go code intelligence is incomplete: see /etc/passwd",
+            durationMs: 1,
+          },
+        ],
+      },
+    ],
+    [
+      "a root name in an issue",
+      {
+        ...report,
+        indexers: [
+          {
+            indexer: "go",
+            outcome: "indexed",
+            issue: {
+              kind: "incomplete",
+              missing: 1,
+              total: 1,
+              timedOut: 0,
+              gaps: [],
+              names: ["internal/secret"],
+            },
+            durationMs: 1,
+          },
+        ],
+      },
+    ],
     ["a free-text key", { ...report, message: "hello" }],
     ["the report of another run", { ...report, runId: "f".repeat(32) }],
   ])("refuses %s", async (_, bad) => {
