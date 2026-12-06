@@ -8,7 +8,8 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
-import { resolveRepoRoot } from "./paths.js"
+import { type JudgeSession, judgeRoute, stopJudge } from "./judge.js"
+import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
 
 export { resolveRepoRoot } from "./paths.js"
 
@@ -136,17 +137,11 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   ],
 ]
 
-const MAX_TEXT = 2000
-
-function memoryRoot(repoRoot: string): string {
-  return join(repoRoot, ".ai", "memory")
-}
-
-function eventsRoot(repoRoot: string): string {
-  return join(memoryRoot(repoRoot), "events")
-}
-
-export function redactText(input: string): { text: string; redacted: boolean } {
+/** Redact secrets, and cut the text at `max` characters. */
+export function redactText(
+  input: string,
+  max = 2000,
+): { text: string; redacted: boolean } {
   let text = input
   let redacted = false
   for (const [pattern, replacement] of SECRET_PATTERNS) {
@@ -154,8 +149,30 @@ export function redactText(input: string): { text: string; redacted: boolean } {
     if (next !== text) redacted = true
     text = next
   }
-  if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}…`
+  if (text.length > max) text = `${text.slice(0, max)}…`
   return { text, redacted }
+}
+
+/**
+ * The text with each quoted string ("…" or “…”) replaced. A quoted string can
+ * wrap a line, but a blank line ends it.
+ */
+export function replaceQuotedStrings(
+  text: string,
+  replace: (quoted: string) => string,
+): string {
+  return text.replace(
+    /"(?:[^"\\\n]|\\.|\n(?!\s*\n))*"|“(?:[^”\n]|\n(?!\s*\n))*”/g,
+    replace,
+  )
+}
+
+/** The text without its code fences and `>` quote lines: text that the person quotes, not states. */
+export function withoutQuotedBlocks(input: string): string {
+  return input.replace(
+    /^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[^\n]*$|(?![\s\S]))|^\s*>[^\n]*$/gm,
+    "",
+  )
 }
 
 /**
@@ -173,15 +190,10 @@ export function classifyText(
   // excerpt gets it back. A quoted string can wrap a line, but a blank line
   // ends it.
   const quoted: string[] = []
-  const text = input
-    .replace(
-      /^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1[^\n]*$|(?![\s\S]))|^\s*>[^\n]*$/gm,
-      "",
-    )
-    .replace(
-      /"(?:[^"\\\n]|\\.|\n(?!\s*\n))*"|“(?:[^”\n]|\n(?!\s*\n))*”/g,
-      (q) => `\ue000${quoted.push(q) - 1}\ue000`,
-    )
+  const text = replaceQuotedStrings(
+    withoutQuotedBlocks(input),
+    (q) => `\ue000${quoted.push(q) - 1}\ue000`,
+  )
   // A blank line or a list item starts a new part; a line break inside a part
   // only wraps a sentence. A sentence ends at "!" or "?" before a space. It
   // ends at "." before a space and a character that is not a lowercase letter,
@@ -279,11 +291,15 @@ export function extractWorkspaceCwd(
   return undefined
 }
 
-function ensureEventsDir(repoRoot: string): string {
-  const root = eventsRoot(repoRoot)
+export function ensureEventsDir(repoRoot: string): string {
+  const root = resolveEventsRoot(repoRoot)
   mkdirSync(root, { recursive: true })
   const keep = join(root, ".gitkeep")
   if (!existsSync(keep)) writeFileSync(keep, "")
+  // The inbox can be in the main checkout, whose .gitignore may lack the
+  // events rule of `memory init`: this file keeps the candidates out of git.
+  const ignore = join(root, ".gitignore")
+  if (!existsSync(ignore)) writeFileSync(ignore, "*\n!.gitkeep\n")
   return root
 }
 
@@ -357,7 +373,11 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
   return keys
 }
 
-type ObserveResult = { wrote: boolean }
+type ObserveResult = {
+  wrote: boolean
+  /** The session whose judge the hook starts, instead of the cues. */
+  judge?: JudgeSession & { prompt: string }
+}
 
 function isJsonObject(text: string): boolean {
   if (!/^\s*\{[\s\S]*\}\s*$/.test(text)) return false
@@ -370,7 +390,7 @@ function isJsonObject(text: string): boolean {
 }
 
 /** Text of a person's prompt that no capture takes: an envelope, or memory upkeep. */
-function isMachineText(prompt: string): boolean {
+export function isMachineText(prompt: string): boolean {
   return (
     // An orchestrator or harness envelope (`<paseo-system …>`,
     // `<task-notification>`, `<system-reminder>`, slash-command output) starts
@@ -407,7 +427,7 @@ function isMachineText(prompt: string): boolean {
  * preferences. The kit never writes it: the agent adds the line when the person
  * reviews the candidates.
  */
-function personalDestination(host: CaptureHost): string {
+export function personalDestination(host: CaptureHost): string {
   if (host === "claude")
     return `${process.env.CLAUDE_CONFIG_DIR || "~/.claude"}/CLAUDE.md`
   if (host === "codex")
@@ -417,7 +437,8 @@ function personalDestination(host: CaptureHost): string {
 }
 
 /**
- * Record a candidate when a person's prompt states a rule or a correction.
+ * Record a candidate when a person's prompt states a rule or a correction,
+ * or name the session whose judge the hook starts.
  * Every other event writes nothing: in the CTX-1852 baseline, the assistant's
  * Stop text alone was 45% of the candidates (ADR-024).
  */
@@ -432,40 +453,81 @@ export function observeCapture(opts: {
   const prompt = extractPrompt(opts.payload)
   if (!prompt.trim() || isMachineText(prompt)) return none
 
-  const redacted = redactText(prompt)
-  const c = classifyText(redacted.text, opts.host)
-  if (!c) return none
-
   const repoRoot = resolveRepoRoot(
     opts.cwd ?? extractWorkspaceCwd(opts.payload) ?? process.cwd(),
   )
-  if (existingExcerptKeys(repoRoot).has(excerptDedupKey(c.kind, c.excerpt)))
-    return none
-
-  const eventsDir = ensureEventsDir(repoRoot)
   const sessionId =
     (typeof opts.payload.sessionId === "string" && opts.payload.sessionId) ||
     (typeof opts.payload.session_id === "string" && opts.payload.session_id) ||
     "unknown"
+  // A host whose CLI can judge the session after the turn gets no cue
+  // candidate: the judge reads this prompt from the transcript (ADR-024).
+  const transcript = judgeRoute(opts.host, opts.payload, repoRoot)
+  if (transcript) {
+    return {
+      wrote: false,
+      judge: { sessionId, transcript, cwd: repoRoot, prompt },
+    }
+  }
+  if (opts.host === "claude") stopJudge({ sessionId, cwd: repoRoot })
+
+  const redacted = redactText(prompt)
+  const c = classifyText(redacted.text, opts.host)
+  if (!c) return none
+  return {
+    wrote: appendCandidate(repoRoot, {
+      sessionId,
+      kind: c.kind,
+      destination: c.destination,
+      excerpt: c.excerpt,
+      redacted: redacted.redacted,
+      host: opts.host,
+      eventType: opts.eventType,
+    }),
+  }
+}
+
+/**
+ * Append a candidate to the inbox, unless a candidate of the same kind and
+ * excerpt is in it. Returns true when it wrote one.
+ */
+export function appendCandidate(
+  repoRoot: string,
+  c: {
+    sessionId: string
+    kind: ClassificationKind | "repo"
+    destination: string
+    excerpt: string
+    /** The judge's one-line rule; a cue candidate has none. */
+    rule?: string
+    redacted?: boolean
+    host: CaptureHost
+    /** The prompt event of the host; the judge reads `UserPromptSubmit` prompts. */
+    eventType?: string
+  },
+): boolean {
+  if (existingExcerptKeys(repoRoot).has(excerptDedupKey(c.kind, c.excerpt)))
+    return false
+  const eventsDir = ensureEventsDir(repoRoot)
   const candidate = {
     schemaVersion: 1,
     candidateId: randomUUID().replace(/-/g, "").slice(0, 16),
-    sessionId,
+    sessionId: c.sessionId,
     kind: c.kind,
     destination: c.destination,
     excerpt: c.excerpt,
-    redactionStatus: redacted.redacted ? "redacted" : "clean",
+    ...(c.rule === undefined ? {} : { rule: c.rule }),
+    redactionStatus: c.redacted ? "redacted" : "clean",
     createdAt: new Date().toISOString(),
-    sourceHost: opts.host,
-    sourceEventType: opts.eventType,
+    sourceHost: c.host,
+    sourceEventType: c.eventType ?? "UserPromptSubmit",
   }
   appendFileSync(
     join(eventsDir, "candidates.jsonl"),
     `${JSON.stringify(candidate)}\n`,
     "utf8",
   )
-
-  return { wrote: true }
+  return true
 }
 
 type SummaryCandidate = {
@@ -488,7 +550,7 @@ function readCandidates(repoRoot: string): {
   candidates: Array<Record<string, unknown>>
   parseErrors: number
 } {
-  const path = join(eventsRoot(repoRoot), "candidates.jsonl")
+  const path = join(resolveEventsRoot(repoRoot), "candidates.jsonl")
   if (!existsSync(path)) return { candidates: [], parseErrors: 0 }
   let parseErrors = 0
   const candidates = readFileSync(path, "utf8")
@@ -515,7 +577,7 @@ type CandidateLifecycleState = {
 }
 
 function lifecyclePath(repoRoot: string): string {
-  return join(eventsRoot(repoRoot), "lifecycle.json")
+  return join(resolveEventsRoot(repoRoot), "lifecycle.json")
 }
 
 function readLifecycle(repoRoot: string): CandidateLifecycleState {

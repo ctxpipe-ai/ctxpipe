@@ -4,6 +4,7 @@ export {
   runMemoryCaptureFinalize,
   runMemoryCaptureObserve,
   runMemoryCapturePromote,
+  runMemoryCaptureJudge,
   runMemoryCaptureSummary,
 } from "./run-capture.js"
 export { runMemoryStatus, runMemoryDoctor, runMemoryStop } from "./run-meta.js"

@@ -10,6 +10,7 @@ import {
   type CaptureHost,
 } from "./capture.js"
 import { resolveCaptureHost } from "./harness.js"
+import { runJudge, startJudge } from "./judge.js"
 
 function hostFor(
   flag: string,
@@ -47,11 +48,35 @@ export async function runMemoryCaptureObserve(opts: {
       eventType: opts.event || "unknown",
       payload,
     })
+    if (result.judge) startJudge(result.judge)
     if (process.env.CTXPIPE_MEMORY_CAPTURE_DEBUG === "1") {
-      process.stderr.write(`${JSON.stringify(result)}\n`)
+      // No prompt text: the debug line says only what capture did.
+      process.stderr.write(
+        `${JSON.stringify({ wrote: result.wrote, judge: Boolean(result.judge) })}\n`,
+      )
     }
   } catch {
     // fail-open: never break the host agent session
+  }
+  process.exitCode = 0
+}
+
+/**
+ * The detached judge of one session, which the prompt hook starts. It never
+ * writes to stdout and never fails: a failure goes to the inbox (ADR-024).
+ */
+export async function runMemoryCaptureJudge(opts: {
+  session: string
+  transcript: string
+}): Promise<void> {
+  try {
+    await runJudge({
+      sessionId: opts.session,
+      transcript: opts.transcript,
+      cwd: process.cwd(),
+    })
+  } catch {
+    // fail-open: runJudge records its own failures
   }
   process.exitCode = 0
 }
