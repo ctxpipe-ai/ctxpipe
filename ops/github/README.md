@@ -16,17 +16,6 @@ An environment's secrets are not in the files: set them in Settings > Environmen
   [CTX-1736](https://linear.app/ctxpipe/issue/CTX-1736)).
 - A repository admin can bypass the rule, but only when they merge a pull request.
 
-## `claude-plugin`
-
-- The Claude plugin directory reads the plugin from the branch `claude-plugin`. The branch holds only the contents of
-  `plugins/ctxpipe`: the directory rejects a repository whose GitHub archive is larger than 50 MiB, and the archive of
-  `main` is larger.
-- Only a repository admin can create, update or delete the branch, and no push can rewrite its history. No workflow
-  token and no agent token can change the published plugin.
-- To publish a plugin release, merge it into `main`, then run `ops/github/publish-claude-plugin.sh` as a repository
-  admin. The script commits the tree of `plugins/ctxpipe` on `main` to `claude-plugin` as a fast-forward. It does
-  nothing when the branch already holds that tree.
-
 ## `workbench-main`
 
 Only `main` can deploy to it (a custom branch policy, not "Protected branches only": that setting counts classic branch

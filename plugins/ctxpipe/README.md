@@ -83,16 +83,13 @@ requires a separate submission to Anthropic's community Plugin Directory:
 
 - `https://claude.ai/admin-settings/directory/submissions/plugins/new`
 
-Submit the branch `claude-plugin`, not the folder on `main`:
+After this change is merged, submit the plugin's **main-branch subdirectory**:
 
-- Repository: `ctxpipe-ai/ctxpipe@claude-plugin`
-- Plugin path: empty (the plugin is at the root of that branch)
+`https://github.com/ctxpipe-ai/ctxpipe/tree/main/plugins/ctxpipe`
 
-The directory rejects a repository whose GitHub archive is larger than 50 MiB,
-and the archive of `main` is larger. The branch `claude-plugin` holds only the
-contents of `plugins/ctxpipe`. The directory tracks that branch and scans each
-new commit. A repository admin publishes a release to it with
-`ops/github/publish-claude-plugin.sh` after the release merges into `main`.
+A dedicated repository is not required. Anthropic's community catalogue
+supports `git-subdir` sources and sparsely fetches the plugin directory from a
+monorepo. Do not submit the feature-branch URL.
 
 The submission is an account-owner action, not something this repository can
 perform during build or deployment.
