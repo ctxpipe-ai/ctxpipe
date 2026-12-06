@@ -21,7 +21,8 @@ import {
   runMemoryCaptureFinalize,
   runMemoryCaptureObserve,
   runMemoryCapturePromote,
-  runMemoryCaptureSummary,
+  runMemoryCaptureJudge,
+  runMemoryCaptureDigest,
   runMemoryDoctor,
   runMemoryInit,
   runMemoryStatus,
@@ -480,7 +481,7 @@ MCP auth:
   const capture = memory
     .command("capture")
     .description(
-      "Candidate capture pipeline invoked by host hooks (observe/summary).",
+      "Candidate capture pipeline invoked by host hooks (observe/judge/digest).",
     )
 
   capture
@@ -499,12 +500,34 @@ MCP auth:
     })
 
   capture
-    .command("summary")
+    .command("judge")
     .description(
-      "Print the open memory candidates for a review (does not write durable Markdown).",
+      "Judge the person's messages of one session with a small Claude model, after the turn (started detached by the observe hook; fail-open).",
+    )
+    .requiredOption("--session <id>", "The session id of the hook payload")
+    .requiredOption(
+      "--transcript <path>",
+      "The transcript path of the hook payload",
+    )
+    .action(async (rawOpts: Record<string, unknown>) => {
+      const opts = rawOpts as { session: string; transcript: string }
+      await runMemoryCaptureJudge(opts)
+    })
+
+  capture
+    .command("digest")
+    .description(
+      "Print each open memory candidate as one ready line for an agent's review (does not write durable Markdown).",
     )
     .action(async () => {
-      await runMemoryCaptureSummary()
+      await runMemoryCaptureDigest()
+    })
+
+  capture
+    .command("summary")
+    .description("Print the same digest as `memory capture digest`.")
+    .action(async () => {
+      await runMemoryCaptureDigest()
     })
 
   capture
@@ -523,7 +546,7 @@ MCP auth:
     .description(
       "Mark candidate ids as promoted into durable Markdown (open → promoted).",
     )
-    .argument("<ids...>", "Candidate ids from capture summary")
+    .argument("<ids...>", "Candidate ids from capture digest")
     .action(async (ids: string[]) => {
       await runMemoryCapturePromote(ids)
     })
@@ -533,7 +556,7 @@ MCP auth:
     .description(
       "Mark candidate ids as dismissed without promoting (open → dismissed).",
     )
-    .argument("<ids...>", "Candidate ids from capture summary")
+    .argument("<ids...>", "Candidate ids from capture digest")
     .action(async (ids: string[]) => {
       await runMemoryCaptureDismiss(ids)
     })

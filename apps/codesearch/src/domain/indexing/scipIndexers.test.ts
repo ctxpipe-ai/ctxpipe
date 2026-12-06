@@ -84,6 +84,10 @@ function writeFiles(root: string, files: Record<string, string>): void {
   }
 }
 
+// The issue of a C or C++ checkout with no compilation database.
+const CLANG_GAP =
+  "C and C++ code intelligence is missing. The repository has no compile_commands.json file at its root, which scip-clang needs."
+
 // The process spans record the Node heap and the RSS limit of each indexer.
 const exporter = new InMemorySpanExporter()
 const provider = new NodeTracerProvider({
@@ -98,13 +102,12 @@ afterEach(() => {
 })
 
 describe("SCIP_INDEXER_ARGV", () => {
-  it.each<
-    [Exclude<ScipIndexerId, "python" | "dotnet" | "clang">, readonly string[]]
-  >([
+  it.each<[Exclude<ScipIndexerId, "python" | "dotnet">, readonly string[]]>([
     ["go", ["scip-go", "index"]],
     ["typescript", ["scip-tsrs", "index"]],
     ["java", ["scip-java", "index"]],
     ["rust", ["rust-analyzer", "scip"]],
+    ["clang", ["scip-clang", "--compdb-path=compile_commands.json"]],
     ["ruby", ["scip-ruby", "--no-config", "."]],
     ["dart", ["scip_dart"]],
     ["php", ["scip-php"]],
@@ -113,12 +116,13 @@ describe("SCIP_INDEXER_ARGV", () => {
     expect(SCIP_INDEXER_ARGV[indexerId]).toEqual(expectedArgv)
   })
 
-  it("contains every detected indexer family except Python, and C# and C/C++, which skip in the sandbox", () => {
+  it("contains every detected indexer family except Python, and C#, which skips in the sandbox", () => {
     expect(Object.keys(SCIP_INDEXER_ARGV)).toEqual([
       "go",
       "typescript",
       "java",
       "rust",
+      "clang",
       "ruby",
       "dart",
       "php",
@@ -132,6 +136,7 @@ describe("SCIP_INDEXER_ARGV", () => {
       typescript: "--output",
       java: "--output",
       rust: "--output",
+      clang: "--index-output-path",
       ruby: "--index-file",
       dart: "--output",
       php: null,
@@ -352,7 +357,8 @@ describe("runScipIndexer", () => {
     const checkoutPath = repoCheckoutPath(
       "org_test",
       "repo_test",
-      basename(directory),
+      // A key has no `-` (checkoutFolderName).
+      basename(directory).replaceAll("-", "_"),
     )
     const shardPath = join(directory, "shards", "python.scip")
     await mkdir(checkoutPath, { recursive: true })
@@ -470,7 +476,9 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual({})
+        ).resolves.toEqual(
+          indexerId === "python" ? { skipped: "symlink_outside_checkout" } : {},
+        )
         if (indexerId !== "python") {
           expect(spawn).toHaveBeenCalledTimes(1)
           return
@@ -557,7 +565,8 @@ describe("runScipIndexer", () => {
     const checkoutPath = repoCheckoutPath(
       "org_test",
       "repo_test",
-      basename(directory),
+      // A key has no `-` (checkoutFolderName).
+      basename(directory).replaceAll("-", "_"),
     )
     // Two TypeScript projects: their workspace links stay between the runs.
     writeFiles(checkoutPath, {
@@ -1198,7 +1207,7 @@ describe("runScipIndexer", () => {
           checkoutPath,
           shardPath,
         }),
-      ).resolves.toEqual({})
+      ).resolves.toEqual({ skipped: "no_module" })
       expect(spawn).not.toHaveBeenCalled()
       expect(decodeScipIndex(readFileSync(shardPath)).documents ?? []).toEqual(
         [],
@@ -1296,7 +1305,10 @@ describe("runScipIndexer", () => {
           ],
         ),
       )
-      expect(result).toEqual({})
+      expect(result).toEqual({
+        issue:
+          "Java code intelligence is incomplete: 3 of 5 build roots could not be indexed (clients/kotlin, legacy, offline). scip-java does not support the Kotlin compiler version of the build. The build gave no compiler output for scip-java, which can happen when the build sets its own compiler options. The build failed.",
+      })
       expect(
         decodeScipIndex(readFileSync(shardPath)).documents?.map(
           (document) => (document as { relativePath: string }).relativePath,
@@ -1325,7 +1337,7 @@ describe("runScipIndexer", () => {
     }
   })
 
-  it("skips Java cleanly with an empty shard when no build root exists or none builds", async () => {
+  it("skips Java with an empty shard when no build root exists (clean) or none builds (a gap)", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
     const info = vi
@@ -1335,9 +1347,16 @@ describe("runScipIndexer", () => {
     vi.stubGlobal("Bun", { spawn })
 
     try {
-      for (const [files, reason] of [
-        [{ "src/Main.kt": "fun main() {}" }, "no_build_root"],
-        [{ "pom.xml": "<project/>" }, "build_failed"],
+      for (const [files, reason, result] of [
+        [{ "src/Main.kt": "fun main() {}" }, "no_build_root", {}],
+        [
+          { "pom.xml": "<project/>" },
+          "build_failed",
+          {
+            issue:
+              "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build failed.",
+          },
+        ],
       ] as const) {
         await rm(checkoutPath, { recursive: true, force: true })
         writeFiles(checkoutPath, files)
@@ -1350,7 +1369,7 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual({})
+        ).resolves.toEqual({ ...result, skipped: reason })
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
           externalSymbols: [],
@@ -1369,6 +1388,43 @@ describe("runScipIndexer", () => {
       await rm(directory, { recursive: true, force: true })
     }
   })
+
+  // The sandbox has no network (ADR-079): the issue says that the build
+  // cannot download, so that the user knows why Java has no index.
+  it.each([
+    "[ERROR] Plugin org.apache.maven.plugins:maven-resources-plugin:3.3.1 or one of its dependencies could not be resolved",
+    "Could not transfer artifact org.example:lib:pom:1.0 from/to central (https://repo.maven.apache.org/maven2)",
+    "> Could not resolve all files for configuration ':app:compileClasspath'.",
+    "java.net.UnknownHostException: services.gradle.org",
+  ])(
+    "names the missing download as the cause of a Java build that fails: %s",
+    async (output) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      writeFiles(checkoutPath, { "pom.xml": "<project/>" })
+      vi.stubGlobal("Bun", {
+        spawn: vi.fn(() => fakeSubprocess(Promise.resolve(1), output)),
+      })
+
+      try {
+        await expect(
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId: "java",
+            checkoutPath,
+            shardPath: join(directory, "shards", "java.scip"),
+          }),
+        ).resolves.toEqual({
+          issue:
+            "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build cannot download its plugins or dependencies, because indexers run with no network.",
+          skipped: "build_failed",
+        })
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   it("reports a Java root that does not fit in memory as a failure, not a skip", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
@@ -1497,7 +1553,7 @@ describe("runScipIndexer", () => {
     },
   )
 
-  it("skips a Dart package that scip_dart cannot index, a pubspec that does not parse, and a checkout with no package", async () => {
+  it("skips a Dart package that scip_dart cannot index and a pubspec that does not parse as gaps, and a checkout with no package cleanly", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
     const info = vi
@@ -1513,20 +1569,32 @@ describe("runScipIndexer", () => {
       })
 
     try {
-      for (const [files, expected] of [
+      for (const [files, expected, result] of [
         [
           { "pubspec.yaml": "name: app\n", "tool/pubspec.yaml": "name: [\n" },
           [
             ["pubspec_unreadable", "tool"],
             ["index_failed", "."],
           ],
+          {
+            issue:
+              "Dart code intelligence is incomplete: 2 of 2 packages could not be indexed (., tool). scip_dart could not index the package with only the packages of the repository, because indexers download no packages. A pubspec.yaml file does not parse.",
+            skipped: "index_failed",
+          },
         ],
         [
           { "tool/pubspec.yaml": "name: [\n" },
-          [
-            ["pubspec_unreadable", "tool"],
-            ["no_package", undefined],
-          ],
+          [["pubspec_unreadable", "tool"]],
+          {
+            issue:
+              "Dart code intelligence is incomplete: 1 of 1 packages could not be indexed (tool). A pubspec.yaml file does not parse.",
+            skipped: "pubspec_unreadable",
+          },
+        ],
+        [
+          { "lib/a.dart": "void main() {}\n" },
+          [["no_package", undefined]],
+          { skipped: "no_package" },
         ],
       ] as const) {
         info.mockClear()
@@ -1541,7 +1609,7 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual({})
+        ).resolves.toEqual(result)
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
           externalSymbols: [],
@@ -1554,20 +1622,53 @@ describe("runScipIndexer", () => {
     }
   })
 
-  // CTX-1928 gives them the shared temp folder that they need.
-  it.each([
-    ["clang" as const, { "compile_commands.json": "[]\n", "a.c": "int a;\n" }],
+  // The build host of scip-dotnet needs a socket, and a job makes no socket
+  // (ADR-079, decision 5): a clean skip. A C or C++ checkout with no
+  // compilation database has code that gets no index, so its skip gives the
+  // gap as an issue (CTX-1929). Root checks the compilation database of
+  // scip-clang, so a symlink skips as a missing file does: the outcome shows
+  // nothing of a path out of the checkout.
+  it.each<
+    [string, ScipIndexerId, Record<string, string>, boolean, string, object]
+  >([
     [
-      "dotnet" as const,
+      "dotnet, which the sandbox cannot run, cleanly",
+      "dotnet",
       { "App.csproj": "<Project />\n", "A.cs": "class A {}\n" },
+      false,
+      "sandbox_unsupported",
+      {},
+    ],
+    [
+      "scip-clang when the checkout has no compilation database, with the gap as the issue",
+      "clang",
+      { "CMakeLists.txt": "project(app)\n" },
+      false,
+      "no_compilation_database",
+      { issue: CLANG_GAP },
+    ],
+    [
+      "scip-clang when the compilation database is a symlink to a file out of the checkout, with the gap as the issue",
+      "clang",
+      { "CMakeLists.txt": "project(app)\n" },
+      true,
+      "no_compilation_database",
+      { issue: CLANG_GAP },
     ],
   ])(
-    "skips %s cleanly, with no run: the sandbox cannot run it",
-    async (indexerId, files) => {
+    "skips %s, with no run",
+    async (_, indexerId, files, link, reason, outcome) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
       const shardPath = join(directory, "shards", `${indexerId}.scip`)
       writeFiles(checkoutPath, files)
+      if (link) {
+        writeFileSync(join(directory, "private.json"), "[]")
+        symlinkSync(
+          join(directory, "private.json"),
+          join(checkoutPath, "compile_commands.json"),
+        )
+      }
       const info = vi
         .spyOn(observability.log, "info")
         .mockImplementation(() => undefined)
@@ -1583,7 +1684,7 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual({})
+        ).resolves.toEqual({ ...outcome, skipped: reason })
         expect(spawn).not.toHaveBeenCalled()
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
@@ -1593,11 +1694,66 @@ describe("runScipIndexer", () => {
           expect.objectContaining({
             step: "codesearch.index.scip.skipped",
             indexerId,
-            reason: "sandbox_unsupported",
+            reason,
           }),
         )
       } finally {
         vi.restoreAllMocks()
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each<[ScipIndexerId, Record<string, string>]>([
+    ["clang", { "compile_commands.json": "[]", "main.c": "int main;" }],
+    ["ruby", { Gemfile: "" }],
+    ["debian", { "debian/control": "Source: app\n" }],
+    [
+      "php",
+      {
+        "vendor/autoload.php": "<?php",
+        "vendor/composer/installed.php":
+          "<?php return array('root' => array('reference' => 'abc'), 'versions' => array());",
+      },
+    ],
+  ])(
+    "gives %s the RSS limit of an indexer process",
+    async (indexerId, files) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      writeFiles(checkoutPath, files)
+      vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "1")
+      vi.spyOn(process, "constrainedMemory").mockReturnValue(4 * 1024 ** 3)
+      const spawn = vi.fn((argv: string[], options?: { cwd?: string }) => {
+        // scip-php has no output flag: it writes index.scip in the checkout.
+        writeFileSync(
+          indexerId === "php"
+            ? join(options?.cwd as string, "index.scip")
+            : outputOf(argv),
+          encodeScipIndex({ documents: [{ relativePath: "main" }] }),
+        )
+        return fakeSubprocess(Promise.resolve(0))
+      })
+      vi.stubGlobal("Bun", { spawn })
+
+      try {
+        await runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId,
+          checkoutPath,
+          shardPath: join(directory, "shards", `${indexerId}.scip`),
+        })
+        expect(spawn).toHaveBeenCalledTimes(1)
+        expect(
+          exporter
+            .getFinishedSpans()
+            .filter((span) => span.name === "scip.indexer.process")
+            .map((span) => span.attributes["scip.process.rss_limit_mb"]),
+        ).toEqual([2252])
+      } finally {
+        vi.restoreAllMocks()
+        vi.unstubAllEnvs()
         await rm(directory, { recursive: true, force: true })
       }
     },
@@ -1708,8 +1864,16 @@ describe("runScipIndexer", () => {
       "no_vendor_directory",
     ],
   ])(
-    "skips scip-php cleanly when the checkout has %s",
+    "skips scip-php, with its cause as the issue, when the checkout has %s",
     async (_, vendor: Record<string, string>, reason) => {
+      const causes: Record<string, string> = {
+        no_vendor_directory:
+          "The repository has no vendor folder, and indexers download no dependencies",
+        vendor_without_reference:
+          "The vendor folder was installed outside git, so scip-php cannot index it",
+        php_parser_conflict:
+          "The vendor folder has nikic/php-parser 5, which scip-php cannot run with",
+      }
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
       const shardPath = join(directory, "shards", "php.scip")
@@ -1733,7 +1897,10 @@ describe("runScipIndexer", () => {
             checkoutPath,
             shardPath,
           }),
-        ).resolves.toEqual({})
+        ).resolves.toEqual({
+          issue: `PHP code intelligence is missing. ${causes[reason]}.`,
+          skipped: reason,
+        })
         expect(spawn).not.toHaveBeenCalled()
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
@@ -1783,6 +1950,46 @@ describe("runScipIndexer", () => {
       ).resolves.toEqual({})
       expect(spawn).toHaveBeenCalledOnce()
     } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("does not follow a symlink at vendor/autoload.php out of the checkout", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "php.scip")
+    writeFiles(checkoutPath, {
+      "composer.json": '{ "name": "acme/app" }',
+      "vendor/composer/installed.php": installed("'abc'", phpParser("v4.19.5")),
+    })
+    writeFileSync(join(directory, "autoload.php"), "<?php\n")
+    symlinkSync(
+      join(directory, "autoload.php"),
+      join(checkoutPath, "vendor/autoload.php"),
+    )
+    const info = vi
+      .spyOn(observability.log, "info")
+      .mockImplementation(() => undefined)
+    const spawn = vi.fn()
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
+        indexerId: "php",
+        checkoutPath,
+        shardPath,
+      })
+      expect(spawn).not.toHaveBeenCalled()
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: "codesearch.index.scip.skipped",
+          reason: "no_vendor_directory",
+        }),
+      )
+    } finally {
+      vi.restoreAllMocks()
       await rm(directory, { recursive: true, force: true })
     }
   })

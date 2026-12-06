@@ -145,7 +145,9 @@ export async function deleteRepositoryWithCodesearchData(
   step: DeletionStep = (_name, run) => run(),
 ): Promise<{ found: boolean; deleted: boolean }> {
   assertNotInOrgDbContext()
-  const found = await step("mark-unindexing", () =>
+  // A new step name: a durable record of an older step under the old name
+  // ("mark-unindexing") never replays into this one.
+  const found = await step("mark-for-deletion", () =>
     withOrgDbContext(params.orgId, () => markRepositoryForDeletion(params)),
   )
   if (!found) return { found: false, deleted: false }

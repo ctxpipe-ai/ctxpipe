@@ -90,6 +90,11 @@ const RULES: &[(&str, Option<u32>, Option<u32>, Rule)] = &[
     // connect to, another socket.
     ("socket", Some(41), Some(198), Rule::Always(EACCES)),
     ("socketpair", Some(53), Some(199), Rule::UnixStreamOnly),
+    // No job makes a memfd: a page of a memfd that no process maps is in no
+    // RSS and on no folder that the memory watch counts, so a job could hold
+    // memory past its limit.
+    ("memfd_create", Some(319), Some(279), Rule::Always(EACCES)),
+    ("memfd_secret", Some(447), Some(447), Rule::Always(EACCES)),
     ("io_uring_setup", Some(425), Some(425), Rule::Always(ENOSYS)),
     ("io_uring_enter", Some(426), Some(426), Rule::Always(ENOSYS)),
     (
@@ -346,10 +351,14 @@ mod tests {
         assert_eq!(eval(&p, X86_64, 76, 0), RET_ERRNO | EPERM); // truncate
         assert_eq!(eval(&p, X86_64, 272, 0), RET_ERRNO | EPERM); // unshare
         assert_eq!(eval(&p, X86_64, 253, 0), RET_ERRNO | ENOSYS); // inotify_init
+        assert_eq!(eval(&p, X86_64, 319, 0), RET_ERRNO | EACCES); // memfd_create
+        assert_eq!(eval(&p, X86_64, 447, 0), RET_ERRNO | EACCES); // memfd_secret
         let p = program(Arch::Aarch64);
         assert_eq!(eval(&p, AARCH64, 26, 0), RET_ERRNO | ENOSYS); // inotify_init1
         assert_eq!(eval(&p, AARCH64, 97, 0), RET_ERRNO | EPERM); // unshare
         assert_eq!(eval(&p, AARCH64, 117, 0), RET_ERRNO | EPERM); // ptrace
+        assert_eq!(eval(&p, AARCH64, 279, 0), RET_ERRNO | EACCES); // memfd_create
+        assert_eq!(eval(&p, AARCH64, 447, 0), RET_ERRNO | EACCES); // memfd_secret
     }
 
     #[test]
@@ -391,6 +400,8 @@ mod tests {
             Some(match name {
                 "socket" => libc::SYS_socket,
                 "socketpair" => libc::SYS_socketpair,
+                "memfd_create" => libc::SYS_memfd_create,
+                "memfd_secret" => libc::SYS_memfd_secret,
                 "io_uring_setup" => libc::SYS_io_uring_setup,
                 "io_uring_enter" => libc::SYS_io_uring_enter,
                 "io_uring_register" => libc::SYS_io_uring_register,

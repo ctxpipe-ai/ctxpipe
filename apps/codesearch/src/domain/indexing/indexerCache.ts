@@ -55,7 +55,11 @@ export async function removeTree(path: string): Promise<void> {
  * repository. Each temp setting is the temp folder of the job: no indexer
  * writes to a shared `/tmp`. Each indexer runs in the checkout sandbox,
  * which has no network (ADR-079, decision 5): Go, Cargo and Maven make no
- * registry attempt.
+ * registry attempt. An index run in its isolated sandbox runs its jobs with
+ * no wrapper (ADR-081), so the downloads of the build tools also go to a
+ * proxy that answers nothing: the proxy variables for curl, wget, pip, npm
+ * and Cargo, and the proxy properties of each JVM (Maven, Gradle and their
+ * wrappers), with no host that skips the proxy.
  */
 export function indexerCacheEnv(
   cacheDir: string,
@@ -74,13 +78,31 @@ export function indexerCacheEnv(
     CARGO_HOME: join(cacheDir, "cargo"),
     CARGO_TARGET_DIR: join(cacheDir, "cargo-target"),
     GOPROXY: "off",
+    // No checksum database lookup. No GOFLAGS=-mod=readonly: it is the
+    // default of Go with no vendor folder, and with a vendor folder it would
+    // turn off the vendor mode that a vendored module needs offline.
+    GOSUMDB: "off",
     CARGO_NET_OFFLINE: "true",
     MAVEN_ARGS: "--offline",
     TMPDIR: tempDir,
     GOTMPDIR: tempDir,
     // The JVM reads its home from /etc/passwd, not from HOME: Maven and Gradle
     // keep their caches below `user.home`.
-    JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${tempDir} -Duser.home=${join(cacheDir, "home")}`,
+    JAVA_TOOL_OPTIONS: [
+      `-Djava.io.tmpdir=${tempDir}`,
+      `-Duser.home=${join(cacheDir, "home")}`,
+      ...["http", "https"].flatMap((scheme) => [
+        `-D${scheme}.proxyHost=127.0.0.1`,
+        `-D${scheme}.proxyPort=9`,
+      ]),
+      "-Dhttp.nonProxyHosts=",
+    ].join(" "),
+    ...Object.fromEntries(
+      ["http_proxy", "https_proxy", "all_proxy"].flatMap((name) => [
+        [name, "http://127.0.0.1:9"],
+        [name.toUpperCase(), "http://127.0.0.1:9"],
+      ]),
+    ),
   }
 }
 

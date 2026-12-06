@@ -35,7 +35,7 @@ A false alert is a defect. When an alert fires on a normal event (a scale-up, a 
 
 The alert **SCIP indexer failing** (ctxpipe Services, factory `machines/observability/hyperdx`) is one alert for all SCIP indexers. Its series is the indexer, from the phase `scip:<indexer>` of `codesearch.index.phase.end`. It pages when a repository had 2 or more runs of an indexer in 24 hours and every run failed. The page names the error classes, not the error text. A new indexer needs no change. The page goes to the HyperDX webhook `slack-alerts`, the Slack alerts channel of all HyperDX alerts.
 
-A clean skip is not a failure. The phase ends with no error. Codesearch logs `codesearch.index.scip.skipped` with these fields:
+A skip is not a failure. The phase ends with no error. A skip of code that the indexer cannot index (for example a build that cannot download its plugins) gives the phase an issue, so the repository is `complete_with_issues`. A clean skip (nothing to index) gives no issue. Codesearch logs `codesearch.index.scip.skipped` with these fields:
 
 - `indexerId`: the indexer.
 - `reason`: a code of the `SkipReason` type in `apps/codesearch/src/domain/indexing/scipIndexers.ts`.

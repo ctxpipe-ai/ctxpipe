@@ -1,0 +1,97 @@
+{
+  "task": {
+    "attachments": [
+      {
+        "id": "00000000-0000-0000-0000-000000000004",
+        "type": "ElasticNetworkInterface",
+        "status": "ATTACHED",
+        "details": [
+          {
+            "name": "subnetId",
+            "value": "subnet-00000001"
+          },
+          {
+            "name": "networkInterfaceId",
+            "value": "eni-00000000000000004"
+          },
+          {
+            "name": "macAddress",
+            "value": "02:00:00:00:00:04"
+          },
+          {
+            "name": "privateDnsName",
+            "value": "ip-10-0-0-4.us-west-2.compute.internal"
+          },
+          {
+            "name": "privateIPv4Address",
+            "value": "10.0.0.4"
+          }
+        ]
+      }
+    ],
+    "attributes": [
+      {
+        "name": "ecs.cpu-architecture",
+        "value": "arm64"
+      }
+    ],
+    "availabilityZone": "us-west-2b",
+    "clusterArn": "arn:aws:ecs:us-west-2:123456789012:cluster/ctx1920-recording",
+    "connectivity": "CONNECTED",
+    "connectivityAt": "2026-12-06T11:15:43.986000+11:00",
+    "containers": [
+      {
+        "containerArn": "arn:aws:ecs:us-west-2:123456789012:container/ctx1920-recording/00000000000000000000000000000004/00000000-0000-0000-0000-000000000007",
+        "taskArn": "arn:aws:ecs:us-west-2:123456789012:task/ctx1920-recording/00000000000000000000000000000004",
+        "name": "sleep",
+        "image": "public.ecr.aws/docker/library/busybox:latest",
+        "imageDigest": "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4",
+        "runtimeId": "00000000000000000000000000000004-0000000000",
+        "lastStatus": "RUNNING",
+        "networkBindings": [],
+        "networkInterfaces": [
+          {
+            "attachmentId": "00000000-0000-0000-0000-000000000004",
+            "privateIpv4Address": "10.0.0.4"
+          }
+        ],
+        "cpu": "0"
+      }
+    ],
+    "cpu": "256",
+    "createdAt": "2026-12-06T11:15:39.581000+11:00",
+    "desiredStatus": "STOPPED",
+    "enableExecuteCommand": false,
+    "group": "family:ctx1920-recording",
+    "lastStatus": "RUNNING",
+    "launchType": "FARGATE",
+    "memory": "512",
+    "overrides": {
+      "containerOverrides": [
+        {
+          "name": "sleep"
+        }
+      ],
+      "inferenceAcceleratorOverrides": []
+    },
+    "platformVersion": "1.4.0",
+    "platformFamily": "Linux",
+    "pullStartedAt": "2026-12-06T11:15:52.692000+11:00",
+    "pullStoppedAt": "2026-12-06T11:15:53.144000+11:00",
+    "startedAt": "2026-12-06T11:15:53.236000+11:00",
+    "startedBy": "ctxpipe-codesearch-old-data",
+    "stopCode": "UserInitiated",
+    "stoppedReason": "ctx1920 recording",
+    "stoppingAt": "2026-12-06T11:15:55.064000+11:00",
+    "tags": [],
+    "taskArn": "arn:aws:ecs:us-west-2:123456789012:task/ctx1920-recording/00000000000000000000000000000004",
+    "taskDefinitionArn": "arn:aws:ecs:us-west-2:123456789012:task-definition/ctx1920-recording:1",
+    "version": 4,
+    "ephemeralStorage": {
+      "sizeInGiB": 20
+    },
+    "fargateEphemeralStorage": {
+      "sizeInGiB": 20
+    }
+  }
+}

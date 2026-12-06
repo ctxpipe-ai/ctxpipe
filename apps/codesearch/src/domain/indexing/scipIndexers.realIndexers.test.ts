@@ -24,15 +24,20 @@ import {
   INDEXER_CACHE_DIR,
   repositoryIndexerCacheDir,
 } from "../../config/paths.js"
+import { writeCompilationDatabase } from "../../test/compilationDatabase.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
-import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
+import {
+  repoCheckoutPath,
+  repoCheckoutsDir,
+  scipLangShardPath,
+} from "../repositories/paths.js"
 import { removeJobTrees } from "../sandbox/ownership.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-ruby, rust-analyzer, scip-go, pyrefly,
-// scip-tsrs, scip-typescript and scip_dart of the codesearch image
+// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go,
+// pyrefly, scip-tsrs, scip-typescript and scip_dart of the codesearch image
 // (release-assets.txt and the Dockerfile pin them for amd64 and arm64).
 // The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
@@ -74,9 +79,17 @@ async function indexFixture(
   fixture: string,
   indexerId: ScipIndexerId,
   prepare: (checkoutPath: string) => Promise<void> = async () => {},
+  // scip-ruby names the gem after the checkout folder. `folder` gives the
+  // folder name by hand, in place of the production name of the key.
+  {
+    checkoutKey = "checkout",
+    folder,
+  }: { checkoutKey?: string; folder?: string } = {},
 ) {
-  // scip-ruby names the gem after the checkout folder.
-  const checkoutPath = repoCheckoutPath(repo.orgId, repo.repoId, "checkout")
+  const checkoutPath =
+    folder === undefined
+      ? repoCheckoutPath(repo.orgId, repo.repoId, checkoutKey)
+      : join(repoCheckoutsDir(repo.orgId, repo.repoId), folder)
   try {
     await cp(
       fileURLToPath(
@@ -90,7 +103,7 @@ async function indexFixture(
       repo.orgId,
       repo.repoId,
       indexerId,
-      "checkout",
+      checkoutKey,
     )
     const result = await runScipIndexer({
       ...repo,
@@ -120,6 +133,33 @@ async function indexFixture(
     await rm(dirname(checkoutPath), { recursive: true, force: true })
   }
 }
+
+it(
+  "indexes a C++ project with the real scip-clang",
+  { timeout: 60_000 },
+  async () => {
+    const { paths, symbols } = await indexFixture(
+      "scip-cpp",
+      "clang",
+      async (checkoutPath) => {
+        const command = (file: string) => ({
+          file,
+          arguments: ["clang++", "-std=c++17", "-c", file, "-o", "/dev/null"],
+        })
+        await writeCompilationDatabase(checkoutPath, [
+          command("src/greeter.cpp"),
+          command("src/main.cpp"),
+        ])
+      },
+    )
+    expect(paths).toEqual(
+      expect.arrayContaining(["src/greeter.cpp", "src/main.cpp"]),
+    )
+    expect(symbols).toContainEqual(
+      expect.stringContaining("fixture/Greeter#greet("),
+    )
+  },
+)
 
 it.each([
   ["a Ruby gem", "fixture 0.1.0", async () => {}],
@@ -377,8 +417,12 @@ describe("the root broker writes nothing out of the checkout", () => {
         )
         // The sandbox refuses the symlinked `.dart_tool`, and scip_dart
         // stops on each package whose analysis reaches it: those packages
-        // are a clean skip. The root package keeps its index.
-        expect(result).toEqual({})
+        // are a skip, and the issue tells it (CTX-1929). The root package
+        // keeps its index.
+        expect(result).toEqual({
+          issue:
+            "Dart code intelligence is incomplete: 2 of 3 packages could not be indexed (packages/b, packages/greeter). scip_dart could not index the package with only the packages of the repository, because indexers download no packages.",
+        })
         expect(paths).toContain("lib/main.dart")
         expect(paths.filter((path) => path.includes("outside"))).toEqual([])
         expect(await treeOf(outside)).toEqual(before)
@@ -523,6 +567,30 @@ it(
 )
 
 it(
+  "ends fast a Go module that requires a module in no cache",
+  { timeout: 120_000 },
+  async () => {
+    const started = Date.now()
+    // The lib module requires a module that is in no cache, and the job has
+    // no network: Go fails the lookup at once (GOPROXY=off).
+    // A failure or an issue is fine; the run must end soon.
+    await indexFixture("scip-go-workspace", "go", async (checkoutPath) => {
+      await withoutWorkspace(checkoutPath)
+      await rm(join(checkoutPath, "tools"), { recursive: true })
+      await writeFile(
+        join(checkoutPath, "lib/go.mod"),
+        "module example.com/lib\n\ngo 1.22\n\nrequire example.com/missing v1.0.0\n",
+      )
+      await writeFile(
+        join(checkoutPath, "lib/greet/greet.go"),
+        'package greet\n\nimport "example.com/missing"\n\n// Hello greets a name.\nfunc Hello(name string) string { return missing.Prefix + name }\n',
+      )
+    }).catch(() => undefined)
+    expect(Date.now() - started).toBeLessThan(60_000)
+  },
+)
+
+it(
   "gives an issue for a failed Go module, and indexes the other modules",
   { timeout: 120_000 },
   async () => {
@@ -623,6 +691,131 @@ describe("the Maven wrapper (CTX-1921)", () => {
         },
       )
       expect(checkoutFiles).toContain(".mvn/wrapper/maven-wrapper.jar")
+    },
+  )
+})
+
+// Java splits a classpath at each `:`. The checkout of an ingestion run has
+// the key `rev:<sha>`; when that key was the folder name, `mvnw` gave Java a
+// classpath that it split in two, and Java could not load the wrapper
+// (CTX-1929). The checkout path comes from the production path code.
+it(
+  "starts the Maven wrapper jar of the checkout of a revision key",
+  { timeout: 300_000 },
+  async () => {
+    const { result, checkoutFiles } = await indexFixture(
+      "scip-java-mvnw",
+      "java",
+      async (checkoutPath) => {
+        await cp(
+          join(checkoutPath, "wrapper-script-type", "mvnw"),
+          join(checkoutPath, "mvnw"),
+        )
+        // A wrapper jar whose main class writes a marker in the project and
+        // stops, so that the test sees that Java loaded it. A real wrapper
+        // then needs Maven Central, which the sandbox cannot reach.
+        const source = join(dirname(checkoutPath), "wrapper-source")
+        const main = join(source, "org/apache/maven/wrapper")
+        await mkdir(main, { recursive: true })
+        await writeFile(
+          join(main, "MavenWrapperMain.java"),
+          `package org.apache.maven.wrapper;
+public class MavenWrapperMain {
+  public static void main(String[] args) throws Exception {
+    java.nio.file.Files.writeString(
+      java.nio.file.Path.of(System.getProperty("maven.multiModuleProjectDirectory"), "wrapper-main-ran"),
+      "ran");
+    System.exit(1);
+  }
+}
+`,
+        )
+        execFileSync("javac", [
+          "-d",
+          source,
+          join(main, "MavenWrapperMain.java"),
+        ])
+        const wrapperDirectory = join(checkoutPath, ".mvn", "wrapper")
+        await mkdir(wrapperDirectory, { recursive: true })
+        execFileSync("jar", [
+          "cf",
+          join(wrapperDirectory, "maven-wrapper.jar"),
+          "-C",
+          source,
+          "org",
+        ])
+        await writeFile(
+          join(wrapperDirectory, "maven-wrapper.properties"),
+          "distributionUrl=file:///no-distribution.zip\n",
+        )
+      },
+      { checkoutKey: `rev:${"a".repeat(40)}` },
+    )
+    expect(checkoutFiles).toContain("wrapper-main-ran")
+    // The build stops in the wrapper, so Java has no index, and the issue
+    // tells it (CTX-1929, part 2).
+    expect(result).toEqual({
+      issue:
+        "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build failed.",
+      skipped: "build_failed",
+    })
+  },
+)
+
+// A real Maven build at the checkout of a revision key (CTX-1929). javac
+// gets the classes of the main sources, below the checkout, on the classpath
+// of the test sources. The lane has no network, so the test image build got
+// the Maven plugins of the fixture (the Dockerfile, test stage), and each run
+// copies them into the Maven home of its indexer run.
+describe("a Maven build at the checkout of a revision key (CTX-1929)", () => {
+  const key = `rev:${"b".repeat(40)}`
+  const seedMaven = async () => {
+    const home = join(
+      repositoryIndexerCacheDir(repo.orgId, repo.repoId),
+      "home",
+    )
+    await mkdir(home, { recursive: true })
+    await cp("/opt/maven-seed/.m2", join(home, ".m2"), { recursive: true })
+  }
+
+  // Java splits a classpath at each `:`, so the folder name of the key
+  // before CTX-1929 makes the build fail.
+  it(
+    "fails in a folder that is named with the key",
+    { timeout: 300_000 },
+    async () => {
+      const { result, paths } = await indexFixture(
+        "scip-java-maven",
+        "java",
+        seedMaven,
+        { checkoutKey: key, folder: key },
+      )
+      expect(paths).toEqual([])
+      expect(result).toEqual({
+        issue:
+          "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build failed.",
+        skipped: "build_failed",
+      })
+    },
+  )
+
+  it(
+    "indexes the main and the test sources in the folder of checkoutFolderName",
+    { timeout: 300_000 },
+    async () => {
+      const { result, symbols } = await indexFixture(
+        "scip-java-maven",
+        "java",
+        seedMaven,
+        { checkoutKey: key },
+      )
+      expect(result).toEqual({})
+      expect(symbols).toContainEqual(
+        expect.stringMatching(/fx\/Greeter#greet\(\)\./),
+      )
+      expect(symbols).toContainEqual(
+        expect.stringMatching(/fx\/GreeterCheck#check\(\)\./),
+      )
     },
   )
 })
@@ -1079,6 +1272,10 @@ describe("each real indexer with no network and a dependency that is not on disk
     fixture: string
     indexerId: ScipIndexerId
     expected: { symbol: RegExp } | "empty"
+    /** The issue of a skip with a gap (CTX-1929). */
+    issue?: string
+    /** The reason of a skip of the whole checkout. */
+    skipped?: string
     allowedLookups?: RegExp
   }>([
     { fixture: "go", indexerId: "go", expected: { symbol: /Greet\(\)/ } },
@@ -1089,28 +1286,60 @@ describe("each real indexer with no network and a dependency that is not on disk
       expected: { symbol: /greet\(\)/ },
     },
     { fixture: "python", indexerId: "python", expected: { symbol: /greet/ } },
-    // The Maven build cannot resolve its dependency: a clean skip.
-    { fixture: "java-maven", indexerId: "java", expected: "empty" },
+    // The Maven build cannot download its plugins: a skip, and the issue
+    // tells why.
+    {
+      fixture: "java-maven",
+      indexerId: "java",
+      expected: "empty",
+      issue:
+        "Java code intelligence is incomplete: 1 of 1 build roots could not be indexed (.). The build cannot download its plugins or dependencies, because indexers run with no network.",
+      skipped: "build_failed",
+    },
     { fixture: "dart", indexerId: "dart", expected: { symbol: /greet/ } },
     { fixture: "ruby", indexerId: "ruby", expected: { symbol: /greet/ } },
-    // No vendor/ folder: a clean skip.
-    { fixture: "php", indexerId: "php", expected: "empty" },
+    // No vendor/ folder: a skip, and the issue tells why.
+    {
+      fixture: "php",
+      indexerId: "php",
+      expected: "empty",
+      issue:
+        "PHP code intelligence is missing. The repository has no vendor folder, and indexers download no dependencies.",
+      skipped: "no_vendor_directory",
+    },
     { fixture: "debian", indexerId: "debian", expected: { symbol: /fx/ } },
-    // The sandbox cannot run scip-clang and scip-dotnet: a clean skip, with
-    // no run (CTX-1928).
-    { fixture: "clang", indexerId: "clang", expected: "empty" },
-    { fixture: "dotnet", indexerId: "dotnet", expected: "empty" },
+    { fixture: "clang", indexerId: "clang", expected: { symbol: /greet/ } },
+    // The build host of scip-dotnet needs a socket, and a job makes no
+    // socket: a clean skip, with no run (ADR-079, decision 5).
+    {
+      fixture: "dotnet",
+      indexerId: "dotnet",
+      expected: "empty",
+      skipped: "sandbox_unsupported",
+    },
   ])(
     "$indexerId indexes or skips cleanly, with no name lookup",
     { timeout: 300_000 },
-    async ({ fixture, indexerId, expected }) => {
+    async ({ fixture, indexerId, expected, issue, skipped }) => {
       lookups.length = 0
       const { result, paths, symbols } = await indexFixture(
         `offline/${fixture}`,
         indexerId,
+        async (checkoutPath) => {
+          if (indexerId === "clang")
+            await writeCompilationDatabase(checkoutPath, [
+              {
+                file: "main.c",
+                arguments: ["cc", "-c", "main.c", "-o", "main.o"],
+              },
+            ])
+        },
       )
 
-      expect(result).toEqual({})
+      expect(result).toEqual({
+        ...(issue ? { issue } : {}),
+        ...(skipped ? { skipped } : {}),
+      })
       if (expected === "empty") expect(paths).toEqual([])
       else
         expect(symbols).toContainEqual(expect.stringMatching(expected.symbol))

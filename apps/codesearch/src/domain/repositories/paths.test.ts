@@ -15,11 +15,13 @@ import { join, relative } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
+  checkoutFolderName,
   findSymlinksOutsideCheckout,
   inCheckoutFolder,
   readContainedDirectory,
   readContainedFile,
   readJobOutputFile,
+  repoCheckoutPath,
   replaceCheckoutFile,
   resolveContainedRealPath,
   resolveSafePath,
@@ -42,6 +44,41 @@ describe("SCIP repository paths", () => {
     ).toBe(
       join(repoCheckoutsDir("org_1", "repo_1"), "checkout_1.typescript.scip"),
     )
+  })
+})
+
+// Java splits a classpath at each `:`, so no folder of a checkout, and no
+// file beside it, has a `:` in its name (CTX-1929).
+describe("checkout folder names", () => {
+  const sha = "a".repeat(40)
+
+  it("names the folder of a revision key with no colon, and keeps the default key", () => {
+    expect(checkoutFolderName(`rev:${sha}`)).toBe(`rev-${sha}`)
+    expect(checkoutFolderName("default")).toBe("default")
+    for (const path of [
+      repoCheckoutPath("org_1", "repo_1", `rev:${sha}`),
+      scipIndexPath("org_1", "repo_1", `rev:${sha}`),
+      scipLangShardPath("org_1", "repo_1", "java", `rev:${sha}`),
+    ]) {
+      const checkouts = repoCheckoutsDir("org_1", "repo_1")
+      expect(path.startsWith(`${checkouts}/rev-${sha}`)).toBe(true)
+      expect(path.slice(checkouts.length)).not.toContain(":")
+    }
+  })
+
+  it("refuses a key that is not a safe folder name, so that no two keys share a folder", () => {
+    for (const key of [
+      "",
+      "rev:../x",
+      "a/b",
+      "a.b",
+      `rev-${sha}`,
+      "a;b",
+      "a b",
+    ])
+      expect(() => checkoutFolderName(key)).toThrow(
+        "Checkout key is not a safe folder name",
+      )
   })
 })
 

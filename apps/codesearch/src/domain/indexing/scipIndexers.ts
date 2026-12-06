@@ -6,7 +6,6 @@ import {
   readFile,
   rename,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises"
 import { availableParallelism } from "node:os"
@@ -36,6 +35,7 @@ import {
 import { withCheckoutLock } from "../repositories/checkoutLock.js"
 import {
   findSymlinksOutsideCheckout,
+  isCheckoutFile,
   openJobOutputFile,
   readContainedFile,
   readJobOutputFile,
@@ -78,10 +78,10 @@ import {
 } from "./typeScriptProjects.js"
 
 /**
- * Python runs pyrefly with a run config (`runPythonIndexer`). C# and C/C++
- * skip in the checkout sandbox (`runScipIndexer`).
+ * Python runs pyrefly with a run config (`runPythonIndexer`). C# skips in the
+ * checkout sandbox (`runScipIndexer`).
  */
-type NoDirectArgv = "python" | "dotnet" | "clang"
+type NoDirectArgv = "python" | "dotnet"
 
 /**
  * Direct upstream SCIP indexer CLIs. These commands run from the checkout root.
@@ -96,6 +96,7 @@ type NoDirectArgv = "python" | "dotnet" | "clang"
  * - Dart, PHP, and Debian use the executables published by scip-dart,
  *   scip-php, and debian-lsp respectively.
  *
+ * scip-clang has no `index` subcommand and requires a compilation database.
  * rust-analyzer and debian-lsp require an explicit source-root argument:
  * debian-lsp gets `.`, and rust-analyzer gets each Cargo workspace root.
  * scip-java runs in each Maven or Gradle root, scip_dart in each Dart
@@ -108,6 +109,7 @@ export const SCIP_INDEXER_ARGV: Readonly<
   typescript: ["scip-tsrs", "index"],
   java: ["scip-java", "index"],
   rust: ["rust-analyzer", "scip"],
+  clang: ["scip-clang", "--compdb-path=compile_commands.json"],
   // Sorbet needs a path: a repository seldom has a sorbet/config. scip-ruby
   // ignores the Sorbet config of the repository (--no-config). Thus it also
   // ignores the --ignore lines of the repository; we accept that cost. No
@@ -121,6 +123,39 @@ export const SCIP_INDEXER_ARGV: Readonly<
   debian: ["debian-lsp", "scip", "--offline", "."],
 }
 
+/**
+ * The wall-clock limit of one SCIP indexer job, in ms. A job holds the one
+ * SCIP slot and, while it runs, no git network command runs (ADR-079,
+ * decision 7): so no clone of any repository starts until it ends. Each
+ * limit is about 3 times the p99 of `scip.indexer.process` in production for
+ * the 14 days before the new data folder was in use, from 2 to 10
+ * minutes. A job past its limit ends through the wrapper and is a skip with
+ * the reason `timeout`. Go writes its build cache for each package, so the
+ * next run starts from the part that this run built.
+ */
+export const SCIP_JOB_TIMEOUT_MS: Readonly<Record<ScipIndexerId, number>> = {
+  typescript: 152_000,
+  python: 413_000,
+  go: 120_000,
+  rust: 120_000,
+  ruby: 120_000,
+  dart: 120_000,
+  dotnet: 120_000,
+  java: 120_000,
+  debian: 120_000,
+  clang: 120_000,
+  php: 120_000,
+}
+
+/** A SCIP indexer job that ran past its wall-clock limit. */
+class ScipJobTimeoutError extends Error {
+  constructor(indexerId: ScipIndexerId, timeoutMs: number) {
+    super(
+      `SCIP indexer "${indexerId}" did not finish in ${timeoutMs} ms, so it was stopped`,
+    )
+  }
+}
+
 export const SCIP_INDEXER_OUTPUT_FLAG: Readonly<
   Record<Exclude<ScipIndexerId, NoDirectArgv>, string | null>
 > = {
@@ -128,6 +163,7 @@ export const SCIP_INDEXER_OUTPUT_FLAG: Readonly<
   typescript: "--output",
   java: "--output",
   rust: "--output",
+  clang: "--index-output-path",
   ruby: "--index-file",
   dart: "--output",
   php: null,
@@ -299,6 +335,7 @@ async function runIndexerSubprocess(
     outputDir: jobDir,
   })
 
+  const timeoutMs = SCIP_JOB_TIMEOUT_MS[input.indexerId]
   let result: SandboxResult
   try {
     result = await withJobHeartbeat(input.indexerId, () =>
@@ -308,6 +345,8 @@ async function runIndexerSubprocess(
         scopeGid: input.scopeGid,
         read: input.inputs ?? [],
         write,
+        // scip-clang makes its worker queues in /dev/shm (ADR-079, decision 6).
+        scratch: input.indexerId === "clang",
         argv: childArgv(argv, { ...input, cwd: input.checkoutPath }),
         cwd: input.checkoutPath,
         env: {
@@ -318,6 +357,7 @@ async function runIndexerSubprocess(
             : {}),
         },
         rssLimitMb: input.rssLimitMb,
+        timeoutMs,
       }),
     )
     await moveOutputsBack(outputs)
@@ -331,12 +371,28 @@ async function runIndexerSubprocess(
   }
 
   const { exitCode, stdout, stderr } = result
+  const outcome = result.timedOut
+    ? "timeout"
+    : result.overMemoryLimit
+      ? "memory"
+      : exitCode === 0
+        ? "ok"
+        : "exit"
   span.setAttributes({
     "process.exit.code": exitCode,
     // The peak memory of the job, for the ingestion profile.
     "scip.process.max_rss_mb": Math.round(result.peakRssMb),
+    // The production check counts the jobs that ran past their limit.
+    "scip.process.outcome": outcome,
   })
-  if (result.overMemoryLimit) {
+  if (outcome === "timeout") {
+    tryEmitIndexEvent("codesearch.index.scip.timeout", {
+      indexerId: input.indexerId,
+      timeoutMs,
+    })
+    throw new ScipJobTimeoutError(input.indexerId, timeoutMs)
+  }
+  if (outcome === "memory") {
     tryEmitIndexEvent("codesearch.index.memory_exceeded", {
       indexerId: input.indexerId,
       rssLimitMb: input.rssLimitMb,
@@ -417,6 +473,13 @@ async function verifyShard(
 }
 
 /**
+ * The result of one SCIP indexer run. `issue`: the repository shows the gap.
+ * `skipped`: the indexer skipped the whole checkout (or each of its roots),
+ * and the shard is empty: the first reason by root name.
+ */
+type ScipRunResult = { issue?: string; skipped?: SkipReason }
+
+/**
  * Run one SCIP indexer fail-closed and write its index to the requested shard.
  * Indexers with output flags write there directly. TypeScript returns an
  * `issue` when only some of its projects could be indexed.
@@ -440,15 +503,40 @@ export function runScipIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   return withCheckoutLock(input.checkoutPath, () =>
     runScipIndexerInCheckout(input),
   )
 }
 
+/**
+ * A job past its wall-clock limit is a skip with an empty shard, and its
+ * phase gives an `issue` (`SKIP_GAPS`). An indexer that runs a job for each
+ * root or project skips only that root.
+ */
 async function runScipIndexerInCheckout(
   input: Parameters<typeof runScipIndexer>[0],
-): Promise<{ issue?: string }> {
+): Promise<ScipRunResult> {
+  try {
+    return await runScipIndexerOfLanguage(input)
+  } catch (error) {
+    if (!(error instanceof ScipJobTimeoutError)) throw error
+    await skipWithEmptyShard(
+      input.indexerId,
+      resolve(input.shardPath),
+      "timeout",
+      error,
+    )
+    return {
+      issue: `Code intelligence (${input.indexerId}) is missing. ${SKIP_GAPS.timeout}.`,
+      skipped: "timeout",
+    }
+  }
+}
+
+async function runScipIndexerOfLanguage(
+  input: Parameters<typeof runScipIndexer>[0],
+): Promise<ScipRunResult> {
   const shardPath = resolve(input.shardPath)
 
   const outside =
@@ -467,11 +555,11 @@ async function runScipIndexerInCheckout(
     )
   }
 
-  // scip-dotnet (its MSBuild build host) and scip-clang (its worker queues)
-  // need a temp folder that all jobs share, and the checkout sandbox gives
-  // none (ADR-079, decisions 5 and 6). They skip until CTX-1928.
-  if (input.indexerId === "dotnet" || input.indexerId === "clang") {
-    return skipWithEmptyShard(input.indexerId, shardPath, "sandbox_unsupported")
+  // The MSBuild build host of scip-dotnet needs a UNIX socket in /tmp, and a
+  // job makes no socket (ADR-079, decisions 5 and 6). C# skips until a build
+  // host with no socket exists.
+  if (input.indexerId === "dotnet") {
+    return skipWithEmptyShard("dotnet", shardPath, "sandbox_unsupported")
   }
 
   if (input.indexerId === "typescript") {
@@ -494,6 +582,21 @@ async function runScipIndexerInCheckout(
     await mkdir(dirname(shardPath), { recursive: true })
     return runDartIndexer({ ...input, shardPath })
   }
+  // Root reads the entry, so lstat follows no link of the repository: a
+  // symlink skips as a missing file does, whatever its target is.
+  if (
+    input.indexerId === "clang" &&
+    !(await lstat(join(input.checkoutPath, "compile_commands.json")).then(
+      (entry) => entry.isFile(),
+      () => false,
+    ))
+  ) {
+    await skipWithEmptyShard("clang", shardPath, "no_compilation_database")
+    return {
+      issue: `C and C++ code intelligence is missing. ${SKIP_GAPS.no_compilation_database}.`,
+      skipped: "no_compilation_database",
+    }
+  }
 
   if (input.indexerId === "python") {
     await runPythonIndexer({ ...input, shardPath })
@@ -507,7 +610,12 @@ async function runScipIndexerInCheckout(
     const argv = [...SCIP_INDEXER_ARGV[indexerId], outputFlag, shardPath]
     await rm(shardPath, { force: true })
     try {
-      await runIndexerProcess({ ...input, argv, outputs: [shardPath] })
+      await runIndexerProcess({
+        ...input,
+        argv,
+        outputs: [shardPath],
+        rssLimitMb: indexerProcessMemoryMb(),
+      })
       await verifyShard(input.indexerId, shardPath)
     } catch (error) {
       await removeFileBestEffort(shardPath)
@@ -520,7 +628,16 @@ async function runScipIndexerInCheckout(
     input.indexerId === "php"
       ? await phpSkipReason(input.checkoutPath)
       : undefined
-  if (skipReason) return skipWithEmptyShard(indexerId, shardPath, skipReason)
+  if (skipReason) {
+    await skipWithEmptyShard(indexerId, shardPath, skipReason)
+    const gap = skipGap(skipReason, undefined)
+    return gap
+      ? {
+          issue: `PHP code intelligence is missing. ${gap}.`,
+          skipped: skipReason,
+        }
+      : { skipped: skipReason }
+  }
   await mkdir(dirname(shardPath), { recursive: true })
   const generatedPath = join(resolve(input.checkoutPath), "index.scip")
   const temporaryPath = join(
@@ -534,6 +651,7 @@ async function runScipIndexerInCheckout(
     await runIndexerProcess({
       ...input,
       argv: [...SCIP_INDEXER_ARGV[indexerId]],
+      rssLimitMb: indexerProcessMemoryMb(),
     })
     await moveIndexerOutput(generatedPath, temporaryPath)
     await rename(temporaryPath, shardPath)
@@ -555,17 +673,17 @@ async function runScipIndexerInCheckout(
   return {}
 }
 
-/** A clean skip of the whole checkout, with an empty shard. */
+/** A skip of the whole checkout, with an empty shard. */
 async function skipWithEmptyShard(
   indexerId: ScipIndexerId,
   shardPath: string,
   reason: SkipReason,
   error?: unknown,
-): Promise<{ issue?: string }> {
+): Promise<ScipRunResult> {
   await mkdir(dirname(shardPath), { recursive: true })
   skipIndexer({ indexerId }, reason, error)
   await writeEmptyShard(shardPath)
-  return {}
+  return { skipped: reason }
 }
 
 /**
@@ -674,6 +792,7 @@ function nodeIndexerHeapMb(): number {
 type ProjectOutcome =
   | { status: "indexed"; shard: string }
   | { status: "empty" }
+  | { status: "timeout" }
   | { status: "failed"; error: unknown }
 
 /**
@@ -686,7 +805,8 @@ type ProjectOutcome =
  *   rust-analyzer. A project with `.svelte` files runs scip-typescript with
  *   the Node heap. Both write the same messages (ADR-077, decision 5).
  * - Projects without inputs are skipped.
- * - Some projects failing yields an `issue` for the repository status.
+ * - Some projects failing, or a project past its time limit, yields an
+ *   `issue` for the repository status.
  * - All failing throws, except in a repository that only has nested configs
  *   and no workspace (e.g. a docs site inside a Go repo): there TypeScript is
  *   incidental, so the run soft-skips with an empty shard.
@@ -697,7 +817,7 @@ async function runTypeScriptIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const workspace = await scanTypeScriptWorkspace(input.checkoutPath)
   const { configPaths, standaloneConfig, cleanup } =
     await prepareTypeScriptWorkspace(input.checkoutPath, workspace)
@@ -744,13 +864,21 @@ async function runTypeScriptIndexer(input: {
     const failed = outcomes.flatMap(({ dir, outcome }) =>
       outcome.status === "failed" ? [{ dir, error: outcome.error }] : [],
     )
+    const timedOut = outcomes.flatMap(({ dir, outcome }) =>
+      outcome.status === "timeout" ? [dir] : [],
+    )
+    const missing = [...failed.map(({ dir }) => dir), ...timedOut]
+    const names = missing.slice(0, 3).map((dir) => dir || ".")
+    const more = missing.length > 3 ? ` and ${missing.length - 3} more` : ""
+    const issue = `TypeScript code intelligence is incomplete: ${missing.length} of ${workspace.projects.length} projects could not be indexed (${names.join(", ")}${more})${timedOut.length > 0 ? `. ${SKIP_GAPS.timeout} for ${timedOut.length} of them` : ""}`
     const incidental =
       !workspace.monorepo &&
       !workspace.projects.some((project) => project.dir === "")
     tryEmitIndexEvent("codesearch.index.scip.typescript_projects", {
       projects: workspace.projects.length,
       indexed: shards.length,
-      empty: outcomes.length - shards.length - failed.length,
+      empty: outcomes.length - shards.length - failed.length - timedOut.length,
+      timedOut: timedOut.length,
       failed: failed.length,
       failedProjects: failed.map(({ dir }) => dir || "."),
       linkedPackages: workspace.packages.length,
@@ -770,7 +898,7 @@ async function runTypeScriptIndexer(input: {
       }
       // An Index holding only empty metadata: valid, and not a 0-byte file.
       await writeFile(input.shardPath, new Uint8Array([0x0a, 0x00]))
-      return {}
+      return timedOut.length > 0 ? { issue, skipped: "timeout" } : {}
     }
     const [onlyShard] = shards
     if (shards.length === 1 && onlyShard) {
@@ -779,12 +907,7 @@ async function runTypeScriptIndexer(input: {
       await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
     }
     await verifyShard("typescript", input.shardPath)
-    if (failed.length === 0) return {}
-    const names = failed.slice(0, 3).map(({ dir }) => dir || ".")
-    const more = failed.length > 3 ? ` and ${failed.length - 3} more` : ""
-    return {
-      issue: `TypeScript code intelligence is incomplete: ${failed.length} of ${workspace.projects.length} projects could not be indexed (${names.join(", ")}${more})`,
-    }
+    return missing.length === 0 ? {} : { issue }
   } catch (error) {
     await removeFileBestEffort(input.shardPath)
     throw error
@@ -858,6 +981,16 @@ async function indexTypeScriptProject(input: {
         return { status: "indexed", shard }
       } catch (error) {
         await removeFileBestEffort(shard)
+        // A project past its limit is a skip: the other projects go on.
+        if (error instanceof ScipJobTimeoutError) {
+          skipIndexer(
+            { indexerId: "typescript", root: project },
+            "timeout",
+            error,
+          )
+          span.setAttribute("scip.outcome", "skipped")
+          return { status: "timeout" }
+        }
         const message = errorMessage(error)
         // Nothing to index, as opposed to a config that failed to load
         // (which also ends in "no files got indexed", after diagnostics).
@@ -883,24 +1016,79 @@ async function indexTypeScriptProject(input: {
  * The reason codes of `codesearch.index.scip.skipped`. The CTX-1863 alert
  * reads them; apps/codesearch/AGENTS.md points here.
  */
-type SkipReason =
-  | "sandbox_unsupported"
-  | "no_vendor_directory"
-  | "vendor_without_reference"
-  | "php_parser_conflict"
-  | "no_build_root"
-  | "build_failed"
-  | "no_semanticdb"
-  | "kotlin_compiler_incompatible"
-  | "no_package"
-  | "pubspec_unreadable"
-  | "index_failed"
-  | "no_module"
-  | "symlink_outside_checkout"
+export const SKIP_REASONS = [
+  "sandbox_unsupported",
+  "no_compilation_database",
+  "no_vendor_directory",
+  "vendor_without_reference",
+  "php_parser_conflict",
+  "no_build_root",
+  "build_failed",
+  "no_semanticdb",
+  "kotlin_compiler_incompatible",
+  "no_package",
+  "pubspec_unreadable",
+  "index_failed",
+  "no_module",
+  "symlink_outside_checkout",
+  "timeout",
+] as const
+
+type SkipReason = (typeof SKIP_REASONS)[number]
 
 /**
- * A clean skip: the indexer cannot index this checkout (or this root), and it
- * is not a failure. `root` is present when the skip is about one root.
+ * Why a skip leaves code with no index, in words that a user can act on, or
+ * null when the skip is clean: there is nothing to index. A skip with a gap
+ * is still no failure (the phase succeeds, and the SCIP alert stays quiet),
+ * but its phase gives an `issue`, so the repository is
+ * `complete_with_issues` and shows the gap (CTX-1929).
+ */
+const SKIP_GAPS: Record<SkipReason, string | null> = {
+  no_build_root: null,
+  no_package: null,
+  no_module: null,
+  // The sandbox cannot run scip-dotnet: its build host needs a socket.
+  sandbox_unsupported: null,
+  // A refusal for safety, not a missing build (ADR-078, decision 3).
+  symlink_outside_checkout: null,
+  build_failed: "The build failed",
+  no_compilation_database:
+    "The repository has no compile_commands.json file at its root, which scip-clang needs",
+  no_semanticdb:
+    "The build gave no compiler output for scip-java, which can happen when the build sets its own compiler options",
+  kotlin_compiler_incompatible:
+    "scip-java does not support the Kotlin compiler version of the build",
+  pubspec_unreadable: "A pubspec.yaml file does not parse",
+  index_failed:
+    "scip_dart could not index the package with only the packages of the repository, because indexers download no packages",
+  no_vendor_directory:
+    "The repository has no vendor folder, and indexers download no dependencies",
+  vendor_without_reference:
+    "The vendor folder was installed outside git, so scip-php cannot index it",
+  php_parser_conflict:
+    "The vendor folder has nikic/php-parser 5, which scip-php cannot run with",
+  timeout: "The indexer did not end in its time limit",
+}
+
+/**
+ * The gap of a skip (`SKIP_GAPS`). A Java build that cannot download its
+ * plugins or dependencies says so: each indexer runs with no network
+ * (ADR-079), so most Maven and Gradle builds stop there.
+ */
+function skipGap(reason: SkipReason, error: unknown): string | null {
+  if (
+    reason === "build_failed" &&
+    /could not (?:be )?resolve|could not transfer|could not GET|UnknownHostException|unknown host|offline mode|Non-resolvable/i.test(
+      errorMessage(error),
+    )
+  )
+    return "The build cannot download its plugins or dependencies, because indexers run with no network"
+  return SKIP_GAPS[reason]
+}
+
+/**
+ * A skip: the indexer cannot index this checkout (or this root), and it is
+ * not a failure. `root` is present when the skip is about one root.
  */
 function skipIndexer(
   input: { indexerId: ScipIndexerId; root?: string },
@@ -933,9 +1121,7 @@ function skipIndexer(
 async function phpSkipReason(
   checkoutPath: string,
 ): Promise<SkipReason | undefined> {
-  const hasAutoload = await stat(join(checkoutPath, "vendor/autoload.php"))
-    .then((stats) => stats.isFile())
-    .catch(() => false)
+  const hasAutoload = await isCheckoutFile(checkoutPath, "vendor/autoload.php")
   const installed = hasAutoload
     ? await readContainedFile(
         checkoutPath,
@@ -1018,7 +1204,7 @@ async function runRustIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const { roots, unreadable } = await findCargoRoots(input.checkoutPath)
   const configPath = join(
     dirname(input.shardPath),
@@ -1072,10 +1258,11 @@ async function runRustIndexer(input: {
 
 /**
  * Run scip-java in each Maven or Gradle root (`findJavaRoots`). A root that
- * does not build is a clean skip (no network, missing dependencies, a
+ * does not build is a skip with a gap (no network, missing dependencies, a
  * Kotlin compiler that the scip-java plugin does not support, or a build
- * that ignores the compiler flags of scip-java and gives no SemanticDB). A
- * root that does not fit in memory is a failure.
+ * that ignores the compiler flags of scip-java and gives no SemanticDB): the
+ * phase succeeds, and its issue names the cause. A checkout with no root is
+ * a clean skip. A root that does not fit in memory is a failure.
  */
 async function runJavaIndexer(input: {
   orgId: string
@@ -1083,12 +1270,12 @@ async function runJavaIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const roots = await findJavaRoots(input.checkoutPath)
   if (roots.length === 0) {
     skipIndexer({ indexerId: "java" }, "no_build_root")
     await writeEmptyShard(input.shardPath)
-    return {}
+    return { skipped: "no_build_root" }
   }
   return runRootIndexer({
     ...input,
@@ -1127,8 +1314,8 @@ async function runJavaIndexer(input: {
  * package config, and `dart pub get` downloads. So the run writes one that
  * names only the packages of the checkout (`writeDartPackageConfigs`), and
  * removes it afterwards. References into other packages are not resolved.
- * A package that scip_dart cannot index then, a pubspec that does not parse,
- * and a checkout with no package are clean skips.
+ * A package that scip_dart cannot index then and a pubspec that does not
+ * parse are skips with a gap. A checkout with no package is a clean skip.
  */
 async function runDartIndexer(input: {
   orgId: string
@@ -1136,15 +1323,12 @@ async function runDartIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const { packages, unreadable } = await findDartPackages(input.checkoutPath)
-  for (const root of unreadable) {
-    skipIndexer({ indexerId: "dart", root }, "pubspec_unreadable")
-  }
-  if (packages.length === 0) {
+  if (packages.length === 0 && unreadable.length === 0) {
     skipIndexer({ indexerId: "dart" }, "no_package")
     await writeEmptyShard(input.shardPath)
-    return {}
+    return { skipped: "no_package" }
   }
   const cleanup = await writeDartPackageConfigs(input.checkoutPath, packages)
   try {
@@ -1152,6 +1336,10 @@ async function runDartIndexer(input: {
       ...input,
       indexerId: "dart",
       roots: packages.map(({ dir }) => dir),
+      skipped: unreadable.map((root) => ({
+        root,
+        reason: "pubspec_unreadable" as const,
+      })),
       issueLabel: "Dart code intelligence",
       rootsLabel: "packages",
       runIn: (root) => ({ dir: root }),
@@ -1194,12 +1382,12 @@ async function runGoIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const runs = await findGoRuns(input.checkoutPath)
   if (runs.length === 0) {
     skipIndexer({ indexerId: "go" }, "no_module")
     await writeEmptyShard(input.shardPath)
-    return {}
+    return { skipped: "no_module" }
   }
   const workspaceOf = new Map(runs.map((run) => [run.module, run.workspace]))
   const runDir = (module: string) => workspaceOf.get(module) ?? module
@@ -1244,7 +1432,8 @@ type RootOutcome =
  * or a build file when `runIn` gives its folder) in its own indexer process,
  * then merge the shards with the folder as the path prefix. A root that fails gives an `issue`, and the other roots
  * continue; when all roots fail, the run fails. A root with a `skipReason`
- * is a clean skip. When no root indexed and none failed, the shard is empty.
+ * (or in `skipped`) is a skip, and its gap (`skipGap`) goes into the `issue`
+ * too. When no root indexed and none failed, the shard is empty.
  * A root whose first run does not fit in memory runs again with
  * `withoutDependenciesArgv`, when the indexer has one; then the roots event
  * counts it in `withoutDependencies` and `rootsWithoutDependencies`.
@@ -1259,6 +1448,8 @@ async function runRootIndexer(input: {
   roots: readonly string[]
   /** Roots whose build file does not parse: failures. */
   unreadable?: ReadonlyArray<{ root: string; error: unknown }>
+  /** Roots that skip before a run, with the reason of each. */
+  skipped?: ReadonlyArray<{ root: string; reason: SkipReason }>
   issueLabel: string
   rootsLabel: string
   /**
@@ -1282,13 +1473,24 @@ async function runRootIndexer(input: {
    */
   withoutDependenciesArgv?: (root: string, shard: string) => string[]
   skipReason?: (error: unknown) => SkipReason | undefined
-}): Promise<{ issue?: string }> {
+}): Promise<ScipRunResult> {
   const shards: string[] = []
   const failed = [...(input.unreadable ?? [])]
-  let skipped = 0
+  let skippedCount = 0
+  // The skipped roots with a gap (`skipGap`), each with its cause.
+  const gaps: { root: string; gap: string }[] = []
+  const skips: { root: string; reason: SkipReason }[] = []
+  const skip = (root: string, reason: SkipReason, error?: unknown) => {
+    skippedCount += 1
+    skips.push({ root, reason })
+    skipIndexer({ indexerId: input.indexerId, root }, reason, error)
+    const gap = skipGap(reason, error)
+    if (gap) gaps.push({ root, gap })
+  }
   const rootsWithoutDependencies: string[] = []
   await rm(input.shardPath, { force: true })
   try {
+    for (const { root, reason } of input.skipped ?? []) skip(root, reason)
     for (const root of input.roots) {
       const shard = join(
         dirname(input.shardPath),
@@ -1300,14 +1502,7 @@ async function runRootIndexer(input: {
         if (outcome.withoutDependencies) rootsWithoutDependencies.push(root)
       } else if (outcome.status === "failed")
         failed.push({ root, error: outcome.error })
-      else {
-        skipped += 1
-        skipIndexer(
-          { indexerId: input.indexerId, root },
-          outcome.reason,
-          outcome.error,
-        )
-      }
+      else skip(root, outcome.reason, outcome.error)
     }
     for (const { root, error } of failed) {
       tryEmitIndexEvent(
@@ -1318,11 +1513,14 @@ async function runRootIndexer(input: {
         },
       )
     }
-    const total = input.roots.length + (input.unreadable?.length ?? 0)
+    const total =
+      input.roots.length +
+      (input.unreadable?.length ?? 0) +
+      (input.skipped?.length ?? 0)
     tryEmitIndexEvent(`codesearch.index.scip.${input.indexerId}_roots`, {
       roots: total,
       indexed: shards.length,
-      skipped,
+      skipped: skippedCount,
       ...(input.withoutDependenciesArgv
         ? {
             withoutDependencies: rootsWithoutDependencies.length,
@@ -1336,22 +1534,30 @@ async function runRootIndexer(input: {
     })
 
     if (shards.length === 0 && failed[0]) throw failed[0].error
-    if (shards.length === 0) {
-      await writeEmptyShard(input.shardPath)
-      return {}
-    }
+    if (shards.length === 0) await writeEmptyShard(input.shardPath)
     // One shard moves into place, so that the service does not read it.
-    if (shards.length === 1) {
+    else if (shards.length === 1)
       await rename(shards[0] as string, input.shardPath)
-    } else {
+    else {
       await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
       await verifyShard(input.indexerId, input.shardPath)
     }
-    if (failed.length === 0) return {}
-    const names = failed.slice(0, 3).map(({ root }) => root || ".")
-    const more = failed.length > 3 ? ` and ${failed.length - 3} more` : ""
+    // In the order of the root names, not of the folder walk of the host, so
+    // that the issue text is the same on each host.
+    const byRoot = (a: { root: string }, b: { root: string }) =>
+      a.root < b.root ? -1 : a.root > b.root ? 1 : 0
+    const skipped =
+      shards.length === 0 ? [...skips].sort(byRoot)[0]?.reason : undefined
+    const missing = [...failed, ...gaps].map(({ root }) => root || ".").sort()
+    if (missing.length === 0) return skipped ? { skipped } : {}
+    const names = missing.slice(0, 3)
+    const more = missing.length > 3 ? ` and ${missing.length - 3} more` : ""
+    const causes = [
+      ...new Set([...gaps].sort(byRoot).map(({ gap }) => ` ${gap}.`)),
+    ].join("")
     return {
-      issue: `${input.issueLabel} is incomplete: ${failed.length} of ${total} ${input.rootsLabel} could not be indexed (${names.join(", ")}${more})`,
+      issue: `${input.issueLabel} is incomplete: ${missing.length} of ${total} ${input.rootsLabel} could not be indexed (${names.join(", ")}${more})${causes ? `.${causes}` : ""}`,
+      ...(skipped ? { skipped } : {}),
     }
   } catch (error) {
     await removeFileBestEffort(input.shardPath)
@@ -1414,7 +1620,10 @@ async function indexRoot(
           return { status: "indexed", withoutDependencies }
         } catch (error) {
           await removeFileBestEffort(input.shard)
-          const reason = input.skipReason?.(error)
+          const reason =
+            error instanceof ScipJobTimeoutError
+              ? "timeout"
+              : input.skipReason?.(error)
           if (reason) {
             span.setAttribute("scip.outcome", "skipped")
             return { status: "skipped", reason, error }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { constants, type Dirent } from "node:fs"
 import {
   type FileHandle,
+  lstat,
   mkdir,
   open,
   readdir,
@@ -35,7 +36,7 @@ export const DEFAULT_CHECKOUT_KEY = "default"
 
 /**
  * Each repository has one shared bare clone. Each checkout key is a git
- * worktree of that clone at `checkouts/<key>`, so the readers (Zoekt, SCIP,
+ * worktree of that clone at `checkouts/<name>` (`checkoutFolderName`), so the readers (Zoekt, SCIP,
  * file reads) keep their paths. Only the shared clone fetches, deepens, or
  * unshallows.
  */
@@ -51,13 +52,29 @@ export function repoCheckoutsDir(orgId: string, repoId: string): string {
   }).checkouts
 }
 
+/**
+ * The name in `checkouts/` of a checkout key: the key with each `:` replaced
+ * by `-` (`rev:<sha>` is `rev-<sha>`). Java splits a classpath at each `:`,
+ * so a build fails when a classpath entry is below a folder with a `:` in
+ * its name (CTX-1929). A key with another character than a letter, a digit,
+ * `_` or `:` throws, so that the name has no path or classpath separator, no
+ * `.` (the `.scip` files of a key start with its name and a `.`), and no
+ * two keys have the same name. Only the folder name changes: tokens, routes,
+ * Zoekt names and store keys use the key.
+ */
+export function checkoutFolderName(checkoutKey: string): string {
+  if (!/^[A-Za-z0-9_:]+$/.test(checkoutKey))
+    throw new Error("Checkout key is not a safe folder name")
+  return checkoutKey.replaceAll(":", "-")
+}
+
 /** Git working tree for a given ref checkout. */
 export function repoCheckoutPath(
   orgId: string,
   repoId: string,
   checkoutKey: string = DEFAULT_CHECKOUT_KEY,
 ): string {
-  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutKey}`
+  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutFolderName(checkoutKey)}`
 }
 
 /** Merged SCIP index beside the checkout directory (sibling `.scip` file). */
@@ -66,7 +83,7 @@ export function scipIndexPath(
   repoId: string,
   checkoutKey: string = DEFAULT_CHECKOUT_KEY,
 ): string {
-  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutKey}.scip`
+  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutFolderName(checkoutKey)}.scip`
 }
 
 /** Language-specific SCIP shard beside the checkout directory. */
@@ -76,7 +93,7 @@ export function scipLangShardPath(
   langId: string,
   checkoutKey: string = DEFAULT_CHECKOUT_KEY,
 ): string {
-  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutKey}.${langId}.scip`
+  return `${repoCheckoutsDir(orgId, repoId)}/${checkoutFolderName(checkoutKey)}.${langId}.scip`
 }
 
 /** True when a repo-relative path has a `.git` segment, in any letter case. */
@@ -178,6 +195,20 @@ export async function inCheckoutFolder<T>(
   } finally {
     await handle.close()
   }
+}
+
+/**
+ * Whether `relativePath` is a regular file of the checkout: `lstat` in its
+ * contained folder ({@link inCheckoutFolder}), so no symlink of the
+ * repository is followed out of the checkout. A missing file is not one.
+ */
+export async function isCheckoutFile(
+  checkoutPath: string,
+  relativePath: string,
+): Promise<boolean> {
+  return inCheckoutFolder(checkoutPath, dirname(relativePath), async (dir) =>
+    (await lstat(join(dir, basename(relativePath)))).isFile(),
+  ).catch(() => false)
 }
 
 /** A refusal of {@link inCheckoutFolder}, or a missing folder: nothing to change. */

@@ -143,7 +143,9 @@ rg -i "keyword" .ai/memory --glob '*.md' --glob '!events/**'
 ## Write / promote
 
 - Host hooks only append **candidates** under \`.ai/memory/events/\` (gitignored). No hook asks you to review them.
-- Review the candidates only when the user asks: run \`npx -y ctxpipe memory capture summary\`.
+- Review the candidates only when the user asks: run \`npx -y ctxpipe memory capture digest\`. It prints each open candidate as one ready line.
+- Review each line yourself, and never ask the person about it. Promote a line only when its quote states a lasting rule by the repository's ADRs and the person's earlier answers; otherwise dismiss it. Write the promoted text from the quote, not from the rule.
+- A personal line goes as one short line to the user instructions file that it names, never to \`.ai/memory\`. In your report, list each line that you added to that file.
 - Promote a **lesson** only if it is a **lasting, cross-session convention** the user (or a clear product decision) would still want months later.
 - **Dismiss** hook candidates that are: library/API docs, compiler/test output, grep/search payloads, or echoes of Markdown we just wrote.
 - Implementation / this-PR polish belongs in the PR or an ADR, not \`lessons-learned.md\`.

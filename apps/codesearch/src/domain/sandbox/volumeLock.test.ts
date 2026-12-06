@@ -1,12 +1,16 @@
+import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createVolumeLock } from "./volumeLock.js"
 
-// `flock` is a Linux tool, so this file runs in the codesearch image lane.
+// `flock` is a Linux tool, so this file runs in the codesearch image lane. It
+// runs under Bun, as codesearch does in production: the descriptor rules of
+// the lock depend on the runtime.
 
 let base = ""
 
@@ -18,16 +22,12 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true })
 })
 
-const failOnLost = (reason: string) => {
-  throw new Error(reason)
-}
-
 describe("the volume lock", () => {
   it("refuses a lock path that is a symlink or a folder, and does not follow it", async () => {
     const path = join(base, ".codesearch-lock")
     const target = join(base, "local.lock")
     await symlink(target, path)
-    const lock = createVolumeLock(path, failOnLost)
+    const lock = createVolumeLock(path)
     await expect(lock.lock()).rejects.toThrow("is not a regular file")
     await expect(readFile(target)).rejects.toThrow()
     await rm(path)
@@ -37,8 +37,8 @@ describe("the volume lock", () => {
 
   it("lets one task hold the data volume at a time", async () => {
     const path = join(base, ".codesearch-lock")
-    const first = createVolumeLock(path, failOnLost)
-    const second = createVolumeLock(path, failOnLost)
+    const first = createVolumeLock(path)
+    const second = createVolumeLock(path)
     await first.lock()
 
     let secondLocked = false
@@ -52,24 +52,66 @@ describe("the volume lock", () => {
     await second.unlock()
   })
 
-  it("reports a lost lock", async () => {
+  it("keeps the lock until its holder releases it, also when a flock process ends", async () => {
     const path = join(base, ".codesearch-lock")
-    const lost: string[] = []
-    const lock = createVolumeLock(path, (reason) => lost.push(reason))
-    await lock.lock()
-    // The holder is a child of this process; end it as a crash would.
+    const first = createVolumeLock(path)
+    const second = createVolumeLock(path)
+    await first.lock()
+    // End each flock process of this process, as a crash or the OOM killer
+    // would: the lock belongs to the holder, not to such a process.
     const children = await readFile(
       `/proc/${process.pid}/task/${process.pid}/children`,
       "utf8",
-    )
-    const holder = []
-    for (const pid of children.trim().split(/\s+/).map(Number))
-      if ((await readFile(`/proc/${pid}/comm`, "utf8")).trim() === "flock")
-        holder.push(pid)
-    expect(holder).toHaveLength(1)
-    process.kill(holder[0] as number, "SIGKILL")
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    ).catch(() => "")
+    for (const pid of children.trim().split(/\s+/).filter(Boolean).map(Number))
+      if (
+        (await readFile(`/proc/${pid}/comm`, "utf8").catch(() => "")).trim() ===
+        "flock"
+      )
+        process.kill(pid, "SIGKILL")
 
-    expect(lost).toEqual([expect.stringContaining("ended")])
+    let secondLocked = false
+    const waiting = second.lock().then(() => (secondLocked = true))
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(secondLocked).toBe(false)
+
+    await first.unlock()
+    await waiting
+    expect(secondLocked).toBe(true)
+    await second.unlock()
+  })
+
+  it("keeps the lock after a garbage collection, when the caller keeps no reference", async () => {
+    const path = join(base, ".codesearch-lock")
+    // A guard against a lock that the garbage collector can free (a
+    // `FileHandle`): no reference to the lock stays, so nothing can unlock
+    // it. Its descriptor stays open until this worker ends.
+    await createVolumeLock(path).lock()
+    for (let round = 0; round < 3; round += 1) {
+      Bun.gc(true)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+
+    // A one-shot probe, so no waiting process stays: `flock --nonblock` ends
+    // with exit 1 while the lock is held.
+    await expect(
+      promisify(execFile)("flock", ["--nonblock", "--exclusive", path, "true"]),
+    ).rejects.toMatchObject({ code: 1 })
+  })
+
+  it("gives the descriptor of the lock to no later child of the holder", async () => {
+    const path = join(base, ".codesearch-lock")
+    const lock = createVolumeLock(path)
+    await lock.lock()
+    try {
+      const { stdout } = await promisify(execFile)("sh", [
+        "-c",
+        // ls has the descriptors that the child of the holder gave it.
+        "ls -l /proc/self/fd/",
+      ])
+      expect(stdout).not.toContain(path)
+    } finally {
+      await lock.unlock()
+    }
   })
 })

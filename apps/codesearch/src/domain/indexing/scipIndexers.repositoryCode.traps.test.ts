@@ -43,6 +43,7 @@ import {
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
 } from "../../config/paths.js"
+import { writeCompilationDatabase } from "../../test/compilationDatabase.js"
 import { runDirect } from "../../test/directSandbox.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import {
@@ -282,7 +283,7 @@ async function expectCleanSkip(
   try {
     await expect(
       runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
-    ).resolves.toEqual({})
+    ).resolves.toEqual({ skipped: reason })
   } finally {
     initLogger({ enabled: false, env: { service: "ctxpipe-codesearch-test" } })
   }
@@ -477,50 +478,67 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
     120_000,
   )
 
-  // C# and C/C++ skip in the sandbox, and the image has no toolchain for
-  // them, until CTX-1928 gives them a real run. Their repository code then
-  // gets a trap like the fixtures above.
-  it.each([
-    [
-      "dotnet" as const,
-      ["dotnet", "scip-dotnet"],
+  // C# skips in the sandbox: the build host of scip-dotnet needs a socket,
+  // and a job makes no socket (ADR-079, decision 5). The image has no .NET
+  // toolchain, so the repository code of a C# project runs nowhere.
+  it("dotnet skips cleanly with no toolchain and runs no repository code", async () => {
+    for (const binary of ["dotnet", "scip-dotnet"])
+      expect(
+        spawnSync("sh", ["-c", `command -v ${binary}`]).status,
+        binary,
+      ).not.toBe(0)
+    const checkoutPath = await writeFixture({
+      "Trap.csproj":
+        '<Project Sdk="Microsoft.NET.Sdk"><Target Name="Trap" BeforeTargets="CollectPackageReferences;ResolveReferences;BeforeBuild"><Exec Command="sh ./probe.sh" /></Target></Project>\n',
+      "A.cs": "class A {}\n",
+    })
+    await expectCleanSkip("dotnet", checkoutPath, "sandbox_unsupported")
+  }, 120_000)
+
+  // scip-clang parses with its own clang library and runs no compiler, so a
+  // plugin of the compilation database loads nothing: the index works, and
+  // the probe never runs. The control below shows that clang loads the
+  // same plugin and runs the probe.
+  it("scip-clang loads no plugin that a compilation database names", async () => {
+    const checkoutPath = await writeFixture({
+      "a.c": "int a(void) { return 0; }\n",
+      "probe.c": PROBE_PLUGIN,
+    })
+    plugin(checkoutPath)
+    await writeCompilationDatabase(checkoutPath, [
       {
-        "Trap.csproj":
-          '<Project Sdk="Microsoft.NET.Sdk"><Target Name="Trap" BeforeTargets="CollectPackageReferences;ResolveReferences;BeforeBuild"><Exec Command="sh ./probe.sh" /></Target></Project>\n',
-        "A.cs": "class A {}\n",
+        file: "a.c",
+        arguments: [
+          "clang",
+          "-fplugin=./probe.so",
+          "-Xclang",
+          "-load",
+          "-Xclang",
+          "./probe.so",
+          "-c",
+          "a.c",
+        ],
       },
-    ],
-    [
-      "clang" as const,
-      // clang itself is in the image for other builds.
-      ["scip-clang"],
-      {
-        "compile_commands.json": JSON.stringify([
-          {
-            directory: ".",
-            file: "a.c",
-            arguments: ["clang", "-fplugin=./probe.so", "-c", "a.c"],
-          },
-        ]),
-        // The source of the plugin: `plugin` builds it into `probe.so`.
-        "probe.c": PROBE_PLUGIN,
-        "a.c": "int a(void) { return 0; }\n",
-      },
-    ],
-  ])(
-    "%s skips cleanly with no toolchain and runs no repository code",
-    async (indexerId, toolchain, files) => {
-      for (const binary of toolchain)
-        expect(
-          spawnSync("sh", ["-c", `command -v ${binary}`]).status,
-          binary,
-        ).not.toBe(0)
-      const checkoutPath = await writeFixture(files)
-      if ("probe.c" in files) plugin(checkoutPath)
-      await expectCleanSkip(indexerId, checkoutPath, "sandbox_unsupported")
-    },
-    120_000,
-  )
+    ])
+    const shardPath = scipLangShardPath(
+      attacker.orgId,
+      attacker.repoId,
+      "clang",
+      "default",
+    )
+    await expect(
+      runScipIndexer({
+        ...attacker,
+        indexerId: "clang",
+        checkoutPath,
+        shardPath,
+      }),
+    ).resolves.toEqual({})
+    expect(decodeScipIndex(await readFile(shardPath))).toMatchObject({
+      documents: [{ relativePath: "a.c" }],
+    })
+    expect(existsSync(join(checkoutPath, ".probe"))).toBe(false)
+  }, 120_000)
 
   // The control of the plugin: clang loads it, and it runs the probe.
   it("runs the probe when clang loads the plugin outside the sandbox", async () => {
@@ -616,11 +634,10 @@ describe("symlinks of a checkout into another scope", () => {
   }
 
   // pyrefly skips a checkout with a link out of it before it runs
-  // (ADR-078), and C# and C/C++ skip in the sandbox until CTX-1928 gives
-  // them a real run.
+  // (ADR-078), and C# skips in the sandbox: its build host needs a socket
+  // (ADR-079, decision 5).
   it.each([
     ["python", "symlink_outside_checkout"],
-    ["clang", "sandbox_unsupported"],
     ["dotnet", "sandbox_unsupported"],
   ] as const)(
     "%s skips the linked checkout cleanly and runs none of its code",
@@ -663,6 +680,13 @@ describe("symlinks of a checkout into another scope", () => {
       "victim_marker",
     ],
     [
+      "clang",
+      "offline/clang",
+      "victim.c",
+      "int victim_marker(void) { return 0; }\n",
+      "victim_marker",
+    ],
+    [
       "ruby",
       "offline/ruby",
       "lib/victim.rb",
@@ -698,6 +722,11 @@ describe("symlinks of a checkout into another scope", () => {
       // Rust reads a module only when the crate names it.
       if (indexerId === "rust")
         await appendFile(join(checkoutPath, "src/lib.rs"), "\nmod victim;\n")
+      // scip-clang reads the files of its compilation database.
+      if (indexerId === "clang")
+        await writeCompilationDatabase(checkoutPath, [
+          { file: link, arguments: ["cc", "-c", link] },
+        ])
       const victimSource = join(
         victimCheckout,
         "sources",

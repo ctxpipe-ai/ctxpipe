@@ -3,8 +3,9 @@
 # The language SDKs are copied from their official images and release binaries
 # are downloaded in isolated stages. This keeps package-manager build caches
 # separate from application dependencies. The image builds for linux/amd64 and
-# linux/arm64. It has no .NET SDK, scip-dotnet or scip-clang: C# and C/C++
-# give the clean skip sandbox_unsupported until CTX-1928 (ADR-079). Upstream
+# linux/arm64. It has no .NET SDK or scip-dotnet: the MSBuild build host of
+# scip-dotnet needs a UNIX socket, and a job of the checkout sandbox makes no
+# socket, so C# gives the clean skip sandbox_unsupported (ADR-079). Upstream
 # publishes scip-clang and scip-ruby only for x86_64. Thus
 # apps/codesearch/indexers/Dockerfile builds both for each platform, with
 # scip-tsrs (packages/scip-tsrs), and release-assets.txt pins the release of
@@ -100,6 +101,7 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
   && tar -xzf "pyrefly-${TARGETARCH}.tar.gz" -C /out pyrefly \
   && cp scip-java /out/ \
   && gzip -dc "rust-analyzer-${TARGETARCH}.gz" > /out/rust-analyzer \
+  && cp "scip-clang-${TARGETARCH}" /out/scip-clang \
   && cp "scip-ruby-${TARGETARCH}" /out/scip-ruby \
   && cp "scip-tsrs-${TARGETARCH}" /out/scip-tsrs \
   && tar -xzf "versitygw-${TARGETARCH}.tar.gz" -C /test-out --strip-components=1 --wildcards '*/versitygw' \
@@ -222,9 +224,9 @@ RUN ln -s /usr/share/maven/bin/mvn /usr/local/bin/mvn \
     go node npm python3 javac mvn rustc cargo clang ruby dart php \
     scip-go scip-typescript pyrefly scip-java \
     scip_dart scip-php debian-lsp rust-analyzer ast-grep scip \
-    scip-ruby scip-tsrs; \
+    scip-clang scip-ruby scip-tsrs; \
     do command -v "${binary}"; done \
-  && scip-ruby --version && pyrefly --version \
+  && scip-clang --version && scip-ruby --version && pyrefly --version \
   && rustc --version \
   && ! command -v src \
   && ! command -v sourcegraph-cli
@@ -251,6 +253,12 @@ ENV NODE_EXTRA_CA_CERTS=/app/apps/backend/certs/rds-global-bundle.pem
 COPY apps/codesearch/start.sh /start.sh
 RUN chmod +x /start.sh
 
+# The user of the runner of an index run in its isolated sandbox (ADR-081,
+# decision 2). The index task definition runs the image as this uid, with
+# no capability: `bun apps/codesearch/src/domain/indexSandbox/main.ts`.
+RUN useradd --system --uid 10001 --user-group --no-create-home \
+    --home-dir /nonexistent --shell /usr/sbin/nologin index-runner
+
 RUN mkdir -p /data/zoekt-index /data/repo-cache
 
 EXPOSE 3001
@@ -263,6 +271,15 @@ FROM runtime AS test
 ENV NODE_ENV=development
 # The S3-compatible server of the shard store tests (src/test/s3Server.ts).
 COPY --from=release-tools /test-out/versitygw /usr/local/bin/versitygw
+# The Maven repository of the real Java build test (CTX-1929). The tests run
+# with no network, as the indexers do, so this build step indexes the fixture
+# once with network, and keeps only what its Maven run got. The test copies
+# it into the Maven home of its indexer run.
+COPY apps/codesearch/test/fixtures/scip-java-maven /tmp/maven-seed
+RUN cd /tmp/maven-seed \
+  && JAVA_TOOL_OPTIONS=-Duser.home=/opt/maven-seed scip-java index --output /tmp/maven-seed.scip \
+  && test -d /opt/maven-seed/.m2/repository \
+  && rm -rf /tmp/maven-seed /tmp/maven-seed.scip
 RUN npm install -g pnpm@11.28.13
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./

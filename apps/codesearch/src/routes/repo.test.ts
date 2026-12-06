@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, renameSync } from "node:fs"
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import {
   mkdir,
   mkdtemp,
@@ -53,6 +53,10 @@ vi.mock("../domain/repositories/service.js", () => ({
 
 import { repositoryScopeDir } from "../config/paths.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
+import {
+  checkoutFolderName,
+  repoCheckoutPath,
+} from "../domain/repositories/paths.js"
 import {
   zoektRepositoryName,
   zoektShardFilePrefix,
@@ -396,9 +400,9 @@ describe("GET /{repoId}/tree", () => {
     // The token of an ingestion run needs the row in its organization too.
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "list-tree-route-"))
-    checkoutDir = join(
-      repositoryScopeDir("org_mock123", "repo_abcdef27"),
-      "checkouts",
+    checkoutDir = repoCheckoutPath(
+      "org_mock123",
+      "repo_abcdef27",
       `rev:${"a".repeat(40)}`,
     )
   })
@@ -891,17 +895,16 @@ describe("POST /{repoId}/checkouts/delete", () => {
       zoektRepositoryName({ orgId: ORG, repoId: REPO, checkoutKey }),
     )}v16.00000.zoekt`
 
+  // The folder of a key in `checkouts/` (the production name), and a file
+  // beside it.
+  const at = (checkoutKey: string, suffix = "") =>
+    join(checkoutsDir, `${checkoutFolderName(checkoutKey)}${suffix}`)
+
   async function writeCheckout(checkoutKey: string) {
-    await mkdir(join(checkoutsDir, checkoutKey, "src"), { recursive: true })
-    await writeFile(
-      join(checkoutsDir, checkoutKey, "src", "a.ts"),
-      "x".repeat(100),
-    )
-    await writeFile(join(checkoutsDir, `${checkoutKey}.scip`), "s".repeat(10))
-    await writeFile(
-      join(checkoutsDir, `${checkoutKey}.go.scip`),
-      "g".repeat(10),
-    )
+    await mkdir(join(at(checkoutKey), "src"), { recursive: true })
+    await writeFile(join(at(checkoutKey), "src", "a.ts"), "x".repeat(100))
+    await writeFile(at(checkoutKey, ".scip"), "s".repeat(10))
+    await writeFile(at(checkoutKey, ".go.scip"), "g".repeat(10))
     await writeFile(join(coldDir, shardName(checkoutKey)), "z".repeat(1000))
   }
 
@@ -966,9 +969,9 @@ describe("POST /{repoId}/checkouts/delete", () => {
         "default",
         "default.go.scip",
         "default.scip",
-        published,
-        `${published}.go.scip`,
-        `${published}.scip`,
+        checkoutFolderName(published),
+        `${checkoutFolderName(published)}.go.scip`,
+        `${checkoutFolderName(published)}.scip`,
       ].sort(),
     )
     expect((await readdir(coldDir)).sort()).toEqual(
@@ -988,7 +991,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
       deleted: [],
       skipped: [{ checkoutKey: old, reason: "recent" }],
     })
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
     expect(await exists(join(coldDir, shardName(old)))).toBe(true)
   })
 
@@ -1005,7 +1008,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
       deleted: [{ checkoutKey: old }],
       skipped: [],
     })
-    expect(await exists(join(checkoutsDir, old))).toBe(false)
+    expect(await exists(at(old))).toBe(false)
   })
 
   it("keeps the key of an ended run when a run used it after the run ended", async () => {
@@ -1021,7 +1024,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
       deleted: [],
       skipped: [{ checkoutKey: old, reason: "recent" }],
     })
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
   })
 
   it("keeps the files of a longer key and of a repository whose id starts with this id", async () => {
@@ -1029,27 +1032,25 @@ describe("POST /{repoId}/checkouts/delete", () => {
     // repo_abcdef27.
     const longKey = `rev:${"b".repeat(64)}`
     const otherRepo = `${REPO}1`
-    await mkdir(join(checkoutsDir, longKey), { recursive: true })
-    await writeFile(join(checkoutsDir, `${longKey}.scip`), "s")
+    await mkdir(at(longKey), { recursive: true })
+    await writeFile(at(longKey, ".scip"), "s")
     await writeFile(join(coldDir, shardName(longKey)), "z")
     const otherShard = `${zoektShardFilePrefix(
       zoektRepositoryName({ orgId: ORG, repoId: otherRepo, checkoutKey: old }),
     )}v16.00000.zoekt`
-    await mkdir(join(repositoryScopeDir(ORG, otherRepo), "checkouts", old), {
-      recursive: true,
-    })
+    await mkdir(repoCheckoutPath(ORG, otherRepo, old), { recursive: true })
     await writeFile(join(coldDir, otherShard), "z")
 
     const res = await deleteKeys([old])
 
     expect(await res.json()).toMatchObject({ deleted: [{ checkoutKey: old }] })
-    expect(await exists(join(checkoutsDir, old))).toBe(false)
+    expect(await exists(at(old))).toBe(false)
     expect(await exists(join(coldDir, shardName(old)))).toBe(false)
     for (const path of [
-      join(checkoutsDir, longKey),
-      join(checkoutsDir, `${longKey}.scip`),
+      at(longKey),
+      at(longKey, ".scip"),
       join(coldDir, shardName(longKey)),
-      join(repositoryScopeDir(ORG, otherRepo), "checkouts", old),
+      repoCheckoutPath(ORG, otherRepo, old),
       join(coldDir, otherShard),
     ])
       expect(await exists(path)).toBe(true)
@@ -1064,7 +1065,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
       deleted: [],
       skipped: [{ checkoutKey: old, reason: "not_found" }],
     })
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
   })
 
   it("deletes nothing while an index job holds the repository", async () => {
@@ -1079,7 +1080,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
     await held
 
     expect(res.status).toBe(409)
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
     expect(await exists(join(coldDir, shardName(old)))).toBe(true)
   })
 
@@ -1094,14 +1095,14 @@ describe("POST /{repoId}/checkouts/delete", () => {
       const res = await deleteKeys([key])
       expect(res.status).toBe(400)
     }
-    expect(await exists(join(checkoutsDir, "default"))).toBe(true)
+    expect(await exists(at("default"))).toBe(true)
   })
 
   it("refuses a caller that has no collection token for the repository", async () => {
     const res = await deleteKeys([old], `repo-purge:${REPO}`)
 
     expect(res.status).toBe(403)
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
   })
 })
 
@@ -1143,13 +1144,15 @@ describe("Workspace token reads", () => {
       repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
     )
-    await mkdir(join(checkouts, published), { recursive: true })
-    await writeFile(join(checkouts, published, "a.txt"), "published\n")
-    await mkdir(join(checkouts, `ws:ws_alpha:${pinned}`), { recursive: true })
-    await writeFile(
-      join(checkouts, `ws:ws_alpha:${pinned}`, "a.txt"),
-      "workspace copy\n",
+    const publishedDir = join(checkouts, checkoutFolderName(published))
+    await mkdir(publishedDir, { recursive: true })
+    await writeFile(join(publishedDir, "a.txt"), "published\n")
+    const pinnedDir = join(
+      checkouts,
+      checkoutFolderName(`ws:ws_alpha:${pinned}`),
     )
+    await mkdir(pinnedDir, { recursive: true })
+    await writeFile(join(pinnedDir, "a.txt"), "workspace copy\n")
   })
 
   it("reads the published checkout of a linked repository, not the pinned copy", async () => {
@@ -1181,5 +1184,49 @@ describe("Workspace token reads", () => {
     )
     expect(res.status).toBe(403)
     expect(getIndexableRepositoryMock).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /{repoId}/index, a failed run", () => {
+  it("answers with no path in the data of codesearch", async () => {
+    getIndexableRepositoryMock.mockResolvedValue({
+      ...MOCK_REPO,
+      name: "ctxpipe",
+      zoektRepoId: 7,
+    })
+    // A file where the scope folder of the repository goes: the clone fails
+    // with an error that names a path in the data.
+    const scope = repositoryScopeDir("org_mock123", "repo_abcdef27")
+    rmSync(scope, { recursive: true, force: true })
+    mkdirSync(join(scope, ".."), { recursive: true })
+    writeFileSync(scope, "not a folder")
+    try {
+      // The index token of the backend for the repository.
+      const app = new OpenAPIHono<AppEnv>()
+      app.use("*", async (c, next) => {
+        c.set("db", {} as AppEnv["Variables"]["db"])
+        c.set("auth", {
+          sub: "repo-index:repo_abcdef27",
+          orgId: "org_mock123",
+          principal: "service",
+        } as AppEnv["Variables"]["auth"])
+        await next()
+      })
+      registerRepoRoutes(app)
+      const res = await app.request("/repo_abcdef27/index", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          targetHash: "a".repeat(40),
+          githubToken: "test-token",
+        }),
+      })
+      expect(res.status).toBe(500)
+      const body = JSON.stringify(await res.json())
+      expect(body).toContain("<data>")
+      expect(body).not.toContain(cacheRoot)
+    } finally {
+      rmSync(scope, { force: true })
+    }
   })
 })
