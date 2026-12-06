@@ -158,6 +158,16 @@ function containerEnv(): Record<string, string> {
   )
 }
 
+/** An object that the runner put in the bucket. */
+function object(
+  server: { objects: Map<string, Buffer> },
+  path: string,
+): Buffer {
+  const body = server.objects.get(path)
+  if (!body) throw new Error(`The runner put no ${path}`)
+  return body
+}
+
 /** Starts the entry of the task with Bun, as `uid`, and gives its exit code. */
 function runEntry(input: {
   configUrl: string
@@ -293,7 +303,7 @@ describe("the runner of an index run", () => {
           expect(headers.traceparent).toBeUndefined()
 
         const report = indexRunReportSchema.parse(
-          JSON.parse(server.objects.get("/run/report.json")!.toString()),
+          JSON.parse(object(server, "/run/report.json").toString()),
         )
         expect(report.runId).toBe(server.runId)
         expect(
@@ -319,8 +329,8 @@ describe("the runner of an index run", () => {
         const out = await mkdtemp(join(tmpdir(), "index-run-out-"))
         try {
           const tarball = join(out, "shards.tar")
-          await writeFile(tarball, server.objects.get("/run/shards.tar")!)
-          const ustar = ustarHeaders(server.objects.get("/run/shards.tar")!)
+          await writeFile(tarball, object(server, "/run/shards.tar"))
+          const ustar = ustarHeaders(object(server, "/run/shards.tar"))
           expect(ustar.headers.every(({ ok }) => ok)).toBe(true)
           expect(ustar.zeroBlocks).toBeGreaterThanOrEqual(2)
           expect(ustar.zeroEnd).toBe(true)

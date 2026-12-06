@@ -54,7 +54,7 @@ describe("runTaskJob", () => {
     try {
       const result = await runTaskJob(
         job(
-          'pwd; echo "x=$X s=${TASK_JOBS_SECRET:-none}"; echo err >&2; exit 7',
+          `pwd; echo "x=$X s=$\{TASK_JOBS_SECRET:-none}"; echo err >&2; exit 7`,
           {
             env: { PATH: process.env.PATH, X: "1" },
           },

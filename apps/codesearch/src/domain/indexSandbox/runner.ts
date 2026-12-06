@@ -48,6 +48,7 @@ import { zoektIndexArgv } from "../zoekt/zoektIndex.js"
 import {
   INDEX_RUN_CONFIG_MAX_BYTES,
   INDEX_RUN_CONFIG_URL_ENV,
+  INDEX_RUN_REPORT_MAX_BYTES,
   INDEX_SANDBOX_EXIT_CODE,
   type IndexRunConfig,
   indexRunConfigSchema,
@@ -63,9 +64,6 @@ import { startRunnerTelemetry } from "./telemetry.js"
  * and its caches. They hold no id of the real repository.
  */
 const RUN_REPOSITORY = { orgId: "org_indexrun", repoId: "repo_indexrun" }
-
-/** The time before the deadline that the uploads keep for themselves. */
-const UPLOAD_RESERVE_MS = 60_000
 
 /**
  * The entry of the task (`main.ts`): runs the index run of the config in
@@ -86,10 +84,13 @@ export async function runIndexSandbox(input: {
   }
   // Before any job starts: no job reads the env or the memory of the runner.
   makeProcessNotDumpable()
+  const configUrl = process.env[INDEX_RUN_CONFIG_URL_ENV] ?? ""
+  // No child of the runner inherits the config URL.
+  delete process.env[INDEX_RUN_CONFIG_URL_ENV]
   let config: IndexRunConfig
   try {
     config = await readConfig(
-      process.env[INDEX_RUN_CONFIG_URL_ENV] ?? "",
+      configUrl,
       input.configSchema ?? indexRunConfigSchema,
     )
   } catch (error) {
@@ -107,7 +108,8 @@ export async function runIndexSandbox(input: {
     Math.min(deadlineMs - Date.now(), 2 ** 31 - 1),
   )
   hardStop.unref()
-  useIsolatedTaskJobs(deadlineMs - UPLOAD_RESERVE_MS)
+  // The jobs end 60 s before the deadline, so that the uploads fit.
+  useIsolatedTaskJobs(deadlineMs - 60_000)
   const telemetry = startRunnerTelemetry({
     endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
     runId: config.runId,
@@ -265,6 +267,9 @@ async function runIndexRun(input: {
     indexers: entries,
     totalMs: elapsedMs(input.startMs),
   } satisfies IndexRunReport)
+  const reportBody = new TextEncoder().encode(JSON.stringify(report))
+  if (reportBody.length > INDEX_RUN_REPORT_MAX_BYTES)
+    throw new Error("The run report is larger than the broker reads")
   await phase("index_run.upload", async () => {
     await request("shards PUT", config.outputs.shards.putUrl, {
       method: "PUT",
@@ -272,7 +277,7 @@ async function runIndexRun(input: {
     })
     await request("report PUT", config.outputs.report.putUrl, {
       method: "PUT",
-      body: new TextEncoder().encode(JSON.stringify(report)),
+      body: reportBody,
     })
   })
   log.info({ step: "codesearch.index_run.done", ...report })

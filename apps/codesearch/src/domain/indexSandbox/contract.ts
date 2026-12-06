@@ -13,11 +13,19 @@
  */
 import { z } from "zod"
 
-import { SCIP_INDEXER_IDS } from "../indexing/detectLanguages.js"
+import {
+  SCIP_INDEXER_IDS,
+  type ScipIndexerId,
+} from "../indexing/detectLanguages.js"
 import { SKIP_REASONS } from "../indexing/scipIndexers.js"
 import { zoektRepositoryIdentity } from "../zoekt/shardPrefix.js"
 
-/** The name of the one container of the index task definition. */
+/**
+ * The name of the one container of the index task definition. The broker
+ * and the factory task definition use it.
+ *
+ * @public
+ */
 export const INDEX_SANDBOX_CONTAINER_NAME = "runner"
 
 /**
@@ -127,9 +135,7 @@ export const indexRunConfigSchema = indexRunConfigSchemaWith({})
 export type IndexRunConfig = z.infer<typeof indexRunConfigSchema>
 
 /** The steps of a run: each SCIP indexer, and `zoekt-index`. */
-export const INDEX_RUN_STEPS = [...SCIP_INDEXER_IDS, "zoekt"] as const
-
-export type IndexRunStep = (typeof INDEX_RUN_STEPS)[number]
+const INDEX_RUN_STEPS = [...SCIP_INDEXER_IDS, "zoekt"] as const
 
 /** A time in ms, at most one day. */
 const durationMs = z.number().int().min(0).max(86_400_000)
@@ -167,13 +173,13 @@ const scipIndexers: ReadonlySet<string> = new Set(SCIP_INDEXER_IDS)
  * ustar name, so the broker renames each shard after its checks.
  */
 export const shardTarballEntry = {
-  scip: (indexer: (typeof SCIP_INDEXER_IDS)[number]) => `scip/${indexer}.scip`,
+  scip: (indexer: ScipIndexerId) => `scip/${indexer}.scip`,
   zoekt: (n: number) => `zoekt/${n}.zoekt`,
   /** The kind of a member name, or null for each other name. */
   parse(
     name: string,
   ):
-    | { kind: "scip"; indexer: (typeof SCIP_INDEXER_IDS)[number] }
+    | { kind: "scip"; indexer: ScipIndexerId }
     | { kind: "zoekt"; n: number }
     | null {
     const scip = /^scip\/([a-z]+)\.scip$/.exec(name)?.[1]
@@ -181,7 +187,7 @@ export const shardTarballEntry = {
       return scipIndexers.has(scip)
         ? {
             kind: "scip",
-            indexer: scip as (typeof SCIP_INDEXER_IDS)[number],
+            indexer: scip as ScipIndexerId,
           }
         : null
     const n = /^zoekt\/(0|[1-9]\d{0,2})\.zoekt$/.exec(name)?.[1]
