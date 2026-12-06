@@ -248,16 +248,21 @@ describe("POST /search", () => {
     expect(lastSearchBody).toBe(JSON.stringify({ Q: "needle", RepoIDs: [1] }))
   })
 
-  it("returns only the files of the repositories that it searched", async () => {
+  it("returns only the files and the repository names of the repositories that it searched", async () => {
+    const alphaName = zoektRepositoryName(alpha)
+    const betaName = zoektRepositoryName(beta)
     server.use(
       http.post(zoektSearch, () =>
         HttpResponse.json({
           Result: {
             Files: [
-              { FileName: "a.go", RepositoryID: 1 },
-              { FileName: "b.go", RepositoryID: 2 },
-              { FileName: "c.go" },
+              { FileName: "a.go", Repository: alphaName, RepositoryID: 1 },
+              { FileName: "b.go", Repository: betaName, RepositoryID: 2 },
+              { FileName: "c.go", Repository: betaName, RepositoryID: 1 },
+              { FileName: "d.go", Repository: alphaName },
             ],
+            RepoURLs: { [alphaName]: "a-url", [betaName]: "b-url" },
+            LineFragments: { [alphaName]: "a-line", [betaName]: "b-line" },
           },
         }),
       ),
@@ -276,7 +281,11 @@ describe("POST /search", () => {
 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      Result: { Files: [{ FileName: "a.go", RepositoryID: 1 }] },
+      Result: {
+        Files: [{ FileName: "a.go", Repository: alphaName, RepositoryID: 1 }],
+        RepoURLs: { [alphaName]: "a-url" },
+        LineFragments: { [alphaName]: "a-line" },
+      },
     })
   })
 

@@ -83,14 +83,15 @@ async function zoektClientErrorMessage(res: Response): Promise<string> {
 
 /**
  * The response keeps only the files of the repositories that the route sent
- * to Zoekt in `RepoIDs`. A checkout is a git worktree, so its root has a
- * `.git` file that names the shared clone. Zoekt skips a `.git` directory but
- * indexes that file, so the response drops it. Codesearch never reads or
- * searches inside `.git`.
+ * to Zoekt in `RepoIDs` (`searched`: id to Zoekt name), and only their keys in
+ * the maps of each repository name. A checkout is a git worktree, so its root
+ * has a `.git` file that names the shared clone. Zoekt skips a `.git`
+ * directory but indexes that file, so the response drops it. Codesearch never
+ * reads or searches inside `.git`.
  */
 function searchedFiles(
   record: Record<string, unknown>,
-  repoIds: number[],
+  searched: Map<number, string>,
 ): Record<string, unknown> {
   const result =
     record.Result && typeof record.Result === "object"
@@ -102,9 +103,17 @@ function searchedFiles(
         file &&
         typeof file === "object" &&
         typeof file.RepositoryID === "number" &&
-        repoIds.includes(file.RepositoryID) &&
+        searched.get(file.RepositoryID) === file.Repository &&
         !hasGitSegment(String(file.FileName)),
     )
+  const names = new Set(searched.values())
+  for (const key of ["RepoURLs", "LineFragments"]) {
+    const byName = result[key]
+    if (byName && typeof byName === "object")
+      result[key] = Object.fromEntries(
+        Object.entries(byName).filter(([name]) => names.has(name)),
+      )
+  }
   return record
 }
 
@@ -260,7 +269,13 @@ export function registerSearchRoutes(app: OpenAPIHono<AppEnv>) {
         string,
         unknown
       >
-      return c.json(searchedFiles(data, repoIds), 200)
+      return c.json(
+        searchedFiles(
+          data,
+          new Map(toPin.map((r) => [r.zoektRepoId, r.zoektName])),
+        ),
+        200,
+      )
     } catch {
       return c.json({ error: "Zoekt webserver is unavailable" }, 503)
     }
