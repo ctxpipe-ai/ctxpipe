@@ -95,10 +95,6 @@ const cloneCheckoutResponseSchema = z
   })
   .openapi("IndexCloneCheckoutResponse")
 
-const okResponseSchema = z
-  .object({ ok: z.literal(true) })
-  .openapi("IndexPhaseOkResponse")
-
 const mergeScipResponseSchema = z
   .object({
     ok: z.literal(true),
@@ -486,7 +482,7 @@ async function runDetachedPhase(input: {
   phase: string
   ctx: IndexPhaseRepoContext
   failure: string
-  run: () => Promise<{ issue?: string } | void>
+  run: () => Promise<{ issue?: string }>
 }): Promise<void> {
   try {
     const result = await withRepositoryIndexOperation(
@@ -652,6 +648,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
         getLogger().info("codesearch index phase zoekt")
         flushWorkflowLog()
         await phaseZoekt(ctx)
+        return {}
       },
     })
     return c.json({ ok: true as const, status: "running" as const }, 202)
