@@ -4,6 +4,7 @@ The tests write the answers of gitlab.com into the cache folder of the client.
 The client has a budget of 0 requests, so the pull reads only the cache.
 """
 
+import collections
 import hashlib
 import json
 import os
@@ -157,6 +158,7 @@ class ConfidentialTest(unittest.TestCase):
 
 
 SCOPE = {
+    "T": "2026-10-15T00:00:00Z",
     "created_after": "2025-10-15T00:00:00Z",
     "exclude_author": "gitlab-dependency-update-bot",
     "projects": [{"path": PATH}, {"path": "gitlab-org/gitlab-shell", "closure_only": True}],
@@ -233,7 +235,7 @@ class ScopeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             def mr(iid, author, description=""):
                 url = f"https://gitlab.com/{PATH}/-/merge_requests/{iid}"
-                return {"iid": iid, "webUrl": url, "author": {"username": author}, "description": description, "discussions": discussions(0, 0, False, None)}
+                return {"iid": iid, "webUrl": url, "updatedAt": "2026-11-02T00:00:00Z", "author": {"username": author}, "description": description, "discussions": discussions(0, 0, False, None)}
 
             pulled = Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab/1.json"
             pulled.parent.mkdir(parents=True)
@@ -247,11 +249,138 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(puller.errors, [])
             self.assertEqual(sorted(p.name for p in pulled.parent.iterdir()), ["1.json", "6.json"])
 
+    def test_a_second_run_of_the_closure_does_not_grow_its_target(self):
+        # The growth of 6 Dec (2,590, then 2,623, then 3,146 targets): a run
+        # read the items of the closure of the run before as sources. Here the
+        # first run pulls !5, which changed after T and links !9; the second
+        # run must not want !9. Cached answers only, no network.
+        with tempfile.TemporaryDirectory() as out:
+            folder = Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab"
+            folder.mkdir(parents=True)
+
+            def mr(iid, updated, description):
+                url = f"https://gitlab.com/{PATH}/-/merge_requests/{iid}"
+                return {"iid": iid, "webUrl": url, "updatedAt": updated, "author": {"username": "someone"}, "description": description, "discussions": discussions(0, 0, False, None)}
+
+            (folder / "1.json").write_text(json.dumps(mr("1", "2026-11-02T00:00:00Z", "Needs !5.")))  # a list item after T
+            (folder / "2.json").write_text(json.dumps(mr("2", "2026-09-20T00:00:00Z", "See !7.")))  # a list item before T: not a source
+            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [mr("5", "2026-11-05T00:00:00Z", "Then !9.")]}
+            cache_request(out, MERGE_REQUESTS_BY_IID, {"iids": ["5"], "path": PATH}, {"data": {"project": {"mergeRequests": page}}})
+            self.assertEqual(dict(mine_gitlab.missing_references(out, SCOPE)), {("mr", PATH): {5}})
+            puller = Puller(out, budget=0)
+            jobs, run = pull_closure(puller, SCOPE)
+            for job in jobs:
+                run(job)
+            self.assertEqual(puller.errors, [])
+            self.assertEqual(dict(mine_gitlab.missing_references(out, SCOPE)), {})
+
+    def test_a_light_closure_item_keeps_its_first_page_and_an_item_changed_after_t_reads_all(self):
+        with tempfile.TemporaryDirectory() as out:
+            def mr(iid, updated):
+                url = f"https://gitlab.com/{PATH}/-/merge_requests/{iid}"
+                return {"iid": iid, "webUrl": url, "updatedAt": updated, "author": {"username": "someone"}, "description": "", "discussions": discussions(0, 30, True, "MzA")}
+
+            pulled = Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab/1.json"
+            pulled.parent.mkdir(parents=True)
+            pulled.write_text(json.dumps({**mr("1", "2026-11-02T00:00:00Z"), "discussions": discussions(0, 0, False, None), "description": "!5 and !6"}))
+            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [mr("5", "2026-01-02T00:00:00Z"), mr("6", "2026-11-03T00:00:00Z")]}
+            cache_request(out, MERGE_REQUESTS_BY_IID, {"iids": ["5", "6"], "path": PATH}, {"data": {"project": {"mergeRequests": page}}})
+            # Only item 6 changed after T: only its next page is in the cache, and the budget is 0.
+            cache_request(out, MORE_MR_DISCUSSIONS, {"after": "MzA", "iid": "6", "path": PATH}, {"data": {"project": {"mergeRequest": {"discussions": discussions(30, 2, False, None)}}}})
+            puller = Puller(out, budget=0)
+            jobs, run = pull_closure(puller, SCOPE)
+            for job in jobs:
+                run(job)
+            self.assertEqual(puller.errors, [])
+            light = json.loads((pulled.parent / "5.json").read_text())
+            full = json.loads((pulled.parent / "6.json").read_text())
+            self.assertEqual((len(light["discussions"]["nodes"]), light["partial_discussions"], light["closure"]), (30, True, True))
+            self.assertEqual((len(full["discussions"]["nodes"]), "partial_discussions" in full, full["closure"]), (32, False, True))
+
     def test_a_closure_only_project_has_no_list(self):
         self.assertEqual(
             jobs_of(SCOPE),
             [("work_items", PATH, None), ("merge_requests", PATH, None), ("epics", "gitlab-org", ["group::gitaly"])],
         )
+
+
+class FreezeTest(unittest.TestCase):
+    def test_a_partial_item_keeps_its_live_state_and_not_a_state_from_its_first_page(self):
+        # Closed in March (a note on the first page), reopened later (a note on
+        # a page that the pull did not read), unchanged since June: open at T.
+        close = {"id": "n1", "body": "closed", "system": True, "internal": False, "createdAt": "2026-03-01T00:00:00Z", "updatedAt": "2026-03-01T00:00:00Z", "author": {"username": "someone"}, "systemNoteMetadata": {"action": "closed"}}
+        page = discussions(0, 1, True, "MzA")
+        page["nodes"][0]["notes"]["nodes"] = [close]
+        item = {
+            "iid": "5",
+            "title": "Move the registry",
+            "description": "The plan.",
+            "state": "opened",
+            "createdAt": "2026-02-01T00:00:00Z",
+            "updatedAt": "2026-06-01T00:00:00Z",
+            "mergedAt": None,
+            "closedAt": None,
+            "discussions": page,
+            "partial_discussions": True,
+            "assignees": {"nodes": []},
+            "reviewers": {"nodes": []},
+            "labels": {"nodes": []},
+        }
+        counts = collections.Counter()
+        frozen = mine_gitlab.freeze_item(item, "merge_requests", PATH, "2026-10-15T00:00:00Z", {}, counts)
+        self.assertEqual((frozen["state"], frozen["title"], frozen["description"]), ("opened", "Move the registry", "The plan."))
+        self.assertEqual(frozen["twin"]["flags"], ["partial_discussions"])
+        self.assertEqual(counts["partial_discussions"], 1)
+
+
+class MinerTest(unittest.TestCase):
+    def mine(self, partial):
+        """Mine one post-T issue that links a merge request of two projects;
+        the charts merge request has partial discussions or not."""
+        with tempfile.TemporaryDirectory() as out:
+            base = Path(out)
+            gitaly = "gitlab-org/gitaly"
+            public = {"visibility": "public", "work_items": "ENABLED", "merge_requests": "ENABLED"}
+            (base / "visibility.json").write_text(json.dumps({PATH: public, gitaly: public}))
+            anchor = {
+                "iid": "100",
+                "title": "Pick the registry layout",
+                "createdAt": "2026-11-01T00:00:00Z",
+                "updatedAt": "2026-11-02T00:00:00Z",
+                "webUrl": f"https://gitlab.com/{PATH}/-/issues/100",
+                "author": {"username": "someone"},
+                "namespace": {"fullPath": PATH},
+                "workItemType": {"name": "Issue"},
+                "widgets": [{"type": "DESCRIPTION", "description": "We decided it in !5 and gitlab-org/gitaly!3."}, {"type": "NOTES", "discussions": discussions(0, 0, False, None)}],
+            }
+            linked = {"iid": "5", "webUrl": f"https://gitlab.com/{PATH}/-/merge_requests/5", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-02T00:00:00Z", "partial_discussions": partial}
+            for kind, home, item in (("work_items", PATH, anchor), ("merge_requests", PATH, linked)):
+                folder = base / "raw/items" / kind / home.replace("/", "__")
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / f"{item['iid']}.json").write_text(json.dumps(item))
+            (base / "confidential.json").write_text("{}")
+            store = base / "store"
+            sites = {"jira": "https://jira.example", "confluence": "https://wiki.example"}
+            (store / "github").mkdir(parents=True)
+            (store / "manifest.json").write_text(json.dumps({"gitlab": {"epicGroups": {}, "projects": {}}, "jira": {"projects": []}, "sites": sites}))
+            for repo, number in (("charts-gitlab", 5), ("gitaly", 3)):
+                url = f"https://github.com/gitlab-org/{repo}/pull/{number}"
+                record = {"issue": {"title": f"Change {number}", "body": "", "html_url": url}, "comments": [], "review_comments": [], "files": []}
+                (store / "github/gitlab-org" / repo).mkdir(parents=True, exist_ok=True)
+                (store / "github/gitlab-org" / repo / f"{number}.json").write_text(json.dumps(record))
+            refs = {"github:gitlab-org/charts-gitlab#5": "github/charts-gitlab/5.md", "github:gitlab-org/gitaly#3": "github/gitaly/3.md"}
+            (base / "refs.json").write_text(json.dumps(refs))
+            projects = [{"path": PATH, "github": "gitlab-org/charts-gitlab", "jira": "CHARTS"}, {"path": gitaly, "github": "gitlab-org/gitaly", "jira": "GITALY"}]
+            (base / "scope.json").write_text(json.dumps({"T": "2026-10-15T00:00:00Z", "until": "2026-12-01T13:00:00Z", "projects": projects}))
+            argv = ["mine_gitlab_tasks.py", "--scope", str(base / "scope.json"), "--dir", out, "--out", str(base / "candidates.json"), "--refs", str(base / "refs.json")]
+            with mock.patch("sys.argv", argv), mock.patch("sys.stdout"):
+                mine_gitlab_tasks.main()
+            return [c["gold"]["records"] for c in json.loads((base / "candidates.json").read_text())["candidates"]]
+
+    def test_a_partial_record_is_never_gold(self):
+        self.assertEqual(self.mine(partial=False), [["github/charts-gitlab/5.md", "github/gitaly/3.md"]])
+        # Without the partial record, the trail holds one project: no T5 task.
+        self.assertEqual(self.mine(partial=True), [])
 
 
 if __name__ == "__main__":
