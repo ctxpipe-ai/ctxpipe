@@ -137,12 +137,10 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   ],
 ]
 
-const MAX_TEXT = 2000
-
 /** Redact secrets, and cut the text at `max` characters. */
 export function redactText(
   input: string,
-  max = MAX_TEXT,
+  max = 2000,
 ): { text: string; redacted: boolean } {
   let text = input
   let redacted = false

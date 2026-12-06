@@ -51,6 +51,7 @@ const POLL_MS = 3 * 60_000
 /** A longer message goes to the model in parts of this size. */
 const PART = 3000
 
+// scope-allow: the judge prompt is a long text; inline, it would hide the call that uses it.
 const JUDGE_PROMPT = `You review the messages of a person in one coding-agent session. You get the session task (the person's first message) and messages of the person, each with the end of the agent's message just before it. Find the messages that state a rule that a future agent session must remember.
 
 Classes:
