@@ -1,8 +1,8 @@
 # ADR-081: One Nitro sandbox for each index run
 
-**Status:** Proposed 2026-12-06 (draft for the gortex lead, who takes it to the CTO) | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
+**Status:** Accepted 2026-12-06 | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
 
-Ticket: [CTX-1937](https://linear.app/ctxpipe/issue/CTX-1937). Epic: [CTX-1858](https://linear.app/ctxpipe/issue/CTX-1858). Replaces the job wrapper and the broker lock of [ADR-079](ADR-079-a-sandbox-for-each-workspace-around-its-checkouts.md) (decisions 2, 3, 5 to 8 and 10). When the CTO accepts this ADR, ADR-079 gets the status "superseded in part by ADR-081".
+Ticket: [CTX-1937](https://linear.app/ctxpipe/issue/CTX-1937). Epic: [CTX-1858](https://linear.app/ctxpipe/issue/CTX-1858). Supersedes in part [ADR-079](ADR-079-a-sandbox-for-each-workspace-around-its-checkouts.md): this ADR replaces its job wrapper and its broker lock (decisions 2, 3, 5 to 8 and 10).
 
 ## Context
 
@@ -16,12 +16,19 @@ ADR-079 runs each indexer job in the codesearch container, under a job uid, Land
 - Before and after each job, the broker gives each file of the checkout and the cache to the job uid and back to root (the ownership walks): about 0.35 s for each job on EFS, and about 19 s for each run of a large TypeScript repository.
 - Landlock does not control `stat` and `readlink`, so each repository needs a scope gid, a keyed scope name and folder modes (ADR-079 decision 6).
 
-The root cause is the shared container. On 2026-12-06 the CTO dropped the decision-7 proxy design and the per-job namespace design (bubblewrap or nsjail style, "too fragile"). The CTO selected AWS Nitro Sandboxes and decided these points (the gortex lead relayed them; they are not open here):
+The root cause is the shared container. On 2026-12-06 the CTO dropped the decision-7 proxy design and the per-job namespace design (bubblewrap or nsjail style, "too fragile"). The CTO selected AWS Nitro Sandboxes and decided these points:
 
 1. No hard no-network rule. A sandbox may have normal network egress. It gets no secrets, no AWS credentials that reach other repositories, and no route to the internals of codesearch or the backend, or to IMDS.
 2. One sandbox for each index run of a repository, with all its languages. A slightly higher start time is fine.
 3. Capacity is instances, autoscaled.
 4. AWS (hosted and the CDK self-host): Nitro Sandboxes. Docker self-host (Compose): one Docker container for each index run.
+
+When the CTO accepted this ADR (2026-12-06), the CTO decided four more points:
+
+5. The network goes out through the NAT instance that hosted already has, with no NAT gateway and no CloudWatch Logs endpoint. Telemetry goes over OTLP to ClickStack, as for each other service.
+6. Git stays out of the sandbox. The package managers stay offline by default (the CTO's decision of 2026-12-01). Downloads are a separate option for a later decision.
+7. Capacity is one small instance that is always on, plus autoscaled m8g.xlarge instances above it.
+8. In the CDK, the query server stays on Fargate. Only the index runs leave Fargate.
 
 ### What Nitro gives (AWS docs, read 2026-12-06)
 
@@ -30,6 +37,8 @@ The root cause is the shared container. On 2026-12-06 the CTO dropped the decisi
 - The sandbox serves its own surrogates for instance metadata and task credentials. With no task role, it gives no credentials.
 - Each task gets 20 GiB of ephemeral storage. The image cache holds for each task definition.
 - "There is no additional fee for isolated and confidential tasks": the cost is EC2 plus the ECS Managed Instances management fee.
+- The parent keeps its first core: "Without CPU overcommit, the vCPUs of all Nitro Sandboxes together can't exceed the vCPUs of the parent instance, minus the vCPUs of its first core" ([Isolate workloads with AWS Nitro Sandboxes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html)). The `.medium` sizes of the Graviton families are not supported.
+- A 2 vCPU, 8 GiB task "has a total memory footprint of about 8.7 GiB on the instance" ([ECS considerations and limitations](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ict-considerations-and-limitations.html)).
 
 ### The probe (2026-12-06, the self-host sandbox account, us-west-2)
 
@@ -57,39 +66,33 @@ The traps ran inside the isolated task, in a subnet whose NACL drops the VPC CID
 | The VPC gateway; the internet (no NAT in the probe) | timeout |
 | Control: the same peer from a subnet with no probe NACL | both ports reachable |
 
+The probe also showed that the image pull is on the instance path, not the task path: the task had no route out of the VPC, and the instance still pulled the image.
+
 ## Decision
 
 ### 1. What stays trusted
 
-The codesearch query server (the Bun server) and the git broker in it stay trusted, as in ADR-079 decision 4. They never run repository code. Only the index run runs repository code (build scripts, tsconfig plugins, Cargo build scripts), and it runs in the sandbox of decision 2.
+The codesearch query server (the Bun server) and the git broker in it stay trusted, as in ADR-079 decision 4. They never run repository code. Only the index run runs repository code (build scripts, tsconfig plugins, Cargo build scripts), and it runs in the sandbox of decision 2. Git never runs in the sandbox: the broker makes the checkout tarball.
 
 ### 2. One isolated sandbox for each index run
 
 - **The unit** is one index run of one repository at one commit: each SCIP indexer of each detected language and `zoekt-index`, one after the other, in one task. No other repository and no other run shares the sandbox.
-- **AWS (hosted and the CDK self-host):** an ECS task with `isolationMode: ISOLATED_SANDBOX`, on an ECS Managed Instances capacity provider with `nitroEnclavesEnabled: true`, Graviton m8g instances (in the probe, 1.7 times the speed of m6g), autoscaled (decision 6). The task definition has **no task role**. Its execution role pulls the image and writes logs only. The task has 2 vCPU and 6 GiB (the largest SCIP job of the last week: 4,951 MB RSS), and two tasks fit on an m8g.xlarge.
-- **Data in and out:** the broker makes the checkout tarball from the commit (no `.git`, no hooks) and puts it in S3. It passes one presigned GET URL for a config object to the task. The config object holds the presigned GET URL of the tarball and the presigned PUT URLs of the shards and the run report. Run-task overrides hold at most 8,192 characters, and one presigned URL with a session token is about 1.5 KB. Each URL is for one object, uses the regional S3 host, and ends with the run deadline. (The S3 gateway endpoint routes only the regional addresses: a URL on the global host timed out in the probe.) The task has no S3 rights.
+- **AWS (hosted and the CDK self-host):** an ECS task with `isolationMode: ISOLATED_SANDBOX`, on an ECS Managed Instances capacity provider with `nitroEnclavesEnabled: true`, on Graviton instances (decision 6). The task definition has **no task role**. Its execution role only pulls the image: the task has no `awslogs` driver. The task has 2 vCPU and 6 GiB (the largest SCIP job of the last week: 4,951 MB RSS). The image is the codesearch image, with the runner as its command.
+- **Data in and out:** the broker makes the checkout tarball from the commit (no `.git`, no hooks) and puts it in S3. It passes one presigned GET URL for a config object to the task. The config object holds the presigned GET URL of the tarball, the presigned PUT URLs of the shards and the run report, and the trace context of the broker. Run-task overrides hold at most 8,192 characters, and one presigned URL with a session token is about 1.5 KB. Each URL is for one object, uses the regional S3 host, and ends with the run deadline. (The S3 gateway endpoint routes only the regional addresses: a URL on the global host timed out in the probe.) The task has no S3 rights.
 - **The output is untrusted data.** The broker reads the returned shard tarball with a strict reader: only regular files with the expected names, a size limit for each file and for the whole tarball, and no link. It checks each Zoekt shard (the repository id and name in its metadata) as ADR-079 decision 4 does today.
 - **No cache between runs.** The sandbox starts empty. The probe numbers include empty Go and Rust caches. A later ADR can add a cache tarball for each repository through the same S3 path.
-- **The indexers keep their offline settings** (ADR-079 decision 5 and the offline Go and Rust env). This ADR does not change the no-download rule of the CTO. The egress of option A (decision 3) serves the runner, not a dependency download.
+- **The indexers stay offline** (ADR-079 decision 5 and the offline Go and Rust env). The egress of decision 3 does not change this. Downloads are the separate option of decision 11.
 
-### 3. The network of a run
+### 3. The network of a run (hosted)
 
-- **The task subnet** has its own NACL that drops the VPC CIDR in both directions. A NACL acts at the subnet edge, and the parent instance, the other tasks and the internal services are in other subnets. The probe proved it: a peer that the task security group allows (8443) was reachable without the NACL and not with it.
-- **The task security group** has no inbound rule, and egress only on 443.
-- **The instance security group** has no inbound rule. The parent instance answered no port in the probe.
+- **The task subnet** is a new subnet of the hosted VPC, in the zone of the NAT instance (`Network.natAzId` in `machines/hosted`, factory repo). Its route table sends `0.0.0.0/0` to the NAT instance (a t4g.nano that Agent Vault and AgentCore already use) and the S3 prefix list to the existing S3 gateway endpoint. The NAT instance adds the task subnet to the CIDRs that may go out. No NAT gateway, no Logs endpoint, no public IPv4.
+- **Its NACL** drops the VPC CIDR in both directions, after one allow rule for the OTLP intake below (the collector address and port, and the return traffic). A NACL acts at the subnet edge, and the parent instance, the other tasks and the internal services are in other subnets. The probe proved it: a peer that the task security group allows (8443) was reachable without the NACL and not with it. Traffic to the internet goes through the NAT instance, but its destination is outside the VPC CIDR, so the NACL allows it. The private address of the NAT instance itself stays blocked.
+- **The task security group** has no inbound rule. Egress: 443 to anywhere (S3 and the internet), and the OTLP intake port to the collector only.
+- **The instance security group** has no inbound rule. The parent instance answered no port in the probe. The instances pull the codesearch image from the hosted ECR through the existing `ecr.api` and `ecr.dkr` endpoints and the S3 gateway endpoint, and they reach the ECS control plane through the NAT instance.
 - **IMDS and the ECS endpoints:** link-local traffic does not go through a security group or a NACL, and the sandbox serves its own surrogates there. With no task role, the credentials endpoint gives 404, and IMDS gave nothing. The task metadata endpoint gives the cluster and the task ARN. This is accepted (no secret).
-- **The image pull is on the instance path, not the task path.** The instance is in its own subnet, and it pulls the image over its own network. The probe proved the split: the task had no route out of the VPC, and the instance still pulled the image from GHCR.
-- **Three options for the CTO.** The prices are network costs alone, one AZ, USD a month at the expected use (see the cost section):
-
-  | Option | The task subnet | The instance | Network cost | Probed |
-  | --- | --- | --- | --- | --- |
-  | **A. NAT egress** | 0.0.0.0/0 to a NAT gateway ($0.045 an hour and $0.045 a GB). Logs reach CloudWatch through the NAT, and a run can reach any HTTPS host (CTO decision 1). | A public IPv4 ($0.005 an hour) for the image pull | 35.24 | The NAT path: no. The rest: yes. |
-  | **B1. No task egress** | No default route. Only the S3 gateway endpoint (free) and a CloudWatch Logs interface endpoint in the task subnet (an endpoint ENI in the same subnet does not cross the NACL). | A public IPv4; it pulls the image from GHCR | 9.61 | Yes, except the Logs endpoint |
-  | **B2. Fully private** | As B1 | No IPv4. A copy of the image in ECR, and six interface endpoints: `ecr.api`, `ecr.dkr`, `ecs`, `ecs-agent`, `ecs-telemetry`, `logs`. The ECR layers come through the S3 gateway endpoint. | 44.26 | No [ASSUMED 3] |
-
-- Under A, if the instances also go behind the NAT (no IPv4), each new instance pulls the 1.485 GB image through it: $30.76 a month more.
-- Under B1 and B2, no log event leaves the sandbox without the Logs endpoint (probed: the log stream is made, but it stays empty).
-- B1 costs the least, and its tasks have no path to the internet. B2 also removes the public IPv4 of the trusted instance, for $34.65 a month more.
+- **Telemetry goes over OTLP, through an intake of its own.** The runner exports its spans and logs to the ClickStack collector host (`collector.observability.internal`) that the other services use. Repository code runs in the same VM as the runner and can send any OTLP record to that port. So the runs get their own port and pipeline on the collector host, as the previews do (port 4513): the pipeline has its own limits, sets `ctxpipe.source=index-sandbox` on each record, and keeps only the service name and environment that the broker gave the run. The collector security group admits the task subnet on that port only.
+- **S3:** the policy of the existing S3 gateway endpoint gets the bucket of the index runs. The presigned URLs carry the rights of the broker for one object each.
+- **The self-host CDK** uses the NAT gateway of its own VPC (`natGateways: 1`), with the same NACL and security group rules. The runner exports OTLP to the endpoint that the operator sets for the other services, or to none.
 
 ### 4. Docker Compose self-host
 
@@ -99,16 +102,16 @@ The codesearch query server (the Bun server) and the git broker in it stay trust
 - codesearch starts the container through a narrow runner: create, start, wait and remove of the index image with fixed options. codesearch does not get the Docker socket itself.
 - The probe ran the same index run as one container on a developer Mac: 369 ms from `docker run` to the first instruction, 41.9 s in all.
 
-### 5. The CDK moves codesearch off Fargate
+### 5. The CDK: only the index runs leave Fargate
 
-Isolated tasks run only on ECS Managed Instances. The CDK self-host runs the index runs on a Managed Instances capacity provider and leaves Fargate for them. The query server runs all day, so on Managed Instances it would keep one instance up all month ($146.77). It stays a normal task on Fargate, with a smaller size (0.25 vCPU and 2 GB for small, 0.5 vCPU and 4 GB for medium), because it no longer runs indexer jobs. The cost section prices this shape.
+The query server stays on Fargate. Only the index runs move off Fargate, to a Managed Instances capacity provider, because isolated tasks run only there. The query server no longer runs indexer jobs, so it gets a smaller size: 0.25 vCPU and 2 GB for small, 0.5 vCPU and 4 GB for medium. On Managed Instances, it would keep one instance up all month ($146.77).
 
-### 6. Capacity: a warm floor or scale to zero
+### 6. Capacity: one instance always on, autoscaling above it
 
-- A new instance adds about 100 s to the first run (128.9 s against 28.4 s warm, m8g.xlarge). The capacity provider ends an idle instance after `infrastructureOptimization.scaleInAfter`.
-- **Scale to zero:** the lowest cost. Each first run after a quiet period waits about 2 minutes more.
-- **A warm floor of one m8g.xlarge:** $146.77 a month on demand, plus the network ($0.17952 EC2 and $0.02154 management fee an hour). It holds two runs at once with no cold join.
-- The CTO selects one for hosted. The CDK default is scale to zero, with a setting for a warm floor.
+- **The always-on instance is one m8g.xlarge** (4 vCPU, 16 GiB, $146.77 a month on demand). It takes the runs first and holds two runs at once with no cold start.
+- **Why not a smaller type.** The parent keeps its first core, and Graviton has one thread per core, so the pool of a 4 vCPU parent has 3 vCPU. A `.large` parent (2 vCPU) has 1 vCPU in its pool and cannot hold a 2 vCPU sandbox; `.medium` is not supported. So the smallest Graviton parent is an `.xlarge`. Of those, c8g.xlarge (4 vCPU, 8 GiB, $130.42 a month) is the smallest. It holds one 6 GiB sandbox (about 6.7 GiB of the pool) only if the parent needs less than 1.3 GiB, which nobody measured. It also holds one run, not two. In the replay of the measured week (cost section), a c8g.xlarge floor costs $44 a month more at the expected use than an m8g.xlarge floor, and four times as many runs wait for a new instance (17.3% against 4.2%). So the floor is m8g.xlarge.
+- **Above the floor,** the capacity provider starts more m8g.xlarge instances when a run finds no free slot. A new instance takes about 129 s to the first instruction (28 s warm). The provider ends an idle one after `infrastructureOptimization.scaleInAfter` (the cost uses 15 minutes, [ASSUMED 1]).
+- **The self-host CDK** scales to zero by default, with a setting for one always-on instance.
 
 ### 7. What this ADR deletes from ADR-079
 
@@ -135,22 +138,35 @@ The build removes each item and its tests when the runtime of decision 2 or 4 is
 
 ### 9. The migration order
 
-1. **Hosted** first: one capacity provider, the task definition, the subnet with its NACL, the S3 gateway endpoint, the network option of decision 3, and the broker path behind a setting of the deploy. Then the index runs of all organizations move, and the in-container path is removed.
-2. **The CDK self-host:** the Managed Instances cluster, the query server off Fargate, and the same task definition.
+1. **Hosted** first: the capacity provider and its always-on instance, the task definition, the task subnet with its route through the NAT instance, its NACL and security groups, the OTLP intake, and the broker path behind a setting of the deploy. Then the index runs of all organizations move, the deletions of decision 7 follow, and the in-container path goes.
+2. **The CDK self-host:** the Managed Instances capacity provider for the index runs, the same task definition, and the smaller Fargate query server.
 3. **Docker Compose:** the run container and its network rule.
 
-Each step ships the traps of decision 10 for its runtime before any organization moves.
+Each step ships the traps of decision 10 for its runtime before any organization moves. Two independent security audits of the hosted path run before production.
 
 ### 10. The acceptance tests
 
 For each runtime, in the release test of that runtime: the traps of the probe table above (IMDS, the credentials endpoint, AWS credentials, the parent ports, a peer service of the VPC, the gateway), each with its control, and:
 
+- from the sandbox, the private address of the NAT instance, the collector ports other than the intake port, and a service of the app subnets give a timeout, and the internet through the NAT instance answers (CTO decision 1);
+- a record that the sandbox sends to the intake with another service name or environment arrives with `ctxpipe.source=index-sandbox` and the run's own names;
 - the repository-code traps of ADR-079 decision 9 (a build script, a tsconfig plugin, a Cargo build script) run in the sandbox and reach nothing of another repository;
 - a run cannot read the broker env, the argv of git, or a file of another run;
 - the broker refuses a returned tarball with a link, an unexpected name or too many bytes;
 - the index of a run is the same as today on the fixture repositories.
 
-### 11. Later: the agent sandboxes
+### 11. A separate option, not decided: dependency downloads
+
+The default stays offline. This option is for a later decision of the CTO. Nothing builds it now.
+
+- **What it is:** the package managers of a run download dependencies through the NAT instance. A stricter form sends them only through the allow-list proxy of Agent Vault, so that a run reaches the registries (Maven Central, the Gradle plugin portal, Packagist, the Go module proxy, crates.io, npm) and nothing else.
+- **What it fixes:** Java and Kotlin, which give no index today (`build_failed`); PHP (`no_vendor`); and fuller references for Go and Rust, which lose 0 to 20% of their references offline (ADR-079, the accepted cost of no download).
+- **What it costs:**
+  - Run time: each run downloads its dependencies again, because no cache stays between runs. A Maven or Gradle project often needs some hundreds of MB. Nobody measured it.
+  - Volume: hosted pays no fee for data in. The NAT instance is a t4g.nano with a low base bandwidth and burst credits, so many downloads at once can make it slow for Agent Vault and AgentCore too. A larger NAT instance or a cache for each repository can follow.
+  - Risk: the install code of a third-party package then runs next to the checkout of the tenant, with a path out. The Agent Vault allow-list limits where it can send data.
+
+### 12. Later: the agent sandboxes
 
 The same platform can run the agent sandboxes: one isolated task for each agent session, on its own capacity provider and cluster, with its own subnet, NACL and security group. These points are open for that ADR:
 
@@ -161,58 +177,63 @@ The same platform can run the agent sandboxes: one isolated task for each agent 
 
 ## Cost
 
-From the cost model of 200d6c13, rerun with the probe numbers (`nitro-probe/cost/model-output.md` and its README, private notes). The basis:
+The basis:
 
-- us-west-2, on demand, prices from the AWS Price List API on 2026-12-06. m8g.xlarge: $0.17952 an hour EC2 and $0.02154 an hour Managed Instances fee. Two runs on each instance.
-- The production use of 2026-11-29 to 2026-12-05: 1,113 index runs, 338 of them with SCIP jobs, 51 to 252 runs a day.
-- A warm start of 28 s, a cold start of 129 s, and an index time of 61 s (the probe).
+- us-west-2, on demand. m8g.xlarge: $0.17952 an hour EC2 and $0.02154 an hour Managed Instances fee (AWS Price List API, 2026-12-06). c8g.xlarge: $0.15952 an hour EC2 (a third-party price list, 2026-12-06) and a 12% fee.
+- A replay of the 1,113 index runs of 2026-11-29 to 2026-12-05 (production traces), against the capacity of decision 6. Each run holds one slot for the 28 s warm start and its wall time of today, which includes the waits of today (an upper bound). A run that finds no free slot starts an m8g.xlarge, which is ready 129 s later. Method and data: `nitro-probe/cost-accept/` (private notes).
+- The network adds no NAT hours and no endpoint hours: the NAT instance and the ECR endpoints exist. Each new instance pulls the 1.485 GB image through the ECR endpoint ($0.01 a GB). 1 GB a month goes out to the internet ($0.09 a GB). OTLP to the collector stays in the zone.
+- The other parts come from the cost model of 200d6c13 (`nitro-probe/cost/`, private notes).
 
-**Nitro, hosted** (USD a month; each option column is the total with its network cost):
+**Nitro, hosted, with the m8g.xlarge floor** (USD a month):
 
-| Scenario | Instance hours | Compute: EC2, fee, EBS, S3 | Total A: NAT | Total B1: no task egress | Total B2: fully private |
-| --- | --- | --- | --- | --- | --- |
-| Low: the 2 quiet days, up 9 hours a day | 284 | 58.15 | 92.51 | 66.88 | 102.41 |
-| Expected: the measured week, up 14.6 hours a day, 15 cold starts a day | 459 | 94.08 | 129.32 | 103.69 | 138.34 |
-| Peak: one instance warm all day, a second one 4 hours a day, the peak day each day | 852 | 174.39 | 211.59 | 185.96 | 218.64 |
+| Scenario | Runs a month | Floor | Overflow instance hours | Overflow | EBS, S3, image pull, egress | Nitro total | With the query server |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Low: the 2 quiet days, each day | 1,658 | 146.77 | 0 | 0.00 | 2.68 | 149.45 | 168.50 |
+| Expected: the measured week | 4,836 | 146.77 | 73.6 | 14.81 | 6.02 | 167.60 | 186.65 |
+| Peak: the peak day, each day | 7,665 | 146.77 | 135.0 | 27.15 | 9.45 | 183.37 | 202.42 |
 
-**The totals with the query server** (USD a month):
+- At the expected use, 4.2% of the runs wait for a new instance (at most 129 s). At the low use, none waits.
+- At the probe speed (each run 0.59 times its time of today), the expected total is $163.79. With a 5-minute idle tail, it is $159.66.
+- With a c8g.xlarge floor (one run at a time): $141.55, $211.84 and $282.03 for low, expected and peak.
+
+**The totals** (USD a month):
 
 | Shape | Low | Expected | Peak |
 | --- | --- | --- | --- |
 | Today, hosted: the codesearch share of the shared r7g.large, 150 GB gp3, S3 | | 61.16 | |
 | The query server alone after the move: an r7g.medium share, 50 GB gp3, S3 | | 19.05 | |
-| Nitro and the query server, A | 111.56 | 148.37 | 230.64 |
-| Nitro and the query server, B1 | 85.93 | 122.74 | 205.01 |
-| Nitro and the query server, B2 | 121.46 | 157.39 | 237.69 |
+| Hosted after the move: Nitro and the query server | 168.50 | 186.65 | 202.42 |
 | Self-host CDK small: Fargate and EFS today → a smaller Fargate query server and Managed Instances | | 33.75 → 44.33 | |
 | Self-host CDK medium: the same | | 70.51 → 103.88 | |
 
-- **The idle tail is most of the cost.** The pure run time (warm start and index, one run on each instance, no idle tail) is 119 instance hours: $24.03 a month. A warm floor of one m8g.xlarge is $146.77 a month, plus the network.
+- **The always-on instance is most of the cost.** The pure run time (warm start and index, one run on each instance, no idle tail) is $24.03 a month.
 - **The query server line at $19.05** needs the shared host to shrink from r7g.large to r7g.medium. ClickHouse and codesearch then share 1 vCPU. On the same r7g.large, the line is $51.52.
-- **Self-host:** the index runs use one m8g.xlarge 4 hours a day (small) or 10 hours a day (medium). The self-host VPC already has one NAT gateway, so option A adds no NAT hours there.
+- **Self-host** scales to zero: the index runs use one m8g.xlarge 4 hours a day (small) or 10 hours a day (medium). Its VPC already has one NAT gateway, so the network adds no NAT hours.
 
-**The three assumptions that remain** (marked `[ASSUMED]` in the model):
+**The three assumptions that remain:**
 
-1. **[ASSUMED 1] A 15-minute idle tail** after each run sets the instance hours, the largest term. The probe did not measure how fast Managed Instances ends an idle instance (`scaleInAfter`, decision 6).
+1. **[ASSUMED 1] A 15-minute idle tail** of each instance above the floor. The probe did not measure how fast Managed Instances ends an idle instance (`scaleInAfter`).
 2. **[ASSUMED 2] 30 GB of gp3 for each instance** while it runs. The probe did not measure the volumes of a Managed Instances instance.
-3. **[ASSUMED 3] The endpoint set of B2** is the set that AWS lists for ECS in private subnets. The probe did not test B2.
+3. **[ASSUMED 3] A run holds its slot for its wall time of today** plus 28 s. The time of today includes waits for a pipeline or the SCIP slot. The probe speed gives $3.81 a month less at the expected use.
 
-The model has smaller inputs that change a total by less than $1 a month (1 GB of logs and 1 GB of task egress a month, the S3 requests) and the sizes of the query server and of self-host. The cost README lists them.
+The smaller inputs (1 GB of egress a month, the S3 requests) change a total by less than $1 a month.
 
 ## Consequences
 
 - No index run shares a kernel, a process list, a network or a disk with another run, of the same or of another organization. The rules that guarded the shared container go.
 - Clones never wait for an index job. The 429 stall of 2026-12-05 cannot happen again in this form.
 - C# can index again (the socket ban goes).
-- Each run starts in 28 s warm or about 129 s cold, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50).
+- Each run starts in 28 s on a warm instance, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). About 4% of runs wait about 2 minutes more for a new instance.
 - Go and Rust start with an empty cache in each run.
-- Hosted pays for idle instances or for cold starts (decision 6), and for the network option of decision 3. At the expected use, hosted codesearch costs $123 to $157 a month with the query server, against $61 today.
+- Hosted codesearch costs about $187 a month at the expected use, against $61 today. The always-on instance is most of the difference.
+- The runs share the NAT instance with Agent Vault and AgentCore. Offline runs send little through it.
 - Each runtime has its own runner path: an ECS task on AWS, a container on Compose. The runner and the in and out format are the same.
 - **Residue:** ECS makes an EC2 instant fleet for each instance that it starts. The records stay `active` after the instances end, and the account cannot delete them (an explicit deny on `ec2:TerminateInstances` for managed instances). They hold no capacity and cost nothing.
 
-## Open points for the gortex lead
+## Open points for the build
 
-- **ast-grep structural search** runs at request time, and a warm sandbox start (28 s) is too slow for a request. Proposal: it stays in the query server on the kept checkout, with no symlink follow and the contained reads of decision 8, because it runs no repository code. The Security review decides.
+- **How the floor stays up.** The build confirms how a Managed Instances capacity provider keeps one instance up all the time (a minimum on the provider, or a placeholder task), and that ECS places a run on a free slot of a running instance before it starts a new one.
+- **ast-grep structural search** runs at request time, and a warm sandbox start (28 s) is too slow for a request. It stays in the query server on the kept checkout, with no symlink follow and the contained reads of decision 8, because it runs no repository code. The security audits check it.
 - **The run deadline** for the whole task, and the setting of `scaleInAfter`.
 
 ## Rejected options
@@ -221,3 +242,5 @@ The model has smaller inputs that change a total by less than $1 a month (1 GB o
 - **Per-job namespaces with bubblewrap or nsjail on EC2.** The CTO considered them too fragile. A new `/proc` in a container also needs unmasked `/proc` paths, and an ECS task definition cannot set a seccomp profile or `systempaths`.
 - **An AgentCore microVM for each run, or a container for each run on an index host (the first ADR-081 draft, 2026-12-05).** Replaced by one platform for hosted and the CDK, with the isolation of a VM and capacity as instances.
 - **The confidential mode (`CONFIDENTIAL_SANDBOX`).** It protects the run from the parent instance, which is ours and trusted. It needs an attestation policy and gives nothing here.
+- **A NAT gateway, a CloudWatch Logs endpoint, or a fully private network with six new endpoints (the draft options A, B1 and B2).** The CTO selected the NAT instance and OTLP: they exist, and they cost no new hours.
+- **Scale to zero for hosted.** The CTO selected one instance that is always on, so that most runs start warm.
