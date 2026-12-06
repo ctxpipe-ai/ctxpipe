@@ -196,13 +196,14 @@ async function documentInsideCheckout(
  * projects, which re-index the projects they reference) the first metadata,
  * document per path, and external symbol per name win. With
  * `checkoutPath`, documents whose path ends outside the checkout or has a
- * `.git` segment are dropped.
+ * `.git` segment are dropped, and the result counts them.
  */
 export async function mergeScipShardFiles(
   shardPaths: readonly string[],
   outputPath: string,
   options: { dedupe: boolean; checkoutPath?: string },
-): Promise<void> {
+): Promise<{ droppedDocuments: number }> {
+  let droppedDocuments = 0
   const seen = new Set<string>()
   const { checkoutPath } = options
   const realCheckoutPath = checkoutPath ? await realpath(checkoutPath) : ""
@@ -225,6 +226,7 @@ export async function mergeScipShardFiles(
               firstString(body) ?? "",
             ))
           ) {
+            droppedDocuments++
             continue
           }
           if (options.dedupe) {
@@ -251,4 +253,5 @@ export async function mergeScipShardFiles(
   } finally {
     await output.close()
   }
+  return { droppedDocuments }
 }
