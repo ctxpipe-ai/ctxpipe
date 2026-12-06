@@ -589,9 +589,10 @@ describe("a plain git read of an https host", () => {
       await expect(
         resolvePlainGitTip("https://git.example.org/team/app.git"),
       ).rejects.toThrow(
-        // GnuTLS builds say "server certificate verification failed" or, from curl 8.18 (Ubuntu 26.04),
-        // "SSL certificate verification failed: certificate signer not trusted".
-        /SSL certificate problem|certificate verification failed|certificate verify failed/,
+        // Each curl words it its own way: "SSL certificate problem" (OpenSSL), "SSL certificate OpenSSL verify
+        // result" (OpenSSL, curl 8.18 on the Ubuntu 26.04 runner), "server certificate verification failed" or
+        // "SSL certificate verification failed" (GnuTLS).
+        /SSL certificate problem|SSL certificate OpenSSL verify result|certificate verification failed|certificate verify failed/,
       )
     } finally {
       vi.unstubAllEnvs()
