@@ -24,9 +24,11 @@ RUN touch build.rs src/*.rs && cargo build --release --locked
 FROM oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS deps
 WORKDIR /app
 ENV CI=true
-# pnpm is a Node CLI. Running it through Bun can stall during lifecycle scripts.
+# Node runs the lifecycle scripts: Bun can stall in them.
 RUN apk add --no-cache nodejs
-RUN bun install -g pnpm@11.28.13
+# pnpm 12 is a native binary. --trust lets its install script link that binary,
+# so neither Bun nor Node runs pnpm itself.
+RUN bun install -g --trust pnpm@12.24.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/backend/package.json apps/backend/package.json
