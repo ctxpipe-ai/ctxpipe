@@ -39,8 +39,11 @@ export type JudgeSession = {
   cwd: string
 }
 
-/** A message of the person, with the end of the agent's message before it. */
-type PersonMessage = { text: string; prevAgent: string }
+/**
+ * A message of the person, with the end of the agent's message before it.
+ * `replyAfter`: the number of the person's messages before that reply.
+ */
+type PersonMessage = { text: string; prevAgent: string; replyAfter: number }
 
 type JudgeClass = "repo" | "personal" | "task" | "none"
 
@@ -114,17 +117,22 @@ function jsonLines(raw: string): Array<Record<string, unknown>> {
 export function personMessages(raw: string): PersonMessage[] {
   const out: PersonMessage[] = []
   let agent = ""
+  let replyAfter = 0
   for (const e of jsonLines(raw)) {
     if (e.isSidechain || e.isMeta || e.isCompactSummary) continue
     if (!isObject(e.message)) continue
     const text = blockText(e.message.content)
     if (e.type === "assistant") {
-      if (text) agent = text
+      if (text) {
+        agent = text
+        replyAfter = out.length
+      }
     } else if (e.type === "user" && text?.trim() && !isMachineText(text)) {
       // Redact the whole reply first: a cut can split a <private> block.
       out.push({
         text,
         prevAgent: redactText(agent, Infinity).text.slice(-800),
+        replyAfter,
       })
     }
   }
@@ -518,7 +526,7 @@ export function quoteIsOwn(quote: string, message: string): boolean {
  */
 function judgeBatch(
   task: string,
-  messages: PersonMessage[],
+  messages: Array<{ text: string; prevAgent: string }>,
   route: Route,
   /** The route file of the session: the route of its latest prompt. */
   routePath: string,
@@ -642,11 +650,11 @@ export async function runJudge(session: JudgeSession): Promise<void> {
         // The model gets the redacted text, and the quote check reads it too.
         // The task is the first message that went to this route.
         const first = typeof state.first === "number" ? state.first : 0
-        const batch = fresh.slice(0, BATCH).map((m, i) => ({
+        const batch = fresh.slice(0, BATCH).map((m) => ({
           text: redactText(m.text, Infinity).text,
-          // The agent's reply before the first message on this route came
+          // An agent reply from before the first message on this route came
           // from the earlier route: it does not go to this one.
-          prevAgent: first > 0 && judged + i === first ? "" : m.prevAgent,
+          prevAgent: m.replyAfter > first || first === 0 ? m.prevAgent : "",
         }))
         const task = redactText(messages[first]?.text ?? "").text
         const rows = judgeBatch(task, batch, route, routePath)

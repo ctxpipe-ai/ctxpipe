@@ -50,7 +50,10 @@ export async function runMemoryCaptureObserve(opts: {
     })
     if (result.judge) startJudge(result.judge)
     if (process.env.CTXPIPE_MEMORY_CAPTURE_DEBUG === "1") {
-      process.stderr.write(`${JSON.stringify(result)}\n`)
+      // No prompt text: the debug line says only what capture did.
+      process.stderr.write(
+        `${JSON.stringify({ wrote: result.wrote, judge: Boolean(result.judge) })}\n`,
+      )
     }
   } catch {
     // fail-open: never break the host agent session

@@ -69,10 +69,11 @@ describe("memory/judge transcript", () => {
       { type: "system", content: "compacted" },
     ])
     expect(personMessages(raw)).toEqual([
-      { text: "Fix the flaky upload test.", prevAgent: "" },
+      { text: "Fix the flaky upload test.", prevAgent: "", replyAfter: 0 },
       {
         text: "No. We never use sleep retries here.",
         prevAgent: "Should I add a retry with a sleep?",
+        replyAfter: 1,
       },
     ])
   })
@@ -269,12 +270,7 @@ describe("memory/judge run", () => {
       observeUnderHost(t, payload, ["--settings", '{"fastMode":false}']),
     ).toEqual({
       wrote: false,
-      judge: {
-        sessionId: "s-1",
-        transcript: t.transcript,
-        cwd: t.repo,
-        prompt: "We never use sleep retries in this repo.",
-      },
+      judge: true,
     })
     for (let i = 0; i < 50 && candidates(t.repo).length === 0; i += 1) {
       await new Promise((r) => setTimeout(r, 100))
@@ -294,7 +290,7 @@ describe("memory/judge run", () => {
       transcript_path: t.transcript,
       cwd: t.repo,
     }
-    const cues = { wrote: true }
+    const cues = { wrote: true, judge: false }
     // Another host, Codex included, or no transcript.
     expect(judgeRoute("codex", payload, t.repo)).toBeNull()
     expect(judgeRoute("cursor", payload, t.repo)).toBeNull()
@@ -340,7 +336,7 @@ describe("memory/judge run", () => {
       observeUnderHost(t, { ...payload, session_id: "s-5" }, [
         "--setting-sources=user,project,local",
       ]).judge,
-    ).toBeDefined()
+    ).toBe(true)
     // A settings file with a provider key in the folder where the session started.
     const sub = join(t.repo, "apps", "web")
     mkdirSync(join(sub, ".claude"), { recursive: true })
@@ -381,9 +377,9 @@ describe("memory/judge run", () => {
     writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
     // Another login token for a resumed prompt stops the judge of the old token.
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
-    expect(
-      observeUnderHost(t, { ...payload, session_id: "s-10" }).judge,
-    ).toBeDefined()
+    expect(observeUnderHost(t, { ...payload, session_id: "s-10" }).judge).toBe(
+      true,
+    )
     const key = createHash("sha256").update("s-10").digest("hex").slice(0, 16)
     const route = join(
       t.repo,
@@ -647,7 +643,7 @@ describe("memory/judge run", () => {
       ["--settings", "./bedrock.json"],
     )
     expect(readFileSync(join(dir, `${key}.route`), "utf8")).toBe("")
-    expect(observeUnderHost(t, payload).judge).toBeDefined()
+    expect(observeUnderHost(t, payload).judge).toBe(true)
     expect(JSON.parse(readFileSync(join(dir, `${key}.json`), "utf8"))).toEqual({
       judged: 2,
       first: 2,
@@ -662,6 +658,8 @@ describe("memory/judge run", () => {
         user("The old private task."),
         assistant("The old private reply."),
         user("Fix the build."),
+        user("[Request interrupted by user]"),
+        user("Go on."),
       ]),
     )
     idle(t.transcript)
