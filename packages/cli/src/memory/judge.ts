@@ -22,6 +22,7 @@ import { basename, delimiter, dirname, join, relative } from "node:path"
 import { isObject, parseJsonObject } from "../mcp/json.js"
 import {
   appendCandidate,
+  ensureEventsDir,
   isMachineText,
   personalDestination,
   redactText,
@@ -235,14 +236,23 @@ function providerRoute(): Route | null {
       : join(homedir(), ".claude.json"),
   )
   const account = isObject(config.oauthAccount) ? config.oauthAccount : {}
-  const id =
-    typeof account.accountUuid === "string"
-      ? `${account.accountUuid}/${String(account.organizationUuid ?? "")}`
-      : process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || ""
+  const key = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN
+  const oauth = typeof account.accountUuid === "string"
+  // With both a login and a key, the judge cannot tell which one the session uses.
+  if (oauth && key) return null
+  const id = oauth
+    ? `${account.accountUuid}/${String(account.organizationUuid ?? "")}`
+    : key
   if (!id) return null
   const settings = userProviderSettings()
+  // The provider variables of the session process are part of the route too.
+  const env = Object.entries(process.env)
+    .filter(([name]) =>
+      /^(ANTHROPIC_|CLAUDE_CODE_USE_|AWS_|CLAUDE_CONFIG_DIR$)/.test(name),
+    )
+    .sort(([a], [b]) => a.localeCompare(b))
   const hash = createHash("sha256")
-    .update(`${id}\n${JSON.stringify(settings)}`)
+    .update(`${id}\n${JSON.stringify(settings)}\n${JSON.stringify(env)}`)
     .digest("hex")
   return { id: hash, settings }
 }
@@ -294,6 +304,9 @@ export function judgeRoute(
  * with `memory capture judge`.
  */
 export function startJudge(session: JudgeSession): void {
+  // The route of the session's latest prompt: a judge of an older route stops.
+  const files = sessionFiles(session)
+  writeFileSync(files.route, providerRoute()?.id ?? "")
   const child = spawn(
     process.execPath,
     [
@@ -458,6 +471,8 @@ function judgeBatch(
   task: string,
   messages: PersonMessage[],
   route: Route,
+  /** The route file of the session: the route of its latest prompt. */
+  routePath: string,
 ): { rows: Array<JudgeRow | undefined>; costUsd: number } {
   const input = judgeInput(task, messages)
   const ids = messages.map((m, i) => parts(m.text, i).map((part) => part.id))
@@ -467,7 +482,10 @@ function judgeBatch(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     // The route is checked again before each call, and the call uses the
     // settings that were checked.
-    if (providerRoute()?.id !== route.id) {
+    const latest = existsSync(routePath)
+      ? readFileSync(routePath, "utf8")
+      : route.id
+    if (providerRoute()?.id !== route.id || latest !== route.id) {
       throw new Error(
         "the provider route of the host login changed or is missing",
       )
@@ -520,6 +538,22 @@ function judgeDir(cwd: string): string {
 }
 
 /**
+ * The files of a session's judge in the inbox: the lock, the state (the
+ * judged count, and the spend for a person who checks the cost), and the
+ * route of the latest prompt. The inbox ignores itself before any write.
+ */
+function sessionFiles(session: JudgeSession) {
+  const dir = join(ensureEventsDir(session.cwd), "judge")
+  mkdirSync(dir, { recursive: true })
+  const key = createHash("sha256")
+    .update(session.sessionId)
+    .digest("hex")
+    .slice(0, 16)
+  const at = (ext: string) => join(dir, `${key}.${ext}`)
+  return { dir, lock: at("lock"), state: at("json"), route: at("route") }
+}
+
+/**
  * The judge of one session (`memory capture judge`). It runs detached, takes
  * the lock of the session, and judges the new messages of the transcript
  * after BATCH new messages or IDLE_MS with no change. It stops after it
@@ -527,16 +561,13 @@ function judgeDir(cwd: string): string {
  * `memory doctor`, and a later success clears it. It never reaches the host.
  */
 export async function runJudge(session: JudgeSession): Promise<void> {
-  const dir = judgeDir(session.cwd)
-  mkdirSync(dir, { recursive: true })
-  const key = createHash("sha256")
-    .update(session.sessionId)
-    .digest("hex")
-    .slice(0, 16)
-  const lock = join(dir, `${key}.lock`)
+  const {
+    dir,
+    lock,
+    state: statePath,
+    route: routePath,
+  } = sessionFiles(session)
   if (!takeLock(lock)) return
-  // The judged count of the session, and its spend for a person who checks the cost.
-  const statePath = join(dir, `${key}.json`)
   try {
     const route = providerRoute()
     for (;;) {
@@ -554,7 +585,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
           prevAgent: redactText(m.prevAgent).text,
         }))
         const task = redactText(messages[0]?.text ?? "").text
-        const result = judgeBatch(task, batch, route)
+        const result = judgeBatch(task, batch, route, routePath)
         // Only the messages before the first one with no row count as judged.
         const done = result.rows.findIndex((row) => !row)
         const count = done === -1 ? batch.length : done
@@ -596,7 +627,10 @@ export async function runJudge(session: JudgeSession): Promise<void> {
         join(dir, "failures.jsonl"),
         `${JSON.stringify({
           at: new Date().toISOString(),
-          error: String(err instanceof Error ? err.message : err).slice(0, 300),
+          error: redactText(
+            String(err instanceof Error ? err.message : err),
+            300,
+          ).text,
         })}\n`,
       )
     } catch {

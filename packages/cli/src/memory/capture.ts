@@ -277,7 +277,7 @@ export function extractWorkspaceCwd(
   return undefined
 }
 
-function ensureEventsDir(repoRoot: string): string {
+export function ensureEventsDir(repoRoot: string): string {
   const root = resolveEventsRoot(repoRoot)
   mkdirSync(root, { recursive: true })
   const keep = join(root, ".gitkeep")

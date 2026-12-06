@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import {
   chmodSync,
   existsSync,
@@ -142,6 +143,8 @@ node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({result:fs.r
   )
   vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`)
   vi.stubEnv("CLAUDE_CONFIG_DIR", config)
+  vi.stubEnv("ANTHROPIC_API_KEY", "")
+  vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "")
   const transcript = join(root, "session.jsonl")
   return { root, repo, calls, answer, exit, transcript, config }
 }
@@ -319,6 +322,15 @@ describe("memory/judge run", () => {
         prompt: "From now on, never use the bucket.",
       }),
     ).toEqual(cues)
+    // A login and an API key: the judge cannot tell which one the session uses.
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-test")
+    expect(
+      observeUnderHost(t, {
+        ...payload,
+        prompt: "From now on, never use the tunnel.",
+      }),
+    ).toEqual(cues)
+    vi.stubEnv("ANTHROPIC_API_KEY", "")
     // A login with no account.
     writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
     writeFileSync(join(t.config, ".claude.json"), "{}")
@@ -496,6 +508,25 @@ describe("memory/judge run", () => {
       `#!/bin/sh\ncat >/dev/null\necho '{"env":{"FOO":"2"}}' > "${t.config}/settings.json"\necho '{"result":"","total_cost_usd":0}'\n`,
     )
     await runJudge({ sessionId: "s-7", transcript: t.transcript, cwd: t.repo })
+    expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
+      "the provider route of the host login changed or is missing",
+    ])
+  })
+
+  it("stops when a later prompt of the session has another provider route", async () => {
+    const t = setup()
+    writeFileSync(t.transcript, claudeTranscript([user("Fix the build.")]))
+    idle(t.transcript)
+    writeFileSync(
+      t.answer,
+      line({ id: "m1", class: "task", quote: "", rule: "" }),
+    )
+    const routeFile = join(t.repo, ".ai", "memory", "events", "judge")
+    mkdirSync(routeFile, { recursive: true })
+    const key = createHash("sha256").update("s-8").digest("hex").slice(0, 16)
+    writeFileSync(join(routeFile, `${key}.route`), "another-route")
+    await runJudge({ sessionId: "s-8", transcript: t.transcript, cwd: t.repo })
+    expect(existsSync(t.calls)).toBe(false)
     expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
       "the provider route of the host login changed or is missing",
     ])
