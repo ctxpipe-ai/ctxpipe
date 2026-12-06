@@ -1,0 +1,154 @@
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+
+import {
+  type SandboxJob,
+  useIsolatedTaskJobs,
+} from "../sandbox/checkoutSandbox.js"
+import { runTaskJob } from "./taskJobs.js"
+
+// The start path of the jobs of an index run in its isolated sandbox
+// (ADR-081): real processes, with the /proc of Linux (the Docker test image).
+
+let cwd: string
+
+beforeEach(async () => {
+  cwd = await mkdtemp(join(tmpdir(), "task-jobs-"))
+})
+
+afterEach(async () => {
+  await rm(cwd, { recursive: true, force: true })
+})
+
+function job(script: string, more: Partial<SandboxJob> = {}): SandboxJob {
+  return {
+    kind: "scip",
+    orgId: "org_task",
+    scopeGid: undefined,
+    read: [],
+    write: [cwd],
+    argv: ["sh", "-c", script],
+    cwd,
+    env: { PATH: process.env.PATH },
+    ...more,
+  }
+}
+
+const farAway = () => Date.now() + 600_000
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe("runTaskJob", () => {
+  it("runs the argv in the cwd with only the env of the job, and gives its exit code and output", async () => {
+    process.env.TASK_JOBS_SECRET = "runner-only"
+    try {
+      const result = await runTaskJob(
+        job(
+          'pwd; echo "x=$X s=${TASK_JOBS_SECRET:-none}"; echo err >&2; exit 7',
+          {
+            env: { PATH: process.env.PATH, X: "1" },
+          },
+        ),
+        farAway(),
+      )
+      expect(result).toMatchObject({
+        exitCode: 7,
+        stdout: `${await realpath(cwd)}\nx=1 s=none\n`,
+        stderr: "err\n",
+        overMemoryLimit: false,
+        timedOut: false,
+      })
+    } finally {
+      delete process.env.TASK_JOBS_SECRET
+    }
+  })
+
+  it("keeps only the end of a long output", async () => {
+    const result = await runTaskJob(
+      job("head -c 300000 /dev/zero | tr '\\0' a; echo END"),
+      farAway(),
+    )
+    expect(result.stdout.length).toBe(128 * 1024)
+    expect(result.stdout.endsWith("aEND\n")).toBe(true)
+  })
+
+  it("ends the job and each process of its group at the wall-clock limit", async () => {
+    const started = Date.now()
+    const result = await runTaskJob(
+      job("sleep 60 & echo $! > child.pid; wait", { timeoutMs: 1_000 }),
+      farAway(),
+    )
+    expect(result.timedOut).toBe(true)
+    expect(Date.now() - started).toBeLessThan(10_000)
+    const child = Number(await readFile(join(cwd, "child.pid"), "utf8"))
+    expect(alive(child)).toBe(false)
+  })
+
+  it("ends a process of the group that the job left when it exited", async () => {
+    const result = await runTaskJob(
+      job("sleep 60 > /dev/null 2>&1 & echo $! > child.pid; exit 0"),
+      farAway(),
+    )
+    expect(result).toMatchObject({ exitCode: 0, timedOut: false })
+    const child = Number(await readFile(join(cwd, "child.pid"), "utf8"))
+    expect(alive(child)).toBe(false)
+  })
+
+  it("ends the job at the end of the jobs of the run, before its own limit", async () => {
+    const started = Date.now()
+    const result = await runTaskJob(
+      job("sleep 60", { timeoutMs: 120_000 }),
+      Date.now() + 1_000,
+    )
+    expect(result.timedOut).toBe(true)
+    expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  it("starts no job after the end of the jobs of the run", async () => {
+    const result = await runTaskJob(
+      job("echo started > started.txt"),
+      Date.now() - 1,
+    )
+    expect(result.timedOut).toBe(true)
+    await expect(readFile(join(cwd, "started.txt"))).rejects.toThrow()
+  })
+
+  it("ends a SCIP job above its memory limit, and records its peak memory", async () => {
+    const result = await runTaskJob(
+      job(
+        // About 200 MB in the memory of a child process of the job.
+        "python3 -c 'import time; b = bytearray(200 * 1024 * 1024); time.sleep(60)'",
+        { rssLimitMb: 100, timeoutMs: 30_000 },
+      ),
+      farAway(),
+    )
+    expect(result.overMemoryLimit).toBe(true)
+    expect(result.timedOut).toBe(false)
+    expect(result.peakRssMb).toBeGreaterThan(100)
+  })
+
+  it("refuses a data path in the argv", async () => {
+    const { REPO_CACHE_DIR } = await import("../../config/paths.js")
+    await expect(
+      runTaskJob(
+        job("true", { argv: ["cat", join(REPO_CACHE_DIR, "x")] }),
+        farAway(),
+      ),
+    ).rejects.toThrow(/data path/)
+  })
+
+  it("cannot become the start path of a process that runs as root", () => {
+    expect(process.getuid?.()).toBe(0)
+    expect(() => useIsolatedTaskJobs(farAway())).toThrow(/root/)
+  })
+})

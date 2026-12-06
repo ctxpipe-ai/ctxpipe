@@ -62,6 +62,8 @@
         "src/server.ts",
         "src/cutover/{exportIndexes,importIndexes,seedShardStore,resetIndexes}.ts",
         "src/scipAccuracy/harness.ts",
+        "src/domain/indexSandbox/main.ts",
+        "src/test/indexRunChild.ts",
         "scripts/*.{ts,mjs}",
         "src/**/*.test.ts"
       ],

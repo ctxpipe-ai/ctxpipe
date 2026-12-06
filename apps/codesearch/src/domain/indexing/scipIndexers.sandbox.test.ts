@@ -358,6 +358,7 @@ sleep 60
       issue: expect.stringContaining(
         "The indexer did not end in its time limit",
       ),
+      skipped: "timeout",
     })
     expect(Date.now() - started).toBeLessThan(30_000)
     expect([...(await readFile(shardPath))]).toEqual([0x0a, 0x00])
@@ -426,7 +427,7 @@ it.each([
           shardPath,
           env,
         }),
-      ).resolves.toEqual({ issue })
+      ).resolves.toEqual({ issue, skipped: "timeout" })
       expect(Date.now() - started).toBeLessThan(30_000)
       expect([...(await readFile(shardPath))]).toEqual([0x0a, 0x00])
       expect(

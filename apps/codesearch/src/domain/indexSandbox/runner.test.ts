@@ -1,0 +1,440 @@
+import { spawn, spawnSync } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { createServer, type IncomingMessage, type Server } from "node:http"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+
+import { decodeScipIndex } from "../graph/scipProto.js"
+import { detectLanguages } from "../indexing/detectLanguages.js"
+import { runScipIndexer } from "../indexing/scipIndexers.js"
+import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
+import { removeJobTrees } from "../sandbox/ownership.js"
+import { checkStagedShards } from "../zoekt/shardMetadata.js"
+import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
+import {
+  INDEX_RUN_CONFIG_URL_ENV,
+  INDEX_SANDBOX_EXIT_CODE,
+  indexRunReportSchema,
+  shardTarballEntry,
+} from "./contract.js"
+
+// The runner of an index run (ADR-081), end to end in the codesearch image:
+// the entry of the task as a non-root uid with Bun, the real indexers and
+// zoekt-index, the jobs with no wrapper, and the uploads. The runner is a
+// separate process, so the bucket and the OTLP intake are a real HTTP server
+// on loopback (msw cannot reach another process). The same checkout then
+// goes through today's path (the checkout sandbox, as root), and each SCIP
+// shard must hold the same documents and symbols.
+
+// config/paths.js reads REPO_CACHE_DIR when it loads: today's path runs in a
+// test data folder of the data volume, as the real indexer tests do.
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { testDataFolder } = await import("../../test/dataFolders.js")
+  const root = testDataFolder("repo-cache-index-run")
+  vi.stubEnv("REPO_CACHE_DIR", root)
+  return { cacheRoot: root }
+})
+
+const RUNNER_UID = 10001
+const zoekt = {
+  repoId: 4242,
+  name: zoektRepositoryName({ orgId: "org_runnertest", repoId: "repo_runner" }),
+}
+const fixtures = fileURLToPath(
+  new URL("../../../test/fixtures/offline/", import.meta.url),
+)
+
+/** A checkout with Go, TypeScript, Python and Rust code, and C# that skips. */
+let checkoutTar: string
+let scratch: string
+
+beforeAll(() => {
+  scratch = mkdtempSync(join(tmpdir(), "index-run-test-"))
+  const checkout = join(scratch, "checkout")
+  for (const fixture of ["go", "ts", "python", "rust", "dotnet"])
+    cpSync(join(fixtures, fixture), join(checkout, fixture), {
+      recursive: true,
+    })
+  checkoutTar = join(scratch, "checkout.tar")
+  const tar = spawnSync("tar", ["-cf", checkoutTar, "-C", checkout, "."])
+  expect(tar.status).toBe(0)
+})
+
+afterAll(async () => {
+  rmSync(scratch, { recursive: true, force: true })
+  await removeJobTrees([cacheRoot])
+})
+
+type Recorded = {
+  method: string
+  path: string
+  headers: IncomingMessage["headers"]
+  body: Buffer
+}
+
+/** The bucket of the run and the OTLP intake, on loopback. */
+async function startServer(options: { markerThere?: boolean } = {}) {
+  const runId = randomBytes(16).toString("hex")
+  const objects = new Map<string, Buffer>()
+  if (options.markerThere) objects.set("/run/started", Buffer.alloc(0))
+  const requests: Recorded[] = []
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on("data", (chunk: Buffer) => chunks.push(chunk))
+    req.on("end", () => {
+      const path = (req.url ?? "").split("?")[0] as string
+      const body = Buffer.concat(chunks)
+      requests.push({
+        method: req.method ?? "",
+        path,
+        headers: req.headers,
+        body,
+      })
+      if (req.method === "GET" && path === "/run/config.json") {
+        res.end(JSON.stringify(config))
+      } else if (req.method === "GET" && path === "/run/checkout.tar") {
+        res.end(readFileSync(checkoutTar))
+      } else if (req.method === "PUT" && path.startsWith("/run/")) {
+        if (req.headers["if-none-match"] === "*" && objects.has(path)) {
+          res.statusCode = 412
+          res.end()
+          return
+        }
+        objects.set(path, body)
+        res.end()
+      } else if (req.method === "POST" && path.startsWith("/v1/")) {
+        res.end("{}")
+      } else {
+        res.statusCode = 404
+        res.end()
+      }
+    })
+  })
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const signed = (key: string) => `${base}/run/${key}?X-Amz-Signature=abc`
+  const config: Record<string, unknown> = {
+    version: 1,
+    runId,
+    deadline: new Date(Date.now() + 15 * 60_000).toISOString(),
+    tarball: { getUrl: signed("checkout.tar") },
+    startMarker: { putUrl: signed("started") },
+    outputs: {
+      shards: { putUrl: signed("shards.tar") },
+      report: { putUrl: signed("report.json") },
+    },
+    zoekt,
+  }
+  return {
+    base,
+    runId,
+    config,
+    objects,
+    requests,
+    configUrl: signed("config.json"),
+    stop: () => new Promise<void>((done) => server.close(() => done())),
+  }
+}
+
+/**
+ * The env of the container: the ENV of the image, as the task gets it. With
+ * `--init`, PID 1 is the init process that Docker started with that env.
+ */
+function containerEnv(): Record<string, string> {
+  return Object.fromEntries(
+    readFileSync("/proc/1/environ", "utf8")
+      .split("\0")
+      .filter(Boolean)
+      .map((entry) => [
+        entry.slice(0, entry.indexOf("=")),
+        entry.slice(entry.indexOf("=") + 1),
+      ]),
+  )
+}
+
+/** Starts the entry of the task with Bun, as `uid`, and gives its exit code. */
+function runEntry(input: {
+  configUrl: string
+  otlpEndpoint?: string
+  uid?: number
+}): Promise<{ code: number | null; output: string }> {
+  const child = spawn(
+    "bun",
+    [fileURLToPath(new URL("../../test/indexRunChild.ts", import.meta.url))],
+    {
+      cwd: "/",
+      uid: input.uid ?? RUNNER_UID,
+      gid: input.uid ?? RUNNER_UID,
+      env: {
+        ...containerEnv(),
+        // The home of the image user has no folder.
+        HOME: "/nonexistent",
+        [INDEX_RUN_CONFIG_URL_ENV]: input.configUrl,
+        ...(input.otlpEndpoint
+          ? { OTEL_EXPORTER_OTLP_ENDPOINT: input.otlpEndpoint }
+          : {}),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  )
+  let output = ""
+  child.stdout.on("data", (data: Buffer) => (output += data.toString()))
+  child.stderr.on("data", (data: Buffer) => (output += data.toString()))
+  return new Promise((resolve) =>
+    child.on("close", (code) => resolve({ code, output })),
+  )
+}
+
+/** The members of a tarball: their type letter and name (`tar -tv`). */
+function tarMembers(tarball: string): { type: string; name: string }[] {
+  const listing = spawnSync("tar", ["-tvf", tarball], { encoding: "utf8" })
+  expect(listing.status).toBe(0)
+  return listing.stdout
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => ({
+      type: line[0] as string,
+      name: line.split(/\s+/).at(-1) as string,
+    }))
+}
+
+function documentsOf(shard: Buffer) {
+  return (
+    (decodeScipIndex(shard).documents ?? []) as {
+      relativePath: string
+      symbols?: unknown[]
+      occurrences?: unknown[]
+    }[]
+  )
+    .map((document) => ({
+      path: document.relativePath,
+      symbols: document.symbols?.length ?? 0,
+      occurrences: document.occurrences?.length ?? 0,
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : 1))
+}
+
+describe("the runner of an index run", () => {
+  it(
+    "indexes the checkout as a non-root user, with the output of today's path",
+    { timeout: 600_000 },
+    async () => {
+      const server = await startServer()
+      try {
+        const run = await runEntry({
+          configUrl: server.configUrl,
+          otlpEndpoint: server.base,
+        })
+        expect(run.output).not.toContain("X-Amz-Signature")
+        expect(run.code, run.output).toBe(INDEX_SANDBOX_EXIT_CODE.ok)
+
+        // The first request after the config: the conditional PUT of the
+        // start marker. No request carries a trace context.
+        const runRequests = server.requests.filter(({ path }) =>
+          path.startsWith("/run/"),
+        )
+        expect(
+          runRequests.map(({ method, path }) => `${method} ${path}`),
+        ).toEqual([
+          "GET /run/config.json",
+          "PUT /run/started",
+          "GET /run/checkout.tar",
+          "PUT /run/shards.tar",
+          "PUT /run/report.json",
+        ])
+        expect(runRequests[1]?.headers["if-none-match"]).toBe("*")
+        for (const { headers } of server.requests)
+          expect(headers.traceparent).toBeUndefined()
+
+        const report = indexRunReportSchema.parse(
+          JSON.parse(server.objects.get("/run/report.json")!.toString()),
+        )
+        expect(report.runId).toBe(server.runId)
+        expect(
+          report.indexers.map(({ indexer, outcome, skipReason }) => ({
+            indexer,
+            outcome,
+            ...(skipReason ? { skipReason } : {}),
+          })),
+        ).toEqual([
+          { indexer: "go", outcome: "indexed" },
+          { indexer: "typescript", outcome: "indexed" },
+          { indexer: "python", outcome: "indexed" },
+          { indexer: "rust", outcome: "indexed" },
+          {
+            indexer: "dotnet",
+            outcome: "skipped",
+            skipReason: "sandbox_unsupported",
+          },
+          { indexer: "zoekt", outcome: "indexed" },
+        ])
+
+        // The shard tarball: regular files with the names of the contract.
+        const out = await mkdtemp(join(tmpdir(), "index-run-out-"))
+        try {
+          const tarball = join(out, "shards.tar")
+          await writeFile(tarball, server.objects.get("/run/shards.tar")!)
+          const members = tarMembers(tarball)
+          expect(members.map(({ type }) => type)).toEqual(
+            members.map(() => "-"),
+          )
+          expect(members.map(({ name }) => name)).toEqual([
+            "scip/go.scip",
+            "scip/typescript.scip",
+            "scip/python.scip",
+            "scip/rust.scip",
+            "zoekt/0.zoekt",
+          ])
+          for (const { name } of members)
+            expect(shardTarballEntry.parse(name)).not.toBeNull()
+          expect(spawnSync("tar", ["-xf", tarball, "-C", out]).status).toBe(0)
+
+          // The Zoekt shard names the repository of the config: the check
+          // of the broker passes after the rename to the real name.
+          const zoektDir = join(out, "zoekt")
+          await rename(
+            join(zoektDir, "0.zoekt"),
+            join(zoektDir, `${encodeURIComponent(zoekt.name)}_v16.00000.zoekt`),
+          )
+          await expect(
+            checkStagedShards(zoektDir, {
+              zoektRepoId: zoekt.repoId,
+              zoektName: zoekt.name,
+            }),
+          ).resolves.toBeUndefined()
+
+          // Today's path on the same checkout: the same documents, symbols
+          // and occurrences in each SCIP shard.
+          const repo = { orgId: "org_runnertest", repoId: "repo_today" }
+          const checkoutPath = repoCheckoutPath(repo.orgId, repo.repoId)
+          mkdirSync(checkoutPath, { recursive: true })
+          expect(
+            spawnSync("tar", ["-xf", checkoutTar, "-C", checkoutPath]).status,
+          ).toBe(0)
+          const languages = await detectLanguages(checkoutPath)
+          expect(languages).toEqual([
+            "go",
+            "typescript",
+            "python",
+            "rust",
+            "dotnet",
+          ])
+          for (const indexerId of [
+            "go",
+            "typescript",
+            "python",
+            "rust",
+          ] as const) {
+            const shardPath = scipLangShardPath(
+              repo.orgId,
+              repo.repoId,
+              indexerId,
+            )
+            await runScipIndexer({
+              ...repo,
+              indexerId,
+              checkoutPath,
+              shardPath,
+            })
+            const today = documentsOf(await readFile(shardPath))
+            expect(today.length).toBeGreaterThan(0)
+            expect(
+              documentsOf(
+                await readFile(join(out, shardTarballEntry.scip(indexerId))),
+              ),
+            ).toEqual(today)
+          }
+        } finally {
+          await rm(out, { recursive: true, force: true })
+        }
+
+        // OTLP: spans and logs, each with the run id, and no URL of the run.
+        const otlp = server.requests.filter(({ path }) =>
+          path.startsWith("/v1/"),
+        )
+        expect(new Set(otlp.map(({ path }) => path))).toEqual(
+          new Set(["/v1/traces", "/v1/logs"]),
+        )
+        for (const { body } of otlp) {
+          expect(body.toString()).toContain(server.runId)
+          expect(body.toString()).not.toContain("X-Amz-Signature")
+          expect(body.toString()).not.toContain("/run/")
+        }
+        const traces = otlp
+          .filter(({ path }) => path === "/v1/traces")
+          .map(({ body }) => body.toString())
+          .join("\n")
+        for (const name of [
+          "index_run",
+          "index_run.start_marker",
+          "index_run.download",
+          "index_run.extract",
+          "index_run.detect",
+          "index_run.indexer",
+          "index_run.zoekt",
+          "index_run.package",
+          "index_run.upload",
+        ])
+          expect(traces).toContain(`"${name}"`)
+      } finally {
+        await server.stop()
+      }
+    },
+  )
+
+  it(
+    "exits with startMarkerTaken at once when the start marker is there",
+    { timeout: 120_000 },
+    async () => {
+      const server = await startServer({ markerThere: true })
+      try {
+        const run = await runEntry({ configUrl: server.configUrl })
+        expect(run.code, run.output).toBe(
+          INDEX_SANDBOX_EXIT_CODE.startMarkerTaken,
+        )
+        expect(
+          server.requests.map(({ method, path }) => `${method} ${path}`),
+        ).toEqual(["GET /run/config.json", "PUT /run/started"])
+      } finally {
+        await server.stop()
+      }
+    },
+  )
+
+  it(
+    "fails before the start marker when the config is not valid",
+    { timeout: 120_000 },
+    async () => {
+      const server = await startServer()
+      try {
+        server.config.traceparent =
+          "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+        const run = await runEntry({ configUrl: server.configUrl })
+        expect(run.code, run.output).toBe(1)
+        expect(
+          server.requests.map(({ method, path }) => `${method} ${path}`),
+        ).toEqual(["GET /run/config.json"])
+      } finally {
+        await server.stop()
+      }
+    },
+  )
+
+  it("does not run as root", { timeout: 120_000 }, async () => {
+    const server = await startServer()
+    try {
+      const run = await runEntry({ configUrl: server.configUrl, uid: 0 })
+      expect(run.code, run.output).toBe(1)
+      expect(server.requests).toEqual([])
+    } finally {
+      await server.stop()
+    }
+  })
+})

@@ -33,6 +33,7 @@ import {
 import { DATA_VOLUME_DIR, VOLUME_LOCK_PATH } from "../../config/paths.js"
 import { flushEvlog, log } from "../../observability/logger.js"
 import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
+import { runTaskJob } from "../indexSandbox/taskJobs.js"
 import {
   createJobUidPool,
   type JobUidPool,
@@ -652,6 +653,22 @@ let startPath: SandboxRunner = runInCheckoutSandbox
  */
 export function useSandboxRunner(runner: SandboxRunner): void {
   startPath = runner
+}
+
+/**
+ * Sets the start path of the jobs of an index run in its isolated sandbox
+ * (ADR-081, decision 2): each job starts with no wrapper (`runTaskJob`), and
+ * ends at the latest at `jobsEndMs`. The VM of the task is the boundary.
+ * Only the runner calls it (`brokerSpawn.test.ts`). It refuses root: the
+ * query server runs as root, and there each job starts in the checkout
+ * sandbox.
+ */
+export function useIsolatedTaskJobs(jobsEndMs: number): void {
+  if (process.getuid?.() === 0)
+    throw new Error(
+      "The jobs of an index run start with no wrapper only in the isolated sandbox, which runs no process as root",
+    )
+  startPath = (job) => runTaskJob(job, jobsEndMs)
 }
 
 /** Starts a job on the start path of this process. */

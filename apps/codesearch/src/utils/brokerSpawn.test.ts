@@ -108,7 +108,7 @@ describe("the spawn sites of codesearch", () => {
     for (const file of files) {
       const text = await readFile(join(src, file), "utf8")
       if (
-        /\b(spawnBroker|spawnBrokerStreams|spawnBrokerChild|runBrokerCommand)\(/.test(
+        /\b(spawnBroker|spawnBrokerStreams|spawnBrokerChild|runBrokerCommand|spawnIsolatedTaskJob)\(/.test(
           text,
         )
       )
@@ -117,6 +117,11 @@ describe("the spawn sites of codesearch", () => {
     expect(commands.sort()).toEqual([
       // `tar` of the cutover export and import.
       "cutover/transfer.ts",
+      // `tar` of the runner of an index run: the checkout in, the shards out.
+      "domain/indexSandbox/runner.ts",
+      // The jobs of an index run in its isolated sandbox, with no wrapper
+      // (ADR-081, decision 2): only on the start path of the runner.
+      "domain/indexSandbox/taskJobs.ts",
       // `chmod` and `du` on the indexer cache.
       "domain/indexing/indexerCache.ts",
       // git of the broker, on the shared clone and the checkouts.
@@ -152,6 +157,14 @@ describe("the spawn sites of codesearch", () => {
         found.push(`${file} imports`)
       if (!test && /(?<!function )\buseSandboxRunner\(/.test(text))
         found.push(`${file} sets`)
+      // The jobs with no wrapper (ADR-081): only the runner of an index run
+      // sets them, and the setter refuses root.
+      if (
+        !test &&
+        file !== join("domain", "indexSandbox", "runner.ts") &&
+        /(?<!function )\buseIsolatedTaskJobs\(/.test(text)
+      )
+        found.push(`${file} sets the isolated task jobs`)
     }
     expect(found).toEqual([])
   })

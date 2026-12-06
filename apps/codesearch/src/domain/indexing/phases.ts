@@ -63,6 +63,7 @@ import {
   type ZoektRepo,
 } from "../zoekt/pinManager.js"
 import { checkStagedShards } from "../zoekt/shardMetadata.js"
+import { zoektIndexArgv } from "../zoekt/zoektIndex.js"
 import { childArgv } from "./childArgv.js"
 import { detectLanguages, type ScipIndexerId } from "./detectLanguages.js"
 import { removeTree } from "./indexerCache.js"
@@ -539,22 +540,10 @@ async function indexRepository(params: {
               scopeGid,
               read: [params.clonePath, metaPath],
               write: [jobDir],
-              argv: childArgv(
-                [
-                  "zoekt-index",
-                  "-index",
-                  jobDir,
-                  "-parallelism",
-                  "1",
-                  "-meta",
-                  metaPath,
-                  // The checkout is the cwd: its path holds the org and
-                  // repository ids, and each process can read this argv
-                  // (ADR-079, decision 7).
-                  ".",
-                ],
-                { ...params.address, cwd: params.clonePath },
-              ),
+              argv: childArgv(zoektIndexArgv(jobDir, metaPath), {
+                ...params.address,
+                cwd: params.clonePath,
+              }),
               cwd: params.clonePath,
               env: indexerChildEnv(),
             }),
@@ -938,7 +927,9 @@ export async function phaseScipLanguage(
   await writeStep(`scip:${params.language}` as IndexingStepKey, [
     ...params.detectedLanguages,
   ])
-  return result
+  // The route gives only the issue; the skip reason is for the run report
+  // of an index run in its isolated sandbox.
+  return result.issue === undefined ? {} : { issue: result.issue }
 }
 
 export async function phaseMergeScip(
