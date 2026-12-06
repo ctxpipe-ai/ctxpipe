@@ -26,6 +26,7 @@ import { detectLanguages } from "../indexing/detectLanguages.js"
 import {
   runScipIndexer,
   type ScipRunRecord,
+  scipIssueText,
   withScipRunRecord,
 } from "../indexing/scipIndexers.js"
 import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
@@ -539,6 +540,16 @@ describe("the runner of an index run", () => {
             // text of the repository status from them.
             expect(entry?.issue, indexerId).toEqual(record.issue)
             expect(entry?.skips, indexerId).toEqual(record.skips)
+            // The text from the codes is today's text with no root name.
+            expect(
+              entry?.issue && scipIssueText(indexerId, entry.issue),
+              indexerId,
+            ).toBe(
+              today.issue?.replace(
+                / could not be indexed \([^)]*\)/,
+                " could not be indexed",
+              ),
+            )
             if (entry?.outcome !== "indexed") continue
             expect(
               documentsOf(

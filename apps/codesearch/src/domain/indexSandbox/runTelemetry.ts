@@ -9,6 +9,7 @@
 import { SpanStatusCode, trace } from "@opentelemetry/api"
 
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
+import { SKIP_REASONS } from "../indexing/scipIndexers.js"
 import type { IndexRunReport } from "./contract.js"
 
 /**
@@ -52,8 +53,8 @@ export function emitRunReport(report: IndexRunReport, endedAtMs: number): void {
     at += entry.durationMs
     span.end(at)
     if (entry.indexer !== "zoekt")
-      for (const [reason, times] of Object.entries(entry.skips ?? {}))
-        for (let time = 0; time < times; time += 1)
+      for (const reason of SKIP_REASONS)
+        for (let time = 0; time < (entry.skips?.[reason] ?? 0); time += 1)
           tryEmitIndexEvent("codesearch.index.scip.skipped", {
             indexerId: entry.indexer,
             reason,

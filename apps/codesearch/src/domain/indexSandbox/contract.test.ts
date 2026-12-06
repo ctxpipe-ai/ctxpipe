@@ -5,10 +5,12 @@ import { describe, expect, it } from "vitest"
 
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import {
+  INDEX_RUN_REPORT_MAX_SKIPS,
   indexRunConfigSchema,
   indexRunConfigSchemaWith,
   indexRunReportSchema,
   shardTarballEntry,
+  skipsWithin,
 } from "./contract.js"
 
 const s3 = "https://index-runs.s3.us-west-2.amazonaws.com"
@@ -188,16 +190,6 @@ describe("the run report", () => {
       { indexer: "go", outcome: "failed", durationMs: 1, error: "stderr" },
     ],
     [
-      "a skip with no count of its reason",
-      {
-        indexer: "go",
-        outcome: "skipped",
-        skipReason: "no_module",
-        skips: { timeout: 1 },
-        durationMs: 1,
-      },
-    ],
-    [
       "an unknown skip reason in the counts",
       { indexer: "go", outcome: "indexed", skips: { nope: 1 }, durationMs: 1 },
     ],
@@ -355,6 +347,49 @@ describe("the run report", () => {
     expect(
       indexRunReportSchema.safeParse(report({ indexers: [entry] })).success,
     ).toBe(true)
+  })
+
+  // The broker logs one event for each counted skip: a report of repository
+  // code cannot make it log more than INDEX_RUN_REPORT_MAX_SKIPS events.
+  it("refuses a report with the same step twice", () => {
+    const entry = { indexer: "go", outcome: "indexed", durationMs: 1 }
+    expect(
+      indexRunReportSchema.safeParse(report({ indexers: [entry, entry] }))
+        .success,
+    ).toBe(false)
+  })
+
+  it("refuses a report that counts more skips than the budget, over all its steps", () => {
+    const entry = (indexer: string, times: number) => ({
+      indexer,
+      outcome: "indexed",
+      skips: { build_failed: times },
+      durationMs: 1,
+    })
+    const half = INDEX_RUN_REPORT_MAX_SKIPS / 2
+    expect(
+      indexRunReportSchema.safeParse(
+        report({ indexers: [entry("go", half), entry("java", half)] }),
+      ).success,
+    ).toBe(true)
+    expect(
+      indexRunReportSchema.safeParse(
+        report({ indexers: [entry("go", half), entry("java", half + 1)] }),
+      ).success,
+    ).toBe(false)
+  })
+
+  it("keeps the skips of a step that fit in the budget, and counts the cut", () => {
+    expect(skipsWithin({ timeout: 3, build_failed: 2 }, 10)).toEqual({
+      skips: { timeout: 3, build_failed: 2 },
+      cut: 0,
+    })
+    expect(skipsWithin({ timeout: 3, build_failed: 2 }, 4)).toEqual({
+      skips: { build_failed: 2, timeout: 2 },
+      cut: 1,
+    })
+    expect(skipsWithin({ timeout: 3 }, 0)).toEqual({ cut: 3 })
+    expect(skipsWithin({}, 5)).toEqual({ cut: 0 })
   })
 
   it("refuses more than 32 entries", () => {

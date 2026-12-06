@@ -57,12 +57,15 @@ import {
   INDEX_RUN_CONFIG_MAX_BYTES,
   INDEX_RUN_CONFIG_URL_ENV,
   INDEX_RUN_REPORT_MAX_BYTES,
+  INDEX_RUN_REPORT_MAX_SKIPS,
   INDEX_SANDBOX_EXIT_CODE,
   type IndexRunConfig,
   indexRunConfigSchema,
   type IndexRunReport,
   indexRunReportSchema,
+  reportSkips,
   shardTarballEntry,
+  skipsWithin,
 } from "./contract.js"
 import { restrictRunnerProcess } from "./notDumpable.js"
 import { runTaskJob } from "./taskJobs.js"
@@ -221,6 +224,9 @@ async function runIndexRun(input: {
   const languages = await detectLanguages(checkoutPath)
 
   const entries: IndexRunReport["indexers"] = []
+  // The report counts at most INDEX_RUN_REPORT_MAX_SKIPS skips: the broker
+  // logs one event for each.
+  let skipsLeft = INDEX_RUN_REPORT_MAX_SKIPS
   const members: { name: string; path: string }[] = []
   for (const indexer of languages) {
     const shardPath = scipLangShardPath(
@@ -260,10 +266,14 @@ async function runIndexRun(input: {
         return { outcome: "failed" as const }
       }
     })()
+    const { skips, cut } = skipsWithin(record.skips ?? {}, skipsLeft)
+    skipsLeft -= reportSkips([{ skips }])
+    if (cut > 0)
+      log.warn({ step: "codesearch.index_run.skips_cut", indexer, cut })
     entries.push({
       indexer,
       ...outcome,
-      ...(record.skips ? { skips: record.skips } : {}),
+      ...(skips ? { skips } : {}),
       durationMs: elapsedMs(started),
     })
   }

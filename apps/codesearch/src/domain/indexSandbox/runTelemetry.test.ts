@@ -161,12 +161,11 @@ describe("emitRunReport", () => {
     expect(
       events
         .filter((event) => event.step === "codesearch.index.scip.skipped")
-        .map((event) => ({ ...event }))
         .map(({ indexerId, reason, root }) => ({ indexerId, reason, root })),
     ).toEqual([
-      { indexerId: "go", reason: "no_module", root: undefined },
-      { indexerId: "go", reason: "no_module", root: undefined },
       { indexerId: "go", reason: "build_failed", root: undefined },
+      { indexerId: "go", reason: "no_module", root: undefined },
+      { indexerId: "go", reason: "no_module", root: undefined },
       { indexerId: "php", reason: "no_vendor_directory", root: undefined },
       { indexerId: "rust", reason: "build_failed", root: undefined },
       { indexerId: "typescript", reason: "timeout", root: undefined },

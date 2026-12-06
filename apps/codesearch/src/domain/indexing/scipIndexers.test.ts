@@ -2075,10 +2075,12 @@ describe("the record of an indexer run for the run report", () => {
         },
         skips: { no_semanticdb: 1, build_failed: 1 },
       })
+      const { issue } = record
+      if (!issue) throw new Error("The run recorded no issue")
       expect(result.issue).toBe(
-        scipIssueText("java", record.issue!, ["legacy", "offline"]),
+        scipIssueText("java", issue, ["legacy", "offline"]),
       )
-      expect(scipIssueText("java", record.issue!)).toBe(
+      expect(scipIssueText("java", issue)).toBe(
         "Java code intelligence is incomplete: 2 of 3 build roots could not be indexed. The build gave no compiler output for scip-java, which can happen when the build sets its own compiler options. The build cannot download its plugins or dependencies, because indexers run with no network.",
       )
     } finally {
@@ -2108,7 +2110,9 @@ describe("the record of an indexer run for the run report", () => {
         issue: { kind: "missing", gap: "no_compilation_database" },
         skips: { no_compilation_database: 1 },
       })
-      expect(scipIssueText("clang", record.issue!)).toBe(CLANG_GAP)
+      const { issue } = record
+      if (!issue) throw new Error("The run recorded no issue")
+      expect(scipIssueText("clang", issue)).toBe(CLANG_GAP)
       expect(result).toEqual({
         issue: CLANG_GAP,
         skipped: "no_compilation_database",
