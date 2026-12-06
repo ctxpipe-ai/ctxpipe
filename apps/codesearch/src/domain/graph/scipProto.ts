@@ -1,5 +1,5 @@
 import { open, realpath } from "node:fs/promises"
-import { relative, resolve, sep } from "node:path"
+import { isAbsolute, relative, resolve, sep } from "node:path"
 
 import { parse, Reader, Writer } from "protobufjs"
 
@@ -164,14 +164,15 @@ function firstString(message: Uint8Array): string | undefined {
 
 /**
  * True when a document path stays inside the checkout and outside `.git`:
- * the path text does not climb out or have a `.git` segment, and the real
- * path of an existing file obeys the same rules.
+ * the path text is relative, does not climb out or have a `.git` segment,
+ * and the real path of an existing file obeys the same rules.
  */
 async function documentInsideCheckout(
   checkoutPath: string,
   realCheckoutPath: string,
   relativePath: string,
 ): Promise<boolean> {
+  if (isAbsolute(relativePath)) return false
   const inside = (root: string, path: string) =>
     path === root || path.startsWith(`${root}${sep}`)
   const root = resolve(checkoutPath)
@@ -195,14 +196,15 @@ async function documentInsideCheckout(
  * decoding them. Language shards concatenate. With `dedupe` (TypeScript
  * projects, which re-index the projects they reference) the first metadata,
  * document per path, and external symbol per name win. With
- * `checkoutPath`, documents whose path ends outside the checkout or has a
- * `.git` segment are dropped.
+ * `checkoutPath`, documents whose path is absolute, ends outside the
+ * checkout or has a `.git` segment are dropped, and the result counts them.
  */
 export async function mergeScipShardFiles(
   shardPaths: readonly string[],
   outputPath: string,
   options: { dedupe: boolean; checkoutPath?: string },
-): Promise<void> {
+): Promise<{ droppedDocuments: number }> {
+  let droppedDocuments = 0
   const seen = new Set<string>()
   const { checkoutPath } = options
   const realCheckoutPath = checkoutPath ? await realpath(checkoutPath) : ""
@@ -225,6 +227,7 @@ export async function mergeScipShardFiles(
               firstString(body) ?? "",
             ))
           ) {
+            droppedDocuments++
             continue
           }
           if (options.dedupe) {
@@ -251,4 +254,5 @@ export async function mergeScipShardFiles(
   } finally {
     await output.close()
   }
+  return { droppedDocuments }
 }

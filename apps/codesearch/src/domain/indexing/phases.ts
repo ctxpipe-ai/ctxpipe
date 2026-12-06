@@ -644,7 +644,10 @@ export async function publishMergedScipIndex(input: {
   detectedLanguages: readonly string[]
   shardPaths: readonly string[]
   outputPath: string
-  /** Documents whose path ends outside this checkout are dropped. */
+  /**
+   * Documents whose path is absolute, ends outside this checkout or has a
+   * `.git` segment are dropped, and the index log counts them.
+   */
   checkoutPath: string
 }): Promise<{ shardCount: number }> {
   const valid: string[] = []
@@ -699,7 +702,16 @@ export async function publishMergedScipIndex(input: {
     }
     return { shardCount: 0 }
   }
-  await writeMergedScipIndex(valid, input.outputPath, input.checkoutPath)
+  const { droppedDocuments } = await writeMergedScipIndex(
+    valid,
+    input.outputPath,
+    input.checkoutPath,
+  )
+  if (droppedDocuments > 0) {
+    tryEmitIndexEvent("codesearch.index.scip.documents_dropped", {
+      documents: droppedDocuments,
+    })
+  }
   return { shardCount: valid.length }
 }
 
@@ -707,22 +719,24 @@ export async function writeMergedScipIndex(
   shardPaths: readonly string[],
   outputPath: string,
   checkoutPath: string,
-): Promise<void> {
+): Promise<{ droppedDocuments: number }> {
   await mkdir(dirname(outputPath), { recursive: true })
   const temporaryPath = `${outputPath}.${randomUUID()}.tmp`
   try {
+    let result = { droppedDocuments: 0 }
     if (shardPaths.length === 0) {
       await writeFile(
         temporaryPath,
         encodeScipIndex({ documents: [], externalSymbols: [] }),
       )
     } else {
-      await mergeScipShardFiles(shardPaths, temporaryPath, {
+      result = await mergeScipShardFiles(shardPaths, temporaryPath, {
         dedupe: false,
         checkoutPath,
       })
     }
     await rename(temporaryPath, outputPath)
+    return result
   } finally {
     await rm(temporaryPath, { force: true })
   }
