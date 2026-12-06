@@ -346,11 +346,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/bin
-          key: zoekt-${{ runner.os }}-${{ runner.arch }}-go1.25.12-${{ hashFiles('scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+          key: zoekt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.go-version', 'scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.zoekt.outputs.cache-hit != 'true'
         with:
-          go-version: 1.25.12
+          go-version-file: .go-version
           cache: false
       # The pinned zoekt of scripts/zoekt (go.mod and go.sum). ast-grep is a
       # root devDependency.
@@ -1635,11 +1635,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/bin
-          key: zoekt-${{ runner.os }}-${{ runner.arch }}-go1.25.12-${{ hashFiles('scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+          key: zoekt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.go-version', 'scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.zoekt.outputs.cache-hit != 'true'
         with:
-          go-version: 1.25.12
+          go-version-file: .go-version
           cache: false
       # The pinned zoekt of scripts/zoekt (go.mod and go.sum), and the ast-grep
       # of the root devDependencies.
@@ -1817,27 +1817,24 @@ jobs:
       # check declares (scripts/checks/toolchain.mjs), so this job has the
       # same zoekt and ast-grep as the test jobs: the build of scripts/zoekt
       # (Go reads the zoekt module version) and the root devDependency
-      # @ast-grep/cli. Go comes from a pinned download that the SHA-256
-      # checks: setup-go takes about 5 s because it copies Go into the tool
-      # cache. When the Go version changes, change the URL, the hash, and the
-      # zoekt cache key. When the runner architecture changes, change the URL
-      # and the hash.
+      # @ast-grep/cli. Go is the one of .go-version, as in the test jobs, and
+      # this job always needs it: the toolchain record reads the zoekt module
+      # version with `go version -m`.
       - name: Restore native revision index tools
         id: zoekt
         if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/bin
-          key: zoekt-${{ runner.os }}-${{ runner.arch }}-go1.25.12-${{ hashFiles('scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+          key: zoekt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.go-version', 'scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
+        with:
+          go-version-file: .go-version
+          cache: false
       - name: Host programs of the checks
         if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
         run: |
-          mkdir -p "$RUNNER_TEMP/host-programs/go"
-          curl -fsSL -o "$RUNNER_TEMP/host-programs/go.tar.gz" https://go.dev/dl/go1.25.12.linux-arm64.tar.gz
-          echo "8b5884aef89600aef5b0b051fb971f11f49bb996521e911f30f02a66884f7bd2  $RUNNER_TEMP/host-programs/go.tar.gz" | sha256sum --check --strict
-          tar -xzf "$RUNNER_TEMP/host-programs/go.tar.gz" -C "$RUNNER_TEMP/host-programs/go"
-          # GITHUB_PATH reaches the next steps only; the build below needs Go now.
-          export PATH="$RUNNER_TEMP/host-programs/go/go/bin:$PATH"
           # The cache key is the one of the test jobs, which need zoekt-index
           # too. This job saves the GitHub cache, and the test jobs use the
           # Blacksmith cache. The nightly run on main fills the GitHub cache
