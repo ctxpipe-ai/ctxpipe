@@ -344,7 +344,7 @@ sleep 60
   })
   try {
     const started = Date.now()
-    // The root has no index: the phase gives an issue (SKIP_GAPS).
+    // The root has no index: the phase gives an issue (GAP_TEXT).
     await expect(
       runScipIndexer({
         orgId: "org_sandbox",

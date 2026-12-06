@@ -193,10 +193,7 @@ const reportEntry = z
      * counts of the SCIP dashboard are those of the in-container path.
      */
     skips: z
-      .partialRecord(
-        z.enum(SKIP_REASONS),
-        z.number().int().min(1).max(INDEX_RUN_REPORT_MAX_SKIPS),
-      )
+      .partialRecord(z.enum(SKIP_REASONS), z.number().int().min(1))
       .optional(),
     durationMs,
   })
@@ -217,7 +214,7 @@ const reportEntry = z
   )
 
 /** The count of the skips of the steps of a report. */
-export function reportSkips(
+function reportSkips(
   indexers: ReadonlyArray<{ skips?: Partial<Record<string, number>> }>,
 ): number {
   let sum = 0
@@ -234,17 +231,22 @@ export function reportSkips(
 export function skipsWithin(
   skips: Partial<Record<SkipReason, number>>,
   left: number,
-): { skips?: Partial<Record<SkipReason, number>>; cut: number } {
-  const kept: Partial<Record<SkipReason, number>> = {}
+): { skips?: Partial<Record<SkipReason, number>>; kept: number; cut: number } {
+  const within: Partial<Record<SkipReason, number>> = {}
+  let kept = 0
   let cut = 0
   for (const reason of SKIP_REASONS) {
     const times = skips[reason] ?? 0
-    const take = Math.min(times, left)
-    if (take > 0) kept[reason] = take
-    left -= take
+    const take = Math.min(times, left - kept)
+    if (take > 0) within[reason] = take
+    kept += take
     cut += times - take
   }
-  return { ...(Object.keys(kept).length > 0 ? { skips: kept } : {}), cut }
+  return {
+    ...(kept > 0 ? { skips: within } : {}),
+    kept,
+    cut,
+  }
 }
 
 export const indexRunReportSchema = z

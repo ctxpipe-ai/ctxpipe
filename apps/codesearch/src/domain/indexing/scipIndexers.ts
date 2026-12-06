@@ -1103,9 +1103,9 @@ const GAP_TEXT: Record<ScipGap, string> = {
 export const SCIP_GAPS = Object.keys(GAP_TEXT) as [ScipGap, ...ScipGap[]]
 
 /**
- * The gap of a skip, or null for a clean skip. A Java build that cannot download its
- * plugins or dependencies says so: each indexer runs with no network
- * (ADR-079), so most Maven and Gradle builds stop there.
+ * The gap of a skip, or null for a clean skip. A Java build that cannot
+ * download its plugins or dependencies says so: each indexer runs with no
+ * network (ADR-079), so most Maven and Gradle builds stop there.
  */
 function skipGap(reason: SkipReason, error: unknown): ScipGap | null {
   if (
@@ -1115,9 +1115,13 @@ function skipGap(reason: SkipReason, error: unknown): ScipGap | null {
     )
   )
     return "build_offline"
+  return isCleanSkip(reason) ? null : reason
+}
+
+function isCleanSkip(
+  reason: SkipReason,
+): reason is (typeof CLEAN_SKIPS)[number] {
   return (CLEAN_SKIPS as readonly SkipReason[]).includes(reason)
-    ? null
-    : (reason as ScipGap)
 }
 
 /**
@@ -1140,7 +1144,10 @@ export type ScipIssue =
       gaps: ScipGap[]
     }
 
-/** The words of the issue of each indexer that has one. */
+/**
+ * The words of the issue of each indexer that has one: a lookup table of
+ * `scipIssueText`, beside the gap texts.
+ */
 const ISSUE_LABELS: Partial<
   Record<ScipIndexerId, { subject: string; units?: string }>
 > = {

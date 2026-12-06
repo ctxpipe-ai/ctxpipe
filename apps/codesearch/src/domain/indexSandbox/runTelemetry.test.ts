@@ -69,6 +69,13 @@ const report: IndexRunReport = {
       skips: { timeout: 3 },
       durationMs: 152_000,
     },
+    // The runner cut its counts: the skip budget of the report was used.
+    {
+      indexer: "dart",
+      outcome: "skipped",
+      skipReason: "no_package",
+      durationMs: 5,
+    },
     { indexer: "zoekt", outcome: "indexed", durationMs: 900 },
   ],
   totalMs: 160_000,
@@ -90,6 +97,7 @@ describe("emitRunReport", () => {
   it("emits one span for each entry, under the span of the run", () => {
     const { parent, children } = emitUnderRun(Date.now())
     expect(children.map((span) => span.name)).toEqual([
+      "scip.indexer.process",
       "scip.indexer.process",
       "scip.indexer.process",
       "scip.indexer.process",
@@ -127,12 +135,19 @@ describe("emitRunReport", () => {
         "scip.skip_reason": "timeout",
         "scip.duration_ms": 152_000,
       },
+      {
+        "scip.indexer": "dart",
+        "scip.outcome": "skipped",
+        "scip.skip_reason": "no_package",
+        "scip.duration_ms": 5,
+      },
       { "zoekt.outcome": "indexed", "zoekt.duration_ms": 900 },
     ])
     expect(children.map((span) => span.status.code)).toEqual([
       SpanStatusCode.UNSET,
       SpanStatusCode.UNSET,
       SpanStatusCode.ERROR,
+      SpanStatusCode.UNSET,
       SpanStatusCode.UNSET,
       SpanStatusCode.UNSET,
     ])
@@ -150,7 +165,7 @@ describe("emitRunReport", () => {
     for (let index = 1; index < children.length; index += 1)
       expect(starts[index]).toBe(ends[index - 1])
     expect(ends.map((end, index) => end - (starts[index] ?? 0))).toEqual([
-      1200, 30, 400, 152_000, 900,
+      1200, 30, 400, 152_000, 5, 900,
     ])
   })
 
@@ -171,6 +186,7 @@ describe("emitRunReport", () => {
       { indexerId: "typescript", reason: "timeout", root: undefined },
       { indexerId: "typescript", reason: "timeout", root: undefined },
       { indexerId: "typescript", reason: "timeout", root: undefined },
+      { indexerId: "dart", reason: "no_package", root: undefined },
     ])
     expect(events).toContainEqual(
       expect.objectContaining({
@@ -178,7 +194,7 @@ describe("emitRunReport", () => {
         runId: report.runId,
         totalMs: 160_000,
         indexed: 2,
-        skipped: 2,
+        skipped: 3,
         failed: 1,
       }),
     )

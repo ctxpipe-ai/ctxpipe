@@ -63,7 +63,6 @@ import {
   indexRunConfigSchema,
   type IndexRunReport,
   indexRunReportSchema,
-  reportSkips,
   shardTarballEntry,
   skipsWithin,
 } from "./contract.js"
@@ -266,8 +265,8 @@ async function runIndexRun(input: {
         return { outcome: "failed" as const }
       }
     })()
-    const { skips, cut } = skipsWithin(record.skips ?? {}, skipsLeft)
-    skipsLeft -= reportSkips([{ skips }])
+    const { skips, kept, cut } = skipsWithin(record.skips ?? {}, skipsLeft)
+    skipsLeft -= kept
     if (cut > 0)
       log.warn({ step: "codesearch.index_run.skips_cut", indexer, cut })
     entries.push({

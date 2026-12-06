@@ -382,14 +382,16 @@ describe("the run report", () => {
   it("keeps the skips of a step that fit in the budget, and counts the cut", () => {
     expect(skipsWithin({ timeout: 3, build_failed: 2 }, 10)).toEqual({
       skips: { timeout: 3, build_failed: 2 },
+      kept: 5,
       cut: 0,
     })
     expect(skipsWithin({ timeout: 3, build_failed: 2 }, 4)).toEqual({
       skips: { build_failed: 2, timeout: 2 },
+      kept: 4,
       cut: 1,
     })
-    expect(skipsWithin({ timeout: 3 }, 0)).toEqual({ cut: 3 })
-    expect(skipsWithin({}, 5)).toEqual({ cut: 0 })
+    expect(skipsWithin({ timeout: 3 }, 0)).toEqual({ kept: 0, cut: 3 })
+    expect(skipsWithin({}, 5)).toEqual({ kept: 0, cut: 0 })
   })
 
   it("refuses more than 32 entries", () => {

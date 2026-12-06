@@ -53,12 +53,17 @@ export function emitRunReport(report: IndexRunReport, endedAtMs: number): void {
     at += entry.durationMs
     span.end(at)
     if (entry.indexer !== "zoekt")
-      for (const reason of SKIP_REASONS)
-        for (let time = 0; time < (entry.skips?.[reason] ?? 0); time += 1)
+      for (const reason of SKIP_REASONS) {
+        // A skipped step whose count the runner cut (the skip budget of the
+        // report) still logs the skip of the whole step once.
+        const times =
+          entry.skips?.[reason] ?? (reason === entry.skipReason ? 1 : 0)
+        for (let time = 0; time < times; time += 1)
           tryEmitIndexEvent("codesearch.index.scip.skipped", {
             indexerId: entry.indexer,
             reason,
           })
+      }
   }
   tryEmitIndexEvent("codesearch.index.sandbox.report", {
     runId: report.runId,
