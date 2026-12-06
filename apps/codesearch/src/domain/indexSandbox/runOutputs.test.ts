@@ -15,7 +15,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { tar, zoektShard } from "../../test/indexSandboxFixtures.js"
 import { zoektShardFilePrefix } from "../zoekt/shardPrefix.js"
-import { readRunReport, readShardTarball } from "./runOutputs.js"
+import {
+  OutputRefusedError,
+  readRunReport,
+  readShardTarball,
+} from "./runOutputs.js"
 
 /*
  * The strict readers of the output of an index run (ADR-081, decision 2).
@@ -230,10 +234,31 @@ describe("readShardTarball", () => {
           zoekt: own,
           limits,
         }),
-      ).rejects.toThrow()
+      ).rejects.toBeInstanceOf(OutputRefusedError)
       await expect(stat(targetDir)).rejects.toMatchObject({ code: "ENOENT" })
     },
   )
+
+  it("refuses a shard with text of the run in a metadata key, and quotes none of it", async () => {
+    // Repository code can write any bytes into a shard. Here a key of the
+    // repository metadata holds text and a non-ASCII character, with the
+    // same length, so the shard stays readable.
+    const key = Buffer.from('"LineFragmentTemplate"')
+    const hostile = Buffer.from('"SECRET\u00e9xxxxxxxxxxxx"')
+    expect(hostile.length).toBe(key.length)
+    const at = ownShard.indexOf(key)
+    expect(at).toBeGreaterThan(0)
+    const shard = Buffer.from(ownShard)
+    hostile.copy(shard, at)
+    const error = await readShardTarball({
+      source: chunks(tar([{ name: "zoekt/0.zoekt", data: shard }])),
+      targetDir: newTarget(),
+      zoekt: own,
+    }).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(OutputRefusedError)
+    expect(error).toMatchObject({ code: "zoekt_shard" })
+    expect(`${String(error)} ${JSON.stringify(error)}`).not.toMatch(/SECRET/)
+  })
 
   it("refuses a target folder that exists", async () => {
     const targetDir = newTarget()
@@ -290,16 +315,18 @@ describe("readRunReport", () => {
     ["a free-text key", { ...report, message: "hello" }],
     ["the report of another run", { ...report, runId: "f".repeat(32) }],
   ])("refuses %s", async (_, bad) => {
-    await expect(readRunReport(bytes(bad), runId)).rejects.toThrow()
+    await expect(readRunReport(bytes(bad), runId)).rejects.toMatchObject({
+      code: "report_format",
+    })
   })
 
   it("refuses a report too large, before it parses it", async () => {
     const large = Buffer.from(
       `${JSON.stringify(report)}${" ".repeat(64 * 1024)}`,
     )
-    await expect(readRunReport(chunks(large), runId)).rejects.toThrow(
-      /more than 65536 bytes/,
-    )
+    await expect(readRunReport(chunks(large), runId)).rejects.toMatchObject({
+      code: "total_size",
+    })
   })
 
   it("refuses a report that is not JSON, with no text of it in the error", async () => {

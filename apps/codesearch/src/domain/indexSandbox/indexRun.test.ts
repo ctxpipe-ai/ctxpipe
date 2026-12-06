@@ -510,7 +510,7 @@ describe("runIndexSandbox", () => {
       })
       task.state = "exit0"
     }
-    await expect(run()).rejects.toThrow(/unexpected entry name/)
+    await expect(run()).rejects.toMatchObject({ code: "entry_name" })
     expect(await s3Server.keys()).toEqual([])
   })
 

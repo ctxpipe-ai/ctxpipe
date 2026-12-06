@@ -29,6 +29,29 @@ const SHARD_TARBALL_LIMITS = {
 
 const BLOCK = 512
 
+/**
+ * Why the broker refused an output of a run: a fixed text with a code from
+ * a closed list. The run writes the output, so the error holds no text of
+ * it, and the telemetry of the broker can carry the error.
+ */
+export class OutputRefusedError extends Error {
+  constructor(
+    readonly code:
+      | "tar_format"
+      | "entry_name"
+      | "entry_size"
+      | "total_size"
+      | "duplicate_entry"
+      | "trailing_data"
+      | "zoekt_shard"
+      | "report_format"
+      | "read_failed",
+  ) {
+    super(`The broker refused the output of the index run (${code})`)
+    this.name = "OutputRefusedError"
+  }
+}
+
 /** Reads exact byte counts from a stream, and counts all bytes. */
 class ByteReader {
   private readonly iterator: AsyncIterator<Uint8Array>
@@ -49,9 +72,7 @@ class ByteReader {
       if (chunk.done) return Buffer.alloc(0)
       this.total += chunk.value.length
       if (this.total > this.totalBytes)
-        throw new Error(
-          `The output has more than ${this.totalBytes} bytes in all`,
-        )
+        throw new OutputRefusedError("total_size")
       this.buffer = Buffer.from(chunk.value)
     }
     const part = this.buffer.subarray(0, max)
@@ -65,7 +86,7 @@ class ByteReader {
     let read = 0
     while (read < length) {
       const part = await this.next(length - read)
-      if (part.length === 0) throw new Error("The tarball ends inside an entry")
+      if (part.length === 0) throw new OutputRefusedError("tar_format")
       parts.push(part)
       read += part.length
     }
@@ -83,9 +104,9 @@ function field(header: Buffer, start: number, length: number): string {
   const end = bytes.indexOf(0)
   const value = end === -1 ? bytes : bytes.subarray(0, end)
   if (end !== -1 && bytes.subarray(end).some((byte) => byte !== 0))
-    throw new Error("A tar header field has bytes after its end")
+    throw new OutputRefusedError("tar_format")
   if (value.some((byte) => byte < 0x20 || byte > 0x7e))
-    throw new Error("A tar header field is not printable ASCII")
+    throw new OutputRefusedError("tar_format")
   return value.toString("ascii")
 }
 
@@ -95,8 +116,7 @@ function octalField(header: Buffer, start: number, length: number): number {
     .subarray(start, start + length)
     .toString("ascii")
     .replace(/[\0 ]+$/, "")
-  if (!/^[0-7]{1,11}$/.test(text))
-    throw new Error("A tar header has a number field that is not octal")
+  if (!/^[0-7]{1,11}$/.test(text)) throw new OutputRefusedError("tar_format")
   return Number.parseInt(text, 8)
 }
 
@@ -111,14 +131,13 @@ function regularFileHeader(header: Buffer): { name: string; size: number } {
   for (let index = 0; index < BLOCK; index += 1)
     sum += index >= 148 && index < 156 ? 0x20 : (header[index] ?? 0)
   if (octalField(header, 148, 8) !== sum)
-    throw new Error("A tar header has a wrong checksum")
+    throw new OutputRefusedError("tar_format")
   if (header.subarray(257, 265).toString("binary") !== "ustar\u000000")
-    throw new Error("A tar header is not POSIX ustar")
+    throw new OutputRefusedError("tar_format")
   const type = header[156]
-  if (type !== 0x30 && type !== 0)
-    throw new Error("A tar entry is not a regular file")
+  if (type !== 0x30 && type !== 0) throw new OutputRefusedError("tar_format")
   if (field(header, 157, 100) !== "" || field(header, 345, 155) !== "")
-    throw new Error("A tar header has a link name or a name prefix")
+    throw new OutputRefusedError("tar_format")
   return { name: field(header, 0, 100), size: octalField(header, 124, 12) }
 }
 
@@ -159,11 +178,8 @@ export async function readShardTarball(input: {
       if (header.every((byte) => byte === 0)) break
       const { name, size } = regularFileHeader(header)
       const entry = shardTarballEntry.parse(name)
-      if (!entry) throw new Error("The tarball has an unexpected entry name")
-      if (size > limits.fileBytes)
-        throw new Error(
-          `A tarball entry has more than ${limits.fileBytes} bytes`,
-        )
+      if (!entry) throw new OutputRefusedError("entry_name")
+      if (size > limits.fileBytes) throw new OutputRefusedError("entry_size")
       let path: string
       if (entry.kind === "zoekt") {
         const shardName = `${zoektShardFilePrefix(input.zoekt.zoektName)}v16.${String(entry.n).padStart(5, "0")}.zoekt`
@@ -178,7 +194,11 @@ export async function readShardTarball(input: {
         path,
         constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
         0o600,
-      )
+      ).catch((error: NodeJS.ErrnoException) => {
+        throw error.code === "EEXIST"
+          ? new OutputRefusedError("duplicate_entry")
+          : error
+      })
       try {
         await copyBytes(reader, file, size)
       } finally {
@@ -187,19 +207,24 @@ export async function readShardTarball(input: {
       await reader.exact((BLOCK - (size % BLOCK)) % BLOCK)
     }
     if (!(await reader.exact(BLOCK)).every((byte) => byte === 0))
-      throw new Error("The tarball has no second end block")
+      throw new OutputRefusedError("tar_format")
     for (;;) {
       const rest = await reader.next(64 * 1024)
       if (rest.length === 0) break
       if (rest.some((byte) => byte !== 0))
-        throw new Error("The tarball has data after its end")
+        throw new OutputRefusedError("trailing_data")
     }
-    await checkStagedShards(zoektDir, input.zoekt)
+    // The error of the shard check can quote the metadata of a shard.
+    await checkStagedShards(zoektDir, input.zoekt).catch(() => {
+      throw new OutputRefusedError("zoekt_shard")
+    })
     files.zoektShards.sort()
     return files
   } catch (error) {
     await rm(input.targetDir, { recursive: true, force: true })
-    throw error
+    throw error instanceof OutputRefusedError
+      ? error
+      : new OutputRefusedError("read_failed")
   } finally {
     await reader.close()
   }
@@ -213,7 +238,7 @@ async function copyBytes(
   let left = size
   while (left > 0) {
     const part = await reader.next(Math.min(left, 1024 * 1024))
-    if (part.length === 0) throw new Error("The tarball ends inside an entry")
+    if (part.length === 0) throw new OutputRefusedError("tar_format")
     await file.write(part)
     left -= part.length
   }
@@ -221,8 +246,9 @@ async function copyBytes(
 
 /**
  * Reads the run report: at most 64 KiB, JSON, the strict schema of the
- * contract, and the run id of this run. The error of a refused report holds
- * no text of the report, only the paths and the codes of the failed checks.
+ * contract, and the run id of this run. A refused report gives an
+ * `OutputRefusedError` (`total_size` or `report_format`), with no text of
+ * the report.
  */
 export async function readRunReport(
   source: AsyncIterable<Uint8Array>,
@@ -243,16 +269,10 @@ export async function readRunReport(
   try {
     json = JSON.parse(Buffer.concat(parts).toString("utf8"))
   } catch {
-    throw new Error("The run report is not JSON")
+    throw new OutputRefusedError("report_format")
   }
   const result = indexRunReportSchema.safeParse(json)
-  if (!result.success)
-    throw new Error(
-      `The run report does not match its schema: ${result.error.issues
-        .map((issue) => `${issue.path.join(".")} (${issue.code})`)
-        .join(", ")}`,
-    )
-  if (result.data.runId !== runId)
-    throw new Error("The run report is for another run")
+  if (!result.success || result.data.runId !== runId)
+    throw new OutputRefusedError("report_format")
   return result.data
 }
