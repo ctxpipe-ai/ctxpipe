@@ -640,12 +640,14 @@ export async function runJudge(session: JudgeSession): Promise<void> {
       if (fresh.length >= BATCH || (idle && fresh.length > 0)) {
         if (!route) throw new Error("the host login has no account")
         // The model gets the redacted text, and the quote check reads it too.
-        const batch = fresh.slice(0, BATCH).map((m) => ({
-          text: redactText(m.text, Infinity).text,
-          prevAgent: m.prevAgent,
-        }))
         // The task is the first message that went to this route.
         const first = typeof state.first === "number" ? state.first : 0
+        const batch = fresh.slice(0, BATCH).map((m, i) => ({
+          text: redactText(m.text, Infinity).text,
+          // The agent's reply before the first message on this route came
+          // from the earlier route: it does not go to this one.
+          prevAgent: first > 0 && judged + i === first ? "" : m.prevAgent,
+        }))
         const task = redactText(messages[first]?.text ?? "").text
         const rows = judgeBatch(task, batch, route, routePath)
         // Only the messages before the first one with no row count as judged.

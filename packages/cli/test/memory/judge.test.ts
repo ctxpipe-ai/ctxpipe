@@ -654,11 +654,15 @@ describe("memory/judge run", () => {
     })
   })
 
-  it("sends as the task the first message on the route of the session, not an earlier one", async () => {
+  it("sends as the task the first message on the route of the session, and no agent reply of an earlier route", async () => {
     const t = setup()
     writeFileSync(
       t.transcript,
-      claudeTranscript([user("The old private task."), user("Fix the build.")]),
+      claudeTranscript([
+        user("The old private task."),
+        assistant("The old private reply."),
+        user("Fix the build."),
+      ]),
     )
     idle(t.transcript)
     writeFileSync(
@@ -673,6 +677,7 @@ describe("memory/judge run", () => {
     const log = readFileSync(t.calls, "utf8")
     expect(log).toContain('Session task: "Fix the build."')
     expect(log).not.toContain("The old private task.")
+    expect(log).not.toContain("The old private reply.")
   })
 
   it("stops a running judge when a later prompt of the session goes to the cues", () => {
