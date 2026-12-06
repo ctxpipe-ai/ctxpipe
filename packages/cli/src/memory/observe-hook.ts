@@ -26,7 +26,6 @@ const text = (value: unknown) => (typeof value === "string" ? value : "")
 // The observe hook starts the judge with the same entry (`startJudge`).
 if (positionals.join(" ") === "memory capture judge") {
   await runMemoryCaptureJudge({
-    host: text(values.host),
     session: text(values.session),
     transcript: text(values.transcript),
   })

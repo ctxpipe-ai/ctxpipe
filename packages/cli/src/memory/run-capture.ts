@@ -63,18 +63,15 @@ export async function runMemoryCaptureObserve(opts: {
  * writes to stdout and never fails: a failure goes to the inbox (ADR-024).
  */
 export async function runMemoryCaptureJudge(opts: {
-  host: string
   session: string
   transcript: string
 }): Promise<void> {
   try {
-    if (opts.host === "claude") {
-      await runJudge({
-        sessionId: opts.session,
-        transcript: opts.transcript,
-        cwd: process.cwd(),
-      })
-    }
+    await runJudge({
+      sessionId: opts.session,
+      transcript: opts.transcript,
+      cwd: process.cwd(),
+    })
   } catch {
     // fail-open: runJudge records its own failures
   }

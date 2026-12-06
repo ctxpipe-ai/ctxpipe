@@ -10,11 +10,11 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
-  appendFileSync,
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, delimiter, dirname, join, relative } from "node:path"
@@ -178,7 +178,7 @@ function userProviderSettings(): Record<string, unknown> {
  * shell. Null when `ps` cannot run or no ancestor is Claude Code.
  */
 function hostCommandLine(): string | null {
-  const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,args="], {
+  const ps = spawnSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,args="], {
     encoding: "utf8",
   })
   if (ps.status !== 0 || !ps.stdout) return null
@@ -317,8 +317,6 @@ export function startJudge(session: JudgeSession): void {
       "memory",
       "capture",
       "judge",
-      "--host",
-      "claude",
       "--session",
       session.sessionId,
       "--transcript",
@@ -457,12 +455,15 @@ const squash = (text: string) =>
 
 /**
  * True when the quote is the person's own text: it is in the message without
- * its code fences and `>` quote lines, and it is not only a quoted string.
+ * its code fences and `>` quote lines, and no part of it comes from inside a
+ * quoted string ("…" or “…”) unless the quote keeps that string whole.
  */
 export function quoteIsOwn(quote: string, message: string): boolean {
-  const q = squash(quote)
-  if (q.length < 3 || /^["“'][^"”']*["”']$/.test(q)) return false
-  return squash(withoutQuotedBlocks(message)).includes(q)
+  const own = (text: string) =>
+    squash(text.replace(/"[^"\n]*"|“[^”\n]*”/g, "\u0001"))
+  const q = own(quote)
+  if (!/[a-z].*[a-z].*[a-z]/.test(q.replace(/\u0001/g, ""))) return false
+  return own(withoutQuotedBlocks(message)).includes(q)
 }
 
 /**
@@ -540,47 +541,50 @@ function judgeDir(cwd: string): string {
 }
 
 /**
+ * The files of a session's judge in the judge folder: the lock, the state
+ * (the judged count, and the spend of the session for a cost check), the
+ * route of the latest prompt, and the last failure.
+ */
+function sessionPaths(dir: string, sessionId: string) {
+  const key = createHash("sha256").update(sessionId).digest("hex").slice(0, 16)
+  const at = (ext: string) => join(dir, `${key}.${ext}`)
+  return {
+    lock: at("lock"),
+    state: at("json"),
+    route: at("route"),
+    failure: at("failure"),
+  }
+}
+
+/**
  * Stop a running judge of this session before its next call: a prompt of the
  * session goes to the cues, so its provider route is not the judge's route.
  */
 export function stopJudge(session: Omit<JudgeSession, "transcript">): void {
-  const key = createHash("sha256")
-    .update(session.sessionId)
-    .digest("hex")
-    .slice(0, 16)
-  const route = join(judgeDir(session.cwd), `${key}.route`)
+  const { route } = sessionPaths(judgeDir(session.cwd), session.sessionId)
   if (existsSync(route)) writeFileSync(route, "")
 }
 
-/**
- * The files of a session's judge in the inbox: the lock, the state (the
- * judged count, and the spend for a person who checks the cost), and the
- * route of the latest prompt. The inbox ignores itself before any write.
- */
+/** The session's judge files. The inbox ignores itself before any write. */
 function sessionFiles(session: JudgeSession) {
   const dir = join(ensureEventsDir(session.cwd), "judge")
   mkdirSync(dir, { recursive: true })
-  const key = createHash("sha256")
-    .update(session.sessionId)
-    .digest("hex")
-    .slice(0, 16)
-  const at = (ext: string) => join(dir, `${key}.${ext}`)
-  return { dir, lock: at("lock"), state: at("json"), route: at("route") }
+  return sessionPaths(dir, session.sessionId)
 }
 
 /**
  * The judge of one session (`memory capture judge`). It runs detached, takes
  * the lock of the session, and judges the new messages of the transcript
  * after BATCH new messages or IDLE_MS with no change. It stops after it
- * judges an idle session. A failure goes to `judge/failures.jsonl` for
- * `memory doctor`, and a later success clears it. It never reaches the host.
+ * judges an idle session. A failure goes to the session's failure file for
+ * `memory doctor`, and a later success of the session clears it. It never reaches the host.
  */
 export async function runJudge(session: JudgeSession): Promise<void> {
   const {
-    dir,
     lock,
     state: statePath,
     route: routePath,
+    failure,
   } = sessionFiles(session)
   if (!takeLock(lock)) return
   try {
@@ -630,7 +634,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
         if (count < batch.length) {
           throw new Error("the model gave no row for a message")
         }
-        rmSync(join(dir, "failures.jsonl"), { force: true })
+        rmSync(failure, { force: true })
         continue
       }
       if (idle) return
@@ -638,8 +642,8 @@ export async function runJudge(session: JudgeSession): Promise<void> {
     }
   } catch (err) {
     try {
-      appendFileSync(
-        join(dir, "failures.jsonl"),
+      writeFileSync(
+        failure,
         `${JSON.stringify({
           at: new Date().toISOString(),
           error: redactText(
@@ -656,18 +660,25 @@ export async function runJudge(session: JudgeSession): Promise<void> {
   }
 }
 
-/** The judge failures since its last success, for `memory doctor`. */
+/**
+ * The last failure of each session's judge that no later success of that
+ * session cleared, oldest first, for `memory doctor`.
+ */
 export function judgeFailures(
   cwd: string,
 ): Array<{ at: string; error: string }> {
-  let raw = ""
+  const dir = judgeDir(cwd)
+  let names: string[] = []
   try {
-    raw = readFileSync(join(judgeDir(cwd), "failures.jsonl"), "utf8")
+    names = readdirSync(dir).filter((name) => name.endsWith(".failure"))
   } catch {
     return []
   }
-  return jsonLines(raw).map((row) => ({
-    at: String(row.at ?? ""),
-    error: String(row.error ?? ""),
-  }))
+  return names
+    .map((name) => readJson(join(dir, name)))
+    .map((row) => ({
+      at: String(row.at ?? ""),
+      error: String(row.error ?? ""),
+    }))
+    .sort((a, b) => a.at.localeCompare(b.at))
 }
