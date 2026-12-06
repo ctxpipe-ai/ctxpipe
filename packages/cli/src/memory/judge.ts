@@ -455,20 +455,32 @@ const squash = (text: string) =>
     .toLowerCase()
 
 /**
- * True when the quote is the person's own text: the whole quote is in the
- * message without its code fences and `>` quote lines, and no part of it
- * comes from inside a quoted string ("…" or “…”) unless the quote keeps that
- * string whole.
+ * True when the quote is the person's own text: it is in the message without
+ * its code fences and `>` quote lines, and no part of it comes from inside a
+ * quoted string ("…" or “…”). A quoted string that the quote holds must be
+ * a whole quoted string of the message, at the same place.
  */
 export function quoteIsOwn(quote: string, message: string): boolean {
-  const source = withoutQuotedBlocks(message)
-  if (!squash(source).includes(squash(quote))) return false
-  // Each quoted string as one token: the quote must still match.
-  const own = (text: string) =>
-    squash(replaceQuotedStrings(text, () => " \ue001 "))
-  const q = own(quote)
-  if (!/[a-z].*[a-z].*[a-z]/.test(q.replace(/\ue001/g, ""))) return false
-  return own(source).includes(q)
+  // Each quoted string of the message becomes its own token.
+  const strings: string[] = []
+  const source = squash(
+    replaceQuotedStrings(
+      withoutQuotedBlocks(message),
+      (q) => ` \ue001${strings.push(squash(q)) - 1}\ue002 `,
+    ),
+  )
+  let unknown = false
+  const q = squash(
+    replaceQuotedStrings(quote, (s) => {
+      const n = strings.indexOf(squash(s))
+      if (n < 0) unknown = true
+      return ` \ue001${n}\ue002 `
+    }),
+  )
+  if (unknown) return false
+  if (!/[a-z].*[a-z].*[a-z]/.test(q.replace(/\ue001\d+\ue002/g, "")))
+    return false
+  return source.includes(q)
 }
 
 /**
