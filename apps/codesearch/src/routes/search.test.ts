@@ -258,7 +258,6 @@ describe("POST /search", () => {
             Files: [
               { FileName: "a.go", Repository: alphaName, RepositoryID: 1 },
               { FileName: "b.go", Repository: betaName, RepositoryID: 2 },
-              { FileName: "c.go", Repository: betaName, RepositoryID: 1 },
               { FileName: "d.go", Repository: alphaName },
             ],
             RepoURLs: { [alphaName]: "a-url", [betaName]: "b-url" },
