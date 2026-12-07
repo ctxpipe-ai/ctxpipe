@@ -4,10 +4,20 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { Writer } from "protobufjs"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { decodeScipIndex } from "../graph/scipProto.js"
+import {
+  definitionsDocument,
+  documentedSymbol,
+  emptyExternalSymbols,
+  emptyOccurrencesDocument,
+  packedRangeDocument,
+} from "../../test/scipFixtures.js"
+import {
+  decodeScipField,
+  decodeScipIndex,
+  scipIndexFields,
+} from "../graph/scipProto.js"
 
 /*
  * The decode budget of a SCIP index (ADR-081, decision 2: the output of a
@@ -70,57 +80,11 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-function field(number: number, body: Uint8Array): Uint8Array {
-  return Writer.create()
-    .uint32((number << 3) | 2)
-    .bytes(body)
-    .finish()
-}
-
-/** A document with `empty` empty occurrences (2 bytes each on the wire). */
-function emptyOccurrences(path: string, empty: number): Uint8Array {
-  const occurrences = Buffer.alloc(empty * 2)
-  for (let at = 0; at < occurrences.length; at += 2) occurrences[at] = 0x12
-  return field(
-    2,
-    Buffer.concat([
-      Writer.create()
-        .uint32((1 << 3) | 2)
-        .string(path)
-        .finish(),
-      occurrences,
-    ]),
-  )
-}
-
-/** A normal document: `count` definitions with a range and a symbol. */
-function normalDocument(path: string, count: number): Uint8Array {
-  const writer = Writer.create()
-    .uint32((1 << 3) | 2)
-    .string(path)
-  for (let line = 0; line < count; line++) {
-    writer.uint32((2 << 3) | 2).fork()
-    writer
-      .uint32((1 << 3) | 2)
-      .fork()
-      .int32(line)
-      .int32(4)
-      .int32(20)
-      .ldelim()
-    writer
-      .uint32((2 << 3) | 2)
-      .string(`scip-go gomod example v1 ${path}/f${line}().`)
-    writer.uint32(3 << 3).int32(1)
-    writer.ldelim()
-  }
-  return field(2, writer.finish())
-}
-
 /** A large normal index: 2,000 documents with 100 definitions each. */
 function largeNormalIndex(): Buffer {
   return Buffer.concat(
     Array.from({ length: 2_000 }, (_, at) =>
-      normalDocument(`pkg${at}/file.go`, 100),
+      definitionsDocument(`pkg${at}/file.go`, 100),
     ),
   )
 }
@@ -150,25 +114,95 @@ async function runChild(
     child.stderr.slice(-2_000),
   ).toEqual({ status: 0, signal: null })
   // The log of the child can come first: the result is the last line.
-  return { result: JSON.parse(child.stdout.trim().split("\n").at(-1)!), path }
+  return {
+    result: JSON.parse(child.stdout.trim().split("\n").at(-1) ?? ""),
+    path,
+  }
 }
 
+/**
+ * The document paths and the count of external symbols of a merged index.
+ * It decodes no external symbol.
+ */
+async function mergedEntries(
+  path: string,
+): Promise<{ documents: string[]; externalSymbols: number }> {
+  const documents: string[] = []
+  let externalSymbols = 0
+  for (const { field, body } of scipIndexFields(
+    await readFile(`${path}.merged`),
+  )) {
+    if (field === 3) externalSymbols++
+    else if (field === 2 && body)
+      documents.push(
+        (decodeScipField(2, body) as { relativePath: string }).relativePath,
+      )
+  }
+  return { documents, externalSymbols }
+}
+
+/**
+ * Entries that the first version of the budget (nested messages only) let
+ * through: a packed range of 8 million values (about 250 MB of heap), an
+ * external symbol with 8 million empty documentation strings, and 20 million
+ * empty external symbols. Each one passes `SCIP_LIMITS.entryHeapBytes` or
+ * `SCIP_LIMITS.indexHeapBytes`.
+ */
+const valueFloods: Array<[string, () => Uint8Array, number]> = [
+  ["a packed range", () => packedRangeDocument("gen/range.go", 8_000_000), 0],
+  [
+    "documentation strings",
+    () => documentedSymbol("scip-go gomod example v1 Doc#", 8_000_000),
+    1,
+  ],
+  [
+    "empty external symbols",
+    () => emptyExternalSymbols(20_000_000),
+    20_000_000,
+  ],
+]
+
 describe("the SCIP decode budget, in a child with a fixed heap", () => {
+  it.each(valueFloods)(
+    "merges a shard with %s, keeps the normal document, and drops the flood",
+    async (_, flood, floodSymbols) => {
+      const { result, path } = await runChild(
+        "publish",
+        Buffer.concat([definitionsDocument("cmd/main.go", 10), flood()]),
+      )
+      const merged = await mergedEntries(path)
+
+      expect(result).toEqual({ shardCount: 1 })
+      expect(merged.documents).toEqual(["cmd/main.go"])
+      expect(merged.externalSymbols).toBeLessThan(Math.max(1, floodSymbols))
+    },
+    60_000,
+  )
+
+  it.each(valueFloods)(
+    "loads a graph with %s, and reads the normal document",
+    async (_, flood) => {
+      const { result } = await runChild(
+        "graph",
+        Buffer.concat([definitionsDocument("cmd/main.go", 10), flood()]),
+      )
+
+      expect(result).toEqual({ ok: true, results: 10 })
+    },
+    60_000,
+  )
+
   it("merges a shard with a document far above the budget, and drops only that document", async () => {
     const { result, path } = await runChild(
       "publish",
       Buffer.concat([
-        normalDocument("cmd/main.go", 10),
-        emptyOccurrences("gen/huge.go", 2_000_000),
+        definitionsDocument("cmd/main.go", 10),
+        emptyOccurrencesDocument("gen/huge.go", 2_000_000),
       ]),
     )
 
     expect(result).toEqual({ shardCount: 1 })
-    expect(
-      decodeScipIndex(await readFile(`${path}.merged`)).documents?.map(
-        (document) => (document as { relativePath: string }).relativePath,
-      ),
-    ).toEqual(["cmd/main.go"])
+    expect((await mergedEntries(path)).documents).toEqual(["cmd/main.go"])
   })
 
   it("merges a large normal index and a document at the budget (control)", async () => {
@@ -176,7 +210,7 @@ describe("the SCIP decode budget, in a child with a fixed heap", () => {
       "publish",
       Buffer.concat([
         largeNormalIndex(),
-        emptyOccurrences("gen/limit.go", 500_000),
+        emptyOccurrencesDocument("gen/limit.go", 500_000),
       ]),
     )
 
@@ -190,26 +224,29 @@ describe("the SCIP decode budget, in a child with a fixed heap", () => {
     const { result } = await runChild(
       "graph",
       Buffer.concat([
-        normalDocument("cmd/main.go", 10),
-        emptyOccurrences("gen/huge.go", 2_000_000),
+        definitionsDocument("cmd/main.go", 10),
+        emptyOccurrencesDocument("gen/huge.go", 2_000_000),
       ]),
     )
 
     expect(result).toEqual({ ok: true, results: 10 })
   })
 
-  it("refuses a graph whose documents are above the budget of an index in all", async () => {
+  it("keeps the documents that fit in the budget of an index, in order", async () => {
+    // Each document has about 126 MB of estimate: 34 fit in 4 GiB.
     const { result } = await runChild(
       "graph",
-      Buffer.concat(
-        Array.from({ length: 17 }, (_, at) =>
-          emptyOccurrences(`gen/part${at}.go`, 490_000),
+      Buffer.concat([
+        definitionsDocument("cmd/first.go", 10),
+        ...Array.from({ length: 36 }, (_, at) =>
+          emptyOccurrencesDocument(`gen/part${at}.go`, 490_000),
         ),
-      ),
+        definitionsDocument("cmd/last.go", 10),
+      ]),
     )
 
-    expect(result).toEqual({ ok: false, index: "unreadable", results: 0 })
-  })
+    expect(result).toEqual({ ok: true, results: 10 })
+  }, 120_000)
 
   it("loads the graph of a large normal index (control)", async () => {
     const { result } = await runChild("graph", largeNormalIndex())

@@ -688,18 +688,11 @@ export async function publishMergedScipIndex(input: {
         })
         continue
       }
-      if (code === "EFBIG") {
-        tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
-          shardPath,
-          reason: "too_large",
-        })
-        await rm(shardPath, { force: true })
-        continue
-      }
-      if (code !== "ELOOP" && code !== "ENOTREG") throw error
+      if (code !== "EFBIG" && code !== "ELOOP" && code !== "ENOTREG")
+        throw error
       tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
         shardPath,
-        reason: "not_a_file",
+        reason: code === "EFBIG" ? "too_large" : "not_a_file",
       })
       await rm(shardPath, { force: true })
       continue
@@ -733,14 +726,14 @@ export async function publishMergedScipIndex(input: {
     }
     return { shardCount: 0 }
   }
-  const { droppedDocuments } = await writeMergedScipIndex(
+  const { droppedEntries } = await writeMergedScipIndex(
     valid,
     input.outputPath,
     input.checkoutPath,
   )
-  if (droppedDocuments > 0) {
+  if (droppedEntries > 0) {
     tryEmitIndexEvent("codesearch.index.scip.documents_dropped", {
-      documents: droppedDocuments,
+      documents: droppedEntries,
     })
   }
   return { shardCount: valid.length }
@@ -750,11 +743,11 @@ export async function writeMergedScipIndex(
   shardPaths: readonly string[],
   outputPath: string,
   checkoutPath: string,
-): Promise<{ droppedDocuments: number }> {
+): Promise<{ droppedEntries: number }> {
   await mkdir(dirname(outputPath), { recursive: true })
   const temporaryPath = `${outputPath}.${randomUUID()}.tmp`
   try {
-    let result = { droppedDocuments: 0 }
+    let result = { droppedEntries: 0 }
     if (shardPaths.length === 0) {
       await writeFile(
         temporaryPath,

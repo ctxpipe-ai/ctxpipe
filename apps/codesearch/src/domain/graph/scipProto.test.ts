@@ -9,9 +9,12 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { Writer } from "protobufjs"
 import { describe, expect, it } from "vitest"
 
+import {
+  definitionsDocument,
+  emptyOccurrencesDocument,
+} from "../../test/scipFixtures.js"
 import { executeScipGraphQuery } from "./executeGraphPrimitive.js"
 import {
   assertScipIndex,
@@ -194,61 +197,37 @@ describe("SCIP protobuf helpers", () => {
       await mkdir(join(checkoutPath, "src"), { recursive: true })
       await mkdir(join(checkoutPath, ".git"))
       await writeFile(join(checkoutPath, "src", "main.ts"), "export {}\n")
-      // A definition at line 1, then the path field once or twice.
-      const document = (symbol: string, ...paths: string[]) => {
-        const writer = Writer.create()
-          .uint32((1 << 3) | 2)
-          .string(paths[0]!)
-        writer.uint32((2 << 3) | 2).fork()
-        writer
-          .uint32((1 << 3) | 2)
-          .fork()
-          .int32(1)
-          .int32(0)
-          .int32(4)
-          .ldelim()
-        writer.uint32((2 << 3) | 2).string(symbol)
-        writer.uint32(3 << 3).int32(1)
-        writer.ldelim()
-        for (const path of paths.slice(1))
-          writer.uint32((1 << 3) | 2).string(path)
-        return writer.finish()
-      }
-      const shard = Buffer.concat(
-        [
-          document("local control", "src/main.ts"),
-          document("local absolute", "src/main.ts", "/etc/passwd"),
-          document("local parent", "src/main.ts", "../outside/data.ts"),
-          document("local git", "src/main.ts", ".git/config"),
-        ].map((body) =>
-          Writer.create()
-            .uint32((2 << 3) | 2)
-            .bytes(body)
-            .finish(),
-        ),
-      )
+      // A safe first path, then an unsafe last path, which the decoder keeps.
       const shardPath = join(directory, "go.scip")
-      await writeFile(shardPath, shard)
+      await writeFile(
+        shardPath,
+        Buffer.concat([
+          definitionsDocument("src/main.ts", 1),
+          definitionsDocument("src/main.ts", 1, "/etc/passwd"),
+          definitionsDocument("src/main.ts", 1, "../outside/data.ts"),
+          definitionsDocument("src/main.ts", 1, ".git/config"),
+        ]),
+      )
       const outputPath = join(directory, "index.scip")
+      const filePaths = async (scipIndexPath: string) =>
+        (
+          await executeScipGraphQuery({
+            primitive: "find_symbol",
+            scipIndexPath,
+            repoPath: checkoutPath,
+          })
+        ).results.map((result) => result.file_path)
 
-      const { droppedDocuments } = await mergeScipShardFiles(
+      const { droppedEntries } = await mergeScipShardFiles(
         [shardPath],
         outputPath,
         { dedupe: false, checkoutPath },
       )
-      const graph = await executeScipGraphQuery({
-        primitive: "find_symbol",
-        scipIndexPath: outputPath,
-        repoPath: checkoutPath,
-      })
 
-      expect(droppedDocuments).toBe(3)
-      expect(graph.results).toEqual([
-        expect.objectContaining({
-          symbol: "local control",
-          file_path: "src/main.ts",
-        }),
-      ])
+      expect(droppedEntries).toBe(3)
+      expect(await filePaths(outputPath)).toEqual(["src/main.ts"])
+      // The graph read refuses the same documents in a shard that no merge read.
+      expect(await filePaths(shardPath)).toEqual(["src/main.ts"])
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -257,33 +236,24 @@ describe("SCIP protobuf helpers", () => {
   it("drops a document above the decode budget and keeps the others", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-budget-"))
     try {
-      // 500,001 empty occurrences: two bytes each on the wire.
-      const occurrences = Buffer.alloc(500_001 * 2)
-      for (let at = 0; at < occurrences.length; at += 2) occurrences[at] = 0x12
-      const large = Writer.create()
-        .uint32((1 << 3) | 2)
-        .string("src/large.ts")
-        .finish()
       const shardPath = join(directory, "go.scip")
       await writeFile(
         shardPath,
         Buffer.concat([
-          encodeScipIndex({ documents: [{ relativePath: "src/main.ts" }] }),
-          Writer.create()
-            .uint32((2 << 3) | 2)
-            .bytes(Buffer.concat([large, occurrences]))
-            .finish(),
+          definitionsDocument("src/main.ts", 1),
+          // About 154 MB of decode estimate: above the 128 MiB of an entry.
+          emptyOccurrencesDocument("src/large.ts", 600_000),
         ]),
       )
       const outputPath = join(directory, "index.scip")
 
-      const { droppedDocuments } = await mergeScipShardFiles(
+      const { droppedEntries } = await mergeScipShardFiles(
         [shardPath],
         outputPath,
         { dedupe: false },
       )
 
-      expect(droppedDocuments).toBe(1)
+      expect(droppedEntries).toBe(1)
       expect(
         decodeScipIndex(await readFile(outputPath)).documents?.map(
           (document) => (document as { relativePath: string }).relativePath,

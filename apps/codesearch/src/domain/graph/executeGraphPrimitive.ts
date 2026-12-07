@@ -1,12 +1,8 @@
 import { readFile, stat } from "node:fs/promises"
 import { relative, resolve } from "node:path"
 
-import {
-  checkScipEntry,
-  decodeScipField,
-  SCIP_LIMITS,
-  scipIndexFields,
-} from "./scipProto.js"
+import { log } from "../../observability/logger.js"
+import { checkedScipFields, decodeScipField, SCIP_LIMITS } from "./scipProto.js"
 
 type GraphPrimitiveName =
   | "find_references"
@@ -189,15 +185,13 @@ function rangeFromWire(
  * Build the query index one document at a time. Decoding the whole file into
  * one protobufjs object tree cost more than the index itself on a large
  * monorepo (1.7M occurrences), and every occurrence held its own copy of its
- * symbol string; symbols and paths are interned instead. Before a decode, it
- * checks each entry on the wire: it leaves out an entry that
- * `checkScipEntry` refuses, and it throws when the index has more nested
- * messages in all than `SCIP_LIMITS.indexMessages`. `messages` is that
- * count.
+ * symbol string; symbols and paths are interned instead. It decodes only the
+ * entries that `checkedScipFields` keeps, and logs how many it leaves out.
+ * `heapBytes` is the decode estimate of the kept entries.
  */
 function decodeIndex(bytes: Uint8Array): {
   index: ScipIndex
-  messages: number
+  heapBytes: number
 } {
   const occurrences: IndexedOccurrence[] = []
   const definitions: IndexedOccurrence[] = []
@@ -244,22 +238,21 @@ function decodeIndex(bytes: Uint8Array): {
     })
   }
 
-  const externalSymbols: Uint8Array[] = []
-  const documents: Uint8Array[] = []
-  let messages = 0
-  for (const { field, body } of scipIndexFields(bytes)) {
-    if (!body || (field !== 2 && field !== 3)) continue
-    const entryMessages = checkScipEntry(field, body)
-    if (entryMessages === undefined) continue
-    messages += entryMessages
-    if (messages > SCIP_LIMITS.indexMessages)
-      throw new Error("The SCIP index is larger than the decode budget")
-    ;(field === 2 ? documents : externalSymbols).push(body)
+  // External symbols first, so document symbols take precedence. Each pass
+  // reads the wire again, so that no list of entries stays in memory.
+  const budget = { heapBytes: 0 }
+  let leftOut = 0
+  for (const entry of checkedScipFields(bytes, budget)) {
+    if (!entry.entry) continue
+    if (!entry.kept) leftOut++
+    else if (entry.field === 3 && entry.body)
+      addSymbol(decodeScipField(3, entry.body))
   }
-  // External symbols first, so document symbols take precedence.
-  for (const body of externalSymbols) addSymbol(decodeScipField(3, body))
-  for (const body of documents) {
-    const document = decodeScipField(2, body) as WireDocument
+  if (leftOut > 0)
+    log.warn({ step: "codesearch.graph.scip.entries_left_out", leftOut })
+  for (const entry of checkedScipFields(bytes)) {
+    if (!entry.kept || entry.field !== 2 || !entry.body) continue
+    const document = decodeScipField(2, entry.body) as WireDocument
     if (!document.relativePath) continue
     const documentPath = intern(document.relativePath)
     for (const raw of document.symbols ?? []) addSymbol(raw, documentPath)
@@ -287,7 +280,10 @@ function decodeIndex(bytes: Uint8Array): {
     }
   }
 
-  return { index: { occurrences, definitions, symbols }, messages }
+  return {
+    index: { occurrences, definitions, symbols },
+    heapBytes: budget.heapBytes,
+  }
 }
 
 async function loadIndex(path: string): Promise<LoadIndexResult> {
@@ -324,9 +320,8 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
       }
       throw error
     }
-    const { index, messages } = decodeIndex(bytes)
-    // A nested message costs up to about 250 bytes of heap.
-    const weight = stats.size + messages * 256
+    const { index, heapBytes } = decodeIndex(bytes)
+    const weight = stats.size + heapBytes
 
     for (const [key, entry] of indexCache) {
       if (entry.path !== path) continue
@@ -335,7 +330,7 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
     }
     indexCache.set(cacheKey, { path, index, weight })
     indexCacheWeight += weight
-    while (indexCache.size > 8 || indexCacheWeight > 768 * 1024 * 1024) {
+    while (indexCache.size > 8 || indexCacheWeight > 1024 ** 3) {
       const oldestKey = indexCache.keys().next().value
       if (oldestKey === undefined) break
       const oldest = indexCache.get(oldestKey)

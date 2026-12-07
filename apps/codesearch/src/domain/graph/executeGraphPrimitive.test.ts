@@ -515,7 +515,8 @@ describe("executeScipGraphQuery", () => {
       vi.mocked(stat).mockImplementationOnce(async () => {
         Object.defineProperty(stats, "size", {
           configurable: true,
-          value: 768 * 1024 * 1024 + 1,
+          // At the read limit; with its decode estimate, above the cache budget.
+          value: 1024 ** 3,
         })
         return stats
       })
