@@ -893,10 +893,13 @@ def freeze(out, T, names):
     shutil.rmtree(out / "raw" / "frozen", ignore_errors=True)
     visibility = json.loads((out / "visibility.json").read_text())
     require_confidential_step(out)
+    largest_iid = collections.Counter()  # (ref kind, project or group path) -> the largest pulled iid
     for path in sorted(items.glob("*/*/*.json")):
         kind = path.parent.parent.name
         item = json.loads(path.read_text())
         home = home_of(item)
+        key = (ref_kind(kind), home)
+        largest_iid[key] = max(largest_iid[key], int(item["iid"]))
         if not public(visibility, home, kind):
             counts["items that an anonymous reader does not see (left out)"] += 1
             continue
@@ -911,8 +914,15 @@ def freeze(out, T, names):
         target = out / "raw" / "frozen" / path.relative_to(items)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(frozen, indent=1))
-    for _, path, _ in unavailable(out):
-        counts[f"unavailable linked items: {path}"] += 1
+    for ref, project, iid in unavailable(out):
+        counts[f"unavailable linked items: {project}"] += 1
+        # The link parser reads the text of a Markdown link as a reference, so a
+        # job or pipeline number there (`[#15032045514](.../-/jobs/15032045514)`)
+        # becomes an iid far above each item of the project (a known limit).
+        if iid > largest_iid[(ref, project)] > 0:
+            counts["unavailable linked items, not real (iid above the largest pulled iid of its kind and project)"] += 1
+        else:
+            counts["unavailable linked items, maybe real (hidden, gone, moved, or a wrong kind or project)"] += 1
     report = dict(sorted(counts.items()))
     (out / "raw" / "frozen").mkdir(parents=True, exist_ok=True)
     (out / "raw" / "frozen" / "report.json").write_text(json.dumps(report, indent=1))
