@@ -126,6 +126,12 @@ type LoadIndexResult = { index?: ScipIndex; missing: boolean }
 
 const indexCache = new Map<string, CacheEntry>()
 const inFlightIndexLoads = new Map<string, Promise<LoadIndexResult>>()
+/**
+ * The end of the last graph load. A load holds its file (up to 1 GiB) and
+ * its decode (up to 4 GiB of estimate) in the process that serves all
+ * organizations, so one load runs at a time.
+ */
+let lastIndexLoad: Promise<unknown> = Promise.resolve()
 let indexCacheWeight = 0
 
 /**
@@ -307,7 +313,7 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
   const inFlight = inFlightIndexLoads.get(cacheKey)
   if (inFlight) return inFlight
 
-  const load = (async (): Promise<LoadIndexResult> => {
+  const read = async (): Promise<LoadIndexResult> => {
     if (stats.size > SCIP_LIMITS.fileBytes)
       throw new Error("The SCIP index is larger than the read limit")
     let bytes: Buffer
@@ -338,7 +344,9 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
     }
 
     return { index, missing: false }
-  })()
+  }
+  const load = lastIndexLoad.then(read)
+  lastIndexLoad = load.catch(() => undefined)
   inFlightIndexLoads.set(cacheKey, load)
   try {
     return await load

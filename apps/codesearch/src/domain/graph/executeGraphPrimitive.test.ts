@@ -473,6 +473,55 @@ describe("executeScipGraphQuery", () => {
     }
   })
 
+  it("loads one SCIP index at a time in the process", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "scip-one-load-"))
+    try {
+      const paths = ["a", "b", "c"].map((name) => {
+        const path = join(dir, `${name}.scip`)
+        writeFileSync(path, fixtureIndex())
+        return path
+      })
+      const actual =
+        await vi.importActual<typeof import("node:fs/promises")>(
+          "node:fs/promises",
+        )
+      let reading = 0
+      let mostAtOnce = 0
+      vi.mocked(readFile).mockImplementation((async (path: string) => {
+        reading += 1
+        mostAtOnce = Math.max(mostAtOnce, reading)
+        try {
+          return await actual.readFile(path)
+        } finally {
+          reading -= 1
+        }
+      }) as typeof readFile)
+
+      const queries = await Promise.all(
+        paths.map((scipIndexPath) =>
+          executeScipGraphQuery({
+            primitive: "find_symbol",
+            scipIndexPath,
+            repoPath: dir,
+            symbol: "main",
+          }),
+        ),
+      )
+
+      expect(queries.map(({ results }) => results.length)).toEqual([1, 1, 1])
+      expect(mostAtOnce).toBe(1)
+    } finally {
+      vi.mocked(readFile).mockImplementation(
+        (
+          await vi.importActual<typeof import("node:fs/promises")>(
+            "node:fs/promises",
+          )
+        ).readFile,
+      )
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("deduplicates concurrent loads of the same SCIP index", async () => {
     const dir = mkdtempSync(join(tmpdir(), "scip-singleflight-"))
     const scipIndexPath = join(dir, "index.scip")
