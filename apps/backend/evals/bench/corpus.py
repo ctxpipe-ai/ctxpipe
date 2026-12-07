@@ -111,8 +111,12 @@ def build(twin, size=None):
         raise SystemExit("two repositories have the same name")
     # A translated twin keeps the clone URL of each repository in its store
     # (repos.json, field `gitlab`): the GitLab code is not on GitHub.
-    store = Path(twin["store"]).expanduser() / "repos.json" if twin.get("store") else None
-    urls = {r["fullName"]: r["gitlab"] for r in json.loads(store.read_text()) if r.get("gitlab")} if store and store.exists() else {}
+    urls = {}
+    repos_json = Path(twin.get("store", "")).expanduser() / "repos.json"
+    if twin.get("store") and repos_json.exists():
+        for repo in json.loads(repos_json.read_text()):
+            if repo.get("gitlab"):
+                urls[repo["fullName"]] = repo["gitlab"]
     for repo, name in zip(repos, names):
         print(f"repo {repo['source']}@{repo['sha'][:8]}", flush=True)
         link_tree(fetch(repo["source"], repo["sha"], url=urls.get(repo["source"])), tmp / "repos" / name)
