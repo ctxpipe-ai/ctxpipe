@@ -331,7 +331,7 @@ class ScopeTest(unittest.TestCase):
     def test_the_labels_of_a_project_of_the_epic_group_come_from_the_group_list(self):
         # 8 Dec: the project list of labels also gives each label of the
         # ancestor groups (includeAncestorGroups: false or not), so each of the
-        # ten projects paged through the 13,000 labels of gitlab-org again. The
+        # ten projects read the 13,000 labels of gitlab-org again. The
         # group list (includeDescendantGroups) has the labels of its projects.
         with tempfile.TemporaryDirectory() as out:
             def page(root, *nodes):
