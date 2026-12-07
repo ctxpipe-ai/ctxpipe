@@ -5,6 +5,7 @@ import type { FormEvent } from "react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import {
+  AuthFrame,
   AuthLogoBadge,
   AuthLogoCard,
   authLogoCardPaddingTop,
@@ -361,27 +362,23 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
 
 function EmailVerificationSent() {
   return (
-    <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
-      <div className="mx-auto max-w-md px-6 py-16">
-        <AuthLogoCard className="text-center">
-          <h2 className="type-heading text-teal-400">
-            Email verification sent
-          </h2>
-          <p className="mt-pair type-body text-muted-foreground">
-            Check your email inbox and click the verification link to continue.
-            It works for one hour; if it has expired or never arrived, sign in
-            and we will send a new one.
-          </p>
-          <a
-            // Same redirectTo as the sign-up, so a new link returns there too.
-            href={`/.auth/sign-in${window.location.search}`}
-            className="mt-related inline-block type-body text-teal-400 hover:text-teal-300 hover:underline"
-          >
-            Back to sign in
-          </a>
-        </AuthLogoCard>
-      </div>
-    </main>
+    <AuthFrame>
+      <AuthLogoCard className="text-center">
+        <h2 className="type-heading text-teal-400">Email verification sent</h2>
+        <p className="mt-pair type-body text-muted-foreground">
+          Check your email inbox and click the verification link to continue. It
+          works for one hour; if it has expired or never arrived, sign in and we
+          will send a new one.
+        </p>
+        <a
+          // Same redirectTo as the sign-up, so a new link returns there too.
+          href={`/.auth/sign-in${window.location.search}`}
+          className="mt-related inline-block type-body text-teal-400 hover:text-teal-300 hover:underline"
+        >
+          Back to sign in
+        </a>
+      </AuthLogoCard>
+    </AuthFrame>
   )
 }
 
@@ -474,57 +471,51 @@ function AuthViewRoute() {
   }
   if (authView === "accept-invitation") {
     return (
-      <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
-        <div className="mx-auto max-w-md px-6 py-16">
-          <AuthLogoCard>
-            <h2 className="mb-related type-heading text-zinc-100">
-              Accept invitation
-            </h2>
-            <InviteAcceptSignUp />
-          </AuthLogoCard>
-        </div>
-      </main>
+      <AuthFrame>
+        <AuthLogoCard>
+          <h2 className="mb-related type-heading text-zinc-100">
+            Accept invitation
+          </h2>
+          <InviteAcceptSignUp />
+        </AuthLogoCard>
+      </AuthFrame>
     )
   }
   if (inviteFromRedirect) {
     return (
-      <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
-        <div className="mx-auto max-w-md px-6 py-16">
-          <AuthLogoCard>
-            <h2 className="mb-related type-heading text-zinc-100">
-              Join organization
-            </h2>
-            <InviteAcceptSignUp
-              invitationId={inviteFromRedirect.invitationId}
-              invitationEmail={inviteFromRedirect.inviteEmail}
-              redirectTo="/onboarding"
-            />
-          </AuthLogoCard>
-        </div>
-      </main>
+      <AuthFrame>
+        <AuthLogoCard>
+          <h2 className="mb-related type-heading text-zinc-100">
+            Join organization
+          </h2>
+          <InviteAcceptSignUp
+            invitationId={inviteFromRedirect.invitationId}
+            invitationEmail={inviteFromRedirect.inviteEmail}
+            redirectTo="/onboarding"
+          />
+        </AuthLogoCard>
+      </AuthFrame>
     )
   }
 
   const showBranding = authView === "sign-in" || authView === "sign-up"
 
   return (
-    <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
-      <div className="mx-auto max-w-md px-6 py-16">
-        <div className="relative mx-auto max-w-sm">
-          {showBranding ? <AuthLogoBadge /> : null}
-          {!socialPending && (
-            <AuthView
-              pathname={authView}
-              redirectTo={continuation?.redirectTo ?? "/onboarding"}
-              // The verification link sent at sign-up returns here too.
-              callbackURL={continuation?.redirectTo}
-              className={showBranding ? authLogoCardPaddingTop : undefined}
-              classNames={betterAuthAuthViewClassNames}
-              localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
-            />
-          )}
-        </div>
+    <AuthFrame>
+      <div className="relative mx-auto max-w-sm">
+        {showBranding ? <AuthLogoBadge /> : null}
+        {!socialPending && (
+          <AuthView
+            pathname={authView}
+            redirectTo={continuation?.redirectTo ?? "/onboarding"}
+            // The verification link sent at sign-up returns here too.
+            callbackURL={continuation?.redirectTo}
+            className={showBranding ? authLogoCardPaddingTop : undefined}
+            classNames={betterAuthAuthViewClassNames}
+            localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
+          />
+        )}
       </div>
-    </main>
+    </AuthFrame>
   )
 }

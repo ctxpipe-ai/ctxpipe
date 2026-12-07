@@ -1,7 +1,11 @@
 import { AuthView } from "@daveyplate/better-auth-ui"
 import { createFileRoute } from "@tanstack/react-router"
 
-import { AuthLogoBadge, authLogoCardPaddingTop } from "@/components/Logo/Logo"
+import {
+  AuthFrame,
+  AuthLogoBadge,
+  authLogoCardPaddingTop,
+} from "@/components/Logo/Logo"
 import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
@@ -23,23 +27,21 @@ export function SignInRoutePage() {
       : getAuthContinuationProps(window.location.origin, window.location.search)
 
   return (
-    <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
-      <div className="mx-auto max-w-md px-6 py-16">
-        <div className="relative mx-auto max-w-sm">
-          <AuthLogoBadge />
-          {!socialPending && (
-            <AuthView
-              pathname="sign-in"
-              redirectTo={continuation?.redirectTo ?? "/onboarding"}
-              // A fresh verification link sent at sign-in returns here too.
-              callbackURL={continuation?.redirectTo}
-              className={authLogoCardPaddingTop}
-              classNames={betterAuthAuthViewClassNames}
-              localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
-            />
-          )}
-        </div>
+    <AuthFrame>
+      <div className="relative mx-auto max-w-sm">
+        <AuthLogoBadge />
+        {!socialPending && (
+          <AuthView
+            pathname="sign-in"
+            redirectTo={continuation?.redirectTo ?? "/onboarding"}
+            // A fresh verification link sent at sign-in returns here too.
+            callbackURL={continuation?.redirectTo}
+            className={authLogoCardPaddingTop}
+            classNames={betterAuthAuthViewClassNames}
+            localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
+          />
+        )}
       </div>
-    </main>
+    </AuthFrame>
   )
 }
