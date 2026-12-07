@@ -33,7 +33,7 @@ import { spawnBroker } from "../../utils/brokerSpawn.js"
 import {
   brokerGitEnv,
   type GitRemote,
-  repositoryGitRemote,
+  withRepositoryGitRemote,
 } from "../../utils/git.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
 import {
@@ -784,90 +784,92 @@ export async function phaseCloneCheckout(
   const writeStep = monotonicWriteStep(ctx)
   // A repository with no GitHub token and no checked plain git remote is
   // refused here, before any git command.
-  const remote = repositoryGitRemote({
+  const repository = {
     gitUrl: ctx.repoGitUrl,
     githubToken: ctx.githubToken,
     plainGit: ctx.plainGit,
-  })
+  }
 
   // Fetches and worktree changes of one shared clone run one at a time.
-  return withSharedClone(
-    ctx.sharedClonePath,
-    async () => {
-      const shared = ctx.sharedClonePath
-      // Close the folders of the repository to the jobs of other
-      // repositories before git makes them (ADR-079, decision 6).
-      await prepareRepositoryScope(ctx.orgId, ctx.repoId)
-      await writeStep("cloning")
-      await withPhase("clone", () =>
-        ensureSharedClone({ remote, sharedPath: shared }),
-      )
+  return withRepositoryGitRemote(repository, (remote) =>
+    withSharedClone(
+      ctx.sharedClonePath,
+      async () => {
+        const shared = ctx.sharedClonePath
+        // Close the folders of the repository to the jobs of other
+        // repositories before git makes them (ADR-079, decision 6).
+        await prepareRepositoryScope(ctx.orgId, ctx.repoId)
+        await writeStep("cloning")
+        await withPhase("clone", () =>
+          ensureSharedClone({ remote, sharedPath: shared }),
+        )
 
-      // git made the shared clone with its own modes.
-      await prepareRepositoryScope(ctx.orgId, ctx.repoId)
-      await writeStep("checking_out")
-      const resolvedTarget = await withPhase("resolve_commit", () =>
-        resolveTargetCommitHash({
-          remote,
-          clonePath: shared,
-          targetHash: params.targetHash,
-        }),
-      )
-
-      let ingestMode: "full" | "partial" = "full"
-      let changedPaths: string[] = []
-      let deletedPaths: string[] = []
-      let renames: { from: string; to: string }[] = []
-
-      if (params.fromHash && params.fromHash.trim().length > 0) {
-        const fromHash = params.fromHash.trim()
-        const diffResult = await withPhase("diff", async () => {
-          const fromResolved = await ensureCommitInRepo(
-            shared,
-            fromHash,
+        // git made the shared clone with its own modes.
+        await prepareRepositoryScope(ctx.orgId, ctx.repoId)
+        await writeStep("checking_out")
+        const resolvedTarget = await withPhase("resolve_commit", () =>
+          resolveTargetCommitHash({
             remote,
-          )
-          await ensureMergeBaseAvailable(
-            shared,
-            fromResolved,
-            resolvedTarget,
-            remote,
-          )
-          if (!(await isAncestor(shared, fromResolved, resolvedTarget)))
-            return null
-          return parseNameStatus(
-            await diffRangeNameStatus({
-              clonePath: shared,
-              fromSha: fromResolved,
-              toSha: resolvedTarget,
-            }),
-          )
-        })
-        if (diffResult) {
-          ingestMode = "partial"
-          changedPaths = diffResult.changedPaths
-          deletedPaths = diffResult.deletedPaths
-          renames = diffResult.renames
+            clonePath: shared,
+            targetHash: params.targetHash,
+          }),
+        )
+
+        let ingestMode: "full" | "partial" = "full"
+        let changedPaths: string[] = []
+        let deletedPaths: string[] = []
+        let renames: { from: string; to: string }[] = []
+
+        if (params.fromHash && params.fromHash.trim().length > 0) {
+          const fromHash = params.fromHash.trim()
+          const diffResult = await withPhase("diff", async () => {
+            const fromResolved = await ensureCommitInRepo(
+              shared,
+              fromHash,
+              remote,
+            )
+            await ensureMergeBaseAvailable(
+              shared,
+              fromResolved,
+              resolvedTarget,
+              remote,
+            )
+            if (!(await isAncestor(shared, fromResolved, resolvedTarget)))
+              return null
+            return parseNameStatus(
+              await diffRangeNameStatus({
+                clonePath: shared,
+                fromSha: fromResolved,
+                toSha: resolvedTarget,
+              }),
+            )
+          })
+          if (diffResult) {
+            ingestMode = "partial"
+            changedPaths = diffResult.changedPaths
+            deletedPaths = diffResult.deletedPaths
+            renames = diffResult.renames
+          }
         }
-      }
 
-      await withPhase("checkout", () =>
-        ensureCheckoutWorktree({
-          sharedPath: shared,
-          checkoutPath: ctx.clonePath,
-          sha: resolvedTarget,
-        }),
-      )
+        await withPhase("checkout", () =>
+          ensureCheckoutWorktree({
+            sharedPath: shared,
+            checkoutPath: ctx.clonePath,
+            sha: resolvedTarget,
+          }),
+        )
 
-      return {
-        targetHash: resolvedTarget,
-        ingestMode,
-        changedPaths,
-        deletedPaths,
-        renames,
-      }
-    },
-    ctx.clonePath,
+        return {
+          targetHash: resolvedTarget,
+          ingestMode,
+          changedPaths,
+          deletedPaths,
+          renames,
+        }
+      },
+      ctx.clonePath,
+    ),
   )
 }
 

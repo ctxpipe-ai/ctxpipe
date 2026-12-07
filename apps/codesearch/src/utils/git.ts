@@ -146,6 +146,38 @@ export function repositoryGitRemote(input: {
 }
 
 /**
+ * Runs `read` with the remote of a repository ({@link repositoryGitRemote}).
+ * The backend stores a repository URL with no `.git`, and a host such as
+ * gitlab.com answers that path with a redirect to the path with `.git`.
+ * Codesearch follows no redirect, so when a plain git remote whose path has
+ * no `.git` answers with a redirect, `read` runs once more with the same URL
+ * and `.git` (CTX-1984): the same host, the URL check again, and still no
+ * redirect.
+ */
+export async function withRepositoryGitRemote<T>(
+  input: Parameters<typeof repositoryGitRemote>[0],
+  read: (remote: GitRemote) => Promise<T>,
+): Promise<T> {
+  try {
+    return await read(repositoryGitRemote(input))
+  } catch (error) {
+    const plainGit = input.plainGit
+    if (!plainGit || !URL.canParse(plainGit.url)) throw error
+    if (!/returned error: 30[12378]\b/.test(String(error))) throw error
+    const url = new URL(plainGit.url)
+    const path = url.pathname.replace(/\/+$/, "")
+    if (/\.git$/i.test(path)) throw error
+    url.pathname = `${path}.git`
+    return read(
+      repositoryGitRemote({
+        ...input,
+        plainGit: { ...plainGit, url: url.toString() },
+      }),
+    )
+  }
+}
+
+/**
  * The whole environment of a git command of the broker (ADR-079, decision 4).
  * A job can write its own checkout, so git never finds a repository through
  * the `.git` file of a checkout: `GIT_DIR` names the shared clone or the

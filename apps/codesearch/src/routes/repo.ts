@@ -49,7 +49,7 @@ import {
   getLogger,
   withLogger,
 } from "../observability/logger.js"
-import { repositoryGitRemote } from "../utils/git.js"
+import { withRepositoryGitRemote } from "../utils/git.js"
 import {
   indexTokenDeniedResponse,
   repositoryNotFoundBody,
@@ -889,14 +889,10 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
       return c.json({ error: "Access denied" }, 403)
     }
     try {
-      const resolved = await resolveRepositoryRef({
-        remote: repositoryGitRemote({
-          gitUrl: repo.gitUrl,
-          githubToken,
-          plainGit,
-        }),
-        branch,
-      })
+      const resolved = await withRepositoryGitRemote(
+        { gitUrl: repo.gitUrl, githubToken, plainGit },
+        (remote) => resolveRepositoryRef({ remote, branch }),
+      )
       return c.json(resolved, 200)
     } catch (error) {
       const message =

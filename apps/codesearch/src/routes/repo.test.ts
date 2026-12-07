@@ -304,7 +304,15 @@ describe("POST /{repoId}/resolve-ref", () => {
       remoteDir,
       join(remoteRoot, "team", "app.git"),
     )
-    server = await startGitHttpServer(remoteRoot)
+    // As gitlab.com: a path with no `.git` gets a 301 to the path with `.git`.
+    server = await startGitHttpServer(remoteRoot, (request, response) => {
+      if (!request.url?.startsWith("/team/app/")) return false
+      response.writeHead(301, {
+        location: request.url.replace("/team/app/", "/team/app.git/"),
+      })
+      response.end()
+      return true
+    })
   })
 
   beforeEach(() => {
@@ -335,6 +343,16 @@ describe("POST /{repoId}/resolve-ref", () => {
 
   it("returns the hash of the requested branch", async () => {
     const res = await resolveRef({ branch: "main", plainGit: plainGit() })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ branch: "main", hash: mainHash })
+  })
+
+  it("reads the URL with `.git` when the URL with no `.git` redirects", async () => {
+    const res = await resolveRef({
+      branch: "main",
+      plainGit: { ...plainGit(), url: plainGit().url.replace(/\.git$/, "") },
+    })
 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ branch: "main", hash: mainHash })
