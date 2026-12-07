@@ -69,9 +69,9 @@ RUN cargo build --release --locked \
   && ! ldd /checkout-sandbox 2>/dev/null | grep -q '=>'
 
 # ── Stage 4: Dart SDK and scip_dart ─────────────────────────────────────────
-FROM dart:3.14.0@sha256:c78970229c8944bd6076caf4e5977ef569ba66750d301a2149f63b41a6725cec AS dart-tools
+FROM dart:3.14.1@sha256:03af67a8d531455f8389a37a5cc58db468406d85e4cbb14d320aa4dabb030c70 AS dart-tools
 # renovate: datasource=dart depName=scip_dart
-ARG SCIP_DART_VERSION=1.6.2
+ARG SCIP_DART_VERSION=1.8.1
 ENV PUB_CACHE=/opt/pub-cache
 # pub makes the package folder 0700. The jobs of the checkout sandbox run as
 # job uids (ADR-079), so each of them must read the snapshot.
@@ -114,12 +114,12 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
 FROM maven:3.9.16-eclipse-temurin-17@sha256:1a352420f7aba21f5ad08df31bab55f74c013fb491f1ae8ab1dd7ff9ed698584 AS java-tools
 
 # ── Stage 7: Install application dependencies ────────────────────────────────
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS bun-runtime
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun-runtime
 
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS deps
 WORKDIR /app
 ENV CI=true
-RUN npm install -g --allow-scripts=pnpm pnpm@12.24.0
+RUN npm install -g --allow-scripts=pnpm pnpm@12.25.1
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/codesearch/package.json apps/codesearch/package.json
@@ -285,7 +285,7 @@ RUN cd /tmp/maven-seed \
   && JAVA_TOOL_OPTIONS=-Duser.home=/opt/maven-seed scip-java index --output /tmp/maven-seed.scip \
   && test -d /opt/maven-seed/.m2/repository \
   && rm -rf /tmp/maven-seed /tmp/maven-seed.scip
-RUN npm install -g --allow-scripts=pnpm pnpm@12.24.0
+RUN npm install -g --allow-scripts=pnpm pnpm@12.25.1
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
