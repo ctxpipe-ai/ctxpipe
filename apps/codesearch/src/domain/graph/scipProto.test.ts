@@ -312,7 +312,8 @@ describe("SCIP protobuf helpers", () => {
       "crates/core",
     )
 
-    expect(decodeScipIndex(prefixed).documents).toEqual([
+    expect(prefixed.droppedEntries).toBe(1)
+    expect(decodeScipIndex(prefixed.bytes).documents).toEqual([
       expect.objectContaining({
         relativePath: "crates/core/src/lib.rs",
         occurrences: [expect.objectContaining({ range: [0, 4, 20] })],
@@ -333,11 +334,50 @@ describe("SCIP protobuf helpers", () => {
       fileBytes,
     })
 
-    expect(prefixed.byteLength).toBeLessThanOrEqual(fileBytes)
+    expect(prefixed.bytes.byteLength).toBeLessThanOrEqual(fileBytes)
+    expect(prefixed.droppedEntries).toBe(91)
     expect(
-      decodeScipIndex(prefixed).documents?.map(
+      decodeScipIndex(prefixed.bytes).documents?.map(
         (document) => (document as { relativePath: string }).relativePath,
       ),
     ).toEqual(Array.from({ length: 9 }, (_, at) => `${prefix}/${at}`))
+  })
+
+  it("counts in the budget only the fields that the merge writes, not a duplicate", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-merge-dedupe-"))
+    try {
+      const shared = definitionsDocument("packages/core/a.ts", 2)
+      const own = definitionsDocument("packages/app/b.ts", 2)
+      const shardPaths = [
+        join(directory, "core.scip"),
+        join(directory, "app.scip"),
+      ]
+      await writeFile(shardPaths[0] ?? "", shared)
+      // The second project indexes the project that it references again.
+      await writeFile(shardPaths[1] ?? "", Buffer.concat([shared, own]))
+      const outputPath = join(directory, "index.scip")
+
+      // A read limit that holds each document once.
+      const { droppedEntries } = await mergeScipShardFiles(
+        shardPaths,
+        outputPath,
+        {
+          dedupe: true,
+          limits: {
+            ...SCIP_LIMITS,
+            fileBytes: shared.byteLength + own.byteLength,
+          },
+        },
+      )
+
+      expect(droppedEntries).toBe(0)
+      expect(
+        decodeScipIndex(await readFile(outputPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["packages/core/a.ts", "packages/app/b.ts"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   })
 })

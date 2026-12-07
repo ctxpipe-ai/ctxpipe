@@ -104,6 +104,19 @@ type NoDirectArgv = "python" | "dotnet"
  * scip-java runs in each Maven or Gradle root, scip_dart in each Dart
  * package, and scip-go once for each Go module.
  */
+/**
+ * Records the fields that a merge or the path prefix of one indexer drops
+ * (the decode budget of SCIP data), as the merge of the language shards
+ * does.
+ */
+function emitDroppedEntries(indexer: ScipIndexerId, documents: number): void {
+  if (documents > 0)
+    tryEmitIndexEvent("codesearch.index.scip.documents_dropped", {
+      indexer,
+      documents,
+    })
+}
+
 export const SCIP_INDEXER_ARGV: Readonly<
   Record<Exclude<ScipIndexerId, NoDirectArgv>, readonly string[]>
 > = {
@@ -920,7 +933,10 @@ async function runTypeScriptIndexer(input: {
     if (shards.length === 1 && onlyShard) {
       await rename(onlyShard, input.shardPath)
     } else {
-      await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
+      const merged = await mergeScipShardFiles(shards, input.shardPath, {
+        dedupe: true,
+      })
+      emitDroppedEntries("typescript", merged.droppedEntries)
     }
     await verifyShard("typescript", input.shardPath)
     return missing.length === 0 ? {} : { issue: recordedIssue() }
@@ -1733,7 +1749,10 @@ async function runRootIndexer(input: {
     else if (shards.length === 1)
       await rename(shards[0] as string, input.shardPath)
     else {
-      await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
+      const merged = await mergeScipShardFiles(shards, input.shardPath, {
+        dedupe: true,
+      })
+      emitDroppedEntries(input.indexerId, merged.droppedEntries)
       await verifyShard(input.indexerId, input.shardPath)
     }
     // In the order of the root names, not of the folder walk of the host, so
@@ -1805,15 +1824,17 @@ async function indexRoot(
           }
           await verifyShard(input.indexerId, input.shard)
           if (prefix !== "") {
+            const prefixed = prefixScipDocumentPaths(
+              await readJobOutputFile(input.shard, SCIP_LIMITS.fileBytes),
+              prefix,
+            )
             // Never read or write through a symlink at the output.
             await replaceCheckoutFile(
               dirname(input.shard),
               basename(input.shard),
-              prefixScipDocumentPaths(
-                await readJobOutputFile(input.shard, SCIP_LIMITS.fileBytes),
-                prefix,
-              ),
+              prefixed.bytes,
             )
+            emitDroppedEntries(input.indexerId, prefixed.droppedEntries)
           }
           span.setAttribute("scip.outcome", "indexed")
           return { status: "indexed", withoutDependencies }

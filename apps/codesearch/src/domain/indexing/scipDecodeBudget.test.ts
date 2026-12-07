@@ -69,7 +69,7 @@ if (mode === "publish") {
   const { prefixScipDocumentPaths } = await import("./scipProto.mjs")
   await writeFile(
     path + ".merged",
-    prefixScipDocumentPaths(await readFile(path), "crates/core"),
+    prefixScipDocumentPaths(await readFile(path), "crates/core").bytes,
   )
   process.stdout.write("\\n{}")
 } else {

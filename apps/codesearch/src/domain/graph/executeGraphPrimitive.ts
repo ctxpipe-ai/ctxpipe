@@ -2,7 +2,12 @@ import { readFile, stat } from "node:fs/promises"
 import { relative, resolve } from "node:path"
 
 import { log } from "../../observability/logger.js"
-import { checkedScipFields, decodeScipField, SCIP_LIMITS } from "./scipProto.js"
+import {
+  checkedScipFields,
+  decodeScipField,
+  SCIP_LIMITS,
+  ScipIndexBudget,
+} from "./scipProto.js"
 
 type GraphPrimitiveName =
   | "find_references"
@@ -192,8 +197,8 @@ function rangeFromWire(
  * one protobufjs object tree cost more than the index itself on a large
  * monorepo (1.7M occurrences), and every occurrence held its own copy of its
  * symbol string; symbols and paths are interned instead. It decodes only the
- * entries that `checkedScipFields` keeps, and logs how many fields it
- * leaves out.
+ * entries that `checkedScipFields` does not refuse and that fit in a
+ * `ScipIndexBudget`, and logs how many fields it leaves out.
  * `heapBytes` is the decode estimate of the kept entries.
  */
 function decodeIndex(bytes: Uint8Array): {
@@ -247,17 +252,21 @@ function decodeIndex(bytes: Uint8Array): {
 
   // External symbols first, so document symbols take precedence. Each pass
   // reads the wire again, so that no list of entries stays in memory.
-  const budget = { heapBytes: 0, wireBytes: 0 }
+  // Each pass makes the same choices with a budget of its own.
+  const budget = new ScipIndexBudget()
   let leftOut = 0
-  for (const { field, body, dropped } of checkedScipFields(bytes, budget)) {
-    if (dropped) leftOut++
-    else if (field === 3 && body) addSymbol(decodeScipField(3, body))
+  for (const item of checkedScipFields(bytes)) {
+    if (item.refused || !budget.keep(item)) leftOut++
+    else if (item.field === 3 && item.body)
+      addSymbol(decodeScipField(3, item.body))
   }
   if (leftOut > 0)
     log.warn({ step: "codesearch.graph.scip.fields_left_out", leftOut })
-  for (const { field, body, dropped } of checkedScipFields(bytes)) {
-    if (dropped || field !== 2 || !body) continue
-    const document = decodeScipField(2, body) as WireDocument
+  const documentBudget = new ScipIndexBudget()
+  for (const item of checkedScipFields(bytes)) {
+    if (item.refused || !documentBudget.keep(item)) continue
+    if (item.field !== 2 || !item.body) continue
+    const document = decodeScipField(2, item.body) as WireDocument
     if (!document.relativePath) continue
     const documentPath = intern(document.relativePath)
     for (const raw of document.symbols ?? []) addSymbol(raw, documentPath)

@@ -105,29 +105,29 @@ export function* scipIndexFields(
  * Put `prefix/` before the relative path of each document, and keep all
  * other bytes as they are. rust-analyzer writes the paths relative to the
  * root that it indexes, not to the checkout. Like the merge, it drops each
- * entry that `checkedScipFields` drops, and it copies the kept bytes in
- * parts, with no list of the fields of a document. The prefix makes the
- * output larger than the input, so it keeps the fields that fit in
- * `limits.fileBytes` on the output, in order, and drops the rest.
+ * entry that `checkedScipFields` refuses, and it keeps the fields that fit
+ * in a `ScipIndexBudget` on the output (the prefix makes the output larger
+ * than the input), in order. It copies the kept bytes in parts, with no
+ * list of the fields of a document. `droppedEntries` counts the dropped
+ * fields.
  */
 export function prefixScipDocumentPaths(
   bytes: Uint8Array,
   prefix: string,
   /** Only a test sets other limits. */
   limits: typeof SCIP_LIMITS = SCIP_LIMITS,
-): Uint8Array {
+): { bytes: Uint8Array; droppedEntries: number } {
+  const budget = new ScipIndexBudget(limits)
   const chunks: Buffer[] = []
   const parts: Uint8Array[] = []
-  let outputBytes = 0
-  for (const { field, raw, body, dropped } of checkedScipFields(
+  let droppedEntries = 0
+  for (const { field, raw, body, refused, heapBytes } of checkedScipFields(
     bytes,
-    undefined,
     limits,
   )) {
-    if (dropped) continue
     let part = raw
-    if (field === 2 && body) {
-      // A kept document has at most one path field.
+    if (!refused && field === 2 && body) {
+      // A document that is not refused has at most one path field.
       for (const inner of scipIndexFields(body)) {
         if (inner.field !== 1 || !inner.body) continue
         const start = inner.raw.byteOffset - body.byteOffset
@@ -147,8 +147,10 @@ export function prefixScipDocumentPaths(
         break
       }
     }
-    outputBytes += part.byteLength
-    if (outputBytes > limits.fileBytes) break
+    if (refused || !budget.keep({ raw: part, heapBytes })) {
+      droppedEntries++
+      continue
+    }
     parts.push(part)
     if (parts.length >= 4096) {
       chunks.push(Buffer.concat(parts))
@@ -156,7 +158,7 @@ export function prefixScipDocumentPaths(
     }
   }
   chunks.push(Buffer.concat(parts))
-  return Buffer.concat(chunks)
+  return { bytes: Buffer.concat(chunks), droppedEntries }
 }
 
 /** Decode one `Document` (field 2) or external `SymbolInformation` (3). */
@@ -242,68 +244,74 @@ function estimateMessage(
 
 /**
  * The top-level fields of an index, as `scipIndexFields` gives them, with
- * the decode budget. `dropped` is true for a field that no reader may keep:
- * - an entry (a document, field 2, or an external symbol, field 3) whose
- *   estimate passes `limits.entryHeapBytes`, or with a field that holds one
- *   value (for example the path) more than once;
- * - each field from the first field that does not fit in
- *   `limits.indexHeapBytes` (the estimate of the entries) or in
- *   `limits.fileBytes` (the wire bytes, so that a merged index stays
- *   readable) with the fields before it.
- * `budget` holds the totals of the kept fields; a merge gives the same
- * `budget` for each shard. Throws when the index is malformed.
+ * the check of each entry (a document, field 2, or an external symbol,
+ * field 3) before a decode. `refused` is true for an entry that no reader
+ * may keep: its estimate passes `limits.entryHeapBytes`, or a field of it
+ * that holds one value (for example the path) occurs more than once.
+ * `heapBytes` is the estimate of an entry that is not refused (0 for the
+ * other fields). Throws when the index is malformed.
  */
 export function* checkedScipFields(
   bytes: Uint8Array,
-  budget: { heapBytes: number; wireBytes: number; full?: boolean } = {
-    heapBytes: 0,
-    wireBytes: 0,
-  },
   limits: typeof SCIP_LIMITS = SCIP_LIMITS,
 ): Generator<{
   field: number
   raw: Uint8Array
   body?: Uint8Array
-  dropped: boolean
+  refused: boolean
+  heapBytes: number
 }> {
   for (const { field, raw, body } of scipIndexFields(bytes)) {
-    const heap = { bytes: 0 }
-    if (body && (field === 2 || field === 3)) {
-      heap.bytes = body.byteLength
-      if (
-        !budget.full &&
-        !estimateMessage(
-          body,
-          field === 2 ? scipDocumentMessage : scipSymbolMessage,
-          heap,
-          limits.entryHeapBytes,
-        )
-      ) {
-        yield { field, raw, body, dropped: true }
-        continue
-      }
+    if (!body || (field !== 2 && field !== 3)) {
+      yield { field, raw, body, refused: false, heapBytes: 0 }
+      continue
     }
-    if (
-      budget.heapBytes + heap.bytes > limits.indexHeapBytes ||
-      budget.wireBytes + raw.byteLength > limits.fileBytes
+    const heap = { bytes: body.byteLength }
+    const refused = !estimateMessage(
+      body,
+      field === 2 ? scipDocumentMessage : scipSymbolMessage,
+      heap,
+      limits.entryHeapBytes,
     )
-      budget.full = true
-    if (!budget.full) {
-      budget.heapBytes += heap.bytes
-      budget.wireBytes += raw.byteLength
-    }
-    yield { field, raw, body, dropped: budget.full === true }
+    yield { field, raw, body, refused, heapBytes: refused ? 0 : heap.bytes }
+  }
+}
+
+/**
+ * The fields that a reader keeps from one index (a merge: from all its
+ * shards), in order. A field fits when the estimate of the kept fields
+ * stays within `limits.indexHeapBytes`, and their wire bytes within
+ * `limits.fileBytes`, so that a merged index stays readable. After the
+ * first field that does not fit, no field fits. A reader asks only for the
+ * fields that it writes or decodes.
+ */
+export class ScipIndexBudget {
+  heapBytes = 0
+  private wireBytes = 0
+  private full = false
+
+  constructor(private readonly limits: typeof SCIP_LIMITS = SCIP_LIMITS) {}
+
+  /** True when the field fits; then the budget counts it. */
+  keep(field: { raw: Uint8Array; heapBytes: number }): boolean {
+    this.full ||=
+      this.heapBytes + field.heapBytes > this.limits.indexHeapBytes ||
+      this.wireBytes + field.raw.byteLength > this.limits.fileBytes
+    if (this.full) return false
+    this.heapBytes += field.heapBytes
+    this.wireBytes += field.raw.byteLength
+    return true
   }
 }
 
 /**
  * Throws when a SCIP index is malformed, decoding one document at a time so
  * a large shard never becomes one object tree. It decodes only the entries
- * that `checkedScipFields` keeps: the merge drops the others.
+ * that `checkedScipFields` does not refuse: the merge drops the others.
  */
 export function assertScipIndex(bytes: Uint8Array): void {
-  for (const { field, body, dropped } of checkedScipFields(bytes)) {
-    if (!dropped && body && (field === 2 || field === 3)) {
+  for (const { field, body, refused } of checkedScipFields(bytes)) {
+    if (!refused && body && (field === 2 || field === 3)) {
       ;(field === 2 ? scipDocumentMessage : scipSymbolMessage).decode(body)
     }
   }
@@ -311,8 +319,8 @@ export function assertScipIndex(bytes: Uint8Array): void {
 
 /**
  * Field 1 of a document (its path) or of a symbol (its name). Only for an
- * entry that `checkedScipFields` keeps: it has one field 1, so this is the
- * value that the decoder reads.
+ * entry that `checkedScipFields` does not refuse: it has one field 1, so
+ * this is the value that the decoder reads.
  */
 function firstString(message: Uint8Array): string | undefined {
   const reader = Reader.create(message)
@@ -357,11 +365,13 @@ async function documentInsideCheckout(
  * Merge SCIP shard files into `outputPath` one shard at a time without
  * decoding them. Language shards concatenate. With `dedupe` (TypeScript
  * projects, which re-index the projects they reference) the first metadata,
- * document per path, and external symbol per name win. Each field that
- * `checkedScipFields` drops (one budget for all shards) is dropped, so the
- * merged index fits the limits of a reader. With `checkoutPath`, documents
- * whose path is absolute, ends outside the checkout or has a `.git` segment
- * are dropped too. The result counts all dropped fields.
+ * document per path, and external symbol per name win. It drops each entry
+ * that `checkedScipFields` refuses and, with `checkoutPath`, each document
+ * whose path is absolute, ends outside the checkout or has a `.git`
+ * segment. Of the other fields, it writes the ones that fit in one
+ * `ScipIndexBudget` for all shards, in order, so the merged index fits the
+ * limits of a reader. The result counts all dropped fields; a duplicate is
+ * not dropped, because the merge writes its first copy.
  */
 export async function mergeScipShardFiles(
   shardPaths: readonly string[],
@@ -375,8 +385,8 @@ export async function mergeScipShardFiles(
 ): Promise<{ droppedEntries: number }> {
   let droppedEntries = 0
   const seen = new Set<string>()
-  const budget = { heapBytes: 0, wireBytes: 0 }
   const limits = options.limits ?? SCIP_LIMITS
+  const budget = new ScipIndexBudget(limits)
   const { checkoutPath } = options
   const realCheckoutPath = checkoutPath ? await realpath(checkoutPath) : ""
   const output = await open(outputPath, "w")
@@ -388,13 +398,10 @@ export async function mergeScipShardFiles(
       // Written in parts, so that many small entries hold no large list.
       const kept: Uint8Array[] = []
       try {
-        for (const { field, raw, body, dropped } of checkedScipFields(
-          bytes,
-          budget,
-          limits,
-        )) {
+        for (const item of checkedScipFields(bytes, limits)) {
+          const { field, raw, body } = item
           if (
-            dropped ||
+            item.refused ||
             (checkoutPath &&
               field === 2 &&
               body &&
@@ -407,16 +414,19 @@ export async function mergeScipShardFiles(
             droppedEntries++
             continue
           }
-          if (options.dedupe) {
-            const key =
-              field === 1
-                ? "metadata"
-                : body && (field === 2 || field === 3)
-                  ? `${field}:${firstString(body)}`
-                  : null
-            if (key !== null && seen.has(key)) continue
-            if (key !== null) seen.add(key)
+          const key = !options.dedupe
+            ? null
+            : field === 1
+              ? "metadata"
+              : body && (field === 2 || field === 3)
+                ? `${field}:${firstString(body)}`
+                : null
+          if (key !== null && seen.has(key)) continue
+          if (!budget.keep(item)) {
+            droppedEntries++
+            continue
           }
+          if (key !== null) seen.add(key)
           kept.push(raw)
           if (kept.length >= 4096) {
             await output.write(Buffer.concat(kept))
