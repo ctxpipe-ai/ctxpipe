@@ -88,7 +88,7 @@ export function OAuthOrganizationSelector({
         </InlineAlert>
       ) : null}
 
-      {/* The actions of the consent step: a way out, and the next step. */}
+      {/* The actions of the organization step: a way out, and the next step. */}
       <div className={cn("grid gap-3", hasOrganizations && "grid-cols-2")}>
         <Button
           variant="outline"

@@ -30,7 +30,7 @@ const meta = preview.meta({
           },
           user: {
             id: "user_storybook",
-            email: "story@ctxpipe.local",
+            email: "maya.chen@northlabs.dev",
             name: "Storybook User",
             emailVerified: true,
             onboardingCompletedAt: "2025-01-01T00:00:00.000Z",
@@ -58,8 +58,11 @@ const meta = preview.meta({
           organizations: request.headers.get("x-ctxpipe-oauth-organization"),
           body: await request.json(),
         })
-        // No redirect: the page must stay for the assertions.
-        return HttpResponse.json({})
+        // A redirect to a fragment of this document: the page stays for
+        // the assertions, and it waits as it does before the browser leaves.
+        return HttpResponse.json({
+          url: `${window.location.href.split("#")[0]}#returned-to-client`,
+        })
       }),
     )
   },
@@ -79,7 +82,8 @@ const meta = preview.meta({
 
 /**
  * OAuth consent screen, where a user connects Claude Code to read ctxpipe for
- * some organizations: the user ticks a second organization and allows.
+ * some organizations: the user ticked a second organization and pressed Allow
+ * access, so the button waits while the browser goes back to the app.
  */
 export const ConsentSendsTickedOrgs = meta.story({
   parameters: {

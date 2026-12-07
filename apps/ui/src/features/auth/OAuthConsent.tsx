@@ -12,6 +12,7 @@ import { useId, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/Button"
 import { Checkbox } from "@/components/ui/Checkbox"
+import { Label } from "@/components/ui/Field"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SkeletonButton, SkeletonCapLine } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
@@ -51,7 +52,6 @@ type OAuthConsentOrganization = {
  * for one organization.
  */
 export function OAuthConsent({
-  clientId,
   clientName,
   redirectTarget,
   email,
@@ -63,7 +63,6 @@ export function OAuthConsent({
   onAllow,
   onDeny,
 }: {
-  clientId: string | null
   /** The name that the client gave when it registered. Null when it gave none. */
   clientName: string | null
   /** Where the browser goes back to (see `redirectTarget`). */
@@ -127,10 +126,7 @@ export function OAuthConsent({
         </InlineAlert>
       ) : null}
 
-      <ConsentActions
-        clientId={clientName ? null : clientId}
-        redirectTarget={redirectTarget}
-      >
+      <ConsentActions redirectTarget={redirectTarget}>
         <Button
           variant="outline"
           className="rounded-md"
@@ -195,53 +191,55 @@ function RequestedAccess(props: {
   const fixedScopes = props.scopes.filter((scope) => scope !== WRITE_SCOPE)
   const requestsWrite = props.scopes.includes(WRITE_SCOPE)
   return (
-    <div
-      role="group"
-      aria-labelledby={labelId}
-      className="flex flex-col gap-pair"
-    >
-      <p
-        id={labelId}
-        className="type-label text-neutral-600 dark:text-neutral-300"
-      >
+    <div className="flex flex-col gap-pair">
+      <Label id={labelId} elementType="p">
         Access
-      </p>
-      {fixedScopes.map((scope) => {
-        const row = SCOPE_ROWS[scope]
-        return (
-          <IconRow key={scope} icon={row?.icon ?? IconKey}>
-            {row ? row.text : <span className="font-mono">{scope}</span>}
-          </IconRow>
-        )
-      })}
-      {requestsWrite ? (
-        <Checkbox
-          isSelected={props.allowWrite}
-          onChange={props.onAllowWriteChange}
-          isDisabled={props.isDisabled}
-        >
-          Also propose and record knowledge
-        </Checkbox>
-      ) : null}
+      </Label>
       {fixedScopes.length === 0 && !requestsWrite ? (
         <p className="type-body text-muted-foreground">No access requested.</p>
-      ) : null}
+      ) : (
+        <ul aria-labelledby={labelId} className="flex flex-col gap-pair">
+          {fixedScopes.map((scope) => {
+            const row = SCOPE_ROWS[scope]
+            return (
+              <li key={scope}>
+                <IconRow icon={row?.icon ?? IconKey}>
+                  {row ? row.text : <span className="font-mono">{scope}</span>}
+                </IconRow>
+              </li>
+            )
+          })}
+          {requestsWrite ? (
+            <li>
+              <Checkbox
+                isSelected={props.allowWrite}
+                onChange={props.onAllowWriteChange}
+                isDisabled={props.isDisabled}
+              >
+                Also propose and record knowledge
+              </Checkbox>
+            </li>
+          ) : null}
+        </ul>
+      )}
     </div>
   )
 }
 
 /**
- * One row of the access list or the one organization: an icon in the column
- * of a check box, so that the text starts on the edge of a check box label.
+ * One row of the access list or the one organization, in the box of a check
+ * box row: the icon has the size and the axis of the box, and the text starts
+ * on the edge of a check box label.
  */
 function IconRow(props: { icon: Icon; children: ReactNode }) {
   return (
-    <div className="flex items-start gap-2 type-body text-foreground">
-      <span className="flex w-4.5 shrink-0 justify-center">
-        <props.icon aria-hidden className="cap-icon text-muted-foreground" />
-      </span>
+    <div className="flex items-center gap-2 type-body text-foreground">
+      <props.icon
+        aria-hidden
+        className="size-4.5 shrink-0 text-muted-foreground"
+      />
       {/* The row is a flex box, which the trim of its role does not reach:
-          the text trims itself, so that the icon centers on its cap. */}
+          the text trims itself, as the label of a check box does. */}
       <span className="min-w-0 trim-cap">{props.children}</span>
     </div>
   )
@@ -251,9 +249,7 @@ function IconRow(props: { icon: Icon; children: ReactNode }) {
 function OneOrganization(props: { organization: OAuthConsentOrganization }) {
   return (
     <div className="flex flex-col gap-pair">
-      <p className="type-label text-neutral-600 dark:text-neutral-300">
-        Organization
-      </p>
+      <Label elementType="p">Organization</Label>
       <IconRow icon={IconBuilding}>
         {props.organization.name}{" "}
         <span className="font-mono text-muted-foreground">
@@ -267,30 +263,19 @@ function OneOrganization(props: { organization: OAuthConsentOrganization }) {
 /**
  * The two decisions, side by side at full width, as on the device approval.
  * Below them, as on the OAuth page of GitHub, the place that the browser goes
- * back to. A client with no name shows its client ID there.
+ * back to.
  */
 function ConsentActions(props: {
-  clientId: string | null
   redirectTarget: string | null
   children: ReactNode
 }) {
   return (
     <div className="flex flex-col gap-related">
       <div className="grid grid-cols-2 gap-3">{props.children}</div>
-      {props.redirectTarget || props.clientId ? (
-        <p className="text-center type-meta text-muted-foreground">
-          {props.clientId ? (
-            <>
-              Client ID <span className="font-mono">{props.clientId}</span>
-              .{" "}
-            </>
-          ) : null}
-          {props.redirectTarget ? (
-            <>
-              After you choose, you go back to{" "}
-              <span className="font-mono">{props.redirectTarget}</span>.
-            </>
-          ) : null}
+      {props.redirectTarget ? (
+        <p className="type-meta text-muted-foreground">
+          After you choose, you go back to{" "}
+          <span className="font-mono">{props.redirectTarget}</span>.
         </p>
       ) : null}
     </div>
@@ -321,7 +306,7 @@ export function OAuthConsentSkeleton(props: {
       />
       <OrganizationPickerSkeleton />
       <div aria-hidden>
-        <ConsentActions clientId={null} redirectTarget={props.redirectTarget}>
+        <ConsentActions redirectTarget={props.redirectTarget}>
           <SkeletonButton label="Deny access" />
           <SkeletonButton label="Allow access" />
         </ConsentActions>

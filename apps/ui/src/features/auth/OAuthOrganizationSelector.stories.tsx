@@ -1,3 +1,4 @@
+import { AuthFrame } from "@/components/Logo/Logo"
 import {
   expectSkeletonMatchesLoaded,
   SkeletonMatchFrame,
@@ -14,6 +15,14 @@ import {
 const meta = preview.meta({
   title: "Components/Auth/OAuth Organization Selector",
   component: OAuthOrganizationSelector,
+  // The route puts the organization step in the auth page frame.
+  decorators: [
+    (Story) => (
+      <AuthFrame>
+        <Story />
+      </AuthFrame>
+    ),
+  ],
   beforeEach: ({ msw }) => {
     msw.use(...signedInHandlers)
   },

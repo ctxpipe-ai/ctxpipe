@@ -2,6 +2,7 @@ import HyperDX from "@hyperdx/browser"
 import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
 
+import { AuthFrame } from "@/components/Logo/Logo"
 import { useSkeletonHold } from "@/components/ui/Skeleton"
 import {
   OAuthOrganizationSelector,
@@ -78,25 +79,27 @@ export function OAuthOrganizationSelectionRoutePage() {
     setIsSubmitting(null)
   }
 
-  if (showSkeleton) {
-    return <OAuthOrganizationSelectorSkeleton />
-  }
-
   return (
-    <OAuthOrganizationSelector
-      organizations={(organizations ?? []).map(({ id, name, slug }) => ({
-        id,
-        name,
-        slug,
-      }))}
-      error={error}
-      isSubmitting={isSubmitting}
-      onContinue={(organizationId) => {
-        void continueAuthorization(organizationId)
-      }}
-      onDeny={() => {
-        void denyAuthorization()
-      }}
-    />
+    <AuthFrame>
+      {showSkeleton ? (
+        <OAuthOrganizationSelectorSkeleton />
+      ) : (
+        <OAuthOrganizationSelector
+          organizations={(organizations ?? []).map(({ id, name, slug }) => ({
+            id,
+            name,
+            slug,
+          }))}
+          error={error}
+          isSubmitting={isSubmitting}
+          onContinue={(organizationId) => {
+            void continueAuthorization(organizationId)
+          }}
+          onDeny={() => {
+            void denyAuthorization()
+          }}
+        />
+      )}
+    </AuthFrame>
   )
 }

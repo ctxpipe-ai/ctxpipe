@@ -1,5 +1,6 @@
 import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
+import { AuthFrame } from "@/components/Logo/Logo"
 import {
   expectSkeletonMatchesLoaded,
   SkeletonMatchFrame,
@@ -18,6 +19,14 @@ const organizations = [
 const meta = preview.meta({
   title: "Components/Auth/OAuth Consent",
   component: OAuthConsent,
+  // The route puts the consent in the auth page frame.
+  decorators: [
+    (Story) => (
+      <AuthFrame>
+        <Story />
+      </AuthFrame>
+    ),
+  ],
   beforeEach: ({ msw }) => {
     msw.use(...signedInHandlers)
   },
@@ -31,11 +40,10 @@ const meta = preview.meta({
     review: { kind: "page" },
   },
   args: {
-    // A client that registered itself: a random ID and the name it gave.
-    clientId: "kq3VbT0aYpL9mR2xWfN8cD5hJ7sE1uZo",
+    // The name that a client gave when it registered itself.
     clientName: "Claude Code",
     redirectTarget: "localhost",
-    email: "story@ctxpipe.local",
+    email: "maya.chen@northlabs.dev",
     scopes: ["ctxpipe:read", "ctxpipe:write", "offline_access"],
     organizations,
     defaultOrganizationIds: ["org_north"],
@@ -159,31 +167,16 @@ export const ConsentOneOrganization = meta.story({
   },
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
+    const allow = await canvas.findByRole("button", { name: "Allow access" })
+    await expect(canvas.getByText("North Labs")).toBeVisible()
     await expect(
       canvas.queryByRole("checkbox", { name: /North Labs/ }),
     ).toBeNull()
-    await userEvent.click(canvas.getByRole("button", { name: "Allow access" }))
+    await userEvent.click(allow)
     await expect(args.onAllow).toHaveBeenCalledWith(
       ["ctxpipe:read", "offline_access"],
       ["org_north"],
     )
-  },
-})
-
-/**
- * OAuth consent screen for a client that gave no name when it registered: the
- * title says "an app", and the line below the actions shows its client ID.
- */
-export const ConsentUnnamedClient = meta.story({
-  args: { clientName: null },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await expect(
-      canvas.getByRole("heading", { name: "Connect an app" }),
-    ).toBeVisible()
-    await expect(
-      canvas.getByText("kq3VbT0aYpL9mR2xWfN8cD5hJ7sE1uZo"),
-    ).toBeVisible()
   },
 })
 
