@@ -1,7 +1,14 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, afterEach, before, test } from "node:test"
@@ -189,5 +196,25 @@ test("an empty mirror fails with the step that fixes it", async () => {
   await assert.rejects(
     syncPluginMirror({ root: dir, token, mirror, api }),
     /has no commit on main\. Create it with a README/,
+  )
+})
+
+// A symlink in the plugin is published as its link text (mode 120000), never
+// as the file it points to: a link to a runner file such as /proc/self/environ
+// must not upload that file into the public mirror.
+test("a symlink is synced as its link text, not as the file it points to", async () => {
+  const { dir, git } = checkout()
+  const outside = join(dir, "outside-secret.txt")
+  writeFileSync(outside, "GH_TOKEN=do-not-publish\n")
+  symlinkSync(outside, join(dir, "plugins/ctxpipe/link"))
+  git("add", "plugins/ctxpipe/link")
+  git("commit", "-q", "-m", "link")
+  const mirrorRepo = fakeMirror()
+  await syncPluginMirror({ root: dir, token, mirror, api })
+
+  assert.deepEqual(mirrorRepo.files().link, { mode: "120000", text: outside })
+  assert.equal(
+    Object.values(mirrorRepo.files()).some(({ text }) => text.includes("do-not-publish")),
+    false,
   )
 })

@@ -7,7 +7,7 @@
 //
 // The script writes one commit on the default branch of the mirror, as a
 // fast-forward, and only when the files changed. It uses only the GitHub REST
-// API and reads the files of the checkout. It gets no other commit and runs no
+// API and reads the blobs of the HEAD commit. It gets no other commit and runs no
 // package, so the deploy job that holds the publisher token runs no other
 // code (scripts/ci/check-secret-jobs.mjs).
 //
@@ -17,8 +17,6 @@
 // GitHub refuses an empty repository.
 
 import { execFileSync } from "node:child_process"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 export async function syncPluginMirror({
@@ -46,16 +44,22 @@ export async function syncPluginMirror({
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" })
 
-  // Each tracked file of the plugin with its mode, and the LICENSE.
+  // Each file of the plugin in the HEAD commit, with its mode and blob, and
+  // the LICENSE. The script reads each blob from git by its id and never the
+  // file on disk: a symlink stays its link text and cannot make the script
+  // read and publish a file of the runner.
   const plugin = "plugins/ctxpipe/"
-  const files = git("ls-files", "-s", "-z", "--", plugin, "LICENSE")
+  const files = git("ls-tree", "-r", "-z", "HEAD", "--", plugin, "LICENSE")
     .split("\0")
     .filter(Boolean)
     .map((line) => {
       const [info, path] = line.split("\t")
+      const [mode, type, blob] = info.split(" ")
+      if (type !== "blob")
+        throw new Error(`${path} is a ${type}, not a file: the mirror holds files only.`)
       return {
-        mode: info.split(" ")[0],
-        path,
+        mode,
+        blob,
         target: path.startsWith(plugin) ? path.slice(plugin.length) : path,
       }
     })
@@ -74,9 +78,11 @@ export async function syncPluginMirror({
   const headTree = (await call("GET", `/git/commits/${head}`)).tree.sha
 
   const tree = []
-  for (const { mode, path, target } of files) {
+  for (const { mode, blob, target } of files) {
     const { sha } = await call("POST", "/git/blobs", {
-      content: readFileSync(join(root, path)).toString("base64"),
+      content: execFileSync("git", ["cat-file", "blob", blob], {
+        cwd: root,
+      }).toString("base64"),
       encoding: "base64",
     })
     tree.push({ path: target, mode, type: "blob", sha })
