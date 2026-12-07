@@ -190,9 +190,11 @@ export const ConsentUnnamedClient = meta.story({
   args: { clientName: null },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      await canvas.findByRole("heading", { name: "Connect an app" }),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("heading", { name: "Connect an app" }),
+      ).toBeVisible(),
+    )
     await expect(
       canvas.getByText("kq3VbT0aYpL9mR2xWfN8cD5hJ7sE1uZo"),
     ).toBeVisible()
@@ -259,7 +261,6 @@ export const ConsentSkeletonMatchesLoaded = meta.story({
     <SkeletonMatchFrame
       skeleton={
         <OAuthConsentSkeleton
-          clientId={args.clientId}
           scopes={args.scopes}
           redirectTarget={args.redirectTarget}
         />
@@ -287,7 +288,6 @@ export const ConsentSkeletonMatchesLoadedNarrow = meta.story({
       className="max-w-sm"
       skeleton={
         <OAuthConsentSkeleton
-          clientId={args.clientId}
           scopes={args.scopes}
           redirectTarget={args.redirectTarget}
         />

@@ -66,16 +66,21 @@ export function OAuthOrganizationSelectionRoutePage() {
   const denyAuthorization = async () => {
     setError(null)
     setIsSubmitting("deny")
-    const { data, error: denyError } = await authClient.oauth2.consent({
-      accept: false,
-      fetchOptions: { throw: false },
-    })
-    const redirectUri = denyError ? null : getOAuthRedirectUri(data)
-    if (redirectUri) {
-      window.location.href = redirectUri
-      return
+    try {
+      const { data, error: denyError } = await authClient.oauth2.consent({
+        accept: false,
+        fetchOptions: { throw: false },
+      })
+      const redirectUri = denyError ? null : getOAuthRedirectUri(data)
+      if (redirectUri) {
+        window.location.href = redirectUri
+        return
+      }
+      setError(denyError?.message ?? "Could not deny the request")
+    } catch {
+      // A network failure rejects; the person can try again.
+      setError("Could not deny the request")
     }
-    setError(denyError?.message ?? "Could not deny the request")
     setIsSubmitting(null)
   }
 

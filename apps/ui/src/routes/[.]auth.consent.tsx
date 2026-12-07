@@ -115,11 +115,7 @@ export function ConsentPage() {
   return (
     <AuthFrame>
       {showSkeleton ? (
-        <OAuthConsentSkeleton
-          clientId={clientId}
-          scopes={scopes}
-          redirectTarget={returnTarget}
-        />
+        <OAuthConsentSkeleton scopes={scopes} redirectTarget={returnTarget} />
       ) : (
         <OAuthConsent
           clientId={clientId}

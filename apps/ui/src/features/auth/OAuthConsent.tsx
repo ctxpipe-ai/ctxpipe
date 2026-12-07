@@ -127,7 +127,12 @@ export function OAuthConsent({
         </InlineAlert>
       ) : null}
 
-      <ConsentActions clientId={clientId} redirectTarget={redirectTarget}>
+      <ConsentActions
+        // A named client needs no machine ID; with no name, the ID is the only
+        // other sign of the client.
+        clientId={clientName ? null : clientId}
+        redirectTarget={redirectTarget}
+      >
         <Button
           variant="secondary"
           className="rounded-md"
@@ -267,8 +272,7 @@ function OneOrganization(props: { organization: OAuthConsentOrganization }) {
 /**
  * The two decisions, side by side at full width, as on the device approval.
  * Below them, as on the OAuth page of GitHub, the place that the browser goes
- * back to, and the client ID as secondary detail. Both come from the URL, so
- * the skeleton shows the same lines.
+ * back to, and the client ID of a client with no name.
  */
 function ConsentActions(props: {
   clientId: string | null
@@ -299,12 +303,11 @@ function ConsentActions(props: {
 
 /**
  * The consent page while the session, the organizations and the client name
- * load. The access, the place that the browser goes back to and the client ID
- * come from the URL, so they show as text, and they wrap as on the loaded page. The title,
+ * load. The access and the place that the browser goes back to come from the
+ * URL, so they show as text, and they wrap as on the loaded page. The title,
  * the account, the organizations and the actions are bones.
  */
 export function OAuthConsentSkeleton(props: {
-  clientId: string | null
   scopes: string[]
   redirectTarget: string | null
 }) {
@@ -322,10 +325,7 @@ export function OAuthConsentSkeleton(props: {
       />
       <OrganizationPickerSkeleton />
       <div aria-hidden>
-        <ConsentActions
-          clientId={props.clientId}
-          redirectTarget={props.redirectTarget}
-        >
+        <ConsentActions clientId={null} redirectTarget={props.redirectTarget}>
           <SkeletonButton label="Deny access" />
           <SkeletonButton label="Allow access" />
         </ConsentActions>
