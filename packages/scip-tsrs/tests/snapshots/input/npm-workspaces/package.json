@@ -9,7 +9,7 @@
   "author": "",
   "license": "ISC",
   "private": true,
-  "packageManager": "npm@12.2.3",
+  "packageManager": "npm@10.0.0",
   "workspaces": [
     "packages/*",
     "!packages/legacy"

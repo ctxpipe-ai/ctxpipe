@@ -106,7 +106,7 @@
   },
   "devDependencies": {
     "@ctxpipe/visual-review": "workspace:*",
-    "@forge/cli": "^16.0.0",
+    "@forge/cli": "^15.1.0",
     "@graphql-codegen/cli": "^8.0.0",
     "@graphql-codegen/typed-document-node": "^8.0.0",
     "@graphql-codegen/typescript-operations": "^7.0.1",
