@@ -40,7 +40,8 @@ const meta = preview.meta({
     review: { kind: "page" },
   },
   args: {
-    // The name that a client gave when it registered itself.
+    // A client that registered itself: a random ID and the name it gave.
+    clientId: "kq3VbT0aYpL9mR2xWfN8cD5hJ7sE1uZo",
     clientName: "Claude Code",
     redirectTarget: "localhost",
     email: "maya.chen@northlabs.dev",
@@ -181,6 +182,24 @@ export const ConsentOneOrganization = meta.story({
 })
 
 /**
+ * OAuth consent screen for a client that gave no name when it registered: the
+ * title says "Connect an app", and the client ID below the actions is the
+ * only other sign of the client.
+ */
+export const ConsentUnnamedClient = meta.story({
+  args: { clientName: null },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(
+      await canvas.findByRole("heading", { name: "Connect an app" }),
+    ).toBeVisible()
+    await expect(
+      canvas.getByText("kq3VbT0aYpL9mR2xWfN8cD5hJ7sE1uZo"),
+    ).toBeVisible()
+  },
+})
+
+/**
  * OAuth consent screen, where a user lets a client reach ctxpipe data: the
  * client asks only for write access, and the user ticked it.
  */
@@ -217,7 +236,7 @@ export const ConsentOrgsUnavailable = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await waitFor(() =>
-      expect(canvas.getByText("Organizations unavailable")).toBeVisible(),
+      expect(canvas.getByText("Could not load organizations")).toBeVisible(),
     )
     await waitFor(() =>
       expect(
@@ -240,6 +259,7 @@ export const ConsentSkeletonMatchesLoaded = meta.story({
     <SkeletonMatchFrame
       skeleton={
         <OAuthConsentSkeleton
+          clientId={args.clientId}
           scopes={args.scopes}
           redirectTarget={args.redirectTarget}
         />
@@ -267,6 +287,7 @@ export const ConsentSkeletonMatchesLoadedNarrow = meta.story({
       className="max-w-sm"
       skeleton={
         <OAuthConsentSkeleton
+          clientId={args.clientId}
           scopes={args.scopes}
           redirectTarget={args.redirectTarget}
         />

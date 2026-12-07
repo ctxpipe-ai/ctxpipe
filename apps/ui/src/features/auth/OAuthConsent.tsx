@@ -52,6 +52,7 @@ type OAuthConsentOrganization = {
  * for one organization.
  */
 export function OAuthConsent({
+  clientId,
   clientName,
   redirectTarget,
   email,
@@ -63,6 +64,7 @@ export function OAuthConsent({
   onAllow,
   onDeny,
 }: {
+  clientId: string | null
   /** The name that the client gave when it registered. Null when it gave none. */
   clientName: string | null
   /** Where the browser goes back to (see `redirectTarget`). */
@@ -114,9 +116,8 @@ export function OAuthConsent({
           onChange={setTickedOrganizationIds}
         />
       ) : (
-        <InlineAlert variant="error" title="Organizations unavailable">
-          We could not load your organizations. Reload the page before you allow
-          access.
+        <InlineAlert variant="error" title="Could not load organizations">
+          Reload the page to try again.
         </InlineAlert>
       )}
 
@@ -126,9 +127,9 @@ export function OAuthConsent({
         </InlineAlert>
       ) : null}
 
-      <ConsentActions redirectTarget={redirectTarget}>
+      <ConsentActions clientId={clientId} redirectTarget={redirectTarget}>
         <Button
-          variant="outline"
+          variant="secondary"
           className="rounded-md"
           isDisabled={isSubmitting !== null}
           isPending={isSubmitting === "deny"}
@@ -228,15 +229,18 @@ function RequestedAccess(props: {
 
 /**
  * One row of the access list or the one organization, in the box of a check
- * box row: the icon has the size and the axis of the box, and the text starts
- * on the edge of a check box label.
+ * box row: the text starts on the edge of a check box label. The icon takes
+ * the 18 px box of a check box and its axis, but it draws 2 px larger on each
+ * side, so that its visible stroke (not the inset of the icon set) is on the
+ * edges of the check box.
  */
 function IconRow(props: { icon: Icon; children: ReactNode }) {
   return (
     <div className="flex items-center gap-2 type-body text-foreground">
       <props.icon
         aria-hidden
-        className="size-4.5 shrink-0 text-muted-foreground"
+        stroke={1.5}
+        className="-m-0.5 size-5.5 shrink-0 text-muted-foreground"
       />
       {/* The row is a flex box, which the trim of its role does not reach:
           the text trims itself, as the label of a check box does. */}
@@ -263,19 +267,30 @@ function OneOrganization(props: { organization: OAuthConsentOrganization }) {
 /**
  * The two decisions, side by side at full width, as on the device approval.
  * Below them, as on the OAuth page of GitHub, the place that the browser goes
- * back to.
+ * back to, and the client ID as secondary detail. Both come from the URL, so
+ * the skeleton shows the same lines.
  */
 function ConsentActions(props: {
+  clientId: string | null
   redirectTarget: string | null
   children: ReactNode
 }) {
   return (
     <div className="flex flex-col gap-related">
       <div className="grid grid-cols-2 gap-3">{props.children}</div>
-      {props.redirectTarget ? (
+      {props.redirectTarget || props.clientId ? (
         <p className="type-meta text-muted-foreground">
-          After you choose, you go back to{" "}
-          <span className="font-mono">{props.redirectTarget}</span>.
+          {props.redirectTarget ? (
+            <span className="block">
+              After you choose, you go back to{" "}
+              <span className="font-mono">{props.redirectTarget}</span>.
+            </span>
+          ) : null}
+          {props.clientId ? (
+            <span className="block break-all">
+              Client ID <span className="font-mono">{props.clientId}</span>
+            </span>
+          ) : null}
         </p>
       ) : null}
     </div>
@@ -284,11 +299,12 @@ function ConsentActions(props: {
 
 /**
  * The consent page while the session, the organizations and the client name
- * load. The access and the place that the browser goes back to come from the
- * URL, so they show as text, and they wrap as on the loaded page. The title,
+ * load. The access, the place that the browser goes back to and the client ID
+ * come from the URL, so they show as text, and they wrap as on the loaded page. The title,
  * the account, the organizations and the actions are bones.
  */
 export function OAuthConsentSkeleton(props: {
+  clientId: string | null
   scopes: string[]
   redirectTarget: string | null
 }) {
@@ -306,7 +322,10 @@ export function OAuthConsentSkeleton(props: {
       />
       <OrganizationPickerSkeleton />
       <div aria-hidden>
-        <ConsentActions redirectTarget={props.redirectTarget}>
+        <ConsentActions
+          clientId={props.clientId}
+          redirectTarget={props.redirectTarget}
+        >
           <SkeletonButton label="Deny access" />
           <SkeletonButton label="Allow access" />
         </ConsentActions>

@@ -91,7 +91,7 @@ export function OAuthOrganizationSelector({
       {/* The actions of the organization step: a way out, and the next step. */}
       <div className={cn("grid gap-3", hasOrganizations && "grid-cols-2")}>
         <Button
-          variant="outline"
+          variant="secondary"
           className="rounded-md"
           isDisabled={isSubmitting !== null}
           isPending={isSubmitting === "deny"}
