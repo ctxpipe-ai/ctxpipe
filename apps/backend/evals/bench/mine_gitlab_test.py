@@ -367,10 +367,23 @@ class FreezeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             Path(out, "raw").mkdir()
             Path(out, "visibility.json").write_text("{}")
-            Puller(out, budget=0).add_unavailable({("issue", PATH, 7), ("mr", PATH, 5), ("epic", "gitlab-org/hidden", 46)})
+            # The largest merge request of the project is !6, so !15032045514 (a job
+            # number in the text of a Markdown link) is not a real item; !5 can be one.
+            saved = Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab/6.json"
+            saved.parent.mkdir(parents=True)
+            saved.write_text(json.dumps({"iid": "6", "webUrl": f"https://gitlab.com/{PATH}/-/merge_requests/6"}))
+            Puller(out, budget=0).add_unavailable({("issue", PATH, 7), ("mr", PATH, 5), ("mr", PATH, 15032045514), ("epic", "gitlab-org/hidden", 46)})
             Path(out, "confidential.json").write_text("{}")
             report = mine_gitlab.freeze(out, "2026-10-15T00:00:00Z", {})
-            self.assertEqual({k: v for k, v in report.items() if k.startswith("unavailable")}, {f"unavailable linked items: {PATH}": 2, "unavailable linked items: gitlab-org/hidden": 1})
+            self.assertEqual(
+                {k: v for k, v in report.items() if k.startswith("unavailable")},
+                {
+                    f"unavailable linked items: {PATH}": 3,
+                    "unavailable linked items: gitlab-org/hidden": 1,
+                    "unavailable linked items, not real (iid above the largest pulled iid of its kind and project)": 1,
+                    "unavailable linked items, maybe real (hidden, gone, moved, or a wrong kind or project)": 3,
+                },
+            )
 
 
 class MinerTest(unittest.TestCase):
