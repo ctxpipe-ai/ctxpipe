@@ -7,6 +7,7 @@ import { constants } from "node:fs"
 import { type FileHandle, mkdir, open, rm } from "node:fs/promises"
 import { join } from "node:path"
 
+import { SCIP_LIMITS } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "../indexing/detectLanguages.js"
 import type { ZoektRepo } from "../zoekt/pinManager.js"
 import { checkStagedShards } from "../zoekt/shardMetadata.js"
@@ -19,12 +20,14 @@ import {
 } from "./contract.js"
 
 /**
- * The size limits of a shard tarball. The sandbox has 20 GiB of disk, and
- * the largest SCIP index of a run today is below 1 GiB.
+ * The size limits of a shard tarball. The limit of a file is the limit of a
+ * SCIP file that codesearch reads whole (`SCIP_LIMITS.fileBytes`); the
+ * largest SCIP index that we know has 465 MB. The total limit holds that
+ * index and the Zoekt shards of the largest hosted repository (718 MB).
  */
 const SHARD_TARBALL_LIMITS = {
-  fileBytes: 2 * 1024 ** 3,
-  totalBytes: 4 * 1024 ** 3,
+  fileBytes: SCIP_LIMITS.fileBytes,
+  totalBytes: 2 * 1024 ** 3,
 }
 
 const BLOCK = 512

@@ -239,6 +239,21 @@ describe("readShardTarball", () => {
     },
   )
 
+  it("refuses a SCIP file above 1 GiB, which the merge reads whole, from its header", async () => {
+    const read = (size: number) =>
+      readShardTarball({
+        source: chunks(tar([{ name: "scip/go.scip", size }])),
+        targetDir: newTarget(),
+        zoekt: own,
+      })
+
+    await expect(read(1024 ** 3 + 1)).rejects.toMatchObject({
+      code: "entry_size",
+    })
+    // At the limit, the reader reads the data, which the tarball does not hold.
+    await expect(read(1024 ** 3)).rejects.toMatchObject({ code: "tar_format" })
+  })
+
   it("refuses a shard with text of the run in a metadata key, and quotes none of it", async () => {
     // Repository code can write any bytes into a shard. Here a key of the
     // repository metadata holds text and a non-ASCII character, with the

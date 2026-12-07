@@ -241,6 +241,39 @@ describe("executeScipGraphQuery", () => {
     }
   })
 
+  it("marks an index above the read limit as unreadable, and does not read it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "scip-read-limit-"))
+    const scipIndexPath = join(dir, "index.scip")
+    try {
+      writeFileSync(scipIndexPath, fixtureIndex())
+      const actual =
+        await vi.importActual<typeof import("node:fs/promises")>(
+          "node:fs/promises",
+        )
+      const stats = await actual.stat(scipIndexPath)
+      vi.mocked(stat).mockImplementationOnce(async () => {
+        Object.defineProperty(stats, "size", {
+          configurable: true,
+          value: 1024 ** 3 + 1,
+        })
+        return stats
+      })
+      vi.mocked(readFile).mockClear()
+
+      const result = await executeScipGraphQuery({
+        primitive: "find_symbol",
+        scipIndexPath,
+        repoPath: dir,
+        symbol: "main",
+      })
+
+      expect(result).toMatchObject({ ok: false, index: "unreadable" })
+      expect(readFile).not.toHaveBeenCalled()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("finds the references of a symbol without its definition", async () => {
     const result = await queryFixture("find_references", { symbol: "helper" })
 
@@ -469,7 +502,7 @@ describe("executeScipGraphQuery", () => {
     }
   })
 
-  it("does not retain an index that exceeds the cache byte budget", async () => {
+  it("does not retain an index that exceeds the cache budget", async () => {
     const dir = mkdtempSync(join(tmpdir(), "scip-cache-budget-"))
     const scipIndexPath = join(dir, "index.scip")
     try {
@@ -482,7 +515,7 @@ describe("executeScipGraphQuery", () => {
       vi.mocked(stat).mockImplementationOnce(async () => {
         Object.defineProperty(stats, "size", {
           configurable: true,
-          value: 256 * 1024 * 1024 + 1,
+          value: 768 * 1024 * 1024 + 1,
         })
         return stats
       })

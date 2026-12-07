@@ -9,8 +9,10 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { Writer } from "protobufjs"
 import { describe, expect, it } from "vitest"
 
+import { executeScipGraphQuery } from "./executeGraphPrimitive.js"
 import {
   assertScipIndex,
   decodeScipIndex,
@@ -175,6 +177,113 @@ describe("SCIP protobuf helpers", () => {
         checkoutPath,
       })
 
+      expect(
+        decodeScipIndex(await readFile(outputPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["src/main.ts"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("drops a document with more than one path, so the graph reads only checked paths", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-paths-"))
+    try {
+      const checkoutPath = join(directory, "checkout")
+      await mkdir(join(checkoutPath, "src"), { recursive: true })
+      await mkdir(join(checkoutPath, ".git"))
+      await writeFile(join(checkoutPath, "src", "main.ts"), "export {}\n")
+      // A definition at line 1, then the path field once or twice.
+      const document = (symbol: string, ...paths: string[]) => {
+        const writer = Writer.create()
+          .uint32((1 << 3) | 2)
+          .string(paths[0]!)
+        writer.uint32((2 << 3) | 2).fork()
+        writer
+          .uint32((1 << 3) | 2)
+          .fork()
+          .int32(1)
+          .int32(0)
+          .int32(4)
+          .ldelim()
+        writer.uint32((2 << 3) | 2).string(symbol)
+        writer.uint32(3 << 3).int32(1)
+        writer.ldelim()
+        for (const path of paths.slice(1))
+          writer.uint32((1 << 3) | 2).string(path)
+        return writer.finish()
+      }
+      const shard = Buffer.concat(
+        [
+          document("local control", "src/main.ts"),
+          document("local absolute", "src/main.ts", "/etc/passwd"),
+          document("local parent", "src/main.ts", "../outside/data.ts"),
+          document("local git", "src/main.ts", ".git/config"),
+        ].map((body) =>
+          Writer.create()
+            .uint32((2 << 3) | 2)
+            .bytes(body)
+            .finish(),
+        ),
+      )
+      const shardPath = join(directory, "go.scip")
+      await writeFile(shardPath, shard)
+      const outputPath = join(directory, "index.scip")
+
+      const { droppedDocuments } = await mergeScipShardFiles(
+        [shardPath],
+        outputPath,
+        { dedupe: false, checkoutPath },
+      )
+      const graph = await executeScipGraphQuery({
+        primitive: "find_symbol",
+        scipIndexPath: outputPath,
+        repoPath: checkoutPath,
+      })
+
+      expect(droppedDocuments).toBe(3)
+      expect(graph.results).toEqual([
+        expect.objectContaining({
+          symbol: "local control",
+          file_path: "src/main.ts",
+        }),
+      ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("drops a document above the decode budget and keeps the others", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-budget-"))
+    try {
+      // 500,001 empty occurrences: two bytes each on the wire.
+      const occurrences = Buffer.alloc(500_001 * 2)
+      for (let at = 0; at < occurrences.length; at += 2) occurrences[at] = 0x12
+      const large = Writer.create()
+        .uint32((1 << 3) | 2)
+        .string("src/large.ts")
+        .finish()
+      const shardPath = join(directory, "go.scip")
+      await writeFile(
+        shardPath,
+        Buffer.concat([
+          encodeScipIndex({ documents: [{ relativePath: "src/main.ts" }] }),
+          Writer.create()
+            .uint32((2 << 3) | 2)
+            .bytes(Buffer.concat([large, occurrences]))
+            .finish(),
+        ]),
+      )
+      const outputPath = join(directory, "index.scip")
+
+      const { droppedDocuments } = await mergeScipShardFiles(
+        [shardPath],
+        outputPath,
+        { dedupe: false },
+      )
+
+      expect(droppedDocuments).toBe(1)
       expect(
         decodeScipIndex(await readFile(outputPath)).documents?.map(
           (document) => (document as { relativePath: string }).relativePath,

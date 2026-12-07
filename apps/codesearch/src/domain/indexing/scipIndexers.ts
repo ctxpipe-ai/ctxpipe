@@ -32,6 +32,7 @@ import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
 import {
   mergeScipShardFiles,
   prefixScipDocumentPaths,
+  SCIP_LIMITS,
 } from "../graph/scipProto.js"
 import { withCheckoutLock } from "../repositories/checkoutLock.js"
 import {
@@ -1809,7 +1810,7 @@ async function indexRoot(
               dirname(input.shard),
               basename(input.shard),
               prefixScipDocumentPaths(
-                await readJobOutputFile(input.shard),
+                await readJobOutputFile(input.shard, SCIP_LIMITS.fileBytes),
                 prefix,
               ),
             )

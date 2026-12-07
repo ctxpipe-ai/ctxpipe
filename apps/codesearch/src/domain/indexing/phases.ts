@@ -40,6 +40,7 @@ import {
   assertScipIndex,
   encodeScipIndex,
   mergeScipShardFiles,
+  SCIP_LIMITS,
 } from "../graph/scipProto.js"
 import type { IndexingStepKey } from "../indexingSteps.js"
 import { trySetRepositoryIndexingStep } from "../indexingSteps.js"
@@ -677,7 +678,7 @@ export async function publishMergedScipIndex(input: {
     let bytes: Buffer
     try {
       // A job can put a symlink or a FIFO at its output: never follow one.
-      bytes = await readJobOutputFile(shardPath)
+      bytes = await readJobOutputFile(shardPath, SCIP_LIMITS.fileBytes)
     } catch (error) {
       const code = (error as { code?: string }).code
       if (code === "ENOENT") {
@@ -685,6 +686,14 @@ export async function publishMergedScipIndex(input: {
           shardPath,
           reason: "missing",
         })
+        continue
+      }
+      if (code === "EFBIG") {
+        tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
+          shardPath,
+          reason: "too_large",
+        })
+        await rm(shardPath, { force: true })
         continue
       }
       if (code !== "ELOOP" && code !== "ENOTREG") throw error

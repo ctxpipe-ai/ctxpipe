@@ -141,17 +141,163 @@ export function decodeScipField(field: 2 | 3, body: Uint8Array): object {
 }
 
 /**
+ * The decode budget of SCIP data. An index run executes repository code, so
+ * a SCIP file is hostile data (ADR-081, decision 2), and codesearch decodes
+ * it in the process that serves all organizations (8 GiB on hosted). A
+ * nested message of 2 bytes on the wire costs about 120 to 250 bytes of
+ * heap when it decodes. The largest index that we know is the Go index of
+ * kubernetes: 465 MB, 5.3 million occurrences, and its largest document has
+ * 5.3 MB and about 124,000 nested messages.
+ */
+export const SCIP_LIMITS = {
+  /** A SCIP file that codesearch reads whole: a shard or a merged index. */
+  fileBytes: 1024 ** 3,
+  /** One document or external symbol on the wire. */
+  documentBytes: 16 * 1024 ** 2,
+  /** The nested messages of one document: about 125 MB of heap at most. */
+  documentMessages: 500_000,
+  /** The nested messages of all documents of one graph index. */
+  indexMessages: 8_000_000,
+}
+
+/**
+ * The wire shape of each message of the schema above: for each known field,
+ * its wire type, if it holds more than one value, and its nested message.
+ */
+type WireMessage = Record<
+  number,
+  { wire: 0 | 2; repeated?: boolean; packed?: boolean; message?: WireMessage }
+>
+
+const varint = { wire: 0 } as const
+const text = { wire: 2 } as const
+const packed = { wire: 2, repeated: true, packed: true } as const
+const singleLineRange: WireMessage = { 1: varint, 2: varint, 3: varint }
+const multiLineRange: WireMessage = {
+  1: varint,
+  2: varint,
+  3: varint,
+  4: varint,
+}
+const symbolWire: WireMessage = {
+  1: text,
+  3: { wire: 2, repeated: true },
+  4: {
+    wire: 2,
+    repeated: true,
+    message: { 1: text, 2: varint, 3: varint, 4: varint, 5: varint },
+  },
+  5: varint,
+  6: text,
+  8: text,
+}
+const documentWire: WireMessage = {
+  1: text,
+  2: {
+    wire: 2,
+    repeated: true,
+    message: {
+      1: packed,
+      2: text,
+      3: varint,
+      5: varint,
+      7: packed,
+      8: { wire: 2, message: singleLineRange },
+      9: { wire: 2, message: multiLineRange },
+      10: { wire: 2, message: singleLineRange },
+      11: { wire: 2, message: multiLineRange },
+    },
+  },
+  3: { wire: 2, repeated: true, message: symbolWire },
+}
+
+/**
+ * Counts the nested messages of `bytes` on the wire into `count`, with no
+ * object decode. False when a field that holds one value occurs again (the
+ * decoder keeps the last value, a check that reads the wire the first), or
+ * when the count passes `limit`. Throws on malformed framing, and on a known
+ * field with another wire type.
+ */
+function walkWire(
+  bytes: Uint8Array,
+  shape: WireMessage,
+  count: { messages: number },
+  limit: number,
+): boolean {
+  const reader = Reader.create(bytes)
+  const seen = new Set<number>()
+  while (reader.pos < reader.len) {
+    const tag = reader.uint32()
+    const known = shape[tag >>> 3]
+    if (!known) {
+      reader.skipType(tag & 7)
+      continue
+    }
+    if (!known.repeated) {
+      if (seen.has(tag >>> 3)) return false
+      seen.add(tag >>> 3)
+    }
+    // A packed field can also come as one value with its own tag.
+    const wire = known.packed && (tag & 7) === 0 ? 0 : known.wire
+    if ((tag & 7) !== wire) throw new Error("A SCIP field has a wrong type")
+    if (wire === 0) {
+      reader.uint64()
+      continue
+    }
+    const body = reader.bytes()
+    if (!known.message) continue
+    count.messages += 1
+    if (count.messages > limit) return false
+    if (!walkWire(body, known.message, count, limit)) return false
+  }
+  return true
+}
+
+/**
+ * Checks one document (index field 2) or external symbol (field 3) on the
+ * wire before a decode. Gives its count of nested messages, or `undefined`
+ * when no reader may decode it: it is above the budget of a document, or a
+ * field that holds one value (for example the path) occurs more than once.
+ * Throws when it is malformed.
+ */
+export function checkScipEntry(
+  field: 2 | 3,
+  body: Uint8Array,
+): number | undefined {
+  if (body.byteLength > SCIP_LIMITS.documentBytes) return undefined
+  const count = { messages: 0 }
+  return walkWire(
+    body,
+    field === 2 ? documentWire : symbolWire,
+    count,
+    SCIP_LIMITS.documentMessages,
+  )
+    ? count.messages
+    : undefined
+}
+
+/**
  * Throws when a SCIP index is malformed, decoding one document at a time so
- * a large shard never becomes one object tree.
+ * a large shard never becomes one object tree. It does not decode a
+ * document that `checkScipEntry` refuses: the merge drops it.
  */
 export function assertScipIndex(bytes: Uint8Array): void {
   for (const { field, body } of scipIndexFields(bytes)) {
-    if (body && (field === 2 || field === 3)) {
+    if (
+      body &&
+      (field === 2 || field === 3) &&
+      checkScipEntry(field, body) !== undefined
+    ) {
       ;(field === 2 ? scipDocumentMessage : scipSymbolMessage).decode(body)
     }
   }
 }
 
+/**
+ * Field 1 of a document (its path) or of a symbol (its name). Only for an
+ * entry that `checkScipEntry` accepts: it has one field 1, so this is the
+ * value that the decoder reads.
+ */
 function firstString(message: Uint8Array): string | undefined {
   const reader = Reader.create(message)
   while (reader.pos < reader.len) {
@@ -195,9 +341,11 @@ async function documentInsideCheckout(
  * Merge SCIP shard files into `outputPath` one shard at a time without
  * decoding them. Language shards concatenate. With `dedupe` (TypeScript
  * projects, which re-index the projects they reference) the first metadata,
- * document per path, and external symbol per name win. With
+ * document per path, and external symbol per name win. A document or an
+ * external symbol that `checkScipEntry` refuses is dropped. With
  * `checkoutPath`, documents whose path is absolute, ends outside the
- * checkout or has a `.git` segment are dropped, and the result counts them.
+ * checkout or has a `.git` segment are dropped too, and the result counts
+ * all dropped entries.
  */
 export async function mergeScipShardFiles(
   shardPaths: readonly string[],
@@ -211,12 +359,20 @@ export async function mergeScipShardFiles(
   const output = await open(outputPath, "w")
   try {
     for (const shardPath of shardPaths) {
-      const bytes = await readJobOutputFile(shardPath)
+      const bytes = await readJobOutputFile(shardPath, SCIP_LIMITS.fileBytes)
       if (bytes.byteLength === 0)
         throw new Error(`Empty SCIP shard: ${shardPath}`)
       const kept: Uint8Array[] = []
       try {
         for (const { field, raw, body } of scipIndexFields(bytes)) {
+          if (
+            body &&
+            (field === 2 || field === 3) &&
+            checkScipEntry(field, body) === undefined
+          ) {
+            droppedDocuments++
+            continue
+          }
           if (
             checkoutPath &&
             field === 2 &&

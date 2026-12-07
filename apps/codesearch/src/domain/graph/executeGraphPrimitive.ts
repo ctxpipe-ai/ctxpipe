@@ -1,7 +1,12 @@
 import { readFile, stat } from "node:fs/promises"
 import { relative, resolve } from "node:path"
 
-import { decodeScipField, scipIndexFields } from "./scipProto.js"
+import {
+  checkScipEntry,
+  decodeScipField,
+  SCIP_LIMITS,
+  scipIndexFields,
+} from "./scipProto.js"
 
 type GraphPrimitiveName =
   | "find_references"
@@ -117,6 +122,7 @@ type ScipIndex = {
 type CacheEntry = {
   path: string
   index: ScipIndex
+  /** An estimate of the heap of the index (`decodeIndex`). */
   weight: number
 }
 
@@ -183,9 +189,16 @@ function rangeFromWire(
  * Build the query index one document at a time. Decoding the whole file into
  * one protobufjs object tree cost more than the index itself on a large
  * monorepo (1.7M occurrences), and every occurrence held its own copy of its
- * symbol string; symbols and paths are interned instead.
+ * symbol string; symbols and paths are interned instead. Before a decode, it
+ * checks each entry on the wire: it leaves out an entry that
+ * `checkScipEntry` refuses, and it throws when the index has more nested
+ * messages in all than `SCIP_LIMITS.indexMessages`. `messages` is that
+ * count.
  */
-function decodeIndex(bytes: Uint8Array): ScipIndex {
+function decodeIndex(bytes: Uint8Array): {
+  index: ScipIndex
+  messages: number
+} {
   const occurrences: IndexedOccurrence[] = []
   const definitions: IndexedOccurrence[] = []
   const symbols = new Map<string, IndexedSymbol>()
@@ -231,12 +244,20 @@ function decodeIndex(bytes: Uint8Array): ScipIndex {
     })
   }
 
-  // External symbols first, so document symbols take precedence.
+  const externalSymbols: Uint8Array[] = []
   const documents: Uint8Array[] = []
+  let messages = 0
   for (const { field, body } of scipIndexFields(bytes)) {
-    if (body && field === 3) addSymbol(decodeScipField(3, body))
-    else if (body && field === 2) documents.push(body)
+    if (!body || (field !== 2 && field !== 3)) continue
+    const entryMessages = checkScipEntry(field, body)
+    if (entryMessages === undefined) continue
+    messages += entryMessages
+    if (messages > SCIP_LIMITS.indexMessages)
+      throw new Error("The SCIP index is larger than the decode budget")
+    ;(field === 2 ? documents : externalSymbols).push(body)
   }
+  // External symbols first, so document symbols take precedence.
+  for (const body of externalSymbols) addSymbol(decodeScipField(3, body))
   for (const body of documents) {
     const document = decodeScipField(2, body) as WireDocument
     if (!document.relativePath) continue
@@ -266,7 +287,7 @@ function decodeIndex(bytes: Uint8Array): ScipIndex {
     }
   }
 
-  return { occurrences, definitions, symbols }
+  return { index: { occurrences, definitions, symbols }, messages }
 }
 
 async function loadIndex(path: string): Promise<LoadIndexResult> {
@@ -292,6 +313,8 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
   if (inFlight) return inFlight
 
   const load = (async (): Promise<LoadIndexResult> => {
+    if (stats.size > SCIP_LIMITS.fileBytes)
+      throw new Error("The SCIP index is larger than the read limit")
     let bytes: Buffer
     try {
       bytes = await readFile(path)
@@ -301,16 +324,18 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
       }
       throw error
     }
-    const index = decodeIndex(bytes)
+    const { index, messages } = decodeIndex(bytes)
+    // A nested message costs up to about 250 bytes of heap.
+    const weight = stats.size + messages * 256
 
     for (const [key, entry] of indexCache) {
       if (entry.path !== path) continue
       indexCache.delete(key)
       indexCacheWeight -= entry.weight
     }
-    indexCache.set(cacheKey, { path, index, weight: stats.size })
-    indexCacheWeight += stats.size
-    while (indexCache.size > 8 || indexCacheWeight > 256 * 1024 * 1024) {
+    indexCache.set(cacheKey, { path, index, weight })
+    indexCacheWeight += weight
+    while (indexCache.size > 8 || indexCacheWeight > 768 * 1024 * 1024) {
       const oldestKey = indexCache.keys().next().value
       if (oldestKey === undefined) break
       const oldest = indexCache.get(oldestKey)
