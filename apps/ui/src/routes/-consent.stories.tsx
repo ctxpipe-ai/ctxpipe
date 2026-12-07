@@ -46,6 +46,13 @@ const meta = preview.meta({
         },
       ]),
       organizationFullWithOrgHandler,
+      // The name that the client gave when it registered itself.
+      http.get("*/.auth/api/v1/auth/oauth2/public-client", () =>
+        HttpResponse.json({
+          client_id: "kq3VbT0aYpL9mR2xWfN8cD5hJ7sE1uZo",
+          client_name: "Claude Code",
+        }),
+      ),
       http.post("*/oauth2/consent", async ({ request }) => {
         consentRequests.push({
           organizations: request.headers.get("x-ctxpipe-oauth-organization"),
@@ -63,15 +70,16 @@ const meta = preview.meta({
     storyRoute: {
       pattern: "flat",
       path: "/.auth/consent",
-      search: "?client_id=client_story&scope=ctxpipe%3Aread",
+      search:
+        "?client_id=kq3VbT0aYpL9mR2xWfN8cD5hJ7sE1uZo&scope=ctxpipe%3Aread&redirect_uri=http%3A%2F%2Flocalhost%3A53682%2Fcallback",
     } satisfies StoryRouteParams,
     review: { kind: "page" },
   },
 })
 
 /**
- * OAuth consent screen, where a user lets an app read ctxpipe for some
- * organizations: the user ticks a second organization and allows.
+ * OAuth consent screen, where a user connects Claude Code to read ctxpipe for
+ * some organizations: the user ticks a second organization and allows.
  */
 export const ConsentSendsTickedOrgs = meta.story({
   parameters: {
@@ -89,7 +97,7 @@ export const ConsentSendsTickedOrgs = meta.story({
     await userEvent.click(
       canvas.getByRole("checkbox", { name: /Harbor Systems/ }),
     )
-    await userEvent.click(canvas.getByRole("button", { name: "Allow" }))
+    await userEvent.click(canvas.getByRole("button", { name: "Allow access" }))
     await waitFor(() => expect(consentRequests).toHaveLength(1))
     await expect(consentRequests[0]?.organizations).toBe("org_north,org_harbor")
     await expect(consentRequests[0]?.body).toMatchObject({

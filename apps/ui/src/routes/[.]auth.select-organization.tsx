@@ -16,17 +16,20 @@ export const Route = createFileRoute("/.auth/select-organization")({
 
 /**
  * Shows the organization selection step of the OAuth flow: the person selects the organization for the app, and the flow continues to the app.
+ * The person can also deny the connection here; the app then gets `access_denied`.
  * It is exported so that the stories can render it.
  */
 export function OAuthOrganizationSelectionRoutePage() {
   const { data: organizations, isPending } = useListOrganizations()
   const showSkeleton = useSkeletonHold(isPending)
-  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState<"continue" | "deny" | null>(
+    null,
+  )
   const [error, setError] = useState<string | null>(null)
 
   const continueAuthorization = async (organizationId: string) => {
     setError(null)
-    setIsSubmitting(true)
+    setIsSubmitting("continue")
     try {
       await authClient.organization.setActive({
         organizationId,
@@ -53,8 +56,26 @@ export function OAuthOrganizationSelectionRoutePage() {
           ? caught.message
           : "Could not select this organization",
       )
-      setIsSubmitting(false)
+      setIsSubmitting(null)
     }
+  }
+
+  // A deny goes through the consent endpoint, as on the consent page: it
+  // sends the app back to its redirect URI with `access_denied`.
+  const denyAuthorization = async () => {
+    setError(null)
+    setIsSubmitting("deny")
+    const { data, error: denyError } = await authClient.oauth2.consent({
+      accept: false,
+      fetchOptions: { throw: false },
+    })
+    const redirectUri = denyError ? null : getOAuthRedirectUri(data)
+    if (redirectUri) {
+      window.location.href = redirectUri
+      return
+    }
+    setError(denyError?.message ?? "Could not deny the request")
+    setIsSubmitting(null)
   }
 
   if (showSkeleton) {
@@ -72,6 +93,9 @@ export function OAuthOrganizationSelectionRoutePage() {
       isSubmitting={isSubmitting}
       onContinue={(organizationId) => {
         void continueAuthorization(organizationId)
+      }}
+      onDeny={() => {
+        void denyAuthorization()
       }}
     />
   )

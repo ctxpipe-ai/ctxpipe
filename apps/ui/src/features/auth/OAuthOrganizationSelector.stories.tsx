@@ -41,12 +41,13 @@ export const MultipleOrganizations = meta.story({
     organizations: [
       { id: "org_acme", name: "Acme Engineering", slug: "acme" },
       {
-        id: "org_consulting",
-        name: "Peterson Advisory",
-        slug: "peterson-advisory",
+        id: "org_lakeside",
+        name: "Lakeside Research",
+        slug: "lakeside-research",
       },
     ],
     onContinue: () => undefined,
+    onDeny: () => undefined,
   },
 })
 
@@ -69,6 +70,7 @@ export const SkeletonMatchesLoaded = meta.story({
       { id: "org_harbor", name: "Harbor Systems", slug: "harbor-systems" },
     ],
     onContinue: () => undefined,
+    onDeny: () => undefined,
   },
   render: (args) => (
     <SkeletonMatchFrame
@@ -101,6 +103,7 @@ export const SkeletonMatchesLoadedNarrow = meta.story({
       { id: "org_harbor", name: "Harbor Systems", slug: "harbor-systems" },
     ],
     onContinue: () => undefined,
+    onDeny: () => undefined,
   },
   render: (args) => (
     <SkeletonMatchFrame

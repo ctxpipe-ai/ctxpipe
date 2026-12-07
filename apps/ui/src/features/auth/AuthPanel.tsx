@@ -1,21 +1,31 @@
-import type { ComponentProps } from "react"
+import type { ReactNode } from "react"
 
-import { Card } from "@/components/ui/Card"
+import { AuthLogoCard } from "@/components/Logo/Logo"
 
 /**
- * The panel of an OAuth page (the consent and the organization choice) and of
- * its loading state: a `Card` with block children, so that its text starts at
- * the cap height (`trim-cap-start`). The panel ends with its actions.
+ * The page of an OAuth step (the consent and the organization choice) and of
+ * its loading state, in the frame of the sign-in page: the logo card on the
+ * dark page, so that the steps of a connection read as one flow. The panel
+ * holds block children with the `group` space, and it ends with its actions.
  */
-export function AuthPanel(
-  props: Omit<ComponentProps<"div">, "className" | "role">,
-) {
+export function AuthPanel(props: {
+  children: ReactNode
+  /** Names the panel of a loading state, which is then a region. */
+  "aria-label"?: string
+}) {
   return (
-    <Card
-      {...props}
-      // A named panel (a loading state) is a region, as a named section is.
-      role={props["aria-label"] ? "region" : undefined}
-      className="block space-y-group p-6 trim-cap-start"
-    />
+    <main className="hero-gradient bg-zinc-950 text-foreground">
+      <div className="mx-auto max-w-md px-6 py-16">
+        <AuthLogoCard>
+          <div
+            role={props["aria-label"] ? "region" : undefined}
+            aria-label={props["aria-label"]}
+            className="space-y-group"
+          >
+            {props.children}
+          </div>
+        </AuthLogoCard>
+      </div>
+    </main>
   )
 }
