@@ -298,7 +298,6 @@ class ScopeTest(unittest.TestCase):
             for job in jobs:
                 run(job)
             self.assertEqual(puller.errors, [])
-            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["1.json", "6.json"])
             self.assertEqual(sorted(p.relative_to(Path(out) / "raw/items").as_posix() for p in (Path(out) / "raw/items").glob("*/*/*.json")), ["merge_requests/gitlab-org__charts__gitlab/1.json", "merge_requests/gitlab-org__charts__gitlab/6.json"])
             # The second run asks for none of them (a request would stop it: the budget is 0).
             self.assertEqual(dict(mine_gitlab.missing_references(out, SCOPE)), {})
@@ -363,6 +362,15 @@ class FreezeTest(unittest.TestCase):
         self.assertEqual((frozen["state"], frozen["title"], frozen["description"]), ("opened", "Move the registry", "The plan."))
         self.assertEqual(frozen["twin"]["flags"], ["partial_discussions"])
         self.assertEqual(counts["partial_discussions"], 1)
+
+    def test_the_freeze_report_counts_the_unavailable_items_of_each_project(self):
+        with tempfile.TemporaryDirectory() as out:
+            Path(out, "raw").mkdir()
+            Path(out, "visibility.json").write_text("{}")
+            Puller(out, budget=0).add_unavailable({("issue", PATH, 7), ("mr", PATH, 5), ("epic", "gitlab-org/hidden", 46)})
+            Path(out, "confidential.json").write_text("{}")
+            report = mine_gitlab.freeze(out, "2026-10-15T00:00:00Z", {})
+            self.assertEqual({k: v for k, v in report.items() if k.startswith("unavailable")}, {f"unavailable linked items: {PATH}": 2, "unavailable linked items: gitlab-org/hidden": 1})
 
 
 class MinerTest(unittest.TestCase):
