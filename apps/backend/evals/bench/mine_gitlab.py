@@ -490,10 +490,13 @@ def require_confidential_step(out):
 
 
 def pull_labels(puller, scope):
-    """The id and the title of each label of the group and the projects."""
+    """The id and the title of each label of the group and the projects. The
+    group list has the labels of each project of the group too
+    (`includeDescendantGroups`), and the list of a project also gives each label
+    of its ancestor groups. So only a project outside the group has its own list."""
     labels = {}
     sources = [(GROUP_LABELS, "group", scope["epic_group"])]
-    sources += [(PROJECT_LABELS, "project", project["path"]) for project in scope["projects"]]
+    sources += [(PROJECT_LABELS, "project", p["path"]) for p in scope["projects"] if not in_group(p["path"], scope["epic_group"])]
     for text, root, path in sources:
         for node in puller.listing(text, root, "labels", path=path):
             labels[node["id"].rsplit("/", 1)[1]] = node["title"]

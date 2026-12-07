@@ -328,6 +328,21 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual((len(light["discussions"]["nodes"]), light["partial_discussions"], light["closure"]), (30, True, True))
             self.assertEqual((len(full["discussions"]["nodes"]), "partial_discussions" in full, full["closure"]), (32, False, True))
 
+    def test_the_labels_of_a_project_of_the_epic_group_come_from_the_group_list(self):
+        # 8 Dec: the project list of labels also gives each label of the
+        # ancestor groups (includeAncestorGroups: false or not), so each of the
+        # ten projects read the 13,000 labels of gitlab-org again. The
+        # group list (includeDescendantGroups) has the labels of its projects.
+        with tempfile.TemporaryDirectory() as out:
+            def page(root, *nodes):
+                return {"data": {root: {"labels": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [{"id": f"gid://gitlab/Label/{i}", "title": t} for i, t in nodes]}}}}
+
+            scope = {**SCOPE, "projects": [{"path": PATH}, {"path": "outside/project"}]}
+            cache_request(out, mine_gitlab.GROUP_LABELS, {"after": None, "path": "gitlab-org"}, page("group", (1, "group::gitaly"), (2, "charts only")))
+            cache_request(out, mine_gitlab.PROJECT_LABELS, {"after": None, "path": "outside/project"}, page("project", (3, "outside")))
+            # The budget is 0 and no answer for the list of PATH is in the cache: a request for it stops the step.
+            self.assertEqual(mine_gitlab.pull_labels(Puller(out, budget=0), scope), {"1": "group::gitaly", "2": "charts only", "3": "outside"})
+
     def test_a_closure_only_project_has_no_list(self):
         self.assertEqual(
             jobs_of(SCOPE),
