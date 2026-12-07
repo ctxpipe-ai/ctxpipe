@@ -252,20 +252,26 @@ function decodeIndex(bytes: Uint8Array): {
 
   // External symbols first, so document symbols take precedence. Each pass
   // reads the wire again, so that no list of entries stays in memory.
-  // Each pass makes the same choices with a budget of its own.
+  // The first pass finds `end`, the first field that does not fit in the
+  // budget: the documents pass stops there, so both use one budget.
   const budget = new ScipIndexBudget()
   let leftOut = 0
+  let position = 0
+  let end = Number.POSITIVE_INFINITY
   for (const item of checkedScipFields(bytes)) {
-    if (item.refused || !budget.keep(item)) leftOut++
-    else if (item.field === 3 && item.body)
+    if (item.refused || !budget.keep(item)) {
+      leftOut++
+      if (!item.refused) end = Math.min(end, position)
+    } else if (item.field === 3 && item.body)
       addSymbol(decodeScipField(3, item.body))
+    position++
   }
   if (leftOut > 0)
     log.warn({ step: "codesearch.graph.scip.fields_left_out", leftOut })
-  const documentBudget = new ScipIndexBudget()
+  position = 0
   for (const item of checkedScipFields(bytes)) {
-    if (item.refused || !documentBudget.keep(item)) continue
-    if (item.field !== 2 || !item.body) continue
+    if (position++ >= end) break
+    if (item.refused || item.field !== 2 || !item.body) continue
     const document = decodeScipField(2, item.body) as WireDocument
     if (!document.relativePath) continue
     const documentPath = intern(document.relativePath)
@@ -355,7 +361,11 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
     return { index, missing: false }
   }
   const load = lastIndexLoad.then(read)
-  lastIndexLoad = load.catch(() => undefined)
+  // The queue holds no result: an evicted index must not stay in memory.
+  lastIndexLoad = load.then(
+    () => undefined,
+    () => undefined,
+  )
   inFlightIndexLoads.set(cacheKey, load)
   try {
     return await load
