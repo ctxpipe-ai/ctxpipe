@@ -186,7 +186,8 @@ function rangeFromWire(
  * one protobufjs object tree cost more than the index itself on a large
  * monorepo (1.7M occurrences), and every occurrence held its own copy of its
  * symbol string; symbols and paths are interned instead. It decodes only the
- * entries that `checkedScipFields` keeps, and logs how many it leaves out.
+ * entries that `checkedScipFields` keeps, and logs how many fields it
+ * leaves out.
  * `heapBytes` is the decode estimate of the kept entries.
  */
 function decodeIndex(bytes: Uint8Array): {
@@ -240,19 +241,17 @@ function decodeIndex(bytes: Uint8Array): {
 
   // External symbols first, so document symbols take precedence. Each pass
   // reads the wire again, so that no list of entries stays in memory.
-  const budget = { heapBytes: 0 }
+  const budget = { heapBytes: 0, wireBytes: 0 }
   let leftOut = 0
-  for (const entry of checkedScipFields(bytes, budget)) {
-    if (!entry.entry) continue
-    if (!entry.kept) leftOut++
-    else if (entry.field === 3 && entry.body)
-      addSymbol(decodeScipField(3, entry.body))
+  for (const { field, body, dropped } of checkedScipFields(bytes, budget)) {
+    if (dropped) leftOut++
+    else if (field === 3 && body) addSymbol(decodeScipField(3, body))
   }
   if (leftOut > 0)
-    log.warn({ step: "codesearch.graph.scip.entries_left_out", leftOut })
-  for (const entry of checkedScipFields(bytes)) {
-    if (!entry.kept || entry.field !== 2 || !entry.body) continue
-    const document = decodeScipField(2, entry.body) as WireDocument
+    log.warn({ step: "codesearch.graph.scip.fields_left_out", leftOut })
+  for (const { field, body, dropped } of checkedScipFields(bytes)) {
+    if (dropped || field !== 2 || !body) continue
+    const document = decodeScipField(2, body) as WireDocument
     if (!document.relativePath) continue
     const documentPath = intern(document.relativePath)
     for (const raw of document.symbols ?? []) addSymbol(raw, documentPath)

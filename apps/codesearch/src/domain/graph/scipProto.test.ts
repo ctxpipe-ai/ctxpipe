@@ -21,6 +21,8 @@ import {
   decodeScipIndex,
   encodeScipIndex,
   mergeScipShardFiles,
+  prefixScipDocumentPaths,
+  SCIP_LIMITS,
 } from "./scipProto.js"
 
 describe("SCIP protobuf helpers", () => {
@@ -262,5 +264,59 @@ describe("SCIP protobuf helpers", () => {
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
+  })
+
+  it("keeps the fields that fit in the read limit of a merged index, in order", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-merged-size-"))
+    try {
+      const shardPaths = [
+        join(directory, "go.scip"),
+        join(directory, "rust.scip"),
+      ]
+      const first = definitionsDocument("cmd/main.go", 2)
+      const second = definitionsDocument("src/lib.rs", 2)
+      await writeFile(shardPaths[0] ?? "", first)
+      await writeFile(shardPaths[1] ?? "", second)
+      const outputPath = join(directory, "index.scip")
+
+      // A read limit that holds one shard, and not both.
+      const { droppedEntries } = await mergeScipShardFiles(
+        shardPaths,
+        outputPath,
+        {
+          dedupe: false,
+          limits: {
+            ...SCIP_LIMITS,
+            fileBytes: first.byteLength + second.byteLength - 1,
+          },
+        },
+      )
+
+      expect(droppedEntries).toBe(1)
+      expect(
+        decodeScipIndex(await readFile(outputPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["cmd/main.go"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("prefixes the path of each kept document, and drops a document with two paths", () => {
+    const prefixed = prefixScipDocumentPaths(
+      Buffer.concat([
+        definitionsDocument("src/lib.rs", 1),
+        definitionsDocument("src/main.rs", 1, "../../etc/passwd"),
+      ]),
+      "crates/core",
+    )
+
+    expect(decodeScipIndex(prefixed).documents).toEqual([
+      expect.objectContaining({
+        relativePath: "crates/core/src/lib.rs",
+        occurrences: [expect.objectContaining({ range: [0, 4, 20] })],
+      }),
+    ])
   })
 })

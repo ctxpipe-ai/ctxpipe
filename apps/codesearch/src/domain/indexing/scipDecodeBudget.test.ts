@@ -36,7 +36,7 @@ let bundleDir: string
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "codesearch-scip-budget-"))
   bundleDir = join(root, "bundle")
-  // Node runs no TypeScript, so Bun bundles the two modules for the child.
+  // Node runs no TypeScript, so Bun bundles the modules for the child.
   execFileSync(
     "bun",
     [
@@ -45,6 +45,7 @@ beforeAll(async () => {
       fileURLToPath(
         new URL("../graph/executeGraphPrimitive.ts", import.meta.url),
       ),
+      fileURLToPath(new URL("../graph/scipProto.ts", import.meta.url)),
       "--target=node",
       `--outdir=${bundleDir}`,
       "--entry-naming=[name].mjs",
@@ -63,6 +64,14 @@ if (mode === "publish") {
     checkoutPath,
   })
   process.stdout.write("\\n" + JSON.stringify(result))
+} else if (mode === "prefix") {
+  const { readFile, writeFile } = await import("node:fs/promises")
+  const { prefixScipDocumentPaths } = await import("./scipProto.mjs")
+  await writeFile(
+    path + ".merged",
+    prefixScipDocumentPaths(await readFile(path), "crates/core"),
+  )
+  process.stdout.write("\\n{}")
 } else {
   const { executeScipGraphQuery } = await import("./executeGraphPrimitive.mjs")
   const result = await executeScipGraphQuery({
@@ -90,7 +99,7 @@ function largeNormalIndex(): Buffer {
 }
 
 async function runChild(
-  mode: "publish" | "graph",
+  mode: "publish" | "prefix" | "graph",
   index: Uint8Array,
 ): Promise<{ result: Record<string, unknown>; path: string }> {
   const directory = await mkdtemp(join(root, `${mode}-`))
@@ -175,6 +184,21 @@ describe("the SCIP decode budget, in a child with a fixed heap", () => {
       expect(result).toEqual({ shardCount: 1 })
       expect(merged.documents).toEqual(["cmd/main.go"])
       expect(merged.externalSymbols).toBeLessThan(Math.max(1, floodSymbols))
+    },
+    60_000,
+  )
+
+  it.each(valueFloods)(
+    "prefixes the paths of a shard with %s, and drops the flood",
+    async (_, flood, floodSymbols) => {
+      const { path } = await runChild(
+        "prefix",
+        Buffer.concat([definitionsDocument("cmd/main.go", 10), flood()]),
+      )
+      const prefixed = await mergedEntries(path)
+
+      expect(prefixed.documents).toEqual(["crates/core/cmd/main.go"])
+      expect(prefixed.externalSymbols).toBeLessThan(Math.max(1, floodSymbols))
     },
     60_000,
   )

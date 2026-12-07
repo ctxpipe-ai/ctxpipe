@@ -6,7 +6,7 @@
 import { Writer } from "protobufjs"
 
 /** A top-level entry: a document (field 2) or an external symbol (3). */
-export function scipEntry(field: 2 | 3, body: Uint8Array): Uint8Array {
+function scipEntry(field: 2 | 3, body: Uint8Array): Uint8Array {
   return Writer.create()
     .uint32((field << 3) | 2)
     .bytes(body)
