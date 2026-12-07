@@ -1,0 +1,174 @@
+{
+  "task": "gitlab-t5-omnibus-gitlab-mr10122",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/OMNIBUS-9426",
+      "aliases": ["jira:OMNIBUS-9426"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/omnibus-gitlab/pull/8817",
+      "aliases": ["gh:omnibus-gitlab#8817"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/omnibus-gitlab/pull/9433",
+      "aliases": ["gh:omnibus-gitlab#9433"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The import log landed in /var/opt/gitlab/registry because an earlier fix for registry commands run via `sudo -u registry` (the 'unable to open current directory: access denied' failure) made the command change its working directory to /var/opt/gitlab/registry, and the registry writes the log to the current directory by default.",
+    "The tracking issue states the convention that all GitLab services should log into /var/log/gitlab/{service_name}, that log files should not be written to the current directory, and that the logs should also be rotated.",
+    "The issue recorded a dependency: the registry needed a way to be configured to log to a given path, which is the `--log-directory` flag now available in the bundled registry version.",
+    "Maintainer discussion in the issue clarified that by default the import log is written to a file and progress bars are shown, while `--log-to-stdout` writes the detailed log to stdout and disables the progress bars, so the log file is a real record rather than progress bars.",
+    "Rotation of the import log files is still open: svlogd does not rotate these one-off timestamped files, so it is deferred to a follow-up.",
+    "A separate later fix for registry DB migration log accumulation added the registry service to the default logrotate services list, showing that registry log directory rotation had been missing."
+  ],
+  "reference": "The import log was written to /var/opt/gitlab/registry because the earlier permission fix (omnibus-gitlab PR 8817) changed the working directory of the registry commands to /var/opt/gitlab/registry so that `sudo -u registry` runs would not fail on an inaccessible current directory; the registry writes its import log into the current directory by default. The issue OMNIBUS-9426 set the convention that services log to /var/log/gitlab/{service_name}, not the current directory, with rotation, and noted the dependency that the registry needed a log-path option (now `--log-directory`). In that issue's discussion, hswimelar explained that the default writes the log to a file with progress bars, whereas `--log-to-stdout` sends the log to stdout and disables the bars. Rotation remains open for these timestamped files (svlogd does not rotate them); a later fix (PR 9433) added logrotate for the registry service for migration logs accumulating in the same directory.",
+  "calibration": {
+    "gold": "The import log was written to /var/opt/gitlab/registry because the earlier permission fix (omnibus-gitlab PR 8817) changed the working directory of the registry commands to /var/opt/gitlab/registry so that `sudo -u registry` runs would not fail on an inaccessible current directory; the registry writes its import log into the current directory by default. The issue OMNIBUS-9426 set the convention that services log to /var/log/gitlab/{service_name}, not the current directory, with rotation, and noted the dependency that the registry needed a log-path option (now `--log-directory`). In that issue's discussion, hswimelar explained that the default writes the log to a file with progress bars, whereas `--log-to-stdout` sends the log to stdout and disables the bars. Rotation remains open for these timestamped files (svlogd does not rotate them); a later fix (PR 9433) added logrotate for the registry service for migration logs accumulating in the same directory.\n\n- The import log landed in /var/opt/gitlab/registry because an earlier fix for registry commands run via `sudo -u registry` (the 'unable to open current directory: access denied' failure) made the command change its working directory to /var/opt/gitlab/registry, and the registry writes the log to the current directory by default.\n- The tracking issue states the convention that all GitLab services should log into /var/log/gitlab/{service_name}, that log files should not be written to the current directory, and that the logs should also be rotated.\n- The issue recorded a dependency: the registry needed a way to be configured to log to a given path, which is the `--log-directory` flag now available in the bundled registry version.\n- Maintainer discussion in the issue clarified that by default the import log is written to a file and progress bars are shown, while `--log-to-stdout` writes the detailed log to stdout and disables the progress bars, so the log file is a real record rather than progress bars.\n- Rotation of the import log files is still open: svlogd does not rotate these one-off timestamped files, so it is deferred to a follow-up.\n- A separate later fix for registry DB migration log accumulation added the registry service to the default logrotate services list, showing that registry log directory rotation had been missing.\n\nSources: https://jira.gitlab-twin.example/browse/OMNIBUS-9426, https://github.com/gitlab-org/omnibus-gitlab/pull/8817, https://github.com/gitlab-org/omnibus-gitlab/pull/9433",
+    "dump": "access accumulating accumulation added available because bundled change changed clarified command commands configured convention current default deferred denied dependency detailed directory disables discussion earlier explained failure files follow-up gitlab given hswimelar import inaccessible issue landed later log-directory log-path log-to-stdout logrotate maintainer migration missing needed noted omnibus-9426 omnibus-gitlab one-off option permission progress rather record recorded registry remains rotate rotated rotation sends separate service service_name services should showing shown states stdout still svlogd these timestamped tracking unable version whereas which while working would writes written\n\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-9426\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/8817\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9433\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/8817\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9433\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9665"
+  }
+}

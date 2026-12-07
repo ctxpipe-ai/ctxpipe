@@ -1,0 +1,178 @@
+{
+  "task": "gitlab-t5-gitlab-runner-i40648",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EPIC-22761",
+      "aliases": ["jira:EPIC-22761"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/CNG/pull/3010",
+      "aliases": ["gh:CNG#3010"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7305",
+      "aliases": ["jira:GITALY-7305"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/gitaly/pull/8992",
+      "aliases": ["gh:gitaly#8992"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The earlier epic adopted Go's native FIPS 140-3 module because the golang-fips fork is sunsetting: Go 1.26 is its final major release, so the legacy path ends at Go 1.26 EOL (~February 2027).",
+    "The decision record in the epic chose the upstream signed Go distribution with GOFIPS140 set explicitly and pinned to v1.0.0 (not the floating certified/inprocess aliases); module v1.0.0 received CMVP certificate 5247 on 2026-04-27, satisfying FedRAMP.",
+    "The CNG change rewrote the FIPS Go image to use the official Go binary distribution with GOFIPS140 appended to go.env, so every Go component build inherits the native module with no per-component configuration.",
+    "cmd/go refuses to combine GOFIPS140 with GOEXPERIMENT=boringcrypto, so component Makefiles that still probed and exported boringcrypto under FIPS_MODE=1 failed their builds on the native toolchain.",
+    "The Gitaly fix guarded the boringcrypto probe/export so it runs only when `go env GOFIPS140` is empty or off, because golang-fips 1.24+ toolchains report `off` (not empty) and still need boringcrypto, keeping dual-toolchain support.",
+    "Stock labkit failed to compile with -tags fips on native toolchains, so a labkit bump (v1.64.11) was also needed; the native FIPS gitaly/praefect build was verified green in the CNG FIPS pipeline on 2026-08-20."
+  ],
+  "reference": "The earlier effort (EPIC-22761) adopted Go's native FIPS 140-3 module because golang-fips ends with Go 1.26 (EOL ~Feb 2027) and module v1.0.0 got CMVP certificate 5247 (2026-04-27); the decision was to use upstream signed Go with GOFIPS140 pinned to v1.0.0. CNG PR 3010 implemented this by baking GOFIPS140 into the FIPS Go toolchain's go.env so all Go components inherit it, noting that cmd/go refuses GOFIPS140 combined with GOEXPERIMENT=boringcrypto so legacy Makefiles fail visibly. GITALY-7305 tracked the breakage in Gitaly's Makefile and the need for a labkit fips fix (v1.64.11), verified green on 2026-08-20. Gitaly PR 8992 guarded the boringcrypto export to run only when `go env GOFIPS140` is empty or off, since golang-fips 1.24+ reports off and still needs boringcrypto.",
+  "calibration": {
+    "gold": "The earlier effort (EPIC-22761) adopted Go's native FIPS 140-3 module because golang-fips ends with Go 1.26 (EOL ~Feb 2027) and module v1.0.0 got CMVP certificate 5247 (2026-04-27); the decision was to use upstream signed Go with GOFIPS140 pinned to v1.0.0. CNG PR 3010 implemented this by baking GOFIPS140 into the FIPS Go toolchain's go.env so all Go components inherit it, noting that cmd/go refuses GOFIPS140 combined with GOEXPERIMENT=boringcrypto so legacy Makefiles fail visibly. GITALY-7305 tracked the breakage in Gitaly's Makefile and the need for a labkit fips fix (v1.64.11), verified green on 2026-08-20. Gitaly PR 8992 guarded the boringcrypto export to run only when `go env GOFIPS140` is empty or off, since golang-fips 1.24+ reports off and still needs boringcrypto.\n\n- The earlier epic adopted Go's native FIPS 140-3 module because the golang-fips fork is sunsetting: Go 1.26 is its final major release, so the legacy path ends at Go 1.26 EOL (~February 2027).\n- The decision record in the epic chose the upstream signed Go distribution with GOFIPS140 set explicitly and pinned to v1.0.0 (not the floating certified/inprocess aliases); module v1.0.0 received CMVP certificate 5247 on 2026-04-27, satisfying FedRAMP.\n- The CNG change rewrote the FIPS Go image to use the official Go binary distribution with GOFIPS140 appended to go.env, so every Go component build inherits the native module with no per-component configuration.\n- cmd/go refuses to combine GOFIPS140 with GOEXPERIMENT=boringcrypto, so component Makefiles that still probed and exported boringcrypto under FIPS_MODE=1 failed their builds on the native toolchain.\n- The Gitaly fix guarded the boringcrypto probe/export so it runs only when `go env GOFIPS140` is empty or off, because golang-fips 1.24+ toolchains report `off` (not empty) and still need boringcrypto, keeping dual-toolchain support.\n- Stock labkit failed to compile with -tags fips on native toolchains, so a labkit bump (v1.64.11) was also needed; the native FIPS gitaly/praefect build was verified green in the CNG FIPS pipeline on 2026-08-20.\n\nSources: https://jira.gitlab-twin.example/browse/EPIC-22761, https://github.com/gitlab-org/CNG/pull/3010, https://jira.gitlab-twin.example/browse/GITALY-7305, https://github.com/gitlab-org/gitaly/pull/8992",
+    "dump": "adopted aliases appended baking because binary boringcrypto breakage build builds certificate certified change chose combine combined compile component components configuration decision distribution dual-toolchain earlier effort empty epic-22761 every explicitly export exported failed february fedramp final fips_mode floating gitaly gitaly-7305 goexperiment gofips140 golang-fips green guarded image implemented inherit inherits inprocess keeping labkit legacy major makefile makefiles module native needed needs noting official per-component pinned pipeline praefect probe probed received record refuses release report reports rewrote satisfying signed since still stock sunsetting support their toolchain toolchains tracked under upstream verified visibly\n\nhttps://jira.gitlab-twin.example/browse/EPIC-22761\nhttps://github.com/gitlab-org/CNG/pull/3010\nhttps://jira.gitlab-twin.example/browse/GITALY-7305\nhttps://github.com/gitlab-org/gitaly/pull/8992\nhttps://jira.gitlab-twin.example/browse/EPIC-22761\nhttps://github.com/gitlab-org/CNG/pull/3010\nhttps://github.com/gitlab-org/gitlab/pull/244449\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9785\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-10002"
+  }
+}

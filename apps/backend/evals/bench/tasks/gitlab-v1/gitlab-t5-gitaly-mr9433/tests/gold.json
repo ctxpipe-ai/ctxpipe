@@ -1,0 +1,174 @@
+{
+  "task": "gitlab-t5-gitaly-mr9433",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7123",
+      "aliases": ["jira:GITALY-7123"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EPIC-20405",
+      "aliases": ["jira:EPIC-20405"]
+    },
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=9590932239",
+      "aliases": ["wiki:9590932239"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The linked issue proposes a broad chaos-testing framework for Praefect covering seven scenario families: single node failures, quorum loss, database failures, network partitions, transaction/consistency failures, Praefect instance failures and resource exhaustion.",
+    "The draft implements only one of those scenarios, a network partition of the primary: it elects a new primary on the next write, marks the old primary outdated and lets it catch up after the partition heals.",
+    "The wider effort is the epic to make Gitaly Cluster a first-class solution, which lists improved testing among the things needed, and its status on 2026-07-30 was 'No progress'.",
+    "The change is still a draft that waits for agreement on the direction in the issue, so the broader scope is undecided.",
+    "The review is still open: the maintainer and the next person asked both said they had no capacity or bandwidth, and the request was passed on to another person.",
+    "The engineering projects handbook page points to the GitLab review workload dashboard as the way to find available reviewers and maintainers."
+  ],
+  "reference": "The draft is deliberately narrower than the framework proposed in linear/teams/GITALY/issues/gitaly-7123--186407437.md, which lists seven families of failure scenarios (node failures, quorum loss, database failures, network partitions, transaction failures, Praefect instance failures, resource exhaustion). The draft covers only the primary-partition failover scenario. It sits under the Gitaly Cluster first-class epic (linear/teams/EPIC/issues/epic-20405--179860155.md), which names improved testing as a goal and reported no progress on 2026-07-30. It stays a draft until the direction is agreed in the issue, and no reviewer has taken it yet because the first two people asked declined for lack of capacity. The handbook page confluence/HB/engineering-projects--9590932239.md points to the review workload dashboard for finding an available reviewer.",
+  "calibration": {
+    "gold": "The draft is deliberately narrower than the framework proposed in linear/teams/GITALY/issues/gitaly-7123--186407437.md, which lists seven families of failure scenarios (node failures, quorum loss, database failures, network partitions, transaction failures, Praefect instance failures, resource exhaustion). The draft covers only the primary-partition failover scenario. It sits under the Gitaly Cluster first-class epic (linear/teams/EPIC/issues/epic-20405--179860155.md), which names improved testing as a goal and reported no progress on 2026-07-30. It stays a draft until the direction is agreed in the issue, and no reviewer has taken it yet because the first two people asked declined for lack of capacity. The handbook page confluence/HB/engineering-projects--9590932239.md points to the review workload dashboard for finding an available reviewer.\n\n- The linked issue proposes a broad chaos-testing framework for Praefect covering seven scenario families: single node failures, quorum loss, database failures, network partitions, transaction/consistency failures, Praefect instance failures and resource exhaustion.\n- The draft implements only one of those scenarios, a network partition of the primary: it elects a new primary on the next write, marks the old primary outdated and lets it catch up after the partition heals.\n- The wider effort is the epic to make Gitaly Cluster a first-class solution, which lists improved testing among the things needed, and its status on 2026-07-30 was 'No progress'.\n- The change is still a draft that waits for agreement on the direction in the issue, so the broader scope is undecided.\n- The review is still open: the maintainer and the next person asked both said they had no capacity or bandwidth, and the request was passed on to another person.\n- The engineering projects handbook page points to the GitLab review workload dashboard as the way to find available reviewers and maintainers.\n\nSources: https://jira.gitlab-twin.example/browse/GITALY-7123, https://jira.gitlab-twin.example/browse/EPIC-20405, https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=9590932239",
+    "dump": "after agreed agreement among another asked available bandwidth because broad broader capacity catch change chaos-testing cluster confluence consistency covering covers dashboard database declined deliberately direction draft effort elects engineering engineering-projects--9590932239 epic-20405--179860155 exhaustion failover failure failures families finding first first-class framework gitaly gitaly-7123--186407437 gitlab handbook heals implements improved instance issue issues linear linked lists maintainer maintainers marks names narrower needed network outdated partition partitions passed people person points praefect primary primary-partition progress projects proposed proposes quorum reported request resource review reviewer reviewers scenario scenarios scope seven single solution status stays still taken teams testing things those transaction undecided under until waits which wider workload write\n\nhttps://jira.gitlab-twin.example/browse/GITALY-7123\nhttps://jira.gitlab-twin.example/browse/EPIC-20405\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=9590932239\nhttps://github.com/gitlab-org/gitaly/pull/9382\nhttps://github.com/gitlab-org/gitaly/pull/9242\nhttps://github.com/gitlab-org/gitaly/pull/8560"
+  }
+}

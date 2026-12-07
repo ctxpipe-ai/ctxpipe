@@ -1,0 +1,47 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "gitlab-v1"
+snapshot = "2026-10-15T00:00:00Z"
+family = "T5"
+split = "holdout"
+base_time = "2026-11-13T11:08:06Z"
+sources_needed = ["jira", "tracker:charts-gitlab", "wiki"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 0
+repos = ["gitlab-org/charts-gitlab"]
+gold_context = [
+  "linear/teams/EPIC/issues/epic-13532--146265453.md",
+  "confluence/HB/page--1530523990/page--3304936074/routing-git-over-ssh-requests--4368710587.md",
+  "github/pulls/gitlab-org/charts-gitlab/5111--493969344.md",
+  "linear/teams/CHARTS/issues/charts-6541--192328547.md",
+]
+gold_urls = [
+  "https://jira.gitlab-twin.example/browse/EPIC-13532",
+  "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=4368710587",
+  "https://github.com/gitlab-org/charts-gitlab/pull/5111",
+  "https://jira.gitlab-twin.example/browse/CHARTS-6541",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://gitlab.com/gitlab-org/charts/gitlab/-/work_items/6759"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"
