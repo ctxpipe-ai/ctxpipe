@@ -80,20 +80,29 @@ export function ConsentPage() {
     setError(null)
     setIsSubmitting(accept ? "allow" : "deny")
 
-    const { data, error: requestError } = await authClient.oauth2.consent({
-      accept,
-      // Send exactly what the user allowed. Never fall back to the request:
-      // it can hold ctxpipe:write that the user did not tick.
-      scope: accept ? allowedScopes.join(" ") : undefined,
-      fetchOptions: {
-        throw: false,
-        // The grant reaches exactly these orgs; the backend checks each one.
-        headers:
-          accept && organizationIds.length > 0
-            ? { "x-ctxpipe-oauth-organization": organizationIds.join(",") }
-            : undefined,
-      },
-    })
+    let reply
+    try {
+      reply = await authClient.oauth2.consent({
+        accept,
+        // Send exactly what the user allowed. Never fall back to the request:
+        // it can hold ctxpipe:write that the user did not tick.
+        scope: accept ? allowedScopes.join(" ") : undefined,
+        fetchOptions: {
+          throw: false,
+          // The grant reaches exactly these orgs; the backend checks each one.
+          headers:
+            accept && organizationIds.length > 0
+              ? { "x-ctxpipe-oauth-organization": organizationIds.join(",") }
+              : undefined,
+        },
+      })
+    } catch {
+      // A network failure rejects; the person can try again.
+      setError("Could not reach ctxpipe. Try again.")
+      setIsSubmitting(null)
+      return
+    }
+    const { data, error: requestError } = reply
 
     if (requestError) {
       setError(requestError.message ?? "Authorization failed")
