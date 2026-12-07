@@ -45,6 +45,7 @@ import json
 import re
 import shutil
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -187,6 +188,17 @@ class Puller:
         self.out = Path(out)
         self.client = Client(self.out / "raw" / "http", budget)
         self.errors = []
+        self.lock = threading.Lock()  # for add_unavailable: the closure runs in threads
+
+    def add_unavailable(self, keys):
+        """Add keys to `unavailable`. The file is replaced whole, so a step that
+        the loop kills during the write leaves the old file, not a cut one."""
+        with self.lock:
+            target = unavailable_file(self.out)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = target.with_suffix(".part")
+            part.write_text(json.dumps(sorted(keys | unavailable(self.out)), indent=1))
+            part.replace(target)
 
     def query(self, text, fresh=False, **variables):
         body = self.client.graphql(text, fresh, **variables)
@@ -350,6 +362,7 @@ def missing_references(out, scope):
         have.add((kind, home, int(node["iid"])))
         if not node.get("closure") and node["updatedAt"] > scope["T"]:
             texts.append(("\n".join(texts_of(node)), home, kind == "epic"))
+    have |= unavailable(out)
     scoped = {p["path"] for p in scope["projects"]}
     wanted = collections.defaultdict(set)
     for text, home, is_group in texts:
@@ -373,23 +386,48 @@ def pull_closure(puller, scope):
             jobs.append((kind, path, [str(n) for n in numbers[start : start + size]]))
     print("closure:", {f"{k} {p}": len(n) for (k, p), n in wanted.items()}, flush=True)
 
+    def save_mr(path, node):
+        # A reference does not bring back a merge request that the scope leaves out.
+        if login(node) != scope["exclude_author"]:
+            puller.merge_request(path, node, closure=True, light=light_closure(node, scope["T"]))
+
+    def save_work_item(path, node):
+        puller.work_item(node, closure=True, light=light_closure(node, scope["T"]))
+
     def run(job):
         kind, path, iids = job
         try:
-            if kind == "mr":
-                for node in dig(puller.query(MERGE_REQUESTS_BY_IID, path=path, iids=iids), "project", "mergeRequests")["nodes"]:
-                    # A reference does not bring back a merge request that the scope leaves out.
-                    if login(node) != scope["exclude_author"]:
-                        puller.merge_request(path, node, closure=True, light=light_closure(node, scope["T"]))
-            else:
-                text, root = (GROUP_WORK_ITEMS_BY_IID, "group") if kind == "epic" else (PROJECT_WORK_ITEMS_BY_IID, "project")
-                for node in dig(puller.query(text, path=path, iids=iids), root, "workItems")["nodes"]:
-                    puller.work_item(node, closure=True, light=light_closure(node, scope["T"]))
+            text, root, field, save = {
+                "mr": (MERGE_REQUESTS_BY_IID, "project", "mergeRequests", save_mr),
+                "epic": (GROUP_WORK_ITEMS_BY_IID, "group", "workItems", save_work_item),
+                "issue": (PROJECT_WORK_ITEMS_BY_IID, "project", "workItems", save_work_item),
+            }[kind]
+            holder = puller.query(text, path=path, iids=iids)[root]
+            # No project or group (null): the anonymous reader does not see it, or it is gone.
+            nodes = holder[field]["nodes"] if holder else []
+            missing = set(iids) - {node["iid"] for node in nodes}
+            if missing:
+                puller.add_unavailable({(kind, path, int(iid)) for iid in missing})
+            for node in nodes:
+                save(path, node)
         except Exception as error:
             puller.errors.append((job, error))
             print("error", job, error, file=sys.stderr, flush=True)
 
     return jobs, run
+
+
+def unavailable_file(out):
+    return Path(out) / "raw" / "unavailable.json"
+
+
+def unavailable(out):
+    """The linked items that the closure asked for and GitLab did not give to
+    the anonymous reader (gone, moved, or hidden): {(kind, path, iid)}. The
+    closure does not ask for them again; the pull has no record of them, so no
+    gold comes from them."""
+    path = unavailable_file(out)
+    return {tuple(key) for key in json.loads(path.read_text())} if path.exists() else set()
 
 
 def jobs_of(scope):
@@ -873,7 +911,10 @@ def freeze(out, T, names):
         target = out / "raw" / "frozen" / path.relative_to(items)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(frozen, indent=1))
+    for _, path, _ in unavailable(out):
+        counts[f"unavailable linked items: {path}"] += 1
     report = dict(sorted(counts.items()))
+    (out / "raw" / "frozen").mkdir(parents=True, exist_ok=True)
     (out / "raw" / "frozen" / "report.json").write_text(json.dumps(report, indent=1))
     return report
 
