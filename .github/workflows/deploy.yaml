@@ -417,9 +417,10 @@ jobs:
   # Syncs the Claude plugin (plugins/ctxpipe) to the read-only mirror
   # ctxpipe-ai/claude-plugin, which the Claude plugin directory tracks: the
   # directory refuses a repository whose archive is larger than 50 MiB, and
-  # the archive of this repository is larger. The token of the publisher App
-  # can write only to the mirror, and only main can read its key
-  # (workbench-main). The script writes a commit only when the plugin changed.
+  # the archive of this repository is larger. PLUGIN_MIRROR_TOKEN is a
+  # fine-grained token that can write only the contents of the mirror, and
+  # only main can read it (workbench-main). The script writes a commit only
+  # when the plugin changed.
   plugin_mirror:
     timeout-minutes: 5
     name: Sync the Claude plugin mirror
@@ -433,18 +434,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Get a token for the mirror
-        id: mirror-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.PLUGIN_PUBLISHER_CLIENT_ID }}
-          private-key: ${{ secrets.PLUGIN_PUBLISHER_PRIVATE_KEY }}
-          owner: ctxpipe-ai
-          repositories: claude-plugin
-          permission-contents: write
       - name: Sync the plugin to the mirror
         env:
-          GH_TOKEN: ${{ steps.mirror-token.outputs.token }}
+          GH_TOKEN: ${{ secrets.PLUGIN_MIRROR_TOKEN }}
         run: node scripts/ci/sync-plugin-mirror.mjs
 
   release:

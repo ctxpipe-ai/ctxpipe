@@ -108,7 +108,7 @@ const checkSecrets = /(?<![\w./-])secrets\s*\.\s*(MODEL_PROVIDER_API_KEY)\b/
 // manager; the check reads each one to keep that true.
 const reviewedScripts = new Set([
   "scripts/ci/nightly.mjs",
-  // Calls only the GitHub REST API with the token of the plugin publisher.
+  // Calls only the GitHub REST API with the token of the plugin mirror.
   "scripts/ci/sync-plugin-mirror.mjs",
 ])
 
