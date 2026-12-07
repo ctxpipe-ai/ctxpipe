@@ -53,7 +53,10 @@ export async function syncPluginMirror({
     .split("\0")
     .filter(Boolean)
     .map((line) => {
-      const [info, path] = line.split("\t")
+      // A path can hold a tab: only the first tab ends the info part.
+      const tab = line.indexOf("\t")
+      const info = line.slice(0, tab)
+      const path = line.slice(tab + 1)
       const [mode, type, blob] = info.split(" ")
       if (type !== "blob")
         throw new Error(`${path} is a ${type}, not a file: the mirror holds files only.`)

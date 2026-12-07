@@ -218,3 +218,15 @@ test("a symlink is synced as its link text, not as the file it points to", async
     false,
   )
 })
+
+test("a file name with a tab keeps its whole name in the mirror", async () => {
+  const { dir, git } = checkout()
+  writeFileSync(join(dir, "plugins/ctxpipe/a\tb.md"), "tab\n")
+  git("add", "-A")
+  git("commit", "-q", "-m", "tab")
+  const mirrorRepo = fakeMirror()
+  await syncPluginMirror({ root: dir, token, mirror, api })
+
+  assert.deepEqual(mirrorRepo.files()["a\tb.md"], { mode: "100644", text: "tab\n" })
+  assert.equal("a" in mirrorRepo.files(), false)
+})
