@@ -8,7 +8,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | --- | --- |
 | `tasks/<twin>/<id>/` | One Harbor task for each question (see [The task format](#the-task-format)). |
 | `arms.json` | The twins, the arms, the neutral preamble, the models with their list prices, the spend cap of each run and the server reserve of an arm. |
-| `corpus.py` | Builds the B1+ corpus of a twin as plain files, also at a scale size. |
+| `corpus.py` | Builds the B1+ corpus of a twin as plain files, also at a scale size. It fetches a repository from GitHub, or from the clone URL in the store of the twin (`repos.json`, field `gitlab`) when the code is not on GitHub. `corpus_test.py` tests it (`python3 -m unittest corpus_test`). |
 | `distractors.json` | The pinned distractor repositories of the scale sweep. |
 | `run.py` | Runs each task × arm × model × trial as a Harbor job, at most four at a time, stops before the spend cap, resumes from `runs.jsonl`, reuses cached baseline runs, runs a generation, and checks that each Claude call used the Anthropic BYOK key. |
 | `model-gateway.yaml` | The model gateway of each run: a Compose service that holds the model key, sends each Claude request only to Anthropic, and stops the run at its cap. |
