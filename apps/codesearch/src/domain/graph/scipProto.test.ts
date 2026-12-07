@@ -319,4 +319,25 @@ describe("SCIP protobuf helpers", () => {
       }),
     ])
   })
+
+  it("keeps the prefixed documents that fit in the read limit, in order", () => {
+    const shard = Buffer.concat(
+      Array.from({ length: 100 }, (_, at) => definitionsDocument(`${at}`, 0)),
+    )
+    const prefix = "p".repeat(1024)
+    // The input holds 100 short paths; the output holds 9 long ones.
+    const fileBytes = 9 * 1040
+
+    const prefixed = prefixScipDocumentPaths(shard, prefix, {
+      ...SCIP_LIMITS,
+      fileBytes,
+    })
+
+    expect(prefixed.byteLength).toBeLessThanOrEqual(fileBytes)
+    expect(
+      decodeScipIndex(prefixed).documents?.map(
+        (document) => (document as { relativePath: string }).relativePath,
+      ),
+    ).toEqual(Array.from({ length: 9 }, (_, at) => `${prefix}/${at}`))
+  })
 })

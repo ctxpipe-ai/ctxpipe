@@ -106,15 +106,24 @@ export function* scipIndexFields(
  * other bytes as they are. rust-analyzer writes the paths relative to the
  * root that it indexes, not to the checkout. Like the merge, it drops each
  * entry that `checkedScipFields` drops, and it copies the kept bytes in
- * parts, with no list of the fields of a document.
+ * parts, with no list of the fields of a document. The prefix makes the
+ * output larger than the input, so it keeps the fields that fit in
+ * `limits.fileBytes` on the output, in order, and drops the rest.
  */
 export function prefixScipDocumentPaths(
   bytes: Uint8Array,
   prefix: string,
+  /** Only a test sets other limits. */
+  limits: typeof SCIP_LIMITS = SCIP_LIMITS,
 ): Uint8Array {
   const chunks: Buffer[] = []
   const parts: Uint8Array[] = []
-  for (const { field, raw, body, dropped } of checkedScipFields(bytes)) {
+  let outputBytes = 0
+  for (const { field, raw, body, dropped } of checkedScipFields(
+    bytes,
+    undefined,
+    limits,
+  )) {
     if (dropped) continue
     let part = raw
     if (field === 2 && body) {
@@ -138,6 +147,8 @@ export function prefixScipDocumentPaths(
         break
       }
     }
+    outputBytes += part.byteLength
+    if (outputBytes > limits.fileBytes) break
     parts.push(part)
     if (parts.length >= 4096) {
       chunks.push(Buffer.concat(parts))
