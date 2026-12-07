@@ -1,6 +1,6 @@
 import { type InferPageType, loader } from "fumadocs-core/source"
 
-import { docs } from "@/.source"
+import { docs } from "@/.source/server"
 
 const mdxSource = docs.toFumadocsSource()
 
