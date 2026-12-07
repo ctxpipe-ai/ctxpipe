@@ -25,7 +25,7 @@ import {
 } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
-import { startGitHttpServer } from "../test/gitHttpServer.js"
+import { redirectToDotGit, startGitHttpServer } from "../test/gitHttpServer.js"
 
 // config/paths.js reads these variables when it loads.
 const { cacheRoot } = await vi.hoisted(async () => {
@@ -304,15 +304,9 @@ describe("POST /{repoId}/resolve-ref", () => {
       remoteDir,
       join(remoteRoot, "team", "app.git"),
     )
-    // As gitlab.com: a path with no `.git` gets a 301 to the path with `.git`.
-    server = await startGitHttpServer(remoteRoot, (request, response) => {
-      if (!request.url?.startsWith("/team/app/")) return false
-      response.writeHead(301, {
-        location: request.url.replace("/team/app/", "/team/app.git/"),
-      })
-      response.end()
-      return true
-    })
+    server = await startGitHttpServer(remoteRoot, (request, response) =>
+      redirectToDotGit("/team/app", request, response),
+    )
   })
 
   beforeEach(() => {

@@ -782,15 +782,15 @@ export async function phaseCloneCheckout(
   params: { targetHash?: string; fromHash?: string },
 ): Promise<CloneCheckoutResult> {
   const writeStep = monotonicWriteStep(ctx)
-  // A repository with no GitHub token and no checked plain git remote is
-  // refused here, before any git command.
   const repository = {
     gitUrl: ctx.repoGitUrl,
     githubToken: ctx.githubToken,
     plainGit: ctx.plainGit,
   }
 
-  // Fetches and worktree changes of one shared clone run one at a time.
+  // `withRepositoryGitRemote` refuses a repository with no GitHub token and
+  // no checked plain git remote before any git command. Fetches and worktree
+  // changes of one shared clone run one at a time.
   return withRepositoryGitRemote(repository, (remote) =>
     withSharedClone(
       ctx.sharedClonePath,

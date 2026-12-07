@@ -146,6 +146,15 @@ export function repositoryGitRemote(input: {
 }
 
 /**
+ * Whether a git command failed because the HTTP remote answered with a
+ * redirect, which codesearch never follows: git then fails with "The
+ * requested URL returned error: 301" (or 302, 303, 307, 308).
+ */
+function isGitHttpRedirect(error: unknown): boolean {
+  return /returned error: 30[12378]\b/.test(String(error))
+}
+
+/**
  * Runs `read` with the remote of a repository ({@link repositoryGitRemote}).
  * The backend stores a repository URL with no `.git`, and a host such as
  * gitlab.com answers that path with a redirect to the path with `.git`.
@@ -163,7 +172,7 @@ export async function withRepositoryGitRemote<T>(
   } catch (error) {
     const plainGit = input.plainGit
     if (!plainGit || !URL.canParse(plainGit.url)) throw error
-    if (!/returned error: 30[12378]\b/.test(String(error))) throw error
+    if (!isGitHttpRedirect(error)) throw error
     const url = new URL(plainGit.url)
     const path = url.pathname.replace(/\/+$/, "")
     if (/\.git$/i.test(path)) throw error

@@ -21,6 +21,7 @@ import {
   bareRepository,
   type GitHttpRequest,
   git,
+  redirectToDotGit,
   startGitHttpServer,
 } from "../../test/gitHttpServer.js"
 import { usePlainGitLimits } from "../../utils/git.js"
@@ -56,15 +57,7 @@ beforeAll(async () => {
   )
   const elsewherePort = (elsewhere.address() as AddressInfo).port
   server = await startGitHttpServer(repos, (request, response) => {
-    // As gitlab.com: a repository path with no `.git` gets a 301 to the
-    // same path with `.git`, on the same host.
-    if (request.url?.startsWith("/team/app/")) {
-      response.writeHead(301, {
-        location: request.url.replace("/team/app/", "/team/app.git/"),
-      })
-      response.end()
-      return true
-    }
+    if (redirectToDotGit("/team/app", request, response)) return true
     // A path with no `.git` that redirects to another address.
     if (request.url?.startsWith("/team/gone/")) {
       response.writeHead(302, {
