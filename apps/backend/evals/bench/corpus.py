@@ -98,6 +98,18 @@ def view_of(twin, size=None):
     return CACHE / "views" / f"r{len(content['repositories'])}-{digest}", content
 
 
+def clone_urls(twin):
+    """{owner/name: clone URL} of the repositories of a translated twin that
+    are not on GitHub: its store keeps them (repos.json, field `gitlab`)."""
+    urls = {}
+    repos_json = Path(twin.get("store", "")).expanduser() / "repos.json"
+    if twin.get("store") and repos_json.exists():
+        for repo in json.loads(repos_json.read_text()):
+            if repo.get("gitlab"):
+                urls[repo["fullName"]] = repo["gitlab"]
+    return urls
+
+
 def build(twin, size=None):
     """The corpus folder of the twin at this size; build it when it is missing."""
     view, content = view_of(twin, size)
@@ -109,14 +121,7 @@ def build(twin, size=None):
     names = [r["source"].split("/")[1] for r in repos]
     if len(set(names)) != len(names):
         raise SystemExit("two repositories have the same name")
-    # A translated twin keeps the clone URL of each repository in its store
-    # (repos.json, field `gitlab`): the GitLab code is not on GitHub.
-    urls = {}
-    repos_json = Path(twin.get("store", "")).expanduser() / "repos.json"
-    if twin.get("store") and repos_json.exists():
-        for repo in json.loads(repos_json.read_text()):
-            if repo.get("gitlab"):
-                urls[repo["fullName"]] = repo["gitlab"]
+    urls = clone_urls(twin)
     for repo, name in zip(repos, names):
         print(f"repo {repo['source']}@{repo['sha'][:8]}", flush=True)
         link_tree(fetch(repo["source"], repo["sha"], url=urls.get(repo["source"])), tmp / "repos" / name)

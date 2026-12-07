@@ -50,6 +50,19 @@ class CorpusTest(unittest.TestCase):
                 view = corpus.build(twin)
             self.assertEqual((view / "repos" / "code" / "main.go").read_text(), "package main\n")
 
+    def test_the_preamble_names_the_remote_that_the_workspace_links(self):
+        # The ctx arm passes this URL in excludeRepositories: it must be the
+        # URL of the Workspace, gitlab.com for a GitLab repository.
+        import run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "store"
+            store.mkdir()
+            (store / "repos.json").write_text(json.dumps([{"fullName": "gitlab-org/charts-gitlab", "url": "https://github.com/gitlab-org/charts-gitlab", "gitlab": "https://gitlab.com/gitlab-org/charts/gitlab", "commit": "abc"}]))
+            sentence = run.checkout([("gitlab-org/charts-gitlab", "charts-gitlab"), ("example-org/code", "code")], {"store": str(store)})
+        self.assertIn("https://gitlab.com/gitlab-org/charts/gitlab in /app/org/repos/charts-gitlab", sentence)
+        self.assertIn("https://github.com/example-org/code in /app/org/repos/code", sentence)
+
 
 if __name__ == "__main__":
     unittest.main()

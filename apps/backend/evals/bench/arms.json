@@ -172,7 +172,7 @@
       "plan": "../knowledge/fixtures/orgbench-gitlab-v1.plan.json",
       "context": {
         "repo": "ctxpipe-ai/orgbench-gitlab-context",
-        "sha": "7ec0448f81074e6070da5db25448d7177032394b",
+        "sha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",
         "paths": ["github", "linear", "confluence"]
       },
       "store": "~/.cache/ctxpipe-bench/gitlab/store",
@@ -181,7 +181,7 @@
       "ctxWorkspace": "gitlab",
       "codesearchPort": 7700,
       "codesearchImage": "ctxpipe-bench-codesearch:main-6c16329ed",
-      "workspaceSha": "7ec0448f81074e6070da5db25448d7177032394b",
+      "workspaceSha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",
       "where": {
         "tools": "{checkout} The merge requests of the organization are on GitHub (owner gitlab-org), as pull requests: use the GitHub MCP tools. Its issues and epics are in Jira (one project for each repository, and one for the epics of each group), and its handbook, with the architecture design documents, is in Confluence (space HB): use the Atlassian MCP tools.",
         "ctx": "{checkout} The merge requests, the issues and epics (in the Linear shape), the handbook pages and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."

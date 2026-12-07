@@ -138,9 +138,11 @@ def task_repos(task_dir):
     return [(repo, repo.split("/")[1]) for repo in task_config(task_dir)["metadata"]["repos"]]
 
 
-def checkout(repos):
-    """The sentence that names the checkout of each repository of the question, with its git remote."""
-    places = ", ".join(f"https://github.com/{repo} in /app/org/repos/{name}" for repo, name in repos)
+def checkout(repos, twin):
+    """The sentence that names the checkout of each repository of the question, with its git remote:
+    the URL that the Workspace links (excludeRepositories matches it), gitlab.com for the GitLab twin."""
+    urls = corpus.clone_urls(twin)
+    places = ", ".join(f"{urls.get(repo, f'https://github.com/{repo}')} in /app/org/repos/{name}" for repo, name in repos)
     return f"The repositories of the question are checked out at the snapshot commit: {places}."
 
 
@@ -148,7 +150,7 @@ def preamble(config, twin, arm, arm_name, repos):
     # A twin can give an arm its own sources text (`where` of the twin). A
     # build of a generation (`ctx:kept`, `ctx:c1`) is its arm (`ctx`).
     where = twin.get("where", {}).get(arm_name.split(":")[0], arm["where"])
-    where = where.format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"], checkout=checkout(repos))
+    where = where.format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"], checkout=checkout(repos, twin))
     return config["preamble"].format(about=twin["about"], where=where)
 
 
