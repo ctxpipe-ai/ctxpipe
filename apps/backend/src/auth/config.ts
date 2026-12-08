@@ -42,6 +42,7 @@ import {
   earlyAccessKeys,
   earlyAccessUserCreateBefore,
   guardEmailSignUp,
+  keepGoogleHostedDomain,
   limitOrganizationsPerUser,
 } from "./early-access.js"
 import { githubOAuthUrls } from "./github-oauth-urls.js"
@@ -369,6 +370,8 @@ export function createBetterAuth() {
           ? {
               clientId: env.GOOGLE_CLIENT_ID,
               clientSecret: env.GOOGLE_CLIENT_SECRET,
+              // The early-access gate lets the team's Workspace accounts in.
+              mapProfileToUser: inviteKeys ? keepGoogleHostedDomain : undefined,
             }
           : undefined,
       microsoft:
