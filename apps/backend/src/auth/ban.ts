@@ -123,7 +123,11 @@ export async function isOrgApiKeyMakerBanned(
 }
 
 /** The organization API keys that the user made, of one organization or all. */
-function orgApiKeysMadeBy(db: Db, userId: string, organizationId?: string) {
+export function orgApiKeysMadeBy(
+  db: Db,
+  userId: string,
+  organizationId?: string,
+) {
   return db
     .select({ id: orgApiKeyCreators.apiKeyId })
     .from(orgApiKeyCreators)

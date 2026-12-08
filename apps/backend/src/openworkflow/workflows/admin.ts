@@ -5,13 +5,11 @@ import { type AdminRequest, adminRequest } from "../../domain/admin-request.js"
 import {
   AdminRefusal,
   deleteOrganization,
-  deleteSoleMemberOrganization,
-  deleteUser,
-  fenceUserDeletion,
   organizationExists,
   removeMember,
   setMemberRole,
 } from "../../domain/organization-admin.js"
+import { deleteUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { isKnownOrgFeature, setOrgFeature } from "../../models/org-features.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 
@@ -178,11 +176,12 @@ export const adminDeleteOrganization = defineAdminWorkflow(
 )
 
 /**
- * Delete a user: for test clean-up and erasure requests (CTX-1990). The
- * first step bans the user, so that nobody can join an organization of the
- * user while the job runs. Each organization where the user is the only
- * member is purged first, as `admin.delete-organization` purges one. An
- * organization with other members stays, and must keep an owner.
+ * Delete a user: for test clean-up and erasure requests (CTX-1990). The first
+ * step bans the user and marks each organization where the user is the only
+ * member, so that nobody can join it. The job deletes each of these
+ * organizations as `admin.delete-organization` deletes one. Then it deletes
+ * the user. An organization with other members stays, and it must keep an
+ * owner.
  */
 export const adminDeleteUser = defineAdminWorkflow(
   "admin.delete-user",
@@ -193,9 +192,11 @@ export const adminDeleteUser = defineAdminWorkflow(
     const plan = await run("fence", () => fenceUserDeletion(userId))
     if (!plan) throw new AdminRefusal(`User ${userId} not found`)
     for (const organizationId of plan.soleMemberOrganizationIds)
-      await run(`delete-organization-${organizationId}`, () =>
-        deleteSoleMemberOrganization(organizationId, userId),
-      )
+      await run(`delete-organization-${organizationId}`, async () => {
+        // Gone: a run that goes on after a crash.
+        if (await organizationExists(organizationId))
+          await deleteOrganization(organizationId)
+      })
     await run("delete", () => deleteUser(userId, plan.sharedOrganizationIds))
     return {
       ok: true as const,

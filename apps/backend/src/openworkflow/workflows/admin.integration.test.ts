@@ -20,11 +20,8 @@ import {
   users,
 } from "../../db/schema/auth.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
-import {
-  deleteSoleMemberOrganization,
-  fenceUserDeletion,
-  organizationExists,
-} from "../../domain/organization-admin.js"
+import { organizationExists } from "../../domain/organization-admin.js"
+import { fenceUserDeletion } from "../../domain/user-admin.js"
 import { generateObjectId } from "../../lib/id.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
@@ -621,7 +618,7 @@ describe("admin.delete-user", () => {
     expect(await organizationExists(organizationId)).toBe(false)
   })
 
-  it("keeps a shared organization and disables the keys the user made", async () => {
+  it("keeps a shared organization, and deletes the keys that the user made", async () => {
     const userId = await insertUser()
     await getSystemDb()
       .insert(members)
@@ -648,7 +645,8 @@ describe("admin.delete-user", () => {
     ).toEqual({ ok: true, userId, deletedOrganizationIds: [] })
     expect(await remains(userId)).toEqual(gone)
     expect(await organizationExists(seed.orgId)).toBe(true)
-    expect(await keyEnabled(keyId)).toBe(false)
+    // The key that the user made is deleted: the user can enable it no more.
+    expect(await keyEnabled(keyId)).toBeUndefined()
     expect(await invitationExists(invitationId)).toBe(false)
     expect(
       await getSystemDb()
@@ -658,38 +656,33 @@ describe("admin.delete-user", () => {
     ).toEqual([{ id: ownerMemberId }])
   })
 
-  it("fences the user first, and keeps an organization that someone joined after the plan", async () => {
+  it("fences the user first: a ban, and no new member of an organization to delete", async () => {
     const userId = await insertUser()
     const organizationId = await insertOrganization([[userId, "owner"]])
-    const invitationId = await insertInvitation(
-      organizationId,
-      `invited-${randomUUID()}@example.com`,
-    )
     try {
       expect(await fenceUserDeletion(userId)).toEqual({
         soleMemberOrganizationIds: [organizationId],
         sharedOrganizationIds: [],
       })
-      // Nobody can add a member: the only member is banned, with no session,
-      // and no invitation into the organization is left.
       expect(await isBanned(userId)).toBe(true)
       expect(await remains(userId)).toMatchObject({ sessions: [] })
-      expect(await invitationExists(invitationId)).toBe(false)
-      // A member who joined after the plan, as before the fence: the purge
-      // refuses, and the organization stays.
-      await getSystemDb()
-        .insert(members)
-        .values({
-          id: generateObjectId("mbr"),
-          organizationId,
-          userId: seed.userId,
-          role: "member",
-          createdAt: new Date(),
-        })
+      // A join after the fence, as an invitation accepted late: the
+      // database refuses it.
       await expect(
-        deleteSoleMemberOrganization(organizationId, userId),
-      ).rejects.toThrow(/has other members now/)
-      expect(await organizationExists(organizationId)).toBe(true)
+        getSystemDb()
+          .insert(members)
+          .values({
+            id: generateObjectId("mbr"),
+            organizationId,
+            userId: seed.userId,
+            role: "member",
+            createdAt: new Date(),
+          }),
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({
+          message: expect.stringMatching(/is being deleted/),
+        }),
+      })
     } finally {
       await getSystemDb()
         .delete(organizations)

@@ -77,6 +77,25 @@ function createApp() {
   return { app, baseUrl: env.AUTH_BASE_URL.replace(/\/$/, "") }
 }
 
+/** Run an operator job in the test process, each step at once. */
+function runAdminJob(
+  job: typeof adminBanUser | typeof adminDeleteUser,
+  params: Record<string, unknown>,
+) {
+  return job.fn({
+    // The job checks its input with its own schema.
+    input: {
+      requestId: randomUUID(),
+      requestedBy: { kind: "operator", email: "operator@example.com" },
+      approvedBy: "approver@example.com",
+      params,
+    } as never,
+    step: { run: (_: unknown, work: () => unknown) => work() } as never,
+    version: null,
+    run: { id: `run_${randomUUID()}` } as never,
+  })
+}
+
 describe("a ban (Postgres)", () => {
   let seed: SeededOrg
   let app: Hono<AppEnv>
@@ -424,17 +443,7 @@ describe("a ban (Postgres)", () => {
     for (const transport of offline)
       expect((await transport()).status, "user info").toBe(200)
 
-    await adminBanUser.fn({
-      input: {
-        requestId: randomUUID(),
-        requestedBy: { kind: "operator", email: "operator@example.com" },
-        approvedBy: "approver@example.com",
-        params: { userId: seed.userId, reason: "Test ban" },
-      },
-      step: { run: (_: unknown, work: () => unknown) => work() } as never,
-      version: null,
-      run: { id: "run_ban_test" } as never,
-    })
+    await runAdminJob(adminBanUser, { userId: seed.userId, reason: "Test ban" })
     const db = getSystemDb()
     expect(
       await db.select().from(sessions).where(eq(sessions.userId, seed.userId)),
@@ -571,17 +580,7 @@ describe("a ban (Postgres)", () => {
 
     // The organization keeps no member, so the job deletes no organization.
     await getSystemDb().delete(members).where(eq(members.userId, seed.userId))
-    await adminDeleteUser.fn({
-      input: {
-        requestId: randomUUID(),
-        requestedBy: { kind: "operator", email: "operator@example.com" },
-        approvedBy: "approver@example.com",
-        params: { userId: seed.userId },
-      },
-      step: { run: (_: unknown, work: () => unknown) => work() } as never,
-      version: null,
-      run: { id: "run_delete_test" } as never,
-    })
+    await runAdminJob(adminDeleteUser, { userId: seed.userId })
     expect(await introspect()).toEqual({ active: false })
     // Better Auth's user info finds no user and refuses (400).
     for (const transport of userInfoTransports(`Bearer ${sessionless}`))
