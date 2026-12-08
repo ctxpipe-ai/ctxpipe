@@ -1,5 +1,6 @@
 import { createPublicKey, type KeyObject, verify } from "node:crypto"
 
+import { defineRequestState } from "@better-auth/core/context"
 import type { GenericEndpointContext } from "better-auth"
 import { APIError } from "better-auth/api"
 import { and, eq, gt, sql } from "drizzle-orm"
@@ -10,6 +11,7 @@ import {
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
   EARLY_ACCESS_REQUIRED,
   EARLY_ACCESS_REQUIRED_MESSAGE,
+  EARLY_ACCESS_STAFF_EMAIL_DOMAIN,
 } from "../../../../shared/early-access.js"
 import { getSystemDb } from "../db/client.js"
 import { invitations, members, users } from "../db/schema/auth.js"
@@ -21,8 +23,9 @@ import { generateObjectId } from "../lib/id.js"
  * The early-access gate of hosted ctxpipe (CTX-1989). The CRM of the ctxpipe
  * team signs each invite link with Ed25519; the app holds only the public
  * keys, in `EARLY_ACCESS_INVITE_PUBLIC_KEYS`. When that variable is set, a new
- * account needs a valid invite that no account used yet, or a pending
- * organization invitation for its email. Each other sign-up is refused with
+ * account needs a valid invite that no account used yet, a pending
+ * organization invitation for its email, or a staff address of the Google
+ * Workspace of the ctxpipe team (CTX-2009). Each other sign-up is refused with
  * `EARLY_ACCESS_REQUIRED` and goes to the CRM as `app-waitlist`. Each user can
  * then also create one organization. Without the variable (self-host,
  * previews, local) nothing here runs.
@@ -150,21 +153,59 @@ async function addToWaitlist(email: string, name: string | undefined) {
 }
 
 /**
- * `databaseHooks.user.create.before`, for every way that makes a user. A valid,
- * unused invite in the cookie makes the account and is used up: the insert of
- * its redemption, with the id that the user gets, is the one that wins. Else a
- * pending organization invitation for the email lets the user in. Else the
- * hook refuses. The OAuth callback is a page load, so there the refusal sends
- * the browser to the waitlist page; elsewhere it is the error
- * `EARLY_ACCESS_REQUIRED`. The dashboard of Better Auth's infra plugin
- * (`/dash/*`) checks its admin itself and is not gated.
+ * The `hd` claim of the Google ID token of this request: the Workspace domain
+ * that manages the account. A personal Google account has none. Better Auth
+ * keeps the state for one request only, so nothing goes on the user.
+ */
+const googleHostedDomain = defineRequestState<string | undefined>(
+  () => undefined,
+)
+
+/**
+ * Google's `mapProfileToUser` while the gate is on. It keeps the `hd` claim
+ * for the user hook of the same callback, and changes no field of the user.
+ * Better Auth got the ID token from Google in its own code exchange; the `hd`
+ * parameter of the sign-in URL is only a hint, and it is not read.
+ */
+export async function keepGoogleHostedDomain(profile: {
+  hd?: string
+}): Promise<Record<string, never>> {
+  await googleHostedDomain.set(profile.hd)
+  return {}
+}
+
+/**
+ * `databaseHooks.user.create.before`, for every way that makes a user. A staff
+ * address (`EARLY_ACCESS_STAFF_EMAIL_DOMAIN`) from the Google callback, that
+ * Google verified and that the Workspace of that domain manages, makes the
+ * account, and uses no invite. Else a valid, unused invite in the cookie makes
+ * the account and is used up: the insert of its redemption, with the id that
+ * the user gets, is the one that wins. Else a pending organization invitation
+ * for the email lets the user in. Else the hook refuses. The OAuth callback is
+ * a page load, so there the refusal sends the browser to the waitlist page;
+ * elsewhere it is the error `EARLY_ACCESS_REQUIRED`. The dashboard of Better
+ * Auth's infra plugin (`/dash/*`) checks its admin itself and is not gated.
  */
 export function earlyAccessUserCreateBefore(keys: KeyObject[]) {
   return async (
-    user: { email: string; name?: string | null },
+    user: { email: string; name?: string | null; emailVerified?: boolean },
     ctx: GenericEndpointContext | null,
   ): Promise<{ data: { id: string } } | undefined> => {
     if (ctx?.path?.startsWith("/dash/")) return undefined
+    // Only Google, and only an account of the team's Workspace: an email
+    // sign-up is not proven at creation, a GitHub or personal Google address
+    // can stay verified after its owner leaves, and a Microsoft tenant or
+    // Atlassian sets the claims of its own users. Only the callback: there
+    // the ID token comes from Better Auth's own code exchange with Google.
+    // An ID token that a client sends to `/sign-in/social` needs an invite.
+    if (
+      user.emailVerified === true &&
+      ctx?.path === "/callback/:id" &&
+      ctx.params?.id === "google" &&
+      (await googleHostedDomain.get()) === EARLY_ACCESS_STAFF_EMAIL_DOMAIN &&
+      user.email.toLowerCase().endsWith(`@${EARLY_ACCESS_STAFF_EMAIL_DOMAIN}`)
+    )
+      return undefined
     const inviteId = await usableInvite(ctx?.getCookie(INVITE_COOKIE), keys)
     if (inviteId) {
       const id = generateObjectId("user")

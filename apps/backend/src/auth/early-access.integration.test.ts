@@ -62,7 +62,33 @@ function newEmail(label: string) {
 
 /** The OAuth identity that the msw providers answer with. */
 let oauthEmail = ""
+let oauthVerified = true
+/** The `hd` claim of the Google ID token: the Workspace domain, if any. */
+let googleHd: string | undefined
 let oauthId = 0
+
+/** An ID token as the token endpoint of Google or Microsoft returns it. */
+function idToken(claims: object) {
+  const part = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url")
+  return `${part({ alg: "RS256", typ: "JWT" })}.${part({
+    sub: String(oauthId),
+    email: oauthEmail,
+    email_verified: oauthVerified,
+    name: "Gate Test",
+    iat: Math.floor(Date.now() / 1000),
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    ...claims,
+  })}.c2ln`
+}
+
+/** The addresses of the staff domain that this run used, for the clean-up. */
+const staffEmails: string[] = []
+function staffEmail(domain: string) {
+  const email = `staff-${suffix}-${staffEmails.length}@${domain}`
+  staffEmails.push(email.toLowerCase())
+  return email
+}
 useMswServer(
   http.post("https://github.com/login/oauth/access_token", () =>
     HttpResponse.json({
@@ -85,26 +111,35 @@ useMswServer(
       { email: oauthEmail, primary: true, verified: true, visibility: null },
     ]),
   ),
-  http.post("https://oauth2.googleapis.com/token", () => {
-    const part = (value: object) =>
-      Buffer.from(JSON.stringify(value)).toString("base64url")
-    const idToken = `${part({ alg: "RS256", typ: "JWT" })}.${part({
-      iss: "https://accounts.google.com",
-      aud: "google-client",
-      sub: String(oauthId),
-      email: oauthEmail,
-      email_verified: true,
-      name: "Gate Test",
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + 3600,
-    })}.c2ln`
-    return HttpResponse.json({
+  http.post("https://oauth2.googleapis.com/token", () =>
+    HttpResponse.json({
       access_token: "ya29.test",
       token_type: "Bearer",
       expires_in: 3600,
-      id_token: idToken,
-    })
-  }),
+      id_token: idToken({
+        iss: "https://accounts.google.com",
+        aud: "google-client",
+        hd: googleHd,
+      }),
+    }),
+  ),
+  http.post("https://login.microsoftonline.com/common/oauth2/v2.0/token", () =>
+    HttpResponse.json({
+      access_token: "ms.test",
+      token_type: "Bearer",
+      expires_in: 3600,
+      id_token: idToken({
+        iss: "https://login.microsoftonline.com/gate-tenant/v2.0",
+        aud: "microsoft-client",
+        tid: "gate-tenant",
+        oid: `gate-${oauthId}`,
+      }),
+    }),
+  ),
+  http.get(
+    "https://graph.microsoft.com/v1.0/me/photos/*",
+    () => new HttpResponse(null, { status: 404 }),
+  ),
   // Better Auth dashboard events when a local .env.local enables them.
   http.post(
     "https://dash.better-auth.com/*",
@@ -140,7 +175,7 @@ function signUpEmail(email: string, cookie = "") {
 
 /** The full OAuth round trip of a provider, with the invite cookie when given. */
 async function signUpOAuth(
-  provider: "github" | "google",
+  provider: "github" | "google" | "microsoft",
   email: string,
   cookie = "",
 ) {
@@ -186,6 +221,12 @@ async function expectRefused(response: Response, email: string) {
   expect(await userByEmail(email)).toBeUndefined()
 }
 
+/** An OAuth refusal sends the browser to the waitlist page and makes no user. */
+async function expectOAuthRefused(response: Response, email: string) {
+  expect(response.headers.get("location")).toBe(`${base}/.auth/early-access`)
+  expect(await userByEmail(email.toLowerCase())).toBeUndefined()
+}
+
 async function seedInvitation(email: string, expiresAt: Date) {
   const inviter = `user_gate_${suffix}_${emailCount}`
   const orgId = `org_gate_${suffix}_${emailCount}`
@@ -228,6 +269,8 @@ function stubDeployment(keys: string | undefined) {
   vi.stubEnv("GITHUB_REDIRECT_URI", "")
   vi.stubEnv("GOOGLE_CLIENT_ID", "google-client")
   vi.stubEnv("GOOGLE_CLIENT_SECRET", "google-client-secret")
+  vi.stubEnv("MICROSOFT_CLIENT_ID", "microsoft-client")
+  vi.stubEnv("MICROSOFT_CLIENT_SECRET", "microsoft-client-secret")
   vi.stubEnv("EARLY_ACCESS_INVITE_PUBLIC_KEYS", keys ?? "")
   resetBetterAuthForTests()
 }
@@ -239,7 +282,11 @@ describe("the early-access gate (Postgres)", () => {
     initDb(process.env.DATABASE_URL)
   })
 
-  beforeEach(() => stubDeployment(publicKey))
+  beforeEach(() => {
+    oauthVerified = true
+    googleHd = undefined
+    stubDeployment(publicKey)
+  })
 
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -254,11 +301,20 @@ describe("the early-access gate (Postgres)", () => {
       await getSystemDb()
         .delete(users)
         .where(like(users.email, `%@${emailDomain}`))
+      await getSystemDb().delete(users).where(inArray(users.email, staffEmails))
       // The sign-up rows go with their users.
       await getSystemDb()
         .delete(crmIntakeOutbox)
         .where(
           sql`${crmIntakeOutbox.payload}->>'email' like ${`%@${emailDomain}`}`,
+        )
+      await getSystemDb()
+        .delete(crmIntakeOutbox)
+        .where(
+          inArray(
+            sql<string>`${crmIntakeOutbox.payload}->>'email'`,
+            staffEmails,
+          ),
         )
       if (inviteIds.length > 0)
         await getSystemDb()
@@ -401,10 +457,7 @@ describe("the early-access gate (Postgres)", () => {
       const email = newEmail(`${provider}-waitlist`)
       const response = await signUpOAuth(provider, email)
       expect(response.status).toBe(302)
-      expect(response.headers.get("location")).toBe(
-        `${base}/.auth/early-access`,
-      )
-      expect(await userByEmail(email)).toBeUndefined()
+      await expectOAuthRefused(response, email)
       expect(await outboxRows(email)).toMatchObject([
         { source: "app-waitlist", payload: { email } },
       ])
@@ -416,12 +469,86 @@ describe("the early-access gate (Postgres)", () => {
         (await signUpEmail(newEmail("first"), inviteCookie(token))).status,
       ).toBe(200)
       const email = newEmail(`${provider}-reused`)
-      const response = await signUpOAuth(provider, email, inviteCookie(token))
-      expect(response.headers.get("location")).toBe(
-        `${base}/.auth/early-access`,
+      await expectOAuthRefused(
+        await signUpOAuth(provider, email, inviteCookie(token)),
+        email,
       )
-      expect(await userByEmail(email)).toBeUndefined()
     })
+  })
+
+  describe("a staff address", () => {
+    it("of the team's Google Workspace makes the account, and uses no invite and no waitlist", async () => {
+      googleHd = "ctxpipe.ai"
+      const { id, token } = inviteToken()
+      const email = staffEmail("ctxpipe.ai")
+      const response = await signUpOAuth("google", email, inviteCookie(token))
+      expect(response.status).toBe(302)
+      expect(response.headers.get("location")).toBe(`${base}/onboarding`)
+      expect((await userByEmail(email))?.emailVerified).toBe(true)
+
+      // The invite in the cookie is not used: it still makes an account.
+      expect(
+        await getSystemDb()
+          .select()
+          .from(earlyAccessInviteRedemptions)
+          .where(eq(earlyAccessInviteRedemptions.inviteId, id)),
+      ).toEqual([])
+      expect(
+        (await signUpEmail(newEmail("after-staff"), inviteCookie(token)))
+          .status,
+      ).toBe(200)
+      expect(
+        (await outboxRows(email)).filter((r) => r.source === "app-waitlist"),
+      ).toEqual([])
+    })
+
+    it("in capitals makes the account", async () => {
+      googleHd = "ctxpipe.ai"
+      const email = staffEmail("CTXPIPE.AI")
+      const response = await signUpOAuth("google", email)
+      expect(response.headers.get("location")).toBe(`${base}/onboarding`)
+      expect(await userByEmail(email.toLowerCase())).toBeDefined()
+    })
+
+    it.each([
+      ["no Workspace (a personal Google account)", undefined],
+      ["another Workspace", "example.com"],
+    ])("of a Google account of %s is refused", async (_, hd) => {
+      googleHd = hd
+      const email = staffEmail("ctxpipe.ai")
+      await expectOAuthRefused(await signUpOAuth("google", email), email)
+    })
+
+    it("that Google did not verify is refused", async () => {
+      googleHd = "ctxpipe.ai"
+      oauthVerified = false
+      const email = staffEmail("ctxpipe.ai")
+      await expectOAuthRefused(await signUpOAuth("google", email), email)
+    })
+
+    it("that GitHub verified is refused", async () => {
+      const email = staffEmail("ctxpipe.ai")
+      await expectOAuthRefused(await signUpOAuth("github", email), email)
+    })
+
+    it("that a Microsoft tenant calls verified is refused", async () => {
+      const email = staffEmail("ctxpipe.ai")
+      await expectOAuthRefused(await signUpOAuth("microsoft", email), email)
+    })
+
+    it("in an email sign-up is refused", async () => {
+      const email = staffEmail("ctxpipe.ai")
+      await expectRefused(await signUpEmail(email), email)
+    })
+
+    it.each(["ctxpipe.ai.evil.com", "notctxpipe.ai", "sub.ctxpipe.ai"])(
+      "of the look-alike domain %s is refused, also in the team's Workspace",
+      async (domain) => {
+        googleHd = "ctxpipe.ai"
+        const email = staffEmail(domain)
+        await expectOAuthRefused(await signUpOAuth("google", email), email)
+      },
+    )
   })
 
   it("an existing user signs in with OAuth without an invite", async () => {

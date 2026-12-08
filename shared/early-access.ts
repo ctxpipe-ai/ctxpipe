@@ -20,3 +20,10 @@ export const EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE =
 
 /** The address that a person writes to for a new invite or another organization. */
 export const EARLY_ACCESS_CONTACT_EMAIL = "tom@ctxpipe.ai"
+
+/**
+ * The email domain of the ctxpipe team. A new Google account of the team's
+ * Workspace (`hd` claim) with an address of this domain needs no invite
+ * (CTX-2009).
+ */
+export const EARLY_ACCESS_STAFF_EMAIL_DOMAIN = "ctxpipe.ai"
