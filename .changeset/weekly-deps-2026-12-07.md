@@ -1,4 +1,5 @@
 ---
+"@ctxpipe/aws-cdk": patch
 ---
 
-The weekly dependency batch of 2026-12-07: 120 updates that passed the 7-day wait, with the patches of openworkflow 0.11.0 and OpenCode 1.19.6 ported, and the Cosmograph patch dropped because 2.6.1 fixes the same thing (internal).
+improvement: The service images use the dependency updates of 2026-12-07. They include Bun 1.4.5, pnpm 12.25.1, OpenCode 1.19.6 and openworkflow 0.11.0.

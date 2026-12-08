@@ -183,13 +183,14 @@ settings:
 
 overrides:
   '@daveyplate/better-auth-ui>better-call': 1.4.6
-  '@luma.gl/core': 9.3.6
-  '@luma.gl/engine': 9.3.6
-  '@luma.gl/webgl': 9.3.6
-  '@luma.gl/shadertools': 9.3.6
-  '@luma.gl/constants': 9.3.6
+  '@luma.gl/core': 9.2.6
+  '@luma.gl/engine': 9.2.6
+  '@luma.gl/webgl': 9.2.6
+  '@luma.gl/shadertools': 9.2.6
+  '@luma.gl/constants': 9.2.6
 
 patchedDependencies:
+  '@cosmograph/cosmograph@2.2.1': d64016c0891928c6f2a484566b608bec97ba8443d29c0686014f7784fadc3adb
   '@hono/zod-openapi@1.6.3': 90d1056918522f459c2439b685cf2cc211c0c3f42a1c673eb8f37c72b9534fa9
   '@tanstack/ai-openai@1.2.0': b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409
   '@tanstack/ai-opencode@1.0.1': 9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b
@@ -682,8 +683,8 @@ importers:
         specifier: ^1.7.25
         version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.9.1)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(@opentelemetry/api@1.9.1)(@tanstack/react-start@1.170.0(@types/react@19.3.3)(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.3.4)(rollup@4.69.0)(supports-color@10.2.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(webpack@5.109.2(clean-css@5.3.3)(esbuild@0.28.2)(html-minifier-terser@6.1.0)(lightningcss@1.33.0)(postcss@8.5.34)(sharp@0.35.6(@types/node@26.6.11))))(drizzle-kit@1.0.0-beta.22)(drizzle-orm@1.0.0-beta.22(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(bun-types@1.4.5)(pg@8.23.1)(postgres@3.4.9)(zod@4.6.7))(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.0))(better-call@1.4.6(zod@4.6.7))(nanostores@1.5.5)
       '@cosmograph/react':
-        specifier: 2.6.1
-        version: 2.6.1(@opentelemetry/api@1.9.1)(csstype@3.2.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 2.2.1
+        version: 2.2.1(@luma.gl/shadertools@9.2.6(@luma.gl/core@9.2.6))(@opentelemetry/api@1.9.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@daveyplate/better-auth-tanstack':
         specifier: ^1.3.6
         version: 1.3.6(@tanstack/query-core@5.108.4)(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(better-auth@1.7.29(@opentelemetry/api@1.9.1)(@tanstack/react-start@1.170.0(@types/react@19.3.3)(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.3.4)(rollup@4.69.0)(supports-color@10.2.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(webpack@5.109.2(clean-css@5.3.3)(esbuild@0.28.2)(html-minifier-terser@6.1.0)(lightningcss@1.33.0)(postcss@8.5.34)(sharp@0.35.6(@types/node@26.6.11))))(drizzle-kit@1.0.0-beta.22)(drizzle-orm@1.0.0-beta.22(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(bun-types@1.4.5)(pg@8.23.1)(postgres@3.4.9)(zod@4.6.7))(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.0))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2039,26 +2040,21 @@ packages:
     resolution: {integrity: sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ==}
     engines: {node: '>=0.1.90'}
 
-  '@cosmograph/cosmograph@2.6.1':
-    resolution: {integrity: sha512-5RjxLpBJQgwecmhzaSl/7VTx65eh6sionwmDYdju+c4gvdioCOymWXG6pWvkCFR7b6QjldVob5e8ec+yvBPcNw==}
+  '@cosmograph/cosmograph@2.2.1':
+    resolution: {integrity: sha512-34oTatPMW9sSAUHv2WDYFmaz0/YyQi5H+zqGyVsTc4Ns56wTQOj7QHzQfyV84f9BGI9pwu4gzx3kSR98xdlcNA==}
 
-  '@cosmograph/cosmos@2.6.1':
-    resolution: {integrity: sha512-rOoWW3xnkrYI9dCjNUYgaOVMclNWz0N7gHD1Pc7PGsYj2FtysozMhAsgRQoAwLpJGp8+osbb2Dv5ram53Dp7+w==}
-    engines: {node: '>=18.0.0'}
-
-  '@cosmograph/react@2.6.1':
-    resolution: {integrity: sha512-HGnwXUrdPuWYIzTaOyvo+DVWHOC1H5/5GXBry6oWsKgjEALtZgCjcbuLteu3dBzT31ULEc2Uquy3DaaGUM20UA==}
+  '@cosmograph/react@2.2.1':
+    resolution: {integrity: sha512-Nmjbz7zyou29JHYNuCVmqd9hOeCVLISpctQ23pZCxRidcoNmXjg18ccBaEZk6GzBdGo0C/AEZ5/oECY7V5b0mA==}
     peerDependencies:
       react: '>=16.8.0 || ^17 || ^18'
       react-dom: '>=16.8.0 || ^17 || ^18'
 
-  '@cosmograph/ui@2.6.1':
-    resolution: {integrity: sha512-k7IzHrtSUkhrO63Wzfikol9JG0rNdhlq1V9oxfjkKAhyMS1DB5MyPtE/bGbs1W8I3kO7UMWPtGHMUTl2X389Vw==}
+  '@cosmograph/ui@2.2.1':
+    resolution: {integrity: sha512-8o3W8TfgUfH14+V+/vGtBpAxqNA/jL5Mks8agxy3bUVcg9kQHBULZRaos+UFts8x5o5cj7PJXwcrubwy2NohKQ==}
 
-  '@cosmograph/vis-labels@0.8.0':
-    resolution: {integrity: sha512-D4dOqGqe7lxyd+oEjT4V3V+OHm9ajv8FNITU4KRojzmojLCh0+n+CvfGOyVoJWsYXDHJGfgbY95clxiM4X8qtA==}
-    peerDependencies:
-      react: '>=17'
+  '@cosmos.gl/graph@3.0.0-beta.7':
+    resolution: {integrity: sha512-BRAQ2shNelw9NmiW/kT3X5taMOxv4LcNHB/urKO48dVVZdc6BeXwQi9UxwffWs2zdn6iFtataXnlzXff6iaKfA==}
+    engines: {node: '>=18.0.0', npm: '>=7.0.0'}
 
   '@csstools/color-helpers@6.1.3':
     resolution: {integrity: sha512-c6CpX5G1pvuOKTXiRFJ54Lzc8zQrZ3qUjp44QC5DJNt1OmA1vmfUxOMCcKdDqsvffVDG0/MHnY63J+Mn0nmdUg==}
@@ -2154,8 +2150,11 @@ packages:
   '@drizzle-team/brocli@0.11.0':
     resolution: {integrity: sha512-hD3pekGiPg0WPCCGAZmusBBJsDqGUR66Y452YgQsZOnkdQ7ViEPKuyP4huUGEZQefp8g34RRodXYmJ2TbCH+tg==}
 
-  '@duckdb/duckdb-wasm@1.33.1-dev57.0':
-    resolution: {integrity: sha512-ndn5l2EHq1PEMvCg8G6lRV0vjhSUcbqdM/niNBTTqH4/PyyUUVKbge0uUyCnj27b9SF/CiqBwDsgKLTqBvaxdw==}
+  '@duckdb/duckdb-wasm@1.30.0':
+    resolution: {integrity: sha512-9aWrm+4ayl4sTlvGtl/b+LxrUyXaac3yyVqkoJ3F7Vkd62PoS8PcQIRJ/KjXBW36LP1CnPY5jjvFyIcTFLtcXA==}
+
+  '@duckdb/duckdb-wasm@1.32.0':
+    resolution: {integrity: sha512-IewXTNYEjsZCPE9weUWgtjGxUlMRo7qhX0GF6tq/KjK8bnY+RAl4cyUdYUfcdzbyb4b9ZxPC+FOsCcxgaKFWMg==}
 
   '@emnapi/core@1.11.0':
     resolution: {integrity: sha512-l9Oo58x0HOP5znGzVhYW9U3e5wVuA4LAZU2AGezTmkhO1CgQRFDhDg4nneHsu/t3WniXg9QrG2nIXL/ZS8ln8Q==}
@@ -3507,6 +3506,9 @@ packages:
   '@instantdb/version@1.0.67':
     resolution: {integrity: sha512-V7nCs+DcuM+rNkvSxllBUJ/XTxlas6tsmws7EpnhZrF4tEJAfSQQfQOj4LcaOfwg9ItWWOAZJCkbDJ/iZSUQhA==}
 
+  '@interacta/css-labels@0.6.0':
+    resolution: {integrity: sha512-wY+UX6A1BP7MazIUkDl5rnLDETU0lhHGQsJ/Igf9BjH7ygGKvQ05348sCLbbJmsLMPoGD1P02WnTd8enYNZuHg==}
+
   '@internationalized/date@3.12.4':
     resolution: {integrity: sha512-M1dEn4c1U1HsSlaVR8upZtSqvXrTkHDfv18H01uCSJyjVLDxnBR38v/fMxecmlwXKR4i9HeZcmgQAPE6A+aGJQ==}
 
@@ -3685,24 +3687,27 @@ packages:
     resolution: {integrity: sha512-bURWmSxlQ+YusG0yx5nhRueOqES3JUgMuk1vnM4PzMzPOhHxFiWlkh/pHh0u1DUjtWe2Bvj9DZ0JIh5BeKQkNQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
-  '@luma.gl/core@9.3.6':
-    resolution: {integrity: sha512-eqHnCPh2xHYkdd9rEkiIIkGMixNiJkq1ROrnTob6npvmZNVHXL0ubIw5KueL7rqW0+J1tm+p2+TXZaCmn0sP7Q==}
+  '@luma.gl/constants@9.2.6':
+    resolution: {integrity: sha512-rvFFrJuSm5JIWbDHFuR4Q2s4eudO3Ggsv0TsGKn9eqvO7bBiPm/ANugHredvh3KviEyYuMZZxtfJvBdr3kzldg==}
 
-  '@luma.gl/engine@9.3.6':
-    resolution: {integrity: sha512-NYTdhn2NaH/MjN8qXCl2ukrT1Ac9iTKu1mgN0wz11XRd1QYnlMNBXswRROD7IZ2PUsBWdmYHc9qE8wKBQqMuIA==}
-    peerDependencies:
-      '@luma.gl/core': 9.3.6
-      '@luma.gl/shadertools': 9.3.6
+  '@luma.gl/core@9.2.6':
+    resolution: {integrity: sha512-d8KcH8ZZcjDAodSN/G2nueA9YE2X8kMz7Q0OxDGpCww6to1MZXM3Ydate/Jqsb5DDKVgUF6yD6RL8P5jOki9Yw==}
 
-  '@luma.gl/shadertools@9.3.6':
-    resolution: {integrity: sha512-dDuD8lCOkAE1L7hJGZEyZAi7upR1HG3wEEIQ1gCLaTTbJWC7tNtnVz853lqUA+VXgjgS9NiQFFRcosiIZmW4Vg==}
+  '@luma.gl/engine@9.2.6':
+    resolution: {integrity: sha512-1AEDs2AUqOWh7Wl4onOhXmQF+Rz1zNdPXF+Kxm4aWl92RQ42Sh2CmTvRt2BJku83VQ91KFIEm/v3qd3Urzf+Uw==}
     peerDependencies:
-      '@luma.gl/core': 9.3.6
+      '@luma.gl/core': 9.2.6
+      '@luma.gl/shadertools': 9.2.6
 
-  '@luma.gl/webgl@9.3.6':
-    resolution: {integrity: sha512-tGm7FGWPmJKxGZMvkRPRi219x3tKmBxR7Uke09nTp2ujNak/O5V9xPIQ9lUBGTxqAb8U2yjKkXG8j+f/4b2+sw==}
+  '@luma.gl/shadertools@9.2.6':
+    resolution: {integrity: sha512-4+uUbynqPUra9d/z1nQChyHmhLgmKfSMjS7kOwLB6exSnhKnpHL3+Hu9fv55qyaX50nGH3oHawhGtJ6RRvu65w==}
     peerDependencies:
-      '@luma.gl/core': 9.3.6
+      '@luma.gl/core': 9.2.6
+
+  '@luma.gl/webgl@9.2.6':
+    resolution: {integrity: sha512-NGBTdxJMk7j8Ygr1zuTyAvr1Tw+EpupMIQo7RelFjEsZXg6pujFqiDMM+rgxex8voCeuhWBJc7Rs+MoSqd46UQ==}
+    peerDependencies:
+      '@luma.gl/core': 9.2.6
 
   '@manypkg/find-root@3.1.0':
     resolution: {integrity: sha512-BcSqCyKhBVZ5YkSzOiheMCV41kqAFptW6xGqYSTjkVTl9XQpr+pqHhwgGCOHQtjDCv7Is6EFyA14Sm5GVbVABA==}
@@ -7639,25 +7644,20 @@ packages:
   '@uwdata/flechette@2.8.1':
     resolution: {integrity: sha512-HhmSXANXwSIGWxZjbom325agKhe0FWNE7pr1JAjtU6UjcXFf8amA48VHCwVgptfyv+ALStZhyCqDrVVvm/nTsw==}
 
-  '@uwdata/mosaic-core@0.32.1':
-    resolution: {integrity: sha512-l3tFABzrTCNUo26c8er++rAt+1FxngLKL0SSDY851sTx2bBhmq0qw+/0lEgk1w8oYZ2gbj8p15jiyhWWGAb0tg==}
-    peerDependencies:
-      '@uwdata/mosaic-duckdb': ^0.32.1
-    peerDependenciesMeta:
-      '@uwdata/mosaic-duckdb':
-        optional: true
+  '@uwdata/mosaic-core@0.21.1':
+    resolution: {integrity: sha512-nRh93+A7U/06x/6boSLUUaSCo4pkNAjOgV8P2Zl6ZZeF5pWynLcSqT30WLQPx+VewTvFgJGCymocymdbirFxYw==}
 
-  '@uwdata/mosaic-inputs@0.32.1':
-    resolution: {integrity: sha512-rXZ03ukKCe+5p/GxE0asoxp8sq9yVA8g9yKbq7magCkSuKWm6jIjGKHNnu67ifIlgKoB1HFHTca9Y0Fouw8V6g==}
+  '@uwdata/mosaic-inputs@0.21.1':
+    resolution: {integrity: sha512-9h/PFk71QL5+Nhqsai9pqVdnHUQb8OAemZrPossbfvb3q62o7RpU+jMwxcAId4uB/qRTAFxr0LgRfoPxrjfZYg==}
 
-  '@uwdata/mosaic-plot@0.32.1':
-    resolution: {integrity: sha512-Gs2d6H11NQLGPZEsFsZyNlkaS+ceBoGNKmGqSJVQNHvM1FlOYfJtWWRugfpJ+Lz2qwzxB838QFGDz1nXT0EZsg==}
+  '@uwdata/mosaic-plot@0.21.1':
+    resolution: {integrity: sha512-ZPBD0Km44VIexZ7l88n1yWh8QpVJakJnmkyq6zr8aujw2i2+MkrcI8Abc2aPJ74o2YiSb9hMKxno83nB/Mfy7A==}
 
-  '@uwdata/mosaic-sql@0.32.1':
-    resolution: {integrity: sha512-lAsSmottoTeo8/8y7756Qi5ZGYh3DA5IAiZUhwFn1vpdJ2XZrv/KbQad+6eVxe58yrE2fe7KmVPe5QzkjHMosQ==}
+  '@uwdata/mosaic-sql@0.21.1':
+    resolution: {integrity: sha512-2B4Dle4odyxIaBaDVRfQchebH/CUZvUV8kIwKF3V2GksQoF8KYY/Q6zTLTJhYrDEdUkt8M0OIy4U/Ntw93CV1A==}
 
-  '@uwdata/vgplot@0.32.1':
-    resolution: {integrity: sha512-1OEEJhNIDwINA/d7jcdkD6CwnN5kaOOXzhRnHtsw4vVpy4945lIgjR/+ggZCcjcj/jRAW1XsKaeLyhd7BYaY0w==}
+  '@uwdata/vgplot@0.21.1':
+    resolution: {integrity: sha512-R+CFYeTPdNoMzMAxNwt7coTqcWWY6aOKUj28SqkQ4dbL3Ig37RjCnRDcpFzCqvxaSeOwZRXQ1Ld3WhnagqDh/Q==}
 
   '@uwdata/wk-geojson@0.0.1':
     resolution: {integrity: sha512-4RpnKbdrphwzP+BwgzuGRqA/s03oT1rzHAKdU43Ozn8J1BCTwS+2iAGQ7YQAnrCkCi213WtQ7VYaFjVtvZotPQ==}
@@ -14004,6 +14004,9 @@ packages:
     resolution: {integrity: sha512-BPYQfFy0QTIibncavBZWTnHn1SpJzq1f+2u6qPN6SnoaTwKNV5U/PKhgddcmGdPZuPnXXw41AYi0u8BqOkbEbA==}
     engines: {node: '>=0.10.0'}
 
+  wgsl_reflect@1.6.0:
+    resolution: {integrity: sha512-p2bJTZXaS4/2L2NlvRIcnI6ZJJSF1kxvH5RYZzGw958Z2PDAw6Cl13cgbE9CWEqWZOFtnlCLXM9ZYdifnJ0FJg==}
+
   whatwg-encoding@3.1.1:
     resolution: {integrity: sha512-6qN4hJdMwfYBtE3YBTTHhoeuUrDBPZmbQaxWAqSALV/MeEnR5z1xd8UKud2RAkFoPkmB+hli1TZSnyi84xz1vQ==}
     engines: {node: '>=18'}
@@ -15416,18 +15419,17 @@ snapshots:
   '@colors/colors@1.5.0':
     optional: true
 
-  '@cosmograph/cosmograph@2.6.1(@opentelemetry/api@1.9.1)(csstype@3.2.4)(react@19.3.1)':
+  '@cosmograph/cosmograph@2.2.1(patch_hash=d64016c0891928c6f2a484566b608bec97ba8443d29c0686014f7784fadc3adb)(@luma.gl/shadertools@9.2.6(@luma.gl/core@9.2.6))(@opentelemetry/api@1.9.1)':
     dependencies:
-      '@cosmograph/cosmos': 2.6.1
-      '@cosmograph/ui': 2.6.1(csstype@3.2.4)
-      '@cosmograph/vis-labels': 0.8.0(react@19.3.1)
-      '@duckdb/duckdb-wasm': 1.33.1-dev57.0
+      '@cosmograph/ui': 2.2.1
+      '@cosmos.gl/graph': 3.0.0-beta.7(@luma.gl/shadertools@9.2.6(@luma.gl/core@9.2.6))
+      '@duckdb/duckdb-wasm': 1.32.0
+      '@interacta/css-labels': 0.6.0
       '@supabase/supabase-js': 2.119.2(@opentelemetry/api@1.9.1)
-      '@uwdata/flechette': 2.8.1
-      '@uwdata/mosaic-core': 0.32.1
-      '@uwdata/mosaic-plot': 0.32.1
-      '@uwdata/mosaic-sql': 0.32.1
-      '@uwdata/vgplot': 0.32.1
+      '@uwdata/mosaic-core': 0.21.1
+      '@uwdata/mosaic-plot': 0.21.1
+      '@uwdata/mosaic-sql': 0.21.1
+      '@uwdata/vgplot': 0.21.1
       apache-arrow: 17.0.0
       d3-array: 3.2.5
       d3-brush: 3.0.1
@@ -15437,17 +15439,35 @@ snapshots:
       d3-selection: 3.0.1
       dompurify: 3.5.0
     transitivePeerDependencies:
+      - '@luma.gl/shadertools'
       - '@opentelemetry/api'
-      - '@uwdata/mosaic-duckdb'
-      - csstype
-      - react
 
-  '@cosmograph/cosmos@2.6.1':
+  '@cosmograph/react@2.2.1(@luma.gl/shadertools@9.2.6(@luma.gl/core@9.2.6))(@opentelemetry/api@1.9.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@luma.gl/core': 9.3.6
-      '@luma.gl/engine': 9.3.6(@luma.gl/core@9.3.6)(@luma.gl/shadertools@9.3.6(@luma.gl/core@9.3.6))
-      '@luma.gl/shadertools': 9.3.6(@luma.gl/core@9.3.6)
-      '@luma.gl/webgl': 9.3.6(@luma.gl/core@9.3.6)
+      '@cosmograph/cosmograph': 2.2.1(patch_hash=d64016c0891928c6f2a484566b608bec97ba8443d29c0686014f7784fadc3adb)(@luma.gl/shadertools@9.2.6(@luma.gl/core@9.2.6))(@opentelemetry/api@1.9.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@luma.gl/shadertools'
+      - '@opentelemetry/api'
+
+  '@cosmograph/ui@2.2.1':
+    dependencies:
+      '@juggle/resize-observer': 3.4.0
+      d3-array: 3.2.5
+      d3-axis: 3.0.1
+      d3-brush: 3.0.1
+      d3-format: 3.1.3
+      d3-scale: 4.0.3
+      d3-selection: 3.0.1
+      d3-time-format: 4.1.1
+      d3-transition: 3.0.2(d3-selection@3.0.1)
+
+  '@cosmos.gl/graph@3.0.0-beta.7(@luma.gl/shadertools@9.2.6(@luma.gl/core@9.2.6))':
+    dependencies:
+      '@luma.gl/core': 9.2.6
+      '@luma.gl/engine': 9.2.6(@luma.gl/core@9.2.6)(@luma.gl/shadertools@9.2.6(@luma.gl/core@9.2.6))
+      '@luma.gl/webgl': 9.2.6(@luma.gl/core@9.2.6)
       d3-array: 3.2.5
       d3-color: 3.1.1
       d3-drag: 3.0.1
@@ -15460,35 +15480,8 @@ snapshots:
       gl-bench: 1.0.42
       gl-matrix: 3.4.4
       random: 4.1.0
-
-  '@cosmograph/react@2.6.1(@opentelemetry/api@1.9.1)(csstype@3.2.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@cosmograph/cosmograph': 2.6.1(@opentelemetry/api@1.9.1)(csstype@3.2.4)(react@19.3.1)
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
     transitivePeerDependencies:
-      - '@opentelemetry/api'
-      - '@uwdata/mosaic-duckdb'
-      - csstype
-
-  '@cosmograph/ui@2.6.1(csstype@3.2.4)':
-    dependencies:
-      '@juggle/resize-observer': 3.4.0
-      d3-array: 3.2.5
-      d3-axis: 3.0.1
-      d3-brush: 3.0.1
-      d3-format: 3.1.3
-      d3-scale: 4.0.3
-      d3-selection: 3.0.1
-      d3-time-format: 4.1.1
-      d3-transition: 3.0.2(d3-selection@3.0.1)
-      goober: 2.2.0(csstype@3.2.4)
-    transitivePeerDependencies:
-      - csstype
-
-  '@cosmograph/vis-labels@0.8.0(react@19.3.1)':
-    dependencies:
-      react: 19.3.1
+      - '@luma.gl/shadertools'
 
   '@csstools/color-helpers@6.1.3': {}
 
@@ -15585,10 +15578,13 @@ snapshots:
 
   '@drizzle-team/brocli@0.11.0': {}
 
-  '@duckdb/duckdb-wasm@1.33.1-dev57.0':
+  '@duckdb/duckdb-wasm@1.30.0':
     dependencies:
       apache-arrow: 17.0.0
-      qs: 6.17.1
+
+  '@duckdb/duckdb-wasm@1.32.0':
+    dependencies:
+      apache-arrow: 17.0.0
 
   '@emnapi/core@1.11.0':
     dependencies:
@@ -17003,6 +16999,8 @@ snapshots:
 
   '@instantdb/version@1.0.67': {}
 
+  '@interacta/css-labels@0.6.0': {}
+
   '@internationalized/date@3.12.4':
     dependencies:
       '@swc/helpers': 0.5.24
@@ -17195,7 +17193,9 @@ snapshots:
     transitivePeerDependencies:
       - graphql
 
-  '@luma.gl/core@9.3.6':
+  '@luma.gl/constants@9.2.6': {}
+
+  '@luma.gl/core@9.2.6':
     dependencies:
       '@math.gl/types': 4.1.1
       '@probe.gl/env': 4.1.2
@@ -17203,24 +17203,26 @@ snapshots:
       '@probe.gl/stats': 4.1.2
       '@types/offscreencanvas': 2019.7.3
 
-  '@luma.gl/engine@9.3.6(@luma.gl/core@9.3.6)(@luma.gl/shadertools@9.3.6(@luma.gl/core@9.3.6))':
+  '@luma.gl/engine@9.2.6(@luma.gl/core@9.2.6)(@luma.gl/shadertools@9.2.6(@luma.gl/core@9.2.6))':
     dependencies:
-      '@luma.gl/core': 9.3.6
-      '@luma.gl/shadertools': 9.3.6(@luma.gl/core@9.3.6)
+      '@luma.gl/core': 9.2.6
+      '@luma.gl/shadertools': 9.2.6(@luma.gl/core@9.2.6)
       '@math.gl/core': 4.1.1
       '@math.gl/types': 4.1.1
       '@probe.gl/log': 4.1.2
       '@probe.gl/stats': 4.1.2
 
-  '@luma.gl/shadertools@9.3.6(@luma.gl/core@9.3.6)':
+  '@luma.gl/shadertools@9.2.6(@luma.gl/core@9.2.6)':
     dependencies:
-      '@luma.gl/core': 9.3.6
+      '@luma.gl/core': 9.2.6
       '@math.gl/core': 4.1.1
       '@math.gl/types': 4.1.1
+      wgsl_reflect: 1.6.0
 
-  '@luma.gl/webgl@9.3.6(@luma.gl/core@9.3.6)':
+  '@luma.gl/webgl@9.2.6(@luma.gl/core@9.2.6)':
     dependencies:
-      '@luma.gl/core': 9.3.6
+      '@luma.gl/constants': 9.2.6
+      '@luma.gl/core': 9.2.6
       '@math.gl/types': 4.1.1
       '@probe.gl/env': 4.1.2
 
@@ -20992,39 +20994,32 @@ snapshots:
     dependencies:
       '@uwdata/wk-geojson': 0.0.1
 
-  '@uwdata/mosaic-core@0.32.1':
+  '@uwdata/mosaic-core@0.21.1':
     dependencies:
-      '@duckdb/duckdb-wasm': 1.33.1-dev57.0
+      '@duckdb/duckdb-wasm': 1.30.0
       '@uwdata/flechette': 2.8.1
-      '@uwdata/mosaic-sql': 0.32.1
+      '@uwdata/mosaic-sql': 0.21.1
 
-  '@uwdata/mosaic-inputs@0.32.1':
+  '@uwdata/mosaic-inputs@0.21.1':
     dependencies:
-      '@uwdata/mosaic-core': 0.32.1
-      '@uwdata/mosaic-sql': 0.32.1
-    transitivePeerDependencies:
-      - '@uwdata/mosaic-duckdb'
+      '@uwdata/mosaic-core': 0.21.1
+      '@uwdata/mosaic-sql': 0.21.1
 
-  '@uwdata/mosaic-plot@0.32.1':
+  '@uwdata/mosaic-plot@0.21.1':
     dependencies:
       '@observablehq/plot': 0.6.19
-      '@uwdata/flechette': 2.8.1
-      '@uwdata/mosaic-core': 0.32.1
-      '@uwdata/mosaic-sql': 0.32.1
+      '@uwdata/mosaic-core': 0.21.1
+      '@uwdata/mosaic-sql': 0.21.1
       d3: 7.9.2
-    transitivePeerDependencies:
-      - '@uwdata/mosaic-duckdb'
 
-  '@uwdata/mosaic-sql@0.32.1': {}
+  '@uwdata/mosaic-sql@0.21.1': {}
 
-  '@uwdata/vgplot@0.32.1':
+  '@uwdata/vgplot@0.21.1':
     dependencies:
-      '@uwdata/mosaic-core': 0.32.1
-      '@uwdata/mosaic-inputs': 0.32.1
-      '@uwdata/mosaic-plot': 0.32.1
-      '@uwdata/mosaic-sql': 0.32.1
-    transitivePeerDependencies:
-      - '@uwdata/mosaic-duckdb'
+      '@uwdata/mosaic-core': 0.21.1
+      '@uwdata/mosaic-inputs': 0.21.1
+      '@uwdata/mosaic-plot': 0.21.1
+      '@uwdata/mosaic-sql': 0.21.1
 
   '@uwdata/wk-geojson@0.0.1': {}
 
@@ -28341,6 +28336,8 @@ snapshots:
       websocket-extensions: 0.3.0
 
   websocket-extensions@0.3.0: {}
+
+  wgsl_reflect@1.6.0: {}
 
   whatwg-encoding@3.1.1:
     dependencies:
