@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg"
 
 import { log } from "../observability/logger.js"
 import { quoteIdent } from "./provision-app-role.js"
+import { CRM_MILESTONES } from "./schema/crm_intake_outbox.js"
 
 /** The database role of the operator console. */
 export const CONSOLE_ROLE_NAME = "ctxpipe_console"
@@ -22,6 +23,9 @@ const READ_VIEWS: Record<string, string> = {
   sessions: `SELECT id, user_id, active_organization_id, ip_address, user_agent, created_at, expires_at FROM public.sessions`,
   // The place stays out of `users`: an agent's read of a user gets no place.
   user_places: `SELECT user_id, signed_in_at, country, city, latitude, longitude FROM public.user_last_sign_in`,
+  // The milestone rows of the CRM outbox (CTX-1991), never `payload`. A
+  // unique index keeps one row for each user and milestone.
+  milestones: `SELECT user_id, source AS milestone, occurred_at FROM public.crm_intake_outbox WHERE source IN (${CRM_MILESTONES.map((m) => `'${m}'`).join(", ")})`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */

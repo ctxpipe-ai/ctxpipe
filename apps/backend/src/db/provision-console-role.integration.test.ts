@@ -42,6 +42,8 @@ async function provisioned() {
        has_table_privilege($1, 'console_read.users', 'SELECT') AS reads_users,
        has_table_privilege($1, 'console_read.user_places', 'SELECT') AS reads_places,
        has_table_privilege($1, 'public.user_last_sign_in', 'SELECT') AS reads_place_table,
+       has_table_privilege($1, 'console_read.milestones', 'SELECT') AS reads_milestones,
+       has_table_privilege($1, 'public.crm_intake_outbox', 'SELECT') AS reads_outbox,
        (SELECT array_agg(column_name::text ORDER BY ordinal_position) FROM information_schema.columns WHERE table_schema = 'console_read' AND table_name = 'user_places') AS place_columns,
        (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'console_read' AND table_name <> 'user_places' AND column_name IN ('country', 'city', 'latitude', 'longitude')) AS places_elsewhere,
        has_table_privilege($1, 'openworkflow.workflow_runs', 'INSERT') AS inserts_runs,
@@ -92,6 +94,7 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       CREATE TABLE public.members (id text, organization_id text, user_id text, role text, created_at timestamptz);
       CREATE TABLE public.invitations (id text, organization_id text, email text, role text, status text, expires_at timestamptz, inviter_id text, created_at timestamptz);
       CREATE TABLE public.sessions (id text, user_id text, active_organization_id text, ip_address text, user_agent text, created_at timestamptz, expires_at timestamptz);
+      CREATE TABLE public.crm_intake_outbox (id text, source text, user_id text, payload jsonb, occurred_at timestamptz);
       CREATE TABLE public.user_last_sign_in (user_id text, signed_in_at timestamptz, country varchar(2), city varchar(100), latitude numeric(3,1), longitude numeric(4,1));
       CREATE SCHEMA openworkflow;
       CREATE TABLE openworkflow.workflow_runs (id text, workflow_name text, status text, attempts int, worker_id text, parent_step_attempt_id text);
@@ -125,6 +128,7 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       views: [
         "invitations",
         "members",
+        "milestones",
         "organizations",
         "sessions",
         "user_places",
@@ -133,6 +137,8 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       reads_users: true,
       reads_places: true,
       reads_place_table: false,
+      reads_milestones: true,
+      reads_outbox: false,
       place_columns: [
         "user_id",
         "signed_in_at",
