@@ -1,6 +1,14 @@
 # ctxpipe Claude plugin
 
-Distributes the hosted ctxpipe MCP (`https://app.ctxpipe.ai/mcp`) as a Claude plugin. Same package for Claude Code, Cowork, and Claude Tag in Slack.
+Knowledge management for your software factory. ctxpipe pulls your
+organization's knowledge from every tool into one git repository that you own,
+distills your code into knowledge files, links it all, and serves the exact
+lines to every agent over MCP.
+
+This plugin connects Claude to the hosted ctxpipe MCP
+(`https://app.ctxpipe.ai/mcp`). Its skill teaches Claude when to search that
+knowledge, open the hits, and follow their links. The same package works in
+Claude Code, Cowork, and Claude Tag in Slack.
 
 The source of this plugin is `plugins/ctxpipe` in
 [ctxpipe-ai/ctxpipe](https://github.com/ctxpipe-ai/ctxpipe/tree/main/plugins/ctxpipe).
@@ -105,9 +113,17 @@ perform during build or deployment.
 ## Permissions and data
 
 The read tools return context already available to the ticked ctxpipe
-organizations. They do not change connected source systems. ctxpipe stores normal
-operational telemetry for each call. Membership in the
-organization and the grant set are checked on every call.
+organizations. They do not change connected source systems, and they write no
+data. That context can hold the names of people, for example the authors of
+issues, pull requests, and chat threads. Membership in the organization and the
+grant set are checked on every call.
+
+The plugin sends data only to the ctxpipe MCP at `https://app.ctxpipe.ai/mcp`.
+ctxpipe keeps the traces and logs of each call for 30 days; they can hold the
+query text. The skill fetches only one other site: for a question about ctxpipe
+itself, Claude reads the public docs on `https://docs.ctxpipe.ai`, first
+`llms.txt` and then the page that matches. These requests send no organization
+data.
 
 See [Data processing](https://docs.ctxpipe.ai/docs/resources/data-processing).
 
