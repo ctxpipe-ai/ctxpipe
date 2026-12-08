@@ -34,6 +34,12 @@ export function AuthLogoBadge() {
 export const authLogoCardPaddingTop = "pt-25"
 
 /**
+ * The top padding of a Better Auth `AuthView` card without the logo: the
+ * 32 px padding of its other sides.
+ */
+export const authCardPaddingTop = "pt-8"
+
+/**
  * The dark page of an auth step, as on the sign-in page: one column at the top
  * center. Put an `AuthLogoCard`, or a Better Auth view under an
  * `AuthLogoBadge`, in it.

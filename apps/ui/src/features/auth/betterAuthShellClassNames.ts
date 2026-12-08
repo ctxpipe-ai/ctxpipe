@@ -59,7 +59,8 @@ export const betterAuthAuthViewClassNames: NonNullable<
 > = {
   // The 32 px padding of an onboarding surface, as on `AuthLogoCard`. The
   // library merges the class of the view before `base`, so `base` sets only
-  // the bottom: the top is `authLogoCardPaddingTop` under the logo, or `pt-8`.
+  // the bottom: the top is `authLogoCardPaddingTop` under the logo, else
+  // `authCardPaddingTop`.
   base: "ctx-border ctx-surface rounded-md border-border pb-8 shadow-none",
   // The cap trim and the `pair` space of the house titles. The title keeps
   // the size of the library (it is the title of the page).

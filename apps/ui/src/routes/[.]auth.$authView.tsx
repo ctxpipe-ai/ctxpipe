@@ -8,12 +8,14 @@ import {
   AuthFrame,
   AuthLogoBadge,
   AuthLogoCard,
+  authCardPaddingTop,
   authLogoCardPaddingTop,
 } from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
 import { Link } from "@/components/ui/Link"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { acceptInvitationThenRedirect } from "@/features/auth/accept-invitation"
 import {
   betterAuthAuthViewClassNames,
@@ -401,12 +403,11 @@ export function EmailVerificationSent() {
   return (
     <AuthFrame>
       <AuthLogoCard>
-        <h2 className="type-heading text-teal-400">Email verification sent</h2>
-        <p className="mt-pair type-body text-muted-foreground">
-          Check your email inbox and click the verification link to continue. It
-          works for one hour; if it has expired or never arrived, sign in and we
-          will send a new one.
-        </p>
+        <TitleBlock
+          size="section"
+          title="Email verification sent"
+          description="Check your email inbox and click the verification link to continue. It works for one hour; if it has expired or never arrived, sign in and we will send a new one."
+        />
         <p className="mt-related type-body">
           <Link
             // Same redirectTo as the sign-up, so a new link returns there too.
@@ -551,7 +552,9 @@ function AuthViewRoute() {
             redirectTo={continuation?.redirectTo ?? "/onboarding"}
             // The verification link sent at sign-up returns here too.
             callbackURL={continuation?.redirectTo}
-            className={showBranding ? authLogoCardPaddingTop : "pt-8"}
+            className={
+              showBranding ? authLogoCardPaddingTop : authCardPaddingTop
+            }
             classNames={betterAuthAuthViewClassNames}
             localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
           />
