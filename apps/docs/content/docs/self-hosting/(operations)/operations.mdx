@@ -77,7 +77,7 @@ ctxpipe does no IP lookup of its own and stores no address. When a request has
 no such header, the row holds only the time. A client can send these headers
 itself when no Cloudflare proxy is in front of the backend: then it can change
 only the place of its own user. A failure to write the row does not stop the
-sign-in. Deleting a user deletes the row.
+sign-in. When you delete a user, Postgres deletes its row too.
 
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the

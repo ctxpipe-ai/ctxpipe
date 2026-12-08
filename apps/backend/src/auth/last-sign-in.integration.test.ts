@@ -142,13 +142,12 @@ describe("the last sign-in place (Postgres)", () => {
       expect.objectContaining({
         level: "error",
         message: "Last sign-in: recording the place failed",
+        userId: seed.userId,
         sqlState: "P0001",
       }),
     ])
-    // The event names no user and no place.
-    expect(JSON.stringify(logged)).not.toMatch(
-      new RegExp(`${seed.userId}|NZ|Wellington`),
-    )
+    // The event names no place.
+    expect(JSON.stringify(logged)).not.toMatch(/NZ|Wellington/)
   })
 
   it("does not throw when the user is gone", async () => {

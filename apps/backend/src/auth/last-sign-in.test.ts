@@ -43,9 +43,10 @@ describe("placeFromHeaders", () => {
   })
 
   it("keeps a city of at most 100 characters, decoded from UTF-8", () => {
-    const utf8 = (text: string) => Buffer.from(text, "utf8").toString("latin1")
-    expect(place({ "cf-ipcity": utf8("Zürich") }).city).toBe("Zürich")
-    expect(place({ "cf-ipcity": utf8("東京") }).city).toBe("東京")
+    const asHeaderBytes = (text: string) =>
+      Buffer.from(text, "utf8").toString("latin1")
+    expect(place({ "cf-ipcity": asHeaderBytes("Zürich") }).city).toBe("Zürich")
+    expect(place({ "cf-ipcity": asHeaderBytes("東京") }).city).toBe("東京")
     expect(place({ "cf-ipcity": "Wellington" }).city).toBe("Wellington")
     expect(place({ "cf-ipcity": "a".repeat(101) }).city).toBeNull()
   })

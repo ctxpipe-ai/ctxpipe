@@ -25,10 +25,8 @@ type Place = {
   longitude: number | null
 }
 
-/** A header value as text. Cloudflare sends UTF-8, and `Headers` reads each byte as one character. */
-function utf8(value: string): string {
-  // A character above U+00FF is not one byte: the value is text already.
-  if ([...value].some((char) => char.charCodeAt(0) > 0xff)) return value
+/** A header value that `Headers` read byte by byte, decoded again as the UTF-8 that Cloudflare sends. */
+function decodeUtf8Header(value: string): string {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(
       Buffer.from(value, "latin1"),
@@ -51,7 +49,7 @@ function coordinate(value: string | null, limit: number): number | null {
 export function placeFromHeaders(headers: Headers | undefined): Place {
   // `XX` is an unknown country and `T1` is Tor: neither matches.
   const country = headers?.get("cf-ipcountry")?.trim().toUpperCase() ?? ""
-  const city = utf8(headers?.get("cf-ipcity")?.trim() ?? "")
+  const city = decodeUtf8Header(headers?.get("cf-ipcity")?.trim() ?? "")
   const latitude = coordinate(headers?.get("cf-iplatitude") ?? null, 90)
   const longitude = coordinate(headers?.get("cf-iplongitude") ?? null, 180)
   const located = latitude !== null && longitude !== null
@@ -66,15 +64,15 @@ export function placeFromHeaders(headers: Headers | undefined): Place {
 /**
  * Better Auth `databaseHooks.session.create.after`: replace the user's last
  * sign-in with this session's time and place. A failure does not fail the
- * sign-in: the log names the SQLSTATE only.
+ * sign-in: the log names the user and the SQLSTATE, never the place.
  */
 export async function recordLastSignIn(
   session: { userId: string; createdAt: Date },
   context: GenericEndpointContext | null,
 ): Promise<void> {
   const row = {
-    signedInAt: new Date(session.createdAt),
-    ...placeFromHeaders(context?.headers ?? context?.request?.headers),
+    signedInAt: session.createdAt,
+    ...placeFromHeaders(context?.headers),
   }
   try {
     await getSystemDb()
@@ -85,6 +83,7 @@ export async function recordLastSignIn(
     log.error({
       step: "auth.last-sign-in",
       message: "Last sign-in: recording the place failed",
+      userId: session.userId,
       sqlState: sqlState(error),
     })
   }

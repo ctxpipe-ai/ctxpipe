@@ -224,6 +224,14 @@ describe("the console role on workflow_runs", () => {
         "created_at",
         "expires_at",
       ],
+      user_places: [
+        "user_id",
+        "signed_in_at",
+        "country",
+        "city",
+        "latitude",
+        "longitude",
+      ],
       users: [
         "id",
         "name",
@@ -248,6 +256,7 @@ describe("the console role on workflow_runs", () => {
       consoleSql`select 1 from public.users limit 1`,
       consoleSql`select 1 from public.apikeys limit 1`,
       consoleSql`select 1 from public.accounts limit 1`,
+      consoleSql`select 1 from public.user_last_sign_in limit 1`,
     ])
       await expect(statement).rejects.toThrow(/permission denied/)
   })
