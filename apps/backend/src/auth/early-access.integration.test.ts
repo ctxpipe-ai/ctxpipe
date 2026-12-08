@@ -223,6 +223,12 @@ async function expectRefused(response: Response, email: string) {
   expect(await userByEmail(email)).toBeUndefined()
 }
 
+/** An OAuth refusal sends the browser to the waitlist page and makes no user. */
+async function expectOAuthRefused(response: Response, email: string) {
+  expect(response.headers.get("location")).toBe(`${base}/.auth/early-access`)
+  expect(await userByEmail(email.toLowerCase())).toBeUndefined()
+}
+
 async function seedInvitation(email: string, expiresAt: Date) {
   const inviter = `user_gate_${suffix}_${emailCount}`
   const orgId = `org_gate_${suffix}_${emailCount}`
@@ -467,38 +473,35 @@ describe("the early-access gate (Postgres)", () => {
         (await signUpEmail(newEmail("first"), inviteCookie(token))).status,
       ).toBe(200)
       const email = newEmail(`${provider}-reused`)
-      const response = await signUpOAuth(provider, email, inviteCookie(token))
-      expect(response.headers.get("location")).toBe(
-        `${base}/.auth/early-access`,
+      await expectOAuthRefused(
+        await signUpOAuth(provider, email, inviteCookie(token)),
+        email,
       )
-      expect(await userByEmail(email)).toBeUndefined()
     })
   })
 
   describe("a staff address", () => {
-    async function expectWaitlisted(response: Response, email: string) {
-      expect(response.headers.get("location")).toBe(
-        `${base}/.auth/early-access`,
-      )
-      expect(await userByEmail(email.toLowerCase())).toBeUndefined()
-    }
-
     it.each(["github", "google"] as const)(
-      "that %s verified makes the account without an invite, and uses no invite and no waitlist",
+      "that %s verified makes the account, and uses no invite and no waitlist",
       async (provider) => {
+        const { id, token } = inviteToken()
         const email = staffEmail("ctxpipe.ai")
-        const response = await signUpOAuth(provider, email)
+        const response = await signUpOAuth(provider, email, inviteCookie(token))
         expect(response.status).toBe(302)
         expect(response.headers.get("location")).toBe(`${base}/onboarding`)
+        expect((await userByEmail(email))?.emailVerified).toBe(true)
 
-        const user = await userByEmail(email)
-        expect(user?.emailVerified).toBe(true)
+        // The invite in the cookie is not used: it still makes an account.
         expect(
           await getSystemDb()
             .select()
             .from(earlyAccessInviteRedemptions)
-            .where(eq(earlyAccessInviteRedemptions.userId, user?.id ?? "")),
+            .where(eq(earlyAccessInviteRedemptions.inviteId, id)),
         ).toEqual([])
+        expect(
+          (await signUpEmail(newEmail("after-staff"), inviteCookie(token)))
+            .status,
+        ).toBe(200)
         expect(
           (await outboxRows(email)).filter((r) => r.source === "app-waitlist"),
         ).toEqual([])
@@ -517,13 +520,13 @@ describe("the early-access gate (Postgres)", () => {
       async (provider) => {
         oauthVerified = false
         const email = staffEmail("ctxpipe.ai")
-        await expectWaitlisted(await signUpOAuth(provider, email), email)
+        await expectOAuthRefused(await signUpOAuth(provider, email), email)
       },
     )
 
     it("that a Microsoft tenant calls verified is refused", async () => {
       const email = staffEmail("ctxpipe.ai")
-      await expectWaitlisted(await signUpOAuth("microsoft", email), email)
+      await expectOAuthRefused(await signUpOAuth("microsoft", email), email)
     })
 
     it("in an email sign-up is refused", async () => {
@@ -535,7 +538,7 @@ describe("the early-access gate (Postgres)", () => {
       "of the look-alike domain %s is refused",
       async (domain) => {
         const email = staffEmail(domain)
-        await expectWaitlisted(await signUpOAuth("google", email), email)
+        await expectOAuthRefused(await signUpOAuth("google", email), email)
       },
     )
   })
