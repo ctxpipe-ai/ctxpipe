@@ -45,6 +45,7 @@ import json
 import re
 import shutil
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -187,6 +188,17 @@ class Puller:
         self.out = Path(out)
         self.client = Client(self.out / "raw" / "http", budget)
         self.errors = []
+        self.lock = threading.Lock()  # for add_unavailable: the closure runs in threads
+
+    def add_unavailable(self, keys):
+        """Add keys to `unavailable`. The file is replaced whole, so a step that
+        the loop kills during the write leaves the old file, not a cut one."""
+        with self.lock:
+            target = unavailable_file(self.out)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = target.with_suffix(".part")
+            part.write_text(json.dumps(sorted(keys | unavailable(self.out)), indent=1))
+            part.replace(target)
 
     def query(self, text, fresh=False, **variables):
         body = self.client.graphql(text, fresh, **variables)
@@ -350,6 +362,7 @@ def missing_references(out, scope):
         have.add((kind, home, int(node["iid"])))
         if not node.get("closure") and node["updatedAt"] > scope["T"]:
             texts.append(("\n".join(texts_of(node)), home, kind == "epic"))
+    have |= unavailable(out)
     scoped = {p["path"] for p in scope["projects"]}
     wanted = collections.defaultdict(set)
     for text, home, is_group in texts:
@@ -373,23 +386,48 @@ def pull_closure(puller, scope):
             jobs.append((kind, path, [str(n) for n in numbers[start : start + size]]))
     print("closure:", {f"{k} {p}": len(n) for (k, p), n in wanted.items()}, flush=True)
 
+    def save_mr(path, node):
+        # A reference does not bring back a merge request that the scope leaves out.
+        if login(node) != scope["exclude_author"]:
+            puller.merge_request(path, node, closure=True, light=light_closure(node, scope["T"]))
+
+    def save_work_item(path, node):
+        puller.work_item(node, closure=True, light=light_closure(node, scope["T"]))
+
     def run(job):
         kind, path, iids = job
         try:
-            if kind == "mr":
-                for node in dig(puller.query(MERGE_REQUESTS_BY_IID, path=path, iids=iids), "project", "mergeRequests")["nodes"]:
-                    # A reference does not bring back a merge request that the scope leaves out.
-                    if login(node) != scope["exclude_author"]:
-                        puller.merge_request(path, node, closure=True, light=light_closure(node, scope["T"]))
-            else:
-                text, root = (GROUP_WORK_ITEMS_BY_IID, "group") if kind == "epic" else (PROJECT_WORK_ITEMS_BY_IID, "project")
-                for node in dig(puller.query(text, path=path, iids=iids), root, "workItems")["nodes"]:
-                    puller.work_item(node, closure=True, light=light_closure(node, scope["T"]))
+            text, root, field, save = {
+                "mr": (MERGE_REQUESTS_BY_IID, "project", "mergeRequests", save_mr),
+                "epic": (GROUP_WORK_ITEMS_BY_IID, "group", "workItems", save_work_item),
+                "issue": (PROJECT_WORK_ITEMS_BY_IID, "project", "workItems", save_work_item),
+            }[kind]
+            holder = puller.query(text, path=path, iids=iids)[root]
+            # No project or group (null): the anonymous reader does not see it, or it is gone.
+            nodes = holder[field]["nodes"] if holder else []
+            missing = set(iids) - {node["iid"] for node in nodes}
+            if missing:
+                puller.add_unavailable({(kind, path, int(iid)) for iid in missing})
+            for node in nodes:
+                save(path, node)
         except Exception as error:
             puller.errors.append((job, error))
             print("error", job, error, file=sys.stderr, flush=True)
 
     return jobs, run
+
+
+def unavailable_file(out):
+    return Path(out) / "raw" / "unavailable.json"
+
+
+def unavailable(out):
+    """The linked items that the closure asked for and GitLab did not give to
+    the anonymous reader (gone, moved, or hidden): {(kind, path, iid)}. The
+    closure does not ask for them again; the pull has no record of them, so no
+    gold comes from them."""
+    path = unavailable_file(out)
+    return {tuple(key) for key in json.loads(path.read_text())} if path.exists() else set()
 
 
 def jobs_of(scope):
@@ -452,10 +490,13 @@ def require_confidential_step(out):
 
 
 def pull_labels(puller, scope):
-    """The id and the title of each label of the group and the projects."""
+    """The id and the title of each label of the group and the projects. The
+    group list has the labels of each project of the group too
+    (`includeDescendantGroups`), and the list of a project also gives each label
+    of its ancestor groups. So only a project outside the group has its own list."""
     labels = {}
     sources = [(GROUP_LABELS, "group", scope["epic_group"])]
-    sources += [(PROJECT_LABELS, "project", project["path"]) for project in scope["projects"]]
+    sources += [(PROJECT_LABELS, "project", p["path"]) for p in scope["projects"] if not in_group(p["path"], scope["epic_group"])]
     for text, root, path in sources:
         for node in puller.listing(text, root, "labels", path=path):
             labels[node["id"].rsplit("/", 1)[1]] = node["title"]
@@ -855,10 +896,13 @@ def freeze(out, T, names):
     shutil.rmtree(out / "raw" / "frozen", ignore_errors=True)
     visibility = json.loads((out / "visibility.json").read_text())
     require_confidential_step(out)
+    largest_iid = collections.Counter()  # (ref kind, project or group path) -> the largest pulled iid
     for path in sorted(items.glob("*/*/*.json")):
         kind = path.parent.parent.name
         item = json.loads(path.read_text())
         home = home_of(item)
+        key = (ref_kind(kind), home)
+        largest_iid[key] = max(largest_iid[key], int(item["iid"]))
         if not public(visibility, home, kind):
             counts["items that an anonymous reader does not see (left out)"] += 1
             continue
@@ -873,7 +917,17 @@ def freeze(out, T, names):
         target = out / "raw" / "frozen" / path.relative_to(items)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(frozen, indent=1))
+    for ref, project, iid in unavailable(out):
+        counts[f"unavailable linked items: {project}"] += 1
+        # The link parser reads the text of a Markdown link as a reference, so a
+        # job or pipeline number there (`[#15032045514](.../-/jobs/15032045514)`)
+        # becomes an iid far above each item of the project (a known limit).
+        if iid > largest_iid[(ref, project)] > 0:
+            counts["unavailable linked items, not real (iid above the largest pulled iid of its kind and project)"] += 1
+        else:
+            counts["unavailable linked items, maybe real (hidden, gone, moved, or a wrong kind or project)"] += 1
     report = dict(sorted(counts.items()))
+    (out / "raw" / "frozen").mkdir(parents=True, exist_ok=True)
     (out / "raw" / "frozen" / "report.json").write_text(json.dumps(report, indent=1))
     return report
 

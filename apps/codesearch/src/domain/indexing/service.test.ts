@@ -5,6 +5,7 @@ import {
   readdir,
   readFile,
   rm,
+  truncate,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -193,6 +194,30 @@ describe("publishMergedScipIndex", () => {
     expect(decodeScipIndex(await readFile(outputPath))).toMatchObject({
       documents: [{ relativePath: "src/main.ts" }],
     })
+  })
+
+  it("skips and deletes a shard above the read limit, and does not read it", async () => {
+    const directory = await createTemporaryDirectory()
+    const largeShardPath = join(directory, "go.scip")
+    const validShardPath = join(directory, "typescript.scip")
+    const outputPath = join(directory, "index.scip")
+    await writeFile(
+      validShardPath,
+      encodeScipIndex({ documents: [{ relativePath: "src/main.ts" }] }),
+    )
+    // A sparse file: its size is above the limit, and it uses no disk.
+    await writeFile(largeShardPath, "")
+    await truncate(largeShardPath, 1024 ** 3 + 1)
+
+    const published = await publishMergedScipIndex({
+      detectedLanguages: ["go", "typescript"],
+      shardPaths: [largeShardPath, validShardPath],
+      outputPath,
+      checkoutPath: directory,
+    })
+
+    expect(published).toEqual({ shardCount: 1 })
+    expect(existsSync(largeShardPath)).toBe(false)
   })
 
   it("drops each document outside the checkout and counts it in the log", async () => {

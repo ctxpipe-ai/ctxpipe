@@ -1,5 +1,6 @@
 import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
+import { AuthFrame } from "@/components/Logo/Logo"
 import {
   expectSkeletonMatchesLoaded,
   SkeletonMatchFrame,
@@ -18,6 +19,14 @@ const organizations = [
 const meta = preview.meta({
   title: "Components/Auth/OAuth Consent",
   component: OAuthConsent,
+  // The route puts the consent in the auth page frame.
+  decorators: [
+    (Story) => (
+      <AuthFrame>
+        <Story />
+      </AuthFrame>
+    ),
+  ],
   beforeEach: ({ msw }) => {
     msw.use(...signedInHandlers)
   },
@@ -31,7 +40,11 @@ const meta = preview.meta({
     review: { kind: "page" },
   },
   args: {
-    clientId: "claude-plugin",
+    // A client that registered itself: a random ID and the name it gave.
+    clientId: "kq3VbT0aYpL9mR2xWfN8cD5hJ7sE1uZo",
+    clientName: "Claude Code",
+    redirectTarget: "localhost",
+    email: "maya.chen@northlabs.dev",
     scopes: ["ctxpipe:read", "ctxpipe:write", "offline_access"],
     organizations,
     defaultOrganizationIds: ["org_north"],
@@ -58,7 +71,7 @@ export const ConsentOrgPicker = meta.story({
     await expect(north).toBeChecked()
     await expect(harbor).not.toBeChecked()
     await userEvent.click(harbor)
-    await userEvent.click(canvas.getByRole("button", { name: "Allow" }))
+    await userEvent.click(canvas.getByRole("button", { name: "Allow access" }))
     await expect(args.onAllow).toHaveBeenCalledWith(
       ["ctxpipe:read", "offline_access"],
       ["org_north", "org_harbor"],
@@ -85,7 +98,7 @@ export const ConsentNeedsOneOrg = meta.story({
     await expect(
       canvas.getByText("Select at least one organization."),
     ).toBeVisible()
-    const allow = canvas.getByRole("button", { name: "Allow" })
+    const allow = canvas.getByRole("button", { name: "Allow access" })
     await expect(allow).toBeDisabled()
     await userEvent.click(allow)
     await expect(args.onAllow).not.toHaveBeenCalled()
@@ -105,16 +118,16 @@ export const ConsentWriteOffByDefault = meta.story({
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
     const write = await canvas.findByRole("checkbox", {
-      name: /Also allow changes/,
+      name: /Also propose and record knowledge/,
     })
     await expect(write).not.toBeChecked()
-    await userEvent.click(canvas.getByRole("button", { name: "Allow" }))
+    await userEvent.click(canvas.getByRole("button", { name: "Allow access" }))
     await expect(args.onAllow).toHaveBeenLastCalledWith(
       ["ctxpipe:read", "offline_access"],
       ["org_north"],
     )
     await userEvent.click(write)
-    await userEvent.click(canvas.getByRole("button", { name: "Allow" }))
+    await userEvent.click(canvas.getByRole("button", { name: "Allow access" }))
     await expect(args.onAllow).toHaveBeenLastCalledWith(
       ["ctxpipe:read", "ctxpipe:write", "offline_access"],
       ["org_north"],
@@ -131,11 +144,60 @@ export const ConsentReadOnly = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await waitFor(() =>
-      expect(canvas.getByRole("button", { name: "Allow" })).toBeEnabled(),
+      expect(
+        canvas.getByRole("button", { name: "Allow access" }),
+      ).toBeEnabled(),
     )
     await expect(
-      canvas.queryByRole("checkbox", { name: /Also allow changes/ }),
+      canvas.queryByRole("checkbox", {
+        name: /Also propose and record knowledge/,
+      }),
     ).toBeNull()
+  },
+})
+
+/**
+ * OAuth consent screen of a person with one organization, who connects Claude
+ * Code: the organization shows as a fact, with no check box, and Allow access
+ * grants it.
+ */
+export const ConsentOneOrganization = meta.story({
+  args: {
+    organizations: organizations.slice(0, 1),
+    defaultOrganizationIds: [],
+  },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const allow = await canvas.findByRole("button", { name: "Allow access" })
+    await expect(canvas.getByText("North Labs")).toBeVisible()
+    await expect(
+      canvas.queryByRole("checkbox", { name: /North Labs/ }),
+    ).toBeNull()
+    await userEvent.click(allow)
+    await expect(args.onAllow).toHaveBeenCalledWith(
+      ["ctxpipe:read", "offline_access"],
+      ["org_north"],
+    )
+  },
+})
+
+/**
+ * OAuth consent screen for a client that gave no name when it registered: the
+ * title says "Connect an app", and the client ID below the actions is the
+ * only other sign of the client.
+ */
+export const ConsentUnnamedClient = meta.story({
+  args: { clientName: null },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("heading", { name: "Connect an app" }),
+      ).toBeVisible(),
+    )
+    await expect(
+      canvas.getByText("kq3VbT0aYpL9mR2xWfN8cD5hJ7sE1uZo"),
+    ).toBeVisible()
   },
 })
 
@@ -147,13 +209,17 @@ export const ConsentWriteOnly = meta.story({
   args: { scopes: ["ctxpipe:write"] },
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
-    const allow = await canvas.findByRole("button", { name: "Allow" })
+    const allow = await canvas.findByRole("button", { name: "Allow access" })
     await expect(allow).toBeDisabled()
     await userEvent.click(
-      canvas.getByRole("checkbox", { name: /Also allow changes/ }),
+      canvas.getByRole("checkbox", {
+        name: /Also propose and record knowledge/,
+      }),
     )
     await waitFor(() =>
-      expect(canvas.getByRole("button", { name: "Allow" })).toBeEnabled(),
+      expect(
+        canvas.getByRole("button", { name: "Allow access" }),
+      ).toBeEnabled(),
     )
     await userEvent.click(allow)
     await expect(args.onAllow).toHaveBeenCalledWith(
@@ -172,10 +238,12 @@ export const ConsentOrgsUnavailable = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await waitFor(() =>
-      expect(canvas.getByText("Organizations unavailable")).toBeVisible(),
+      expect(canvas.getByText("Could not load organizations")).toBeVisible(),
     )
     await waitFor(() =>
-      expect(canvas.getByRole("button", { name: "Allow" })).toBeDisabled(),
+      expect(
+        canvas.getByRole("button", { name: "Allow access" }),
+      ).toBeDisabled(),
     )
   },
 })
@@ -192,7 +260,10 @@ export const ConsentSkeletonMatchesLoaded = meta.story({
   render: (args) => (
     <SkeletonMatchFrame
       skeleton={
-        <OAuthConsentSkeleton clientId={args.clientId} scopes={args.scopes} />
+        <OAuthConsentSkeleton
+          scopes={args.scopes}
+          redirectTarget={args.redirectTarget}
+        />
       }
       loaded={<OAuthConsent {...args} />}
     />
@@ -216,7 +287,10 @@ export const ConsentSkeletonMatchesLoadedNarrow = meta.story({
     <SkeletonMatchFrame
       className="max-w-sm"
       skeleton={
-        <OAuthConsentSkeleton clientId={args.clientId} scopes={args.scopes} />
+        <OAuthConsentSkeleton
+          scopes={args.scopes}
+          redirectTarget={args.redirectTarget}
+        />
       }
       loaded={<OAuthConsent {...args} />}
     />

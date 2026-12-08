@@ -59,6 +59,8 @@ type TarEntry = {
   magic?: string
   prefix?: string
   badChecksum?: boolean
+  /** The size in the header; the length of `data` when absent. */
+  size?: number
 }
 
 function octal(value: number, length: number): string {
@@ -72,7 +74,7 @@ function tarEntry(entry: TarEntry): Buffer {
   header.write(octal(0o644, 8), 100, "ascii")
   header.write(octal(0, 8), 108, "ascii")
   header.write(octal(0, 8), 116, "ascii")
-  header.write(octal(data.length, 12), 124, "ascii")
+  header.write(octal(entry.size ?? data.length, 12), 124, "ascii")
   header.write(octal(0, 12), 136, "ascii")
   header.write(entry.type ?? "0", 156, "ascii")
   header.write(entry.linkname ?? "", 157, 100, "utf8")

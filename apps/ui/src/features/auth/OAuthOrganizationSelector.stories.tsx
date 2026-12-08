@@ -1,3 +1,4 @@
+import { AuthFrame } from "@/components/Logo/Logo"
 import {
   expectSkeletonMatchesLoaded,
   SkeletonMatchFrame,
@@ -14,6 +15,14 @@ import {
 const meta = preview.meta({
   title: "Components/Auth/OAuth Organization Selector",
   component: OAuthOrganizationSelector,
+  // The route puts the organization step in the auth page frame.
+  decorators: [
+    (Story) => (
+      <AuthFrame>
+        <Story />
+      </AuthFrame>
+    ),
+  ],
   beforeEach: ({ msw }) => {
     msw.use(...signedInHandlers)
   },
@@ -41,12 +50,13 @@ export const MultipleOrganizations = meta.story({
     organizations: [
       { id: "org_acme", name: "Acme Engineering", slug: "acme" },
       {
-        id: "org_consulting",
-        name: "Peterson Advisory",
-        slug: "peterson-advisory",
+        id: "org_lakeside",
+        name: "Lakeside Research",
+        slug: "lakeside-research",
       },
     ],
     onContinue: () => undefined,
+    onDeny: () => undefined,
   },
 })
 
@@ -69,6 +79,7 @@ export const SkeletonMatchesLoaded = meta.story({
       { id: "org_harbor", name: "Harbor Systems", slug: "harbor-systems" },
     ],
     onContinue: () => undefined,
+    onDeny: () => undefined,
   },
   render: (args) => (
     <SkeletonMatchFrame
@@ -101,6 +112,7 @@ export const SkeletonMatchesLoadedNarrow = meta.story({
       { id: "org_harbor", name: "Harbor Systems", slug: "harbor-systems" },
     ],
     onContinue: () => undefined,
+    onDeny: () => undefined,
   },
   render: (args) => (
     <SkeletonMatchFrame

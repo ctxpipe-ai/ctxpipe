@@ -34,6 +34,19 @@ export function AuthLogoBadge() {
 export const authLogoCardPaddingTop = "pt-21"
 
 /**
+ * The dark page of an auth step, as on the sign-in page: one column at the top
+ * center. Put an `AuthLogoCard`, or a Better Auth view under an
+ * `AuthLogoBadge`, in it.
+ */
+export function AuthFrame(props: { children: ReactNode }) {
+  return (
+    <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
+      <div className="mx-auto max-w-md px-6 py-16">{props.children}</div>
+    </main>
+  )
+}
+
+/**
  * An auth card with the large logo at its top center, such as the device
  * approval or the invitation card. The text starts below the logo, and the
  * card has the 24 px padding on each side.

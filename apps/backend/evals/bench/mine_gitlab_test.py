@@ -274,6 +274,37 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(puller.errors, [])
             self.assertEqual(dict(mine_gitlab.missing_references(out, SCOPE)), {})
 
+    def test_a_linked_item_that_the_anonymous_reader_does_not_get_is_unavailable(self):
+        # The stop of 7 Dec: GitLab answered {"group": null} for the epics of a
+        # group that an anonymous reader does not see. A batch can also lack
+        # one item (deleted, moved, or hidden). Both are unavailable: recorded,
+        # never asked again, never saved (so never gold), and the closure goes on.
+        with tempfile.TemporaryDirectory() as out:
+            folder = Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab"
+            folder.mkdir(parents=True)
+
+            def mr(iid, description=""):
+                url = f"https://gitlab.com/{PATH}/-/merge_requests/{iid}"
+                return {"iid": iid, "webUrl": url, "updatedAt": "2026-11-02T00:00:00Z", "author": {"username": "someone"}, "description": description, "discussions": discussions(0, 0, False, None)}
+
+            (folder / "1.json").write_text(json.dumps(mr("1", "Needs !5 and !6, see gitlab-org/hidden&46 and #7.")))
+            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [mr("6")]}
+            cache_request(out, MERGE_REQUESTS_BY_IID, {"iids": ["5", "6"], "path": PATH}, {"data": {"project": {"mergeRequests": page}}})
+            cache_request(out, mine_gitlab.GROUP_WORK_ITEMS_BY_IID, {"iids": ["46"], "path": "gitlab-org/hidden"}, {"data": {"group": None}})
+            cache_request(out, mine_gitlab.PROJECT_WORK_ITEMS_BY_IID, {"iids": ["7"], "path": PATH}, {"data": {"project": {"workItems": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}})
+            puller = Puller(out, budget=0)
+            jobs, run = pull_closure(puller, SCOPE)
+            self.assertEqual(len(jobs), 3)
+            for job in jobs:
+                run(job)
+            self.assertEqual(puller.errors, [])
+            self.assertEqual(sorted(p.relative_to(Path(out) / "raw/items").as_posix() for p in (Path(out) / "raw/items").glob("*/*/*.json")), ["merge_requests/gitlab-org__charts__gitlab/1.json", "merge_requests/gitlab-org__charts__gitlab/6.json"])
+            # The second run asks for none of them (a request would stop it: the budget is 0).
+            self.assertEqual(dict(mine_gitlab.missing_references(out, SCOPE)), {})
+            jobs, run = pull_closure(Puller(out, budget=0), SCOPE)
+            self.assertEqual(jobs, [])
+            self.assertEqual(mine_gitlab.unavailable(out), {("mr", PATH, 5), ("epic", "gitlab-org/hidden", 46), ("issue", PATH, 7)})
+
     def test_a_light_closure_item_keeps_its_first_page_and_an_item_changed_after_t_reads_all(self):
         with tempfile.TemporaryDirectory() as out:
             def mr(iid, updated):
@@ -296,6 +327,21 @@ class ScopeTest(unittest.TestCase):
             full = json.loads((pulled.parent / "6.json").read_text())
             self.assertEqual((len(light["discussions"]["nodes"]), light["partial_discussions"], light["closure"]), (30, True, True))
             self.assertEqual((len(full["discussions"]["nodes"]), "partial_discussions" in full, full["closure"]), (32, False, True))
+
+    def test_the_labels_of_a_project_of_the_epic_group_come_from_the_group_list(self):
+        # 8 Dec: the project list of labels also gives each label of the
+        # ancestor groups (includeAncestorGroups: false or not), so each of the
+        # ten projects read the 13,000 labels of gitlab-org again. The
+        # group list (includeDescendantGroups) has the labels of its projects.
+        with tempfile.TemporaryDirectory() as out:
+            def page(root, *nodes):
+                return {"data": {root: {"labels": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [{"id": f"gid://gitlab/Label/{i}", "title": t} for i, t in nodes]}}}}
+
+            scope = {**SCOPE, "projects": [{"path": PATH}, {"path": "outside/project"}]}
+            cache_request(out, mine_gitlab.GROUP_LABELS, {"after": None, "path": "gitlab-org"}, page("group", (1, "group::gitaly"), (2, "charts only")))
+            cache_request(out, mine_gitlab.PROJECT_LABELS, {"after": None, "path": "outside/project"}, page("project", (3, "outside")))
+            # The budget is 0 and no answer for the list of PATH is in the cache: a request for it stops the step.
+            self.assertEqual(mine_gitlab.pull_labels(Puller(out, budget=0), scope), {"1": "group::gitaly", "2": "charts only", "3": "outside"})
 
     def test_a_closure_only_project_has_no_list(self):
         self.assertEqual(
@@ -331,6 +377,28 @@ class FreezeTest(unittest.TestCase):
         self.assertEqual((frozen["state"], frozen["title"], frozen["description"]), ("opened", "Move the registry", "The plan."))
         self.assertEqual(frozen["twin"]["flags"], ["partial_discussions"])
         self.assertEqual(counts["partial_discussions"], 1)
+
+    def test_the_freeze_report_counts_the_unavailable_items_of_each_project(self):
+        with tempfile.TemporaryDirectory() as out:
+            Path(out, "raw").mkdir()
+            Path(out, "visibility.json").write_text("{}")
+            # The largest merge request of the project is !6, so !15032045514 (a job
+            # number in the text of a Markdown link) is not a real item; !5 can be one.
+            saved = Path(out) / "raw/items/merge_requests/gitlab-org__charts__gitlab/6.json"
+            saved.parent.mkdir(parents=True)
+            saved.write_text(json.dumps({"iid": "6", "webUrl": f"https://gitlab.com/{PATH}/-/merge_requests/6"}))
+            Puller(out, budget=0).add_unavailable({("issue", PATH, 7), ("mr", PATH, 5), ("mr", PATH, 15032045514), ("epic", "gitlab-org/hidden", 46)})
+            Path(out, "confidential.json").write_text("{}")
+            report = mine_gitlab.freeze(out, "2026-10-15T00:00:00Z", {})
+            self.assertEqual(
+                {k: v for k, v in report.items() if k.startswith("unavailable")},
+                {
+                    f"unavailable linked items: {PATH}": 3,
+                    "unavailable linked items: gitlab-org/hidden": 1,
+                    "unavailable linked items, not real (iid above the largest pulled iid of its kind and project)": 1,
+                    "unavailable linked items, maybe real (hidden, gone, moved, or a wrong kind or project)": 3,
+                },
+            )
 
 
 class MinerTest(unittest.TestCase):
