@@ -107,7 +107,7 @@ export function InvitePage({ token }: { token: string }) {
     return (
       <EarlyAccessNotice
         title="This invite is no longer valid"
-        description="Contact us for a new invite link."
+        description="The link has expired or was already used. Ask us for a new one."
       >
         <Button
           variant="primary"

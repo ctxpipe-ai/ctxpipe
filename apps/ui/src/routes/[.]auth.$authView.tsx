@@ -8,12 +8,14 @@ import {
   AuthFrame,
   AuthLogoBadge,
   AuthLogoCard,
+  authCardPaddingTop,
   authLogoCardPaddingTop,
 } from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
 import { Link } from "@/components/ui/Link"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { acceptInvitationThenRedirect } from "@/features/auth/accept-invitation"
 import {
   betterAuthAuthViewClassNames,
@@ -37,10 +39,7 @@ import { getAuthContinuationProps } from "@/lib/auth-continuation"
 import { safeAuthRedirectPath } from "@/lib/safe-auth-redirect"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
 
-import {
-  EARLY_ACCESS_CONTACT_EMAIL,
-  EARLY_ACCESS_REQUIRED_MESSAGE,
-} from "../../../../shared/early-access.js"
+import { EARLY_ACCESS_CONTACT_EMAIL } from "../../../../shared/early-access.js"
 
 export const Route = createFileRoute("/.auth/$authView")({
   ssr: false,
@@ -369,43 +368,54 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
 
 /**
  * The page after the early-access gate of hosted ctxpipe refused a sign-up
- * (CTX-1989): the person is on the waitlist, and an invite link is the way in.
+ * (CTX-1989): a new address is on the waitlist, and an invite link is the way
+ * in. An email sign-up with an address that has an account comes here too,
+ * and gets the same text, so that nobody learns which addresses have one: the
+ * text fits both, and the last group is "Already have an account? Sign in".
  * Exported for Storybook.
  */
 export function EarlyAccessWaitlistPage() {
   return (
     <EarlyAccessNotice
-      title="You're on the waitlist"
-      description={EARLY_ACCESS_REQUIRED_MESSAGE}
+      title="ctxpipe is in early access"
+      description="New accounts need an invite. If you don't have an account yet, you're on the waitlist, and we'll email you an invite."
     >
+      <div className="grid gap-related type-body text-muted-foreground">
+        <p>Have an invite link? Open it to create your account.</p>
+        <p>
+          Questions?{" "}
+          <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>Contact us</Link>.
+        </p>
+      </div>
       <p className="type-body text-muted-foreground">
-        Have an invite link? Open it to create your account. Questions?{" "}
-        <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>Contact us</Link>.
-      </p>
-      <p className="type-body">
-        <Link href="/.auth/sign-in">Back to sign in</Link>
+        Already have an account? <Link href="/.auth/sign-in">Sign in</Link>
       </p>
     </EarlyAccessNotice>
   )
 }
 
-function EmailVerificationSent() {
+/**
+ * The page after an email sign-up: the verification link is in the inbox.
+ * Its text is left-aligned, because the copy is longer than two lines.
+ * Exported for Storybook.
+ */
+export function EmailVerificationSent() {
   return (
     <AuthFrame>
-      <AuthLogoCard className="text-center">
-        <h2 className="type-heading text-teal-400">Email verification sent</h2>
-        <p className="mt-pair type-body text-muted-foreground">
-          Check your email inbox and click the verification link to continue. It
-          works for one hour; if it has expired or never arrived, sign in and we
-          will send a new one.
+      <AuthLogoCard>
+        <TitleBlock
+          size="section"
+          title="Email verification sent"
+          description="Check your email inbox and click the verification link to continue. It works for one hour; if it has expired or never arrived, sign in and we will send a new one."
+        />
+        <p className="mt-related type-body">
+          <Link
+            // Same redirectTo as the sign-up, so a new link returns there too.
+            href={`/.auth/sign-in${window.location.search}`}
+          >
+            Back to sign in
+          </Link>
         </p>
-        <a
-          // Same redirectTo as the sign-up, so a new link returns there too.
-          href={`/.auth/sign-in${window.location.search}`}
-          className="mt-related inline-block type-body text-teal-400 hover:text-teal-300 hover:underline"
-        >
-          Back to sign in
-        </a>
       </AuthLogoCard>
     </AuthFrame>
   )
@@ -542,7 +552,9 @@ function AuthViewRoute() {
             redirectTo={continuation?.redirectTo ?? "/onboarding"}
             // The verification link sent at sign-up returns here too.
             callbackURL={continuation?.redirectTo}
-            className={showBranding ? authLogoCardPaddingTop : undefined}
+            className={
+              showBranding ? authLogoCardPaddingTop : authCardPaddingTop
+            }
             classNames={betterAuthAuthViewClassNames}
             localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
           />
