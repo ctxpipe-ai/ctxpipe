@@ -70,6 +70,14 @@ type McpReadToolDefinition<
   outputSchema: Output
   /** `_meta["anthropic/alwaysLoad"]`: the client loads the schema at once. */
   alwaysLoad?: boolean
+  /**
+   * True when the tool answers from the content of a Workspace: its
+   * knowledge, or the code of the repositories that it links. The first
+   * successful call of such a tool is the user's `first-mcp-query` for the
+   * CRM, the moment the user is Active (CTX-1991). A discovery or meta tool
+   * (`list_workspaces`, `list_files`) leaves it unset.
+   */
+  workspaceContent?: true
   run(
     input: ToolInput<Shape>,
     context: ToolContext<Mode>,
@@ -208,7 +216,7 @@ export function defineMcpReadTool<
         const context = { org } as ToolContext<Mode>
         return definition.run(input, context)
       })
-      recordMcpMilestone("first-mcp-query")
+      if (definition.workspaceContent) recordMcpMilestone("first-mcp-query")
       const result = definition.describeResult?.(output)
       if (result)
         span?.setAttributes({

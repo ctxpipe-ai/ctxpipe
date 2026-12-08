@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs"
+
 import { and, eq } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { evlog } from "evlog/hono"
@@ -8,20 +10,34 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import type { AppEnv } from "../app/env.js"
 import { withNetworkOrgContext } from "../auth/withAuth.js"
-import { closeDb, getSystemDb } from "../db/client.js"
+import { parseEnv } from "../config/env.js"
+import { closeDb, getSystemDb, withOrgDbContext } from "../db/client.js"
 import {
   type CrmMilestone,
   crmIntakeOutbox,
 } from "../db/schema/crm_intake_outbox.js"
+import { workspaces } from "../db/schema/workspaces.js"
+import type { WorkspaceRevision } from "../domain/workspaces/revision.js"
+import { migrateKnowledgeStore } from "../knowledge-store/migrate.js"
+import { generateObjectId } from "../lib/id.js"
+import { startClickHouse, userUrl } from "../test/clickhouse.js"
+import { gitRepository, servePlaneHead } from "../test/knowledge-plane.js"
 import { registerMcpTools } from "./tools.js"
 import { handleMcpTransportRequest } from "./transport.js"
 
 // The MCP milestones of a user for the CRM (CTX-1991), through the real
-// transport and tool registry: the handshake records `mcp-connected`, and the
-// first successful tool call records `first-mcp-query`.
-describe("MCP milestones for the CRM (Postgres)", () => {
+// transport, tool registry and tools: the handshake records `mcp-connected`;
+// the first successful call of a tool that answers from a Workspace's
+// content records `first-mcp-query`, the moment the user is Active. A
+// discovery or meta tool records nothing. Postgres and ClickHouse are real.
+const repository = gitRepository({
+  "knowledge/runbooks/deploy.md": "# Deploy\n\nRun the pipeline.\n",
+})
+
+describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
   let seed: SeededOrg
   let app: Hono<AppEnv>
+  let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
 
   beforeAll(async () => {
     if (!process.env.DATABASE_URL)
@@ -31,6 +47,43 @@ describe("MCP milestones for the CRM (Postgres)", () => {
       pretty: false,
     })
     seed = await seedOrg()
+    clickHouse = await startClickHouse()
+    const knowledgeUrl = await clickHouse.freshDatabase()
+    await migrateKnowledgeStore(knowledgeUrl, {
+      reader: "reader-test",
+      writer: "writer-test",
+    })
+    vi.stubEnv(
+      "CLICKHOUSE_URL",
+      userUrl(knowledgeUrl, "ctxpipe_reader", "reader-test"),
+    )
+    // One Workspace that the knowledge plane serves.
+    const workspaceId = generateObjectId("ws")
+    const revision: WorkspaceRevision = {
+      workspaceId,
+      generation: 1,
+      remote: { url: repository.url, connectionId: null },
+      defaultBranch: "main",
+      sha: repository.sha,
+      access: "read",
+    }
+    await withOrgDbContext(seed.orgId, (db) =>
+      db.insert(workspaces).values({
+        id: workspaceId,
+        orgId: seed.orgId,
+        slug: "handbook",
+        displayName: "Handbook",
+        workspaceRepositoryUrl: `${repository.url}#crm`,
+        desiredDefaultBranch: "main",
+        activeProjectionSha: repository.sha,
+        activeRevision: revision,
+      }),
+    )
+    await servePlaneHead({
+      orgId: seed.orgId,
+      workspaceId,
+      tip: repository.sha,
+    })
     // Only hosted production records milestones.
     vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production")
     vi.stubEnv("RAILWAY_ENVIRONMENT_NAME", "")
@@ -40,9 +93,7 @@ describe("MCP milestones for the CRM (Postgres)", () => {
     app.use(contextStorage())
     app.use(evlog())
     app.use("*", async (c, next) => {
-      c.set("env", {
-        AUTH_BASE_URL: "https://localhost:3000",
-      } as AppEnv["Variables"]["env"])
+      c.set("env", parseEnv(process.env))
       c.set("user", { id: seed.userId } as AppEnv["Variables"]["user"])
       c.set("session", { id: "sess_crm" } as AppEnv["Variables"]["session"])
       // An OAuth client of one organization, as in production.
@@ -60,8 +111,15 @@ describe("MCP milestones for the CRM (Postgres)", () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs()
-    // The outbox rows go with the user.
-    if (seed) await cleanupSeededOrg(seed)
+    if (seed) {
+      await withOrgDbContext(seed.orgId, (db) =>
+        db.delete(workspaces).where(eq(workspaces.orgId, seed.orgId)),
+      )
+      // The outbox rows go with the user.
+      await cleanupSeededOrg(seed)
+    }
+    await clickHouse?.stop()
+    rmSync(repository.url, { recursive: true, force: true })
     await closeDb()
   })
 
@@ -105,29 +163,39 @@ describe("MCP milestones for the CRM (Postgres)", () => {
     )
   })
 
-  it("records first-mcp-query at the first successful tool call, not at a failed one", async () => {
-    const failed = await call("tools/call", {
-      name: "list_workspaces",
-      arguments: { org: seed.orgSlug, workspace: "no-such-workspace" },
-    })
-    expect(await failed.text()).toContain('"isError":true')
+  it("records first-mcp-query at the first successful read of a Workspace, not at discovery or a failed read", async () => {
+    const tool = async (name: string, args: Record<string, unknown>) =>
+      (
+        await call("tools/call", {
+          name,
+          arguments: { org: seed.orgSlug, ...args },
+        })
+      ).text()
 
-    const succeededAt = Date.now()
-    const succeeded = await call("tools/call", {
-      name: "list_workspaces",
-      arguments: { org: seed.orgSlug },
-    })
-    expect(await succeeded.text()).not.toContain('"isError":true')
+    // Discovery and meta tools succeed, and record nothing.
+    expect(await tool("list_workspaces", {})).toContain("handbook")
+    expect(await tool("list_files", { path: "knowledge" })).toContain(
+      "knowledge/runbooks/deploy.md",
+    )
+    // A failed read records nothing.
+    expect(
+      await tool("read_file", { ref: "knowledge/runbooks/missing.md" }),
+    ).toContain('"isError":true')
+
+    const readAt = Date.now()
+    expect(
+      await tool("read_file", { ref: "knowledge/runbooks/deploy.md" }),
+    ).toContain("Run the pipeline.")
     await vi.waitFor(async () =>
       expect(await milestone("first-mcp-query")).toMatchObject({
         sentAt: null,
         payload: { occurredAt: expect.any(String) },
       }),
     )
-    // The time is the successful call's: a record at the failed call would
-    // have the earlier time, and would stop this one.
+    // The time is the successful read's. A record at an earlier call would
+    // have an earlier time, and its row would stop this one.
     const row = await milestone("first-mcp-query")
     const occurredAt = row?.payload?.occurredAt
-    expect(Date.parse(occurredAt ?? "")).toBeGreaterThanOrEqual(succeededAt)
+    expect(Date.parse(occurredAt ?? "")).toBeGreaterThanOrEqual(readAt)
   })
 })
