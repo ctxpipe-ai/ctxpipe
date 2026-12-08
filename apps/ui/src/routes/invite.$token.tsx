@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link } from "@/components/ui/Link"
-import { PageBodySkeleton } from "@/components/ui/Skeleton"
+import { SkeletonLine } from "@/components/ui/Skeleton"
 import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
@@ -88,7 +88,17 @@ export function InvitePage({ token }: { token: string }) {
   if (invite.isPending || socialPending) {
     return (
       <AuthFrame>
-        <PageBodySkeleton label="Checking your invite" />
+        {/* The card of the sign-up or of the notice, with its title and form. */}
+        <AuthLogoCard>
+          <div className="grid gap-related" aria-busy>
+            <span className="sr-only">Checking your invite</span>
+            <SkeletonLine className="h-5 w-36" />
+            <SkeletonLine className="h-4 w-full" />
+            <SkeletonLine className="mt-related h-10 w-full" />
+            <SkeletonLine className="h-10 w-full" />
+            <SkeletonLine className="h-10 w-full" />
+          </div>
+        </AuthLogoCard>
       </AuthFrame>
     )
   }
