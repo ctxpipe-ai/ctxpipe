@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, isNull, lt, lte, sql } from "drizzle-orm"
+import { and, asc, eq, exists, isNull, lt, lte, or, sql } from "drizzle-orm"
 
 import { deploymentEnvironment } from "../../../../shared/deployment-environment.js"
 import { parseEnv } from "../config/env.js"
@@ -8,12 +8,15 @@ import {
   type CrmIntakePayload,
   crmIntakeOutbox,
 } from "../db/schema/crm_intake_outbox.js"
+import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
 import { generateObjectId } from "../lib/id.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
 
 /*
- * Each sign-up becomes a person in the CRM of the ctxpipe team (CTX-1630).
+ * Each sign-up becomes a person in the CRM of the ctxpipe team (CTX-1630),
+ * and so does each sign-up that the early-access gate refuses (CTX-1989,
+ * `src/auth/early-access.ts`), as `app-waitlist`.
  * The Better Auth hook writes a row to `crm_intake_outbox` and makes no
  * network call, so the CRM cannot slow down or fail a sign-up. The worker
  * sends the due rows to the CRM intake with a Cloudflare Access service token
@@ -72,7 +75,8 @@ function crmIntakeTarget(env: Env): CrmIntakeTarget | undefined {
  * database work of the sign-up, in the same request. The Drizzle adapter here
  * has no transactions, so the row cannot be in the transaction of the user.
  * A failure does not fail the sign-up: the log names the SQLSTATE only, never
- * the user, and the sign-up does not get to the CRM.
+ * the user, and the sign-up does not get to the CRM. The row names the CRM
+ * invite that made the account, when one did.
  */
 export async function recordSignupForCrm(user: {
   id: string
@@ -82,6 +86,10 @@ export async function recordSignupForCrm(user: {
 }): Promise<void> {
   const name = shortName(user.name)
   try {
+    const [redemption] = await getSystemDb()
+      .select({ inviteId: earlyAccessInviteRedemptions.inviteId })
+      .from(earlyAccessInviteRedemptions)
+      .where(eq(earlyAccessInviteRedemptions.userId, user.id))
     await getSystemDb()
       .insert(crmIntakeOutbox)
       .values({
@@ -92,6 +100,7 @@ export async function recordSignupForCrm(user: {
           ...(name ? { name } : {}),
           occurredAt: new Date(user.createdAt).toISOString(),
           externalId: user.id,
+          ...(redemption ? { inviteId: redemption.inviteId } : {}),
         },
         nextAttemptAt: new Date(Date.now() + FIRST_SEND_DELAY_MS),
       })
@@ -105,28 +114,66 @@ export async function recordSignupForCrm(user: {
   }
 }
 
+/**
+ * Records a sign-up that the early-access gate refused, as `app-waitlist`,
+ * due now. It has no user. One email has at most one unsent row: a second
+ * try before the send adds none. A failure does not change the refusal, and
+ * the log names the SQLSTATE only.
+ */
+export async function recordWaitlistForCrm(contact: {
+  email: string
+  name?: string
+}): Promise<void> {
+  const name = contact.name === undefined ? undefined : shortName(contact.name)
+  try {
+    await getSystemDb()
+      .insert(crmIntakeOutbox)
+      .values({
+        id: generateObjectId("crmo"),
+        source: "app-waitlist",
+        payload: {
+          email: contact.email.toLowerCase(),
+          ...(name ? { name } : {}),
+          occurredAt: new Date().toISOString(),
+        },
+        nextAttemptAt: new Date(),
+      })
+      .onConflictDoNothing()
+  } catch (error) {
+    log.error({
+      step: "crm-intake.record",
+      message: "CRM intake: recording a waitlist sign-up failed",
+      sqlState: sqlState(error),
+    })
+  }
+}
+
 /** The wait before the next try: 1 minute, doubled at each failed try, at most 1 hour. */
 export function retryDelayMs(attempts: number): number {
   return Math.min(60_000 * 2 ** Math.max(0, attempts - 1), 60 * 60_000)
 }
 
 /**
- * The rows to send: not sent, not refused, and of a user with a verified
- * email. Anyone can sign up with the email of another person, so a row waits
- * until its owner verifies the email; it is not sent and does not alert
- * before. A user who never verifies leaves a row that waits until the user is
- * deleted.
+ * The rows to send: not sent, not refused, and either a waitlist row or the
+ * row of a user with a verified email. Anyone can sign up with the email of
+ * another person, so a sign-up row waits until its owner verifies the email;
+ * it is not sent and does not alert before. A user who never verifies leaves
+ * a row that waits until the user is deleted. A waitlist row has no account
+ * to verify, as with the waitlist form of the marketing site.
  */
 function pending() {
   const t = crmIntakeOutbox
   return and(
     isNull(t.sentAt),
     isNull(t.failedAt),
-    exists(
-      getSystemDb()
-        .select({ id: users.id })
-        .from(users)
-        .where(and(eq(users.id, t.userId), eq(users.emailVerified, true))),
+    or(
+      eq(t.source, "app-waitlist"),
+      exists(
+        getSystemDb()
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.id, t.userId), eq(users.emailVerified, true))),
+      ),
     ),
   )
 }
@@ -151,6 +198,7 @@ async function claimDueRow(now: Date) {
     .where(eq(t.id, sql`(${due})`))
     .returning({
       id: t.id,
+      source: t.source,
       userId: t.userId,
       payload: t.payload,
       attempts: t.attempts,
@@ -215,7 +263,7 @@ export async function sendDueSignups(
     if (!row) break
     // The claim takes only unsent rows, and only a sent row has no payload.
     let payload = row.payload as CrmIntakePayload
-    if (row.attempts === 1) {
+    if (row.attempts === 1 && row.userId) {
       // The organization is added once, before the first try, so that each
       // try sends the same body and the intake stays idempotent.
       const company = await organizationName(row.userId)
@@ -224,7 +272,7 @@ export async function sendDueSignups(
         await getSystemDb().update(t).set({ payload }).where(eq(t.id, row.id))
       }
     }
-    const body = JSON.stringify({ source: "app-signup", ...payload })
+    const body = JSON.stringify({ source: row.source, ...payload })
     const status =
       Buffer.byteLength(body) > MAX_BODY_BYTES
         ? "too_large"

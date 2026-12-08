@@ -1,0 +1,263 @@
+import { createPublicKey, type KeyObject, verify } from "node:crypto"
+
+import type { GenericEndpointContext } from "better-auth"
+import { APIError } from "better-auth/api"
+import { and, eq, gt, sql } from "drizzle-orm"
+import { z } from "zod"
+
+import {
+  EARLY_ACCESS_ORGANIZATION_LIMIT,
+  EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+  EARLY_ACCESS_REQUIRED,
+  EARLY_ACCESS_REQUIRED_MESSAGE,
+} from "../../../../shared/early-access.js"
+import { getSystemDb } from "../db/client.js"
+import { invitations, members, users } from "../db/schema/auth.js"
+import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
+import { crmIntakeRecords, recordWaitlistForCrm } from "../domain/crm-intake.js"
+import { generateObjectId } from "../lib/id.js"
+
+/*
+ * The early-access gate of hosted ctxpipe (CTX-1989). The CRM of the ctxpipe
+ * team signs each invite link with Ed25519; the app holds only the public
+ * keys, in `EARLY_ACCESS_INVITE_PUBLIC_KEYS`. When that variable is set, a new
+ * account needs a valid invite that no account used yet, or a pending
+ * organization invitation for its email. Each other sign-up is refused with
+ * `EARLY_ACCESS_REQUIRED` and goes to the CRM as `app-waitlist`. Each user can
+ * then also create one organization. Without the variable (self-host,
+ * previews, local) nothing here runs.
+ *
+ * The token is `v1.<payload>.<sig>`: payload is base64url of the JSON
+ * `{"id":"<inviteId>","exp":<unix seconds>}`, sig is base64url of the
+ * Ed25519 signature over the ASCII bytes of `v1.<payload>`.
+ */
+
+/** The cookie that keeps the invite token from the invite page to the sign-up, also through the OAuth round trip. */
+export const INVITE_COOKIE = "ctxpipe_early_access_invite"
+
+const BASE64URL = /^[A-Za-z0-9_-]+$/
+
+/** The signed claims of an invite. The CRM makes each id as a UUID (version 5, one per person). */
+const inviteClaims = z.object({ id: z.uuid(), exp: z.number() })
+
+/**
+ * The public keys of `EARLY_ACCESS_INVITE_PUBLIC_KEYS`, or undefined when the
+ * gate is off. A key that is not Ed25519 SPKI DER stops the start: a gate with
+ * a wrong key would refuse every invite.
+ */
+export function earlyAccessKeys(env: {
+  EARLY_ACCESS_INVITE_PUBLIC_KEYS?: string
+}): KeyObject[] | undefined {
+  const value = env.EARLY_ACCESS_INVITE_PUBLIC_KEYS?.trim()
+  if (!value) return undefined
+  return value.split(",").map((entry) => {
+    const key = createPublicKey({
+      key: Buffer.from(entry.trim(), "base64"),
+      format: "der",
+      type: "spki",
+    })
+    if (key.asymmetricKeyType !== "ed25519") {
+      throw new Error(
+        "EARLY_ACCESS_INVITE_PUBLIC_KEYS: each key must be an Ed25519 public key (base64 SPKI DER)",
+      )
+    }
+    return key
+  })
+}
+
+export type InviteToken =
+  | { ok: true; inviteId: string }
+  | { ok: false; reason: "invalid" | "expired" }
+
+/** The invite of a token: its signature checks with one of the keys, and it is not expired. */
+export function readInviteToken(
+  token: string,
+  keys: KeyObject[],
+  now = new Date(),
+): InviteToken {
+  const parts = token.split(".")
+  if (parts.length !== 3) return { ok: false, reason: "invalid" }
+  const [version, payload = "", signature = ""] = parts
+  if (
+    version !== "v1" ||
+    !BASE64URL.test(payload) ||
+    !BASE64URL.test(signature)
+  )
+    return { ok: false, reason: "invalid" }
+  const signatureBytes = Buffer.from(signature, "base64url")
+  // An Ed25519 signature has 64 bytes.
+  if (signatureBytes.length !== 64) return { ok: false, reason: "invalid" }
+  const signed = Buffer.from(`v1.${payload}`, "ascii")
+  if (!keys.some((key) => verify(null, signed, key, signatureBytes)))
+    return { ok: false, reason: "invalid" }
+  let json: unknown
+  try {
+    json = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))
+  } catch {
+    return { ok: false, reason: "invalid" }
+  }
+  const claims = inviteClaims.safeParse(json)
+  if (!claims.success) return { ok: false, reason: "invalid" }
+  if (claims.data.exp * 1000 <= now.getTime())
+    return { ok: false, reason: "expired" }
+  return { ok: true, inviteId: claims.data.id }
+}
+
+async function inviteRedeemed(inviteId: string): Promise<boolean> {
+  const [row] = await getSystemDb()
+    .select({ inviteId: earlyAccessInviteRedemptions.inviteId })
+    .from(earlyAccessInviteRedemptions)
+    .where(eq(earlyAccessInviteRedemptions.inviteId, inviteId))
+  return row !== undefined
+}
+
+/** The invite of a token that can still make an account: valid, not expired, not used. */
+async function usableInvite(
+  token: string | null | undefined,
+  keys: KeyObject[],
+): Promise<string | undefined> {
+  if (!token) return undefined
+  const invite = readInviteToken(token, keys)
+  if (!invite.ok || (await inviteRedeemed(invite.inviteId))) return undefined
+  return invite.inviteId
+}
+
+async function hasPendingInvitation(email: string): Promise<boolean> {
+  const [row] = await getSystemDb()
+    .select({ id: invitations.id })
+    .from(invitations)
+    .where(
+      and(
+        sql`lower(${invitations.email}) = lower(${email})`,
+        eq(invitations.status, "pending"),
+        gt(invitations.expiresAt, new Date()),
+      ),
+    )
+    .limit(1)
+  return row !== undefined
+}
+
+function refusal(): APIError {
+  return new APIError("FORBIDDEN", {
+    code: EARLY_ACCESS_REQUIRED,
+    message: EARLY_ACCESS_REQUIRED_MESSAGE,
+  })
+}
+
+/** Adds a refused person to the CRM waitlist, on the deployment that records for the CRM. */
+async function addToWaitlist(email: string, name: string | undefined) {
+  if (crmIntakeRecords(process.env)) await recordWaitlistForCrm({ email, name })
+}
+
+/**
+ * `databaseHooks.user.create.before`, for every way that makes a user. A valid,
+ * unused invite in the cookie makes the account and is used up: the insert of
+ * its redemption, with the id that the user gets, is the one that wins. Else a
+ * pending organization invitation for the email lets the user in. Else the
+ * hook refuses. The OAuth callback is a page load, so there the refusal sends
+ * the browser to the waitlist page; elsewhere it is the error
+ * `EARLY_ACCESS_REQUIRED`. The dashboard of Better Auth's infra plugin
+ * (`/dash/*`) checks its admin itself and is not gated.
+ */
+export function earlyAccessUserCreateBefore(keys: KeyObject[]) {
+  return async (
+    user: { email: string; name?: string | null },
+    ctx: GenericEndpointContext | null,
+  ): Promise<{ data: { id: string } } | undefined> => {
+    if (ctx?.path?.startsWith("/dash/")) return undefined
+    const inviteId = await usableInvite(ctx?.getCookie(INVITE_COOKIE), keys)
+    if (inviteId) {
+      const id = generateObjectId("user")
+      const [redeemed] = await getSystemDb()
+        .insert(earlyAccessInviteRedemptions)
+        .values({ inviteId, userId: id })
+        .onConflictDoNothing()
+        .returning({ inviteId: earlyAccessInviteRedemptions.inviteId })
+      if (redeemed) return { data: { id } }
+    }
+    if (await hasPendingInvitation(user.email)) return undefined
+    await addToWaitlist(user.email, user.name ?? undefined)
+    if (ctx?.path?.startsWith("/callback/"))
+      throw ctx.redirect(
+        new URL("/.auth/early-access", ctx.context.baseURL).href,
+      )
+    throw refusal()
+  }
+}
+
+/**
+ * The before hook of `/sign-up/email`. Better Auth answers a sign-up with an
+ * address that has an account as if it were new, so that nobody learns which
+ * addresses have one. The user hook runs only for a new address, so this
+ * check runs first, for each address: without an invite or an invitation,
+ * every sign-up is refused alike. Only an address with no account goes to the
+ * waitlist.
+ */
+export async function guardEmailSignUp(
+  ctx: {
+    path?: string
+    body?: unknown
+    getCookie: (name: string) => string | null
+  },
+  keys: KeyObject[],
+): Promise<void> {
+  if (ctx.path !== "/sign-up/email") return
+  const { email, name } = (ctx.body ?? {}) as {
+    email?: unknown
+    name?: unknown
+  }
+  // Better Auth refuses the body without an email itself.
+  if (typeof email !== "string") return
+  if (await usableInvite(ctx.getCookie(INVITE_COOKIE), keys)) return
+  if (await hasPendingInvitation(email)) return
+  const [existing] = await getSystemDb()
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, email.toLowerCase()))
+  if (!existing)
+    await addToWaitlist(email, typeof name === "string" ? name : undefined)
+  throw refusal()
+}
+
+/**
+ * Refuses a second organization of a user while the gate is on. It counts the
+ * organizations that the user owns: an organization that the user joined by
+ * invitation does not count.
+ */
+export async function limitOrganizationsPerUser(userId: string): Promise<void> {
+  const owned = await getSystemDb().$count(
+    members,
+    and(
+      eq(members.userId, userId),
+      sql`'owner' = any(string_to_array(${members.role}, ','))`,
+    ),
+  )
+  if (owned === 0) return
+  throw new APIError("FORBIDDEN", {
+    code: EARLY_ACCESS_ORGANIZATION_LIMIT,
+    message: EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+  })
+}
+
+/**
+ * The answer of the invite page's check, and the cookie that keeps a usable
+ * token for the sign-up. An expired, used or invalid token gets no cookie.
+ */
+export async function checkInvitePage(
+  token: string,
+  keys: KeyObject[] | undefined,
+  secure: boolean,
+): Promise<{ valid: boolean; setCookie?: string }> {
+  if (!keys || !(await usableInvite(token, keys))) return { valid: false }
+  const attributes = [
+    `${INVITE_COOKIE}=${token}`,
+    // Better Auth's endpoints are the only ones that read it.
+    "Path=/.auth/api/v1/auth",
+    "Max-Age=3600",
+    "HttpOnly",
+    // Lax: the browser sends it on the OAuth provider's redirect back.
+    "SameSite=Lax",
+    ...(secure ? ["Secure"] : []),
+  ]
+  return { valid: true, setCookie: attributes.join("; ") }
+}

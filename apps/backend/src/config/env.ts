@@ -147,6 +147,14 @@ const envSchema = z
     CRM_INTAKE_URL: z.string().url().startsWith("https://").optional(),
     CRM_INTAKE_ACCESS_CLIENT_ID: z.string().min(1).optional(),
     CRM_INTAKE_ACCESS_CLIENT_SECRET: z.string().min(1).optional(),
+    /**
+     * The early-access gate (CTX-1989, `src/auth/early-access.ts`): the
+     * Ed25519 public keys that sign the CRM's invite links, each one base64
+     * SPKI DER, separated by commas. When it is set, a new account needs a
+     * valid invite or a pending organization invitation, and each user can
+     * create one organization. Only hosted production sets it.
+     */
+    EARLY_ACCESS_INVITE_PUBLIC_KEYS: z.string().min(1).optional(),
 
     /**
      * The ClickHouse server of the knowledge content (ADR-066), as

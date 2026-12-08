@@ -1,0 +1,125 @@
+import { delay, HttpResponse, http } from "msw"
+import { expect, waitFor, within } from "storybook/test"
+
+import {
+  organizationListEmptyHandler,
+  sessionSignedOutHandler,
+  signedInHandlers,
+} from "@/mocks/handlers"
+
+import type { StoryRouteParams } from "../../.storybook/decorators/with-story-route"
+import preview from "../../.storybook/preview"
+import { InvitePage } from "./invite.$token"
+
+// The shape of an invite token of the CRM; the page sends it to the backend
+// and never reads it.
+const token =
+  "v1.eyJpZCI6IjJmMWQ2YzFlLTViN2EtNWMzZS05ZDRmLTBhMWIyYzNkNGU1ZiIsImV4cCI6MTc2Nzk2MDAwMH0.c2lnbmF0dXJl"
+const inviteCheck = "*/.auth/api/v1/public/early-access-invite"
+
+const meta = preview.meta({
+  title: "Pages/Invite",
+  tags: ["page"],
+  render: () => <InvitePage token={token} />,
+  beforeEach: ({ msw }) => {
+    msw.use(...signedInHandlers)
+    // These come after the handlers of the signed-in user, so they win: the
+    // person is signed out, and hosted ctxpipe offers GitHub and Google.
+    msw.use(
+      sessionSignedOutHandler,
+      organizationListEmptyHandler,
+      http.get("*/.auth/api/config", () =>
+        HttpResponse.json({ providers: ["github", "google"] }),
+      ),
+    )
+  },
+  parameters: {
+    app: "root",
+    layout: "fullscreen",
+    route: "/invite/$token",
+    storyRoute: {
+      pattern: "flat",
+      path: `/invite/${token}`,
+    } satisfies StoryRouteParams,
+    review: { kind: "page" },
+  },
+})
+
+/**
+ * Invite page of hosted ctxpipe, which a person opens from the invite email
+ * of the early access: the invite is valid, so the page says "You're invited"
+ * and offers the sign-up with email, GitHub or Google.
+ */
+export const Valid = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(http.post(inviteCheck, () => HttpResponse.json({ valid: true })))
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(canvas.getByRole("button", { name: /GitHub/ })).toBeVisible(),
+    )
+    await expect(canvas.getByText("You're invited")).toBeVisible()
+    await expect(canvas.getByRole("button", { name: /Google/ })).toBeVisible()
+    await expect(canvas.getByLabelText("Email")).toBeVisible()
+  },
+})
+
+/**
+ * Invite page of an invite link that expired, was used for an account, or is
+ * not valid: the page says that the invite is no longer valid, with a way to
+ * contact the ctxpipe team for a new link.
+ */
+export const NoLongerValid = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(http.post(inviteCheck, () => HttpResponse.json({ valid: false })))
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(canvas.getByText("This invite is no longer valid")).toBeVisible(),
+    )
+    await expect(
+      canvas.getByRole("link", { name: "Contact us" }),
+    ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))
+  },
+})
+
+/**
+ * Invite page while the backend checks the invite of the link: a skeleton
+ * holds the place of the sign-up card.
+ */
+export const Checking = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.post(inviteCheck, async () => {
+        await delay("infinite")
+        return HttpResponse.json({ valid: true })
+      }),
+    )
+  },
+})
+
+/**
+ * Invite page when the check of the invite failed (the backend did not
+ * answer): a warning asks the person to try again.
+ */
+export const CheckFailed = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.post(inviteCheck, () =>
+        HttpResponse.json({ error: "unavailable" }, { status: 503 }),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(
+      () =>
+        expect(
+          canvas.getByText("We could not check your invite"),
+        ).toBeVisible(),
+      { timeout: 5000 },
+    )
+  },
+})

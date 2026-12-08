@@ -2,10 +2,7 @@
   "version": "8",
   "dialect": "postgres",
   "id": "3fe4676f-156b-4383-9804-0ad066b1e975",
-  "prevIds": [
-    "542d2d1f-1f77-4d61-9c91-266054c19921",
-    "e0ac26e3-cecb-48f9-ac5f-0f72c125da29"
-  ],
+  "prevIds": ["2bf77ff9-47f4-4414-ad1b-92ec15db94bc"],
   "ddl": [
     {
       "values": [
@@ -245,6 +242,12 @@
     {
       "isRlsEnabled": false,
       "name": "org_api_key_creators",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "organization_deletions",
       "entityType": "tables",
       "schema": "public"
     },
@@ -5383,6 +5386,32 @@
       "entityType": "columns",
       "schema": "public",
       "table": "org_api_key_creators"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "organization_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization_deletions"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization_deletions"
     },
     {
       "type": "text",
@@ -10610,6 +10639,19 @@
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "name": "organization_deletions_organization_id_organizations_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "organization_deletions"
+    },
+    {
+      "nameExplicit": false,
+      "columns": ["organization_id"],
+      "schemaTo": "public",
+      "tableTo": "organizations",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
       "name": "org_features_organization_id_organizations_id_fkey",
       "entityType": "fks",
       "schema": "public",
@@ -11249,6 +11291,14 @@
       "name": "org_api_key_creators_pkey",
       "schema": "public",
       "table": "org_api_key_creators",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["organization_id"],
+      "nameExplicit": false,
+      "name": "organization_deletions_pkey",
+      "schema": "public",
+      "table": "organization_deletions",
       "entityType": "pks"
     },
     {
