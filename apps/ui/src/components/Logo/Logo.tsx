@@ -16,11 +16,17 @@ export function Logo(props: ImgHTMLAttributes<HTMLImageElement>) {
  * The large logo at the top center of an auth card. `top-3` puts the ink of
  * the logo 24 px below the top edge of the card, the padding of its sides.
  * Give the card `authLogoCardPaddingTop`, so that its text starts below the
- * logo.
+ * logo. With `onboarding`, `top-4.5` puts the ink 32 px below the top edge,
+ * for the padding of an onboarding card.
  */
-export function AuthLogoBadge() {
+export function AuthLogoBadge(props: { onboarding?: boolean }) {
   return (
-    <div className="pointer-events-none absolute top-3 left-1/2 z-10 -translate-x-1/2">
+    <div
+      className={cn(
+        "pointer-events-none absolute left-1/2 z-10 -translate-x-1/2",
+        props.onboarding ? "top-4.5" : "top-3",
+      )}
+    >
       <Logo alt="ctxpipe" className="h-16 w-16 select-none" draggable={false} />
     </div>
   )
@@ -49,19 +55,23 @@ export function AuthFrame(props: { children: ReactNode }) {
 /**
  * An auth card with the large logo at its top center, such as the device
  * approval or the invitation card. The text starts below the logo, and the
- * card has the 24 px padding on each side.
+ * card has the 24 px padding on each side. An `onboarding` card has the 32 px
+ * padding of an onboarding surface, and 32 px between the logo and its text.
  */
 export function AuthLogoCard(props: {
   children: ReactNode
   className?: string
+  onboarding?: boolean
 }) {
   return (
     <div className="relative mx-auto w-full max-w-sm">
-      <AuthLogoBadge />
+      <AuthLogoBadge onboarding={props.onboarding} />
       <div
         className={cn(
-          "ctx-border ctx-surface px-6 pb-6 shadow-none",
-          authLogoCardPaddingTop,
+          "ctx-border ctx-surface shadow-none",
+          props.onboarding
+            ? "px-8 pt-25 pb-8"
+            : ["px-6 pb-6", authLogoCardPaddingTop],
           props.className,
         )}
       >

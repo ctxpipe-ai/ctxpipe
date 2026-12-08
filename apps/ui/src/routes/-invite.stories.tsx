@@ -67,8 +67,9 @@ export const Valid = meta.story({
 
 /**
  * Invite page of an invite link that expired, was used for an account, or is
- * not valid: the page says that the invite is no longer valid, with a way to
- * contact the ctxpipe team for a new link.
+ * not valid: the page says that the invite is no longer valid and why. The
+ * action is to contact the ctxpipe team for a new link, and a person who
+ * already has an account can sign in.
  */
 export const NoLongerValid = meta.story({
   beforeEach: ({ msw }) => {
@@ -82,6 +83,10 @@ export const NoLongerValid = meta.story({
     await expect(
       canvas.getByRole("link", { name: "Contact us" }),
     ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))
+    await expect(canvas.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+      "href",
+      "/.auth/sign-in",
+    )
   },
 })
 

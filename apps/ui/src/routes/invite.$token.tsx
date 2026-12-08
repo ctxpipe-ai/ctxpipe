@@ -107,18 +107,20 @@ export function InvitePage({ token }: { token: string }) {
     return (
       <EarlyAccessNotice
         title="This invite is no longer valid"
-        description="Contact us for a new invite link."
+        description="The link has expired or was already used. Ask us for a new one."
       >
-        <Button
-          variant="primary"
-          className="w-full rounded-md"
-          href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}?subject=${encodeURIComponent("A new ctxpipe invite link")}`}
-        >
-          Contact us
-        </Button>
-        <p className="type-body text-muted-foreground">
-          Already have an account? <Link href="/.auth/sign-in">Sign in</Link>
-        </p>
+        <div className="grid gap-related">
+          <Button
+            variant="primary"
+            className="w-full rounded-md"
+            href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}?subject=${encodeURIComponent("A new ctxpipe invite link")}`}
+          >
+            Contact us
+          </Button>
+          <p className="type-body text-muted-foreground">
+            Already have an account? <Link href="/.auth/sign-in">Sign in</Link>
+          </p>
+        </div>
       </EarlyAccessNotice>
     )
   }

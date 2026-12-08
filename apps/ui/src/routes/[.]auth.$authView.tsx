@@ -37,10 +37,7 @@ import { getAuthContinuationProps } from "@/lib/auth-continuation"
 import { safeAuthRedirectPath } from "@/lib/safe-auth-redirect"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
 
-import {
-  EARLY_ACCESS_CONTACT_EMAIL,
-  EARLY_ACCESS_REQUIRED_MESSAGE,
-} from "../../../../shared/early-access.js"
+import { EARLY_ACCESS_CONTACT_EMAIL } from "../../../../shared/early-access.js"
 
 export const Route = createFileRoute("/.auth/$authView")({
   ssr: false,
@@ -369,22 +366,37 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
 
 /**
  * The page after the early-access gate of hosted ctxpipe refused a sign-up
- * (CTX-1989): the person is on the waitlist, and an invite link is the way in.
+ * (CTX-1989): a new address is on the waitlist, and an invite link is the way
+ * in. An email sign-up with an address that has an account comes here too,
+ * and gets the same text, so that nobody learns which addresses have one: the
+ * text fits both, and "Already have an account?" with Sign in is the action.
  * Exported for Storybook.
  */
 export function EarlyAccessWaitlistPage() {
   return (
     <EarlyAccessNotice
-      title="You're on the waitlist"
-      description={EARLY_ACCESS_REQUIRED_MESSAGE}
+      title="ctxpipe is in early access"
+      description="New accounts need an invite. If you don't have an account yet, you're on the waitlist, and we'll email you an invite."
     >
-      <p className="type-body text-muted-foreground">
-        Have an invite link? Open it to create your account. Questions?{" "}
-        <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>Contact us</Link>.
-      </p>
-      <p className="type-body">
-        <Link href="/.auth/sign-in">Back to sign in</Link>
-      </p>
+      <div className="grid gap-related type-body text-pretty text-muted-foreground">
+        <p>Have an invite link? Open it to create your account.</p>
+        <p>
+          Questions?{" "}
+          <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>Contact us</Link>.
+        </p>
+      </div>
+      <div className="grid gap-related">
+        <p className="type-body text-muted-foreground">
+          Already have an account?
+        </p>
+        <Button
+          variant="secondary"
+          className="w-full rounded-md"
+          href="/.auth/sign-in"
+        >
+          Sign in
+        </Button>
+      </div>
     </EarlyAccessNotice>
   )
 }

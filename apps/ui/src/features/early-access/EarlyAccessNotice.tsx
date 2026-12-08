@@ -6,8 +6,10 @@ import { TitleBlock } from "@/components/ui/TitleBlock"
 /**
  * A page of the early access of hosted ctxpipe (CTX-1989) that ends a sign-up
  * with a next step: the waitlist page after a refused sign-up, and the invite
- * page of an invite link that is no longer valid. The children are the next
- * steps: links or a button.
+ * page of an invite link that is no longer valid. It is an onboarding card,
+ * and its text is left-aligned, because the copy of the waitlist page is
+ * longer than two lines. The children are the groups below the title, with
+ * the `group` space: the next steps, then the actions.
  */
 export function EarlyAccessNotice(props: {
   title: string
@@ -16,14 +18,15 @@ export function EarlyAccessNotice(props: {
 }) {
   return (
     <AuthFrame>
-      <AuthLogoCard className="text-center">
-        <TitleBlock
-          size="section"
-          title={props.title}
-          description={props.description}
-          className="justify-center"
-        />
-        <div className="mt-related grid gap-related">{props.children}</div>
+      <AuthLogoCard onboarding>
+        <div className="grid gap-group">
+          <TitleBlock
+            size="section"
+            title={props.title}
+            description={props.description}
+          />
+          {props.children}
+        </div>
       </AuthLogoCard>
     </AuthFrame>
   )
