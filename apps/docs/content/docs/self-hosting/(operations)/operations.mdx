@@ -66,6 +66,19 @@ cannot sign in with a password, so you can ignore it when you run no console.
 When the migrate role may not create roles, migrate skips this step with a
 warning.
 
+The view `console_read.user_places` shows the place of each user's last
+sign-in, for the map of an operator console. At each new session, the backend
+replaces one row per user in the table `user_last_sign_in`. The row holds the
+time, the country, the city, and the latitude and longitude rounded to 0.1
+degree (about 11 km). These values come only from Cloudflare's request
+headers: `cf-ipcountry`, and `cf-ipcity`, `cf-iplatitude` and `cf-iplongitude`
+when the zone has the managed transform "Add visitor location headers".
+ctxpipe does no IP lookup of its own and stores no address. When a request has
+no such header, the row holds only the time. A client can send these headers
+itself when no Cloudflare proxy is in front of the backend: then it can change
+only the place of its own user. A failure to write the row does not stop the
+sign-in. Deleting a user deletes the row.
+
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
 `BEFORE INSERT` triggers on `repository_checkouts`, `confluence_spaces`, and

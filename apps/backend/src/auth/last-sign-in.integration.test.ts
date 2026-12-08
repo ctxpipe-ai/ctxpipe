@@ -1,0 +1,162 @@
+import { eq } from "drizzle-orm"
+import { initLogger } from "evlog"
+import pg from "pg"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
+import { getSystemDb } from "../db/client.js"
+import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
+import { userLastSignIn } from "../db/schema/user_last_sign_in.js"
+import { getAuth } from "./config.js"
+import { recordLastSignIn } from "./last-sign-in.js"
+
+const PASSWORD = "integration-seed-password"
+const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+const failing = `last_sign_in_fails_${suffix}`
+
+/** Run SQL as the table owner: the app role may not make a trigger. */
+async function asOwner(query: string) {
+  const owner = new pg.Client({
+    connectionString: ownerUrlForMigrate(process.env.DATABASE_URL ?? ""),
+  })
+  await owner.connect()
+  try {
+    await owner.query(query)
+  } finally {
+    await owner.end()
+  }
+}
+
+describe("the last sign-in place (Postgres)", () => {
+  let seed: SeededOrg
+  const events: Record<string, unknown>[] = []
+  const base = process.env.AUTH_BASE_URL ?? "http://localhost:3000"
+
+  /** A sign-in through Better Auth's handler, as Cloudflare forwards it. */
+  async function signIn(headers: Record<string, string>) {
+    const response = await getAuth().handler(
+      new Request(`${base}/.auth/api/v1/auth/sign-in/email`, {
+        method: "POST",
+        headers: {
+          origin: base,
+          "content-type": "application/json",
+          ...headers,
+        },
+        body: JSON.stringify({ email: seed.email, password: PASSWORD }),
+      }),
+    )
+    expect(response.status).toBe(200)
+  }
+
+  const place = () =>
+    getSystemDb()
+      .select()
+      .from(userLastSignIn)
+      .where(eq(userLastSignIn.userId, seed.userId))
+
+  beforeAll(async () => {
+    if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
+    seed = await seedOrg()
+    // setup-evlog turns evlog off; the failed write's event goes to the global drain.
+    initLogger({
+      env: { service: "ctxpipe-backend", environment: "test" },
+      pretty: false,
+      drain: (ctx) => {
+        events.push(ctx.event as Record<string, unknown>)
+      },
+    })
+  })
+
+  afterAll(async () => {
+    initLogger({ enabled: false })
+    await asOwner(
+      `DROP TRIGGER IF EXISTS ${failing} ON public.user_last_sign_in; DROP FUNCTION IF EXISTS ${failing}()`,
+    )
+    if (seed) await cleanupSeededOrg(seed)
+  })
+
+  it("keeps the time, country, city and rounded coordinates of a sign-in", async () => {
+    const before = Date.now()
+    // Cloudflare sends UTF-8; a Request reads each byte as one character.
+    await signIn({
+      "cf-ipcountry": "BR",
+      "cf-ipcity": Buffer.from("São Paulo", "utf8").toString("latin1"),
+      "cf-iplatitude": "-23.55052",
+      "cf-iplongitude": "-46.63331",
+    })
+
+    const [row] = await place()
+    expect(row).toMatchObject({
+      country: "BR",
+      city: "São Paulo",
+      latitude: -23.6,
+      longitude: -46.6,
+    })
+    expect(row?.signedInAt.getTime()).toBeGreaterThanOrEqual(before - 1000)
+  })
+
+  it("replaces the place with nulls when the next sign-in has no headers", async () => {
+    const [first] = await place()
+    await signIn({})
+
+    const rows = await place()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      country: null,
+      city: null,
+      latitude: null,
+      longitude: null,
+    })
+    expect(rows[0]?.signedInAt.getTime()).toBeGreaterThanOrEqual(
+      first?.signedInAt.getTime() ?? 0,
+    )
+  })
+
+  it("keeps no country for an unknown country or Tor", async () => {
+    for (const country of ["XX", "T1"]) {
+      await signIn({ "cf-ipcountry": country, "cf-ipcity": "Somewhere" })
+      expect((await place())[0]).toMatchObject({
+        country: null,
+        city: "Somewhere",
+      })
+    }
+  })
+
+  it("signs the user in when the write fails, and logs no place", async () => {
+    await asOwner(
+      `CREATE FUNCTION ${failing}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = 'P0001'; END $$;
+       CREATE TRIGGER ${failing} BEFORE INSERT OR UPDATE ON public.user_last_sign_in
+         FOR EACH ROW WHEN (NEW.user_id = '${seed.userId}') EXECUTE FUNCTION ${failing}()`,
+    )
+    try {
+      await signIn({ "cf-ipcountry": "NZ", "cf-ipcity": "Wellington" })
+    } finally {
+      await asOwner(
+        `DROP TRIGGER ${failing} ON public.user_last_sign_in; DROP FUNCTION ${failing}()`,
+      )
+    }
+
+    expect((await place())[0]?.country).not.toBe("NZ")
+    const logged = events.filter((event) => event.step === "auth.last-sign-in")
+    expect(logged).toEqual([
+      expect.objectContaining({
+        level: "error",
+        message: "Last sign-in: recording the place failed",
+        sqlState: "P0001",
+      }),
+    ])
+    // The event names no user and no place.
+    expect(JSON.stringify(logged)).not.toMatch(
+      new RegExp(`${seed.userId}|NZ|Wellington`),
+    )
+  })
+
+  it("does not throw when the user is gone", async () => {
+    await expect(
+      recordLastSignIn(
+        { userId: `user_gone_${suffix}`, createdAt: new Date() },
+        null,
+      ),
+    ).resolves.toBeUndefined()
+  })
+})

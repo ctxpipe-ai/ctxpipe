@@ -40,6 +40,7 @@ import {
 } from "./ban.js"
 import { githubOAuthUrls } from "./github-oauth-urls.js"
 import { invitationEmailLink } from "./invitation-email-url.js"
+import { recordLastSignIn } from "./last-sign-in.js"
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-scopes.js"
 import { resolveOAuthGrantReference } from "./oauth-grants.js"
 import {
@@ -221,7 +222,11 @@ export function createBetterAuth() {
       session: {
         create: {
           before: refuseSessionOfBannedUser,
-          after: endSessionOfBannedUser,
+          // A banned user's session ends here, before its place is kept.
+          after: async (session, context) => {
+            await endSessionOfBannedUser(session)
+            await recordLastSignIn(session, context)
+          },
         },
       },
       // Only hosted production records each sign-up for the CRM
