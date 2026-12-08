@@ -20,7 +20,7 @@ import { purgeOrgDataBeforeAuthDelete } from "./repositoryDeletion.js"
 export class AdminRefusal extends Error {}
 
 /** The role list holds `owner`, the plugin's `creatorRole`. */
-const hasOwnerRole = (role: string) =>
+export const hasOwnerRole = (role: string) =>
   role
     .split(",")
     .map((value) => value.trim())

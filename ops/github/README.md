@@ -20,5 +20,6 @@ An environment's secrets are not in the files: set them in Settings > Environmen
 
 Only `main` can deploy to it (a custom branch policy, not "Protected branches only": that setting counts classic branch
 protection rules, and `main` is protected by a ruleset). It holds the keys of the jobs that run only from main: the
-Linear key of Nightly tickets, and the GitHub App, repositories and model key of the ingestion v2 proof. A workflow on a
-pushed branch cannot read them. `workbench` keeps the spend-capped and test-scoped keys that pull request jobs need.
+Linear key of Nightly tickets, the GitHub App, repositories and model key of the ingestion v2 proof, and `PLUGIN_MIRROR_TOKEN`. That is a
+fine-grained token of a repository admin with Contents write on only the read-only mirror `ctxpipe-ai/claude-plugin`;
+the deploy job `plugin_mirror` syncs the Claude plugin to it. A workflow on a pushed branch cannot read them. `workbench` keeps the spend-capped and test-scoped keys that pull request jobs need.

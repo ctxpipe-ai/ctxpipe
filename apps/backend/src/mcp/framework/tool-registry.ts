@@ -223,7 +223,9 @@ export function defineMcpReadTool<
           description: definition.description,
           inputSchema,
           outputSchema: definition.outputSchema,
-          annotations: READ_TOOL_ANNOTATIONS,
+          // `annotations.title` repeats the title for the clients and the
+          // directory checks that read the title only there (MCP spec).
+          annotations: { ...READ_TOOL_ANNOTATIONS, title: definition.title },
           ...(definition.alwaysLoad
             ? { _meta: { "anthropic/alwaysLoad": true } }
             : {}),

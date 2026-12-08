@@ -9,6 +9,7 @@ import {
   removeMember,
   setMemberRole,
 } from "../../domain/organization-admin.js"
+import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { isKnownOrgFeature, setOrgFeature } from "../../models/org-features.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 
@@ -171,6 +172,41 @@ export const adminDeleteOrganization = defineAdminWorkflow(
       throw new AdminRefusal(`Organization ${organizationId} not found`)
     await run("delete", () => deleteOrganization(organizationId))
     return { ok: true as const, organizationId }
+  },
+)
+
+/**
+ * Delete a user: for test clean-up and erasure requests (CTX-1990). The first
+ * step bans the user and marks each organization where the user is the only
+ * member, so that nobody can join it. The job deletes each of these
+ * organizations as `admin.delete-organization` deletes one. Then it deletes
+ * the user. An organization with other members stays, and it must keep an
+ * owner.
+ */
+export const adminDeleteUser = defineAdminWorkflow(
+  "admin.delete-user",
+  { userId: id },
+  async ({ userId }, run) => {
+    // Its own step: the purge list stays the same when a run goes on after a
+    // crash.
+    const deletedOrganizationIds = await run("fence", () =>
+      fenceUserDeletion(userId),
+    )
+    if (!deletedOrganizationIds)
+      throw new AdminRefusal(`User ${userId} not found`)
+    for (const organizationId of deletedOrganizationIds)
+      await run(`delete-organization-${organizationId}`, async () => {
+        // After a crash, the run can find that this step deleted the
+        // organization already.
+        if (await organizationExists(organizationId))
+          await deleteOrganization(organizationId)
+      })
+    await run("delete", () => deleteFencedUser(userId))
+    return {
+      ok: true as const,
+      userId,
+      deletedOrganizationIds,
+    }
   },
 )
 
