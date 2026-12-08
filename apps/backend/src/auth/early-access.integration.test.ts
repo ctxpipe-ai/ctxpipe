@@ -458,10 +458,7 @@ describe("the early-access gate (Postgres)", () => {
       const email = newEmail(`${provider}-waitlist`)
       const response = await signUpOAuth(provider, email)
       expect(response.status).toBe(302)
-      expect(response.headers.get("location")).toBe(
-        `${base}/.auth/early-access`,
-      )
-      expect(await userByEmail(email)).toBeUndefined()
+      await expectOAuthRefused(response, email)
       expect(await outboxRows(email)).toMatchObject([
         { source: "app-waitlist", payload: { email } },
       ])
