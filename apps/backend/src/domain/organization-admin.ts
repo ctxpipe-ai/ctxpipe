@@ -177,7 +177,7 @@ type UserDeletionPlan = {
  * Refuses when the user is the only owner of a shared organization: it must
  * keep an owner.
  */
-async function organizationsOfUser(
+async function lockUserDeletionPlan(
   db: Db,
   userId: string,
 ): Promise<UserDeletionPlan> {
@@ -234,7 +234,7 @@ export async function planUserDeletion(
       .select({ id: users.id })
       .from(users)
       .where(eq(users.id, userId))
-    return user ? organizationsOfUser(tx, userId) : null
+    return user ? lockUserDeletionPlan(tx, userId) : null
   })
 }
 
@@ -242,12 +242,13 @@ export async function planUserDeletion(
  * Delete the user after {@link planUserDeletion} and the purge of each
  * organization where the user was the only member. First the workspace
  * preferences of the user in each shared organization (a tenant row, so not
- * in the transaction of the user row). The delete of the user row cascades to the sessions, the accounts, the memberships, the passkeys,
- * the OAuth tokens and the other rows that reference the user. No foreign key
- * holds the personal API keys and the device logins, so they go first. An
+ * in the transaction of the user row). The delete of the user row cascades
+ * to the sessions, the accounts, the memberships, the passkeys, the OAuth
+ * tokens and the other rows that reference the user. No foreign key holds
+ * the personal API keys and the device logins, so they go first. An
  * organization API key that the user made is disabled, not deleted: the
- * other members still see it. Each part can run again after a crash; a
- * user that is gone gives 0.
+ * other members still see it. Each part can run again after a crash; a user
+ * that is gone gives 0.
  */
 export async function deleteUser(
   userId: string,
@@ -275,7 +276,7 @@ export async function deleteUser(
     if (!user) return { disabledOrgApiKeys: 0 }
     // A member can leave or join after the plan. The user must not leave an
     // organization with no member or with no owner.
-    const { soleMemberOrganizationIds } = await organizationsOfUser(tx, userId)
+    const { soleMemberOrganizationIds } = await lockUserDeletionPlan(tx, userId)
     if (soleMemberOrganizationIds.length > 0)
       throw new AdminRefusal(
         `User ${userId} is now the only member of organization ${soleMemberOrganizationIds[0]}`,

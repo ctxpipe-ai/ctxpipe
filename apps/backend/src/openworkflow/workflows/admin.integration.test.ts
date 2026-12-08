@@ -502,7 +502,7 @@ describe("admin.delete-user", () => {
     return userId
   }
 
-  /** The rows that the delete removes, and the user's organizations. */
+  /** The rows of the user that the delete removes. */
   async function remains(userId: string) {
     const db = getSystemDb()
     const ids = (rows: Array<{ id: string }>) => rows.map((row) => row.id)
