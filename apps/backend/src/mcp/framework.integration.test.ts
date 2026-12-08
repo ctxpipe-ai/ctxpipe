@@ -526,7 +526,10 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     )
     const [probe] = a.tools
     expect(probe?.title).toBe("Probe Workspace")
-    expect(probe?.annotations).toEqual(READ_TOOL_ANNOTATIONS)
+    expect(probe?.annotations).toEqual({
+      ...READ_TOOL_ANNOTATIONS,
+      title: "Probe Workspace",
+    })
     expect(probe?._meta).toEqual({ "anthropic/alwaysLoad": true })
     expect(Object.keys(probe?.inputSchema.properties ?? {})).toEqual([
       "org",
@@ -947,7 +950,11 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
       "follow_links",
     ])
     for (const tool of tools) {
-      expect(tool.annotations).toEqual(READ_TOOL_ANNOTATIONS)
+      expect(tool.annotations).toEqual({
+        ...READ_TOOL_ANNOTATIONS,
+        title: tool.title,
+      })
+      expect(tool.title).toBeTruthy()
     }
     // The three core tools load upfront; the others load on demand
     // (ADR-051 section 12).
