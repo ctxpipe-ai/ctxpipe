@@ -62,7 +62,31 @@ function newEmail(label: string) {
 
 /** The OAuth identity that the msw providers answer with. */
 let oauthEmail = ""
+let oauthVerified = true
 let oauthId = 0
+
+/** An ID token as the token endpoint of Google or Microsoft returns it. */
+function idToken(claims: object) {
+  const part = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url")
+  return `${part({ alg: "RS256", typ: "JWT" })}.${part({
+    sub: String(oauthId),
+    email: oauthEmail,
+    email_verified: oauthVerified,
+    name: "Gate Test",
+    iat: Math.floor(Date.now() / 1000),
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    ...claims,
+  })}.c2ln`
+}
+
+/** The addresses of the staff domain that this run used, for the clean-up. */
+const staffEmails: string[] = []
+function staffEmail(domain: string) {
+  const email = `staff-${suffix}-${staffEmails.length}@${domain}`
+  staffEmails.push(email.toLowerCase())
+  return email
+}
 useMswServer(
   http.post("https://github.com/login/oauth/access_token", () =>
     HttpResponse.json({
@@ -82,29 +106,42 @@ useMswServer(
   ),
   http.get("https://api.github.com/user/emails", () =>
     HttpResponse.json([
-      { email: oauthEmail, primary: true, verified: true, visibility: null },
+      {
+        email: oauthEmail,
+        primary: true,
+        verified: oauthVerified,
+        visibility: null,
+      },
     ]),
   ),
-  http.post("https://oauth2.googleapis.com/token", () => {
-    const part = (value: object) =>
-      Buffer.from(JSON.stringify(value)).toString("base64url")
-    const idToken = `${part({ alg: "RS256", typ: "JWT" })}.${part({
-      iss: "https://accounts.google.com",
-      aud: "google-client",
-      sub: String(oauthId),
-      email: oauthEmail,
-      email_verified: true,
-      name: "Gate Test",
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + 3600,
-    })}.c2ln`
-    return HttpResponse.json({
+  http.post("https://oauth2.googleapis.com/token", () =>
+    HttpResponse.json({
       access_token: "ya29.test",
       token_type: "Bearer",
       expires_in: 3600,
-      id_token: idToken,
-    })
-  }),
+      id_token: idToken({
+        iss: "https://accounts.google.com",
+        aud: "google-client",
+      }),
+    }),
+  ),
+  http.post("https://login.microsoftonline.com/common/oauth2/v2.0/token", () =>
+    HttpResponse.json({
+      access_token: "ms.test",
+      token_type: "Bearer",
+      expires_in: 3600,
+      id_token: idToken({
+        iss: "https://login.microsoftonline.com/gate-tenant/v2.0",
+        aud: "microsoft-client",
+        tid: "gate-tenant",
+        oid: `gate-${oauthId}`,
+      }),
+    }),
+  ),
+  http.get(
+    "https://graph.microsoft.com/v1.0/me/photos/*",
+    () => new HttpResponse(null, { status: 404 }),
+  ),
   // Better Auth dashboard events when a local .env.local enables them.
   http.post(
     "https://dash.better-auth.com/*",
@@ -140,7 +177,7 @@ function signUpEmail(email: string, cookie = "") {
 
 /** The full OAuth round trip of a provider, with the invite cookie when given. */
 async function signUpOAuth(
-  provider: "github" | "google",
+  provider: "github" | "google" | "microsoft",
   email: string,
   cookie = "",
 ) {
@@ -228,6 +265,8 @@ function stubDeployment(keys: string | undefined) {
   vi.stubEnv("GITHUB_REDIRECT_URI", "")
   vi.stubEnv("GOOGLE_CLIENT_ID", "google-client")
   vi.stubEnv("GOOGLE_CLIENT_SECRET", "google-client-secret")
+  vi.stubEnv("MICROSOFT_CLIENT_ID", "microsoft-client")
+  vi.stubEnv("MICROSOFT_CLIENT_SECRET", "microsoft-client-secret")
   vi.stubEnv("EARLY_ACCESS_INVITE_PUBLIC_KEYS", keys ?? "")
   resetBetterAuthForTests()
 }
@@ -239,7 +278,10 @@ describe("the early-access gate (Postgres)", () => {
     initDb(process.env.DATABASE_URL)
   })
 
-  beforeEach(() => stubDeployment(publicKey))
+  beforeEach(() => {
+    oauthVerified = true
+    stubDeployment(publicKey)
+  })
 
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -254,11 +296,20 @@ describe("the early-access gate (Postgres)", () => {
       await getSystemDb()
         .delete(users)
         .where(like(users.email, `%@${emailDomain}`))
+      await getSystemDb().delete(users).where(inArray(users.email, staffEmails))
       // The sign-up rows go with their users.
       await getSystemDb()
         .delete(crmIntakeOutbox)
         .where(
           sql`${crmIntakeOutbox.payload}->>'email' like ${`%@${emailDomain}`}`,
+        )
+      await getSystemDb()
+        .delete(crmIntakeOutbox)
+        .where(
+          inArray(
+            sql<string>`${crmIntakeOutbox.payload}->>'email'`,
+            staffEmails,
+          ),
         )
       if (inviteIds.length > 0)
         await getSystemDb()
@@ -422,6 +473,71 @@ describe("the early-access gate (Postgres)", () => {
       )
       expect(await userByEmail(email)).toBeUndefined()
     })
+  })
+
+  describe("a staff address", () => {
+    async function expectWaitlisted(response: Response, email: string) {
+      expect(response.headers.get("location")).toBe(
+        `${base}/.auth/early-access`,
+      )
+      expect(await userByEmail(email.toLowerCase())).toBeUndefined()
+    }
+
+    it.each(["github", "google"] as const)(
+      "that %s verified makes the account without an invite, and uses no invite and no waitlist",
+      async (provider) => {
+        const email = staffEmail("ctxpipe.ai")
+        const response = await signUpOAuth(provider, email)
+        expect(response.status).toBe(302)
+        expect(response.headers.get("location")).toBe(`${base}/onboarding`)
+
+        const user = await userByEmail(email)
+        expect(user?.emailVerified).toBe(true)
+        expect(
+          await getSystemDb()
+            .select()
+            .from(earlyAccessInviteRedemptions)
+            .where(eq(earlyAccessInviteRedemptions.userId, user?.id ?? "")),
+        ).toEqual([])
+        expect(
+          (await outboxRows(email)).filter((r) => r.source === "app-waitlist"),
+        ).toEqual([])
+      },
+    )
+
+    it("in capitals makes the account", async () => {
+      const email = staffEmail("CTXPIPE.AI")
+      const response = await signUpOAuth("google", email)
+      expect(response.headers.get("location")).toBe(`${base}/onboarding`)
+      expect(await userByEmail(email.toLowerCase())).toBeDefined()
+    })
+
+    it.each(["github", "google"] as const)(
+      "that %s did not verify is refused",
+      async (provider) => {
+        oauthVerified = false
+        const email = staffEmail("ctxpipe.ai")
+        await expectWaitlisted(await signUpOAuth(provider, email), email)
+      },
+    )
+
+    it("that a Microsoft tenant calls verified is refused", async () => {
+      const email = staffEmail("ctxpipe.ai")
+      await expectWaitlisted(await signUpOAuth("microsoft", email), email)
+    })
+
+    it("in an email sign-up is refused", async () => {
+      const email = staffEmail("ctxpipe.ai")
+      await expectRefused(await signUpEmail(email), email)
+    })
+
+    it.each(["ctxpipe.ai.evil.com", "notctxpipe.ai", "sub.ctxpipe.ai"])(
+      "of the look-alike domain %s is refused",
+      async (domain) => {
+        const email = staffEmail(domain)
+        await expectWaitlisted(await signUpOAuth("google", email), email)
+      },
+    )
   })
 
   it("an existing user signs in with OAuth without an invite", async () => {

@@ -10,6 +10,7 @@ import {
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
   EARLY_ACCESS_REQUIRED,
   EARLY_ACCESS_REQUIRED_MESSAGE,
+  EARLY_ACCESS_STAFF_EMAIL_DOMAIN,
 } from "../../../../shared/early-access.js"
 import { getSystemDb } from "../db/client.js"
 import { invitations, members, users } from "../db/schema/auth.js"
@@ -21,8 +22,9 @@ import { generateObjectId } from "../lib/id.js"
  * The early-access gate of hosted ctxpipe (CTX-1989). The CRM of the ctxpipe
  * team signs each invite link with Ed25519; the app holds only the public
  * keys, in `EARLY_ACCESS_INVITE_PUBLIC_KEYS`. When that variable is set, a new
- * account needs a valid invite that no account used yet, or a pending
- * organization invitation for its email. Each other sign-up is refused with
+ * account needs a valid invite that no account used yet, a pending
+ * organization invitation for its email, or a staff address that Google or
+ * GitHub verified (CTX-2009). Each other sign-up is refused with
  * `EARLY_ACCESS_REQUIRED` and goes to the CRM as `app-waitlist`. Each user can
  * then also create one organization. Without the variable (self-host,
  * previews, local) nothing here runs.
@@ -150,21 +152,32 @@ async function addToWaitlist(email: string, name: string | undefined) {
 }
 
 /**
- * `databaseHooks.user.create.before`, for every way that makes a user. A valid,
- * unused invite in the cookie makes the account and is used up: the insert of
- * its redemption, with the id that the user gets, is the one that wins. Else a
- * pending organization invitation for the email lets the user in. Else the
- * hook refuses. The OAuth callback is a page load, so there the refusal sends
- * the browser to the waitlist page; elsewhere it is the error
- * `EARLY_ACCESS_REQUIRED`. The dashboard of Better Auth's infra plugin
- * (`/dash/*`) checks its admin itself and is not gated.
+ * `databaseHooks.user.create.before`, for every way that makes a user. A
+ * staff address (`EARLY_ACCESS_STAFF_EMAIL_DOMAIN`) that Google or GitHub
+ * verified in their OAuth callback makes the account, and uses no invite.
+ * Else a valid, unused invite in the cookie makes the account and is used
+ * up: the insert of its redemption, with the id that the user gets, is the
+ * one that wins. Else a pending organization invitation for the email lets
+ * the user in. Else the hook refuses. The OAuth callback is a page load, so
+ * there the refusal sends the browser to the waitlist page; elsewhere it is
+ * the error `EARLY_ACCESS_REQUIRED`. The dashboard of Better Auth's infra
+ * plugin (`/dash/*`) checks its admin itself and is not gated.
  */
 export function earlyAccessUserCreateBefore(keys: KeyObject[]) {
   return async (
-    user: { email: string; name?: string | null },
+    user: { email: string; name?: string | null; emailVerified?: boolean },
     ctx: GenericEndpointContext | null,
   ): Promise<{ data: { id: string } } | undefined> => {
     if (ctx?.path?.startsWith("/dash/")) return undefined
+    // Only these two callbacks: an email sign-up is not proven at creation,
+    // and a Microsoft tenant or Atlassian sets the claims of its own users.
+    if (
+      user.emailVerified === true &&
+      ctx?.path === "/callback/:id" &&
+      (ctx.params?.id === "google" || ctx.params?.id === "github") &&
+      user.email.toLowerCase().endsWith(`@${EARLY_ACCESS_STAFF_EMAIL_DOMAIN}`)
+    )
+      return undefined
     const inviteId = await usableInvite(ctx?.getCookie(INVITE_COOKIE), keys)
     if (inviteId) {
       const id = generateObjectId("user")
