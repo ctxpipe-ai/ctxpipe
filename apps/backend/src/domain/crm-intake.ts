@@ -18,7 +18,7 @@ import { alias } from "drizzle-orm/pg-core"
 
 import { deploymentEnvironment } from "../../../../shared/deployment-environment.js"
 import { parseEnv } from "../config/env.js"
-import { getSystemDb, withOrgDbContext } from "../db/client.js"
+import { getSystemDb, tryGetOrgDb, withOrgDbContext } from "../db/client.js"
 import {
   members,
   oauthAccessTokens,
@@ -31,8 +31,11 @@ import { connections } from "../db/schema/connections.js"
 import {
   CRM_MILESTONES,
   type CrmContactPayload,
+  type CrmIntakePayload,
+  type CrmIntakeSource,
   type CrmMilestone,
   crmIntakeOutbox,
+  isCrmMilestone,
 } from "../db/schema/crm_intake_outbox.js"
 import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
 import { repositories } from "../db/schema/repositories.js"
@@ -208,7 +211,10 @@ const isOwner = sql`'owner' = any(string_to_array(${members.role}, ','))`
  * in this process: a later call with the same key returns at once, so a hot
  * path costs one set lookup. The unique row of each user and milestone makes
  * the record once for each user across processes. Only a deployment that
- * records sign-ups writes. A failure does not fail the caller: the log names
+ * records sign-ups writes. A call inside an open org transaction writes
+ * nothing, as an independent commit must not run inside it (for example a
+ * PagerDuty draft, which is not connected yet): a later call or the backfill
+ * records the milestone. A failure does not fail the caller: the log names
  * the SQLSTATE only, and the next call tries again.
  */
 async function recordOnce(
@@ -216,7 +222,12 @@ async function recordOnce(
   event: CrmMilestone,
   usersOf: () => Promise<string[]>,
 ): Promise<void> {
-  if (recordedMilestones.has(key) || !crmIntakeRecords(process.env)) return
+  if (
+    recordedMilestones.has(key) ||
+    !crmIntakeRecords(process.env) ||
+    tryGetOrgDb()
+  )
+    return
   recordedMilestones.add(key)
   try {
     const occurredAt = new Date()
@@ -274,7 +285,7 @@ function keepEarliest(
 }
 
 /** True when the outbox has no row of `source` for the user. */
-function noRow(userId: SQLWrapper, source: "app-signup" | CrmMilestone) {
+function noRow(userId: SQLWrapper, source: CrmIntakeSource) {
   return notExists(
     getSystemDb()
       .select({ id: crmIntakeOutbox.id })
@@ -520,7 +531,7 @@ async function post(
  * result tries again later. Then it alerts when a row is older than 24 hours
  * and not sent. Each worker task can run it at the same time.
  */
-export async function sendDueSignups(
+export async function sendDueCrmRows(
   target: CrmIntakeTarget,
   now = new Date(),
 ): Promise<{ sent: number; retried: number; refused: number }> {
@@ -531,30 +542,36 @@ export async function sendDueSignups(
     const row = await claimDueRow(now)
     if (!row) break
     // The claim takes only unsent rows, and only a sent row has no payload.
-    let payload = row.payload as CrmContactPayload
-    const event = row.source !== "app-signup" && row.source !== "app-waitlist"
-    if (row.attempts === 1 && row.source === "app-signup" && row.userId) {
-      // The organization is added once, before the first try, so that each
-      // try sends the same body and the intake stays idempotent.
-      const company = await organizationName(row.userId)
-      if (company) {
-        payload = { ...payload, company }
-        await getSystemDb().update(t).set({ payload }).where(eq(t.id, row.id))
+    const payload = row.payload as CrmIntakePayload
+    const milestone = isCrmMilestone(row.source)
+    let body: string
+    if (milestone) {
+      body = JSON.stringify({
+        appUserId: row.userId,
+        event: row.source,
+        occurredAt: payload.occurredAt,
+      })
+    } else {
+      // Only a milestone row has no email: this row is a contact.
+      let contact = payload as CrmContactPayload
+      if (row.attempts === 1 && row.source === "app-signup" && row.userId) {
+        // The organization is added once, before the first try, so that each
+        // try sends the same body and the intake stays idempotent.
+        const company = await organizationName(row.userId)
+        if (company) {
+          contact = { ...contact, company }
+          await getSystemDb()
+            .update(t)
+            .set({ payload: contact })
+            .where(eq(t.id, row.id))
+        }
       }
+      body = JSON.stringify({ source: row.source, ...contact })
     }
-    const body = JSON.stringify(
-      event
-        ? {
-            appUserId: row.userId,
-            event: row.source,
-            occurredAt: payload.occurredAt,
-          }
-        : { source: row.source, ...payload },
-    )
     const status =
       Buffer.byteLength(body) > MAX_BODY_BYTES
         ? "too_large"
-        : await post(event ? eventsUrl : target.url, target, body)
+        : await post(milestone ? eventsUrl : target.url, target, body)
     const lastStatus = String(status)
     if (status === 202) {
       counts.sent++
@@ -639,7 +656,7 @@ export function startCrmIntakeSender(env: Env = process.env): boolean {
           }),
         )
       }
-      await sendDueSignups(target)
+      await sendDueCrmRows(target)
     })()
       .catch((error: unknown) =>
         log.error({

@@ -36,7 +36,7 @@ import {
   recordWaitlistForCrm,
   REFUSED_ALERT_MESSAGE,
   STALE_ALERT_MESSAGE,
-  sendDueSignups,
+  sendDueCrmRows,
 } from "./crm-intake.js"
 
 const base = "http://localhost:3000"
@@ -325,12 +325,12 @@ describe("CRM intake outbox (Postgres)", () => {
           createdAt: new Date(),
         })
       const now = new Date()
-      await sendDueSignups(target, now)
+      await sendDueCrmRows(target, now)
       await getSystemDb()
         .update(organizations)
         .set({ name: "Renamed Ltd" })
         .where(eq(organizations.id, orgId))
-      await sendDueSignups(target, new Date(now.getTime() + 3_600_000))
+      await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
 
       const bodies = posted
         .filter((p) => p.body.externalId === user.id)
@@ -371,7 +371,7 @@ describe("CRM intake outbox (Postgres)", () => {
         })
         .where(eq(crmIntakeOutbox.id, id))
       const now = new Date()
-      await sendDueSignups(target, now)
+      await sendDueCrmRows(target, now)
       expect(await row(id)).toMatchObject({
         failedAt: now,
         lastStatus: "too_large",
@@ -401,7 +401,7 @@ describe("CRM intake outbox (Postgres)", () => {
         })
 
       const now = new Date()
-      expect(await sendDueSignups(target, now)).toMatchObject({ sent: 1 })
+      expect(await sendDueCrmRows(target, now)).toMatchObject({ sent: 1 })
 
       const request = posted.find((p) => p.body.externalId === user.id)
       expect(request?.headers.get("cf-access-client-id")).toBe("test-client-id")
@@ -426,7 +426,7 @@ describe("CRM intake outbox (Postgres)", () => {
 
       // A sent row is not sent again.
       posted.length = 0
-      await sendDueSignups(target, new Date(now.getTime() + 86_400_000))
+      await sendDueCrmRows(target, new Date(now.getTime() + 86_400_000))
       expect(posted.find((p) => p.body.externalId === user.id)).toBeUndefined()
     })
 
@@ -434,7 +434,7 @@ describe("CRM intake outbox (Postgres)", () => {
       const email = `waitlist-${suffix}@${emailDomain}`
       await recordWaitlistForCrm({ email, name: personName })
       const now = new Date()
-      await sendDueSignups(target, now)
+      await sendDueCrmRows(target, now)
 
       expect(posted.find((p) => p.body.email === email)?.body).toEqual({
         source: "app-waitlist",
@@ -462,7 +462,7 @@ describe("CRM intake outbox (Postgres)", () => {
         reply = response
         const { id } = await dueRow({ attempts: 2 })
         const now = new Date()
-        await sendDueSignups(target, now)
+        await sendDueCrmRows(target, now)
         // The third try failed: the next one waits 4 minutes.
         expect(await row(id)).toMatchObject({
           attempts: 3,
@@ -480,7 +480,7 @@ describe("CRM intake outbox (Postgres)", () => {
         HttpResponse.json({ error: "invalid body" }, { status: 400 })
       const { id, user } = await dueRow()
       const now = new Date()
-      await sendDueSignups(target, now)
+      await sendDueCrmRows(target, now)
       expect(await row(id)).toMatchObject({ failedAt: now, lastStatus: "400" })
       expect(events).toContainEqual(
         expect.objectContaining({
@@ -494,7 +494,7 @@ describe("CRM intake outbox (Postgres)", () => {
 
       // A refused row is not sent again.
       posted.length = 0
-      await sendDueSignups(target, new Date(now.getTime() + 86_400_000))
+      await sendDueCrmRows(target, new Date(now.getTime() + 86_400_000))
       expect(posted.find((p) => p.body.externalId === user.id)).toBeUndefined()
     })
 
@@ -505,7 +505,7 @@ describe("CRM intake outbox (Postgres)", () => {
         { createdAt: new Date(now.getTime() - 25 * 3_600_000) },
         false,
       )
-      await sendDueSignups(target, now)
+      await sendDueCrmRows(target, now)
       expect(posted.find((p) => p.body.externalId === user.id)).toBeUndefined()
       expect(await row(id)).toMatchObject({ attempts: 0, sentAt: null })
       expect(
@@ -516,7 +516,7 @@ describe("CRM intake outbox (Postgres)", () => {
         .update(users)
         .set({ emailVerified: true })
         .where(eq(users.id, user.id))
-      await sendDueSignups(target, now)
+      await sendDueCrmRows(target, now)
       expect(posted.find((p) => p.body.externalId === user.id)).toBeDefined()
       expect((await row(id))?.sentAt).toEqual(now)
     })
@@ -528,7 +528,7 @@ describe("CRM intake outbox (Postgres)", () => {
         createdAt: new Date(now.getTime() - 25 * 3_600_000),
         nextAttemptAt: new Date(now.getTime() + 3_600_000),
       })
-      await sendDueSignups(target, now)
+      await sendDueCrmRows(target, now)
       expect(events).toContainEqual(
         expect.objectContaining({
           level: "error",
@@ -558,10 +558,8 @@ describe("CRM intake outbox (Postgres)", () => {
       })
       expect(Object.keys(rows[0]?.payload ?? {})).toEqual(["occurredAt"])
       expect(rows[0]?.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now())
-      const occurredAt = Date.parse(
-        (rows[0]?.payload as { occurredAt: string }).occurredAt,
-      )
-      expect(occurredAt).toBeGreaterThanOrEqual(before)
+      const occurredAt = rows[0]?.payload?.occurredAt
+      expect(Date.parse(occurredAt ?? "")).toBeGreaterThanOrEqual(before)
     })
 
     it("records nothing on a preview", async () => {
@@ -636,6 +634,20 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(await milestones(org.member.id)).toEqual({})
     })
 
+    it("records nothing inside an open org transaction, and records at the next call outside it", async () => {
+      inProduction()
+      const org = await newOrganization()
+      await withOrgDbContext(org.id, () =>
+        recordOrgMilestone(org.id, "source-connected"),
+      )
+      expect(await milestones(org.owner.id)).toEqual({})
+
+      await recordOrgMilestone(org.id, "source-connected")
+      expect(Object.keys(await milestones(org.owner.id))).toEqual([
+        "source-connected",
+      ])
+    })
+
     it("sends a milestone after the sign-up, to the events path, as appUserId, event and time only", async () => {
       inProduction()
       const { id: signupId, user } = await dueRow({
@@ -645,7 +657,7 @@ describe("CRM intake outbox (Postgres)", () => {
       const now = new Date()
 
       // The sign-up is not sent yet, so the milestone waits.
-      await sendDueSignups(target, now)
+      await sendDueCrmRows(target, now)
       expect(posted.find((p) => p.body.appUserId === user.id)).toBeUndefined()
       const waiting = await milestones(user.id)
       expect(waiting["mcp-connected"]).toMatchObject({
@@ -657,7 +669,7 @@ describe("CRM intake outbox (Postgres)", () => {
         .update(crmIntakeOutbox)
         .set({ nextAttemptAt: new Date(now.getTime() - 1000) })
         .where(eq(crmIntakeOutbox.id, signupId))
-      await sendDueSignups(target, now)
+      await sendDueCrmRows(target, now)
 
       const signup = posted.findIndex((p) => p.body.externalId === user.id)
       const event = posted.findIndex((p) => p.body.appUserId === user.id)
@@ -668,9 +680,7 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(request?.body).toEqual({
         appUserId: user.id,
         event: "mcp-connected",
-        occurredAt: (
-          waiting["mcp-connected"]?.payload as { occurredAt: string }
-        ).occurredAt,
+        occurredAt: waiting["mcp-connected"]?.payload?.occurredAt,
       })
       expect((await milestones(user.id))["mcp-connected"]).toMatchObject({
         sentAt: now,
@@ -682,7 +692,7 @@ describe("CRM intake outbox (Postgres)", () => {
       posted.length = 0
       await recordUserMilestone(user.id, "mcp-connected")
       await backfillCrmIntake()
-      await sendDueSignups(target, new Date(now.getTime() + 86_400_000))
+      await sendDueCrmRows(target, new Date(now.getTime() + 86_400_000))
       expect(posted.find((p) => p.body.appUserId === user.id)).toBeUndefined()
     })
 

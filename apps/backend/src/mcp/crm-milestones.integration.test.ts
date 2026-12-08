@@ -127,7 +127,7 @@ describe("MCP milestones for the CRM (Postgres)", () => {
     // The time is the successful call's: a record at the failed call would
     // have the earlier time, and would stop this one.
     const row = await milestone("first-mcp-query")
-    const occurredAt = (row?.payload as { occurredAt: string }).occurredAt
-    expect(Date.parse(occurredAt)).toBeGreaterThanOrEqual(succeededAt)
+    const occurredAt = row?.payload?.occurredAt
+    expect(Date.parse(occurredAt ?? "")).toBeGreaterThanOrEqual(succeededAt)
   })
 })

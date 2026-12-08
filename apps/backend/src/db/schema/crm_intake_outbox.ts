@@ -24,6 +24,16 @@ export const CRM_MILESTONES = [
 ] as const
 export type CrmMilestone = (typeof CRM_MILESTONES)[number]
 
+/** The kind of an outbox row: a contact source, or a milestone. */
+export type CrmIntakeSource = "app-signup" | "app-waitlist" | CrmMilestone
+
+/** True when the row is a milestone, which goes to the events endpoint. */
+export function isCrmMilestone(
+  source: CrmIntakeSource,
+): source is CrmMilestone {
+  return (CRM_MILESTONES as readonly string[]).includes(source)
+}
+
 /** The body fields of a contact that the outbox keeps until the send. */
 export type CrmContactPayload = {
   email: string
@@ -57,7 +67,7 @@ export const crmIntakeOutbox = pgTable(
   {
     id: text("id").primaryKey(),
     source: text("source")
-      .$type<"app-signup" | "app-waitlist" | CrmMilestone>()
+      .$type<CrmIntakeSource>()
       .notNull()
       .default("app-signup"),
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
