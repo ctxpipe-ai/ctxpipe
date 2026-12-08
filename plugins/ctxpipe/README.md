@@ -113,9 +113,16 @@ perform during build or deployment.
 ## Permissions and data
 
 The read tools return context already available to the ticked ctxpipe
-organizations. They do not change connected source systems. ctxpipe stores normal
-operational telemetry for each call. Membership in the
-organization and the grant set are checked on every call.
+organizations. They do not change connected source systems, and they write no
+data. That context can hold the names of people, for example the authors of
+issues, pull requests, and chat threads. Membership in the organization and the
+grant set are checked on every call.
+
+The plugin sends data only to the ctxpipe MCP at `https://app.ctxpipe.ai/mcp`.
+ctxpipe keeps the traces and logs of each call for 30 days; they can hold the
+query text. The skill fetches one other address: for a question about ctxpipe
+itself, Claude reads the public docs at `https://docs.ctxpipe.ai/llms.txt`.
+That request sends no organization data.
 
 See [Data processing](https://docs.ctxpipe.ai/docs/resources/data-processing).
 
