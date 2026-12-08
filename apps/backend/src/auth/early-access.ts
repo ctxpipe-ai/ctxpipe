@@ -178,10 +178,10 @@ export async function keepGoogleHostedDomain(profile: {
  * `databaseHooks.user.create.before`, for every way that makes a user. A
  * staff address (`EARLY_ACCESS_STAFF_EMAIL_DOMAIN`) from the Google callback,
  * that Google verified and that the Workspace of that domain manages, makes
- * the account, and uses no invite. Else a valid, unused invite in the cookie makes the account and is used
- * up: the insert of its redemption, with the id that the user gets, is the
- * one that wins. Else a pending organization invitation for the email lets
- * the user in. Else the hook refuses. The OAuth callback is a page load, so
+ * the account, and uses no invite. Else a valid, unused invite in the cookie
+ * makes the account and is used up: the insert of its redemption, with the
+ * id that the user gets, is the one that wins. Else a pending organization
+ * invitation for the email lets the user in. Else the hook refuses. The OAuth callback is a page load, so
  * there the refusal sends the browser to the waitlist page; elsewhere it is
  * the error `EARLY_ACCESS_REQUIRED`. The dashboard of Better Auth's infra
  * plugin (`/dash/*`) checks its admin itself and is not gated.
@@ -195,7 +195,9 @@ export function earlyAccessUserCreateBefore(keys: KeyObject[]) {
     // Only Google, and only an account of the team's Workspace: an email
     // sign-up is not proven at creation, a GitHub or personal Google address
     // can stay verified after its owner leaves, and a Microsoft tenant or
-    // Atlassian sets the claims of its own users.
+    // Atlassian sets the claims of its own users. Only the callback: there
+    // the ID token comes from Better Auth's own code exchange with Google.
+    // An ID token that a client sends to `/sign-in/social` needs an invite.
     if (
       user.emailVerified === true &&
       ctx?.path === "/callback/:id" &&

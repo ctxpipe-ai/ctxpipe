@@ -108,12 +108,7 @@ useMswServer(
   ),
   http.get("https://api.github.com/user/emails", () =>
     HttpResponse.json([
-      {
-        email: oauthEmail,
-        primary: true,
-        verified: oauthVerified,
-        visibility: null,
-      },
+      { email: oauthEmail, primary: true, verified: true, visibility: null },
     ]),
   ),
   http.post("https://oauth2.googleapis.com/token", () =>
