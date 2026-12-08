@@ -19,6 +19,7 @@ import {
   sessions,
   users,
 } from "../../db/schema/auth.js"
+import { crmIntakeOutbox } from "../../db/schema/crm_intake_outbox.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
@@ -241,6 +242,7 @@ describe("the console role on workflow_runs", () => {
         "created_at",
       ],
       members: ["id", "organization_id", "user_id", "role", "created_at"],
+      milestones: ["user_id", "milestone", "occurred_at"],
       organizations: ["id", "name", "slug", "created_at"],
       sessions: [
         "id",
@@ -284,8 +286,56 @@ describe("the console role on workflow_runs", () => {
       consoleSql`select 1 from public.apikeys limit 1`,
       consoleSql`select 1 from public.accounts limit 1`,
       consoleSql`select 1 from public.user_last_sign_in limit 1`,
+      consoleSql`select payload from public.crm_intake_outbox limit 1`,
     ])
       await expect(statement).rejects.toThrow(/permission denied/)
+  })
+
+  it("reads the milestones of the CRM outbox, and none of its contacts", async () => {
+    const at = new Date("2026-12-01T00:00:00.000Z")
+    await getSystemDb()
+      .insert(crmIntakeOutbox)
+      .values([
+        {
+          id: generateObjectId("crmo"),
+          source: "app-signup",
+          userId: otherUserId,
+          payload: {
+            email: "contact@example.com",
+            occurredAt: at.toISOString(),
+          },
+          occurredAt: at,
+        },
+        ...(["source-connected", "mcp-connected"] as const).map(
+          (source, i) => ({
+            id: generateObjectId("crmo"),
+            source,
+            userId: otherUserId,
+            occurredAt: new Date(at.getTime() + (i + 1) * 60_000),
+          }),
+        ),
+      ])
+    try {
+      const rows = await consoleSql<
+        { user_id: string; milestone: string; occurred_at: Date }[]
+      >`select * from console_read.milestones where user_id = ${otherUserId} order by occurred_at`
+      expect(rows).toEqual([
+        {
+          user_id: otherUserId,
+          milestone: "source-connected",
+          occurred_at: new Date("2026-12-01T00:01:00.000Z"),
+        },
+        {
+          user_id: otherUserId,
+          milestone: "mcp-connected",
+          occurred_at: new Date("2026-12-01T00:02:00.000Z"),
+        },
+      ])
+    } finally {
+      await getSystemDb()
+        .delete(crmIntakeOutbox)
+        .where(eq(crmIntakeOutbox.userId, otherUserId))
+    }
   })
 
   it("owns the schema console, which the app role cannot use", async () => {

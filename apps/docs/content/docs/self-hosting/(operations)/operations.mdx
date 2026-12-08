@@ -79,6 +79,16 @@ itself when no Cloudflare proxy is in front of the backend: then it can change
 only the place of its own user. A failure to write the row does not stop the
 sign-in. When you delete a user, Postgres deletes its row too.
 
+The view `console_read.milestones` (`user_id`, `milestone`, `occurred_at`)
+shows the steps of each user on the way to active use, for the funnel of an
+operator console. It reads the milestone rows of the CRM outbox
+(`crm_intake_outbox`), one row for each user and milestone, and never the
+`payload` column. The milestones are `source-connected`, `workspace-ingested`,
+`mcp-connected` and `first-mcp-query`. A milestone of an organization is a row
+of each owner of the organization. Only a deployment that sends its sign-ups to
+a CRM (hosted production with `CRM_INTAKE_URL`) writes these rows. In a
+self-hosted deployment, the view is empty.
+
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
 `BEFORE INSERT` triggers on `repository_checkouts`, `confluence_spaces`, and
