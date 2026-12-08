@@ -15,7 +15,7 @@ import {
 
 import type { StoryRouteParams } from "../../.storybook/decorators/with-story-route"
 import preview from "../../.storybook/preview"
-import { InviteAcceptSignUp } from "./[.]auth.$authView"
+import { EmailVerificationSent, InviteAcceptSignUp } from "./[.]auth.$authView"
 import { DeviceAuthorizationPage } from "./[.]auth.device"
 import { ResetPasswordPage } from "./[.]auth.reset-password"
 import { OAuthOrganizationSelectionRoutePage } from "./[.]auth.select-organization"
@@ -357,5 +357,32 @@ export const SelectOrganization = meta.story({
         canvas.getByRole("radio", { name: /Harbor Systems/ }),
       ).toBeVisible(),
     )
+  },
+})
+
+/**
+ * Page after an email sign-up (`/.auth/email-verification`): the
+ * verification link is in the inbox. The page says how long the link works
+ * and how to get a new one, with a link back to sign in.
+ */
+export const EmailVerificationSentPage = meta.story({
+  tags: ["page"],
+  name: "Email verification sent",
+  render: () => <EmailVerificationSent />,
+  parameters: {
+    route: "/.auth/$authView",
+    storyRoute: {
+      pattern: "flat",
+      path: "/.auth/email-verification",
+    } satisfies StoryRouteParams,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(
+      canvas.getByRole("heading", { name: "Email verification sent" }),
+    ).toBeVisible()
+    await expect(
+      canvas.getByRole("link", { name: "Back to sign in" }),
+    ).toHaveAttribute("href", expect.stringMatching(/^\/\.auth\/sign-in/))
   },
 })

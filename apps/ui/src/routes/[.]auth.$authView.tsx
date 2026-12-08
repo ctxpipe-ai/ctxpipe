@@ -392,23 +392,29 @@ export function EarlyAccessWaitlistPage() {
   )
 }
 
-function EmailVerificationSent() {
+/**
+ * The page after an email sign-up: the verification link is in the inbox.
+ * Its text is left-aligned, because the copy is longer than two lines.
+ * Exported for Storybook.
+ */
+export function EmailVerificationSent() {
   return (
     <AuthFrame>
-      <AuthLogoCard className="text-center">
+      <AuthLogoCard>
         <h2 className="type-heading text-teal-400">Email verification sent</h2>
         <p className="mt-pair type-body text-muted-foreground">
           Check your email inbox and click the verification link to continue. It
           works for one hour; if it has expired or never arrived, sign in and we
           will send a new one.
         </p>
-        <a
-          // Same redirectTo as the sign-up, so a new link returns there too.
-          href={`/.auth/sign-in${window.location.search}`}
-          className="mt-related inline-block type-body text-teal-400 hover:text-teal-300 hover:underline"
-        >
-          Back to sign in
-        </a>
+        <p className="mt-related type-body">
+          <Link
+            // Same redirectTo as the sign-up, so a new link returns there too.
+            href={`/.auth/sign-in${window.location.search}`}
+          >
+            Back to sign in
+          </Link>
+        </p>
       </AuthLogoCard>
     </AuthFrame>
   )

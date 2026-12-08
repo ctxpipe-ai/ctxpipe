@@ -103,12 +103,11 @@ export function DeviceAuthorizationPage() {
     <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
       <div className="mx-auto flex min-h-screen max-w-md items-center px-6 py-16">
         <AuthLogoCard>
-          <div className="flex flex-col gap-related text-center">
+          <div className="flex flex-col gap-related">
             <TitleBlock
               size="page"
               title="Authorize ctxpipe CLI"
               description="Approve this request to let the CLI load your organizations for setup."
-              className="justify-center"
             />
             {session && typeof session.user.email === "string" ? (
               <p className="type-meta text-zinc-500">
@@ -150,9 +149,7 @@ export function DeviceAuthorizationPage() {
           )}
 
           {submittedCode && codeQuery.isPending ? (
-            <SpinnerLine className="mt-group justify-center">
-              Checking request...
-            </SpinnerLine>
+            <SpinnerLine className="mt-group">Checking request...</SpinnerLine>
           ) : null}
 
           {codeQuery.error ? (
@@ -182,9 +179,7 @@ export function DeviceAuthorizationPage() {
               </InlineAlert>
 
               {sessionPending ? (
-                <SpinnerLine className="justify-center">
-                  Checking sign-in...
-                </SpinnerLine>
+                <SpinnerLine>Checking sign-in...</SpinnerLine>
               ) : session ? (
                 approveMutation.isSuccess || deviceStatus === "approved" ? (
                   <p className="type-body text-teal-400">
