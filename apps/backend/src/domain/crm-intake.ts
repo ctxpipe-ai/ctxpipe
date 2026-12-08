@@ -127,6 +127,7 @@ export async function recordSignupForCrm(user: {
       .values({
         id: generateObjectId("crmo"),
         userId: user.id,
+        occurredAt: new Date(user.createdAt),
         payload: {
           email: user.email,
           ...(name ? { name } : {}),
@@ -157,16 +158,18 @@ export async function recordWaitlistForCrm(contact: {
   name?: string
 }): Promise<void> {
   const name = contact.name === undefined ? undefined : shortName(contact.name)
+  const occurredAt = new Date()
   try {
     await getSystemDb()
       .insert(crmIntakeOutbox)
       .values({
         id: generateObjectId("crmo"),
         source: "app-waitlist",
+        occurredAt,
         payload: {
           email: contact.email.toLowerCase(),
           ...(name ? { name } : {}),
-          occurredAt: new Date().toISOString(),
+          occurredAt: occurredAt.toISOString(),
         },
         nextAttemptAt: new Date(),
       })
@@ -196,6 +199,7 @@ async function insertMilestones(
         id: generateObjectId("crmo"),
         source: event,
         userId,
+        occurredAt,
         payload: { occurredAt: occurredAt.toISOString() },
         nextAttemptAt: new Date(),
       })),

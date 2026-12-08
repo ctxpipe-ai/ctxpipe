@@ -1,8 +1,8 @@
 {
+  "id": "127e23bf-29aa-48e3-af35-e7bbed1b2c6c",
+  "prevIds": ["0e5c1b21-1fd6-4b22-98e5-880eb103e03a"],
   "version": "8",
   "dialect": "postgres",
-  "id": "0aeb6832-dff1-4f43-9c3a-28fb7e54e252",
-  "prevIds": ["0106761d-5f38-498d-bccc-4287094cab4c"],
   "ddl": [
     {
       "values": [
@@ -4324,6 +4324,19 @@
       "generated": null,
       "identity": null,
       "name": "payload",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "crm_intake_outbox"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "occurred_at",
       "entityType": "columns",
       "schema": "public",
       "table": "crm_intake_outbox"

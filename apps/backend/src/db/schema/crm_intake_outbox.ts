@@ -72,6 +72,14 @@ export const crmIntakeOutbox = pgTable(
       .default("app-signup"),
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
     payload: jsonb("payload").$type<CrmIntakePayload>(),
+    /**
+     * When the sign-up or the milestone happened: the user's sign-up time, the
+     * time of the milestone, or for a backfilled row the earliest time that
+     * the app's data shows. The send does not clear it, so a read-only view
+     * (the console's activation funnel, CTX-1999) reads it, never `payload`.
+     * Null only on a row from before CTX-1991 that had no known time.
+     */
+    occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
       .defaultNow(),

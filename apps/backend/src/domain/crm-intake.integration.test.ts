@@ -261,6 +261,7 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(outbox).toMatchObject({
         attempts: 0,
         sentAt: null,
+        occurredAt: new Date(user.createdAt),
         payload: {
           email: user.email,
           name: personName,
@@ -794,6 +795,39 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(before).toBe(5)
       await backfillCrmIntake()
       expect(await count()).toBe(before)
+
+      // Each backfilled row keeps the time of its milestone in occurred_at,
+      // not the time of the backfill, also after the send clears the payload.
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({ nextAttemptAt: new Date(Date.now() - 1000) })
+        .where(eq(crmIntakeOutbox.userId, org.owner.id))
+      await sendDueCrmRows(target, new Date())
+      const sent = await milestones(org.owner.id)
+      expect(
+        Object.fromEntries(
+          Object.entries(sent).map(([event, r]) => [
+            event,
+            {
+              occurredAt: r?.occurredAt,
+              sent: r?.sentAt !== null,
+              payload: r?.payload,
+            },
+          ]),
+        ),
+      ).toEqual({
+        "source-connected": {
+          occurredAt: connectedAt,
+          sent: true,
+          payload: null,
+        },
+        "workspace-ingested": {
+          occurredAt: ingestedAt,
+          sent: true,
+          payload: null,
+        },
+        "mcp-connected": { occurredAt: grantedAt, sent: true, payload: null },
+      })
       expectNoUserData()
     })
   })
