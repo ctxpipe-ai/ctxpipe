@@ -22,7 +22,8 @@ export const EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE =
 export const EARLY_ACCESS_CONTACT_EMAIL = "tom@ctxpipe.ai"
 
 /**
- * The email domain of the ctxpipe team. A new account with an address of this
- * domain, that Google or GitHub verified, needs no invite (CTX-2009).
+ * The email domain of the ctxpipe team. A new Google account of the team's
+ * Workspace (`hd` claim) with an address of this domain needs no invite
+ * (CTX-2009).
  */
 export const EARLY_ACCESS_STAFF_EMAIL_DOMAIN = "ctxpipe.ai"

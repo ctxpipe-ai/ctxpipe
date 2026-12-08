@@ -1,5 +1,6 @@
 import { createPublicKey, type KeyObject, verify } from "node:crypto"
 
+import { defineRequestState } from "@better-auth/core/context"
 import type { GenericEndpointContext } from "better-auth"
 import { APIError } from "better-auth/api"
 import { and, eq, gt, sql } from "drizzle-orm"
@@ -23,8 +24,8 @@ import { generateObjectId } from "../lib/id.js"
  * team signs each invite link with Ed25519; the app holds only the public
  * keys, in `EARLY_ACCESS_INVITE_PUBLIC_KEYS`. When that variable is set, a new
  * account needs a valid invite that no account used yet, a pending
- * organization invitation for its email, or a staff address that Google or
- * GitHub verified (CTX-2009). Each other sign-up is refused with
+ * organization invitation for its email, or a staff address of the Google
+ * Workspace of the ctxpipe team (CTX-2009). Each other sign-up is refused with
  * `EARLY_ACCESS_REQUIRED` and goes to the CRM as `app-waitlist`. Each user can
  * then also create one organization. Without the variable (self-host,
  * previews, local) nothing here runs.
@@ -152,10 +153,32 @@ async function addToWaitlist(email: string, name: string | undefined) {
 }
 
 /**
+ * The `hd` claim of the Google ID token of this request: the Workspace domain
+ * that manages the account. A personal Google account has none. Better Auth
+ * keeps the state for one request only, so nothing goes on the user.
+ */
+const googleHostedDomain = defineRequestState<string | undefined>(
+  () => undefined,
+)
+
+/**
+ * Google's `mapProfileToUser` while the gate is on. It keeps the `hd` claim
+ * for the user hook of the same callback, and changes no field of the user.
+ * Better Auth got the ID token from Google in its own code exchange; the `hd`
+ * parameter of the sign-in URL is only a hint, and it is not read.
+ */
+export async function keepGoogleHostedDomain(profile: {
+  hd?: string
+}): Promise<Record<string, never>> {
+  await googleHostedDomain.set(profile.hd)
+  return {}
+}
+
+/**
  * `databaseHooks.user.create.before`, for every way that makes a user. A
- * staff address (`EARLY_ACCESS_STAFF_EMAIL_DOMAIN`) that Google or GitHub
- * verified in their OAuth callback makes the account, and uses no invite.
- * Else a valid, unused invite in the cookie makes the account and is used
+ * staff address (`EARLY_ACCESS_STAFF_EMAIL_DOMAIN`) from the Google callback,
+ * that Google verified and that the Workspace of that domain manages, makes
+ * the account, and uses no invite. Else a valid, unused invite in the cookie makes the account and is used
  * up: the insert of its redemption, with the id that the user gets, is the
  * one that wins. Else a pending organization invitation for the email lets
  * the user in. Else the hook refuses. The OAuth callback is a page load, so
@@ -169,12 +192,15 @@ export function earlyAccessUserCreateBefore(keys: KeyObject[]) {
     ctx: GenericEndpointContext | null,
   ): Promise<{ data: { id: string } } | undefined> => {
     if (ctx?.path?.startsWith("/dash/")) return undefined
-    // Only these two callbacks: an email sign-up is not proven at creation,
-    // and a Microsoft tenant or Atlassian sets the claims of its own users.
+    // Only Google, and only an account of the team's Workspace: an email
+    // sign-up is not proven at creation, a GitHub or personal Google address
+    // can stay verified after its owner leaves, and a Microsoft tenant or
+    // Atlassian sets the claims of its own users.
     if (
       user.emailVerified === true &&
       ctx?.path === "/callback/:id" &&
-      (ctx.params?.id === "google" || ctx.params?.id === "github") &&
+      ctx.params?.id === "google" &&
+      (await googleHostedDomain.get()) === EARLY_ACCESS_STAFF_EMAIL_DOMAIN &&
       user.email.toLowerCase().endsWith(`@${EARLY_ACCESS_STAFF_EMAIL_DOMAIN}`)
     )
       return undefined

@@ -63,6 +63,8 @@ function newEmail(label: string) {
 /** The OAuth identity that the msw providers answer with. */
 let oauthEmail = ""
 let oauthVerified = true
+/** The `hd` claim of the Google ID token: the Workspace domain, if any. */
+let googleHd: string | undefined
 let oauthId = 0
 
 /** An ID token as the token endpoint of Google or Microsoft returns it. */
@@ -122,6 +124,7 @@ useMswServer(
       id_token: idToken({
         iss: "https://accounts.google.com",
         aud: "google-client",
+        hd: googleHd,
       }),
     }),
   ),
@@ -286,6 +289,7 @@ describe("the early-access gate (Postgres)", () => {
 
   beforeEach(() => {
     oauthVerified = true
+    googleHd = undefined
     stubDeployment(publicKey)
   })
 
@@ -478,48 +482,59 @@ describe("the early-access gate (Postgres)", () => {
   })
 
   describe("a staff address", () => {
-    it.each(["github", "google"] as const)(
-      "that %s verified makes the account, and uses no invite and no waitlist",
-      async (provider) => {
-        const { id, token } = inviteToken()
-        const email = staffEmail("ctxpipe.ai")
-        const response = await signUpOAuth(provider, email, inviteCookie(token))
-        expect(response.status).toBe(302)
-        expect(response.headers.get("location")).toBe(`${base}/onboarding`)
-        expect((await userByEmail(email))?.emailVerified).toBe(true)
+    it("of the team's Google Workspace makes the account, and uses no invite and no waitlist", async () => {
+      googleHd = "ctxpipe.ai"
+      const { id, token } = inviteToken()
+      const email = staffEmail("ctxpipe.ai")
+      const response = await signUpOAuth("google", email, inviteCookie(token))
+      expect(response.status).toBe(302)
+      expect(response.headers.get("location")).toBe(`${base}/onboarding`)
+      expect((await userByEmail(email))?.emailVerified).toBe(true)
 
-        // The invite in the cookie is not used: it still makes an account.
-        expect(
-          await getSystemDb()
-            .select()
-            .from(earlyAccessInviteRedemptions)
-            .where(eq(earlyAccessInviteRedemptions.inviteId, id)),
-        ).toEqual([])
-        expect(
-          (await signUpEmail(newEmail("after-staff"), inviteCookie(token)))
-            .status,
-        ).toBe(200)
-        expect(
-          (await outboxRows(email)).filter((r) => r.source === "app-waitlist"),
-        ).toEqual([])
-      },
-    )
+      // The invite in the cookie is not used: it still makes an account.
+      expect(
+        await getSystemDb()
+          .select()
+          .from(earlyAccessInviteRedemptions)
+          .where(eq(earlyAccessInviteRedemptions.inviteId, id)),
+      ).toEqual([])
+      expect(
+        (await signUpEmail(newEmail("after-staff"), inviteCookie(token)))
+          .status,
+      ).toBe(200)
+      expect(
+        (await outboxRows(email)).filter((r) => r.source === "app-waitlist"),
+      ).toEqual([])
+    })
 
     it("in capitals makes the account", async () => {
+      googleHd = "ctxpipe.ai"
       const email = staffEmail("CTXPIPE.AI")
       const response = await signUpOAuth("google", email)
       expect(response.headers.get("location")).toBe(`${base}/onboarding`)
       expect(await userByEmail(email.toLowerCase())).toBeDefined()
     })
 
-    it.each(["github", "google"] as const)(
-      "that %s did not verify is refused",
-      async (provider) => {
-        oauthVerified = false
-        const email = staffEmail("ctxpipe.ai")
-        await expectOAuthRefused(await signUpOAuth(provider, email), email)
-      },
-    )
+    it.each([
+      ["no Workspace (a personal Google account)", undefined],
+      ["another Workspace", "example.com"],
+    ])("of a Google account of %s is refused", async (_, hd) => {
+      googleHd = hd
+      const email = staffEmail("ctxpipe.ai")
+      await expectOAuthRefused(await signUpOAuth("google", email), email)
+    })
+
+    it("that Google did not verify is refused", async () => {
+      googleHd = "ctxpipe.ai"
+      oauthVerified = false
+      const email = staffEmail("ctxpipe.ai")
+      await expectOAuthRefused(await signUpOAuth("google", email), email)
+    })
+
+    it("that GitHub verified is refused", async () => {
+      const email = staffEmail("ctxpipe.ai")
+      await expectOAuthRefused(await signUpOAuth("github", email), email)
+    })
 
     it("that a Microsoft tenant calls verified is refused", async () => {
       const email = staffEmail("ctxpipe.ai")
@@ -532,8 +547,9 @@ describe("the early-access gate (Postgres)", () => {
     })
 
     it.each(["ctxpipe.ai.evil.com", "notctxpipe.ai", "sub.ctxpipe.ai"])(
-      "of the look-alike domain %s is refused",
+      "of the look-alike domain %s is refused, also in the team's Workspace",
       async (domain) => {
+        googleHd = "ctxpipe.ai"
         const email = staffEmail(domain)
         await expectOAuthRefused(await signUpOAuth("google", email), email)
       },
