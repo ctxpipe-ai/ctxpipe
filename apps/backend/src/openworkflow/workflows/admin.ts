@@ -5,9 +5,10 @@ import { type AdminRequest, adminRequest } from "../../domain/admin-request.js"
 import {
   AdminRefusal,
   deleteOrganization,
+  deleteSoleMemberOrganization,
   deleteUser,
+  fenceUserDeletion,
   organizationExists,
-  planUserDeletion,
   removeMember,
   setMemberRole,
 } from "../../domain/organization-admin.js"
@@ -177,10 +178,11 @@ export const adminDeleteOrganization = defineAdminWorkflow(
 )
 
 /**
- * Delete a user: for test clean-up and erasure requests (CTX-1990). Each
- * organization where the user is the only member is purged first, as
- * `admin.delete-organization` purges one. An organization with other members
- * stays, and must keep an owner.
+ * Delete a user: for test clean-up and erasure requests (CTX-1990). The
+ * first step bans the user, so that nobody can join an organization of the
+ * user while the job runs. Each organization where the user is the only
+ * member is purged first, as `admin.delete-organization` purges one. An
+ * organization with other members stays, and must keep an owner.
  */
 export const adminDeleteUser = defineAdminWorkflow(
   "admin.delete-user",
@@ -188,20 +190,17 @@ export const adminDeleteUser = defineAdminWorkflow(
   async ({ userId }, run) => {
     // Its own step: the purge list stays the same when a run goes on after a
     // crash.
-    const plan = await run("find", () => planUserDeletion(userId))
+    const plan = await run("fence", () => fenceUserDeletion(userId))
     if (!plan) throw new AdminRefusal(`User ${userId} not found`)
     for (const organizationId of plan.soleMemberOrganizationIds)
       await run(`delete-organization-${organizationId}`, () =>
-        deleteOrganization(organizationId),
+        deleteSoleMemberOrganization(organizationId, userId),
       )
-    const { disabledOrgApiKeys } = await run("delete", () =>
-      deleteUser(userId, plan.sharedOrganizationIds),
-    )
+    await run("delete", () => deleteUser(userId, plan.sharedOrganizationIds))
     return {
       ok: true as const,
       userId,
       deletedOrganizationIds: plan.soleMemberOrganizationIds,
-      disabledOrgApiKeys,
     }
   },
 )

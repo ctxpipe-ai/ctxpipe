@@ -225,15 +225,19 @@ export async function recordOrgApiKeyCreator(input: {
 /**
  * Ban the user and revoke each credential of the user. With
  * `disableUnattributedOrgApiKeys`, also the organization keys with no known
- * maker of each organization of the user. Null: no such user.
+ * maker of each organization of the user. Null: no such user. `db` can be the
+ * transaction of a caller (the delete of a user): the ban then commits with it.
  */
-export async function banUser(input: {
-  userId: string
-  reason: string
-  expiresAt: Date | null
-  disableUnattributedOrgApiKeys?: boolean
-}): Promise<{ disabledUnattributedOrgApiKeys: number } | null> {
-  return getSystemDb().transaction(async (tx) => {
+export async function banUser(
+  input: {
+    userId: string
+    reason: string
+    expiresAt: Date | null
+    disableUnattributedOrgApiKeys?: boolean
+  },
+  db: Db = getSystemDb(),
+): Promise<{ disabledUnattributedOrgApiKeys: number } | null> {
+  return db.transaction(async (tx) => {
     const now = new Date()
     // FOR UPDATE conflicts with the key share lock of a session insert, so a
     // sign-in and a ban cannot interleave (`endSessionOfBannedUser`).
@@ -414,7 +418,8 @@ async function revokeOAuthTokens(db: Db, userId: string, now: Date) {
  *   refresh can insert its new token after a ban committed (the insert waits
  *   for the ban's lock of the user row), and this finds it.
  * - the user info is refused and the introspection says `active: false`,
- *   also for a JWT from before a ban.
+ *   also for a JWT from before a ban, and for a JWT of a user that an
+ *   operator deleted (Better Auth checks such a JWT with no read of the user).
  */
 export function refuseBannedOAuthSubjects(): BetterAuthPlugin {
   return {
@@ -454,7 +459,8 @@ export function refuseBannedOAuthSubjects(): BetterAuthPlugin {
               : jwtIssuedAt(userInfoToken(ctx))
             const user = await banState(getSystemDb(), sub)
             const refused =
-              (user && isBanned(user)) ||
+              !user ||
+              isBanned(user) ||
               (issuedAt !== undefined && (await isTokenRevoked(sub, issuedAt)))
             if (!refused) return
             if (introspect) return ctx.json({ active: false })

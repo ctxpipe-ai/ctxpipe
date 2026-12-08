@@ -14,14 +14,19 @@ import {
   accounts,
   apikeys,
   deviceCodes,
+  members,
   oauthAccessTokens,
   oauthClients,
   oauthRefreshTokens,
   sessions,
   users,
 } from "../db/schema/auth.js"
+import { userTokenCutoffs } from "../db/schema/user_token_cutoffs.js"
 import { generateObjectId } from "../lib/id.js"
-import { adminBanUser } from "../openworkflow/workflows/admin.js"
+import {
+  adminBanUser,
+  adminDeleteUser,
+} from "../openworkflow/workflows/admin.js"
 import { registerAuthRoutes } from "../routes/auth.js"
 import { withTestRequestLogger } from "../test/hono-test-logger.js"
 import { endSessionOfBannedUser } from "./ban.js"
@@ -80,6 +85,8 @@ describe("a ban (Postgres)", () => {
   const credentials: Record<string, Record<string, string>> = {}
   let refreshToken = ""
   let oauthClientId = ""
+  /** The confidential client of the last test, which can introspect. */
+  let confidentialClientId = ""
   let deviceCode = ""
 
   const call = (headers: Record<string, string>) =>
@@ -91,7 +98,8 @@ describe("a ban (Postgres)", () => {
       .set({ banned, banExpires })
       .where(eq(users.id, seed.userId))
 
-  async function registerClient(): Promise<string> {
+  /** A public client, or with `confidential` a client with a secret. */
+  async function registerClient(confidential = false) {
     const register = await app.request(
       `${baseUrl}/.auth/api/v1/auth/oauth2/register`,
       {
@@ -100,18 +108,30 @@ describe("a ban (Postgres)", () => {
         body: JSON.stringify({
           client_name: "Ban test host",
           redirect_uris: [REDIRECT_URI],
-          token_endpoint_auth_method: "none",
+          token_endpoint_auth_method: confidential
+            ? "client_secret_post"
+            : "none",
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],
         }),
       },
     )
     expect(register.status).toBe(201)
-    return ((await register.json()) as { client_id: string }).client_id
+    const body = (await register.json()) as {
+      client_id: string
+      client_secret?: string
+    }
+    return { clientId: body.client_id, clientSecret: body.client_secret }
   }
 
   /** A real authorization code flow: a JWT access token and a refresh token. */
-  async function oauthTokens(clientId: string) {
+  async function oauthTokens(
+    clientId: string,
+    { clientSecret, cookie = seed.cookie } = {} as {
+      clientSecret?: string
+      cookie?: string
+    },
+  ) {
     const verifier = randomBytes(32).toString("base64url")
     const authorizeUrl = new URL(
       `${baseUrl}/.auth/api/v1/auth/oauth2/authorize`,
@@ -127,7 +147,7 @@ describe("a ban (Postgres)", () => {
       resource: `${baseUrl}/mcp`,
     }).toString()
     const authorize = await app.request(authorizeUrl.toString(), {
-      headers: { cookie: seed.cookie, origin: baseUrl },
+      headers: { cookie, origin: baseUrl },
       redirect: "manual",
     })
     let callback = new URL(authorize.headers.get("location") ?? "", baseUrl)
@@ -138,7 +158,7 @@ describe("a ban (Postgres)", () => {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            cookie: seed.cookie,
+            cookie,
             origin: baseUrl,
             "x-ctxpipe-oauth-organization": seed.orgId,
           },
@@ -165,6 +185,7 @@ describe("a ban (Postgres)", () => {
           code,
           redirect_uri: REDIRECT_URI,
           client_id: clientId,
+          ...(clientSecret ? { client_secret: clientSecret } : {}),
           code_verifier: verifier,
           resource: `${baseUrl}/mcp`,
         }).toString(),
@@ -234,7 +255,7 @@ describe("a ban (Postgres)", () => {
       .limit(1)
     if (!session) throw new Error("sign-up stored no session")
 
-    oauthClientId = await registerClient()
+    ;({ clientId: oauthClientId } = await registerClient())
     const tokens = await oauthTokens(oauthClientId)
     refreshToken = tokens.refreshToken
 
@@ -287,7 +308,9 @@ describe("a ban (Postgres)", () => {
   afterAll(async () => {
     await getSystemDb()
       .delete(oauthClients)
-      .where(eq(oauthClients.clientId, oauthClientId))
+      .where(
+        inArray(oauthClients.clientId, [oauthClientId, confidentialClientId]),
+      )
     if (seed) await cleanupSeededOrg(seed)
   })
 
@@ -488,5 +511,80 @@ describe("a ban (Postgres)", () => {
     for (const transport of offline)
       expect((await transport()).status, "user info").toBe(401)
     expect((await signIn()).status).toBe(200)
+  })
+
+  // The last test: it deletes the user.
+  it("refuses a JWT of a deleted user: no user info, and an inactive introspection", async () => {
+    // The cutoff of the earlier ban refuses a JWT from the same second.
+    await getSystemDb()
+      .delete(userTokenCutoffs)
+      .where(eq(userTokenCutoffs.userId, seed.userId))
+    const signedIn = await signIn()
+    const cookie = signedIn.headers
+      .getSetCookie()
+      .map((part) => part.split(";")[0])
+      .join("; ")
+    const client = await registerClient(true)
+    confidentialClientId = client.clientId
+    if (!client.clientSecret) throw new Error("the client has no secret")
+    const clientSecret = client.clientSecret
+    const { refreshToken: offlineRefresh } = await oauthTokens(
+      client.clientId,
+      { clientSecret, cookie },
+    )
+    // A JWT with no session: Better Auth checks it with no read of the user.
+    await getSystemDb().delete(sessions).where(eq(sessions.userId, seed.userId))
+    const refreshed = await app.request(
+      `${baseUrl}/.auth/api/v1/auth/oauth2/token`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          origin: baseUrl,
+        },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: offlineRefresh,
+          client_id: client.clientId,
+          client_secret: clientSecret,
+          resource: `${baseUrl}/mcp`,
+        }).toString(),
+      },
+    )
+    const { access_token: sessionless } = (await refreshed.json()) as {
+      access_token: string
+    }
+    const introspect = async () =>
+      (await (
+        await app.request(`${baseUrl}/.auth/api/v1/auth/oauth2/introspect`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            token: sessionless,
+            token_type_hint: "access_token",
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }).toString(),
+        })
+      ).json()) as { active: boolean }
+    expect(await introspect()).toMatchObject({ active: true })
+
+    // The organization keeps no member, so the job deletes no organization.
+    await getSystemDb().delete(members).where(eq(members.userId, seed.userId))
+    await adminDeleteUser.fn({
+      input: {
+        requestId: randomUUID(),
+        requestedBy: { kind: "operator", email: "operator@example.com" },
+        approvedBy: "approver@example.com",
+        params: { userId: seed.userId },
+      },
+      step: { run: (_: unknown, work: () => unknown) => work() } as never,
+      version: null,
+      run: { id: "run_delete_test" } as never,
+    })
+    expect(await introspect()).toEqual({ active: false })
+    // Better Auth's user info finds no user and refuses (400).
+    for (const transport of userInfoTransports(`Bearer ${sessionless}`))
+      expect((await transport()).ok, "user info").toBe(false)
   })
 })

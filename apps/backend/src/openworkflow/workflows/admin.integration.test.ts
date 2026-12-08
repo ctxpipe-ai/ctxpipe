@@ -13,13 +13,18 @@ import { CONSOLE_ROLE_NAME } from "../../db/provision-console-role.js"
 import {
   accounts,
   apikeys,
+  invitations,
   members,
   organizations,
   sessions,
   users,
 } from "../../db/schema/auth.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
-import { organizationExists } from "../../domain/organization-admin.js"
+import {
+  deleteSoleMemberOrganization,
+  fenceUserDeletion,
+  organizationExists,
+} from "../../domain/organization-admin.js"
 import { generateObjectId } from "../../lib/id.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
@@ -548,6 +553,41 @@ describe("admin.delete-user", () => {
     personalApiKeys: [],
   }
 
+  const isBanned = async (userId: string) =>
+    (
+      await getSystemDb()
+        .select({ banned: users.banned })
+        .from(users)
+        .where(eq(users.id, userId))
+    )[0]?.banned
+
+  async function insertInvitation(
+    organizationId: string,
+    email: string,
+  ): Promise<string> {
+    const invitationId = generateObjectId("invitation")
+    await getSystemDb()
+      .insert(invitations)
+      .values({
+        id: invitationId,
+        organizationId,
+        email,
+        role: "member",
+        status: "pending",
+        expiresAt: new Date(Date.now() + 60_000),
+        inviterId: seed.userId,
+      })
+    return invitationId
+  }
+
+  const invitationExists = async (invitationId: string) =>
+    (
+      await getSystemDb()
+        .select({ id: invitations.id })
+        .from(invitations)
+        .where(eq(invitations.id, invitationId))
+    ).length > 0
+
   it("refuses a user that does not exist", async () => {
     await expect(
       runAsConsole("admin.delete-user", request({ userId: "user_unknown" })),
@@ -563,7 +603,6 @@ describe("admin.delete-user", () => {
       ok: true,
       userId,
       deletedOrganizationIds: [],
-      disabledOrgApiKeys: 0,
     })
     expect(await remains(userId)).toEqual(gone)
   })
@@ -577,7 +616,6 @@ describe("admin.delete-user", () => {
       ok: true,
       userId,
       deletedOrganizationIds: [organizationId],
-      disabledOrgApiKeys: 0,
     })
     expect(await remains(userId)).toEqual(gone)
     expect(await organizationExists(organizationId)).toBe(false)
@@ -598,23 +636,66 @@ describe("admin.delete-user", () => {
     await getSystemDb()
       .insert(orgApiKeyCreators)
       .values({ apiKeyId: keyId, userId })
+    // An invitation to the email of the user: the email goes too.
+    const [user] = await getSystemDb()
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, userId))
+    if (!user) throw new Error("the test user is missing")
+    const invitationId = await insertInvitation(seed.orgId, user.email)
     expect(
       await runAsConsole("admin.delete-user", request({ userId })),
-    ).toEqual({
-      ok: true,
-      userId,
-      deletedOrganizationIds: [],
-      disabledOrgApiKeys: 1,
-    })
+    ).toEqual({ ok: true, userId, deletedOrganizationIds: [] })
     expect(await remains(userId)).toEqual(gone)
     expect(await organizationExists(seed.orgId)).toBe(true)
     expect(await keyEnabled(keyId)).toBe(false)
+    expect(await invitationExists(invitationId)).toBe(false)
     expect(
       await getSystemDb()
         .select({ id: members.id })
         .from(members)
         .where(eq(members.id, ownerMemberId)),
     ).toEqual([{ id: ownerMemberId }])
+  })
+
+  it("fences the user first, and keeps an organization that someone joined after the plan", async () => {
+    const userId = await insertUser()
+    const organizationId = await insertOrganization([[userId, "owner"]])
+    const invitationId = await insertInvitation(
+      organizationId,
+      `invited-${randomUUID()}@example.com`,
+    )
+    try {
+      expect(await fenceUserDeletion(userId)).toEqual({
+        soleMemberOrganizationIds: [organizationId],
+        sharedOrganizationIds: [],
+      })
+      // Nobody can add a member: the only member is banned, with no session,
+      // and no invitation into the organization is left.
+      expect(await isBanned(userId)).toBe(true)
+      expect(await remains(userId)).toMatchObject({ sessions: [] })
+      expect(await invitationExists(invitationId)).toBe(false)
+      // A member who joined after the plan, as before the fence: the purge
+      // refuses, and the organization stays.
+      await getSystemDb()
+        .insert(members)
+        .values({
+          id: generateObjectId("mbr"),
+          organizationId,
+          userId: seed.userId,
+          role: "member",
+          createdAt: new Date(),
+        })
+      await expect(
+        deleteSoleMemberOrganization(organizationId, userId),
+      ).rejects.toThrow(/has other members now/)
+      expect(await organizationExists(organizationId)).toBe(true)
+    } finally {
+      await getSystemDb()
+        .delete(organizations)
+        .where(eq(organizations.id, organizationId))
+      await getSystemDb().delete(users).where(eq(users.id, userId))
+    }
   })
 
   it("refuses the only owner of a shared organization, and changes nothing", async () => {
@@ -630,6 +711,7 @@ describe("admin.delete-user", () => {
       ).rejects.toThrow(/only owner of organization/)
       expect(await remains(userId)).toMatchObject({ users: [userId] })
       expect(await organizationExists(soleOrganizationId)).toBe(true)
+      expect(await isBanned(userId)).toBe(false)
     } finally {
       await getSystemDb()
         .delete(organizations)
