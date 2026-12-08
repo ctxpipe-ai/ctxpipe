@@ -18,13 +18,15 @@ import { EARLY_ACCESS_REQUIRED_MESSAGE } from "../../../../shared/early-access.j
  * sign-up (emailVerification.otp is falsy). Detect that specific transition and
  * redirect to our custom "check your email" view instead, keeping the query
  * (redirectTo) so its sign-in link returns to the same destination.
+ * The invite page (/invite/<token>) shows the same sign-up form.
  */
 function toEmailVerificationIfSignUp(href: string): string {
   try {
     const url = new URL(href, window.location.origin)
+    const { pathname } = window.location
     if (
       url.pathname === "/.auth/sign-in" &&
-      window.location.pathname === "/.auth/sign-up"
+      (pathname === "/.auth/sign-up" || pathname.startsWith("/invite/"))
     ) {
       return `/.auth/email-verification${url.search}`
     }
