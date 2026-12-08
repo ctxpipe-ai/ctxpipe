@@ -120,9 +120,10 @@ grant set are checked on every call.
 
 The plugin sends data only to the ctxpipe MCP at `https://app.ctxpipe.ai/mcp`.
 ctxpipe keeps the traces and logs of each call for 30 days; they can hold the
-query text. The skill fetches one other address: for a question about ctxpipe
-itself, Claude reads the public docs at `https://docs.ctxpipe.ai/llms.txt`.
-That request sends no organization data.
+query text. The skill fetches only one other site: for a question about ctxpipe
+itself, Claude reads the public docs on `https://docs.ctxpipe.ai`, first
+`llms.txt` and then the page that matches. These requests send no organization
+data.
 
 See [Data processing](https://docs.ctxpipe.ai/docs/resources/data-processing).
 
