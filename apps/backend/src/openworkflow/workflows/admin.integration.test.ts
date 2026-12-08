@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 
-import { eq, inArray, sql } from "drizzle-orm"
+import { and, eq, inArray, sql } from "drizzle-orm"
 import { OpenWorkflow, type Worker } from "openworkflow"
 import { BackendPostgres } from "openworkflow/postgres"
 import postgres from "postgres"
@@ -21,7 +21,7 @@ import {
 } from "../../db/schema/auth.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
 import { organizationExists } from "../../domain/organization-admin.js"
-import { fenceUserDeletion } from "../../domain/user-admin.js"
+import { deleteUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { generateObjectId } from "../../lib/id.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
@@ -683,6 +683,49 @@ describe("admin.delete-user", () => {
           message: expect.stringMatching(/is being deleted/),
         }),
       })
+    } finally {
+      await getSystemDb()
+        .delete(organizations)
+        .where(eq(organizations.id, organizationId))
+      await getSystemDb().delete(users).where(eq(users.id, userId))
+    }
+  })
+
+  it("waits for a change of role in progress, and refuses when it took the other owner", async () => {
+    const userId = await insertUser()
+    const organizationId = await insertOrganization([
+      [userId, "owner"],
+      [seed.userId, "owner"],
+    ])
+    try {
+      // A change of role holds the member rows, as `withLockedMember` does.
+      const { deletion } = await getSystemDb().transaction(async (tx) => {
+        await tx
+          .select({ id: members.id })
+          .from(members)
+          .where(eq(members.organizationId, organizationId))
+          .for("update")
+        const started = deleteUser(userId).then(
+          () => "deleted",
+          (error: unknown) => error,
+        )
+        // The delete waits for the lock of the member rows.
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        await tx
+          .update(members)
+          .set({ role: "member" })
+          .where(
+            and(
+              eq(members.organizationId, organizationId),
+              eq(members.userId, seed.userId),
+            ),
+          )
+        return { deletion: started }
+      })
+      expect(await deletion).toMatchObject({
+        message: expect.stringMatching(/only owner of organization/),
+      })
+      expect(await remains(userId)).toMatchObject({ users: [userId] })
     } finally {
       await getSystemDb()
         .delete(organizations)

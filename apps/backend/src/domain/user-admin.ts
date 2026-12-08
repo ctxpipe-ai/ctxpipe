@@ -30,9 +30,11 @@ type UserDeletionPlan = {
 
 /**
  * The organizations of the user. The function locks the organization rows,
- * and then reads their members. A new member locks the organization row too
- * (`refuse_member_of_deleted_organization`), so the plan cannot miss one.
- * It refuses the only owner of a shared organization.
+ * and then their member rows. A new member locks the organization row too
+ * (`refuse_member_of_deleted_organization`), so the plan cannot miss one. A
+ * change of a role or a removal locks the member rows (`withLockedMember`),
+ * so no other owner can go while the plan holds. It refuses the only owner
+ * of a shared organization.
  */
 async function lockUserDeletionPlan(
   db: Db,
@@ -63,6 +65,7 @@ async function lockUserDeletionPlan(
           })
           .from(members)
           .where(inArray(members.organizationId, organizationIds))
+          .for("update")
       : []
   const plan: UserDeletionPlan = {
     soleMemberOrganizationIds: [],
@@ -140,25 +143,23 @@ export async function fenceUserDeletion(
  *    the sessions, the accounts, the memberships, the passkeys and the OAuth
  *    tokens.
  * 2. It deletes the workspace preferences of the user in each shared
- *    organization. These are tenant rows, so they are not in that
- *    transaction.
+ *    organization of the plan that the transaction read. These are tenant
+ *    rows, so they are not in that transaction.
  *
  * Each part can run again after a crash.
  */
-export async function deleteUser(
-  userId: string,
-  sharedOrganizationIds: string[],
-): Promise<void> {
-  await getSystemDb().transaction(async (tx) => {
+export async function deleteUser(userId: string): Promise<void> {
+  const sharedOrganizationIds = await getSystemDb().transaction(async (tx) => {
     const [user] = await tx
       .select({ email: users.email })
       .from(users)
       .where(eq(users.id, userId))
       .for("update")
-    if (!user) return
+    if (!user) return []
     // A member can leave a shared organization during the delete. The user
     // must not leave an organization with no member or with no owner.
-    const { soleMemberOrganizationIds } = await lockUserDeletionPlan(tx, userId)
+    const { soleMemberOrganizationIds, sharedOrganizationIds } =
+      await lockUserDeletionPlan(tx, userId)
     if (soleMemberOrganizationIds.length > 0)
       throw new AdminRefusal(
         `User ${userId} is now the only member of organization ${soleMemberOrganizationIds[0]}`,
@@ -183,6 +184,7 @@ export async function deleteUser(
         ),
       )
     await tx.delete(users).where(eq(users.id, userId))
+    return sharedOrganizationIds
   })
   for (const organizationId of sharedOrganizationIds)
     await withOrgDbContext(organizationId, (db) =>

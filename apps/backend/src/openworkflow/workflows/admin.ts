@@ -197,7 +197,7 @@ export const adminDeleteUser = defineAdminWorkflow(
         if (await organizationExists(organizationId))
           await deleteOrganization(organizationId)
       })
-    await run("delete", () => deleteUser(userId, plan.sharedOrganizationIds))
+    await run("delete", () => deleteUser(userId))
     return {
       ok: true as const,
       userId,
