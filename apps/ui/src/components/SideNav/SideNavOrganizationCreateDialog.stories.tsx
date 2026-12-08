@@ -4,11 +4,13 @@ import { useState } from "react"
 import { expect, userEvent, within } from "storybook/test"
 
 import {
+  organizationCreateErrorHandler,
   organizationCreateSuccessHandler,
   organizationSetActiveHandler,
   signedInHandlers,
 } from "@/mocks/handlers"
 
+import { EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE } from "../../../../../shared/early-access.js"
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
 import preview from "../../../.storybook/preview"
 import { SideNavOrganizationCreateDialog } from "./SideNavOrganizationCreateDialog"
@@ -92,5 +94,38 @@ export const CreateOpensHome = meta.story({
     // The guide of the new organization counts from its creation, so the
     // user's own onboarding date stays as it is.
     expect(userOnboardingCompleted.value).toBe(false)
+  },
+})
+
+/**
+ * Dialog where a signed-in user of hosted ctxpipe creates a second
+ * organization during the early access: the backend refuses it, and the
+ * dialog says that each account can create one organization, with the
+ * address to contact.
+ */
+export const EarlyAccessLimit = meta.story({
+  render: () => (
+    <SideNavOrganizationCreateDialog isOpen onOpenChange={() => {}} />
+  ),
+  beforeEach: ({ msw }) => {
+    msw.use(
+      organizationCreateErrorHandler(EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.type(
+      await body.findByRole("textbox", { name: "Organization name" }),
+      "Second Team",
+    )
+    await userEvent.click(
+      body.getByRole("button", { name: "Create organization" }),
+    )
+    await expect(
+      await body.findByText(/each account can create one organization/),
+    ).toBeVisible()
+    await expect(
+      body.getByRole("link", { name: /@ctxpipe\.ai$/ }),
+    ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))
   },
 })

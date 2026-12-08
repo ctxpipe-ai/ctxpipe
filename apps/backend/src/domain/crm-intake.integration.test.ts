@@ -1,4 +1,4 @@
-import { eq, like } from "drizzle-orm"
+import { desc, eq, like } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import {
@@ -18,6 +18,7 @@ import { members, organizations, users } from "../db/schema/auth.js"
 import { crmIntakeOutbox } from "../db/schema/crm_intake_outbox.js"
 import {
   recordSignupForCrm,
+  recordWaitlistForCrm,
   REFUSED_ALERT_MESSAGE,
   STALE_ALERT_MESSAGE,
   sendDueSignups,
@@ -345,6 +346,28 @@ describe("CRM intake outbox (Postgres)", () => {
       posted.length = 0
       await sendDueSignups(target, new Date(now.getTime() + 86_400_000))
       expect(posted.find((p) => p.body.externalId === user.id)).toBeUndefined()
+    })
+
+    it("sends a waitlist row, which has no user, as app-waitlist at once", async () => {
+      const email = `waitlist-${suffix}@${emailDomain}`
+      await recordWaitlistForCrm({ email, name: personName })
+      const now = new Date()
+      await sendDueSignups(target, now)
+
+      expect(posted.find((p) => p.body.email === email)?.body).toEqual({
+        source: "app-waitlist",
+        email,
+        name: personName,
+        occurredAt: expect.any(String),
+      })
+      const [sent] = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(eq(crmIntakeOutbox.source, "app-waitlist"))
+        .orderBy(desc(crmIntakeOutbox.createdAt))
+        .limit(1)
+      expect(sent).toMatchObject({ userId: null, sentAt: now, payload: null })
+      expectNoUserData()
     })
 
     it.each([

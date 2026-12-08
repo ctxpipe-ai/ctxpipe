@@ -11,6 +11,8 @@ import { useAuthEvlogIdentity } from "@/lib/useAuthEvlogIdentity"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
 import type { RouterContext } from "@/router"
 
+import { EARLY_ACCESS_REQUIRED_MESSAGE } from "../../../../shared/early-access.js"
+
 /**
  * better-auth-ui's SignUpForm navigates to sign-in after a successful link-based
  * sign-up (emailVerification.otp is falsy). Detect that specific transition and
@@ -164,9 +166,13 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
           SIGN_UP: "Sign up",
           SIGN_OUT: "Sign out",
         }}
-        // better-auth-ui sends every sign-in failure as an error toast.
+        // better-auth-ui sends every sign-in failure as an error toast. A
+        // sign-up that the early-access gate refused goes to the waitlist
+        // page, as a refused GitHub or Google sign-up does.
         toast={({ variant = "default", message }) => {
-          if (message === emailNotVerifiedMessage) toast.info(message)
+          if (message === EARLY_ACCESS_REQUIRED_MESSAGE)
+            window.location.assign("/.auth/early-access")
+          else if (message === emailNotVerifiedMessage) toast.info(message)
           else if (variant === "default") toast(message)
           else toast[variant](message)
         }}

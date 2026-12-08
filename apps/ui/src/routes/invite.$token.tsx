@@ -1,0 +1,109 @@
+import { AuthView } from "@daveyplate/better-auth-ui"
+import { useQuery } from "@tanstack/react-query"
+import { createFileRoute } from "@tanstack/react-router"
+
+import {
+  AuthFrame,
+  AuthLogoBadge,
+  AuthLogoCard,
+  authLogoCardPaddingTop,
+} from "@/components/Logo/Logo"
+import { Button } from "@/components/ui/Button"
+import { InlineAlert } from "@/components/ui/InlineAlert"
+import { PageBodySkeleton } from "@/components/ui/Skeleton"
+import {
+  betterAuthAuthViewClassNames,
+  betterAuthEmailPlaceholder,
+} from "@/features/auth/betterAuthShellClassNames"
+import { InviteNoLongerValidNotice } from "@/features/early-access/InviteNoLongerValidNotice"
+import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
+import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
+
+export const Route = createFileRoute("/invite/$token")({
+  ssr: false,
+  component: InviteRoute,
+})
+
+function InviteRoute() {
+  const { token } = Route.useParams()
+  return <InvitePage token={token} />
+}
+
+/**
+ * The page of an early-access invite link from the ctxpipe team (CTX-1989).
+ * The backend checks the token and, when it can still make an account, keeps
+ * it in an HttpOnly cookie that the sign-up reads, also after a round trip to
+ * GitHub or Google.
+ */
+export function InvitePage({ token }: { token: string }) {
+  const { isPending: socialPending } = useGetAuthConfig()
+  const invite = useQuery({
+    queryKey: ["early-access-invite", token],
+    queryFn: async () => {
+      const res = await apiFetch("/.auth/api/v1/public/early-access-invite", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token }),
+      })
+      // TODO: the early-access route is outside the Hono client, so the body is unknown.
+      return (await readApiJson(res, {
+        message: "We could not check your invite",
+      })) as { valid: boolean }
+    },
+    retry: retryQuery,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+
+  if (invite.isError) {
+    return (
+      <AuthFrame>
+        <AuthLogoCard>
+          <div className="grid gap-related">
+            <InlineAlert
+              variant="warning"
+              title="We could not check your invite"
+            >
+              <p>Check your connection, then try again.</p>
+            </InlineAlert>
+            <Button
+              variant="secondary"
+              className="w-full rounded-md"
+              onPress={() => void invite.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        </AuthLogoCard>
+      </AuthFrame>
+    )
+  }
+  if (invite.isPending || socialPending) {
+    return (
+      <AuthFrame>
+        <PageBodySkeleton label="Checking your invite" />
+      </AuthFrame>
+    )
+  }
+  if (!invite.data.valid) return <InviteNoLongerValidNotice />
+
+  return (
+    <AuthFrame>
+      <div className="relative mx-auto max-w-sm">
+        <AuthLogoBadge />
+        <AuthView
+          pathname="sign-up"
+          redirectTo="/onboarding"
+          className={authLogoCardPaddingTop}
+          classNames={betterAuthAuthViewClassNames}
+          localization={{
+            EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder,
+            SIGN_UP: "You're invited",
+            SIGN_UP_DESCRIPTION:
+              "Create your ctxpipe account. The invite works for one account.",
+          }}
+        />
+      </div>
+    </AuthFrame>
+  )
+}

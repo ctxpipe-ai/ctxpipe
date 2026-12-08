@@ -29,6 +29,7 @@ import {
 } from "@/features/auth/invite-accept-error"
 import { InviteAcceptErrorNotice } from "@/features/auth/InviteAcceptErrorNotice"
 import { InviteWrongAccountNotice } from "@/features/auth/InviteWrongAccountNotice"
+import { EarlyAccessWaitlistNotice } from "@/features/early-access/EarlyAccessWaitlistNotice"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { authClient, useSession } from "@/lib/auth-client"
 import { getAuthContinuationProps } from "@/lib/auth-continuation"
@@ -465,6 +466,9 @@ function AuthViewRoute() {
 
   if (authView === "email-verification") {
     return <EmailVerificationSent />
+  }
+  if (authView === "early-access") {
+    return <EarlyAccessWaitlistNotice />
   }
   if (authView === "sign-out") {
     return <SignOutView />
