@@ -8,6 +8,11 @@ import { z } from "zod"
 
 import { currentMcpActor } from "../../auth/context.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
+import type { CrmMilestone } from "../../db/schema/crm_intake_outbox.js"
+import {
+  recordOrgMilestone,
+  recordUserMilestone,
+} from "../../domain/crm-intake.js"
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger } from "../../observability/logger.js"
 import { runMcpToolCall, setMcpOrgSlugHash } from "../correlation.js"
@@ -95,6 +100,19 @@ export function scoredResult(items: readonly { score: number }[]): {
 export type McpReadTool = {
   name: string
   register(server: McpServer): void
+}
+
+/**
+ * Records an MCP milestone of the principal for the CRM (CTX-1991), with no
+ * wait: the call does not wait for the write. After the first record for a
+ * principal, it costs one set lookup. An org API key has no user, so its
+ * milestone goes to the organization's owners.
+ */
+export function recordMcpMilestone(event: CrmMilestone): void {
+  const actor = currentMcpActor()
+  void (actor.type === "user"
+    ? recordUserMilestone(actor.userId, event)
+    : recordOrgMilestone(actor.orgId, event))
 }
 
 function principalKey(): string {
@@ -190,6 +208,7 @@ export function defineMcpReadTool<
         const context = { org } as ToolContext<Mode>
         return definition.run(input, context)
       })
+      recordMcpMilestone("first-mcp-query")
       const result = definition.describeResult?.(output)
       if (result)
         span?.setAttributes({

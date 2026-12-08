@@ -1,4 +1,4 @@
-import { desc, eq, like } from "drizzle-orm"
+import { and, desc, eq, inArray, like } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import {
@@ -13,11 +13,26 @@ import {
 
 import { useMswServer } from "../../test/msw.js"
 import { getAuth, resetBetterAuthForTests } from "../auth/config.js"
-import { closeDb, getSystemDb, initDb } from "../db/client.js"
-import { members, organizations, users } from "../db/schema/auth.js"
-import { crmIntakeOutbox } from "../db/schema/crm_intake_outbox.js"
+import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
 import {
+  members,
+  oauthClients,
+  oauthConsents,
+  organizations,
+  users,
+} from "../db/schema/auth.js"
+import { connectionDirectory, connections } from "../db/schema/connections.js"
+import {
+  type CrmMilestone,
+  crmIntakeOutbox,
+} from "../db/schema/crm_intake_outbox.js"
+import { repositories } from "../db/schema/repositories.js"
+import { upsertConnectionDirectory } from "../models/connection-directory.js"
+import {
+  backfillCrmIntake,
+  recordOrgMilestone,
   recordSignupForCrm,
+  recordUserMilestone,
   recordWaitlistForCrm,
   REFUSED_ALERT_MESSAGE,
   STALE_ALERT_MESSAGE,
@@ -26,6 +41,7 @@ import {
 
 const base = "http://localhost:3000"
 const intakeUrl = "https://crm.example.test/intake/v1/contacts"
+const eventsUrl = "https://crm.example.test/intake/v1/events"
 const target = {
   url: intakeUrl,
   clientId: "test-client-id",
@@ -89,6 +105,60 @@ async function dueRow(
   return { id, user }
 }
 
+const orgIds: string[] = []
+/** An organization with an owner and a plain member, each a new user. */
+async function newOrganization() {
+  const owner = await newUser()
+  const member = await newUser()
+  const id = `org_crm_${suffix}_${userCount}`
+  orgIds.push(id)
+  await getSystemDb()
+    .insert(organizations)
+    .values({
+      id,
+      name: "Milestone Org",
+      slug: `crm-${suffix}-${userCount}`,
+      createdAt: new Date(),
+    })
+  await getSystemDb()
+    .insert(members)
+    .values([
+      {
+        id: `mbr_crm_${suffix}_${userCount}_owner`,
+        organizationId: id,
+        userId: owner.id,
+        role: "owner",
+        createdAt: new Date(),
+      },
+      {
+        id: `mbr_crm_${suffix}_${userCount}_member`,
+        organizationId: id,
+        userId: member.id,
+        role: "member",
+        createdAt: new Date(),
+      },
+    ])
+  return { id, owner, member }
+}
+
+/** The milestone rows of a user, by event. */
+async function milestones(userId: string) {
+  const rows = await getSystemDb()
+    .select()
+    .from(crmIntakeOutbox)
+    .where(eq(crmIntakeOutbox.userId, userId))
+  return Object.fromEntries(
+    rows.filter((r) => r.source !== "app-signup").map((r) => [r.source, r]),
+  ) as Partial<Record<CrmMilestone, (typeof rows)[number]>>
+}
+
+/** Hosted production, where the app records for the CRM. */
+function inProduction() {
+  vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production")
+  vi.stubEnv("RAILWAY_ENVIRONMENT_NAME", "")
+  vi.stubEnv("CRM_INTAKE_URL", intakeUrl)
+}
+
 async function row(id: string) {
   const [found] = await getSystemDb()
     .select()
@@ -115,15 +185,14 @@ describe("CRM intake outbox (Postgres)", () => {
   beforeEach(() => {
     posted.length = 0
     reply = () => new Response(null, { status: 202 })
-    server.use(
-      http.post(intakeUrl, async ({ request }) => {
-        posted.push({
-          headers: request.headers,
-          body: (await request.json()) as Record<string, unknown>,
-        })
-        return reply()
-      }),
-    )
+    const handler = async ({ request }: { request: Request }) => {
+      posted.push({
+        headers: request.headers,
+        body: (await request.json()) as Record<string, unknown>,
+      })
+      return reply()
+    }
+    server.use(http.post(intakeUrl, handler), http.post(eventsUrl, handler))
   })
 
   afterAll(async () => {
@@ -131,6 +200,17 @@ describe("CRM intake outbox (Postgres)", () => {
     resetBetterAuthForTests()
     initLogger({ enabled: false, env: { service: "ctxpipe-backend-test" } })
     try {
+      for (const orgId of orgIds)
+        await withOrgDbContext(orgId, (db) =>
+          db.delete(repositories).where(eq(repositories.orgId, orgId)),
+        )
+      if (orgIds.length > 0)
+        await getSystemDb()
+          .delete(connectionDirectory)
+          .where(inArray(connectionDirectory.orgId, orgIds))
+      await getSystemDb()
+        .delete(oauthClients)
+        .where(like(oauthClients.clientId, `crm-${suffix}%`))
       await getSystemDb()
         .delete(organizations)
         .where(like(organizations.slug, `crm-${suffix}%`))
@@ -275,7 +355,9 @@ describe("CRM intake outbox (Postgres)", () => {
         .select()
         .from(crmIntakeOutbox)
         .where(eq(crmIntakeOutbox.userId, signup.id))
-      expect(recorded?.payload?.name).toBe("\u{1F600}".repeat(200))
+      expect(recorded?.payload).toMatchObject({
+        name: "\u{1F600}".repeat(200),
+      })
 
       const { id, user } = await dueRow()
       await getSystemDb()
@@ -453,6 +535,255 @@ describe("CRM intake outbox (Postgres)", () => {
           message: STALE_ALERT_MESSAGE,
         }),
       )
+      expectNoUserData()
+    })
+  })
+
+  describe("the milestones", () => {
+    it("records a milestone of a user once, due now, with its time only", async () => {
+      inProduction()
+      const user = await newUser()
+      const before = Date.now()
+      await recordUserMilestone(user.id, "first-mcp-query")
+      await recordUserMilestone(user.id, "first-mcp-query")
+
+      const rows = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(eq(crmIntakeOutbox.userId, user.id))
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({
+        source: "first-mcp-query",
+        payload: { occurredAt: expect.any(String) },
+      })
+      expect(Object.keys(rows[0]?.payload ?? {})).toEqual(["occurredAt"])
+      expect(rows[0]?.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now())
+      const occurredAt = Date.parse(
+        (rows[0]?.payload as { occurredAt: string }).occurredAt,
+      )
+      expect(occurredAt).toBeGreaterThanOrEqual(before)
+    })
+
+    it("records nothing on a preview", async () => {
+      vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "pr-42")
+      vi.stubEnv("CRM_INTAKE_URL", intakeUrl)
+      const user = await newUser()
+      await recordUserMilestone(user.id, "mcp-connected")
+      expect(await milestones(user.id)).toEqual({})
+    })
+
+    it("records a milestone of an organization for its owner, not for a member", async () => {
+      inProduction()
+      const org = await newOrganization()
+      await recordOrgMilestone(org.id, "workspace-ingested")
+      expect(Object.keys(await milestones(org.owner.id))).toEqual([
+        "workspace-ingested",
+      ])
+      expect(await milestones(org.member.id)).toEqual({})
+
+      // A second organization of the same owner adds no second row.
+      const second = `org_crm_${suffix}_second`
+      orgIds.push(second)
+      await getSystemDb()
+        .insert(organizations)
+        .values({
+          id: second,
+          name: "Second Org",
+          slug: `crm-${suffix}-second`,
+          createdAt: new Date(),
+        })
+      await getSystemDb()
+        .insert(members)
+        .values({
+          id: `mbr_crm_${suffix}_second`,
+          organizationId: second,
+          userId: org.owner.id,
+          role: "owner",
+          createdAt: new Date(),
+        })
+      await recordOrgMilestone(second, "workspace-ingested")
+      const rows = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(
+          and(
+            eq(crmIntakeOutbox.userId, org.owner.id),
+            eq(crmIntakeOutbox.source, "workspace-ingested"),
+          ),
+        )
+      expect(rows).toHaveLength(1)
+    })
+
+    it("records source-connected for the owner when a connection is made", async () => {
+      inProduction()
+      const org = await newOrganization()
+      const [connection] = await withOrgDbContext(org.id, (db) =>
+        db
+          .insert(connections)
+          .values({
+            id: `con_crm_${suffix}_${userCount}`,
+            orgId: org.id,
+            type: "plain",
+            config: {},
+          })
+          .returning(),
+      )
+      if (!connection) throw new Error("no connection row")
+      await upsertConnectionDirectory(connection)
+      expect(Object.keys(await milestones(org.owner.id))).toEqual([
+        "source-connected",
+      ])
+      expect(await milestones(org.member.id)).toEqual({})
+    })
+
+    it("sends a milestone after the sign-up, to the events path, as appUserId, event and time only", async () => {
+      inProduction()
+      const { id: signupId, user } = await dueRow({
+        nextAttemptAt: new Date(Date.now() + 3_600_000),
+      })
+      await recordUserMilestone(user.id, "mcp-connected")
+      const now = new Date()
+
+      // The sign-up is not sent yet, so the milestone waits.
+      await sendDueSignups(target, now)
+      expect(posted.find((p) => p.body.appUserId === user.id)).toBeUndefined()
+      const waiting = await milestones(user.id)
+      expect(waiting["mcp-connected"]).toMatchObject({
+        attempts: 0,
+        sentAt: null,
+      })
+
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({ nextAttemptAt: new Date(now.getTime() - 1000) })
+        .where(eq(crmIntakeOutbox.id, signupId))
+      await sendDueSignups(target, now)
+
+      const signup = posted.findIndex((p) => p.body.externalId === user.id)
+      const event = posted.findIndex((p) => p.body.appUserId === user.id)
+      expect(signup).toBeGreaterThanOrEqual(0)
+      expect(event).toBeGreaterThan(signup)
+      const request = posted[event]
+      expect(request?.headers.get("cf-access-client-id")).toBe("test-client-id")
+      expect(request?.body).toEqual({
+        appUserId: user.id,
+        event: "mcp-connected",
+        occurredAt: (
+          waiting["mcp-connected"]?.payload as { occurredAt: string }
+        ).occurredAt,
+      })
+      expect((await milestones(user.id))["mcp-connected"]).toMatchObject({
+        sentAt: now,
+        lastStatus: "202",
+        payload: null,
+      })
+
+      // A sent milestone is not sent again, and is not recorded again.
+      posted.length = 0
+      await recordUserMilestone(user.id, "mcp-connected")
+      await backfillCrmIntake()
+      await sendDueSignups(target, new Date(now.getTime() + 86_400_000))
+      expect(posted.find((p) => p.body.appUserId === user.id)).toBeUndefined()
+    })
+
+    it("backfills the sign-up and the milestones of an existing user from the app's data, once", async () => {
+      inProduction()
+      const org = await newOrganization()
+      const connectedAt = new Date("2026-10-01T09:00:00.000Z")
+      const ingestedAt = new Date("2026-10-02T09:00:00.000Z")
+      const grantedAt = new Date("2026-10-03T09:00:00.000Z")
+      await withOrgDbContext(org.id, async (db) => {
+        await db.insert(connections).values([
+          {
+            id: `con_crm_${suffix}_${userCount}_a`,
+            orgId: org.id,
+            type: "github",
+            config: {},
+            createdAt: new Date("2026-10-05T09:00:00.000Z"),
+          },
+          {
+            id: `con_crm_${suffix}_${userCount}_b`,
+            orgId: org.id,
+            type: "slack",
+            config: {},
+            createdAt: connectedAt,
+          },
+        ])
+        await db.insert(repositories).values([
+          {
+            id: `repo_crm_${suffix}_${userCount}_a`,
+            orgId: org.id,
+            name: "ingested",
+            gitUrl: "https://github.com/fixture/ingested.git",
+            lastIngestedHash: "a".repeat(40),
+            lastIngestedAt: ingestedAt,
+          },
+          {
+            // Never ingested: its time does not count.
+            id: `repo_crm_${suffix}_${userCount}_b`,
+            orgId: org.id,
+            name: "waiting",
+            gitUrl: "https://github.com/fixture/waiting.git",
+            lastIngestedAt: new Date("2026-09-01T09:00:00.000Z"),
+          },
+        ])
+      })
+      const clientId = `crm-${suffix}-client`
+      await getSystemDb()
+        .insert(oauthClients)
+        .values({
+          id: clientId,
+          clientId,
+          redirectUris: ["https://client.example.test/callback"],
+        })
+      await getSystemDb()
+        .insert(oauthConsents)
+        .values({
+          id: `consent_crm_${suffix}`,
+          clientId,
+          userId: org.owner.id,
+          scopes: ["openid"],
+          createdAt: grantedAt,
+        })
+
+      await backfillCrmIntake()
+
+      const [signup] = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(
+          and(
+            eq(crmIntakeOutbox.userId, org.owner.id),
+            eq(crmIntakeOutbox.source, "app-signup"),
+          ),
+        )
+      expect(signup?.payload).toMatchObject({
+        email: org.owner.email,
+        externalId: org.owner.id,
+      })
+      const found = await milestones(org.owner.id)
+      expect(
+        Object.fromEntries(
+          Object.entries(found).map(([event, r]) => [event, r?.payload]),
+        ),
+      ).toEqual({
+        "source-connected": { occurredAt: connectedAt.toISOString() },
+        "workspace-ingested": { occurredAt: ingestedAt.toISOString() },
+        "mcp-connected": { occurredAt: grantedAt.toISOString() },
+      })
+      // A member of the organization gets its sign-up row only.
+      expect(await milestones(org.member.id)).toEqual({})
+
+      // A second run adds no row.
+      const count = () =>
+        getSystemDb().$count(
+          crmIntakeOutbox,
+          inArray(crmIntakeOutbox.userId, [org.owner.id, org.member.id]),
+        )
+      const before = await count()
+      expect(before).toBe(5)
+      await backfillCrmIntake()
+      expect(await count()).toBe(before)
       expectNoUserData()
     })
   })

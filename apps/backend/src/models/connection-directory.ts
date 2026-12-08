@@ -6,6 +6,7 @@ import {
   connectionDirectory,
   connections,
 } from "../db/schema/connections.js"
+import { recordOrgMilestone } from "../domain/crm-intake.js"
 import type { ConnectionRow } from "./connection-rows.js"
 
 type ConnectionDirectoryRow = typeof connectionDirectory.$inferSelect
@@ -43,7 +44,11 @@ export function directoryValuesFromConnection(row: {
   }
 }
 
-/** UnRLS'd webhook bootstrap. Do not store secrets here. */
+/**
+ * UnRLS'd webhook bootstrap. Do not store secrets here. Each connection of
+ * each provider comes here when it is made, so this also records the
+ * `source-connected` milestone of the organization's owners for the CRM.
+ */
 export async function upsertConnectionDirectory(
   row: ConnectionRow,
 ): Promise<void> {
@@ -76,6 +81,7 @@ export async function upsertConnectionDirectory(
         },
       })
   })
+  await recordOrgMilestone(row.orgId, "source-connected")
 }
 
 export async function deleteConnectionDirectory(

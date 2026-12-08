@@ -11,8 +11,21 @@ import {
 
 import { users } from "./auth.js"
 
+/**
+ * The milestones of a user that the CRM records (CTX-1991): the first source
+ * connected, the first Workspace ingestion done, the first MCP client
+ * connected, and the first successful MCP query.
+ */
+export const CRM_MILESTONES = [
+  "source-connected",
+  "workspace-ingested",
+  "mcp-connected",
+  "first-mcp-query",
+] as const
+export type CrmMilestone = (typeof CRM_MILESTONES)[number]
+
 /** The body fields of a contact that the outbox keeps until the send. */
-export type CrmIntakePayload = {
+export type CrmContactPayload = {
   email: string
   name?: string
   occurredAt: string
@@ -24,11 +37,16 @@ export type CrmIntakePayload = {
   company?: string
 }
 
+/** A milestone row keeps only its time: an event holds no content. */
+export type CrmIntakePayload = CrmContactPayload | { occurredAt: string }
+
 /**
- * The contacts that the worker sends to the CRM intake (CTX-1630,
- * `src/domain/crm-intake.ts`). The Better Auth hook adds one `app-signup` row
- * for each new user. The early-access gate adds one `app-waitlist` row for a
- * refused sign-up (CTX-1989): that row has no user. The worker sends the row
+ * The contacts and the events that the worker sends to the CRM intake
+ * (CTX-1630, `src/domain/crm-intake.ts`). The Better Auth hook adds one
+ * `app-signup` row for each new user. The early-access gate adds one
+ * `app-waitlist` row for a refused sign-up (CTX-1989): that row has no user.
+ * Each milestone of a user is one row with the milestone as its `source`
+ * (CTX-1991): one row for each user and source. The worker sends the row
  * and then clears `payload`, so the table keeps no copy of the email or the
  * name after the CRM accepted it. A deleted user deletes its row.
  * `last_status` holds an HTTP status or a fixed error code, never a response
@@ -39,12 +57,10 @@ export const crmIntakeOutbox = pgTable(
   {
     id: text("id").primaryKey(),
     source: text("source")
-      .$type<"app-signup" | "app-waitlist">()
+      .$type<"app-signup" | "app-waitlist" | CrmMilestone>()
       .notNull()
       .default("app-signup"),
-    userId: text("user_id")
-      .unique()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
     payload: jsonb("payload").$type<CrmIntakePayload>(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
@@ -62,6 +78,8 @@ export const crmIntakeOutbox = pgTable(
     lastStatus: text("last_status"),
   },
   (t) => [
+    // One sign-up row and one row of each milestone for each user.
+    uniqueIndex("crm_intake_outbox_user_id_source_idx").on(t.userId, t.source),
     index("crm_intake_outbox_due_idx")
       .on(t.nextAttemptAt)
       .where(sql`${t.sentAt} is null and ${t.failedAt} is null`),

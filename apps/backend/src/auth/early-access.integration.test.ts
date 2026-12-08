@@ -175,7 +175,10 @@ async function userByEmail(email: string) {
 
 async function outboxRows(email: string) {
   const rows = await getSystemDb().select().from(crmIntakeOutbox)
-  return rows.filter((row) => row.payload?.email === email)
+  return rows.filter(
+    (row) =>
+      row.payload && "email" in row.payload && row.payload.email === email,
+  )
 }
 
 async function expectRefused(response: Response, email: string) {

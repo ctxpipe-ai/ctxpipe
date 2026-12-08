@@ -8,6 +8,7 @@ import {
   collectRepositoryCheckouts,
   releaseRunCheckout,
 } from "../../domain/codesearchCheckoutGc.js"
+import { recordOrgMilestone } from "../../domain/crm-intake.js"
 import {
   markRepositoryIndexingIssues,
   markRepositoryIndexingReady,
@@ -331,9 +332,9 @@ export const repositoryIngestion = defineWorkflow(
         )
 
         await step.run({ name: "mark-success" }, () =>
-          wls("mark-success", () =>
-            withOrgDbContext(input.orgId, () => {
-              const outcome = indexingOutcome(reindexState)
+          wls("mark-success", async () => {
+            const outcome = indexingOutcome(reindexState)
+            await withOrgDbContext(input.orgId, () => {
               if (outcome.kind === "issues")
                 return markRepositoryIndexingIssues({
                   requestId,
@@ -352,8 +353,11 @@ export const repositoryIngestion = defineWorkflow(
                     repositoryId: input.repositoryId,
                     targetHash: result.targetHash,
                   })
-            }),
-          ),
+            })
+            // The ingestion is done when the repository is ready (CTX-1991).
+            if (outcome.kind !== "issues")
+              await recordOrgMilestone(input.orgId, "workspace-ingested")
+          }),
         )
 
         logWorkflowMilestone("repository-ingestion.step.mark-success.done", {

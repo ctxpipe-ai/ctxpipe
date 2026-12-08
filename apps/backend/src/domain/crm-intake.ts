@@ -1,14 +1,41 @@
-import { and, asc, eq, exists, isNull, lt, lte, or, sql } from "drizzle-orm"
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  min,
+  notExists,
+  or,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm"
+import { alias } from "drizzle-orm/pg-core"
 
 import { deploymentEnvironment } from "../../../../shared/deployment-environment.js"
 import { parseEnv } from "../config/env.js"
-import { getSystemDb } from "../db/client.js"
-import { members, organizations, users } from "../db/schema/auth.js"
+import { getSystemDb, withOrgDbContext } from "../db/client.js"
 import {
-  type CrmIntakePayload,
+  members,
+  oauthAccessTokens,
+  oauthConsents,
+  oauthRefreshTokens,
+  organizations,
+  users,
+} from "../db/schema/auth.js"
+import { connections } from "../db/schema/connections.js"
+import {
+  CRM_MILESTONES,
+  type CrmContactPayload,
+  type CrmMilestone,
   crmIntakeOutbox,
 } from "../db/schema/crm_intake_outbox.js"
 import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
+import { repositories } from "../db/schema/repositories.js"
 import { generateObjectId } from "../lib/id.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
@@ -16,7 +43,9 @@ import { log } from "../observability/logger.js"
 /*
  * Each sign-up becomes a person in the CRM of the ctxpipe team (CTX-1630),
  * and so does each sign-up that the early-access gate refuses (CTX-1989,
- * `src/auth/early-access.ts`), as `app-waitlist`.
+ * `src/auth/early-access.ts`), as `app-waitlist`. Each milestone of a user
+ * (CTX-1991) goes to the events endpoint of the intake, once, after the
+ * sign-up of that user.
  * The Better Auth hook writes a row to `crm_intake_outbox` and makes no
  * network call, so the CRM cannot slow down or fail a sign-up. The worker
  * sends the due rows to the CRM intake with a Cloudflare Access service token
@@ -148,31 +177,267 @@ export async function recordWaitlistForCrm(contact: {
   }
 }
 
+/** The keys of the milestones that this process recorded (see `recordOnce`). */
+const recordedMilestones = new Set<string>()
+
+/** Adds a row of `event`, due now, for each user that does not have one. */
+async function insertMilestones(
+  event: CrmMilestone,
+  rows: readonly { userId: string; occurredAt: Date }[],
+): Promise<void> {
+  if (rows.length === 0) return
+  await getSystemDb()
+    .insert(crmIntakeOutbox)
+    .values(
+      rows.map(({ userId, occurredAt }) => ({
+        id: generateObjectId("crmo"),
+        source: event,
+        userId,
+        payload: { occurredAt: occurredAt.toISOString() },
+        nextAttemptAt: new Date(),
+      })),
+    )
+    .onConflictDoNothing()
+}
+
+/** The condition of a member who owns the organization. */
+const isOwner = sql`'owner' = any(string_to_array(${members.role}, ','))`
+
+/**
+ * Records `event` now for the users that `usersOf` gives, once for each key
+ * in this process: a later call with the same key returns at once, so a hot
+ * path costs one set lookup. The unique row of each user and milestone makes
+ * the record once for each user across processes. Only a deployment that
+ * records sign-ups writes. A failure does not fail the caller: the log names
+ * the SQLSTATE only, and the next call tries again.
+ */
+async function recordOnce(
+  key: string,
+  event: CrmMilestone,
+  usersOf: () => Promise<string[]>,
+): Promise<void> {
+  if (recordedMilestones.has(key) || !crmIntakeRecords(process.env)) return
+  recordedMilestones.add(key)
+  try {
+    const occurredAt = new Date()
+    const userIds = await usersOf()
+    await insertMilestones(
+      event,
+      userIds.map((userId) => ({ userId, occurredAt })),
+    )
+  } catch (error) {
+    recordedMilestones.delete(key)
+    log.error({
+      step: "crm-intake.record",
+      message: "CRM intake: recording a milestone failed",
+      event,
+      sqlState: sqlState(error),
+    })
+  }
+}
+
+/** Records a milestone of one user: the MCP milestones of a user's own call. */
+export function recordUserMilestone(
+  userId: string,
+  event: CrmMilestone,
+): Promise<void> {
+  return recordOnce(`${event}:user:${userId}`, event, async () => [userId])
+}
+
+/**
+ * Records a milestone of an organization for each owner of it: the user who
+ * made the organization, or who owns it now. A source connection and an
+ * ingestion name no user, and an org API key has none.
+ */
+export function recordOrgMilestone(
+  orgId: string,
+  event: CrmMilestone,
+): Promise<void> {
+  return recordOnce(`${event}:org:${orgId}`, event, async () => {
+    const owners = await getSystemDb()
+      .select({ userId: members.userId })
+      .from(members)
+      .where(and(eq(members.organizationId, orgId), isOwner))
+    return owners.map((owner) => owner.userId)
+  })
+}
+
+/** Keeps the earliest time of each user. */
+function keepEarliest(
+  times: Map<string, Date>,
+  userId: string,
+  at: Date | null,
+): void {
+  if (!at) return
+  const known = times.get(userId)
+  if (!known || at < known) times.set(userId, at)
+}
+
+/** True when the outbox has no row of `source` for the user. */
+function noRow(userId: SQLWrapper, source: "app-signup" | CrmMilestone) {
+  return notExists(
+    getSystemDb()
+      .select({ id: crmIntakeOutbox.id })
+      .from(crmIntakeOutbox)
+      .where(
+        and(
+          eq(crmIntakeOutbox.userId, userId),
+          eq(crmIntakeOutbox.source, source),
+        ),
+      ),
+  )
+}
+
+/**
+ * Fills the outbox for the users from before the milestones (CTX-1991), from
+ * the app's own data: a sign-up row for each user without one, and each
+ * milestone that the data shows, at its earliest known time. The app keeps
+ * no record of MCP queries, so `first-mcp-query` comes with the next
+ * successful query. `mcp-connected` comes from the user's OAuth grants and
+ * tokens. The organization milestones go to each owner: the first connection
+ * of the organization, and the first repository ingestion done (the earliest
+ * `last_ingested_at`, as the table keeps only the last time). The worker runs
+ * it at each start; a second run adds no row, and a sent row is not sent
+ * again.
+ */
+export async function backfillCrmIntake(): Promise<{
+  signups: number
+  milestones: number
+}> {
+  const db = getSystemDb()
+  const unsent = await db
+    .select({
+      id: users.id,
+      email: users.email,
+      name: users.name,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .where(noRow(users.id, "app-signup"))
+  for (const user of unsent) await recordSignupForCrm(user)
+
+  const connected = new Map<string, Date>()
+  for (const table of [oauthConsents, oauthAccessTokens, oauthRefreshTokens]) {
+    const grants = await db
+      .select({ userId: table.userId, at: min(table.createdAt) })
+      .from(table)
+      .where(and(isNotNull(table.userId), noRow(table.userId, "mcp-connected")))
+      .groupBy(table.userId)
+    for (const grant of grants)
+      if (grant.userId) keepEarliest(connected, grant.userId, grant.at)
+  }
+
+  const owners = await db
+    .select({ userId: members.userId, orgId: members.organizationId })
+    .from(members)
+    .where(
+      and(
+        isOwner,
+        or(
+          noRow(members.userId, "source-connected"),
+          noRow(members.userId, "workspace-ingested"),
+        ),
+      ),
+    )
+  const sourced = new Map<string, Date>()
+  const ingested = new Map<string, Date>()
+  for (const orgId of new Set(owners.map((owner) => owner.orgId))) {
+    const { firstSource, firstIngestion } = await withOrgDbContext(
+      orgId,
+      async (orgDb) => {
+        const [source] = await orgDb
+          .select({ at: min(connections.createdAt) })
+          .from(connections)
+          .where(eq(connections.orgId, orgId))
+        const [ingestion] = await orgDb
+          .select({ at: min(repositories.lastIngestedAt) })
+          .from(repositories)
+          .where(
+            and(
+              eq(repositories.orgId, orgId),
+              isNotNull(repositories.lastIngestedHash),
+            ),
+          )
+        return {
+          firstSource: source?.at ?? null,
+          firstIngestion: ingestion?.at ?? null,
+        }
+      },
+    )
+    for (const owner of owners.filter((o) => o.orgId === orgId)) {
+      keepEarliest(sourced, owner.userId, firstSource)
+      keepEarliest(ingested, owner.userId, firstIngestion)
+    }
+  }
+
+  const found: [CrmMilestone, Map<string, Date>][] = [
+    ["mcp-connected", connected],
+    ["source-connected", sourced],
+    ["workspace-ingested", ingested],
+  ]
+  for (const [event, times] of found)
+    await insertMilestones(
+      event,
+      [...times].map(([userId, occurredAt]) => ({ userId, occurredAt })),
+    )
+  const counts = {
+    signups: unsent.length,
+    milestones: connected.size + sourced.size + ingested.size,
+  }
+  log.info({
+    step: "crm-intake.backfill",
+    message: "CRM intake: filled the outbox for existing users",
+    ...counts,
+  })
+  return counts
+}
+
 /** The wait before the next try: 1 minute, doubled at each failed try, at most 1 hour. */
 export function retryDelayMs(attempts: number): number {
   return Math.min(60_000 * 2 ** Math.max(0, attempts - 1), 60 * 60_000)
 }
 
 /**
- * The rows to send: not sent, not refused, and either a waitlist row or the
- * row of a user with a verified email. Anyone can sign up with the email of
+ * The rows to send: not sent, not refused, and one of these: a waitlist row;
+ * the sign-up row of a user with a verified email; the milestone row of a
+ * user whose sign-up row was sent. Anyone can sign up with the email of
  * another person, so a sign-up row waits until its owner verifies the email;
  * it is not sent and does not alert before. A user who never verifies leaves
  * a row that waits until the user is deleted. A waitlist row has no account
- * to verify, as with the waitlist form of the marketing site.
+ * to verify, as with the waitlist form of the marketing site. The intake
+ * knows a user only after the sign-up, so a milestone waits for it.
  */
 function pending() {
   const t = crmIntakeOutbox
+  const signup = alias(crmIntakeOutbox, "signup")
   return and(
     isNull(t.sentAt),
     isNull(t.failedAt),
     or(
       eq(t.source, "app-waitlist"),
-      exists(
-        getSystemDb()
-          .select({ id: users.id })
-          .from(users)
-          .where(and(eq(users.id, t.userId), eq(users.emailVerified, true))),
+      and(
+        eq(t.source, "app-signup"),
+        exists(
+          getSystemDb()
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.id, t.userId), eq(users.emailVerified, true))),
+        ),
+      ),
+      and(
+        inArray(t.source, CRM_MILESTONES),
+        exists(
+          getSystemDb()
+            .select({ id: signup.id })
+            .from(signup)
+            .where(
+              and(
+                eq(signup.userId, t.userId),
+                eq(signup.source, "app-signup"),
+                isNotNull(signup.sentAt),
+              ),
+            ),
+        ),
       ),
     ),
   )
@@ -220,11 +485,12 @@ async function organizationName(userId: string): Promise<string | undefined> {
 
 /** The HTTP status, or a fixed code when no response came. The body is not read. */
 async function post(
+  url: string,
   target: CrmIntakeTarget,
   body: string,
 ): Promise<number | "timeout" | "network"> {
   try {
-    const response = await fetch(target.url, {
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -247,7 +513,9 @@ async function post(
 }
 
 /**
- * Sends the due rows, one at a time, and records each result: 202 is sent;
+ * Sends the due rows, one at a time, and records each result. A contact goes
+ * to `target.url` (`/intake/v1/contacts`), a milestone to the `events` path
+ * beside it as `{appUserId, event, occurredAt}`: 202 is sent;
  * 4xx other than 429 is a refusal, which stops the row and alerts; each other
  * result tries again later. Then it alerts when a row is older than 24 hours
  * and not sent. Each worker task can run it at the same time.
@@ -257,13 +525,15 @@ export async function sendDueSignups(
   now = new Date(),
 ): Promise<{ sent: number; retried: number; refused: number }> {
   const t = crmIntakeOutbox
+  const eventsUrl = new URL("events", target.url).href
   const counts = { sent: 0, retried: 0, refused: 0 }
   for (let i = 0; i < 50; i++) {
     const row = await claimDueRow(now)
     if (!row) break
     // The claim takes only unsent rows, and only a sent row has no payload.
-    let payload = row.payload as CrmIntakePayload
-    if (row.attempts === 1 && row.userId) {
+    let payload = row.payload as CrmContactPayload
+    const event = row.source !== "app-signup" && row.source !== "app-waitlist"
+    if (row.attempts === 1 && row.source === "app-signup" && row.userId) {
       // The organization is added once, before the first try, so that each
       // try sends the same body and the intake stays idempotent.
       const company = await organizationName(row.userId)
@@ -272,11 +542,19 @@ export async function sendDueSignups(
         await getSystemDb().update(t).set({ payload }).where(eq(t.id, row.id))
       }
     }
-    const body = JSON.stringify({ source: row.source, ...payload })
+    const body = JSON.stringify(
+      event
+        ? {
+            appUserId: row.userId,
+            event: row.source,
+            occurredAt: payload.occurredAt,
+          }
+        : { source: row.source, ...payload },
+    )
     const status =
       Buffer.byteLength(body) > MAX_BODY_BYTES
         ? "too_large"
-        : await post(target, body)
+        : await post(event ? eventsUrl : target.url, target, body)
     const lastStatus = String(status)
     if (status === 202) {
       counts.sent++
@@ -329,8 +607,9 @@ export async function sendDueSignups(
 }
 
 /**
- * Starts the send in the worker: at start and then each minute. It starts
- * nothing, and returns false, on each deployment that must not send.
+ * Starts the send in the worker: at start, after the backfill, and then each
+ * minute. It starts nothing, and returns false, on each deployment that must
+ * not send.
  */
 export function startCrmIntakeSender(env: Env = process.env): boolean {
   const target = crmIntakeTarget(env)
@@ -344,10 +623,24 @@ export function startCrmIntakeSender(env: Env = process.env): boolean {
     return false
   }
   let running = false
+  let backfilled = false
   const pass = () => {
     if (running) return
     running = true
-    void sendDueSignups(target)
+    void (async () => {
+      if (!backfilled) {
+        // One try for each start: a failure must not stop the sends.
+        backfilled = true
+        await backfillCrmIntake().catch((error: unknown) =>
+          log.error({
+            step: "crm-intake.backfill",
+            message: "CRM intake: the backfill failed",
+            sqlState: sqlState(error),
+          }),
+        )
+      }
+      await sendDueSignups(target)
+    })()
       .catch((error: unknown) =>
         log.error({
           step: "crm-intake.send",
