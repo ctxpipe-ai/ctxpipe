@@ -7,12 +7,16 @@ const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/g
 const EMBEDDED_URL = /https?:\/\/[^\s<>"']+|\/[^\s<>"']+/g
 
 function redactSecretPath(value: string): string {
-  return value
-    .replace(/\/reset-password\/[^/?#]+/g, "/reset-password/{token}")
-    .replace(
-      /\/public\/invitations\/[^/?#]+/g,
-      "/public/invitations/{invitation}",
-    )
+  return (
+    value
+      .replace(/\/reset-password\/[^/?#]+/g, "/reset-password/{token}")
+      .replace(
+        /\/public\/invitations\/[^/?#]+/g,
+        "/public/invitations/{invitation}",
+      )
+      // The early-access invite of the CRM (CTX-1989) makes one account.
+      .replace(/\/invite\/[^/?#]+/g, "/invite/{token}")
+  )
 }
 
 /** Drop query, fragment, and userinfo, then redact credential path segments. */
