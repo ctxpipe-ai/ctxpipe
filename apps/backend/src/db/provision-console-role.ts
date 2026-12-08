@@ -24,7 +24,8 @@ const READ_VIEWS: Record<string, string> = {
   // The place stays out of `users`: an agent's read of a user gets no place.
   user_places: `SELECT user_id, signed_in_at, country, city, latitude, longitude FROM public.user_last_sign_in`,
   // The milestone rows of the CRM outbox (CTX-1991), never `payload`. A
-  // unique index keeps one row for each user and milestone.
+  // unique index keeps one row for each user and milestone. Each milestone
+  // row has `occurred_at`: only a sign-up row of an earlier release has none.
   milestones: `SELECT user_id, source AS milestone, occurred_at FROM public.crm_intake_outbox WHERE source IN (${CRM_MILESTONES.map((m) => `'${m}'`).join(", ")})`,
 }
 
@@ -62,7 +63,7 @@ async function dropConsoleMembership(client: PoolClient): Promise<void> {
  * - the role `ctxpipe_console` (LOGIN, no password; `rds_iam` where that role
  *   exists, for IAM database authentication on RDS),
  * - the schema `console` for its own state, owned by it,
- * - read views of the auth tables in the schema `console_read`,
+ * - read views, with no secret column, in the schema `console_read`,
  * - INSERT and SELECT on `openworkflow.workflow_runs`, limited by row-level
  *   security to the `admin.*` jobs. Every other role keeps every row. The
  *   table owner (migrate) is not subject to the policy.

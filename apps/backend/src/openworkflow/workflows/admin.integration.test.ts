@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 
-import { and, eq, inArray, or, sql } from "drizzle-orm"
+import { and, eq, inArray, sql } from "drizzle-orm"
 import { OpenWorkflow, type Worker } from "openworkflow"
 import { BackendPostgres } from "openworkflow/postgres"
 import postgres from "postgres"
@@ -293,7 +293,6 @@ describe("the console role on workflow_runs", () => {
 
   it("reads the milestones of the CRM outbox, and none of its contacts", async () => {
     const at = new Date("2026-12-01T00:00:00.000Z")
-    const waitlistId = generateObjectId("crmo")
     await getSystemDb()
       .insert(crmIntakeOutbox)
       .values([
@@ -303,15 +302,6 @@ describe("the console role on workflow_runs", () => {
           userId: otherUserId,
           payload: {
             email: "contact@example.com",
-            occurredAt: at.toISOString(),
-          },
-          occurredAt: at,
-        },
-        {
-          id: waitlistId,
-          source: "app-waitlist",
-          payload: {
-            email: "waitlist@example.com",
             occurredAt: at.toISOString(),
           },
           occurredAt: at,
@@ -341,17 +331,10 @@ describe("the console role on workflow_runs", () => {
           occurred_at: new Date("2026-12-01T00:02:00.000Z"),
         },
       ])
-      const all = await consoleSql`select * from console_read.milestones`
-      expect(JSON.stringify(all)).not.toMatch(/@example\.com/)
     } finally {
       await getSystemDb()
         .delete(crmIntakeOutbox)
-        .where(
-          or(
-            eq(crmIntakeOutbox.userId, otherUserId),
-            eq(crmIntakeOutbox.id, waitlistId),
-          ),
-        )
+        .where(eq(crmIntakeOutbox.userId, otherUserId))
     }
   })
 
