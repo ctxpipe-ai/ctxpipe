@@ -1,8 +1,8 @@
 {
-  "id": "127e23bf-29aa-48e3-af35-e7bbed1b2c6c",
-  "prevIds": ["0e5c1b21-1fd6-4b22-98e5-880eb103e03a"],
   "version": "8",
   "dialect": "postgres",
+  "id": "bf5931f4-1ab4-4e4b-9ac7-1ef5771fe3e9",
+  "prevIds": ["f789f096-ee04-4210-b2f4-d31f545752a3"],
   "ddl": [
     {
       "values": [
@@ -252,6 +252,12 @@
       "schema": "public"
     },
     {
+      "isRlsEnabled": false,
+      "name": "organization_deletions",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
       "isRlsEnabled": true,
       "name": "objects",
       "entityType": "tables",
@@ -308,6 +314,12 @@
     {
       "isRlsEnabled": true,
       "name": "workspace_merge_waiters",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "user_last_sign_in",
       "entityType": "tables",
       "schema": "public"
     },
@@ -5454,6 +5466,32 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "name": "organization_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization_deletions"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization_deletions"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
       "name": "id",
       "entityType": "columns",
       "schema": "public",
@@ -6589,6 +6627,84 @@
       "entityType": "columns",
       "schema": "public",
       "table": "workspace_merge_waiters"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "user_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "user_last_sign_in"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "signed_in_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "user_last_sign_in"
+    },
+    {
+      "type": "varchar(2)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "country",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "user_last_sign_in"
+    },
+    {
+      "type": "varchar(100)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "city",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "user_last_sign_in"
+    },
+    {
+      "type": "numeric(3,1)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "latitude",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "user_last_sign_in"
+    },
+    {
+      "type": "numeric(4,1)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "longitude",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "user_last_sign_in"
     },
     {
       "type": "text",
@@ -10643,6 +10759,19 @@
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "name": "organization_deletions_organization_id_organizations_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "organization_deletions"
+    },
+    {
+      "nameExplicit": false,
+      "columns": ["organization_id"],
+      "schemaTo": "public",
+      "tableTo": "organizations",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
       "name": "org_features_organization_id_organizations_id_fkey",
       "entityType": "fks",
       "schema": "public",
@@ -10764,6 +10893,19 @@
       "entityType": "fks",
       "schema": "public",
       "table": "workspace_merge_waiters"
+    },
+    {
+      "nameExplicit": false,
+      "columns": ["user_id"],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "user_last_sign_in_user_id_users_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "user_last_sign_in"
     },
     {
       "nameExplicit": false,
@@ -11280,6 +11422,14 @@
       "entityType": "pks"
     },
     {
+      "columns": ["organization_id"],
+      "nameExplicit": false,
+      "name": "organization_deletions_pkey",
+      "schema": "public",
+      "table": "organization_deletions",
+      "entityType": "pks"
+    },
+    {
       "columns": ["id"],
       "nameExplicit": false,
       "name": "objects_pkey",
@@ -11325,6 +11475,14 @@
       "name": "repository_checkouts_pkey",
       "schema": "public",
       "table": "repository_checkouts",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["user_id"],
+      "nameExplicit": false,
+      "name": "user_last_sign_in_pkey",
+      "schema": "public",
+      "table": "user_last_sign_in",
       "entityType": "pks"
     },
     {

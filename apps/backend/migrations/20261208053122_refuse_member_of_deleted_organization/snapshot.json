@@ -1,11 +1,8 @@
 {
+  "id": "2bf77ff9-47f4-4414-ad1b-92ec15db94bc",
+  "prevIds": ["2f341ccb-15b0-457c-973b-9874deafeafc"],
   "version": "8",
   "dialect": "postgres",
-  "id": "0106761d-5f38-498d-bccc-4287094cab4c",
-  "prevIds": [
-    "542d2d1f-1f77-4d61-9c91-266054c19921",
-    "e0ac26e3-cecb-48f9-ac5f-0f72c125da29"
-  ],
   "ddl": [
     {
       "values": [
@@ -219,12 +216,6 @@
       "schema": "public"
     },
     {
-      "isRlsEnabled": false,
-      "name": "early_access_invite_redemptions",
-      "entityType": "tables",
-      "schema": "public"
-    },
-    {
       "isRlsEnabled": true,
       "name": "ingest_model_costs",
       "entityType": "tables",
@@ -251,6 +242,12 @@
     {
       "isRlsEnabled": false,
       "name": "org_api_key_creators",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "organization_deletions",
       "entityType": "tables",
       "schema": "public"
     },
@@ -4297,19 +4294,6 @@
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "'app-signup'",
-      "generated": null,
-      "identity": null,
-      "name": "source",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "crm_intake_outbox"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
@@ -4950,45 +4934,6 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "invite_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "early_access_invite_redemptions"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "early_access_invite_redemptions"
-    },
-    {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "redeemed_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "early_access_invite_redemptions"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
       "name": "org_id",
       "entityType": "columns",
       "schema": "public",
@@ -5435,6 +5380,32 @@
       "entityType": "columns",
       "schema": "public",
       "table": "org_api_key_creators"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "organization_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization_deletions"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization_deletions"
     },
     {
       "type": "text",
@@ -8824,27 +8795,6 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "(\"payload\"->>'email')",
-          "isExpression": true,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": true,
-      "where": "\"source\" = 'app-waitlist' and \"sent_at\" is null and \"failed_at\" is null",
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "crm_intake_outbox_waitlist_email_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "crm_intake_outbox"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
           "value": "org_id",
           "isExpression": false,
           "asc": true,
@@ -10605,6 +10555,19 @@
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "name": "organization_deletions_organization_id_organizations_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "organization_deletions"
+    },
+    {
+      "nameExplicit": false,
+      "columns": ["organization_id"],
+      "schemaTo": "public",
+      "tableTo": "organizations",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
       "name": "org_features_organization_id_organizations_id_fkey",
       "entityType": "fks",
       "schema": "public",
@@ -11218,14 +11181,6 @@
       "entityType": "pks"
     },
     {
-      "columns": ["invite_id"],
-      "nameExplicit": false,
-      "name": "early_access_invite_redemptions_pkey",
-      "schema": "public",
-      "table": "early_access_invite_redemptions",
-      "entityType": "pks"
-    },
-    {
       "columns": ["workspace_id"],
       "nameExplicit": false,
       "name": "knowledge_state_pkey",
@@ -11239,6 +11194,14 @@
       "name": "org_api_key_creators_pkey",
       "schema": "public",
       "table": "org_api_key_creators",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["organization_id"],
+      "nameExplicit": false,
+      "name": "organization_deletions_pkey",
+      "schema": "public",
+      "table": "organization_deletions",
       "entityType": "pks"
     },
     {
@@ -11510,15 +11473,6 @@
       "name": "crm_intake_outbox_user_id_key",
       "schema": "public",
       "table": "crm_intake_outbox",
-      "entityType": "uniques"
-    },
-    {
-      "nameExplicit": false,
-      "columns": ["user_id"],
-      "nullsNotDistinct": false,
-      "name": "early_access_invite_redemptions_user_id_key",
-      "schema": "public",
-      "table": "early_access_invite_redemptions",
       "entityType": "uniques"
     },
     {

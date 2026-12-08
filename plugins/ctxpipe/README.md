@@ -1,6 +1,20 @@
 # ctxpipe Claude plugin
 
-Distributes the hosted ctxpipe MCP (`https://app.ctxpipe.ai/mcp`) as a Claude plugin. Same package for Claude Code, Cowork, and Claude Tag in Slack.
+Knowledge management for your software factory. ctxpipe pulls your
+organization's knowledge from every tool into one git repository that you own,
+distills your code into knowledge files, links it all, and serves the exact
+lines to every agent over MCP.
+
+This plugin connects Claude to the hosted ctxpipe MCP
+(`https://app.ctxpipe.ai/mcp`). Its skill teaches Claude when to search that
+knowledge, open the hits, and follow their links. The same package works in
+Claude Code, Cowork, and Claude Tag in Slack.
+
+The source of this plugin is `plugins/ctxpipe` in
+[ctxpipe-ai/ctxpipe](https://github.com/ctxpipe-ai/ctxpipe/tree/main/plugins/ctxpipe).
+[ctxpipe-ai/claude-plugin](https://github.com/ctxpipe-ai/claude-plugin) is a
+read-only copy for the Claude plugin directory. Open issues and pull requests
+in ctxpipe-ai/ctxpipe.
 
 The plugin declares the remote server and the `ctxpipe-context` skill. It does
 **not** skip OAuth. The first use signs the caller into ctxpipe and creates an
@@ -78,28 +92,38 @@ marketplaces; copy the files.
 
 ## Community directory
 
-Direct marketplace installation works from this repository. Public discovery
+Direct marketplace installation works from ctxpipe-ai/ctxpipe. Public discovery
 requires a separate submission to Anthropic's community Plugin Directory:
 
 - `https://claude.ai/admin-settings/directory/submissions/plugins/new`
 
-After this change is merged, submit the plugin's **main-branch subdirectory**:
+The directory tracks the read-only mirror
+[ctxpipe-ai/claude-plugin](https://github.com/ctxpipe-ai/claude-plugin), not
+ctxpipe-ai/ctxpipe. The directory refuses a repository whose archive is larger
+than 50 MiB, and the archive of ctxpipe-ai/ctxpipe is larger. On each push to
+`main` of ctxpipe-ai/ctxpipe, the deploy job `plugin_mirror` runs `scripts/ci/sync-plugin-mirror.mjs`.
+The script copies `plugins/ctxpipe` and the repository `LICENSE` to the root of
+the mirror, and writes a commit only when the plugin changed. Submit the mirror
+with no plugin path. Change the plugin in ctxpipe-ai/ctxpipe, never in the
+mirror.
 
-`https://github.com/ctxpipe-ai/ctxpipe/tree/main/plugins/ctxpipe`
-
-A dedicated repository is not required. Anthropic's community catalogue
-supports `git-subdir` sources and sparsely fetches the plugin directory from a
-monorepo. Do not submit the feature-branch URL.
-
-The submission is an account-owner action, not something this repository can
+The submission is an account-owner action, not something ctxpipe-ai/ctxpipe can
 perform during build or deployment.
 
 ## Permissions and data
 
 The read tools return context already available to the ticked ctxpipe
-organizations. They do not change connected source systems. ctxpipe stores normal
-operational telemetry for each call. Membership in the
-organization and the grant set are checked on every call.
+organizations. They do not change connected source systems, and they write no
+data. That context can hold the names of people, for example the authors of
+issues, pull requests, and chat threads. Membership in the organization and the
+grant set are checked on every call.
+
+The plugin sends data only to the ctxpipe MCP at `https://app.ctxpipe.ai/mcp`.
+ctxpipe keeps the traces and logs of each call for 30 days; they can hold the
+query text. The skill fetches only one other site: for a question about ctxpipe
+itself, Claude reads the public docs on `https://docs.ctxpipe.ai`, first
+`llms.txt` and then the page that matches. These requests send no organization
+data.
 
 See [Data processing](https://docs.ctxpipe.ai/docs/resources/data-processing).
 

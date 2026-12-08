@@ -2,8 +2,8 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "ctxpipe",
   "displayName": "ctxpipe",
-  "version": "0.3.1",
-  "description": "Organization engineering context for Claude. Connects the hosted ctxpipe MCP and teaches Claude the loop ask, open, follow: when a task touches how or why the organization built something, search its issues, pull requests, chat threads, docs and decisions, open the hits, and follow their linked items.",
+  "version": "0.3.2",
+  "description": "Knowledge management for your software factory. ctxpipe pulls your organization's knowledge from every tool into one git repository that you own, distills your code into knowledge files, links it all, and serves the exact lines to Claude over MCP. This plugin connects the hosted ctxpipe MCP and teaches Claude when to search it, open the hits, and follow their links.",
   "author": {
     "name": "ctxpipe",
     "url": "https://ctxpipe.ai"

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 
-import { eq, inArray, sql } from "drizzle-orm"
+import { and, eq, inArray, sql } from "drizzle-orm"
 import { OpenWorkflow, type Worker } from "openworkflow"
 import { BackendPostgres } from "openworkflow/postgres"
 import postgres from "postgres"
@@ -11,13 +11,17 @@ import { getSystemDb } from "../../db/client.js"
 import { ownerUrlForMigrate } from "../../db/owner-migrate-url.js"
 import { CONSOLE_ROLE_NAME } from "../../db/provision-console-role.js"
 import {
+  accounts,
   apikeys,
+  invitations,
   members,
   organizations,
   sessions,
   users,
 } from "../../db/schema/auth.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
+import { organizationExists } from "../../domain/organization-admin.js"
+import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { generateObjectId } from "../../lib/id.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
@@ -70,6 +74,29 @@ const keyEnabled = async (keyId: string) =>
       .from(apikeys)
       .where(eq(apikeys.id, keyId))
   )[0]?.enabled
+
+/** An organization with these members. */
+async function insertOrganization(
+  memberRoles: Array<[userId: string, role: string]>,
+): Promise<string> {
+  const db = getSystemDb()
+  const organizationId = generateObjectId("org")
+  await db.insert(organizations).values({
+    id: organizationId,
+    name: "Test organization",
+    slug: `test-${organizationId.slice(-8).toLowerCase()}`,
+    createdAt: new Date(),
+  })
+  for (const [userId, role] of memberRoles)
+    await db.insert(members).values({
+      id: generateObjectId("mbr"),
+      organizationId,
+      userId,
+      role,
+      createdAt: new Date(),
+    })
+  return organizationId
+}
 
 /** Enqueue as the console does, and wait for the worker. */
 async function runAsConsole(name: string, input: Record<string, unknown>) {
@@ -224,6 +251,14 @@ describe("the console role on workflow_runs", () => {
         "created_at",
         "expires_at",
       ],
+      user_places: [
+        "user_id",
+        "signed_in_at",
+        "country",
+        "city",
+        "latitude",
+        "longitude",
+      ],
       users: [
         "id",
         "name",
@@ -248,6 +283,7 @@ describe("the console role on workflow_runs", () => {
       consoleSql`select 1 from public.users limit 1`,
       consoleSql`select 1 from public.apikeys limit 1`,
       consoleSql`select 1 from public.accounts limit 1`,
+      consoleSql`select 1 from public.user_last_sign_in limit 1`,
     ])
       await expect(statement).rejects.toThrow(/permission denied/)
   })
@@ -422,20 +458,7 @@ describe("the admin jobs", () => {
 
   it("deletes an organization with its members", async () => {
     const db = getSystemDb()
-    const organizationId = generateObjectId("org")
-    await db.insert(organizations).values({
-      id: organizationId,
-      name: "Doomed",
-      slug: `doomed-${organizationId.slice(-8).toLowerCase()}`,
-      createdAt: new Date(),
-    })
-    await db.insert(members).values({
-      id: generateObjectId("mbr"),
-      organizationId,
-      userId: seed.userId,
-      role: "owner",
-      createdAt: new Date(),
-    })
+    const organizationId = await insertOrganization([[seed.userId, "owner"]])
     expect(
       await runAsConsole(
         "admin.delete-organization",
@@ -454,6 +477,309 @@ describe("the admin jobs", () => {
         .from(members)
         .where(inArray(members.organizationId, [organizationId])),
     ).toEqual([])
+  })
+})
+
+describe("admin.delete-user", () => {
+  /** A user with a session, a password account and a personal API key. */
+  async function insertUser(): Promise<string> {
+    const db = getSystemDb()
+    const userId = generateObjectId("user")
+    await db.insert(users).values({
+      id: userId,
+      name: "Leaving user",
+      email: `leaving-${randomUUID()}@example.com`,
+    })
+    await db.insert(sessions).values({
+      id: generateObjectId("sess"),
+      token: randomUUID(),
+      userId,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    await db.insert(accounts).values({
+      id: generateObjectId("acct"),
+      accountId: userId,
+      providerId: "credential",
+      userId,
+    })
+    await db.insert(apikeys).values({
+      id: generateObjectId("key"),
+      configId: "default",
+      referenceId: userId,
+      key: randomUUID(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    return userId
+  }
+
+  /** The rows of the user that the delete removes. */
+  async function remains(userId: string) {
+    const db = getSystemDb()
+    const ids = (rows: Array<{ id: string }>) => rows.map((row) => row.id)
+    return {
+      users: ids(
+        await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, userId)),
+      ),
+      sessions: ids(
+        await db
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(eq(sessions.userId, userId)),
+      ),
+      accounts: ids(
+        await db
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(eq(accounts.userId, userId)),
+      ),
+      memberships: ids(
+        await db
+          .select({ id: members.id })
+          .from(members)
+          .where(eq(members.userId, userId)),
+      ),
+      personalApiKeys: ids(
+        await db
+          .select({ id: apikeys.id })
+          .from(apikeys)
+          .where(eq(apikeys.referenceId, userId)),
+      ),
+    }
+  }
+
+  const gone = {
+    users: [],
+    sessions: [],
+    accounts: [],
+    memberships: [],
+    personalApiKeys: [],
+  }
+
+  const isBanned = async (userId: string) =>
+    (
+      await getSystemDb()
+        .select({ banned: users.banned })
+        .from(users)
+        .where(eq(users.id, userId))
+    )[0]?.banned
+
+  async function insertInvitation(
+    organizationId: string,
+    email: string,
+  ): Promise<string> {
+    const invitationId = generateObjectId("invitation")
+    await getSystemDb()
+      .insert(invitations)
+      .values({
+        id: invitationId,
+        organizationId,
+        email,
+        role: "member",
+        status: "pending",
+        expiresAt: new Date(Date.now() + 60_000),
+        inviterId: seed.userId,
+      })
+    return invitationId
+  }
+
+  const invitationExists = async (invitationId: string) =>
+    (
+      await getSystemDb()
+        .select({ id: invitations.id })
+        .from(invitations)
+        .where(eq(invitations.id, invitationId))
+    ).length > 0
+
+  /** The organizations and the user that a test made. */
+  async function removeTestRows(organizationIds: string[], userId: string) {
+    await getSystemDb()
+      .delete(organizations)
+      .where(inArray(organizations.id, organizationIds))
+    await getSystemDb().delete(users).where(eq(users.id, userId))
+  }
+
+  /**
+   * True when a session waits for a lock in a query of `members`. A row lock
+   * waits for the transaction that holds it, so `pg_locks` names no table.
+   */
+  async function waitsForMemberLock(): Promise<boolean> {
+    const { rows } = await getSystemDb().execute<{ waiting: number }>(
+      sql`select count(*)::int as waiting from pg_stat_activity
+              where wait_event_type = 'Lock' and query like '%from "members"%'`,
+    )
+    return (rows[0]?.waiting ?? 0) > 0
+  }
+
+  it("refuses a user that does not exist", async () => {
+    await expect(
+      runAsConsole("admin.delete-user", request({ userId: "user_unknown" })),
+    ).rejects.toThrow(/not found/)
+  })
+
+  it("deletes a user with no organization", async () => {
+    const userId = await insertUser()
+    expect(await remains(userId)).not.toEqual(gone)
+    expect(
+      await runAsConsole("admin.delete-user", request({ userId })),
+    ).toEqual({
+      ok: true,
+      userId,
+      deletedOrganizationIds: [],
+    })
+    expect(await remains(userId)).toEqual(gone)
+  })
+
+  it("purges the organization where the user is the only member", async () => {
+    const userId = await insertUser()
+    const organizationId = await insertOrganization([[userId, "owner"]])
+    expect(
+      await runAsConsole("admin.delete-user", request({ userId })),
+    ).toEqual({
+      ok: true,
+      userId,
+      deletedOrganizationIds: [organizationId],
+    })
+    expect(await remains(userId)).toEqual(gone)
+    expect(await organizationExists(organizationId)).toBe(false)
+  })
+
+  it("keeps a shared organization, and deletes the keys that the user made", async () => {
+    const userId = await insertUser()
+    await getSystemDb()
+      .insert(members)
+      .values({
+        id: generateObjectId("mbr"),
+        organizationId: seed.orgId,
+        userId,
+        role: "admin",
+        createdAt: new Date(),
+      })
+    const keyId = await insertOrgKey()
+    await getSystemDb()
+      .insert(orgApiKeyCreators)
+      .values({ apiKeyId: keyId, userId })
+    // Invitations to the email of the user, of each status: the email goes too.
+    const [user] = await getSystemDb()
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, userId))
+    if (!user) throw new Error("the test user is missing")
+    const invitationId = await insertInvitation(seed.orgId, user.email)
+    const answeredId = await insertInvitation(seed.orgId, user.email)
+    await getSystemDb()
+      .update(invitations)
+      .set({ status: "accepted" })
+      .where(eq(invitations.id, answeredId))
+    expect(
+      await runAsConsole("admin.delete-user", request({ userId })),
+    ).toEqual({ ok: true, userId, deletedOrganizationIds: [] })
+    expect(await remains(userId)).toEqual(gone)
+    expect(await organizationExists(seed.orgId)).toBe(true)
+    // The key that the user made is deleted: the user can enable it no more.
+    expect(await keyEnabled(keyId)).toBeUndefined()
+    expect(await invitationExists(invitationId)).toBe(false)
+    expect(await invitationExists(answeredId)).toBe(false)
+    expect(
+      await getSystemDb()
+        .select({ id: members.id })
+        .from(members)
+        .where(eq(members.id, ownerMemberId)),
+    ).toEqual([{ id: ownerMemberId }])
+  })
+
+  it("fences the user first: a ban, and no new member of an organization to delete", async () => {
+    const userId = await insertUser()
+    const organizationId = await insertOrganization([[userId, "owner"]])
+    try {
+      expect(await fenceUserDeletion(userId)).toEqual([organizationId])
+      expect(await isBanned(userId)).toBe(true)
+      expect(await remains(userId)).toMatchObject({ sessions: [] })
+      // A join after the fence, as an invitation accepted late: the
+      // database refuses it.
+      await expect(
+        getSystemDb()
+          .insert(members)
+          .values({
+            id: generateObjectId("mbr"),
+            organizationId,
+            userId: seed.userId,
+            role: "member",
+            createdAt: new Date(),
+          }),
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({
+          message: expect.stringMatching(/is being deleted/),
+        }),
+      })
+    } finally {
+      await removeTestRows([organizationId], userId)
+    }
+  })
+
+  it("waits for a change of role in progress, and refuses when it took the other owner", async () => {
+    const userId = await insertUser()
+    const organizationId = await insertOrganization([
+      [userId, "owner"],
+      [seed.userId, "owner"],
+    ])
+    try {
+      // A change of role holds the member rows, as `withLockedMember` does.
+      const { deletion } = await getSystemDb().transaction(async (tx) => {
+        await tx
+          .select({ id: members.id })
+          .from(members)
+          .where(eq(members.organizationId, organizationId))
+          .for("update")
+        const started = deleteFencedUser(userId).then(
+          () => "deleted",
+          (error: unknown) => error,
+        )
+        // Go on when the delete waits for the lock of the member rows.
+        for (let poll = 0; !(await waitsForMemberLock()); poll++) {
+          if (poll > 100) throw new Error("the delete never waited")
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        await tx
+          .update(members)
+          .set({ role: "member" })
+          .where(
+            and(
+              eq(members.organizationId, organizationId),
+              eq(members.userId, seed.userId),
+            ),
+          )
+        return { deletion: started }
+      })
+      expect(await deletion).toMatchObject({
+        message: expect.stringMatching(/only owner of organization/),
+      })
+      expect(await remains(userId)).toMatchObject({ users: [userId] })
+    } finally {
+      await removeTestRows([organizationId], userId)
+    }
+  })
+
+  it("refuses the only owner of a shared organization, and changes nothing", async () => {
+    const userId = await insertUser()
+    const soleOrganizationId = await insertOrganization([[userId, "owner"]])
+    const sharedOrganizationId = await insertOrganization([
+      [userId, "owner"],
+      [seed.userId, "member"],
+    ])
+    try {
+      await expect(
+        runAsConsole("admin.delete-user", request({ userId })),
+      ).rejects.toThrow(/only owner of organization/)
+      expect(await remains(userId)).toMatchObject({ users: [userId] })
+      expect(await organizationExists(soleOrganizationId)).toBe(true)
+      expect(await isBanned(userId)).toBe(false)
+    } finally {
+      await removeTestRows([soleOrganizationId, sharedOrganizationId], userId)
+    }
   })
 })
 

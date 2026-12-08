@@ -189,7 +189,7 @@ describe("POST /.otel/v1/$signal", () => {
                   scope: { name: "llm-sdk" },
                   spans: [
                     {
-                      name: "GET /.auth/reset-password/sekret?next=1",
+                      name: "GET /.auth/reset-password/sekret?next=1 /invite/v1.payload.sig",
                       attributes: [
                         {
                           key: "gen_ai.request.model",
@@ -272,7 +272,7 @@ describe("POST /.otel/v1/$signal", () => {
     }
     const span = body.resourceSpans[0]?.scopeSpans[0]?.spans[0]
     expect(body.resourceSpans[0]?.scopeSpans[0]?.scope?.name).toBe("llm-sdk")
-    expect(span?.name).toBe("GET /.auth/reset-password/{token}")
+    expect(span?.name).toBe("GET /.auth/reset-password/{token} /invite/{token}")
     expect(span?.attributes.map((attribute) => attribute.key)).toEqual([
       "gen_ai.request.model",
       "location.href",

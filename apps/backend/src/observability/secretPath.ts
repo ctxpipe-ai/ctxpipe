@@ -7,6 +7,8 @@
  * - `reset-password/:token` — credential (email link).
  * - `/.auth/api/v1/public/invitations/:invitationId` — unauthenticated
  *   capability; the id returns the invitee's email.
+ * - `/invite/:token` — the early-access invite of the CRM (CTX-1989): a
+ *   signed token that makes one account until someone uses it.
  * - The AgentCore port bridge (`http://127.0.0.1:<port>/<token>/…`) — the
  *   token picks a sandbox port (`agentcore-sandbox-provider.ts`).
  * - verify-email, magic link, device/OAuth/MCP — token is a query param or
@@ -26,6 +28,10 @@ const SECRET_PATH_RULES: { pattern: RegExp; replacement: string }[] = [
   {
     pattern: /\/public\/invitations\/[^/?#]+/g,
     replacement: "/public/invitations/{invitation}",
+  },
+  {
+    pattern: /\/invite\/[^/?#]+/g,
+    replacement: "/invite/{token}",
   },
   // The AgentCore port bridge: a 48-hex token picks a sandbox port.
   {

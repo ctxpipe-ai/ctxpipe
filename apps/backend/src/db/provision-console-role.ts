@@ -20,6 +20,8 @@ const READ_VIEWS: Record<string, string> = {
   members: `SELECT id, organization_id, user_id, role, created_at FROM public.members`,
   invitations: `SELECT id, organization_id, email, role, status, expires_at, inviter_id, created_at FROM public.invitations`,
   sessions: `SELECT id, user_id, active_organization_id, ip_address, user_agent, created_at, expires_at FROM public.sessions`,
+  // The place stays out of `users`: an agent's read of a user gets no place.
+  user_places: `SELECT user_id, signed_in_at, country, city, latitude, longitude FROM public.user_last_sign_in`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */
