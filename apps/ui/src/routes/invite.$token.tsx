@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link } from "@/components/ui/Link"
-import { SkeletonLine } from "@/components/ui/Skeleton"
+import { SkeletonLine, useSkeletonHold } from "@/components/ui/Skeleton"
 import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
@@ -61,6 +61,7 @@ export function InvitePage({ token }: { token: string }) {
     retry: retryQuery,
     staleTime: Number.POSITIVE_INFINITY,
   })
+  const checking = useSkeletonHold(invite.isPending || socialPending)
 
   if (invite.isError) {
     return (
@@ -85,7 +86,7 @@ export function InvitePage({ token }: { token: string }) {
       </AuthFrame>
     )
   }
-  if (invite.isPending || socialPending) {
+  if (checking || invite.isPending || socialPending) {
     return (
       <AuthFrame>
         {/* The card of the sign-up or of the notice, with its title and form. */}
