@@ -1,6 +1,14 @@
 # ctxpipe Claude plugin
 
-Distributes the hosted ctxpipe MCP (`https://app.ctxpipe.ai/mcp`) as a Claude plugin. Same package for Claude Code, Cowork, and Claude Tag in Slack.
+Knowledge management for your software factory. ctxpipe pulls your
+organization's knowledge from every tool into one git repository that you own,
+distills your code into knowledge files, links it all, and serves the exact
+lines to every agent over MCP.
+
+This plugin connects Claude to the hosted ctxpipe MCP
+(`https://app.ctxpipe.ai/mcp`). Its skill teaches Claude when to search that
+knowledge, open the hits, and follow their links. The same package works in
+Claude Code, Cowork, and Claude Tag in Slack.
 
 The source of this plugin is `plugins/ctxpipe` in
 [ctxpipe-ai/ctxpipe](https://github.com/ctxpipe-ai/ctxpipe/tree/main/plugins/ctxpipe).
