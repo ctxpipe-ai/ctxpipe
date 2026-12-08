@@ -20,26 +20,19 @@ import { AdminRefusal, hasOwnerRole } from "./organization-admin.js"
  * stays, and it always keeps an owner.
  */
 
-/** The organizations of a user, as a delete of the user treats them. */
-type UserDeletionPlan = {
-  /** Each organization where the user is the only member: it is deleted. */
-  soleMemberOrganizationIds: string[]
-  /** Each organization with other members: it stays. */
-  sharedOrganizationIds: string[]
-}
-
 /**
- * The organizations of the user. The function locks the organization rows,
+ * Each organization where the user is the only member: a delete of the user
+ * deletes it. The function locks the organization rows of the user,
  * and then their member rows. A new member locks the organization row too
  * (`refuse_member_of_deleted_organization`), so the plan cannot miss one. A
  * change of a role or a removal locks the member rows (`withLockedMember`),
- * so no other owner can go while the plan holds. It refuses the only owner
- * of a shared organization.
+ * so no other owner can go while the lock holds. It refuses the only owner
+ * of a shared organization: an organization with other members stays.
  */
-async function lockUserDeletionPlan(
+async function lockSoleMemberOrganizations(
   db: Db,
   userId: string,
-): Promise<UserDeletionPlan> {
+): Promise<string[]> {
   const organizationIds = (
     await db
       .select({ id: organizations.id })
@@ -67,17 +60,14 @@ async function lockUserDeletionPlan(
           .where(inArray(members.organizationId, organizationIds))
           .for("update")
       : []
-  const plan: UserDeletionPlan = {
-    soleMemberOrganizationIds: [],
-    sharedOrganizationIds: [],
-  }
+  const soleMemberOrganizationIds: string[] = []
   for (const organizationId of organizationIds) {
     const ofOrganization = rows.filter(
       (row) => row.organizationId === organizationId,
     )
     const others = ofOrganization.filter((row) => row.userId !== userId)
     if (others.length === 0) {
-      plan.soleMemberOrganizationIds.push(organizationId)
+      soleMemberOrganizationIds.push(organizationId)
       continue
     }
     const isOwner = ofOrganization.some(
@@ -87,16 +77,16 @@ async function lockUserDeletionPlan(
       throw new AdminRefusal(
         `User ${userId} is the only owner of organization ${organizationId}`,
       )
-    plan.sharedOrganizationIds.push(organizationId)
   }
-  return plan
+  return soleMemberOrganizationIds
 }
 
 /**
  * The first part of a delete of the user. One transaction does these steps:
  *
- * 1. It makes the plan. It refuses the only owner of a shared organization,
- *    and then it changes nothing.
+ * 1. It finds each organization where the user is the only member. It
+ *    refuses the only owner of a shared organization, and then it changes
+ *    nothing.
  * 2. It bans the user. The ban ends each session and credential of the user,
  *    and the user cannot get a new one.
  * 3. It marks each organization where the user is the only member
@@ -114,21 +104,24 @@ export async function fenceUserDeletion(
       .where(eq(users.id, userId))
       .for("update")
     if (!user) return null
-    const plan = await lockUserDeletionPlan(tx, userId)
+    const soleMemberOrganizationIds = await lockSoleMemberOrganizations(
+      tx,
+      userId,
+    )
     await banUser(
       { userId, reason: "The user is being deleted", expiresAt: null },
       tx,
     )
-    if (plan.soleMemberOrganizationIds.length > 0)
+    if (soleMemberOrganizationIds.length > 0)
       await tx
         .insert(organizationDeletions)
         .values(
-          plan.soleMemberOrganizationIds.map((organizationId) => ({
+          soleMemberOrganizationIds.map((organizationId) => ({
             organizationId,
           })),
         )
         .onConflictDoNothing()
-    return plan.soleMemberOrganizationIds
+    return soleMemberOrganizationIds
   })
 }
 
@@ -143,15 +136,15 @@ export async function fenceUserDeletion(
  *    fewer.
  * 2. In one transaction that locks the user row, it deletes the rows that no
  *    foreign key holds: the personal API keys, the organization API keys that
- *    the user made, the device logins, and the pending invitations to the
- *    email of the user. Then it deletes the user row. Its foreign keys delete
+ *    the user made, the device logins, and the invitations to the email of
+ *    the user. Then it deletes the user row. Its foreign keys delete
  *    the sessions, the accounts, the memberships, the passkeys and the OAuth
  *    tokens.
  *
  * Each part can run again after a crash. A refusal of the second part keeps
  * the user, banned and with no workspace preferences.
  */
-export async function deleteUser(userId: string): Promise<void> {
+export async function deleteFencedUser(userId: string): Promise<void> {
   const memberships = await getSystemDb()
     .select({ organizationId: members.organizationId })
     .from(members)
@@ -176,7 +169,10 @@ export async function deleteUser(userId: string): Promise<void> {
     if (!user) return
     // A member can leave a shared organization during the delete. The user
     // must not leave an organization with no member or with no owner.
-    const { soleMemberOrganizationIds } = await lockUserDeletionPlan(tx, userId)
+    const soleMemberOrganizationIds = await lockSoleMemberOrganizations(
+      tx,
+      userId,
+    )
     if (soleMemberOrganizationIds.length > 0)
       throw new AdminRefusal(
         `User ${userId} is now the only member of organization ${soleMemberOrganizationIds[0]}`,
@@ -192,14 +188,8 @@ export async function deleteUser(userId: string): Promise<void> {
         and(eq(apikeys.referenceId, userId), eq(apikeys.configId, "default")),
       )
     await tx.delete(deviceCodes).where(eq(deviceCodes.userId, userId))
-    await tx
-      .delete(invitations)
-      .where(
-        and(
-          eq(invitations.email, user.email),
-          eq(invitations.status, "pending"),
-        ),
-      )
+    // Each status: an invitation keeps the email after its answer too.
+    await tx.delete(invitations).where(eq(invitations.email, user.email))
     await tx.delete(users).where(eq(users.id, userId))
   })
 }

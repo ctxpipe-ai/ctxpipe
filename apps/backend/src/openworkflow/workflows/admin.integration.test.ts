@@ -21,7 +21,7 @@ import {
 } from "../../db/schema/auth.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
 import { organizationExists } from "../../domain/organization-admin.js"
-import { deleteUser, fenceUserDeletion } from "../../domain/user-admin.js"
+import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { generateObjectId } from "../../lib/id.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
@@ -653,13 +653,18 @@ describe("admin.delete-user", () => {
     await getSystemDb()
       .insert(orgApiKeyCreators)
       .values({ apiKeyId: keyId, userId })
-    // An invitation to the email of the user: the email goes too.
+    // Invitations to the email of the user, of each status: the email goes too.
     const [user] = await getSystemDb()
       .select({ email: users.email })
       .from(users)
       .where(eq(users.id, userId))
     if (!user) throw new Error("the test user is missing")
     const invitationId = await insertInvitation(seed.orgId, user.email)
+    const answeredId = await insertInvitation(seed.orgId, user.email)
+    await getSystemDb()
+      .update(invitations)
+      .set({ status: "accepted" })
+      .where(eq(invitations.id, answeredId))
     expect(
       await runAsConsole("admin.delete-user", request({ userId })),
     ).toEqual({ ok: true, userId, deletedOrganizationIds: [] })
@@ -668,6 +673,7 @@ describe("admin.delete-user", () => {
     // The key that the user made is deleted: the user can enable it no more.
     expect(await keyEnabled(keyId)).toBeUndefined()
     expect(await invitationExists(invitationId)).toBe(false)
+    expect(await invitationExists(answeredId)).toBe(false)
     expect(
       await getSystemDb()
         .select({ id: members.id })
@@ -719,7 +725,7 @@ describe("admin.delete-user", () => {
           .from(members)
           .where(eq(members.organizationId, organizationId))
           .for("update")
-        const started = deleteUser(userId).then(
+        const started = deleteFencedUser(userId).then(
           () => "deleted",
           (error: unknown) => error,
         )

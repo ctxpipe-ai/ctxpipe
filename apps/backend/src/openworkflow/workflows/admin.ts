@@ -9,7 +9,7 @@ import {
   removeMember,
   setMemberRole,
 } from "../../domain/organization-admin.js"
-import { deleteUser, fenceUserDeletion } from "../../domain/user-admin.js"
+import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { isKnownOrgFeature, setOrgFeature } from "../../models/org-features.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 
@@ -201,7 +201,7 @@ export const adminDeleteUser = defineAdminWorkflow(
         if (await organizationExists(organizationId))
           await deleteOrganization(organizationId)
       })
-    await run("delete", () => deleteUser(userId))
+    await run("delete", () => deleteFencedUser(userId))
     return {
       ok: true as const,
       userId,
