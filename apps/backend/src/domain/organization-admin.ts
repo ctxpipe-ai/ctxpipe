@@ -1,17 +1,25 @@
 import { getOrgAdapter } from "better-auth/plugins"
-import { and, eq } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
 
 import {
   disableOrgApiKeysMadeBy,
   disableUnattributedOrgApiKeys,
 } from "../auth/ban.js"
 import { getAuth } from "../auth/config.js"
-import { type Db, getSystemDb } from "../db/client.js"
-import { members, organizations, sessions } from "../db/schema/auth.js"
+import { type Db, getSystemDb, withOrgDbContext } from "../db/client.js"
+import {
+  apikeys,
+  deviceCodes,
+  members,
+  organizations,
+  sessions,
+  users,
+} from "../db/schema/auth.js"
+import { orgMemberPreferences } from "../db/schema/workspaces.js"
 import { purgeOrgDataBeforeAuthDelete } from "./repositoryDeletion.js"
 
 /*
- * Operator changes to an organization, run by the worker
+ * Operator changes to an organization or a user, run by the worker
  * (`openworkflow/workflows/admin.ts`). There is no acting member, so the
  * rules that protect the organization stay: it always keeps an owner.
  */
@@ -154,4 +162,124 @@ export async function deleteOrganization(
     typeof getOrgAdapter
   >[0]
   await getOrgAdapter(context).deleteOrganization(organizationId)
+}
+
+/**
+ * The organizations of the user, with the member rows of each locked:
+ * `soleMember` holds each organization where the user is the only member,
+ * `shared` each other one. Refuses when the user is the only owner of a
+ * shared organization: it must keep an owner.
+ */
+async function organizationsOfUser(
+  db: Db,
+  userId: string,
+): Promise<{ soleMember: string[]; shared: string[] }> {
+  const rows = await db
+    .select({
+      organizationId: members.organizationId,
+      userId: members.userId,
+      role: members.role,
+    })
+    .from(members)
+    .where(
+      inArray(
+        members.organizationId,
+        db
+          .select({ id: members.organizationId })
+          .from(members)
+          .where(eq(members.userId, userId)),
+      ),
+    )
+    .for("update")
+  const soleMember: string[] = []
+  const shared: string[] = []
+  for (const organizationId of new Set(rows.map((row) => row.organizationId))) {
+    const ofOrganization = rows.filter(
+      (row) => row.organizationId === organizationId,
+    )
+    const others = ofOrganization.filter((row) => row.userId !== userId)
+    if (others.length === 0) {
+      soleMember.push(organizationId)
+      continue
+    }
+    const isOwner = ofOrganization.some(
+      (row) => row.userId === userId && hasOwnerRole(row.role),
+    )
+    if (isOwner && !others.some((row) => hasOwnerRole(row.role)))
+      throw new AdminRefusal(
+        `User ${userId} is the only owner of organization ${organizationId}`,
+      )
+    shared.push(organizationId)
+  }
+  return { soleMember, shared }
+}
+
+/**
+ * What a delete of the user does to organizations: it purges each where the
+ * user is the only member, and only takes the user out of each shared one.
+ * Null: no such user.
+ */
+export async function planUserDeletion(
+  userId: string,
+): Promise<{ soleMember: string[]; shared: string[] } | null> {
+  return getSystemDb().transaction(async (tx) => {
+    const [user] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, userId))
+    return user ? organizationsOfUser(tx, userId) : null
+  })
+}
+
+/**
+ * Delete the user after {@link planUserDeletion} and the purge of each
+ * organization where the user was the only member. The delete of the user
+ * row cascades to the sessions, the accounts, the memberships, the passkeys,
+ * the OAuth tokens and the other rows that reference the user. No foreign key
+ * holds the personal API keys and the device logins, so they go first. An
+ * organization API key that the user made is disabled, not deleted: the
+ * other members still see it. Each part can run again after a crash; a
+ * user that is gone gives 0.
+ */
+export async function deleteUser(
+  userId: string,
+  sharedOrganizationIds: string[],
+): Promise<{ disabledOrgApiKeys: number }> {
+  for (const organizationId of sharedOrganizationIds)
+    await withOrgDbContext(organizationId, (db) =>
+      db
+        .delete(orgMemberPreferences)
+        .where(
+          and(
+            eq(orgMemberPreferences.orgId, organizationId),
+            eq(orgMemberPreferences.userId, userId),
+          ),
+        ),
+    )
+  return getSystemDb().transaction(async (tx) => {
+    // FOR UPDATE conflicts with the key share lock of a session insert, as in
+    // a ban, so a sign-in cannot add a session during the delete.
+    const [user] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for("update")
+    if (!user) return { disabledOrgApiKeys: 0 }
+    // A member can leave or join after the plan. The user must not leave an
+    // organization with no member or with no owner.
+    const { soleMember } = await organizationsOfUser(tx, userId)
+    if (soleMember.length > 0)
+      throw new AdminRefusal(
+        `User ${userId} is now the only member of organization ${soleMember[0]}`,
+      )
+    const disabledOrgApiKeys = await disableOrgApiKeysMadeBy(tx, userId)
+    await tx
+      .delete(apikeys)
+      .where(
+        and(eq(apikeys.referenceId, userId), eq(apikeys.configId, "default")),
+      )
+    await tx.delete(deviceCodes).where(eq(deviceCodes.userId, userId))
+    await tx.delete(users).where(eq(users.id, userId))
+    return { disabledOrgApiKeys }
+  })
 }

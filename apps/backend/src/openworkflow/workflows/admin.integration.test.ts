@@ -11,6 +11,7 @@ import { getSystemDb } from "../../db/client.js"
 import { ownerUrlForMigrate } from "../../db/owner-migrate-url.js"
 import { CONSOLE_ROLE_NAME } from "../../db/provision-console-role.js"
 import {
+  accounts,
   apikeys,
   members,
   organizations,
@@ -454,6 +455,205 @@ describe("the admin jobs", () => {
         .from(members)
         .where(inArray(members.organizationId, [organizationId])),
     ).toEqual([])
+  })
+})
+
+describe("admin.delete-user", () => {
+  /** A user with a session, a password account and a personal API key. */
+  async function insertUser(): Promise<string> {
+    const db = getSystemDb()
+    const userId = generateObjectId("user")
+    await db.insert(users).values({
+      id: userId,
+      name: "Leaving user",
+      email: `leaving-${randomUUID()}@example.com`,
+    })
+    await db.insert(sessions).values({
+      id: generateObjectId("ses"),
+      token: randomUUID(),
+      userId,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    await db.insert(accounts).values({
+      id: generateObjectId("acc"),
+      accountId: userId,
+      providerId: "credential",
+      userId,
+    })
+    await db.insert(apikeys).values({
+      id: generateObjectId("key"),
+      configId: "default",
+      referenceId: userId,
+      key: randomUUID(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    return userId
+  }
+
+  async function insertOrganization(
+    memberRoles: Array<[userId: string, role: string]>,
+  ): Promise<string> {
+    const db = getSystemDb()
+    const organizationId = generateObjectId("org")
+    await db.insert(organizations).values({
+      id: organizationId,
+      name: "Leaving",
+      slug: `leaving-${organizationId.slice(-8).toLowerCase()}`,
+      createdAt: new Date(),
+    })
+    for (const [userId, role] of memberRoles)
+      await db.insert(members).values({
+        id: generateObjectId("mbr"),
+        organizationId,
+        userId,
+        role,
+        createdAt: new Date(),
+      })
+    return organizationId
+  }
+
+  /** The rows that the delete removes, and the user's organizations. */
+  async function remains(userId: string) {
+    const db = getSystemDb()
+    const ids = (rows: Array<{ id: string }>) => rows.map((row) => row.id)
+    return {
+      users: ids(
+        await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, userId)),
+      ),
+      sessions: ids(
+        await db
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(eq(sessions.userId, userId)),
+      ),
+      accounts: ids(
+        await db
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(eq(accounts.userId, userId)),
+      ),
+      memberships: ids(
+        await db
+          .select({ id: members.id })
+          .from(members)
+          .where(eq(members.userId, userId)),
+      ),
+      personalApiKeys: ids(
+        await db
+          .select({ id: apikeys.id })
+          .from(apikeys)
+          .where(eq(apikeys.referenceId, userId)),
+      ),
+    }
+  }
+
+  const gone = {
+    users: [],
+    sessions: [],
+    accounts: [],
+    memberships: [],
+    personalApiKeys: [],
+  }
+
+  const organizationExists = async (organizationId: string) =>
+    (
+      await getSystemDb()
+        .select({ id: organizations.id })
+        .from(organizations)
+        .where(eq(organizations.id, organizationId))
+    ).length > 0
+
+  it("refuses a user that does not exist", async () => {
+    await expect(
+      runAsConsole("admin.delete-user", request({ userId: "user_unknown" })),
+    ).rejects.toThrow(/not found/)
+  })
+
+  it("deletes a user with no organization", async () => {
+    const userId = await insertUser()
+    expect(await remains(userId)).not.toEqual(gone)
+    expect(
+      await runAsConsole("admin.delete-user", request({ userId })),
+    ).toEqual({
+      ok: true,
+      userId,
+      deletedOrganizationIds: [],
+      disabledOrgApiKeys: 0,
+    })
+    expect(await remains(userId)).toEqual(gone)
+  })
+
+  it("purges the organization where the user is the only member", async () => {
+    const userId = await insertUser()
+    const organizationId = await insertOrganization([[userId, "owner"]])
+    expect(
+      await runAsConsole("admin.delete-user", request({ userId })),
+    ).toEqual({
+      ok: true,
+      userId,
+      deletedOrganizationIds: [organizationId],
+      disabledOrgApiKeys: 0,
+    })
+    expect(await remains(userId)).toEqual(gone)
+    expect(await organizationExists(organizationId)).toBe(false)
+  })
+
+  it("keeps a shared organization and disables the keys the user made", async () => {
+    const userId = await insertUser()
+    await getSystemDb()
+      .insert(members)
+      .values({
+        id: generateObjectId("mbr"),
+        organizationId: seed.orgId,
+        userId,
+        role: "admin",
+        createdAt: new Date(),
+      })
+    const keyId = await insertOrgKey()
+    await getSystemDb()
+      .insert(orgApiKeyCreators)
+      .values({ apiKeyId: keyId, userId })
+    expect(
+      await runAsConsole("admin.delete-user", request({ userId })),
+    ).toEqual({
+      ok: true,
+      userId,
+      deletedOrganizationIds: [],
+      disabledOrgApiKeys: 1,
+    })
+    expect(await remains(userId)).toEqual(gone)
+    expect(await organizationExists(seed.orgId)).toBe(true)
+    expect(await keyEnabled(keyId)).toBe(false)
+    expect(
+      await getSystemDb()
+        .select({ id: members.id })
+        .from(members)
+        .where(eq(members.id, ownerMemberId)),
+    ).toEqual([{ id: ownerMemberId }])
+  })
+
+  it("refuses the only owner of a shared organization, and changes nothing", async () => {
+    const userId = await insertUser()
+    const soleOrganizationId = await insertOrganization([[userId, "owner"]])
+    const sharedOrganizationId = await insertOrganization([
+      [userId, "owner"],
+      [seed.userId, "member"],
+    ])
+    await expect(
+      runAsConsole("admin.delete-user", request({ userId })),
+    ).rejects.toThrow(/only owner of organization/)
+    expect(await remains(userId)).toMatchObject({ users: [userId] })
+    expect(await organizationExists(soleOrganizationId)).toBe(true)
+    await getSystemDb()
+      .delete(organizations)
+      .where(
+        inArray(organizations.id, [soleOrganizationId, sharedOrganizationId]),
+      )
+    await getSystemDb().delete(users).where(eq(users.id, userId))
   })
 })
 
