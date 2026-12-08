@@ -152,6 +152,15 @@ async function milestones(userId: string) {
   ) as Partial<Record<CrmMilestone, (typeof rows)[number]>>
 }
 
+/** The stored config of an installed GitHub connection. */
+const githubInstalled = {
+  installationId: 4242,
+  ingestAllRepositories: false,
+  includeFutureRepos: false,
+}
+/** The stored config of a GitHub connection whose install is not done. */
+const githubDraft = { ingestAllRepositories: false, includeFutureRepos: false }
+
 /** Hosted production, where the app records for the CRM. */
 function inProduction() {
   vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production")
@@ -553,14 +562,13 @@ describe("CRM intake outbox (Postgres)", () => {
         .from(crmIntakeOutbox)
         .where(eq(crmIntakeOutbox.userId, user.id))
       expect(rows).toHaveLength(1)
+      // An event holds no content: the row keeps only its time.
       expect(rows[0]).toMatchObject({
         source: "first-mcp-query",
-        payload: { occurredAt: expect.any(String) },
+        payload: null,
       })
-      expect(Object.keys(rows[0]?.payload ?? {})).toEqual(["occurredAt"])
       expect(rows[0]?.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now())
-      const occurredAt = rows[0]?.payload?.occurredAt
-      expect(Date.parse(occurredAt ?? "")).toBeGreaterThanOrEqual(before)
+      expect(rows[0]?.occurredAt?.getTime()).toBeGreaterThanOrEqual(before)
     })
 
     it("records nothing on a preview", async () => {
@@ -613,26 +621,56 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(rows).toHaveLength(1)
     })
 
-    it("records source-connected for the owner when a connection is made", async () => {
+    it("records source-connected for the owner once the connection is connected, after the commit, and not for a draft", async () => {
       inProduction()
       const org = await newOrganization()
-      const [connection] = await withOrgDbContext(org.id, (db) =>
+      const id = `con_crm_${suffix}_${userCount}`
+      const [draft] = await withOrgDbContext(org.id, (db) =>
         db
           .insert(connections)
-          .values({
-            id: `con_crm_${suffix}_${userCount}`,
-            orgId: org.id,
-            type: "plain",
-            config: {},
-          })
+          .values({ id, orgId: org.id, type: "github", config: githubDraft })
           .returning(),
       )
-      if (!connection) throw new Error("no connection row")
-      await upsertConnectionDirectory(connection)
+      if (!draft) throw new Error("no connection row")
+      // A started connect flow is not a connected source.
+      await upsertConnectionDirectory(draft)
+      expect(await milestones(org.owner.id)).toEqual({})
+
+      // The install completes inside the caller's org transaction, as in an
+      // OAuth callback: the record waits for the commit.
+      await withOrgDbContext(org.id, async (db) => {
+        await db
+          .update(connections)
+          .set({ config: githubInstalled })
+          .where(eq(connections.id, id))
+        await upsertConnectionDirectory(draft)
+        expect(await milestones(org.owner.id)).toEqual({})
+      })
       expect(Object.keys(await milestones(org.owner.id))).toEqual([
         "source-connected",
       ])
       expect(await milestones(org.member.id)).toEqual({})
+    })
+
+    it("records no source-connected when the org transaction rolls back", async () => {
+      inProduction()
+      const org = await newOrganization()
+      await expect(
+        withOrgDbContext(org.id, async (db) => {
+          const [row] = await db
+            .insert(connections)
+            .values({
+              id: `con_crm_${suffix}_${userCount}`,
+              orgId: org.id,
+              type: "github",
+              config: githubInstalled,
+            })
+            .returning()
+          if (row) await upsertConnectionDirectory(row)
+          throw new Error("the install failed")
+        }),
+      ).rejects.toThrow("the install failed")
+      expect(await milestones(org.owner.id)).toEqual({})
     })
 
     it("records nothing inside an open org transaction, and records at the next call outside it", async () => {
@@ -681,7 +719,7 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(request?.body).toEqual({
         appUserId: user.id,
         event: "mcp-connected",
-        occurredAt: waiting["mcp-connected"]?.payload?.occurredAt,
+        occurredAt: waiting["mcp-connected"]?.occurredAt?.toISOString(),
       })
       expect((await milestones(user.id))["mcp-connected"]).toMatchObject({
         sentAt: now,
@@ -709,15 +747,23 @@ describe("CRM intake outbox (Postgres)", () => {
             id: `con_crm_${suffix}_${userCount}_a`,
             orgId: org.id,
             type: "github",
-            config: {},
+            config: githubInstalled,
             createdAt: new Date("2026-10-05T09:00:00.000Z"),
           },
           {
             id: `con_crm_${suffix}_${userCount}_b`,
             orgId: org.id,
             type: "slack",
-            config: {},
+            config: { status: "installed", botTokenEnc: "sealed" },
             createdAt: connectedAt,
+          },
+          {
+            // A connect flow that never finished: its time does not count.
+            id: `con_crm_${suffix}_${userCount}_c`,
+            orgId: org.id,
+            type: "github",
+            config: githubDraft,
+            createdAt: new Date("2026-09-01T09:00:00.000Z"),
           },
         ])
         await db.insert(repositories).values([
@@ -775,12 +821,12 @@ describe("CRM intake outbox (Postgres)", () => {
       const found = await milestones(org.owner.id)
       expect(
         Object.fromEntries(
-          Object.entries(found).map(([event, r]) => [event, r?.payload]),
+          Object.entries(found).map(([event, r]) => [event, r?.occurredAt]),
         ),
       ).toEqual({
-        "source-connected": { occurredAt: connectedAt.toISOString() },
-        "workspace-ingested": { occurredAt: ingestedAt.toISOString() },
-        "mcp-connected": { occurredAt: grantedAt.toISOString() },
+        "source-connected": connectedAt,
+        "workspace-ingested": ingestedAt,
+        "mcp-connected": grantedAt,
       })
       // A member of the organization gets its sign-up row only.
       expect(await milestones(org.member.id)).toEqual({})

@@ -35,7 +35,7 @@ export function isCrmMilestone(
 }
 
 /** The body fields of a contact that the outbox keeps until the send. */
-export type CrmContactPayload = {
+export type CrmIntakePayload = {
   email: string
   name?: string
   occurredAt: string
@@ -46,9 +46,6 @@ export type CrmContactPayload = {
   /** Added at the first send, when the user has an organization. */
   company?: string
 }
-
-/** A milestone row keeps only its time: an event holds no content. */
-export type CrmIntakePayload = CrmContactPayload | { occurredAt: string }
 
 /**
  * The contacts and the events that the worker sends to the CRM intake
@@ -71,13 +68,16 @@ export const crmIntakeOutbox = pgTable(
       .notNull()
       .default("app-signup"),
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    /** A contact's body until the send; a milestone row has none. */
     payload: jsonb("payload").$type<CrmIntakePayload>(),
     /**
      * When the sign-up or the milestone happened: the user's sign-up time, the
      * time of the milestone, or for a backfilled row the earliest time that
      * the app's data shows. The send does not clear it, so a read-only view
      * (the console's activation funnel, CTX-1999) reads it, never `payload`.
-     * Null only on a row from before CTX-1991 that had no known time.
+     * The migration gives each older row a time. It stays nullable, so that
+     * a task of the earlier release can still write its row during a
+     * rollout: only such a row can be null.
      */
     occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })

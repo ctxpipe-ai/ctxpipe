@@ -158,7 +158,8 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
     await vi.waitFor(async () =>
       expect(await milestone("mcp-connected")).toMatchObject({
         sentAt: null,
-        payload: { occurredAt: expect.any(String) },
+        payload: null,
+        occurredAt: expect.any(Date),
       }),
     )
   })
@@ -189,13 +190,13 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
     await vi.waitFor(async () =>
       expect(await milestone("first-mcp-query")).toMatchObject({
         sentAt: null,
-        payload: { occurredAt: expect.any(String) },
+        payload: null,
+        occurredAt: expect.any(Date),
       }),
     )
     // The time is the successful read's. A record at an earlier call would
     // have an earlier time, and its row would stop this one.
     const row = await milestone("first-mcp-query")
-    const occurredAt = row?.payload?.occurredAt
-    expect(Date.parse(occurredAt ?? "")).toBeGreaterThanOrEqual(readAt)
+    expect(row?.occurredAt?.getTime()).toBeGreaterThanOrEqual(readAt)
   })
 })

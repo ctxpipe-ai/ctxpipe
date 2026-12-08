@@ -173,7 +173,8 @@ describe("repository-ingestion records workspace-ingested for the CRM", () => {
         {
           source: "workspace-ingested",
           sentAt: null,
-          payload: { occurredAt: expect.any(String) },
+          payload: null,
+          occurredAt: expect.any(Date),
         },
       ])
     },

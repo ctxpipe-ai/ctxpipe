@@ -1,6 +1,11 @@
 import { eq } from "drizzle-orm"
 
-import { getOrgDb, getSystemDb, withOrgDbContext } from "../db/client.js"
+import {
+  afterOrgDbCommit,
+  getOrgDb,
+  getSystemDb,
+  withOrgDbContext,
+} from "../db/client.js"
 import {
   type ConnectionType,
   connectionDirectory,
@@ -8,6 +13,7 @@ import {
 } from "../db/schema/connections.js"
 import { recordOrgMilestone } from "../domain/crm-intake.js"
 import type { ConnectionRow } from "./connection-rows.js"
+import { storedConnectionStatus } from "./connection-status.js"
 
 type ConnectionDirectoryRow = typeof connectionDirectory.$inferSelect
 
@@ -46,8 +52,11 @@ export function directoryValuesFromConnection(row: {
 
 /**
  * UnRLS'd webhook bootstrap. Do not store secrets here. Each connection of
- * each provider comes here when it is made, so this also records the
- * `source-connected` milestone of the organization's owners for the CRM.
+ * each provider comes here when it is made and when its install completes, so
+ * this also records the `source-connected` milestone of the organization's
+ * owners for the CRM (CTX-1991): only for a connected row, not for a draft or
+ * a placeholder, and only after the org transaction commits (an OAuth
+ * callback calls this inside its own transaction).
  */
 export async function upsertConnectionDirectory(
   row: ConnectionRow,
@@ -80,8 +89,11 @@ export async function upsertConnectionDirectory(
           updatedAt: values.updatedAt,
         },
       })
+    if (storedConnectionStatus(current.type, current.config) === "connected")
+      await afterOrgDbCommit(() =>
+        recordOrgMilestone(row.orgId, "source-connected"),
+      )
   })
-  await recordOrgMilestone(row.orgId, "source-connected")
 }
 
 export async function deleteConnectionDirectory(

@@ -30,7 +30,6 @@ import {
 import { connections } from "../db/schema/connections.js"
 import {
   CRM_MILESTONES,
-  type CrmContactPayload,
   type CrmIntakePayload,
   type CrmIntakeSource,
   type CrmMilestone,
@@ -40,6 +39,7 @@ import {
 import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
 import { repositories } from "../db/schema/repositories.js"
 import { generateObjectId } from "../lib/id.js"
+import { storedConnectionStatus } from "../models/connection-status.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
 
@@ -186,13 +186,17 @@ export async function recordWaitlistForCrm(contact: {
 /** The keys of the milestones that this process recorded (see `recordOnce`). */
 const recordedMilestones = new Set<string>()
 
-/** Adds a row of `event`, due now, for each user that does not have one. */
+/**
+ * Adds a row of `event`, due now, for each user that does not have one, and
+ * returns the count of rows it added. The row keeps only its time, in
+ * `occurred_at`: an event holds no content, so it has no payload.
+ */
 async function insertMilestones(
   event: CrmMilestone,
   rows: readonly { userId: string; occurredAt: Date }[],
-): Promise<void> {
-  if (rows.length === 0) return
-  await getSystemDb()
+): Promise<number> {
+  if (rows.length === 0) return 0
+  const added = await getSystemDb()
     .insert(crmIntakeOutbox)
     .values(
       rows.map(({ userId, occurredAt }) => ({
@@ -200,11 +204,12 @@ async function insertMilestones(
         source: event,
         userId,
         occurredAt,
-        payload: { occurredAt: occurredAt.toISOString() },
         nextAttemptAt: new Date(),
       })),
     )
     .onConflictDoNothing()
+    .returning({ id: crmIntakeOutbox.id })
+  return added.length
 }
 
 /** The condition of a member who owns the organization. */
@@ -216,10 +221,9 @@ const isOwner = sql`'owner' = any(string_to_array(${members.role}, ','))`
  * path costs one set lookup. The unique row of each user and milestone makes
  * the record once for each user across processes. Only a deployment that
  * records sign-ups writes. A call inside an open org transaction writes
- * nothing, as an independent commit must not run inside it (for example a
- * PagerDuty draft, which is not connected yet): a later call or the backfill
- * records the milestone. A failure does not fail the caller: the log names
- * the SQLSTATE only, and the next call tries again.
+ * nothing, as an independent commit must not run inside it: a caller in a
+ * transaction records through `afterOrgDbCommit`. A failure does not fail the
+ * caller: the log names the SQLSTATE only, and the next call tries again.
  */
 async function recordOnce(
   key: string,
@@ -309,18 +313,19 @@ function noRow(userId: SQLWrapper, source: CrmIntakeSource) {
  * milestone that the data shows, at its earliest known time. The app keeps
  * no record of MCP queries, so `first-mcp-query` comes with the next
  * successful query. `mcp-connected` comes from the user's OAuth grants and
- * tokens. The organization milestones go to each owner: the first connection
- * of the organization, and the first repository ingestion done (the earliest
- * `last_ingested_at`, as the table keeps only the last time). The worker runs
- * it at each start; a second run adds no row, and a sent row is not sent
- * again.
+ * tokens. The organization milestones go to each owner: the first connected
+ * connection of the organization (not a draft or a placeholder), and the
+ * first repository ingestion done (the earliest `last_ingested_at`, as the
+ * table keeps only the last time). The worker runs it at each start; a
+ * second run adds no row, and a sent row is not sent again. The counts are of
+ * the rows that it added.
  */
 export async function backfillCrmIntake(): Promise<{
   signups: number
   milestones: number
 }> {
   const db = getSystemDb()
-  const unsent = await db
+  const usersWithoutSignup = await db
     .select({
       id: users.id,
       email: users.email,
@@ -329,7 +334,7 @@ export async function backfillCrmIntake(): Promise<{
     })
     .from(users)
     .where(noRow(users.id, "app-signup"))
-  for (const user of unsent) await recordSignupForCrm(user)
+  for (const user of usersWithoutSignup) await recordSignupForCrm(user)
 
   const connected = new Map<string, Date>()
   for (const table of [oauthConsents, oauthAccessTokens, oauthRefreshTokens]) {
@@ -360,10 +365,21 @@ export async function backfillCrmIntake(): Promise<{
     const { firstSource, firstIngestion } = await withOrgDbContext(
       orgId,
       async (orgDb) => {
-        const [source] = await orgDb
-          .select({ at: min(connections.createdAt) })
+        const sources = await orgDb
+          .select({
+            type: connections.type,
+            config: connections.config,
+            createdAt: connections.createdAt,
+          })
           .from(connections)
           .where(eq(connections.orgId, orgId))
+        const connectedAt = sources
+          .filter(
+            (source) =>
+              storedConnectionStatus(source.type, source.config) ===
+              "connected",
+          )
+          .map((source) => source.createdAt)
         const [ingestion] = await orgDb
           .select({ at: min(repositories.lastIngestedAt) })
           .from(repositories)
@@ -374,7 +390,9 @@ export async function backfillCrmIntake(): Promise<{
             ),
           )
         return {
-          firstSource: source?.at ?? null,
+          firstSource: connectedAt.length
+            ? new Date(Math.min(...connectedAt.map((at) => at.getTime())))
+            : null,
           firstIngestion: ingestion?.at ?? null,
         }
       },
@@ -390,15 +408,13 @@ export async function backfillCrmIntake(): Promise<{
     ["source-connected", sourced],
     ["workspace-ingested", ingested],
   ]
+  let milestones = 0
   for (const [event, times] of found)
-    await insertMilestones(
+    milestones += await insertMilestones(
       event,
       [...times].map(([userId, occurredAt]) => ({ userId, occurredAt })),
     )
-  const counts = {
-    signups: unsent.length,
-    milestones: connected.size + sourced.size + ingested.size,
-  }
+  const counts = { signups: usersWithoutSignup.length, milestones }
   log.info({
     step: "crm-intake.backfill",
     message: "CRM intake: filled the outbox for existing users",
@@ -481,6 +497,7 @@ async function claimDueRow(now: Date) {
       source: t.source,
       userId: t.userId,
       payload: t.payload,
+      occurredAt: t.occurredAt,
       attempts: t.attempts,
     })
   return row
@@ -545,19 +562,17 @@ export async function sendDueCrmRows(
   for (let i = 0; i < 50; i++) {
     const row = await claimDueRow(now)
     if (!row) break
-    // The claim takes only unsent rows, and only a sent row has no payload.
-    const payload = row.payload as CrmIntakePayload
     const milestone = isCrmMilestone(row.source)
     let body: string
     if (milestone) {
       body = JSON.stringify({
         appUserId: row.userId,
         event: row.source,
-        occurredAt: payload.occurredAt,
+        occurredAt: row.occurredAt?.toISOString(),
       })
     } else {
-      // Only a milestone row has no email: this row is a contact.
-      let contact = payload as CrmContactPayload
+      // An unsent contact row has its payload: only the send clears it.
+      let contact = row.payload as CrmIntakePayload
       if (row.attempts === 1 && row.source === "app-signup" && row.userId) {
         // The organization is added once, before the first try, so that each
         // try sends the same body and the intake stays idempotent.
