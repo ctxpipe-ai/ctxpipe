@@ -1,16 +1,18 @@
 import { useRouterState } from "@tanstack/react-router"
 import { HttpResponse, http } from "msw"
 import { useState } from "react"
-import { expect, userEvent, within } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import {
-  organizationCreateErrorHandler,
   organizationCreateSuccessHandler,
   organizationSetActiveHandler,
   signedInHandlers,
 } from "@/mocks/handlers"
 
-import { EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE } from "../../../../../shared/early-access.js"
+import {
+  EARLY_ACCESS_ORGANIZATION_LIMIT,
+  EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+} from "../../../../../shared/early-access.js"
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
 import preview from "../../../.storybook/preview"
 import { SideNavOrganizationCreateDialog } from "./SideNavOrganizationCreateDialog"
@@ -108,8 +110,17 @@ export const EarlyAccessLimit = meta.story({
     <SideNavOrganizationCreateDialog isOpen onOpenChange={() => {}} />
   ),
   beforeEach: ({ msw }) => {
+    // Better Auth's answer to the gate's refusal (apps/backend early-access.ts).
     msw.use(
-      organizationCreateErrorHandler(EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE),
+      http.post("*/.auth/api/v1/auth/organization/create", () =>
+        HttpResponse.json(
+          {
+            code: EARLY_ACCESS_ORGANIZATION_LIMIT,
+            message: EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+          },
+          { status: 403 },
+        ),
+      ),
     )
   },
   play: async ({ canvasElement }) => {
@@ -121,9 +132,11 @@ export const EarlyAccessLimit = meta.story({
     await userEvent.click(
       body.getByRole("button", { name: "Create organization" }),
     )
-    await expect(
-      await body.findByText(/each account can create one organization/),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        body.getByText(/each account can create one organization/),
+      ).toBeVisible(),
+    )
     await expect(
       body.getByRole("link", { name: /@ctxpipe\.ai$/ }),
     ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))

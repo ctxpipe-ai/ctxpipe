@@ -1,6 +1,7 @@
 import { AuthView } from "@daveyplate/better-auth-ui"
 import { useQuery } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
+import { z } from "zod"
 
 import {
   AuthFrame,
@@ -10,15 +11,20 @@ import {
 } from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
+import { Link } from "@/components/ui/Link"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
 } from "@/features/auth/betterAuthShellClassNames"
-import { InviteNoLongerValidNotice } from "@/features/early-access/InviteNoLongerValidNotice"
+import { EarlyAccessNotice } from "@/features/early-access/EarlyAccessNotice"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
 
+import { EARLY_ACCESS_CONTACT_EMAIL } from "../../../../shared/early-access.js"
+
+// Not under `/.auth`: the invite emails of the CRM link to
+// `/invite/<token>` (the contract of CTX-1987).
 export const Route = createFileRoute("/invite/$token")({
   ssr: false,
   component: InviteRoute,
@@ -46,10 +52,11 @@ export function InvitePage({ token }: { token: string }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token }),
       })
-      // TODO: the early-access route is outside the Hono client, so the body is unknown.
-      return (await readApiJson(res, {
-        message: "We could not check your invite",
-      })) as { valid: boolean }
+      return z
+        .object({ valid: z.boolean() })
+        .parse(
+          await readApiJson(res, { message: "We could not check your invite" }),
+        )
     },
     retry: retryQuery,
     staleTime: Number.POSITIVE_INFINITY,
@@ -85,7 +92,25 @@ export function InvitePage({ token }: { token: string }) {
       </AuthFrame>
     )
   }
-  if (!invite.data.valid) return <InviteNoLongerValidNotice />
+  if (!invite.data.valid) {
+    return (
+      <EarlyAccessNotice
+        title="This invite is no longer valid"
+        description="Contact us for a new invite link."
+      >
+        <Button
+          variant="primary"
+          className="w-full rounded-md"
+          href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}?subject=${encodeURIComponent("A new ctxpipe invite link")}`}
+        >
+          Contact us
+        </Button>
+        <p className="type-body text-muted-foreground">
+          Already have an account? <Link href="/.auth/sign-in">Sign in</Link>
+        </p>
+      </EarlyAccessNotice>
+    )
+  }
 
   return (
     <AuthFrame>

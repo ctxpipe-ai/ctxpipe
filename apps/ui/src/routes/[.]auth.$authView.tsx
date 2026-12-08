@@ -11,6 +11,7 @@ import {
   authLogoCardPaddingTop,
 } from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
+import { Link } from "@/components/ui/Link"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { acceptInvitationThenRedirect } from "@/features/auth/accept-invitation"
@@ -29,12 +30,17 @@ import {
 } from "@/features/auth/invite-accept-error"
 import { InviteAcceptErrorNotice } from "@/features/auth/InviteAcceptErrorNotice"
 import { InviteWrongAccountNotice } from "@/features/auth/InviteWrongAccountNotice"
-import { EarlyAccessWaitlistNotice } from "@/features/early-access/EarlyAccessWaitlistNotice"
+import { EarlyAccessNotice } from "@/features/early-access/EarlyAccessNotice"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { authClient, useSession } from "@/lib/auth-client"
 import { getAuthContinuationProps } from "@/lib/auth-continuation"
 import { safeAuthRedirectPath } from "@/lib/safe-auth-redirect"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
+
+import {
+  EARLY_ACCESS_CONTACT_EMAIL,
+  EARLY_ACCESS_REQUIRED_MESSAGE,
+} from "../../../../shared/early-access.js"
 
 export const Route = createFileRoute("/.auth/$authView")({
   ssr: false,
@@ -361,6 +367,28 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
   )
 }
 
+/**
+ * The page after the early-access gate of hosted ctxpipe refused a sign-up
+ * (CTX-1989): the person is on the waitlist, and an invite link is the way in.
+ * Exported for Storybook.
+ */
+export function EarlyAccessWaitlistPage() {
+  return (
+    <EarlyAccessNotice
+      title="You're on the waitlist"
+      description={EARLY_ACCESS_REQUIRED_MESSAGE}
+    >
+      <p className="type-body text-muted-foreground">
+        Have an invite link? Open it to create your account. Questions?{" "}
+        <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>Contact us</Link>.
+      </p>
+      <p className="type-body">
+        <Link href="/.auth/sign-in">Back to sign in</Link>
+      </p>
+    </EarlyAccessNotice>
+  )
+}
+
 function EmailVerificationSent() {
   return (
     <AuthFrame>
@@ -468,7 +496,7 @@ function AuthViewRoute() {
     return <EmailVerificationSent />
   }
   if (authView === "early-access") {
-    return <EarlyAccessWaitlistNotice />
+    return <EarlyAccessWaitlistPage />
   }
   if (authView === "sign-out") {
     return <SignOutView />

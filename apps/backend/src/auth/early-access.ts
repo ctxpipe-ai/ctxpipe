@@ -3,8 +3,10 @@ import { createPublicKey, type KeyObject, verify } from "node:crypto"
 import type { GenericEndpointContext } from "better-auth"
 import { APIError } from "better-auth/api"
 import { and, eq, gt, sql } from "drizzle-orm"
+import { z } from "zod"
 
 import {
+  EARLY_ACCESS_ORGANIZATION_LIMIT,
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
   EARLY_ACCESS_REQUIRED,
   EARLY_ACCESS_REQUIRED_MESSAGE,
@@ -32,17 +34,11 @@ import { generateObjectId } from "../lib/id.js"
 
 /** The cookie that keeps the invite token from the invite page to the sign-up, also through the OAuth round trip. */
 export const INVITE_COOKIE = "ctxpipe_early_access_invite"
-/** Better Auth's endpoints, the only ones that read the cookie. */
-const INVITE_COOKIE_PATH = "/.auth/api/v1/auth"
-const INVITE_COOKIE_MAX_AGE_S = 60 * 60
-
-/** The UI page that tells a refused person that they are on the waitlist. */
-const WAITLIST_PAGE = "/.auth/early-access"
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/
-/** The CRM makes each invite id as a UUID (version 5, one per person). */
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const ED25519_SIGNATURE_BYTES = 64
+
+/** The signed claims of an invite. The CRM makes each id as a UUID (version 5, one per person). */
+const inviteClaims = z.object({ id: z.uuid(), exp: z.number() })
 
 /**
  * The public keys of `EARLY_ACCESS_INVITE_PUBLIC_KEYS`, or undefined when the
@@ -89,24 +85,22 @@ export function readInviteToken(
   )
     return { ok: false, reason: "invalid" }
   const signatureBytes = Buffer.from(signature, "base64url")
-  if (signatureBytes.length !== ED25519_SIGNATURE_BYTES)
-    return { ok: false, reason: "invalid" }
+  // An Ed25519 signature has 64 bytes.
+  if (signatureBytes.length !== 64) return { ok: false, reason: "invalid" }
   const signed = Buffer.from(`v1.${payload}`, "ascii")
   if (!keys.some((key) => verify(null, signed, key, signatureBytes)))
     return { ok: false, reason: "invalid" }
-  let claims: unknown
+  let json: unknown
   try {
-    claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))
+    json = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))
   } catch {
     return { ok: false, reason: "invalid" }
   }
-  const { id, exp } = (claims ?? {}) as { id?: unknown; exp?: unknown }
-  if (typeof id !== "string" || !UUID.test(id))
-    return { ok: false, reason: "invalid" }
-  if (typeof exp !== "number" || !Number.isFinite(exp))
-    return { ok: false, reason: "invalid" }
-  if (exp * 1000 <= now.getTime()) return { ok: false, reason: "expired" }
-  return { ok: true, inviteId: id }
+  const claims = inviteClaims.safeParse(json)
+  if (!claims.success) return { ok: false, reason: "invalid" }
+  if (claims.data.exp * 1000 <= now.getTime())
+    return { ok: false, reason: "expired" }
+  return { ok: true, inviteId: claims.data.id }
 }
 
 async function inviteRedeemed(inviteId: string): Promise<boolean> {
@@ -184,7 +178,9 @@ export function earlyAccessUserCreateBefore(keys: KeyObject[]) {
     if (await hasPendingInvitation(user.email)) return undefined
     await addToWaitlist(user.email, user.name ?? undefined)
     if (ctx?.path?.startsWith("/callback/"))
-      throw ctx.redirect(new URL(WAITLIST_PAGE, ctx.context.baseURL).href)
+      throw ctx.redirect(
+        new URL("/.auth/early-access", ctx.context.baseURL).href,
+      )
     throw refusal()
   }
 }
@@ -238,7 +234,7 @@ export async function limitOrganizationsPerUser(userId: string): Promise<void> {
   )
   if (owned === 0) return
   throw new APIError("FORBIDDEN", {
-    code: "EARLY_ACCESS_ORGANIZATION_LIMIT",
+    code: EARLY_ACCESS_ORGANIZATION_LIMIT,
     message: EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
   })
 }
@@ -255,8 +251,9 @@ export async function checkInvitePage(
   if (!keys || !(await usableInvite(token, keys))) return { valid: false }
   const attributes = [
     `${INVITE_COOKIE}=${token}`,
-    `Path=${INVITE_COOKIE_PATH}`,
-    `Max-Age=${INVITE_COOKIE_MAX_AGE_S}`,
+    // Better Auth's endpoints are the only ones that read it.
+    "Path=/.auth/api/v1/auth",
+    "Max-Age=3600",
     "HttpOnly",
     // Lax: the browser sends it on the OAuth provider's redirect back.
     "SameSite=Lax",

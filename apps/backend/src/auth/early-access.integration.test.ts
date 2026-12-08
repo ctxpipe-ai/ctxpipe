@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomUUID, sign } from "node:crypto"
+import { generateKeyPairSync, randomUUID } from "node:crypto"
 
 import { eq, inArray, like, sql } from "drizzle-orm"
 import { Hono } from "hono"
@@ -14,6 +14,7 @@ import {
   vi,
 } from "vitest"
 
+import { signInviteToken, spkiBase64 } from "../../test/invite-token.js"
 import { useMswServer } from "../../test/msw.js"
 import type { AppEnv } from "../app/env.js"
 import { parseEnv } from "../config/env.js"
@@ -42,20 +43,15 @@ const inviteIds: string[] = []
 
 // Each run makes its own key pair: no private key is in the repo.
 const crm = generateKeyPairSync("ed25519")
-const publicKey = crm.publicKey
-  .export({ format: "der", type: "spki" })
-  .toString("base64")
+const publicKey = spkiBase64(crm.publicKey)
 
 function inviteToken(exp = Date.now() / 1000 + 30 * 86_400) {
   const id = randomUUID()
   inviteIds.push(id)
-  const payload = Buffer.from(JSON.stringify({ id, exp })).toString("base64url")
-  const signature = sign(
-    null,
-    Buffer.from(`v1.${payload}`, "ascii"),
-    crm.privateKey,
-  )
-  return { id, token: `v1.${payload}.${signature.toString("base64url")}` }
+  return {
+    id,
+    token: signInviteToken(JSON.stringify({ id, exp }), crm.privateKey),
+  }
 }
 
 let emailCount = 0

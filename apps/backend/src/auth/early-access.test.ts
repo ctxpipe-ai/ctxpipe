@@ -1,16 +1,13 @@
-import { generateKeyPairSync, type KeyObject, sign } from "node:crypto"
+import { generateKeyPairSync, type KeyObject } from "node:crypto"
 
 import { describe, expect, it } from "vitest"
 
+import { signInviteToken, spkiBase64 as spki } from "../../test/invite-token.js"
 import { earlyAccessKeys, readInviteToken } from "./early-access.js"
 
 // Each run makes its own key pairs: no private key is in the repo.
 const crm = generateKeyPairSync("ed25519")
 const other = generateKeyPairSync("ed25519")
-
-function spki(key: KeyObject): string {
-  return key.export({ format: "der", type: "spki" }).toString("base64")
-}
 
 /** A token as the CRM makes it (the contract of CTX-1987). */
 function token(
@@ -18,13 +15,7 @@ function token(
   privateKey: KeyObject = crm.privateKey,
   json = JSON.stringify(claims),
 ): string {
-  const payload = Buffer.from(json).toString("base64url")
-  const signature = sign(
-    null,
-    Buffer.from(`v1.${payload}`, "ascii"),
-    privateKey,
-  )
-  return `v1.${payload}.${signature.toString("base64url")}`
+  return signInviteToken(json, privateKey)
 }
 
 // Invite ids are UUIDs; the CRM makes version 5 ones.

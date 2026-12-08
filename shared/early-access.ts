@@ -11,6 +11,9 @@ export const EARLY_ACCESS_REQUIRED = "EARLY_ACCESS_REQUIRED"
 export const EARLY_ACCESS_REQUIRED_MESSAGE =
   "ctxpipe is in early access. You are on the waitlist, and we will email you an invite."
 
+/** The error code when a user who owns an organization creates another one. */
+export const EARLY_ACCESS_ORGANIZATION_LIMIT = "EARLY_ACCESS_ORGANIZATION_LIMIT"
+
 /** The message when a user who owns an organization creates another one. */
 export const EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE =
   "While we're in early access, each account can create one organization. Contact us if you need another."

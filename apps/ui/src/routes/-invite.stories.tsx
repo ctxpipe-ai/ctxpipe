@@ -1,5 +1,5 @@
 import { delay, HttpResponse, http } from "msw"
-import { expect, within } from "storybook/test"
+import { expect, waitFor, within } from "storybook/test"
 
 import {
   organizationListEmptyHandler,
@@ -22,11 +22,12 @@ const meta = preview.meta({
   tags: ["page"],
   render: () => <InvitePage token={token} />,
   beforeEach: ({ msw }) => {
+    msw.use(...signedInHandlers)
+    // These come after the handlers of the signed-in user, so they win: the
+    // person is signed out, and hosted ctxpipe offers GitHub and Google.
     msw.use(
-      ...signedInHandlers,
       sessionSignedOutHandler,
       organizationListEmptyHandler,
-      // Hosted ctxpipe offers GitHub and Google.
       http.get("*/.auth/api/config", () =>
         HttpResponse.json({ providers: ["github", "google"] }),
       ),
@@ -55,8 +56,10 @@ export const Valid = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(await canvas.findByText("You're invited")).toBeVisible()
-    await expect(canvas.getByRole("button", { name: /GitHub/ })).toBeVisible()
+    await waitFor(() =>
+      expect(canvas.getByRole("button", { name: /GitHub/ })).toBeVisible(),
+    )
+    await expect(canvas.getByText("You're invited")).toBeVisible()
     await expect(canvas.getByRole("button", { name: /Google/ })).toBeVisible()
     await expect(canvas.getByLabelText("Email")).toBeVisible()
   },
@@ -73,9 +76,9 @@ export const NoLongerValid = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      await canvas.findByText("This invite is no longer valid"),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(canvas.getByText("This invite is no longer valid")).toBeVisible(),
+    )
     await expect(
       canvas.getByRole("link", { name: "Contact us" }),
     ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))
@@ -111,12 +114,12 @@ export const CheckFailed = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      await canvas.findByText(
-        "We could not check your invite",
-        {},
-        { timeout: 5000 },
-      ),
-    ).toBeVisible()
+    await waitFor(
+      () =>
+        expect(
+          canvas.getByText("We could not check your invite"),
+        ).toBeVisible(),
+      { timeout: 5000 },
+    )
   },
 })

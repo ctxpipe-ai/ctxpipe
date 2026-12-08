@@ -168,7 +168,9 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
         }}
         // better-auth-ui sends every sign-in failure as an error toast. A
         // sign-up that the early-access gate refused goes to the waitlist
-        // page, as a refused GitHub or Google sign-up does.
+        // page, as a refused GitHub or Google sign-up does. The toast gets
+        // only the text, so it matches the text that the backend sends from
+        // the same shared constant.
         toast={({ variant = "default", message }) => {
           if (message === EARLY_ACCESS_REQUIRED_MESSAGE)
             window.location.assign("/.auth/early-access")

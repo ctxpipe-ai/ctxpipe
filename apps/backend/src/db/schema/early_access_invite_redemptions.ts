@@ -6,6 +6,9 @@ import { pgTable, text, timestamp } from "drizzle-orm/pg-core"
  * with one invite, one insert wins. The gate writes the row before Better
  * Auth writes the user, with the id that the user gets, so `user_id` has no
  * foreign key. The row stays when the user is deleted: the invite stays used.
+ * Like `crm_intake_outbox`, it holds no organization data: the gate reads and
+ * writes it with the system connection, before any user or organization
+ * exists.
  */
 export const earlyAccessInviteRedemptions = pgTable(
   "early_access_invite_redemptions",
