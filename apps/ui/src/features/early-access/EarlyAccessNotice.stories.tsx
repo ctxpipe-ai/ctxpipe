@@ -18,8 +18,8 @@ const meta = preview.meta({
  * gate refused a sign-up with email, GitHub or Google without an invite. The
  * page says that ctxpipe is in early access and that a new address is on the
  * waitlist, in words that also fit an address that already has an account.
- * Below it are the next steps, and the action is Sign in, for a person who
- * already has an account.
+ * Below it are the next steps, and a Sign in link for a person who already
+ * has an account.
  */
 export const OnTheWaitlist = meta.story({
   render: () => <EarlyAccessWaitlistPage />,

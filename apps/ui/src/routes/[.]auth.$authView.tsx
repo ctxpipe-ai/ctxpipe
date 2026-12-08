@@ -369,7 +369,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
  * (CTX-1989): a new address is on the waitlist, and an invite link is the way
  * in. An email sign-up with an address that has an account comes here too,
  * and gets the same text, so that nobody learns which addresses have one: the
- * text fits both, and "Already have an account?" with Sign in is the action.
+ * text fits both, and the last group is "Already have an account? Sign in".
  * Exported for Storybook.
  */
 export function EarlyAccessWaitlistPage() {
@@ -378,25 +378,16 @@ export function EarlyAccessWaitlistPage() {
       title="ctxpipe is in early access"
       description="New accounts need an invite. If you don't have an account yet, you're on the waitlist, and we'll email you an invite."
     >
-      <div className="grid gap-related type-body text-pretty text-muted-foreground">
+      <div className="grid gap-related type-body text-muted-foreground">
         <p>Have an invite link? Open it to create your account.</p>
         <p>
           Questions?{" "}
           <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>Contact us</Link>.
         </p>
       </div>
-      <div className="grid gap-related">
-        <p className="type-body text-muted-foreground">
-          Already have an account?
-        </p>
-        <Button
-          variant="secondary"
-          className="w-full rounded-md"
-          href="/.auth/sign-in"
-        >
-          Sign in
-        </Button>
-      </div>
+      <p className="type-body text-muted-foreground">
+        Already have an account? <Link href="/.auth/sign-in">Sign in</Link>
+      </p>
     </EarlyAccessNotice>
   )
 }
@@ -554,7 +545,7 @@ function AuthViewRoute() {
             redirectTo={continuation?.redirectTo ?? "/onboarding"}
             // The verification link sent at sign-up returns here too.
             callbackURL={continuation?.redirectTo}
-            className={showBranding ? authLogoCardPaddingTop : undefined}
+            className={showBranding ? authLogoCardPaddingTop : "pt-8"}
             classNames={betterAuthAuthViewClassNames}
             localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
           />

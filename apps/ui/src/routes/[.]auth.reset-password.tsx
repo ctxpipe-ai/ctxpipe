@@ -13,6 +13,7 @@ export function ResetPasswordPage() {
     <main className="mx-auto max-w-md px-6 py-16 text-zinc-100">
       <AuthView
         pathname="reset-password"
+        className="pt-8"
         classNames={betterAuthAuthViewClassNames}
       />
     </main>

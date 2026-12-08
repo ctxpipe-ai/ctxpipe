@@ -13,31 +13,25 @@ export function Logo(props: ImgHTMLAttributes<HTMLImageElement>) {
 }
 
 /**
- * The large logo at the top center of an auth card. `top-3` puts the ink of
- * the logo 24 px below the top edge of the card, the padding of its sides.
- * Give the card `authLogoCardPaddingTop`, so that its text starts below the
- * logo. With `onboarding`, `top-4.5` puts the ink 32 px below the top edge,
- * for the padding of an onboarding card.
+ * The large logo at the top center of an auth card. `top-4.5` puts the ink of
+ * the logo 32 px below the top edge of the card, the padding of its sides
+ * (the padding of an onboarding surface). Give the card
+ * `authLogoCardPaddingTop`, so that its text starts below the logo.
  */
-export function AuthLogoBadge(props: { onboarding?: boolean }) {
+export function AuthLogoBadge() {
   return (
-    <div
-      className={cn(
-        "pointer-events-none absolute left-1/2 z-10 -translate-x-1/2",
-        props.onboarding ? "top-4.5" : "top-3",
-      )}
-    >
+    <div className="pointer-events-none absolute top-4.5 left-1/2 z-10 -translate-x-1/2">
       <Logo alt="ctxpipe" className="h-16 w-16 select-none" draggable={false} />
     </div>
   )
 }
 
 /**
- * The top padding of a card under `AuthLogoBadge`: the logo and the 24 px
- * inset below it. Change it with the `top-3` of the badge. `AuthLogoCard`
+ * The top padding of a card under `AuthLogoBadge`: the logo and the 32 px
+ * below its ink. Change it with the `top-4.5` of the badge. `AuthLogoCard`
  * uses it; a Better Auth `AuthView` under the badge takes it as its class.
  */
-export const authLogoCardPaddingTop = "pt-21"
+export const authLogoCardPaddingTop = "pt-25"
 
 /**
  * The dark page of an auth step, as on the sign-in page: one column at the top
@@ -55,23 +49,19 @@ export function AuthFrame(props: { children: ReactNode }) {
 /**
  * An auth card with the large logo at its top center, such as the device
  * approval or the invitation card. The text starts below the logo, and the
- * card has the 24 px padding on each side. An `onboarding` card has the 32 px
- * padding of an onboarding surface, and 32 px between the logo and its text.
+ * card has the 32 px padding of an onboarding surface on each side.
  */
 export function AuthLogoCard(props: {
   children: ReactNode
   className?: string
-  onboarding?: boolean
 }) {
   return (
     <div className="relative mx-auto w-full max-w-sm">
-      <AuthLogoBadge onboarding={props.onboarding} />
+      <AuthLogoBadge />
       <div
         className={cn(
-          "ctx-border ctx-surface shadow-none",
-          props.onboarding
-            ? "px-8 pt-25 pb-8"
-            : ["px-6 pb-6", authLogoCardPaddingTop],
+          "ctx-border ctx-surface px-8 pb-8 shadow-none",
+          authLogoCardPaddingTop,
           props.className,
         )}
       >
