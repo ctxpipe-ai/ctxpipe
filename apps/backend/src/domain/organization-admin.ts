@@ -164,16 +164,23 @@ export async function deleteOrganization(
   await getOrgAdapter(context).deleteOrganization(organizationId)
 }
 
+/** The organizations of a user, as a delete of the user treats them. */
+type UserDeletionPlan = {
+  /** Each organization where the user is the only member: it is deleted. */
+  soleMemberOrganizationIds: string[]
+  /** Each organization with other members: it stays. */
+  sharedOrganizationIds: string[]
+}
+
 /**
- * The organizations of the user, with the member rows of each locked:
- * `soleMember` holds each organization where the user is the only member,
- * `shared` each other one. Refuses when the user is the only owner of a
- * shared organization: it must keep an owner.
+ * The organizations of the user, with the member rows of each locked.
+ * Refuses when the user is the only owner of a shared organization: it must
+ * keep an owner.
  */
 async function organizationsOfUser(
   db: Db,
   userId: string,
-): Promise<{ soleMember: string[]; shared: string[] }> {
+): Promise<UserDeletionPlan> {
   const rows = await db
     .select({
       organizationId: members.organizationId,
@@ -191,15 +198,15 @@ async function organizationsOfUser(
       ),
     )
     .for("update")
-  const soleMember: string[] = []
-  const shared: string[] = []
+  const soleMemberOrganizationIds: string[] = []
+  const sharedOrganizationIds: string[] = []
   for (const organizationId of new Set(rows.map((row) => row.organizationId))) {
     const ofOrganization = rows.filter(
       (row) => row.organizationId === organizationId,
     )
     const others = ofOrganization.filter((row) => row.userId !== userId)
     if (others.length === 0) {
-      soleMember.push(organizationId)
+      soleMemberOrganizationIds.push(organizationId)
       continue
     }
     const isOwner = ofOrganization.some(
@@ -209,9 +216,9 @@ async function organizationsOfUser(
       throw new AdminRefusal(
         `User ${userId} is the only owner of organization ${organizationId}`,
       )
-    shared.push(organizationId)
+    sharedOrganizationIds.push(organizationId)
   }
-  return { soleMember, shared }
+  return { soleMemberOrganizationIds, sharedOrganizationIds }
 }
 
 /**
@@ -221,7 +228,7 @@ async function organizationsOfUser(
  */
 export async function planUserDeletion(
   userId: string,
-): Promise<{ soleMember: string[]; shared: string[] } | null> {
+): Promise<UserDeletionPlan | null> {
   return getSystemDb().transaction(async (tx) => {
     const [user] = await tx
       .select({ id: users.id })
@@ -233,8 +240,9 @@ export async function planUserDeletion(
 
 /**
  * Delete the user after {@link planUserDeletion} and the purge of each
- * organization where the user was the only member. The delete of the user
- * row cascades to the sessions, the accounts, the memberships, the passkeys,
+ * organization where the user was the only member. First the workspace
+ * preferences of the user in each shared organization (a tenant row, so not
+ * in the transaction of the user row). The delete of the user row cascades to the sessions, the accounts, the memberships, the passkeys,
  * the OAuth tokens and the other rows that reference the user. No foreign key
  * holds the personal API keys and the device logins, so they go first. An
  * organization API key that the user made is disabled, not deleted: the
@@ -267,10 +275,10 @@ export async function deleteUser(
     if (!user) return { disabledOrgApiKeys: 0 }
     // A member can leave or join after the plan. The user must not leave an
     // organization with no member or with no owner.
-    const { soleMember } = await organizationsOfUser(tx, userId)
-    if (soleMember.length > 0)
+    const { soleMemberOrganizationIds } = await organizationsOfUser(tx, userId)
+    if (soleMemberOrganizationIds.length > 0)
       throw new AdminRefusal(
-        `User ${userId} is now the only member of organization ${soleMember[0]}`,
+        `User ${userId} is now the only member of organization ${soleMemberOrganizationIds[0]}`,
       )
     const disabledOrgApiKeys = await disableOrgApiKeysMadeBy(tx, userId)
     await tx

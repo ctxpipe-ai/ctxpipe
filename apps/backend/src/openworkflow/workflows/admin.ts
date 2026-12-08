@@ -190,17 +190,17 @@ export const adminDeleteUser = defineAdminWorkflow(
     // crash.
     const plan = await run("find", () => planUserDeletion(userId))
     if (!plan) throw new AdminRefusal(`User ${userId} not found`)
-    for (const organizationId of plan.soleMember)
+    for (const organizationId of plan.soleMemberOrganizationIds)
       await run(`delete-organization-${organizationId}`, () =>
         deleteOrganization(organizationId),
       )
     const { disabledOrgApiKeys } = await run("delete", () =>
-      deleteUser(userId, plan.shared),
+      deleteUser(userId, plan.sharedOrganizationIds),
     )
     return {
       ok: true as const,
       userId,
-      deletedOrganizationIds: plan.soleMember,
+      deletedOrganizationIds: plan.soleMemberOrganizationIds,
       disabledOrgApiKeys,
     }
   },
