@@ -189,11 +189,15 @@ export const adminDeleteUser = defineAdminWorkflow(
   async ({ userId }, run) => {
     // Its own step: the purge list stays the same when a run goes on after a
     // crash.
-    const plan = await run("fence", () => fenceUserDeletion(userId))
-    if (!plan) throw new AdminRefusal(`User ${userId} not found`)
-    for (const organizationId of plan.soleMemberOrganizationIds)
+    const deletedOrganizationIds = await run("fence", () =>
+      fenceUserDeletion(userId),
+    )
+    if (!deletedOrganizationIds)
+      throw new AdminRefusal(`User ${userId} not found`)
+    for (const organizationId of deletedOrganizationIds)
       await run(`delete-organization-${organizationId}`, async () => {
-        // Gone: a run that goes on after a crash.
+        // After a crash, the run can find that this step deleted the
+        // organization already.
         if (await organizationExists(organizationId))
           await deleteOrganization(organizationId)
       })
@@ -201,7 +205,7 @@ export const adminDeleteUser = defineAdminWorkflow(
     return {
       ok: true as const,
       userId,
-      deletedOrganizationIds: plan.soleMemberOrganizationIds,
+      deletedOrganizationIds,
     }
   },
 )

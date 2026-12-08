@@ -102,11 +102,11 @@ async function lockUserDeletionPlan(
  * 3. It marks each organization where the user is the only member
  *    (`organization_deletions`). Then nobody can join such an organization.
  *
- * Null: no such user.
+ * It returns these organizations. Null: no such user.
  */
 export async function fenceUserDeletion(
   userId: string,
-): Promise<UserDeletionPlan | null> {
+): Promise<string[] | null> {
   return getSystemDb().transaction(async (tx) => {
     const [user] = await tx
       .select({ id: users.id })
@@ -128,7 +128,7 @@ export async function fenceUserDeletion(
           })),
         )
         .onConflictDoNothing()
-    return plan
+    return plan.soleMemberOrganizationIds
   })
 }
 
@@ -136,30 +136,47 @@ export async function fenceUserDeletion(
  * The last part of a delete of the user, after the delete of each
  * organization where the user was the only member.
  *
- * 1. In one transaction that locks the user row, it deletes the rows that no
+ * 1. It deletes the workspace preferences of the user in each organization
+ *    of the user. These are tenant rows, so they are not in the transaction
+ *    of the user row. The ban of the fence stops the user from joining an
+ *    organization, so a run after a crash finds the same organizations or
+ *    fewer.
+ * 2. In one transaction that locks the user row, it deletes the rows that no
  *    foreign key holds: the personal API keys, the organization API keys that
  *    the user made, the device logins, and the pending invitations to the
  *    email of the user. Then it deletes the user row. Its foreign keys delete
  *    the sessions, the accounts, the memberships, the passkeys and the OAuth
  *    tokens.
- * 2. It deletes the workspace preferences of the user in each shared
- *    organization of the plan that the transaction read. These are tenant
- *    rows, so they are not in that transaction.
  *
- * Each part can run again after a crash.
+ * Each part can run again after a crash. A refusal of the second part keeps
+ * the user, banned and with no workspace preferences.
  */
 export async function deleteUser(userId: string): Promise<void> {
-  const sharedOrganizationIds = await getSystemDb().transaction(async (tx) => {
+  const memberships = await getSystemDb()
+    .select({ organizationId: members.organizationId })
+    .from(members)
+    .where(eq(members.userId, userId))
+  for (const { organizationId } of memberships)
+    await withOrgDbContext(organizationId, (db) =>
+      db
+        .delete(orgMemberPreferences)
+        .where(
+          and(
+            eq(orgMemberPreferences.orgId, organizationId),
+            eq(orgMemberPreferences.userId, userId),
+          ),
+        ),
+    )
+  await getSystemDb().transaction(async (tx) => {
     const [user] = await tx
       .select({ email: users.email })
       .from(users)
       .where(eq(users.id, userId))
       .for("update")
-    if (!user) return []
+    if (!user) return
     // A member can leave a shared organization during the delete. The user
     // must not leave an organization with no member or with no owner.
-    const { soleMemberOrganizationIds, sharedOrganizationIds } =
-      await lockUserDeletionPlan(tx, userId)
+    const { soleMemberOrganizationIds } = await lockUserDeletionPlan(tx, userId)
     if (soleMemberOrganizationIds.length > 0)
       throw new AdminRefusal(
         `User ${userId} is now the only member of organization ${soleMemberOrganizationIds[0]}`,
@@ -184,17 +201,5 @@ export async function deleteUser(userId: string): Promise<void> {
         ),
       )
     await tx.delete(users).where(eq(users.id, userId))
-    return sharedOrganizationIds
   })
-  for (const organizationId of sharedOrganizationIds)
-    await withOrgDbContext(organizationId, (db) =>
-      db
-        .delete(orgMemberPreferences)
-        .where(
-          and(
-            eq(orgMemberPreferences.orgId, organizationId),
-            eq(orgMemberPreferences.userId, userId),
-          ),
-        ),
-    )
 }

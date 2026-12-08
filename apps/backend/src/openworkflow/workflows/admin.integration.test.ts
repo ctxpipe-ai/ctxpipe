@@ -585,6 +585,26 @@ describe("admin.delete-user", () => {
         .where(eq(invitations.id, invitationId))
     ).length > 0
 
+  /** The organizations and the user that a test made. */
+  async function removeTestRows(organizationIds: string[], userId: string) {
+    await getSystemDb()
+      .delete(organizations)
+      .where(inArray(organizations.id, organizationIds))
+    await getSystemDb().delete(users).where(eq(users.id, userId))
+  }
+
+  /**
+   * True when a session waits for a lock in a query of `members`. A row lock
+   * waits for the transaction that holds it, so `pg_locks` names no table.
+   */
+  async function waitsForMemberLock(): Promise<boolean> {
+    const { rows } = await getSystemDb().execute<{ waiting: number }>(
+      sql`select count(*)::int as waiting from pg_stat_activity
+              where wait_event_type = 'Lock' and query like '%from "members"%'`,
+    )
+    return (rows[0]?.waiting ?? 0) > 0
+  }
+
   it("refuses a user that does not exist", async () => {
     await expect(
       runAsConsole("admin.delete-user", request({ userId: "user_unknown" })),
@@ -660,10 +680,7 @@ describe("admin.delete-user", () => {
     const userId = await insertUser()
     const organizationId = await insertOrganization([[userId, "owner"]])
     try {
-      expect(await fenceUserDeletion(userId)).toEqual({
-        soleMemberOrganizationIds: [organizationId],
-        sharedOrganizationIds: [],
-      })
+      expect(await fenceUserDeletion(userId)).toEqual([organizationId])
       expect(await isBanned(userId)).toBe(true)
       expect(await remains(userId)).toMatchObject({ sessions: [] })
       // A join after the fence, as an invitation accepted late: the
@@ -684,10 +701,7 @@ describe("admin.delete-user", () => {
         }),
       })
     } finally {
-      await getSystemDb()
-        .delete(organizations)
-        .where(eq(organizations.id, organizationId))
-      await getSystemDb().delete(users).where(eq(users.id, userId))
+      await removeTestRows([organizationId], userId)
     }
   })
 
@@ -709,8 +723,11 @@ describe("admin.delete-user", () => {
           () => "deleted",
           (error: unknown) => error,
         )
-        // The delete waits for the lock of the member rows.
-        await new Promise((resolve) => setTimeout(resolve, 300))
+        // Go on when the delete waits for the lock of the member rows.
+        for (let poll = 0; !(await waitsForMemberLock()); poll++) {
+          if (poll > 100) throw new Error("the delete never waited")
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
         await tx
           .update(members)
           .set({ role: "member" })
@@ -727,10 +744,7 @@ describe("admin.delete-user", () => {
       })
       expect(await remains(userId)).toMatchObject({ users: [userId] })
     } finally {
-      await getSystemDb()
-        .delete(organizations)
-        .where(eq(organizations.id, organizationId))
-      await getSystemDb().delete(users).where(eq(users.id, userId))
+      await removeTestRows([organizationId], userId)
     }
   })
 
@@ -749,12 +763,7 @@ describe("admin.delete-user", () => {
       expect(await organizationExists(soleOrganizationId)).toBe(true)
       expect(await isBanned(userId)).toBe(false)
     } finally {
-      await getSystemDb()
-        .delete(organizations)
-        .where(
-          inArray(organizations.id, [soleOrganizationId, sharedOrganizationId]),
-        )
-      await getSystemDb().delete(users).where(eq(users.id, userId))
+      await removeTestRows([soleOrganizationId, sharedOrganizationId], userId)
     }
   })
 })

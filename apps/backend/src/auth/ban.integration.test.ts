@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm"
 import { evlog } from "evlog/hono"
 import { Hono } from "hono"
 import { contextStorage } from "hono/context-storage"
+import type { Workflow } from "openworkflow"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
@@ -22,6 +23,7 @@ import {
   users,
 } from "../db/schema/auth.js"
 import { userTokenCutoffs } from "../db/schema/user_token_cutoffs.js"
+import type { AdminRequest } from "../domain/admin-request.js"
 import { generateObjectId } from "../lib/id.js"
 import {
   adminBanUser,
@@ -78,18 +80,17 @@ function createApp() {
 }
 
 /** Run an operator job in the test process, each step at once. */
-function runAdminJob(
-  job: typeof adminBanUser | typeof adminDeleteUser,
-  params: Record<string, unknown>,
+function runAdminJob<I extends AdminRequest & { params: unknown }, O, R>(
+  job: Workflow<I, O, R>,
+  params: I["params"],
 ) {
   return job.fn({
-    // The job checks its input with its own schema.
     input: {
       requestId: randomUUID(),
       requestedBy: { kind: "operator", email: "operator@example.com" },
       approvedBy: "approver@example.com",
       params,
-    } as never,
+    } satisfies AdminRequest & { params: I["params"] } as I,
     step: { run: (_: unknown, work: () => unknown) => work() } as never,
     version: null,
     run: { id: `run_${randomUUID()}` } as never,
