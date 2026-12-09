@@ -13,11 +13,11 @@ import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link } from "@/components/ui/Link"
 import { SkeletonLine, useSkeletonHold } from "@/components/ui/Skeleton"
+import { AuthNotice } from "@/features/auth/AuthNotice"
 import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
 } from "@/features/auth/betterAuthShellClassNames"
-import { EarlyAccessNotice } from "@/features/early-access/EarlyAccessNotice"
 import { useInviteLinkEmail } from "@/features/early-access/invite-link-email"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
@@ -109,7 +109,7 @@ export function InvitePage({ token }: { token: string }) {
   }
   if (!invite.data.valid) {
     return (
-      <EarlyAccessNotice
+      <AuthNotice
         title="This invite is no longer valid"
         description="The link has expired or was already used. Ask us for a new one."
       >
@@ -123,7 +123,7 @@ export function InvitePage({ token }: { token: string }) {
         <p className="type-body text-muted-foreground">
           Already have an account? <Link href="/.auth/sign-in">Sign in</Link>
         </p>
-      </EarlyAccessNotice>
+      </AuthNotice>
     )
   }
 
