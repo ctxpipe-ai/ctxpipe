@@ -1,6 +1,6 @@
 import { AuthView } from "@daveyplate/better-auth-ui"
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, useRouterState } from "@tanstack/react-router"
 import type { FormEvent } from "react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
@@ -394,28 +394,62 @@ export function EarlyAccessWaitlistPage() {
   )
 }
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /**
+     * The address of an email sign-up, for the "Check your email" page.
+     * Only the history state holds it: never the URL, storage or telemetry.
+     */
+    verificationEmail?: string
+  }
+}
+
 /**
- * The page after an email sign-up: the verification link is in the inbox.
- * Its text is left-aligned, because the copy is longer than two lines.
+ * The page after an email sign-up: the link is in the inbox. The sign-up
+ * gives the address in the history state; a page opened in some other way
+ * does not know it, and its text has no address. A sign-up with an address
+ * that has an account comes here too, so the text fits that email as well.
+ * Each group has at most two lines, so the text is centered.
  * Exported for Storybook.
  */
 export function EmailVerificationSent() {
+  const email = useRouterState({
+    select: (state) => state.location.state.verificationEmail,
+  })
   return (
     <AuthFrame>
       <AuthLogoCard>
-        <TitleBlock
-          size="section"
-          title="Email verification sent"
-          description="Check your email inbox and click the verification link to continue. It works for one hour; if it has expired or never arrived, sign in and we will send a new one."
-        />
-        <p className="mt-related type-body">
-          <Link
-            // Same redirectTo as the sign-up, so a new link returns there too.
-            href={`/.auth/sign-in${window.location.search}`}
-          >
-            Back to sign in
-          </Link>
-        </p>
+        <div className="grid gap-group text-center">
+          <TitleBlock
+            size="section"
+            className="justify-center"
+            title="Check your email"
+            description={
+              email ? (
+                <>
+                  We sent a link to{" "}
+                  <span className="block font-medium wrap-anywhere text-foreground">
+                    {email}
+                  </span>
+                </>
+              ) : (
+                "We sent a link to your email address."
+              )
+            }
+          />
+          <p className="type-meta text-balance text-muted-foreground">
+            The link works for one hour. No email? Look in your spam folder, or
+            sign in to get a new link.
+          </p>
+          <p className="type-body">
+            <Link
+              // Same redirectTo as the sign-up, so a new link returns there too.
+              href={`/.auth/sign-in${window.location.search}`}
+            >
+              Back to sign in
+            </Link>
+          </p>
+        </div>
       </AuthLogoCard>
     </AuthFrame>
   )
@@ -474,6 +508,15 @@ function SignOutView() {
 
 function AuthViewRoute() {
   const { authView } = Route.useParams()
+  return <AuthViewPage authView={authView} />
+}
+
+/**
+ * The page of one auth view (`/.auth/<authView>`): sign-in, sign-up, the
+ * pages after a sign-up, sign-out and invitations.
+ * Exported for Storybook, which has no route params.
+ */
+export function AuthViewPage({ authView }: { authView: string }) {
   const { isPending: socialPending } = useGetAuthConfig()
   const continuation =
     typeof window === "undefined"

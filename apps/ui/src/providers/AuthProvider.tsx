@@ -19,11 +19,11 @@ import { EARLY_ACCESS_REQUIRED_MESSAGE } from "../../../../shared/early-access.j
  * redirect to our custom "check your email" view instead, keeping the query
  * (redirectTo) so its sign-in link returns to the same destination.
  * The invite page (/invite/<token>) shows the same sign-up form.
+ * `pathname` is the path of the page that navigates.
  */
-function toEmailVerificationIfSignUp(href: string): string {
+function toEmailVerificationIfSignUp(href: string, pathname: string): string {
   try {
     const url = new URL(href, window.location.origin)
-    const { pathname } = window.location
     if (
       url.pathname === "/.auth/sign-in" &&
       (pathname === "/.auth/sign-up" || pathname.startsWith("/invite/"))
@@ -39,6 +39,9 @@ function toEmailVerificationIfSignUp(href: string): string {
 // Signing in unverified sends a fresh link (sendOnSignIn), so this is a notice.
 const emailNotVerifiedMessage =
   "Verify your email to sign in. We sent a new link to your inbox."
+
+// The toast after an email sign-up. It does not show: the page after it says it.
+const signUpEmailMessage = "Check your email for the link."
 
 function AuthLinkFallback({
   href,
@@ -67,6 +70,9 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
   const isOrganizationSettings = pathSegments[1] === "organization"
 
   const { data: config } = useGetAuthConfig()
+  // At the time of a navigation, not of the render.
+  const currentPathname = () =>
+    router?.state.location.pathname ?? window.location.pathname
 
   // An expired or invalid verification link sends them to its callback with
   // ?error=…, on whichever page that was. Say so once, wherever they land.
@@ -151,10 +157,26 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
         emailVerification
         social={{ providers: config?.providers ?? [] }}
         navigate={(href) => {
-          window.location.href = toEmailVerificationIfSignUp(href)
+          const target = toEmailVerificationIfSignUp(href, currentPathname())
+          if (target === href || !router) {
+            window.location.href = target
+            return
+          }
+          // The "Check your email" page shows the address of the sign-up.
+          // It goes in the history state only, never in the URL or storage.
+          // The library gives no address, so take it from its email field.
+          const email = document.querySelector<HTMLInputElement>(
+            'form input[name="email"]',
+          )?.value
+          void router.navigate({
+            href: target,
+            state: { verificationEmail: email || undefined },
+          })
         }}
         replace={(href) => {
-          window.location.replace(toEmailVerificationIfSignUp(href))
+          window.location.replace(
+            toEmailVerificationIfSignUp(href, currentPathname()),
+          )
         }}
         persistClient={false}
         credentials={{ forgotPassword: true }}
@@ -162,6 +184,7 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
         // "Sign Up".
         localization={{
           EMAIL_NOT_VERIFIED: emailNotVerifiedMessage,
+          SIGN_UP_EMAIL: signUpEmailMessage,
           SIGN_IN: "Sign in",
           SIGN_IN_ACTION: "Sign in",
           SIGN_IN_DESCRIPTION: "Enter your email and password to sign in.",
@@ -176,6 +199,8 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
         toast={({ variant = "default", message }) => {
           if (message === EARLY_ACCESS_REQUIRED_MESSAGE)
             window.location.assign("/.auth/early-access")
+          // The "Check your email" page already says it.
+          else if (message === signUpEmailMessage) return
           else if (message === emailNotVerifiedMessage) toast.info(message)
           else if (variant === "default") toast(message)
           else toast[variant](message)

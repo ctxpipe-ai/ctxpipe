@@ -1,3 +1,4 @@
+import { useRouterState } from "@tanstack/react-router"
 import { delay, HttpResponse, http } from "msw"
 import { Toaster } from "sonner"
 import { expect, userEvent, waitFor, within } from "storybook/test"
@@ -15,7 +16,11 @@ import {
 
 import type { StoryRouteParams } from "../../.storybook/decorators/with-story-route"
 import preview from "../../.storybook/preview"
-import { EmailVerificationSent, InviteAcceptSignUp } from "./[.]auth.$authView"
+import {
+  AuthViewPage,
+  EmailVerificationSent,
+  InviteAcceptSignUp,
+} from "./[.]auth.$authView"
 import { DeviceAuthorizationPage } from "./[.]auth.device"
 import { ResetPasswordPage } from "./[.]auth.reset-password"
 import { OAuthOrganizationSelectionRoutePage } from "./[.]auth.select-organization"
@@ -361,9 +366,10 @@ export const SelectOrganization = meta.story({
 })
 
 /**
- * Page after an email sign-up (`/.auth/email-verification`): the
- * verification link is in the inbox. The page says how long the link works
- * and how to get a new one, with a link back to sign in.
+ * Page after an email sign-up (`/.auth/email-verification`), opened in a way
+ * that gives no address, for example from a new tab: the page says "Check
+ * your email" with no address. A quieter line says how long the link works
+ * and how to get a new one, and the last group is the link back to sign in.
  */
 export const EmailVerificationSentPage = meta.story({
   tags: ["page"],
@@ -379,10 +385,102 @@ export const EmailVerificationSentPage = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(
-      canvas.getByRole("heading", { name: "Email verification sent" }),
+      canvas.getByRole("heading", { name: "Check your email" }),
+    ).toBeVisible()
+    await expect(
+      canvas.getByText("We sent a link to your email address."),
     ).toBeVisible()
     await expect(
       canvas.getByRole("link", { name: "Back to sign in" }),
     ).toHaveAttribute("href", expect.stringMatching(/^\/\.auth\/sign-in/))
+  },
+})
+
+const signUpEmail = "jordan.lee@example.com"
+
+/**
+ * Page after an email sign-up, as the sign-up form opens it: "Check your
+ * email" names the address that the link went to. The sign-up gives the
+ * address in memory (the history state), never in the URL. This is the
+ * common confirmation pattern of sign-up flows: the outcome as the title,
+ * the address, then quieter help and the way back.
+ */
+export const EmailVerificationSentAfterSignUp = meta.story({
+  tags: ["page"],
+  name: "Email verification sent after sign-up",
+  render: function Render() {
+    const authView = useRouterState({
+      select: (state) => state.location.pathname.split("/").at(-1) ?? "",
+    })
+    return <AuthViewPage authView={authView} />
+  },
+  // The toast of a sign-up would show here; the play checks that none does.
+  decorators: [
+    (Story) => (
+      <>
+        <Story />
+        <Toaster richColors position="top-center" />
+      </>
+    ),
+  ],
+  beforeEach: ({ msw }) => {
+    msw.use(
+      // Wins over the signed-in session of the meta: a new person signs up.
+      authConfigHandler,
+      sessionSignedOutHandler,
+      organizationListEmptyHandler,
+      // With email verification on, Better Auth starts no session.
+      http.post("*/.auth/api/v1/auth/sign-up/email", () =>
+        HttpResponse.json({
+          token: null,
+          user: {
+            id: "user_storybook",
+            email: signUpEmail,
+            name: "Jordan Lee",
+            emailVerified: false,
+            createdAt: "2026-12-09T00:00:00.000Z",
+            updatedAt: "2026-12-09T00:00:00.000Z",
+          },
+        }),
+      ),
+    )
+  },
+  parameters: {
+    route: "/.auth/$authView",
+    storyRoute: {
+      pattern: "flat",
+      path: "/.auth/sign-up",
+      alsoAt: ["/.auth/email-verification"],
+    } satisfies StoryRouteParams,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.type(await canvas.findByLabelText("Name"), "Jordan Lee")
+    await userEvent.type(canvas.getByLabelText("Email"), signUpEmail)
+    await userEvent.type(canvas.getByLabelText("Password"), "password-1234")
+    await userEvent.click(
+      canvas.getByRole("button", { name: /create an account|sign up/i }),
+    )
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("heading", { name: "Check your email" }),
+      ).toBeVisible(),
+    )
+    await expect(
+      canvas.getByText(
+        (_, element) =>
+          element?.tagName === "DIV" &&
+          element.textContent === `We sent a link to ${signUpEmail}`,
+      ),
+    ).toBeVisible()
+    // The page says it; the sign-up sends no toast.
+    await expect(
+      within(document.body).queryByText("Check your email for the link."),
+    ).toBeNull()
+    // The address is in memory only, not in the URL.
+    await expect(window.location.href).not.toContain(
+      encodeURIComponent(signUpEmail),
+    )
+    await expect(window.location.href).not.toContain(signUpEmail)
   },
 })
