@@ -24,7 +24,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
   && rm -rf /var/lib/apt/lists/*
 
 # Node 25 and later do not bundle Corepack, so install the pnpm of packageManager with npm.
-RUN npm install --global --allow-scripts=pnpm pnpm@12.24.0
+RUN npm install --global --allow-scripts=pnpm pnpm@12.25.1
 
 ########################################################
 # BUN (repo engines + backend/codesearch dev scripts use `bun`)

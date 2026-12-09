@@ -22,7 +22,7 @@ export const WORKSPACE_CHAT_OPENCODE_PORT = 4096
 export function workspaceChatDockerImage(): string {
   return (
     process.env.SANDBOX_CHAT_IMAGE?.trim() ||
-    "ctxpipe-chat-sandbox:opencode-1.19.5-r1"
+    "ctxpipe-chat-sandbox:opencode-1.19.6-r1"
   )
 }
 

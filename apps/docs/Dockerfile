@@ -2,7 +2,7 @@
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS deps
 WORKDIR /app
 ENV CI=true
-RUN npm install -g --allow-scripts=pnpm pnpm@12.24.0
+RUN npm install -g --allow-scripts=pnpm pnpm@12.25.1
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* ./
 COPY patches patches
 COPY apps/docs/package.json apps/docs/package.json
@@ -19,7 +19,7 @@ COPY apps/docs ./apps/docs
 RUN cd apps/docs && npm run build
 
 # Production stage
-FROM oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a
+FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
 WORKDIR /app
 ENV CI=true
 ENV NODE_ENV=production

@@ -1585,10 +1585,7 @@ async function runDartIndexer(input: {
  * scip-go has no heap flag, so a module stops as a memory-fit failure above
  * the memory of one SCIP indexer.
  *
- * Known limit of scip-go 0.2.7: a run of one module records a call into
- * another module of the repository only in some layouts (kubernetes: yes; the
- * `scip-go-workspace` fixture: no). The definitions are always indexed. One
- * run for all modules does not fit: on kubernetes it needed 4981 MB.
+ * One run for all modules does not fit: on kubernetes it needed 4981 MB.
  */
 async function runGoIndexer(input: {
   orgId: string
