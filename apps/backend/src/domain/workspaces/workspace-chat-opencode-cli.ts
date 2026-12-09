@@ -4,4 +4,4 @@
 // (scripts/checks/lanes.mjs): a change to it runs the whole lane. Put no
 // other code in this file. Then a change to the chat code selects only the
 // tests that run that code.
-export const WORKSPACE_CHAT_OPENCODE_CLI = "opencode-ai@1.19.5" as const
+export const WORKSPACE_CHAT_OPENCODE_CLI = "opencode-ai@1.19.6" as const

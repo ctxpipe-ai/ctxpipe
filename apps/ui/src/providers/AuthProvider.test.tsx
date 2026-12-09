@@ -141,10 +141,19 @@ describe("AuthProvider", () => {
     ["the sign-up page", "/.auth/sign-up"],
     ["an invite link", "/invite/v1.payload.signature"],
   ])(
-    "sends a finished sign-up from %s to the check-your-email page with its destination",
+    "sends a finished sign-up from %s to the check-your-email page with its destination, and the address in the history state only",
     async (_, pathname) => {
       const location = { origin: "http://localhost", pathname, href: "" }
       vi.stubGlobal("window", { location })
+      vi.stubGlobal("document", {
+        querySelector: () => ({ value: "jordan.lee@example.com" }),
+      })
+      const routerNavigate = vi.fn()
+      useRouterMock.mockReturnValue({
+        state: { location: { pathname } },
+        navigate: routerNavigate,
+        invalidate: vi.fn(),
+      })
       const { AuthProvider } = await import("./AuthProvider")
 
       renderToStaticMarkup(
@@ -157,9 +166,11 @@ describe("AuthProvider", () => {
       }
       navigate("/.auth/sign-in?redirectTo=%2F.auth%2Fconsent")
 
-      expect(location.href).toBe(
-        "/.auth/email-verification?redirectTo=%2F.auth%2Fconsent",
-      )
+      expect(routerNavigate).toHaveBeenCalledWith({
+        href: "/.auth/email-verification?redirectTo=%2F.auth%2Fconsent",
+        state: { verificationEmail: "jordan.lee@example.com" },
+      })
+      expect(location.href).toBe("")
       vi.unstubAllGlobals()
     },
   )

@@ -1,6 +1,6 @@
 import { AuthView } from "@daveyplate/better-auth-ui"
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, useRouterState } from "@tanstack/react-router"
 import type { FormEvent } from "react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
@@ -15,8 +15,8 @@ import { Button } from "@/components/ui/Button"
 import { Link } from "@/components/ui/Link"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { TitleBlock } from "@/components/ui/TitleBlock"
 import { acceptInvitationThenRedirect } from "@/features/auth/accept-invitation"
+import { AuthNotice } from "@/features/auth/AuthNotice"
 import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
@@ -32,7 +32,6 @@ import {
 } from "@/features/auth/invite-accept-error"
 import { InviteAcceptErrorNotice } from "@/features/auth/InviteAcceptErrorNotice"
 import { InviteWrongAccountNotice } from "@/features/auth/InviteWrongAccountNotice"
-import { EarlyAccessNotice } from "@/features/early-access/EarlyAccessNotice"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { authClient, useSession } from "@/lib/auth-client"
 import { getAuthContinuationProps } from "@/lib/auth-continuation"
@@ -376,7 +375,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
  */
 export function EarlyAccessWaitlistPage() {
   return (
-    <EarlyAccessNotice
+    <AuthNotice
       title="ctxpipe is in early access"
       description="New accounts need an invite. If you don't have an account yet, you're on the waitlist, and we'll email you an invite."
     >
@@ -390,34 +389,64 @@ export function EarlyAccessWaitlistPage() {
       <p className="type-body text-muted-foreground">
         Already have an account? <Link href="/.auth/sign-in">Sign in</Link>
       </p>
-    </EarlyAccessNotice>
+    </AuthNotice>
   )
 }
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /**
+     * The address of an email sign-up, for the "Check your email" page.
+     * Only the history state holds it: never the URL, storage or telemetry.
+     */
+    verificationEmail?: string
+  }
+}
+
 /**
- * The page after an email sign-up: the verification link is in the inbox.
- * Its text is left-aligned, because the copy is longer than two lines.
+ * The page after an email sign-up: the link is in the inbox. The sign-up
+ * gives the address in the history state; a page opened in some other way
+ * does not know it, and its text has no address. A sign-up with an address
+ * that has an account comes here too, so the text fits that email as well.
+ * Each group has at most two lines, so the text is centered. A very long
+ * address wraps to more lines: it stays readable in full, which matters
+ * more than the line count.
  * Exported for Storybook.
  */
 export function EmailVerificationSent() {
+  const email = useRouterState({
+    select: (state) => state.location.state.verificationEmail,
+  })
   return (
-    <AuthFrame>
-      <AuthLogoCard>
-        <TitleBlock
-          size="section"
-          title="Email verification sent"
-          description="Check your email inbox and click the verification link to continue. It works for one hour; if it has expired or never arrived, sign in and we will send a new one."
-        />
-        <p className="mt-related type-body">
-          <Link
-            // Same redirectTo as the sign-up, so a new link returns there too.
-            href={`/.auth/sign-in${window.location.search}`}
-          >
-            Back to sign in
-          </Link>
-        </p>
-      </AuthLogoCard>
-    </AuthFrame>
+    <AuthNotice
+      align="center"
+      title="Check your email"
+      description={
+        email ? (
+          <>
+            We sent a link to{" "}
+            <span className="block font-medium wrap-anywhere text-foreground">
+              {email}
+            </span>
+          </>
+        ) : (
+          "We sent a link to your email address."
+        )
+      }
+    >
+      <p className="type-meta text-balance text-muted-foreground">
+        The link works for one hour. No email? Look in your spam folder, or sign
+        in to get a new link.
+      </p>
+      <p className="type-body">
+        <Link
+          // Same redirectTo as the sign-up, so a new link returns there too.
+          href={`/.auth/sign-in${window.location.search}`}
+        >
+          Back to sign in
+        </Link>
+      </p>
+    </AuthNotice>
   )
 }
 
@@ -474,6 +503,15 @@ function SignOutView() {
 
 function AuthViewRoute() {
   const { authView } = Route.useParams()
+  return <AuthViewPage authView={authView} />
+}
+
+/**
+ * The page of one auth view (`/.auth/<authView>`): sign-in, sign-up, the
+ * pages after a sign-up, sign-out and invitations.
+ * Exported for Storybook, which has no route params.
+ */
+export function AuthViewPage({ authView }: { authView: string }) {
   const { isPending: socialPending } = useGetAuthConfig()
   const continuation =
     typeof window === "undefined"
