@@ -39,6 +39,9 @@ COPY --from=deps /app/apps/ui/node_modules ./apps/ui/node_modules
 COPY --from=deps /app/apps/backend/node_modules ./apps/backend/node_modules
 COPY apps/ui ./apps/ui
 COPY --from=ui-imports /out/ ./
+# The entry files of the docs changelog: the build reads the date of the newest
+# entry for the "What's new" dot (vite.config.ts). Only the files, not the docs app.
+COPY apps/docs/content/changelog apps/docs/content/changelog
 ARG VITE_PUBLIC_API_URL=http://localhost:3000
 ENV VITE_PUBLIC_API_URL=$VITE_PUBLIC_API_URL
 # Node sets a heap limit of about 2 GB on a Docker Desktop VM with 8 GB of

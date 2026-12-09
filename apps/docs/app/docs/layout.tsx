@@ -1,6 +1,7 @@
 import type * as PageTree from "fumadocs-core/page-tree"
 import type { ReactNode } from "react"
 
+import { changelogEntries } from "@/lib/changelog"
 import { source } from "@/lib/source"
 
 import { DocsModeLayout } from "./components/docs-mode-layout"
@@ -30,7 +31,11 @@ const selfHostingTree = rootOnlyTree(source.pageTree, "Self hosting")
 
 export default function Layout({ children }: { children: ReactNode }) {
   return (
-    <DocsModeLayout docsTree={docsTree} selfHostingTree={selfHostingTree}>
+    <DocsModeLayout
+      docsTree={docsTree}
+      selfHostingTree={selfHostingTree}
+      showChangelog={changelogEntries.length > 0}
+    >
       {children}
     </DocsModeLayout>
   )

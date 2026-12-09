@@ -1,8 +1,12 @@
 import {
+  defineCollections,
   defineConfig,
   defineDocs,
   frontmatterSchema,
 } from "fumadocs-mdx/config"
+import { z } from "zod"
+
+import { rehypeChangelogSections } from "./lib/rehype-changelog-sections"
 
 export const docs = defineDocs({
   dir: "content/docs",
@@ -15,6 +19,24 @@ export const docs = defineDocs({
   },
 })
 
+/**
+ * One file per weekly entry, named after its date. `draft: true` keeps an
+ * entry off the production site, the feed, the sitemap and llms.txt
+ * (lib/changelog.ts).
+ */
+export const changelog = defineCollections({
+  type: "doc",
+  dir: "content/changelog",
+  schema: z.object({
+    title: z.string(),
+    // YAML reads an unquoted 2026-12-10 as a Date.
+    date: z.coerce.date(),
+    summary: z.string(),
+    image: z.string().optional(),
+    draft: z.boolean().default(false),
+  }),
+})
+
 export default defineConfig({
   mdxOptions: {
     rehypeCodeOptions: {
@@ -23,5 +45,7 @@ export default defineConfig({
         dark: "github-dark-dimmed",
       },
     },
+    // It changes only the files under content/changelog.
+    rehypePlugins: (plugins) => [...plugins, rehypeChangelogSections],
   },
 })
