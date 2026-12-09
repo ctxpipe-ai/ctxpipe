@@ -1,7 +1,6 @@
 import { delay, HttpResponse, http } from "msw"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
-import { snapshot } from "@/lib/visual-snapshot"
 import {
   organizationListEmptyHandler,
   sessionSignedOutHandler,
@@ -21,7 +20,7 @@ const inviteCheck = "*/.auth/api/v1/public/early-access-invite"
 // link (CTX-2014). The page reads it from window.location, not from the story
 // router.
 const invitedEmail = "jane.doe+invite@example.com"
-const linkWithEmail = (): string => `#email=${encodeURIComponent(invitedEmail)}`
+const emailFragment = `#email=${encodeURIComponent(invitedEmail)}`
 
 const meta = preview.meta({
   title: "Pages/Invite",
@@ -81,7 +80,7 @@ export const Valid = meta.story({
 export const PrefilledEmail = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(http.post(inviteCheck, () => HttpResponse.json({ valid: true })))
-    window.history.replaceState(null, "", linkWithEmail())
+    window.history.replaceState(null, "", emailFragment)
     return () => window.history.replaceState(null, "", "#")
   },
   play: async ({ canvasElement }) => {
@@ -94,12 +93,15 @@ export const PrefilledEmail = meta.story({
     // The fragment goes; the path and the query of the page stay.
     await expect(window.location.hash).toBe("")
     await expect(window.location.search).toContain("viewMode=story")
-    await snapshot("prefilled")
-    // The person can change the address.
-    await userEvent.clear(canvas.getByLabelText("Email"))
-    await userEvent.type(canvas.getByLabelText("Email"), "other@example.com")
+    // The person can change the address. The play ends on the prefilled
+    // address, so the screenshot shows the state of this story.
+    await userEvent.type(canvas.getByLabelText("Email"), "x")
     await waitFor(() =>
-      expect(canvas.getByLabelText("Email")).toHaveValue("other@example.com"),
+      expect(canvas.getByLabelText("Email")).toHaveValue(`${invitedEmail}x`),
+    )
+    await userEvent.type(canvas.getByLabelText("Email"), "{Backspace}")
+    await waitFor(() =>
+      expect(canvas.getByLabelText("Email")).toHaveValue(invitedEmail),
     )
   },
 })
@@ -113,7 +115,7 @@ export const PrefilledEmail = meta.story({
 export const NoLongerValid = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(http.post(inviteCheck, () => HttpResponse.json({ valid: false })))
-    window.history.replaceState(null, "", linkWithEmail())
+    window.history.replaceState(null, "", emailFragment)
     return () => window.history.replaceState(null, "", "#")
   },
   play: async ({ canvasElement }) => {

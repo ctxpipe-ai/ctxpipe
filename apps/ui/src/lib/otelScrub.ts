@@ -3,9 +3,7 @@
  * reset-password or invitation path segment, or email. The browser OTLP relay
  * (`otelBrowserScrub.ts`) and the server SDK (`serverTelemetry.ts`) use it.
  */
-// An address can be url-encoded (`%40` for `@`), for example in the fragment
-// of an invite link (CTX-2014).
-const EMAIL = /[^\s@]+(?:@|%40)[^\s@]+\.[^\s@]+/g
+const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/g
 const EMBEDDED_URL = /https?:\/\/[^\s<>"']+|\/[^\s<>"']+/g
 
 function redactSecretPath(value: string): string {
@@ -41,7 +39,13 @@ function scrubTelemetryUrl(value: string): string {
 }
 
 export function scrubTelemetryString(value: string): string {
-  return value
-    .replace(EMBEDDED_URL, (part) => scrubTelemetryUrl(part))
-    .replace(EMAIL, "{email}")
+  return (
+    value
+      .replace(EMBEDDED_URL, (part) => scrubTelemetryUrl(part))
+      // An address can be url-encoded, for example in the fragment of an invite
+      // link (CTX-2014). Decode `%40` first: a local part that cannot cross an
+      // `@` keeps the email pattern from backtracking on a run of `%40`.
+      .replace(/%40/gi, "@")
+      .replace(EMAIL, "{email}")
+  )
 }

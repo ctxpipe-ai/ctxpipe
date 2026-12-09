@@ -59,7 +59,8 @@ patchedDependencies:
   '@cosmograph/cosmograph@2.2.1': patches/@cosmograph__cosmograph@2.2.1.patch
   # CTX-2014. AuthView gets an optional `defaultEmail` prop, which it gives to SignUpForm as the first value of its
   # email field. The invite page fills the invited address from the link, and the person can change it. Upstream 3.4.0
-  # has no way to set it. Apply it again on each version bump: `invite.$token.test.tsx` fails without it.
+  # has no way to set it. Apply it again on each version bump: the play of the story Pages/Invite > Prefilled Email
+  # (`apps/ui/src/routes/-invite.stories.tsx`) fails without it.
   '@daveyplate/better-auth-ui@3.4.0': patches/@daveyplate__better-auth-ui@3.4.0.patch
   # Route typing: `const` on the route type of `createRoute` and `openapi`, so a handler that returns
   # a union of statuses (publishWhenNoTurnRuns) checks against each response. Upstream 1.6 infers the

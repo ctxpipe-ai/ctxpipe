@@ -7,8 +7,19 @@ import { z } from "zod"
  * address of the fragment, or null when the fragment has no valid address.
  */
 export function emailFromInviteLinkHash(hash: string): string | null {
-  const email =
-    new URLSearchParams(hash.replace(/^#/, "")).get("email")?.trim() ?? ""
+  const raw = hash
+    .replace(/^#/, "")
+    .split("&")
+    .find((part) => part.startsWith("email="))
+    ?.slice("email=".length)
+  if (!raw) return null
+  let email: string
+  try {
+    // Strict: a malformed percent escape throws, and the value is ignored.
+    email = decodeURIComponent(raw).trim()
+  } catch {
+    return null
+  }
   return z.email().safeParse(email).success ? email : null
 }
 

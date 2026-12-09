@@ -32,6 +32,7 @@ describe("emailFromInviteLinkHash", () => {
 
   it.each([
     ["a broken percent escape", "#email=jane%E0%A4%A"],
+    ["an invalid percent escape before the @", "#email=jane%ZZ%40example.com"],
     ["a value with no @", "#email=x"],
     ["a value with no domain", "#email=jane%40"],
     ["two addresses", "#email=a%40example.com%2Cb%40example.com"],
