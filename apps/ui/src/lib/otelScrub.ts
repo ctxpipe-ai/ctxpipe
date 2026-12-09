@@ -39,7 +39,13 @@ function scrubTelemetryUrl(value: string): string {
 }
 
 export function scrubTelemetryString(value: string): string {
-  return value
-    .replace(EMBEDDED_URL, (part) => scrubTelemetryUrl(part))
-    .replace(EMAIL, "{email}")
+  return (
+    value
+      .replace(EMBEDDED_URL, (part) => scrubTelemetryUrl(part))
+      // An address can be url-encoded, for example in the fragment of an invite
+      // link (CTX-2014). Decode `%40` first: a local part that cannot cross an
+      // `@` keeps the email pattern from backtracking on a run of `%40`.
+      .replace(/%40/gi, "@")
+      .replace(EMAIL, "{email}")
+  )
 }

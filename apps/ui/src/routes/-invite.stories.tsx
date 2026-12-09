@@ -1,5 +1,5 @@
 import { delay, HttpResponse, http } from "msw"
-import { expect, waitFor, within } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import {
   organizationListEmptyHandler,
@@ -16,6 +16,11 @@ import { InvitePage } from "./invite.$token"
 const token =
   "v1.eyJpZCI6IjJmMWQ2YzFlLTViN2EtNWMzZS05ZDRmLTBhMWIyYzNkNGU1ZiIsImV4cCI6MTc2Nzk2MDAwMH0.c2lnbmF0dXJl"
 const inviteCheck = "*/.auth/api/v1/public/early-access-invite"
+// The invite email of the CRM puts the invited address in the fragment of the
+// link (CTX-2014). The page reads it from window.location, not from the story
+// router.
+const invitedEmail = "jane.doe+invite@example.com"
+const emailFragment = `#email=${encodeURIComponent(invitedEmail)}`
 
 const meta = preview.meta({
   title: "Pages/Invite",
@@ -62,6 +67,42 @@ export const Valid = meta.story({
     await expect(canvas.getByText("You're invited")).toBeVisible()
     await expect(canvas.getByRole("button", { name: /Google/ })).toBeVisible()
     await expect(canvas.getByLabelText("Email")).toBeVisible()
+    await expect(canvas.getByLabelText("Email")).toHaveValue("")
+  },
+})
+
+/**
+ * Invite page of a valid invite link with the invited address in its fragment:
+ * the email field starts with that address, and the person can change it.
+ * The page removes the fragment from the address bar, so the address does not
+ * stay in the URL.
+ */
+export const PrefilledEmail = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(http.post(inviteCheck, () => HttpResponse.json({ valid: true })))
+    window.history.replaceState(null, "", emailFragment)
+    return () => window.history.replaceState(null, "", "#")
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    // Without the patch of better-auth-ui (`defaultEmail` of AuthView), the
+    // field stays empty and this fails.
+    await waitFor(() =>
+      expect(canvas.getByLabelText("Email")).toHaveValue(invitedEmail),
+    )
+    // The fragment goes; the path and the query of the page stay.
+    await expect(window.location.hash).toBe("")
+    await expect(window.location.search).toContain("viewMode=story")
+    // The person can change the address. The play ends on the prefilled
+    // address, so the screenshot shows the state of this story.
+    await userEvent.type(canvas.getByLabelText("Email"), "x")
+    await waitFor(() =>
+      expect(canvas.getByLabelText("Email")).toHaveValue(`${invitedEmail}x`),
+    )
+    await userEvent.type(canvas.getByLabelText("Email"), "{Backspace}")
+    await waitFor(() =>
+      expect(canvas.getByLabelText("Email")).toHaveValue(invitedEmail),
+    )
   },
 })
 
@@ -74,6 +115,8 @@ export const Valid = meta.story({
 export const NoLongerValid = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(http.post(inviteCheck, () => HttpResponse.json({ valid: false })))
+    window.history.replaceState(null, "", emailFragment)
+    return () => window.history.replaceState(null, "", "#")
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
@@ -87,6 +130,9 @@ export const NoLongerValid = meta.story({
       "href",
       "/.auth/sign-in",
     )
+    // The fragment of the link goes, also when the invite is no longer valid.
+    await expect(window.location.hash).toBe("")
+    await expect(canvasElement).not.toHaveTextContent(invitedEmail)
   },
 })
 
