@@ -41,11 +41,12 @@ import {
 } from "./sideNavStyles"
 import { SideNavTooltip } from "./SideNavTooltip"
 import { SideNavUserButton } from "./SideNavUserButton"
+import { WhatsNewLink } from "./WhatsNewLink"
 
 /**
  * The main navigation of an org. The user goes to Home, opens Search, opens a
- * workspace or one of its conversations, goes to Connectors and the docs,
- * changes the organization, and opens the account menu here. The user can
+ * workspace or one of its conversations, goes to Connectors, the docs and the
+ * changelog, changes the organization, and opens the account menu here. The user can
  * collapse it to an icon rail.
  */
 export function SideNav() {
@@ -271,6 +272,10 @@ export function SideNav() {
               </Link>
             </SideNavTooltip>
           </li>
+          <WhatsNewLink
+            newestEntryDate={__CHANGELOG_NEWEST_DATE__}
+            expanded={expanded}
+          />
         </ul>
 
         <ul

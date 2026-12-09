@@ -2,7 +2,7 @@
 
 import { usePathname } from "fumadocs-core/framework"
 import Link from "fumadocs-core/link"
-import { FileText, Folder } from "fumadocs-ui/internal/icons"
+import { FileText, Folder, Star } from "fumadocs-ui/internal/icons"
 import { cn } from "fumadocs-ui/utils/cn"
 import type { CSSProperties } from "react"
 
@@ -17,6 +17,11 @@ function isDocsPath(pathname: string) {
   return p === "/" || p === "/docs" || p.startsWith("/docs/")
 }
 
+function isChangelogPath(pathname: string) {
+  const p = normalisePathname(pathname)
+  return p === "/changelog" || p.startsWith("/changelog/")
+}
+
 function isSelfHostingPath(pathname: string) {
   const p = normalisePathname(pathname)
   return p === "/docs/self-hosting" || p.startsWith("/docs/self-hosting/")
@@ -27,9 +32,14 @@ const row = cn(
   "[overflow-wrap:anywhere] [&_svg]:size-4 [&_svg]:shrink-0",
 )
 
-export function DocsSidebarModeLinks() {
+export function DocsSidebarModeLinks({
+  showChangelog,
+}: {
+  showChangelog: boolean
+}) {
   const pathname = usePathname()
   const selfHostingActive = isSelfHostingPath(pathname)
+  const changelogActive = isChangelogPath(pathname)
   const docsActive = isDocsPath(pathname) && !selfHostingActive
 
   return (
@@ -73,6 +83,21 @@ export function DocsSidebarModeLinks() {
           <Folder />
           <span>Self hosting</span>
         </Link>
+        {showChangelog ? (
+          <Link
+            href="/changelog"
+            data-active={changelogActive}
+            className={cn(
+              row,
+              changelogActive
+                ? "font-medium text-fd-primary"
+                : "text-fd-muted-foreground transition-colors hover:bg-fd-accent/50 hover:text-fd-accent-foreground/80",
+            )}
+          >
+            <Star />
+            <span>Changelog</span>
+          </Link>
+        ) : null}
       </div>
       <div className="min-h-0" aria-hidden />
     </div>

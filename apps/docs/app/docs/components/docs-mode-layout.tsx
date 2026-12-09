@@ -13,6 +13,8 @@ type DocsModeLayoutProps = {
   children: ReactNode
   docsTree: PageTree.Root
   selfHostingTree: PageTree.Root
+  /** The sidebar links the changelog only when it has an entry. */
+  showChangelog: boolean
 }
 
 function normalisePathname(pathname: string) {
@@ -30,6 +32,7 @@ export function DocsModeLayout({
   children,
   docsTree,
   selfHostingTree,
+  showChangelog,
 }: DocsModeLayoutProps) {
   const pathname = usePathname()
   const tree = isSelfHostingPath(pathname) ? selfHostingTree : docsTree
@@ -75,7 +78,7 @@ export function DocsModeLayout({
       links={[
         {
           type: "custom",
-          children: <DocsSidebarModeLinks />,
+          children: <DocsSidebarModeLinks showChangelog={showChangelog} />,
         },
       ]}
       themeSwitch={{ enabled: false }}

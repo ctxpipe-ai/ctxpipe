@@ -1,5 +1,6 @@
 import type * as PageTree from "fumadocs-core/page-tree"
 
+import { changelogEntries } from "@/lib/changelog"
 import { docsOrigin, source } from "@/lib/source"
 
 export const revalidate = false
@@ -42,6 +43,18 @@ export function GET() {
     "These docs tell you how to set up ctxpipe, connect your tools and your coding agents, and self-host it. Each link opens the page as Markdown. For what ctxpipe is, who it is for, and how it compares, read https://www.ctxpipe.ai/llms.txt.",
     "",
     ...sections,
+    ...(changelogEntries.length > 0
+      ? [
+          "## Changelog",
+          "",
+          `- [Changelog](${docsOrigin}/changelog): what shipped, week by week ([RSS](${docsOrigin}/changelog/rss.xml))`,
+          ...changelogEntries.map(
+            (entry) =>
+              `- [${entry.isoDate}: ${entry.title}](${docsOrigin}${entry.url}): ${entry.summary}`,
+          ),
+          "",
+        ]
+      : []),
     "## Optional",
     "",
     `- [All docs in one file](${docsOrigin}/llms-full.txt)`,

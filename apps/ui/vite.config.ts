@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
-import { dirname, resolve } from "node:path"
+import { readdirSync, readFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import tailwindcss from "@tailwindcss/vite"
@@ -20,7 +21,31 @@ const cosmographStyleAlias = resolve(
   "src/cosmograph/style.module.css",
 )
 
+/**
+ * The date of the newest published entry of the docs changelog, for the
+ * "What's new" dot of the side navigation (WhatsNewLink). The build reads the
+ * entry files, so the app asks no other host, and a self-hosted build follows
+ * the entries of its own version. An entry with `draft: true` does not count.
+ * The Dockerfile copies the entry folder; a missing folder fails the build.
+ */
+function newestChangelogDate(): string | null {
+  const folder = resolve(__dirname, "../docs/content/changelog")
+  const dates = readdirSync(folder)
+    .filter((file) => file.endsWith(".mdx"))
+    .flatMap((file) => {
+      const frontMatter =
+        readFileSync(join(folder, file), "utf8").split(/^---\s*$/m)[1] ?? ""
+      if (/^draft:\s*true\s*$/m.test(frontMatter)) return []
+      const date = /^date:\s*["']?(\d{4}-\d{2}-\d{2})/m.exec(frontMatter)?.[1]
+      return date ? [date] : []
+    })
+  return dates.sort().at(-1) ?? null
+}
+
 const config = defineConfig({
+  define: {
+    __CHANGELOG_NEWEST_DATE__: JSON.stringify(newestChangelogDate()),
+  },
   resolve: {
     alias: [
       {
