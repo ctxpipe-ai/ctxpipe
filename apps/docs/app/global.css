@@ -127,10 +127,11 @@ button[data-search-full] *,
 /* ── Base ────────────────────────────────────────────────────────────────── */
 body {
   font-family: var(--font-sans);
-  background-color: oklch(0.145 0.004 286);
+  /* The dark tokens have the same values as the auth pages. */
+  background-color: var(--color-fd-background);
   /* Match auth pages: clean dark background, no grid/pattern texture. */
   background-image: none;
-  color: oklch(0.96 0 0);
+  color: var(--color-fd-foreground);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -1867,7 +1868,16 @@ details[open] > summary .changelog-chevron {
   }
 }
 
-/* The docs site is dark. In the light theme, the title gradient needs dark stops. */
+/*
+ * The docs site is dark (`<html class="dark">`). The rules below let the
+ * changelog also render in the light theme: the title gradient gets dark
+ * stops, and inline code uses the light tokens.
+ */
+html:not(.dark) .changelog-section-body :not(pre) > code {
+  background-color: var(--color-fd-muted);
+  color: var(--color-fd-foreground);
+}
+
 @supports ((background-clip: text) or (-webkit-background-clip: text)) {
   html:not(.dark) #nd-page h1 {
     background-image: linear-gradient(
