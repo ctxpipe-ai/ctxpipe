@@ -415,15 +415,15 @@ describe("the root broker writes nothing out of the checkout", () => {
             await symlink(outside, join(checkoutPath, "packages/b/.dart_tool"))
           },
         )
-        // The sandbox refuses the symlinked `.dart_tool`, and scip_dart
-        // stops on each package whose analysis reaches it: those packages
-        // are a skip, and the issue tells it (CTX-1929). The root package
-        // keeps its index.
-        expect(result).toEqual({
-          issue:
-            "Dart code intelligence is incomplete: 2 of 3 packages could not be indexed (packages/b, packages/greeter). scip_dart could not index the package with only the packages of the repository, because indexers download no packages.",
-        })
-        expect(paths).toContain("lib/main.dart")
+        // The sandbox refuses the symlinked `.dart_tool`. scip_dart 1.8.1
+        // still indexes each package (1.6.2 stopped on the packages whose
+        // analysis reached it, CTX-1929), and indexes nothing out of it.
+        expect(result).toEqual({})
+        expect(paths).toEqual([
+          "lib/main.dart",
+          "packages/b/lib/b.dart",
+          "packages/greeter/lib/greeter.dart",
+        ])
         expect(paths.filter((path) => path.includes("outside"))).toEqual([])
         expect(await treeOf(outside)).toEqual(before)
       } finally {
@@ -514,12 +514,10 @@ it(
     expect(occurrences["lib/greet/greet.go"]).toContain(
       "scip-go gomod example.com/lib . `example.com/lib/greet`/Hello().",
     )
-    // The known limit of scip-go 0.2.7: a run of one module does not record
-    // a call into another module of the workspace, here app into lib. When
-    // a scip-go upgrade records it, this expectation fails: then assert the
-    // reference, and remove the limit from the comment of `runGoIndexer`.
-    expect(occurrences["app/main.go"]).not.toContainEqual(
-      expect.stringContaining("Hello()."),
+    // A run of one module records the call into another module of the
+    // workspace, here app into lib (scip-go 0.2.10).
+    expect(occurrences["app/main.go"]).toContain(
+      "scip-go gomod example.com/lib . `example.com/lib/greet`/Hello().",
     )
   },
 )
