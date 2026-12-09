@@ -18,6 +18,7 @@ import {
   betterAuthEmailPlaceholder,
 } from "@/features/auth/betterAuthShellClassNames"
 import { EarlyAccessNotice } from "@/features/early-access/EarlyAccessNotice"
+import { useInviteLinkEmail } from "@/features/early-access/invite-link-email"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
 
@@ -39,9 +40,12 @@ function InviteRoute() {
  * The page of an early-access invite link from the ctxpipe team (CTX-1989).
  * The backend checks the token and, when it can still make an account, keeps
  * it in an HttpOnly cookie that the sign-up reads, also after a round trip to
- * GitHub or Google.
+ * GitHub or Google. The email field starts with the address of the link's
+ * fragment (CTX-2014). The person can change it, because the gate keys on the
+ * token.
  */
 export function InvitePage({ token }: { token: string }) {
+  const invitedEmail = useInviteLinkEmail()
   const { isPending: socialPending } = useGetAuthConfig()
   const invite = useQuery({
     queryKey: ["early-access-invite", token],
@@ -130,6 +134,7 @@ export function InvitePage({ token }: { token: string }) {
         <AuthView
           pathname="sign-up"
           redirectTo="/onboarding"
+          defaultEmail={invitedEmail}
           className={authLogoCardPaddingTop}
           classNames={betterAuthAuthViewClassNames}
           localization={{

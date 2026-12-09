@@ -191,6 +191,7 @@ overrides:
 
 patchedDependencies:
   '@cosmograph/cosmograph@2.2.1': d64016c0891928c6f2a484566b608bec97ba8443d29c0686014f7784fadc3adb
+  '@daveyplate/better-auth-ui@3.4.0': 27ea09d8c94096c10d2d9db0a4c72d64b5f016e990f70d70cbaf8a81f0dbfc28
   '@hono/zod-openapi@1.6.3': 90d1056918522f459c2439b685cf2cc211c0c3f42a1c673eb8f37c72b9534fa9
   '@tanstack/ai-openai@1.2.0': b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409
   '@tanstack/ai-opencode@1.0.1': 9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b
@@ -693,7 +694,7 @@ importers:
         version: 1.3.6(b3197e8427f6cc360927481cf61904a3)
       '@daveyplate/better-auth-ui':
         specifier: ^3.4.0
-        version: 3.4.0(ff71a90f4a3e71681a3964ed42d75d93)
+        version: 3.4.0(patch_hash=27ea09d8c94096c10d2d9db0a4c72d64b5f016e990f70d70cbaf8a81f0dbfc28)(ff71a90f4a3e71681a3964ed42d75d93)
       '@hyperdx/browser':
         specifier: ^0.26.0
         version: 0.26.0(supports-color@10.2.2)(zone.js@0.16.3)
@@ -17210,7 +17211,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@daveyplate/better-auth-ui@3.4.0(ff71a90f4a3e71681a3964ed42d75d93)':
+  '@daveyplate/better-auth-ui@3.4.0(patch_hash=27ea09d8c94096c10d2d9db0a4c72d64b5f016e990f70d70cbaf8a81f0dbfc28)(ff71a90f4a3e71681a3964ed42d75d93)':
     dependencies:
       '@better-auth/api-key': 1.7.25(680ca1f007e9557c7b791cb13266d019)
       '@better-auth/passkey': 1.7.25(45609755fb5771b4d4c24595256a2bae)
