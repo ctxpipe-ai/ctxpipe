@@ -179,6 +179,8 @@
       "sealed": "~/.cache/ctxpipe-bench/sealed/gitlab-v1",
       "ctxOrg": "orgbench-gitlab",
       "ctxWorkspace": "gitlab",
+      "codesearchPort": 7700,
+      "codesearchImage": "ctxpipe-bench-codesearch:main-6c16329ed",
       "workspaceSha": "7ec0448f81074e6070da5db25448d7177032394b",
       "where": {
         "tools": "{checkout} The merge requests of the organization are on GitHub (owner gitlab-org), as pull requests: use the GitHub MCP tools. Its issues and epics are in Jira (one project for each repository, and one for the epics of each group), and its handbook, with the architecture design documents, is in Confluence (space HB): use the Atlassian MCP tools.",
