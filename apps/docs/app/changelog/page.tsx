@@ -6,7 +6,7 @@ import { changelogEntries } from "@/lib/changelog"
 import { ChangelogTimeline, RssLink } from "./changelog-timeline"
 
 const description =
-  "What shipped in ctxpipe, week by week. This page is updated each week."
+  "What shipped in ctxpipe, week by week. We update this page each week."
 
 export const metadata: Metadata = {
   title: "Changelog - ctxpipe docs",

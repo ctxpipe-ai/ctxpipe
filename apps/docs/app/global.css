@@ -1879,7 +1879,7 @@ html:not(.dark) .changelog-section-body :not(pre) > code {
 }
 
 @supports ((background-clip: text) or (-webkit-background-clip: text)) {
-  html:not(.dark) #nd-page h1 {
+  html:not(.dark) #nd-page:has(.changelog-timeline, .changelog-empty) h1 {
     background-image: linear-gradient(
       110deg,
       #18181b 30%,

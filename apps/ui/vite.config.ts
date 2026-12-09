@@ -26,7 +26,7 @@ const cosmographStyleAlias = resolve(
  * "What's new" dot of the side navigation (WhatsNewLink). The build reads the
  * entry files, so the app asks no other host, and a self-hosted build follows
  * the entries of its own version. An entry with `draft: true` does not count.
- * The Dockerfile copies the entry folder; a missing folder fails the build.
+ * The Dockerfile copies the entry folder, which a `.gitkeep` keeps in git.
  */
 function newestChangelogDate(): string | null {
   const folder = resolve(__dirname, "../docs/content/changelog")
@@ -35,7 +35,8 @@ function newestChangelogDate(): string | null {
     .flatMap((file) => {
       const frontMatter =
         readFileSync(join(folder, file), "utf8").split(/^---\s*$/m)[1] ?? ""
-      if (/^draft:\s*true\s*$/m.test(frontMatter)) return []
+      // YAML reads true, True and TRUE as true, and a line can end in a comment.
+      if (/^draft:\s*true\s*(#.*)?$/im.test(frontMatter)) return []
       const date = /^date:\s*["']?(\d{4}-\d{2}-\d{2})/m.exec(frontMatter)?.[1]
       return date ? [date] : []
     })

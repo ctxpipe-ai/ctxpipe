@@ -1,10 +1,7 @@
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import preview from "../../../.storybook/preview"
-import { WhatsNewLink } from "./WhatsNewLink"
-
-/** The date of the newest changelog entry that this browser opened. */
-const seenEntryKey = "ctxpipe:changelogSeen:v1"
+import { seenEntryKey, WhatsNewLink } from "./WhatsNewLink"
 
 const meta = preview.meta({
   title: "App/SideNav/WhatsNewLink",
@@ -13,7 +10,7 @@ const meta = preview.meta({
   decorators: [
     // The row sits in the Help list of the side navigation, under Docs.
     (Story) => (
-      <div className="min-h-40 w-64 bg-zinc-950 py-3 text-zinc-100">
+      <div className="w-64 bg-zinc-950 py-3 text-zinc-100">
         <ul aria-label="Help">
           <Story />
         </ul>
@@ -25,7 +22,8 @@ const meta = preview.meta({
 
 /**
  * The "What's new" row of the side navigation: the build has a changelog entry
- * that this browser has not opened, so a teal dot shows after the label.
+ * that this browser has not opened, so a teal dot shows after the label and
+ * its external-link icon.
  */
 export const NewEntry = meta.story({
   play: async ({ canvasElement }) => {

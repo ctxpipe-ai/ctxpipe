@@ -11,21 +11,15 @@ import type { ChangelogKind } from "@/lib/rehype-changelog-sections"
 
 const kinds: Record<
   ChangelogKind,
-  { label: string; one: string; many: string; tone: string }
+  { label: string; one: string; many: string }
 > = {
-  Features: {
-    label: "Feature",
-    one: "feature",
-    many: "features",
-    tone: "feature",
-  },
+  Features: { label: "Feature", one: "feature", many: "features" },
   Improvements: {
     label: "Improvement",
     one: "improvement",
     many: "improvements",
-    tone: "improvement",
   },
-  Fixes: { label: "Fix", one: "fix", many: "fixes", tone: "fix" },
+  Fixes: { label: "Fix", one: "fix", many: "fixes" },
 }
 
 /** An Improvements or Fixes section with more items than this opens on a click. */
@@ -37,19 +31,21 @@ const openItemLimit = 8
  */
 function KindSection({
   "data-kind": kindName,
-  "data-count": count,
+  "data-count": countText,
   children,
 }: {
   "data-kind"?: ChangelogKind
-  "data-count"?: number
+  // MDX writes each attribute as a string: "13".
+  "data-count"?: string
   children?: ReactNode
 }) {
   const kind = kindName ? kinds[kindName] : undefined
-  if (!kind || count === undefined) return <section>{children}</section>
+  if (!kind || countText === undefined) return <section>{children}</section>
+  const count = Number(countText)
 
   const heading = (
     <>
-      <span className="changelog-kind" data-tone={kind.tone}>
+      <span className="changelog-kind" data-tone={kind.one}>
         <span aria-hidden className="changelog-kind-dot" />
         {kind.label}
       </span>
@@ -152,6 +148,9 @@ export function ChangelogTimeline({
 
 export function RssLink() {
   return (
+    // The feed is a route handler that returns XML, not a page, so the
+    // browser loads it in full; next/link would try a client navigation.
+    // oxlint-disable-next-line next/no-html-link-for-pages
     <a href="/changelog/rss.xml" className="changelog-rss">
       <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
         <circle cx="5" cy="19" r="2" />

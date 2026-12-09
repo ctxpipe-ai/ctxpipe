@@ -466,6 +466,7 @@ const definitions = () => [
         ...uiBundledImports(),
         "apps/backend/package.json",
         "scripts/checks/ui-bundled-imports.mjs",
+        "apps/docs/content/changelog/**",
       ],
       // The layer caches of main (the Layer cache job of ci.yaml).
       [

@@ -3,15 +3,19 @@
  * (ADR-020 item 7, CTX-1750), so the weekly job can group the changesets of a
  * week by kind.
  */
-export const changelogKinds = ["Features", "Improvements", "Fixes"] as const
+const changelogKinds = ["Features", "Improvements", "Fixes"] as const
 
 export type ChangelogKind = (typeof changelogKinds)[number]
+
+function isChangelogKind(text: string): text is ChangelogKind {
+  return (changelogKinds as readonly string[]).includes(text)
+}
 
 type Node = {
   type: string
   tagName?: string
   value?: string
-  properties?: Record<string, unknown>
+  properties?: Record<string, string | number | boolean | undefined>
   children?: Node[]
 }
 
@@ -41,7 +45,7 @@ export function rehypeChangelogSections() {
     for (const node of tree.children ?? []) {
       if (node.type === "element" && node.tagName === "h2") {
         const kind = textOf(node).trim()
-        section = changelogKinds.includes(kind as ChangelogKind)
+        section = isChangelogKind(kind)
           ? {
               type: "element",
               tagName: "section",
