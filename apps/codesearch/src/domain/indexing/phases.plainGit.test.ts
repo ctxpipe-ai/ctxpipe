@@ -21,6 +21,7 @@ import {
   bareRepository,
   type GitHttpRequest,
   git,
+  redirectToDotGit,
   startGitHttpServer,
 } from "../../test/gitHttpServer.js"
 import { usePlainGitLimits } from "../../utils/git.js"
@@ -56,6 +57,15 @@ beforeAll(async () => {
   )
   const elsewherePort = (elsewhere.address() as AddressInfo).port
   server = await startGitHttpServer(repos, (request, response) => {
+    if (redirectToDotGit("/team/app", request, response)) return true
+    // A path with no `.git` that redirects to another address.
+    if (request.url?.startsWith("/team/gone/")) {
+      response.writeHead(302, {
+        location: `http://127.0.0.1:${elsewherePort}${request.url}`,
+      })
+      response.end()
+      return true
+    }
     if (request.url?.startsWith("/team/moved.git/")) {
       response.writeHead(302, {
         location: `http://127.0.0.1:${elsewherePort}${request.url.replace("/team/moved.git/", "/team/app.git/")}`,
@@ -168,6 +178,53 @@ describe("phaseCloneCheckout of a plain git repository", () => {
       ),
     ).rejects.toThrow(/302/)
     expect(elsewhereRequests.slice(before)).toEqual([])
+  })
+
+  it("reads the URL with `.git` once when the URL with no `.git` redirects", async () => {
+    const before = server.requests.length
+    const result = await phaseCloneCheckout(
+      context("no-suffix", {
+        repoGitUrl: "https://plain-git.invalid/team/app",
+        plainGit: checked("/team/app"),
+      }),
+      {},
+    )
+    expect(result.targetHash).toBe(headSha)
+    expect(
+      await git(
+        ["remote", "get-url", "origin"],
+        join(root, "clones", "no-suffix"),
+      ),
+    ).toBe(`http://127.0.0.1:${server.port}/team/app.git`)
+    // One redirect, then only the URL with `.git`.
+    const paths = since(before).map((r) => r.url)
+    expect(paths.filter((url) => url.startsWith("/team/app/"))).toHaveLength(1)
+    expect(
+      paths.every(
+        (url) =>
+          url.startsWith("/team/app/") || url.startsWith("/team/app.git/"),
+      ),
+    ).toBe(true)
+  })
+
+  it("follows no redirect to another address from a URL with no `.git`", async () => {
+    const before = elsewhereRequests.length
+    const requests = server.requests.length
+    await expect(
+      phaseCloneCheckout(
+        context("gone", {
+          repoGitUrl: "https://plain-git.invalid/team/gone",
+          plainGit: checked("/team/gone"),
+        }),
+        {},
+      ),
+    ).rejects.toThrow(/team\/gone\.git\/' not found/)
+    expect(elsewhereRequests.slice(before)).toEqual([])
+    // The URL with no `.git` once, then the same host with `.git` once.
+    expect(since(requests).map((r) => r.url.split("/info/")[0])).toEqual([
+      "/team/gone",
+      "/team/gone.git",
+    ])
   })
 
   it.each([
