@@ -3,7 +3,9 @@
  * reset-password or invitation path segment, or email. The browser OTLP relay
  * (`otelBrowserScrub.ts`) and the server SDK (`serverTelemetry.ts`) use it.
  */
-const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/g
+// An address can be url-encoded (`%40` for `@`), for example in the fragment
+// of an invite link (CTX-2014).
+const EMAIL = /[^\s@]+(?:@|%40)[^\s@]+\.[^\s@]+/g
 const EMBEDDED_URL = /https?:\/\/[^\s<>"']+|\/[^\s<>"']+/g
 
 function redactSecretPath(value: string): string {
