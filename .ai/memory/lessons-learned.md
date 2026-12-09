@@ -721,8 +721,8 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Date:** 2026-12-09
 - **Source:** CTO, flow review of 2026-12-09: merged work stayed In Progress in Linear (CTX-2043)
 
-### Keep a code owner's approval alive
-- **Rule:** For a PR that needs a code owner's approval (`.github/CODEOWNERS`): after the approval, merge `main` into the branch only for a real conflict or a red gate. When a push dismisses the approval, request the review again in the same step and say so on the issue. When the gate is green and only the approval is missing, move the issue to `Waiting for human` with one line: what to approve, and the link.
+### After a code owner approves, merge main into the branch only for a conflict or a red gate, and request the review again when a push dismisses it
+- **Rule:** For a PR that needs a code owner's approval (`.github/CODEOWNERS`): after the approval, merge `main` into the branch only for a real conflict or a red gate. When a push dismisses the approval, request the review again in the same step and say so on the issue. When the gate is green and only the approval is missing, move the issue to `Waiting for human` with one line: what to approve, who approves it (a code owner), and the link.
 - **Category:** workflow
 - **Date:** 2026-12-09
 - **Source:** CTO, flow review of 2026-12-09: a PR's approval was dismissed by merges of `main` and it waited 2.5 days (CTX-2043)
