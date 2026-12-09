@@ -1,4 +1,4 @@
-import { changelog } from "@/.source"
+import { changelog } from "@/.source/server"
 
 /**
  * The weekly entries of `content/changelog`, newest first. Local development
