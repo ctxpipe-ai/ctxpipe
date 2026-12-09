@@ -15,8 +15,8 @@ import { Button } from "@/components/ui/Button"
 import { Link } from "@/components/ui/Link"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { TitleBlock } from "@/components/ui/TitleBlock"
 import { acceptInvitationThenRedirect } from "@/features/auth/accept-invitation"
+import { AuthNotice } from "@/features/auth/AuthNotice"
 import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
@@ -32,7 +32,6 @@ import {
 } from "@/features/auth/invite-accept-error"
 import { InviteAcceptErrorNotice } from "@/features/auth/InviteAcceptErrorNotice"
 import { InviteWrongAccountNotice } from "@/features/auth/InviteWrongAccountNotice"
-import { EarlyAccessNotice } from "@/features/early-access/EarlyAccessNotice"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { authClient, useSession } from "@/lib/auth-client"
 import { getAuthContinuationProps } from "@/lib/auth-continuation"
@@ -376,7 +375,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
  */
 export function EarlyAccessWaitlistPage() {
   return (
-    <EarlyAccessNotice
+    <AuthNotice
       title="ctxpipe is in early access"
       description="New accounts need an invite. If you don't have an account yet, you're on the waitlist, and we'll email you an invite."
     >
@@ -390,7 +389,7 @@ export function EarlyAccessWaitlistPage() {
       <p className="type-body text-muted-foreground">
         Already have an account? <Link href="/.auth/sign-in">Sign in</Link>
       </p>
-    </EarlyAccessNotice>
+    </AuthNotice>
   )
 }
 
@@ -409,7 +408,9 @@ declare module "@tanstack/react-router" {
  * gives the address in the history state; a page opened in some other way
  * does not know it, and its text has no address. A sign-up with an address
  * that has an account comes here too, so the text fits that email as well.
- * Each group has at most two lines, so the text is centered.
+ * Each group has at most two lines, so the text is centered. A very long
+ * address wraps to more lines: it stays readable in full, which matters
+ * more than the line count.
  * Exported for Storybook.
  */
 export function EmailVerificationSent() {
@@ -417,41 +418,35 @@ export function EmailVerificationSent() {
     select: (state) => state.location.state.verificationEmail,
   })
   return (
-    <AuthFrame>
-      <AuthLogoCard>
-        <div className="grid gap-group text-center">
-          <TitleBlock
-            size="section"
-            className="justify-center"
-            title="Check your email"
-            description={
-              email ? (
-                <>
-                  We sent a link to{" "}
-                  <span className="block font-medium wrap-anywhere text-foreground">
-                    {email}
-                  </span>
-                </>
-              ) : (
-                "We sent a link to your email address."
-              )
-            }
-          />
-          <p className="type-meta text-balance text-muted-foreground">
-            The link works for one hour. No email? Look in your spam folder, or
-            sign in to get a new link.
-          </p>
-          <p className="type-body">
-            <Link
-              // Same redirectTo as the sign-up, so a new link returns there too.
-              href={`/.auth/sign-in${window.location.search}`}
-            >
-              Back to sign in
-            </Link>
-          </p>
-        </div>
-      </AuthLogoCard>
-    </AuthFrame>
+    <AuthNotice
+      align="center"
+      title="Check your email"
+      description={
+        email ? (
+          <>
+            We sent a link to{" "}
+            <span className="block font-medium wrap-anywhere text-foreground">
+              {email}
+            </span>
+          </>
+        ) : (
+          "We sent a link to your email address."
+        )
+      }
+    >
+      <p className="type-meta text-balance text-muted-foreground">
+        The link works for one hour. No email? Look in your spam folder, or sign
+        in to get a new link.
+      </p>
+      <p className="type-body">
+        <Link
+          // Same redirectTo as the sign-up, so a new link returns there too.
+          href={`/.auth/sign-in${window.location.search}`}
+        >
+          Back to sign in
+        </Link>
+      </p>
+    </AuthNotice>
   )
 }
 

@@ -60,9 +60,11 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
   const router = useRouter({ warn: false })
   const organizationFetch400CountRef = useRef(0)
 
-  const pathname =
+  // Read at the render, and again at a navigation.
+  const currentPathname = () =>
     router?.state?.location.pathname ??
     (typeof window !== "undefined" ? window.location.pathname : "/")
+  const pathname = currentPathname()
   const pathSegments = pathname.split("/").filter(Boolean)
   const firstSegment = pathSegments[0]
   const orgSlug =
@@ -70,9 +72,6 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
   const isOrganizationSettings = pathSegments[1] === "organization"
 
   const { data: config } = useGetAuthConfig()
-  // At the time of a navigation, not of the render.
-  const currentPathname = () =>
-    router?.state.location.pathname ?? window.location.pathname
 
   // An expired or invalid verification link sends them to its callback with
   // ?error=…, on whichever page that was. Say so once, wherever they land.

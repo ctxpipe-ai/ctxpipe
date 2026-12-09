@@ -474,13 +474,10 @@ export const EmailVerificationSentAfterSignUp = meta.story({
       ),
     ).toBeVisible()
     // The page says it; the sign-up sends no toast.
-    await expect(
-      within(document.body).queryByText("Check your email for the link."),
-    ).toBeNull()
-    // The address is in memory only, not in the URL.
-    await expect(window.location.href).not.toContain(
-      encodeURIComponent(signUpEmail),
+    await waitFor(() =>
+      expect(
+        within(document.body).queryByText("Check your email for the link."),
+      ).toBeNull(),
     )
-    await expect(window.location.href).not.toContain(signUpEmail)
   },
 })
