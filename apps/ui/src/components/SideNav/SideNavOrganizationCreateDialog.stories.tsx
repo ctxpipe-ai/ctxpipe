@@ -1,7 +1,7 @@
 import { useRouterState } from "@tanstack/react-router"
 import { HttpResponse, http } from "msw"
 import { useState } from "react"
-import { expect, userEvent, within } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import {
   organizationCreateSuccessHandler,
@@ -9,6 +9,10 @@ import {
   signedInHandlers,
 } from "@/mocks/handlers"
 
+import {
+  EARLY_ACCESS_ORGANIZATION_LIMIT,
+  EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+} from "../../../../../shared/early-access.js"
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
 import preview from "../../../.storybook/preview"
 import { SideNavOrganizationCreateDialog } from "./SideNavOrganizationCreateDialog"
@@ -92,5 +96,49 @@ export const CreateOpensHome = meta.story({
     // The guide of the new organization counts from its creation, so the
     // user's own onboarding date stays as it is.
     expect(userOnboardingCompleted.value).toBe(false)
+  },
+})
+
+/**
+ * Dialog where a signed-in user of hosted ctxpipe creates a second
+ * organization during the early access: the backend refuses it, and the
+ * dialog says that each account can create one organization, with the
+ * address to contact.
+ */
+export const EarlyAccessLimit = meta.story({
+  render: () => (
+    <SideNavOrganizationCreateDialog isOpen onOpenChange={() => {}} />
+  ),
+  beforeEach: ({ msw }) => {
+    // Better Auth's answer to the gate's refusal (apps/backend early-access.ts).
+    msw.use(
+      http.post("*/.auth/api/v1/auth/organization/create", () =>
+        HttpResponse.json(
+          {
+            code: EARLY_ACCESS_ORGANIZATION_LIMIT,
+            message: EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+          },
+          { status: 403 },
+        ),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.type(
+      await body.findByRole("textbox", { name: "Organization name" }),
+      "Second Team",
+    )
+    await userEvent.click(
+      body.getByRole("button", { name: "Create organization" }),
+    )
+    await waitFor(() =>
+      expect(
+        body.getByText(/each account can create one organization/),
+      ).toBeVisible(),
+    )
+    await expect(
+      body.getByRole("link", { name: /@ctxpipe\.ai$/ }),
+    ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))
   },
 })

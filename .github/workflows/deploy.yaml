@@ -414,6 +414,31 @@ jobs:
           preview node 24.22.3-alpine3.24 docker.io/library/node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
           PINS
 
+  # Syncs the Claude plugin (plugins/ctxpipe) to the read-only mirror
+  # ctxpipe-ai/claude-plugin, which the Claude plugin directory tracks: the
+  # directory refuses a repository whose archive is larger than 50 MiB, and
+  # the archive of this repository is larger. PLUGIN_MIRROR_TOKEN is a
+  # fine-grained token that can write only the contents of the mirror, and
+  # only main can read it (workbench-main). The script writes a commit only
+  # when the plugin changed.
+  plugin_mirror:
+    timeout-minutes: 5
+    name: Sync the Claude plugin mirror
+    if: github.event_name == 'push'
+    # github-hosted: a short job of GitHub API calls, without Docker (ADR-065)
+    runs-on: ubuntu-26.04-arm
+    environment: workbench-main
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sync the plugin to the mirror
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_MIRROR_TOKEN }}
+        run: node scripts/ci/sync-plugin-mirror.mjs
+
   release:
     timeout-minutes: 20
     name: Release

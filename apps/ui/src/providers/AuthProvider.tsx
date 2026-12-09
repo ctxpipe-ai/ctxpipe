@@ -11,18 +11,22 @@ import { useAuthEvlogIdentity } from "@/lib/useAuthEvlogIdentity"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
 import type { RouterContext } from "@/router"
 
+import { EARLY_ACCESS_REQUIRED_MESSAGE } from "../../../../shared/early-access.js"
+
 /**
  * better-auth-ui's SignUpForm navigates to sign-in after a successful link-based
  * sign-up (emailVerification.otp is falsy). Detect that specific transition and
  * redirect to our custom "check your email" view instead, keeping the query
  * (redirectTo) so its sign-in link returns to the same destination.
+ * The invite page (/invite/<token>) shows the same sign-up form.
  */
 function toEmailVerificationIfSignUp(href: string): string {
   try {
     const url = new URL(href, window.location.origin)
+    const { pathname } = window.location
     if (
       url.pathname === "/.auth/sign-in" &&
-      window.location.pathname === "/.auth/sign-up"
+      (pathname === "/.auth/sign-up" || pathname.startsWith("/invite/"))
     ) {
       return `/.auth/email-verification${url.search}`
     }
@@ -164,9 +168,15 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
           SIGN_UP: "Sign up",
           SIGN_OUT: "Sign out",
         }}
-        // better-auth-ui sends every sign-in failure as an error toast.
+        // better-auth-ui sends every sign-in failure as an error toast. A
+        // sign-up that the early-access gate refused goes to the waitlist
+        // page, as a refused GitHub or Google sign-up does. The toast gets
+        // only the text, so it matches the text that the backend sends from
+        // the same shared constant.
         toast={({ variant = "default", message }) => {
-          if (message === emailNotVerifiedMessage) toast.info(message)
+          if (message === EARLY_ACCESS_REQUIRED_MESSAGE)
+            window.location.assign("/.auth/early-access")
+          else if (message === emailNotVerifiedMessage) toast.info(message)
           else if (variant === "default") toast(message)
           else toast[variant](message)
         }}

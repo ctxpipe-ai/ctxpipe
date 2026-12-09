@@ -39,6 +39,7 @@
     "@aws-sdk/client-sesv2": "^3.1101.0",
     "@aws-sdk/credential-providers": "^3.1169.0",
     "@better-auth/api-key": "^1.7.25",
+    "@better-auth/core": "^1.7.25",
     "@better-auth/infra": "^0.4.30",
     "@better-auth/oauth-provider": "^1.7.25",
     "@better-auth/passkey": "^1.7.25",

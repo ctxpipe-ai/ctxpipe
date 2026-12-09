@@ -38,8 +38,16 @@ import {
   refuseBannedOAuthSubjects,
   refuseSessionOfBannedUser,
 } from "./ban.js"
+import {
+  earlyAccessKeys,
+  earlyAccessUserCreateBefore,
+  guardEmailSignUp,
+  keepGoogleHostedDomain,
+  limitOrganizationsPerUser,
+} from "./early-access.js"
 import { githubOAuthUrls } from "./github-oauth-urls.js"
 import { invitationEmailLink } from "./invitation-email-url.js"
+import { recordLastSignIn } from "./last-sign-in.js"
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-scopes.js"
 import { resolveOAuthGrantReference } from "./oauth-grants.js"
 import {
@@ -168,6 +176,8 @@ export function createBetterAuth() {
   const canSendEmail = emailTransport(env) !== undefined
   const requireEmailVerification =
     canSendEmail && !isPreviewDeployment(process.env)
+  // The early-access gate of hosted production (src/auth/early-access.ts).
+  const inviteKeys = earlyAccessKeys(env)
   if (!canSendEmail && !isPreviewDeployment(process.env)) {
     log.warn({
       step: "auth.email_verification",
@@ -189,6 +199,7 @@ export function createBetterAuth() {
       before: createAuthMiddleware(async (ctx) => {
         guardApiKeySession(ctx)
         await limitApiKeyHeader(ctx)
+        if (inviteKeys) await guardEmailSignUp(ctx, inviteKeys)
       }),
       after: personalApiKeyOrganizationsHook,
     },
@@ -221,14 +232,23 @@ export function createBetterAuth() {
       session: {
         create: {
           before: refuseSessionOfBannedUser,
-          after: endSessionOfBannedUser,
+          // A banned user's session ends here, before its place is kept.
+          after: async (session, context) => {
+            await endSessionOfBannedUser(session)
+            await recordLastSignIn(session, context)
+          },
         },
       },
       // Only hosted production records each sign-up for the CRM
-      // (src/domain/crm-intake.ts).
-      user: crmIntakeRecords(process.env)
-        ? { create: { after: recordSignupForCrm } }
-        : undefined,
+      // (src/domain/crm-intake.ts) and gates new accounts.
+      user: {
+        create: {
+          before: inviteKeys
+            ? earlyAccessUserCreateBefore(inviteKeys)
+            : undefined,
+          after: crmIntakeRecords(process.env) ? recordSignupForCrm : undefined,
+        },
+      },
     },
     /** Web cookie + DB session: keep users signed in across days (MCP OAuth access JWT TTL is separate; see oauthProvider). */
     session: {
@@ -350,6 +370,8 @@ export function createBetterAuth() {
           ? {
               clientId: env.GOOGLE_CLIENT_ID,
               clientSecret: env.GOOGLE_CLIENT_SECRET,
+              // The early-access gate lets the team's Workspace accounts in.
+              mapProfileToUser: inviteKeys ? keepGoogleHostedDomain : undefined,
             }
           : undefined,
       microsoft:
@@ -390,8 +412,9 @@ export function createBetterAuth() {
         organizationHooks: {
           // The MCP server instructions show org slugs to the model, so a
           // slug must not carry line breaks or other text (ADR-051 §5).
-          async beforeCreateOrganization({ organization }) {
+          async beforeCreateOrganization({ organization, user }) {
             assertOrganizationSlug(organization.slug)
+            if (inviteKeys) await limitOrganizationsPerUser(user.id)
           },
           async beforeUpdateOrganization({ organization }) {
             assertOrganizationSlug(organization.slug)

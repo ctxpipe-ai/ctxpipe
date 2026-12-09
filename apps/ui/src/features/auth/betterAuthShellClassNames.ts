@@ -57,14 +57,18 @@ export const betterAuthEmailPlaceholder = "you@company.com"
 export const betterAuthAuthViewClassNames: NonNullable<
   AuthViewProps["classNames"]
 > = {
-  base: "ctx-border ctx-surface rounded-md border-border shadow-none",
+  // The 32 px padding of an onboarding surface, as on `AuthLogoCard`. The
+  // library merges the class of the view before `base`, so `base` sets only
+  // the bottom: the top is `authLogoCardPaddingTop` under the logo, else
+  // `authCardPaddingTop`.
+  base: "ctx-border ctx-surface rounded-md border-border pb-8 shadow-none",
   // The cap trim and the `pair` space of the house titles. The title keeps
   // the size of the library (it is the title of the page).
-  header: "rounded-md gap-pair",
+  header: "rounded-md gap-pair px-8",
   title: "trim-cap",
   description: "type-body text-sm md:text-sm",
-  content: "rounded-md",
-  footer: "rounded-md border-border bg-transparent shadow-none",
+  content: "rounded-md px-8",
+  footer: "rounded-md border-border bg-transparent px-8 shadow-none",
   form: {
     input:
       "!rounded-md border-border bg-transparent shadow-none focus-visible:border-teal-400/50 focus-visible:ring-1 focus-visible:ring-teal-400/35",

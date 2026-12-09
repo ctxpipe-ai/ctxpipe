@@ -40,6 +40,12 @@ async function provisioned() {
        (SELECT nspacl::text FROM pg_namespace WHERE nspname = 'console') AS console_acl,
        (SELECT array_agg(table_name::text ORDER BY table_name) FROM information_schema.views WHERE table_schema = 'console_read') AS views,
        has_table_privilege($1, 'console_read.users', 'SELECT') AS reads_users,
+       has_table_privilege($1, 'console_read.user_places', 'SELECT') AS reads_places,
+       has_table_privilege($1, 'public.user_last_sign_in', 'SELECT') AS reads_place_table,
+       has_table_privilege($1, 'console_read.milestones', 'SELECT') AS reads_milestones,
+       has_table_privilege($1, 'public.crm_intake_outbox', 'SELECT') AS reads_outbox,
+       (SELECT array_agg(column_name::text ORDER BY ordinal_position) FROM information_schema.columns WHERE table_schema = 'console_read' AND table_name = 'user_places') AS place_columns,
+       (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'console_read' AND table_name <> 'user_places' AND column_name IN ('country', 'city', 'latitude', 'longitude')) AS places_elsewhere,
        has_table_privilege($1, 'openworkflow.workflow_runs', 'INSERT') AS inserts_runs,
        (SELECT relrowsecurity FROM pg_class WHERE oid = 'openworkflow.workflow_runs'::regclass) AS rls,
        (SELECT count(*)::int FROM pg_policies WHERE policyname = 'console_admin_runs_only') AS policies,
@@ -88,6 +94,8 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       CREATE TABLE public.members (id text, organization_id text, user_id text, role text, created_at timestamptz);
       CREATE TABLE public.invitations (id text, organization_id text, email text, role text, status text, expires_at timestamptz, inviter_id text, created_at timestamptz);
       CREATE TABLE public.sessions (id text, user_id text, active_organization_id text, ip_address text, user_agent text, created_at timestamptz, expires_at timestamptz);
+      CREATE TABLE public.crm_intake_outbox (id text, source text, user_id text, payload jsonb, occurred_at timestamptz);
+      CREATE TABLE public.user_last_sign_in (user_id text, signed_in_at timestamptz, country varchar(2), city varchar(100), latitude numeric(3,1), longitude numeric(4,1));
       CREATE SCHEMA openworkflow;
       CREATE TABLE openworkflow.workflow_runs (id text, workflow_name text, status text, attempts int, worker_id text, parent_step_attempt_id text);
     `)
@@ -117,8 +125,30 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
     expect(await provisioned()).toEqual({
       console_owner: CONSOLE_ROLE_NAME,
       console_acl: `{${CONSOLE_ROLE_NAME}=UC/${CONSOLE_ROLE_NAME}}`,
-      views: ["invitations", "members", "organizations", "sessions", "users"],
+      views: [
+        "invitations",
+        "members",
+        "milestones",
+        "organizations",
+        "sessions",
+        "user_places",
+        "users",
+      ],
       reads_users: true,
+      reads_places: true,
+      reads_place_table: false,
+      reads_milestones: true,
+      reads_outbox: false,
+      place_columns: [
+        "user_id",
+        "signed_in_at",
+        "country",
+        "city",
+        "latitude",
+        "longitude",
+      ],
+      // An agent's read of a user (`users`, `sessions`) holds no place.
+      places_elsewhere: 0,
       inserts_runs: true,
       rls: true,
       policies: 1,

@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg"
 
 import { log } from "../observability/logger.js"
 import { quoteIdent } from "./provision-app-role.js"
+import { CRM_MILESTONES } from "./schema/crm_intake_outbox.js"
 
 /** The database role of the operator console. */
 export const CONSOLE_ROLE_NAME = "ctxpipe_console"
@@ -20,6 +21,12 @@ const READ_VIEWS: Record<string, string> = {
   members: `SELECT id, organization_id, user_id, role, created_at FROM public.members`,
   invitations: `SELECT id, organization_id, email, role, status, expires_at, inviter_id, created_at FROM public.invitations`,
   sessions: `SELECT id, user_id, active_organization_id, ip_address, user_agent, created_at, expires_at FROM public.sessions`,
+  // The place stays out of `users`: an agent's read of a user gets no place.
+  user_places: `SELECT user_id, signed_in_at, country, city, latitude, longitude FROM public.user_last_sign_in`,
+  // The milestone rows of the CRM outbox (CTX-1991), never `payload`. A
+  // unique index keeps one row for each user and milestone. Each milestone
+  // row has `occurred_at`: only a sign-up row of an earlier release has none.
+  milestones: `SELECT user_id, source AS milestone, occurred_at FROM public.crm_intake_outbox WHERE source IN (${CRM_MILESTONES.map((m) => `'${m}'`).join(", ")})`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */
@@ -56,7 +63,7 @@ async function dropConsoleMembership(client: PoolClient): Promise<void> {
  * - the role `ctxpipe_console` (LOGIN, no password; `rds_iam` where that role
  *   exists, for IAM database authentication on RDS),
  * - the schema `console` for its own state, owned by it,
- * - read views of the auth tables in the schema `console_read`,
+ * - read views, with no secret column, in the schema `console_read`,
  * - INSERT and SELECT on `openworkflow.workflow_runs`, limited by row-level
  *   security to the `admin.*` jobs. Every other role keeps every row. The
  *   table owner (migrate) is not subject to the policy.

@@ -137,30 +137,32 @@ describe("AuthProvider", () => {
     }
   })
 
-  it("sends a finished sign-up to the check-your-email page with its destination", async () => {
-    const location = {
-      origin: "http://localhost",
-      pathname: "/.auth/sign-up",
-      href: "",
-    }
-    vi.stubGlobal("window", { location })
-    const { AuthProvider } = await import("./AuthProvider")
+  it.each([
+    ["the sign-up page", "/.auth/sign-up"],
+    ["an invite link", "/invite/v1.payload.signature"],
+  ])(
+    "sends a finished sign-up from %s to the check-your-email page with its destination",
+    async (_, pathname) => {
+      const location = { origin: "http://localhost", pathname, href: "" }
+      vi.stubGlobal("window", { location })
+      const { AuthProvider } = await import("./AuthProvider")
 
-    renderToStaticMarkup(
-      <AuthProvider>
-        <div>content</div>
-      </AuthProvider>,
-    )
-    const { navigate } = authUiProviderTanstackMock.mock.calls[0]?.[0] as {
-      navigate: (href: string) => void
-    }
-    navigate("/.auth/sign-in?redirectTo=%2F.auth%2Fconsent")
+      renderToStaticMarkup(
+        <AuthProvider>
+          <div>content</div>
+        </AuthProvider>,
+      )
+      const { navigate } = authUiProviderTanstackMock.mock.calls[0]?.[0] as {
+        navigate: (href: string) => void
+      }
+      navigate("/.auth/sign-in?redirectTo=%2F.auth%2Fconsent")
 
-    expect(location.href).toBe(
-      "/.auth/email-verification?redirectTo=%2F.auth%2Fconsent",
-    )
-    vi.unstubAllGlobals()
-  })
+      expect(location.href).toBe(
+        "/.auth/email-verification?redirectTo=%2F.auth%2Fconsent",
+      )
+      vi.unstubAllGlobals()
+    },
+  )
 
   it("gives better-auth-ui the account list with Better Auth row ids", async () => {
     const { AuthProvider } = await import("./AuthProvider")

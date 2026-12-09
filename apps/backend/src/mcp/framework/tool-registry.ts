@@ -8,6 +8,11 @@ import { z } from "zod"
 
 import { currentMcpActor } from "../../auth/context.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
+import type { CrmMilestone } from "../../db/schema/crm_intake_outbox.js"
+import {
+  recordOrgMilestone,
+  recordUserMilestone,
+} from "../../domain/crm-intake.js"
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger } from "../../observability/logger.js"
 import { runMcpToolCall, setMcpOrgSlugHash } from "../correlation.js"
@@ -65,6 +70,14 @@ type McpReadToolDefinition<
   outputSchema: Output
   /** `_meta["anthropic/alwaysLoad"]`: the client loads the schema at once. */
   alwaysLoad?: boolean
+  /**
+   * True when the tool answers from the content of a Workspace: its
+   * knowledge, or the code of the repositories that it links. The first
+   * successful call of such a tool is the user's `first-mcp-query` for the
+   * CRM, the moment the user is Active (CTX-1991). A discovery or meta tool
+   * (`list_workspaces`, `list_files`) leaves it unset.
+   */
+  workspaceContent?: true
   run(
     input: ToolInput<Shape>,
     context: ToolContext<Mode>,
@@ -95,6 +108,19 @@ export function scoredResult(items: readonly { score: number }[]): {
 export type McpReadTool = {
   name: string
   register(server: McpServer): void
+}
+
+/**
+ * Records an MCP milestone of the principal for the CRM (CTX-1991), with no
+ * wait: the call does not wait for the write. After the first record for a
+ * principal, it costs one set lookup. An org API key has no user, so its
+ * milestone goes to the organization's owners.
+ */
+export function recordMcpMilestone(event: CrmMilestone): void {
+  const actor = currentMcpActor()
+  void (actor.type === "user"
+    ? recordUserMilestone(actor.userId, event)
+    : recordOrgMilestone(actor.orgId, event))
 }
 
 function principalKey(): string {
@@ -190,6 +216,7 @@ export function defineMcpReadTool<
         const context = { org } as ToolContext<Mode>
         return definition.run(input, context)
       })
+      if (definition.workspaceContent) recordMcpMilestone("first-mcp-query")
       const result = definition.describeResult?.(output)
       if (result)
         span?.setAttributes({
@@ -223,7 +250,9 @@ export function defineMcpReadTool<
           description: definition.description,
           inputSchema,
           outputSchema: definition.outputSchema,
-          annotations: READ_TOOL_ANNOTATIONS,
+          // `annotations.title` repeats the title for the clients and the
+          // directory checks that read the title only there (MCP spec).
+          annotations: { ...READ_TOOL_ANNOTATIONS, title: definition.title },
           ...(definition.alwaysLoad
             ? { _meta: { "anthropic/alwaysLoad": true } }
             : {}),

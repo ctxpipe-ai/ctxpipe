@@ -6,12 +6,18 @@ import { useId, useState } from "react"
 
 import { Button } from "@/components/ui/Button"
 import { Dialog } from "@/components/ui/Dialog"
+import { Link } from "@/components/ui/Link"
 import { Modal } from "@/components/ui/Modal"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { authClient } from "@/lib/auth-client"
 import { useUserPreferences } from "@/lib/user-preferences"
 import { cn } from "@/lib/utils"
 
+import {
+  EARLY_ACCESS_CONTACT_EMAIL,
+  EARLY_ACCESS_ORGANIZATION_LIMIT,
+  EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+} from "../../../../../shared/early-access.js"
 import { orgSlugError, orgSlugFromName } from "../onboarding/org-name"
 
 type SideNavOrganizationCreateDialogProps = {
@@ -84,10 +90,18 @@ export function SideNavOrganizationCreateDialog({
       })
     },
     onError: (error) => {
+      // The early-access limit of hosted ctxpipe (CTX-1989). The thrown
+      // error's message is the HTTP status text; the code is in its body.
+      const code =
+        "error" in error
+          ? (error.error as { code?: string } | undefined)?.code
+          : undefined
       setValidationError(
-        error instanceof Error
-          ? error.message
-          : "Failed to create organization",
+        code === EARLY_ACCESS_ORGANIZATION_LIMIT
+          ? EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE
+          : error instanceof Error
+            ? error.message
+            : "Failed to create organization",
       )
     },
   })
@@ -180,7 +194,17 @@ export function SideNavOrganizationCreateDialog({
               className="mt-pair h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60 disabled:opacity-50"
             />
             {orgError ? (
-              <p className="mt-pair type-meta text-red-400">{orgError}</p>
+              <p className="mt-pair type-meta text-red-400">
+                {orgError}
+                {orgError === EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE ? (
+                  <>
+                    {" "}
+                    <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>
+                      {EARLY_ACCESS_CONTACT_EMAIL}
+                    </Link>
+                  </>
+                ) : null}
+              </p>
             ) : null}
             <div className="mt-group flex justify-end gap-3">
               <Button
