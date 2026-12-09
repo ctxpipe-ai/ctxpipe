@@ -19,6 +19,9 @@ describe("findSuspectedSecret on the documents of this repository", () => {
     )
       .split("\0")
       .filter(Boolean)
+      // pnpm writes its lockfile: package names such as @better-auth/api-key
+      // look like secret names, and it has no value that a person wrote.
+      .filter((path) => !path.endsWith("pnpm-lock.yaml"))
     expect(paths.length).toBeGreaterThan(100)
     const hits: string[] = []
     for (const path of paths) {

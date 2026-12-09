@@ -102,7 +102,7 @@ jobs:
 
       # v2 keeps one layer cache per cache-key: one per Dockerfile, target and architecture.
       - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@06dd9c83a5d541274d2e3ac67625560979275267 # v2.3.0
+        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d # v2.4.0
         with:
           cache-key: ${{ matrix.dockerfile }}-${{ matrix.target || 'default' }}-${{ env.ARCH }}
 
@@ -327,7 +327,7 @@ jobs:
       # previews/base makes the preview role. The crane login keeps the
       # registry token for the later steps, so the next AWS login can
       # replace the session.
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::213102790567:role/ctxpipe/ctxpipe-ecr-push
           aws-region: us-west-2
@@ -335,7 +335,7 @@ jobs:
           set -o pipefail
           aws ecr get-login-password | "$RUNNER_TEMP/crane" auth login "$PRODUCTION_ECR" -u AWS --password-stdin
 
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::573018602187:role/ctxpipe/preview-mirror-push
           aws-region: us-west-2
@@ -490,7 +490,7 @@ jobs:
       # with bun, as .agents/hooks/memory-capture.sh does.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       # changesets/action v2 pushes the version commit through the GitHub API
       # and takes the token only from `github-token`, not from GITHUB_TOKEN.
@@ -701,7 +701,7 @@ jobs:
       # .agents/hooks/memory-capture.sh does.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       # The canary holds the newest state of @ctxpipe/aws-cdk, also when the
       # version PR consumed its changesets. This changeset is only in this

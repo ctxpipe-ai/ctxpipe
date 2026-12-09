@@ -24,14 +24,14 @@ COPY apps/backend/converter ./
 # the empty main: touch them, so that Cargo builds the real source.
 RUN touch build.rs src/*.rs && cargo build --release --locked
 
-FROM oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS deps
+FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS deps
 WORKDIR /app
 ENV CI=true
 # Node runs the lifecycle scripts: Bun can stall in them.
 RUN apk add --no-cache nodejs
 # pnpm 12 is a native binary. --trust lets its install script link that binary,
 # so neither Bun nor Node runs pnpm itself.
-RUN bun install -g --trust pnpm@12.24.0
+RUN bun install -g --trust pnpm@12.25.1
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/backend/package.json apps/backend/package.json
@@ -46,7 +46,7 @@ COPY packages/cli/package.json packages/cli/package.json
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --store-dir /pnpm/store --frozen-lockfile --prod --filter-prod @ctxpipe/backend... --config.confirmModulesPurge=false
 
-FROM oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a
+FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
 WORKDIR /app
 ENV CI=true
 ENV NODE_ENV=production

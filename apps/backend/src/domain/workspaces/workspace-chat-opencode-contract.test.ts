@@ -294,7 +294,7 @@ describe("workspaceChatOpenCodeContract", () => {
   })
 
   it("pins the OpenCode CLI", () => {
-    expect(WORKSPACE_CHAT_OPENCODE_CLI).toBe("opencode-ai@1.19.5")
+    expect(WORKSPACE_CHAT_OPENCODE_CLI).toBe("opencode-ai@1.19.6")
   })
 
   it("isolates OpenCode HOME away from the host config dir", () => {
