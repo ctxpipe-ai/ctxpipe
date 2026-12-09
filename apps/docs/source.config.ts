@@ -3,18 +3,10 @@ import {
   defineConfig,
   defineDocs,
   frontmatterSchema,
-  getDefaultMDXOptions,
 } from "fumadocs-mdx/config"
 import { z } from "zod"
 
 import { rehypeChangelogSections } from "./lib/rehype-changelog-sections"
-
-const rehypeCodeOptions = {
-  themes: {
-    light: "github-light",
-    dark: "github-dark-dimmed",
-  },
-}
 
 export const docs = defineDocs({
   dir: "content/docs",
@@ -43,12 +35,17 @@ export const changelog = defineCollections({
     image: z.string().optional(),
     draft: z.boolean().default(false),
   }),
-  mdxOptions: getDefaultMDXOptions({
-    rehypeCodeOptions,
-    rehypePlugins: (plugins) => [...plugins, rehypeChangelogSections],
-  }),
 })
 
 export default defineConfig({
-  mdxOptions: { rehypeCodeOptions },
+  mdxOptions: {
+    rehypeCodeOptions: {
+      themes: {
+        light: "github-light",
+        dark: "github-dark-dimmed",
+      },
+    },
+    // It changes only the files under content/changelog.
+    rehypePlugins: (plugins) => [...plugins, rehypeChangelogSections],
+  },
 })

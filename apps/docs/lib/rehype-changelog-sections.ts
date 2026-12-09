@@ -32,14 +32,16 @@ function itemCount(nodes: Node[]) {
 }
 
 /**
- * Wraps each `## Features`, `## Improvements` and `## Fixes` heading of an
+ * In an entry of content/changelog, wraps each `## Features`, `## Improvements` and `## Fixes` heading of an
  * entry, and the content up to the next heading, in a `<section>` with the
  * kind and the item count. The page renders that section with its label and
  * its count (app/changelog/changelog-timeline.tsx). Content before the first
  * heading, and a heading with another name, stay as they are.
  */
 export function rehypeChangelogSections() {
-  return (tree: Node) => {
+  return (tree: Node, file: { path?: string }) => {
+    // The plugin is in the global MDX options; the docs pages stay as they are.
+    if (!file.path?.includes("/content/changelog/")) return
     const children: Node[] = []
     let section: Node | null = null
     for (const node of tree.children ?? []) {
