@@ -419,7 +419,8 @@ describe("the root broker writes nothing out of the checkout", () => {
         // still indexes each package (1.6.2 stopped on the packages whose
         // analysis reached it, CTX-1929), and indexes nothing out of it.
         expect(result).toEqual({})
-        expect(paths).toEqual([
+        // scip_dart 1.8.1 gives the packages in no fixed order.
+        expect([...paths].sort()).toEqual([
           "lib/main.dart",
           "packages/b/lib/b.dart",
           "packages/greeter/lib/greeter.dart",
