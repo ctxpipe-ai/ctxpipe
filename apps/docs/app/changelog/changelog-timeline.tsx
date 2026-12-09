@@ -22,9 +22,6 @@ const kinds: Record<
   Fixes: { label: "Fix", one: "fix", many: "fixes" },
 }
 
-/** An Improvements or Fixes section with more items than this opens on a click. */
-const openItemLimit = 8
-
 /**
  * One kind section of an entry body. rehypeChangelogSections makes the
  * `<section>` and gives it the kind and the item count.
@@ -40,7 +37,8 @@ function KindSection({
   children?: ReactNode
 }) {
   const kind = kindName ? kinds[kindName] : undefined
-  if (!kind || countText === undefined) return <section>{children}</section>
+  // A <section> that the rehype step did not make stays as it is.
+  if (!kind) return <section>{children}</section>
   const count = Number(countText)
 
   const heading = (
@@ -56,7 +54,8 @@ function KindSection({
   )
   const body = <div className="prose changelog-section-body">{children}</div>
 
-  if (kindName !== "Features" && count > openItemLimit) {
+  // An Improvements or Fixes section with more than 8 items opens on a click.
+  if (kindName !== "Features" && count > 8) {
     return (
       <details className="changelog-section">
         <summary className="changelog-section-heading">

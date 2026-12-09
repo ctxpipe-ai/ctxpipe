@@ -1,7 +1,15 @@
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import preview from "../../../.storybook/preview"
-import { seenEntryKey, WhatsNewLink } from "./WhatsNewLink"
+import { WhatsNewLink } from "./WhatsNewLink"
+
+/** The browser opened the changelog entry of this date before. */
+function seenEntry(date: string) {
+  window.localStorage.setItem(
+    "ctxpipe:userPreferences",
+    JSON.stringify({ seenChangelogEntry: date }),
+  )
+}
 
 const meta = preview.meta({
   title: "App/SideNav/WhatsNewLink",
@@ -28,9 +36,11 @@ const meta = preview.meta({
 export const NewEntry = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      canvas.getByRole("link", { name: "What's new, new entries" }),
-    ).toHaveAttribute("href", "https://docs.ctxpipe.ai/changelog")
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("link", { name: "What's new, new entries" }),
+      ).toHaveAttribute("href", "https://docs.ctxpipe.ai/changelog"),
+    )
   },
 })
 
@@ -46,9 +56,7 @@ export const NewEntryCollapsed = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      canvas.getByRole("link", { name: "What's new, new entries" }),
-    ).toBeInTheDocument()
+    await canvas.findByRole("link", { name: "What's new, new entries" })
   },
 })
 
@@ -58,7 +66,7 @@ export const NewEntryCollapsed = meta.story({
  */
 export const NewerThanSeenEntry = meta.story({
   beforeEach: () => {
-    window.localStorage.setItem(seenEntryKey, "2026-11-30")
+    seenEntry("2026-11-30")
   },
   parameters: {
     visual: {
@@ -67,9 +75,7 @@ export const NewerThanSeenEntry = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      canvas.getByRole("link", { name: "What's new, new entries" }),
-    ).toBeInTheDocument()
+    await canvas.findByRole("link", { name: "What's new, new entries" })
   },
 })
 
@@ -79,13 +85,11 @@ export const NewerThanSeenEntry = meta.story({
  */
 export const SeenEntry = meta.story({
   beforeEach: () => {
-    window.localStorage.setItem(seenEntryKey, "2026-12-07")
+    seenEntry("2026-12-07")
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      canvas.getByRole("link", { name: "What's new" }),
-    ).toBeInTheDocument()
+    await canvas.findByRole("link", { name: "What's new" })
   },
 })
 
@@ -101,7 +105,9 @@ export const OpeningClearsDot = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const link = canvas.getByRole("link", { name: "What's new, new entries" })
+    const link = await canvas.findByRole("link", {
+      name: "What's new, new entries",
+    })
     // Keep the test in this tab: the link opens the docs in a new tab.
     link.addEventListener("click", (event) => event.preventDefault(), {
       once: true,
@@ -112,7 +118,11 @@ export const OpeningClearsDot = meta.story({
         canvas.getByRole("link", { name: "What's new" }),
       ).toBeInTheDocument(),
     )
-    await expect(window.localStorage.getItem(seenEntryKey)).toBe("2026-12-07")
+    await expect(
+      JSON.parse(
+        window.localStorage.getItem("ctxpipe:userPreferences") ?? "{}",
+      ),
+    ).toMatchObject({ seenChangelogEntry: "2026-12-07" })
   },
 })
 
@@ -129,6 +139,7 @@ export const NoPublishedEntry = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await canvas.findByRole("list", { name: "Help" })
     await expect(canvas.queryByRole("link")).not.toBeInTheDocument()
   },
 })

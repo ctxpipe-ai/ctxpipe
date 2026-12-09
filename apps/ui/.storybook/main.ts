@@ -77,6 +77,10 @@ export default defineMain({
     // `url("/fonts/...")` relative to the base "./", so a build under any
     // path prefix loads the fonts.
     return mergeConfig(withoutTanStackApp, {
+      // The stories do not depend on the changelog entries of the docs: the
+      // SideNav shows no "What's new" row. WhatsNewLink.stories.tsx passes
+      // the date as a prop.
+      define: { __CHANGELOG_NEWEST_DATE__: "null" },
       server: {
         allowedHosts: true,
         host: true,

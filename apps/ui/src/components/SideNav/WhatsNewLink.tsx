@@ -1,17 +1,9 @@
 import { IconNews } from "@tabler/icons-react"
-import { useState, useSyncExternalStore } from "react"
 
 import { CHANGELOG_URL } from "@/lib/docs-url"
+import { useUserPreferences } from "@/lib/user-preferences"
 
 import { SideNavExternalLink } from "./SideNavExternalLink"
-
-/** The date of the newest changelog entry that this browser opened. */
-export const seenEntryKey = "ctxpipe:changelogSeen:v1"
-
-function subscribe(onChange: () => void) {
-  window.addEventListener("storage", onChange)
-  return () => window.removeEventListener("storage", onChange)
-}
 
 /**
  * The "What's new" row (a list item) of the side navigation. It opens the
@@ -28,17 +20,14 @@ export function WhatsNewLink({
   newestEntryDate: string | null
   expanded: boolean
 }) {
-  const seenEntryDate = useSyncExternalStore(
-    subscribe,
-    () => window.localStorage.getItem(seenEntryKey),
-    // The server cannot know what this browser saw: no dot in the first HTML.
-    () => newestEntryDate,
-  )
-  const [openedNow, setOpenedNow] = useState(false)
+  const [{ seenChangelogEntry }, updatePreferences, isLoaded] =
+    useUserPreferences()
   if (!newestEntryDate) return null
 
+  // Before the browser storage loads (server render, hydration), no dot.
   const hasNew =
-    !openedNow && (seenEntryDate === null || seenEntryDate < newestEntryDate)
+    isLoaded &&
+    (seenChangelogEntry === null || seenChangelogEntry < newestEntryDate)
 
   return (
     <li className="w-full">
@@ -49,10 +38,12 @@ export function WhatsNewLink({
         icon={<IconNews stroke={1.4} aria-hidden="true" />}
         expanded={expanded}
         dot={hasNew}
-        onPress={() => {
-          window.localStorage.setItem(seenEntryKey, newestEntryDate)
-          setOpenedNow(true)
-        }}
+        onPress={() =>
+          updatePreferences((prev) => ({
+            ...prev,
+            seenChangelogEntry: newestEntryDate,
+          }))
+        }
       />
     </li>
   )

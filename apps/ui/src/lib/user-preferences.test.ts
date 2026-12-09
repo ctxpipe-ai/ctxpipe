@@ -17,6 +17,7 @@ describe("parseUserPreferences", () => {
       orgGuides: {},
       dismissedUpgrades: [],
       seenConversations: {},
+      seenChangelogEntry: null,
     }
     expect(parseUserPreferences(null)).toEqual(defaults)
     expect(parseUserPreferences("{not json")).toEqual(defaults)
@@ -127,5 +128,18 @@ describe("seen conversations", () => {
     expect(Object.keys(preferences.seenConversations)).toHaveLength(200)
     expect(preferences.seenConversations.conv_0).toBeUndefined()
     expect(preferences.seenConversations.conv_204).toBe(204)
+  })
+})
+
+describe("seen changelog entry", () => {
+  it("keeps a stored date and drops a value that is not a string", () => {
+    expect(
+      parseUserPreferences(JSON.stringify({ seenChangelogEntry: "2026-12-07" }))
+        .seenChangelogEntry,
+    ).toBe("2026-12-07")
+    expect(
+      parseUserPreferences(JSON.stringify({ seenChangelogEntry: 7 }))
+        .seenChangelogEntry,
+    ).toBeNull()
   })
 })
