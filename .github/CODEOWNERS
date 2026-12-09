@@ -1,3 +1,5 @@
 # The changelog is public text. When "Require review from Code Owners" is on for main, a founder must approve each
 # change to it before the change merges.
 /apps/docs/content/changelog/ @jakubriedl @TomMkV
+# This file has the same owners, so a change to it also needs a founder's approval.
+/.github/CODEOWNERS @jakubriedl @TomMkV
