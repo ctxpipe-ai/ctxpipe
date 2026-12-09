@@ -1,3 +1,3 @@
-# Code owners only for what is really sensitive (2026-12-09).
-# - The changelog is public text. A founder reads each change to it before it merges.
+# The changelog is public text. When "Require review from Code Owners" is on for main, a founder must approve each
+# change to it before the change merges.
 /apps/docs/content/changelog/ @ctxpipe-ai/admins
