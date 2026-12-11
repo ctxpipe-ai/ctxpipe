@@ -155,6 +155,8 @@ async function startServer(
     markerThere?: boolean
     /** The config response starts and never ends. */
     configStalls?: boolean
+    /** The config GET gives this status (403: a deleted object, read with no list right). */
+    configStatus?: number
     checkout?: string
     deadlineMs?: number
   } = {},
@@ -177,7 +179,10 @@ async function startServer(
       })
       if (req.method === "GET" && path === "/run/config.json") {
         if (options.configStalls) res.write('{"version":1')
-        else res.end(JSON.stringify(config))
+        else if (options.configStatus) {
+          res.statusCode = options.configStatus
+          res.end()
+        } else res.end(JSON.stringify(config))
       } else if (req.method === "GET" && path === "/run/checkout.tar") {
         res.end(readFileSync(options.checkout ?? checkoutTar))
       } else if (req.method === "PUT" && path.startsWith("/run/")) {
@@ -613,6 +618,27 @@ describe("the runner of an index run", () => {
   )
 
   it(
+    "exits with configMissing, before the start marker, when the config GET fails",
+    { timeout: 120_000 },
+    async () => {
+      for (const configStatus of [403, 404]) {
+        const server = await startServer({ configStatus })
+        try {
+          const run = await runEntry({ configUrl: server.configUrl })
+          expect(run.code, run.output).toBe(
+            INDEX_SANDBOX_EXIT_CODE.configMissing,
+          )
+          expect(
+            server.requests.map(({ method, path }) => `${method} ${path}`),
+          ).toEqual(["GET /run/config.json"])
+        } finally {
+          await server.stop()
+        }
+      }
+    },
+  )
+
+  it(
     "fails before the start marker when the config is not valid",
     { timeout: 120_000 },
     async () => {
@@ -621,7 +647,7 @@ describe("the runner of an index run", () => {
         server.config.traceparent =
           "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
         const run = await runEntry({ configUrl: server.configUrl })
-        expect(run.code, run.output).toBe(1)
+        expect(run.code, run.output).toBe(INDEX_SANDBOX_EXIT_CODE.configMissing)
         expect(
           server.requests.map(({ method, path }) => `${method} ${path}`),
         ).toEqual(["GET /run/config.json"])
@@ -639,7 +665,7 @@ describe("the runner of an index run", () => {
       try {
         const started = Date.now()
         const run = await runEntry({ configUrl: server.configUrl })
-        expect(run.code, run.output).toBe(1)
+        expect(run.code, run.output).toBe(INDEX_SANDBOX_EXIT_CODE.configMissing)
         expect(Date.now() - started).toBeLessThan(60_000)
         expect(
           server.requests.map(({ method, path }) => `${method} ${path}`),

@@ -60,8 +60,9 @@ import {
  * account (2026-12-06, a Fargate cluster, a container named `runner`, the
  * same RunTask body as the broker), then sanitized: each id, account,
  * address and name is a placeholder (`recordings/ecs/`, the wire JSON). The
- * exit code 3 and the stop at the deadline are recorded too. The failure
- * states that a healthy task cannot show are marked where they are made.
+ * exit codes 3 and 4 (2026-12-11) and the stop at the deadline are recorded
+ * too. The failure states that a healthy task cannot show are marked where
+ * they are made.
  */
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
@@ -98,11 +99,13 @@ const events: Array<Record<string, unknown>> = []
 /** The ECS states of the task, each one a recorded DescribeTasks answer. */
 type TaskState =
   | "exitLate"
+  | "exit4Late"
   | "provisioning"
   | "running"
   | "exit0"
   | "exit3"
   | "exit1"
+  | "exit4"
   | "stopped"
 type Task = { state: TaskState }
 let describeAnswers: Record<TaskState, Recorded>
@@ -160,6 +163,17 @@ async function getConfig(configUrl: string): Promise<IndexRunConfig> {
   const response = await fetch(configUrl)
   if (!response.ok) throw new Error(`config GET gave ${response.status}`)
   return loopbackConfig.parse(await response.json())
+}
+
+/** Waits until the broker deleted the config object; gives the last status. */
+async function configDeletedStatus(configUrl: string): Promise<number> {
+  let status = 0
+  for (let tries = 0; tries < 200; tries += 1) {
+    status = (await fetch(configUrl)).status
+    if (status === 404) break
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  return status
 }
 
 const putMarker = (config: IndexRunConfig) =>
@@ -265,6 +279,7 @@ beforeAll(async () => {
   runTaskAnswer = await recording("runtask")
   stopTaskAnswer = await recording("stoptask")
   const exit0 = await recording("describetasks-exit0")
+  const exit4 = await recording("describetasks-exit4")
   describeAnswers = {
     provisioning: await recording("describetasks-provisioning"),
     running: await recording("describetasks-running"),
@@ -275,17 +290,37 @@ beforeAll(async () => {
     exit1: JSON.parse(
       JSON.stringify(exit0).replace('"exitCode":0', '"exitCode":1'),
     ) as Recorded,
+    exit4,
     stopped: await recording("describetasks-stopped-by-user"),
-    // Made by hand: the recorded exit 0, with the stop times one hour from
-    // now, after the deadline of each run of these tests.
-    exitLate: JSON.parse(
-      JSON.stringify(exit0).replace(
-        /"(executionStoppedAt|stoppedAt)":[0-9.]+/g,
-        `"$1":${Date.now() / 1000 + 3600}`,
-      ),
-    ) as Recorded,
+    // Made by hand: the recorded exit 0 and exit 4, with the stop times one
+    // hour from now, after the deadline of each run of these tests.
+    exitLate: late(exit0),
+    exit4Late: late(exit4),
   }
 })
+
+function late(answer: Recorded): Recorded {
+  return JSON.parse(
+    JSON.stringify(answer).replace(
+      /"(executionStoppedAt|stoppedAt)":[0-9.]+/g,
+      `"$1":${Date.now() / 1000 + 3600}`,
+    ),
+  ) as Recorded
+}
+
+/** The run failed on a start marker that it did not put, and the broker raised the alarm. */
+async function expectStartMarkerAlarm(error: unknown, exitCode: number) {
+  expect(error).toBeInstanceOf(IndexRunFailedError)
+  expect(String(error)).toMatch(/start marker/)
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      level: "error",
+      step: "codesearch.index.sandbox.start_marker_taken",
+      exitCode,
+    }),
+  )
+  expect(await s3Server.keys()).toEqual([])
+}
 
 beforeEach(() => {
   s3Server.stubEnv("unused")
@@ -425,11 +460,7 @@ describe("runIndexSandbox", () => {
     runner = async (configUrl, task) => {
       const config = await getConfig(configUrl)
       expect((await putMarker(config)).ok).toBe(true)
-      for (let tries = 0; tries < 200; tries += 1) {
-        replay = (await fetch(configUrl)).status
-        if (replay === 404) break
-        await new Promise((resolve) => setTimeout(resolve, 20))
-      }
+      replay = await configDeletedStatus(configUrl)
       task.state = "exit1"
     }
     await expect(run()).rejects.toBeInstanceOf(IndexRunFailedError)
@@ -465,22 +496,74 @@ describe("runIndexSandbox", () => {
       })
       await honestRunner(configUrl, task)
     }
-    const error = await run().catch((caught: unknown) => caught)
-    expect(error).toBeInstanceOf(IndexRunFailedError)
-    expect(String(error)).toMatch(/start marker/)
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        level: "error",
-        step: "codesearch.index.sandbox.start_marker_taken",
-      }),
+    await expectStartMarkerAlarm(
+      await run().catch((caught: unknown) => caught),
+      3,
     )
-    expect(await s3Server.keys()).toEqual([])
     expect(await readdir(root)).not.toContain(`output-${outputCount}`)
     // The run span says so, and no span of the report comes from the run.
     const finished = spans.getFinishedSpans()
     expect(finished.map((span) => span.name)).toEqual(["index.sandbox.run"])
     expect(finished[0]?.attributes["index.sandbox.outcome"]).toBe("failed")
     expect(finished[0]?.status.code).toBe(SpanStatusCode.ERROR)
+  })
+
+  it("on a start marker that the run did not put, and no config for the run, fails the run and raises the alarm", async () => {
+    runner = async (configUrl, task) => {
+      // Another party read the config first and set the marker. The broker
+      // deleted the config, so the runner did not get it.
+      expect((await putMarker(await getConfig(configUrl))).ok).toBe(true)
+      expect(await configDeletedStatus(configUrl)).toBe(404)
+      task.state = "exit4"
+    }
+    await expectStartMarkerAlarm(
+      await run().catch((caught: unknown) => caught),
+      4,
+    )
+  })
+
+  it("on exit 4, raises the alarm on a start marker that is there when the task stopped", async () => {
+    let stolen: IndexRunConfig | undefined
+    runner = async (configUrl, task) => {
+      stolen = await getConfig(configUrl)
+      task.state = "running"
+    }
+    // Another party puts the marker, and the task stops with exit 4.
+    ecsServer.use(
+      http.post(ecsUrl, async ({ request }) => {
+        const action = request.headers.get("x-amz-target") ?? ""
+        if (!action.endsWith(".DescribeTasks") || !stolen) return undefined
+        expect((await putMarker(stolen)).ok).toBe(true)
+        task.state = "exit4"
+        return undefined
+      }),
+    )
+    await expectStartMarkerAlarm(
+      await run().catch((caught: unknown) => caught),
+      4,
+    )
+  })
+
+  it("on exit 4 after the deadline, raises the alarm on a start marker that the run did not put", async () => {
+    runner = async (configUrl, task) => {
+      expect((await putMarker(await getConfig(configUrl))).ok).toBe(true)
+      task.state = "exit4Late"
+    }
+    await expectStartMarkerAlarm(
+      await run().catch((caught: unknown) => caught),
+      4,
+    )
+  })
+
+  it("fails a run that did not get its config, with no alarm when no start marker was put", async () => {
+    runner = async (_, task) => {
+      task.state = "exit4"
+    }
+    await expect(run()).rejects.toThrow(/exit code 4/)
+    expect(events.map((event) => event["step"])).not.toContain(
+      "codesearch.index.sandbox.start_marker_taken",
+    )
+    expect(await s3Server.keys()).toEqual([])
   })
 
   it("fails a run with another exit code, and reads no output", async () => {

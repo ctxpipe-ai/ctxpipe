@@ -83,7 +83,7 @@
       "ctxOrg": "orgbench-flink",
       "ctxWorkspace": "flink",
       "codesearchPort": 7690,
-      "codesearchImage": "ctxpipe-bench-codesearch:main-c4b35227c",
+      "codesearchImage": "ctxpipe-bench-codesearch:main-77b23d4bd",
       "workspaceSha": "b8c6ebb7b3fdd0578fdc34168a08644915ab1445",
       "where": {
         "tools": "{checkout} The pull requests of the organization are on GitHub (owner apache): use the GitHub MCP tools. Its issue tracker is Jira (project FLINK) and its wiki is Confluence (space FLINK): use the Atlassian MCP tools. Its mailing list dev@flink.apache.org is in a Pony Mail archive at http://lists-snapshot: use its API with curl, with no credential (GET /api/stats.lua?list=dev&domain=flink.apache.org&q=WORDS searches the messages, with d=lte=1y or d=dfr=YYYY-MM-DD|dto=YYYY-MM-DD for the dates; GET /api/thread.lua?id=ID gives a thread, and GET /api/email.lua?id=ID one message).",
@@ -182,7 +182,7 @@
       "ctxOrg": "orgbench-gitlab",
       "ctxWorkspace": "gitlab",
       "codesearchPort": 7700,
-      "codesearchImage": "ctxpipe-bench-codesearch:main-6c16329ed",
+      "codesearchImage": "ctxpipe-bench-codesearch:main-77b23d4bd",
       "workspaceSha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",
       "where": {
         "tools": "{checkout} The merge requests of the organization are on GitHub (owner gitlab-org), as pull requests: use the GitHub MCP tools. Its issues and epics are in Jira (one project for each repository, and one for the epics of each group), and its handbook, with the architecture design documents, is in Confluence (space HB): use the Atlassian MCP tools.",

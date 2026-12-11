@@ -130,7 +130,6 @@ describe("the spawn sites of codesearch", () => {
       "domain/indexing/phases.ts",
       // `flock` holds the lock of a checkout.
       "domain/repositories/checkoutLock.ts",
-      "domain/repositories/resolveRef.ts",
       "domain/repositories/sharedCloneConfig.ts",
       "domain/repositories/worktrees.ts",
       // The checkout-sandbox wrapper, and its `reap` and `self-test`.
@@ -139,6 +138,8 @@ describe("the spawn sites of codesearch", () => {
       "domain/sandbox/ownership.ts",
       // The short `flock` that takes the volume lock of the sandbox.
       "domain/sandbox/volumeLock.ts",
+      // Each git network command: the clone, a fetch and `ls-remote`.
+      "utils/git.ts",
     ])
   })
 
