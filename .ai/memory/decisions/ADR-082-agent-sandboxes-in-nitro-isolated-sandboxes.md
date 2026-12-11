@@ -188,7 +188,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 - The agent image (the `agentcore` target of the chat sandbox image today) is 236 MB compressed for arm64. The start-time probe measured a refill of a pool task on the floor (an m8g.large) in about 16 s with a small image. With a 1.5 GB image, it measured 25.5 s on an m8g.xlarge. On the m8g.large, the rate below gives about 36 s for that image (an estimate). On an m8g.large, the image phase is twice as long as on an m8g.xlarge (half the EBS throughput).
 - **The target is 120 MB compressed or less.** It moves the refill toward the 16 s of a small image, and it shortens the first pull after each deploy.
-- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image: 16 s, measured with a 58 MB image on an m8g.large. The image phase there is about 16 s for each GB, so the 236 MB image of today adds about 3 s to each refill. The replay was not run again for the 236 MB image. An earlier replay gives an indication of the effect, on another basis (a 4 GiB task, and refills of 14 s and 13 s for the two image sizes): the claims that wait went from 18% to 17%, and their mean wait from 62 s to 52 s. These figures are indicative only.
+- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image: 16 s, measured with a 58 MB image on an m8g.large. The image phase there is about 16 s for each GB, so the 236 MB image of today adds about 3 s to each refill. The replay was not run again for the 236 MB image. An earlier replay used another basis: a 4 GiB task, and refills of 14 s and 13 s for the two image sizes. In that replay, the claims that wait went from 18% to 17%. Their mean wait went from 62 s to 52 s. These figures are indicative only.
 - How: a final stage that copies only what runs (Node, the arm64 binaries of OpenCode and ast-grep, git, ripgrep, curl and the session agent); no npm, no apt lists, no documents; and a check of each tool that no code path uses (for example `gh`).
 - The image cut is a separate PR, after the CTO accepts this ADR, with a low priority.
 
@@ -294,7 +294,7 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 
 ## Open points for the build
 
-- **The pool size** for an acceptable wait, from the replay of the build (1 or 2).
+- **The pool size** stays a deploy setting with the default 1. The build can tune it from its own replay.
 - **The rendezvous** of the channel: the table that names the holder of a channel, and the hop between backend and worker tasks.
 - **The image cut** (decision 9), in its own PR.
 
