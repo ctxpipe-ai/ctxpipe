@@ -7,7 +7,8 @@ The ctxpipe Claude plugin is the supported way to give Claude a **named, attacha
 copy of the hosted MCP. Use it when a pasted custom MCP URL is not enough —
 especially Claude Tag channels in Slack.
 
-The plugin is in the ctxpipe repository at `plugins/ctxpipe`. It points Claude
+The plugin is in the [Claude plugin directory](https://claude.ai/plugins/id/plugin_01SaQE5R8FP22N1z6fDnKwyb).
+Its source is in the ctxpipe repository at `plugins/ctxpipe`. It points Claude
 at:
 
 ```text
@@ -48,21 +49,28 @@ that Claude can read. To check the setup, ask Claude to call `list_workspaces`,
 then `search_knowledge` for one of your standards. A finished sign-in alone
 does not prove tool access.
 
-## Cowork and claude.ai
+## Claude and Cowork
 
-The claude.ai directory lists the ctxpipe server as a connector. To use it
-in chat without the plugin, open
-[ctxpipe in the directory](https://claude.ai/directory/connectors/ctxpipe) and
-select **Connect**.
+The Claude directory lists ctxpipe twice. Install one of them, not both:
 
-On Team and Enterprise, an owner can add the marketplace, upload a ZIP of
-`plugins/ctxpipe`, or sync a **private** marketplace repository that vendors
-this folder. Public GitHub is not a valid source for an organization
-marketplace — copy the files.
+- **The plugin**: the ctxpipe MCP server and the **ctxpipe-context** skill.
+  Open [ctxpipe in the plugin directory](https://claude.ai/plugins/id/plugin_01SaQE5R8FP22N1z6fDnKwyb)
+  and install it. When you are signed in to Claude, you can also
+  [open the plugin in Customize](https://claude.ai/customize/plugins/id/efbaf2c9-4dbe-44cc-b1fc-7dd128587de8%40anthropic-plugin-directory).
+- **The connector**: the ctxpipe MCP server only, with no skill. Open
+  [ctxpipe in the connector directory](https://claude.ai/directory/connectors/ctxpipe)
+  and select **Connect**.
 
-On Pro and Max, add the marketplace from **Customize → Plugins** when that
-surface is available. Skills from the plugin are the part that Help Center
-documents in web chat; do not assume hooks or sub-agents run there.
+Claude then opens ctxpipe in the browser. Sign in and select the organizations
+that Claude can read. To check the setup, ask Claude to call `list_workspaces`.
+
+Skills from the plugin are the part that Help Center documents in web chat; do
+not assume hooks or sub-agents run there.
+
+On Team and Enterprise, an owner who wants a copy that the organization
+controls can instead upload a ZIP of `plugins/ctxpipe`, or sync a **private**
+marketplace repository that vendors this folder. Public GitHub is not a valid
+source for an organization marketplace — copy the files.
 
 ## Claude Tag (Slack)
 

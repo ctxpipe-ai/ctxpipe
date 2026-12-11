@@ -1,6 +1,6 @@
 ---
 title: Connect your agent
-description: Install the ctxpipe MCP in Claude Code, Cursor, Codex, OpenCode, or VS Code, with the CLI or by hand.
+description: Install the ctxpipe MCP in Claude, Claude Code, Cursor, Codex, OpenCode, or VS Code, from the Claude directory, with the CLI, or by hand.
 ---
 
 ctxpipe has one remote MCP server for every organization:
@@ -55,6 +55,21 @@ npx ctxpipe doctor --json
 Run `npx ctxpipe init --help` for all flags. Examples are `--base-url`,
 `--dry-run`, `--json`, `--no-mcp`, and `--auth api-key`. For an agent that
 cannot sign in through a browser, see [API keys](/docs/mcp/api-keys).
+
+## Install from the Claude directory
+
+In Claude and Cowork, install ctxpipe from the Claude directory. You do not
+enter a URL:
+
+- [The ctxpipe plugin](https://claude.ai/plugins/id/plugin_01SaQE5R8FP22N1z6fDnKwyb):
+  the MCP server and a skill that tells Claude to search ctxpipe before it
+  plans.
+- [The ctxpipe connector](https://claude.ai/directory/connectors/ctxpipe): the
+  MCP server only.
+
+Then [authorize the client](#authorize-the-client). For Claude Code, Team and
+Enterprise organizations, and Claude Tag in Slack, see
+[Claude plugin](/docs/mcp/claude-plugin).
 
 ## Authorize the client
 
