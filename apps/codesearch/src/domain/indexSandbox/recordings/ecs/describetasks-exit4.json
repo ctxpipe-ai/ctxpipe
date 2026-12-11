@@ -40,7 +40,7 @@
       "availabilityZone": "us-west-2a",
       "clusterArn": "arn:aws:ecs:us-west-2:000000000000:cluster/index-runs",
       "connectivity": "CONNECTED",
-      "connectivityAt": "2026-12-11T21:51:32.775000+11:00",
+      "connectivityAt": 1796986292.775,
       "containers": [
         {
           "containerArn": "arn:aws:ecs:us-west-2:000000000000:container/index-runs/00000000000000000000000000000007/00000000-0000-4000-8000-000000000001",
@@ -63,13 +63,13 @@
         }
       ],
       "cpu": "256",
-      "createdAt": "2026-12-11T21:51:30.023000+11:00",
+      "createdAt": 1796986290.023,
       "desiredStatus": "STOPPED",
       "enableExecuteCommand": false,
       "ephemeralStorage": {
         "sizeInGiB": 20
       },
-      "executionStoppedAt": "2026-12-11T21:51:50.287000+11:00",
+      "executionStoppedAt": 1796986310.287,
       "fargateEphemeralStorage": {
         "sizeInGiB": 20
       },
@@ -94,13 +94,13 @@
       },
       "platformFamily": "Linux",
       "platformVersion": "1.4.0",
-      "pullStartedAt": "2026-12-11T21:51:49.257000+11:00",
-      "pullStoppedAt": "2026-12-11T21:51:50.270000+11:00",
-      "startedAt": "2026-12-11T21:51:50.322000+11:00",
+      "pullStartedAt": 1796986309.257,
+      "pullStoppedAt": 1796986310.27,
+      "startedAt": 1796986310.322,
       "stopCode": "EssentialContainerExited",
-      "stoppedAt": "2026-12-11T21:52:13.862000+11:00",
+      "stoppedAt": 1796986333.862,
       "stoppedReason": "Essential container in task exited",
-      "stoppingAt": "2026-12-11T21:52:00.362000+11:00",
+      "stoppingAt": 1796986320.362,
       "tags": [],
       "taskArn": "arn:aws:ecs:us-west-2:000000000000:task/index-runs/00000000000000000000000000000007",
       "taskDefinitionArn": "arn:aws:ecs:us-west-2:000000000000:task-definition/index-run:7",
