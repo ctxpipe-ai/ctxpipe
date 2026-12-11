@@ -415,10 +415,11 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   // The checks with the path guard: the only eval check, the release test
   // on AWS, which only the changelog of a release selects, the pyrefly
   // accuracy harness, which needs Docker and large checkouts on a host,
-  // and the parity harness of scip-tsrs, which only the indexer and its
-  // harness select.
+  // the parity harness of scip-tsrs, which only the indexer and its
+  // harness select, and the Codex judge canary, which needs a Codex login.
   const guarded = checks.filter((check) => check.selectBy)
   assert.deepEqual(guarded.map(({ id }) => id).sort(), [
+    "build:codex-judge-canary:packages/cli/test/memory/judge-codex.canary.ts",
     "build:pyrefly-accuracy:apps/codesearch/src/scipAccuracy/harness.ts",
     "build:scip-tsrs-parity:packages/scip-tsrs/bench/run.sh",
     "build:selfhost-release:packages/aws-cdk/CHANGELOG.md",
@@ -774,6 +775,8 @@ test("the manifest marks exactly the platform-independent checks portable", () =
   assert.deepEqual(
     notPortable,
     [
+      // The Codex judge canary runs the codex of the host.
+      "build:codex",
       "build:image",
       // The pyrefly accuracy harness measures memory and time in a container
       // of the host.
