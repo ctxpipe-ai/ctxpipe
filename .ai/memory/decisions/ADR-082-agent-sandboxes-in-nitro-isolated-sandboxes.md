@@ -46,7 +46,7 @@ ADR-081 ("What Nitro gives") describes the platform: an ECS task with `ISOLATED_
 
 The start-time probe of the index runs (2026-12-11) measured the start of an isolated task:
 
-- **Warm** (the instance is up): about 10 s for the placement and the network interface, plus about 2 s, plus about 8 s for each GB of compressed image. The data volume of each instance has 125 MB/s, and each task copies its image through it. The codesearch image (1.5 GB) gives 25.5 s; an image of 58 MB gives 11 s.
+- **Warm** (the instance is up): about 10 s for the placement and the network interface, plus about 2 s for the container start, plus about 8 s for each GB of compressed image. This ADR calls that sum "the start-time fit". The data volume of each instance has 125 MB/s, and each task copies its image through it. The codesearch image (1.5 GB) gives 25.5 s; an image of 58 MB gives 11 s.
 - **Cold** (a new instance): about 25 s for the instance, plus the first pull of the image. The codesearch image gives 127 s; the 58 MB image gives 35 s. Each new task definition revision pays the first pull again on each instance.
 - **A pool of started tasks** that poll a presigned URL starts its work 0.3 to 1.3 s after the claim.
 
@@ -92,8 +92,9 @@ A session starts on a task that is already up, so that it does not wait for the 
 
 - A pool task holds no tenant data and no vault credential until its claim. It polls its config URL once a second.
 - One session claims it once, through its presigned config URL, as in ADR-081: the broker writes the config object, the task reads it, puts a single-use start marker, and the broker deletes the config.
+- **The claim is atomic.** A pool task is a row in Postgres. A broker (a backend or worker task) claims it in one statement that only one broker can win (`delete … where id = (select … for update skip locked)`, as the Workspace pool claims a session today). The broker then writes the config object with `If-None-Match: *`, so a second write to the same object fails. A broker that loses the row or the write never uses that task: it takes another pool task, or it starts its session as a new task.
 - It ends with its session. It never goes back to the pool.
-- **The pool size** is a deploy setting. It starts at 1, on the shared floor.
+- **The pool size** is a deploy setting. The default is 1, on the shared floor. A pool of 2 is information only (the cost section).
 - A pool task whose config URL nears its end is stopped and replaced (decision 6).
 - The index runs keep the `RunTask` env path of ADR-081.
 - The Workspace warm pool of today goes: it holds a clone of one Workspace, and it had no hit in 15 days.
@@ -103,10 +104,12 @@ A session starts on a task that is already up, so that it does not wait for the 
 ECS has no API that runs a command in an isolated task, except ECS Exec, which needs a task role (rejected below). So the session agent in the task opens the channel:
 
 - The session agent replaces the AgentCore shim. After its claim, it polls a channel route of the backend through its own vault session, with an HTTP long-poll. It runs the commands that it gets, and it sends each result with a POST. It forwards each OpenCode request to OpenCode on loopback.
-- **HTTP long-poll, not a WebSocket:** an upgrade does not pass Agent Vault (the probe).
-- The channel route is a callback rule of the run vault, the same kind of rule as the tool bridge today. Agent Vault keeps its port rule: only a callback rule can name a port other than 443.
+- **HTTP long-poll, not a WebSocket.** In the probe, Agent Vault took a WebSocket upgrade request and gave no answer. A long-poll held for 120 s passed Agent Vault and the load balancer.
+- The channel route is a callback rule of the run vault, the same kind of rule as the tool bridge today: a bearer rule on the exact channel path. Agent Vault adds a bearer token of that session to each request, and the sandbox never sees the token. Agent Vault keeps its port rule: only a callback rule can name a port other than 443.
+- **The backend binds a poll to its session only by that bearer token,** never by a session id or another value that the sandbox sends. A request with no valid token gets nothing.
 - Only the session opens connections. Nothing opens a connection into the task: the task security group has no inbound rule.
-- **The rendezvous.** The poll arrives at one backend task, but a turn or a shard can run on another backend or worker task. Postgres names the task that holds the channel of a session, and a command goes there with one internal hop. The worker gets the callback rules of the backend.
+- **The rendezvous.** The poll arrives at one backend task, but a turn or a shard can run on another backend or worker task. Postgres names the task that holds the channel of a session, and a command goes there with one internal hop. The hop is live, not a queue in Postgres, because an OpenCode request streams its answer back. The worker gets the callback rules of the backend.
+- **The internal hop is authenticated** with the backend's internal credentials, and it is not on a path that a callback rule of a vault or the public API reaches.
 - Each command and each result is untrusted data, as today. The backend reads them with the limits of today.
 
 ### 4. The network (hosted)
@@ -138,14 +141,20 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
   - If another workload that has the URL puts the start marker first, the pool task gets 412 and exits with code 3. The broker logs the alarm event `start_marker_taken` (as ADR-081), fails the session and closes its vault, so the proxy credential in the config stops working. The session starts again on a new pool task.
   - A workload that only reads the config, and puts no marker, holds the proxy credential of that session until the session ends and its vault closes. It can use the credential only through the Agent Vault endpoint, which only the agent task subnet reaches, and only for the rules of that vault.
   - Who can hold the URL: the same readers as in ADR-081 (the admins, through the `RunTask` record and the task description). The URL works only through the S3 endpoints of the VPC (the broker role's `aws:SourceVpce` deny), for 15 minutes.
-- **(c) What a pool task reaches before its claim.** The same as an index run, with one exception: no task role, the same NACL, and a security group with no inbound rule. The exception is the Agent Vault endpoint on 14322, which the session needs after its claim. Before the claim, the task has no credential, and the proxy answers 407 to no credential and to a wrong one (the probe). So the task gets no data and no route through it.
+- **(c) What a pool task reaches before its claim.** The same as an index run, with one stated exception.
+  - The same: no task role, the same NACL rules (all private ranges dropped), and no inbound rule.
+  - The exception: a pool task uses the security group of the agent sessions, which allows egress to the Agent Vault endpoint on 14322 and 443 to the S3 prefix list. An awsvpc task cannot change its security group, and the session needs the endpoint after its claim.
+  - The limit of the exception: before its claim, a pool task runs only our image, with no tenant code and no credential. Agent Vault answers 407 to a request with no credential and to one with a wrong credential (the probe).
+  - The index runs keep a separate security group, which has no 14322 rule: its only egress is 443 to the S3 prefix list.
 - **(d) The cost of the polling.** One GET a second is 3,600 GETs an hour for each pool task. At $0.0004 for each 1,000 GETs (404s count), this is $0.0014 an hour, about $1.05 a month for each pool task.
 
 ### 7. Storage: the task disk, and git as the durable state
 
 - The checkout is on the 20 GiB ephemeral disk of the task. AgentCore gives 9.8 GB, so the 6 GB repository cap stays and can grow later.
 - Git stays the durable state: a push before each stop, as today. Uncommitted files are lost at a stop, as today.
-- **No EFS.** The probe showed that the code in the task can reach the NFS port of a mount target that the task mounts. Without EFS IAM authorization, that code can then read each access point of the file system. IAM authorization needs a task role, so AWS credentials in the sandbox. ADR-061 rejected a shared EFS for the same reason. A clone takes p50 5.5 s, so EFS would save little.
+- **No EFS.** No security group and no NACL rule of the agent or index tasks allows port 2049.
+  - The evidence (the probe): the sandbox mounts EFS through the task's own network interface, and with the mount open, the code in the container reaches the NFS port of the mount target too. Without EFS IAM authorization, that code could then read each access point of the file system. IAM authorization needs a task role, so AWS credentials in the sandbox.
+  - ADR-061 rejected a shared EFS for the same reason. A clone takes p50 5.5 s, so EFS would save little.
 
 ### 8. Capacity: the index provider, shared
 
@@ -156,9 +165,10 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 ### 9. The image of the agent tasks
 
 - The agent image (the `agentcore` target of the chat sandbox image today) is 236 MB compressed for arm64. By the start-time fit, it starts in about 14 s warm and about 46 s cold.
-- **The target is 120 MB compressed or less.** That gives about 13 s warm and about 40 s cold, and a shorter first pull after each deploy. With the pool, the image size changes only the refill and the first pull, not the claim.
+- **The target is 120 MB compressed or less.** That gives about 13 s warm and about 40 s cold, and a shorter first pull after each deploy.
+- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. In the replay with a pool of 1, the claims that wait go from 18% to 17%, and their mean wait from 62 s to 52 s.
 - How: a final stage that copies only what runs (Node, the arm64 binaries of OpenCode and ast-grep, git, ripgrep, curl and the session agent); no npm, no apt lists, no documents; and a check of each tool that no code path uses (for example `gh`).
-- The image cut is a separate PR, after the CTO accepts this ADR.
+- The image cut is a separate PR, after the CTO accepts this ADR, with a low priority.
 
 ### 10. What goes with the AgentCore delete step
 
@@ -185,8 +195,11 @@ In the release test of the hosted runtime, each with its control:
 
 - From a session and from a pool task before its claim: IMDS, the credentials endpoint, the parent instance, a peer task in the same subnet, a task in the index task subnet, Agent Vault's management API, the backend direct, the NAT instance and the internet give nothing. The proxy gives 407 with no credential.
 - Through the proxy: a host that no rule names gets 403. A callback port that no rule names gets 403.
+- The deployed security groups: the index-run group has no egress except 443 to the S3 prefix list. The agent group has no egress except 14322 to the Agent Vault endpoint and 443 to the S3 prefix list. No group of the agent or index tasks allows 2049.
 - The config URL of a pool task gives 404 before the claim. After the claim it gives 404 again. A start marker that is already there gives 412, exit code 3 and the alarm. A `RunTask` with a role override is refused or never made.
 - A pool task whose URL nears its end is replaced.
+- Two brokers that claim one pool task at the same time: one wins, the other never uses the task. A second config write to the same object fails.
+- The channel route refuses a poll with no bearer token, or with the token of another session.
 - A lookup of a test-controlled name reaches the resolver (the accepted path is recorded).
 - The channel: a command, a result, an OpenCode request, a poll held for 120 s, and 60 idle minutes, with the round-trip times recorded.
 
@@ -201,34 +214,33 @@ The basis:
 - "Peak" is the busiest day (2026-11-24) for each day of a month.
 - No new endpoint and no new NAT: the hosted VPC has them.
 
-**The selected shape and its pool options** (USD a month; ADR-081 pays the floor):
+**The shape of this ADR (A-large) and its pool options** (USD a month; ADR-081 pays the floor):
 
 | Shape | Expected | Claims that wait (expected) | Peak | Claims that wait (peak) |
 | --- | --- | --- | --- | --- |
 | AgentCore today | 41 | 0% (create p50 2.6 s) | 122 | 0% |
 | A-large, no pool | 77 | each start waits 14 to 46 s | 324 | each start |
-| **A-large, pool of 1 (selected)** | **138** | **18%**, mean wait 62 s | 385 | 18%, mean wait 23 s |
-| A-large, pool of 2 | 224 | 5%, mean wait 36 s | 471 | 3%, mean wait 11 s |
-| A-large, pool of 1, with the 120 MB image | 138 | 17%, mean wait 52 s | 385 | 17% |
-| A-large, pool of 2, with the 120 MB image | 224 | 5%, mean wait 27 s | 471 | 3% |
+| **A-large, pool of 1 (the default)** | **138** | **18%**, mean wait 62 s | 385 | 18%, mean wait 23 s |
+| A-large, pool of 2 (information) | 224 | 5%, mean wait 36 s | 471 | 3%, mean wait 11 s |
 
-The polling adds about $1 a month for each pool task, and the table holds it.
+The polling adds about $1 a month for each pool task, and the table holds it. The 120 MB image changes no cost in this table (decision 9 gives its small gain in wait).
 
 **The other shapes, with no pool** ("wait" here: the share of starts that also wait for a new instance):
 
 | Shape | Floor | Expected | Starts that wait | Peak | Starts that wait |
 | --- | --- | --- | --- | --- | --- |
 | A-large, with each new instance an m8g.large (one provider with both types; ECS selects the type, and the replay cannot model that choice, so this is the other bound) | 0 | 60 | 26% | 282 | 22% |
-| A, an m8g.xlarge floor (superseded by decision 5), no index run on it … one index run always on it | 0 | 42 … 77 | 16% … 20% | 239 … 324 | 15% … 17% |
+| A, an m8g.xlarge floor (superseded by decision 5), with no index run on the floor | 0 | 42 | 16% | 239 | 15% |
+| A, an m8g.xlarge floor (superseded by decision 5), with one index run always on the floor | 0 | 77 | 20% | 324 | 17% |
 | B-xlarge: a floor of its own, one m8g.xlarge | 147 | 189 | 16% | 386 | 15% |
 | B-large: a floor of its own, one m8g.large | 73 | 133 | 26% | 355 | 22% |
 | B-large ×2: two m8g.large | 147 | 182 | 18% | 358 | 21% |
 | B-medium | not possible: ECS refuses a Nitro capacity provider with only m8g.medium | | | | |
 
-- **This costs more than AgentCore at today's use.** The selected shape costs about $138 a month, against $41. With no pool, it costs about $77. The pool task holds the one slot of the floor all the time, so each active session uses an m8g.xlarge.
+- **At today's use, the default shape costs about 3.4 times AgentCore:** about $138 a month, against about $41. With no pool, it costs about $77. The pool task holds the one slot of the floor all the time, so each active session uses an m8g.xlarge. With a pool of 2, it costs about $224 a month, and about 5% of the claims wait.
 - **A is still the cheapest Nitro shape.** Each B shape pays a floor of its own and costs more at the same or a worse wait.
-- **The cost of the move is the start.** AgentCore creates a session in p50 2.6 s. With a pool of 1, most claims start in about 1 s, but about 1 claim in 5 finds the pool empty and waits, about a minute on average at the expected use (ingest bursts). With a pool of 2, about 1 claim in 20 waits. Ingest shards are background work.
-- **The growth case:** AgentCore cost grows with each session-hour. On the shared capacity, each m8g.xlarge holds 2 sessions for $0.20 an hour, and a session can use a free slot of an instance that the index runs started. The replay does not count those free slots, so its Nitro numbers are upper bounds.
+- **The start.** AgentCore creates a session in p50 2.6 s. With a pool of 1, most claims start in about 1 s, and about 1 claim in 5 finds the pool empty and waits, about a minute on average at the expected use (ingest bursts). With a pool of 2, about 1 claim in 20 waits.
+- **With growth:** the AgentCore cost grows with each session-hour. On the shared capacity, each m8g.xlarge holds 2 sessions for $0.20 an hour, and a session can use a free slot of an instance that the index runs started. The replay does not count those free slots, so its Nitro numbers are upper bounds.
 
 ## Consequences
 
@@ -237,7 +249,7 @@ The polling adds about $1 a month for each pool task, and the table holds it.
 - The agent sessions and the index runs use one platform, one capacity provider and one kind of trap test.
 - The separate sandbox VPC, its DNS Firewall and its endpoints go with the AgentCore delete step. The resolver path is accepted for the sessions, as for the index runs.
 - With a pool of 1, most sessions start in about 1 s. About 1 claim in 5 waits for a refill, which is slower than AgentCore (p50 2.6 s).
-- At today's use, the hosted cost of the agent sandboxes goes from about $41 to about $138 a month.
+- At today's use, the hosted cost of the agent sandboxes goes from about $41 to about $138 a month (3.4 times).
 - The config URL of a pool task lives 15 minutes, three times the 5 minutes of an index run.
 - The backend gets a channel route and a rendezvous of its own. The worker gets the callback rules of the backend.
 - The Workspace warm pool goes. A pool of blank tasks replaces it.
@@ -258,4 +270,4 @@ The polling adds about $1 a month for each pool task, and the table holds it.
 - **EFS for the Workspace storage** (decision 7).
 - **A task role for each session.** It needs an IAM role for each organization or session, and only EFS would use it.
 - **The Workspace warm pool on Nitro** (decision 2).
-- **Staying on AgentCore.** It costs less at today's use. The CTO selected one platform for the index runs and the agent sessions, on the shared instances, with no AWS credentials in a sandbox.
+- **Staying on AgentCore.** The CTO decided the move on 2026-12-11. At today's use, AgentCore costs less (the cost section).
