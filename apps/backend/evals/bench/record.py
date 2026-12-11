@@ -605,6 +605,24 @@ def server_refusal(proxy, mcp_calls):
     return None
 
 
+def own_service_errors(proxy, twin, calls, mcp_errors, vendor):
+    """The errors of the arm's own service in a run: the 5xx, timeouts and connection errors of the MCP proxy, the 5xx of the source twin (decision 7), and the MCP tool errors of `OWN_SERVICE_CODES`.
+
+    The hosted Atlassian server of the arm tools-rovo (`vendor`) is the
+    vendor's, as a Cloud team gets it: its 5xx, timeouts and tool errors stay
+    in the record (`proxy`, `mcpErrors`), but they are no error of the arm's
+    own service. Its other MCP server, the GitHub twin, is the arm's.
+    """
+    if vendor:
+        proxy_errors = 0
+        codes = [error_code(c["result"]) for c in calls if c["error"] and c["name"].startswith("mcp__") and not c["name"].startswith("mcp__atlassian__")]
+    else:
+        proxy_errors = sum(n for code, n in proxy.get("statuses", {}).items() if code.startswith("5")) + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0)
+        codes = mcp_errors
+    twin_errors = sum(n for code, n in (twin.get("statuses") or {}).items() if code.startswith("5"))
+    return proxy_errors + twin_errors + sum(code in OWN_SERVICE_CODES for code in codes)
+
+
 def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None):
     """The record of one run. `rovo` is the site of the arm tools-rovo (site.json of rovo_load.py), else None."""
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
@@ -627,22 +645,12 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     server = {}
     if mcp:
         server = server_spans(run_id, env=telemetry_env, started=started, ended=ended, expected_calls=expected_spans)
-    statuses = proxy.get("statuses", {})
     mcp_calls = sum(n for name, n in tools.items() if name.startswith("mcp__"))
     # The proxy of the arm tools-rovo serves only the Atlassian tools: a call
     # of the GitHub twin is no call of that server.
     server_calls = sum(n for name, n in tools.items() if name.startswith("mcp__atlassian__")) if vendor else mcp_calls
     refusal = server_refusal(proxy, server_calls) if proxied else None
-    # The hosted Atlassian server of the arm tools-rovo is the vendor's, as a
-    # Cloud team gets it: its 5xx, timeouts and tool errors stay in the record
-    # (`proxy`, `mcpErrors`), but they are no error of the arm's own service.
-    own_codes = [error_code(c["result"]) for c in calls if c["error"] and c["name"].startswith("mcp__") and not c["name"].startswith("mcp__atlassian__")] if vendor else mcp_errors
-    own_service = (
-        (0 if vendor else sum(n for code, n in statuses.items() if code.startswith("5")) + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0))
-        # A 5xx of the source twin is an error of the arm's own service too (decision 7).
-        + sum(n for code, n in (twin.get("statuses") or {}).items() if code.startswith("5"))
-        + sum(code in OWN_SERVICE_CODES for code in own_codes)
-    )
+    own_service = own_service_errors(proxy, twin, calls, mcp_errors, vendor)
     error = exception or (None if result else "no result event") or (None if reward_path.is_file() else "no reward")
     # The arm's own service errors count as failures; model API errors and
     # harness crashes are infrastructure and run again (ADR-075 decision 7).
@@ -729,6 +737,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "wallSeconds": round(ended - started, 1),
         "stopReason": result.get("subtype"),
         "toolCalls": dict(tools),
+        # The hosted server runs its other tools by name through
+        # `executeRead` (and the write forms): the count of each inner name.
+        **({"innerToolCalls": dict(collections.Counter(c["input"].get("name") for c in calls if c["name"].startswith("mcp__atlassian__execute")))} if vendor else {}),
         "mcpCalls": mcp_calls,
         "mcpErrors": dict(collections.Counter(mcp_errors)),
         "argErrors": sum(code not in OWN_SERVICE_CODES and code != "other" for code in mcp_errors),

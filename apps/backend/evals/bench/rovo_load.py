@@ -273,7 +273,8 @@ def csv_files(store, size=2000):
         "orphan": lambda keys: bool((fields(keys[0]).get("parent") or {}).get("key")) and len(keys) == 1,
         "split": lambda keys: any(len(fields(k).get("description") or "") > PART or any(len(c.get("body") or "") > PART for c in fields(k)["comment"]["comments"]) for k in keys),
     }
-    test = [next(root for root, keys in families.items() if case(keys)) for case in cases.values()]
+    found = [next((root for root, keys in families.items() if case(keys)), None) for case in cases.values()]
+    test = [root for root in found if root is not None]
     files = [[key for root in dict.fromkeys(test) for key in families[root]]]
     current = []
     for root, keys in families.items():
@@ -318,8 +319,10 @@ def vendor_citations(text, site):
         page_id = pages.get(match.group("id"))
         return f"{CWIKI}/pages/viewpage.action?pageId={page_id}" if page_id else match.group(0)
 
-    text = re.sub(rf"(?:https?://{host}/wiki)?/(?:spaces/FLINK/pages/|pages/viewpage\.action\?pageId=)(?P<id>\d+)(?:/[^\s\"'<>#|\])]*)?", page, text)
-    text = re.sub(r"(?<![/\w])pageId=(?P<id>\d+)", page, text)
+    # A cwiki URL keeps its page id: an Apache id can be the number of a
+    # Cloud id too.
+    text = re.sub(rf"(?:https?://{host}/wiki|(?<!cwiki\.apache\.org/confluence))/(?:spaces/FLINK/pages/|pages/viewpage\.action\?pageId=)(?P<id>\d+)(?:/[^\s\"'<>#|\])]*)?", page, text)
+    text = re.sub(r"(?<![/\w?])pageId=(?P<id>\d+)", page, text)
     text = re.sub(r"ari:cloud:confluence:[\w-]+:(?:page|content)/(?P<id>\d+)", page, text)
     issues = site.get("issues", {})
     text = re.sub(r"ari:cloud:jira:[\w-]+:issue/(\d+)", lambda m: f"{JIRA}/browse/{issues[m.group(1)]}" if m.group(1) in issues else m.group(0), text)
@@ -347,6 +350,11 @@ def read_env(path):
 
 def basic_auth_header(email, token):
     return "Basic " + base64.b64encode(f"{email}:{token}".encode()).decode()
+
+
+def scoped_auth(env):
+    """The Basic header of the scoped token of the MCP server (read scopes only): the probe proves it, and run.py gives it to the proxy."""
+    return basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"])
 
 
 def proof_of(auth, url):
@@ -412,7 +420,7 @@ class Site:
                 raise
         raise AssertionError("unreachable")
 
-    def pages(self, path, query, key):
+    def each(self, path, query, key):
         """Each item of a paged GET: Confluence v2 (`_links.next`), the Jira search (`nextPageToken`) or another Jira list (`startAt`, `isLast`). The cursor of a page is the query of the next page."""
 
         def fetch(cursor):
@@ -521,13 +529,13 @@ def check(site, store, state, allow_other):
     me = site.call("GET", "/rest/api/3/myself")
     tenant = site.call("GET", "/_edge/tenant_info")
     state.data.update(site=site.host, cloudId=tenant["cloudId"], accountId=me["accountId"], timeZone=me.get("timeZone") or "UTC")
-    projects = {p["key"]: p["id"] for p in site.pages("/rest/api/3/project/search", {"maxResults": 50}, "values")}
-    other = {f"project {key}": sum(1 for _ in site.pages("/rest/api/3/search/jql", {"jql": f"project = {key}", "fields": "key", "maxResults": 100}, "issues")) for key in projects if key != store.project_key}
+    projects = {p["key"]: p["id"] for p in site.each("/rest/api/3/project/search", {"maxResults": 50}, "values")}
+    other = {f"project {key}": sum(1 for _ in site.each("/rest/api/3/search/jql", {"jql": f"project = {key}", "fields": "key", "maxResults": 100}, "issues")) for key in projects if key != store.project_key}
     confluence = site.call("GET", "/wiki/api/v2/spaces", query={"limit": 1}) is not None
-    spaces = {s["key"]: s["id"] for s in site.pages("/wiki/api/v2/spaces", {"limit": 100}, "results")} if confluence else {}
+    spaces = {s["key"]: s["id"] for s in site.each("/wiki/api/v2/spaces", {"limit": 100}, "results")} if confluence else {}
     for key, space_id in spaces.items():
         if key != store.space_key:
-            other[f"space {key}"] = sum(1 for _ in site.pages(f"/wiki/api/v2/spaces/{space_id}/pages", {"limit": 250, "status": "current"}, "results"))
+            other[f"space {key}"] = sum(1 for _ in site.each(f"/wiki/api/v2/spaces/{space_id}/pages", {"limit": 250, "status": "current"}, "results"))
     state.data["otherContent"] = other
     state.save()
     print(f"site: account time zone {state.data['timeZone']}; Confluence {'on' if confluence else 'NOT on'} the site; other content (records): {other or 'none'}")
@@ -635,7 +643,7 @@ def jira_server_id(site):
 
 def confluence(site, store, state):
     """The space and its pages, each parent before its children, with their labels. Pages whose links name a page that came later get a second version."""
-    space = next(iter(site.pages("/wiki/api/v2/spaces", {"keys": store.space_key}, "results")), None)
+    space = next(iter(site.each("/wiki/api/v2/spaces", {"keys": store.space_key}, "results")), None)
     state.assert_ours("space", store.space_key, space is not None)
     if space is None:
         description = {"value": store.space["description"]["plain"]["value"], "representation": "plain"}
@@ -669,7 +677,7 @@ def confluence(site, store, state):
                 created = site.call("POST", "/wiki/api/v2/pages", request, query=None if parent else {"root-level": "true"})
             except SiteError as error:
                 # A page made by a run that stopped before it saved the id.
-                found = next(iter(site.pages("/wiki/api/v2/pages", {"space-id": space["id"], "title": page["title"]}, "results")), None)
+                found = next(iter(site.each("/wiki/api/v2/pages", {"space-id": space["id"], "title": page["title"]}, "results")), None)
                 if found is None:
                     raise error
                 created = found
@@ -748,7 +756,7 @@ def jira_after(site, store, state):
     """
     found, ids = {}, {}
     query = {"jql": f"project = {store.project_key} ORDER BY key ASC", "fields": "summary,issuetype,status,resolution,created", "maxResults": 100}
-    for issue in site.pages("/rest/api/3/search/jql", query, "issues"):
+    for issue in site.each("/rest/api/3/search/jql", query, "issues"):
         found[issue["key"]], ids[issue["id"]] = issue["fields"], issue["key"]
     state.data["issues"] = ids
     state.save()
@@ -867,19 +875,11 @@ class Mcp:
         return "\n".join(part.get("text", "") for part in result.get("content", [])), bool(result.get("isError"))
 
 
-def search_arguments(tool, query, cloud_id):
-    """The arguments of the search tool: the query in its first required text field, and the cloud id when it takes one."""
-    schema = tool.get("inputSchema") or {}
-    properties = schema.get("properties") or {}
-    text_field = next((name for name in schema.get("required", []) if name != "cloudId" and (properties.get(name) or {}).get("type") == "string"), "query")
-    arguments = {text_field: query}
-    if "cloudId" in properties:
-        arguments["cloudId"] = cloud_id
-    return arguments
-
-
 def probe(state, store, env, url, page_id, issue_key):
     """The server lists its tools, it refuses a write (the token has read scopes only), and its `search` finds a known page and a known issue (the Rovo index is ready).
+
+    `run.py` runs the arm only when the search found both (`searchReady` in
+    site.json): before the index is ready, the arm would score too low.
 
     The tool list of the server also has its write tools. The proof of the
     read scopes is one write of Confluence and one of Jira, each on a record
@@ -890,7 +890,7 @@ def probe(state, store, env, url, page_id, issue_key):
     after this proof (`writeRefused` in site.json, with a fingerprint of the
     token and the URL of the server: `proof_of`).
     """
-    auth = basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"])
+    auth = scoped_auth(env)
     client = Mcp(url, auth)
     info = client.start()
     tools = client.tools()
@@ -907,10 +907,10 @@ def probe(state, store, env, url, page_id, issue_key):
         refused.append(error and "Insufficient scopes" in text)
         print(f"the write {name} is refused for the scopes: {'yes' if refused[-1] else 'NO'} ({text[:200]})")
     state.data["writeRefused"] = proof_of(auth, url) if all(refused) else False
+    state.data["searchReady"] = False
     state.save()
-    search = next((tool for tool in tools if tool["name"] == "search"), None)
-    if search is None or not state.data["writeRefused"]:
-        print("the server has no tool `search`" if search is None else "no proof that the token cannot write: the arm needs a token with read scopes only, whose writes the server refuses")
+    if "search" not in state.data["tools"] or not state.data["writeRefused"]:
+        print("the server has no tool `search`" if "search" not in state.data["tools"] else "no proof that the token cannot write: the arm needs a token with read scopes only, whose writes the server refuses")
         return 1
     page = store.pages[page_id]
     cloud_page = state.data.get("pages", {}).get(page_id, "")
@@ -920,10 +920,12 @@ def probe(state, store, env, url, page_id, issue_key):
     }
     failed = 0
     for label, (query, hit) in checks.items():
-        text, error = client.call("search", search_arguments(search, query, state.data.get("cloudId", "")))
+        text, error = client.call("search", {"cloudId": cloud_id, "query": query})
         ok = not error and hit(text)
         failed += not ok
         print(f"search finds {label}: {'yes' if ok else 'no'}" + (f" (error: {text[:300]})" if error else ""))
+    state.data["searchReady"] = not failed
+    state.save()
     return 1 if failed else 0
 
 

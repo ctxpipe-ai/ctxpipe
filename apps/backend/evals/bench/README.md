@@ -18,7 +18,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `store-to-context.ts`, `jira-markup.ts` | The converters of a store into the ctxpipe mirror shapes, with the renderers of the product mirrors: the context repository of the CTX arm. `jira-markup.ts` converts Jira wiki markup to Markdown. |
 | `store_twin.py`, `store-tools.yaml` | The source tools of the arm `tools` for a twin with a store: the store twin (GitHub, Jira, Confluence and the list archive) with the GitHub and Atlassian MCP servers (see [The store twin](#the-store-twin)). |
 | `store_fidelity.py` | The search fidelity of the store twin against the real APIs. |
-| `rovo_load.py`, `rovo-tools.yaml` | The arm `tools-rovo`: the loader of the Jira and Confluence of a store into a real Atlassian Cloud site, and the Compose override of the arm (see [The arm tools-rovo](#the-arm-tools-rovo)). |
+| `rovo_load.py`, `rovo_stub.py`, `rovo-tools.yaml` | The arm `tools-rovo`: the loader of the Jira and Confluence of a store into a real Atlassian Cloud site, the stub of the hosted server for the dry run, and the Compose override of the arm (see [The arm tools-rovo](#the-arm-tools-rovo)). |
 | `flink_pull.py`, `flink_freeze.py` | The raw pulls of the Flink twin and their freeze into the store at T (with the Jira scope, see [The freeze rules](#the-freeze-rules)): all issues of Jira FLINK and all pages of the cwiki space FLINK; the human mail of dev@flink.apache.org and the pull requests and issues of 12 repositories from 2025-03-15 (18 months before T); the Jira remote links of the issues made from 2026-03-15; and the repositories at T. |
 | `twin-frontmatter.ts` | The frontmatter of each Markdown file of a corpus view as one JSON file, read with the YAML parser of the mirrors (`yaml`). `corpus.py` writes it once for each view, beside the views (`~/.cache/ctxpipe-bench/corpus/twin/`), and the twin reads it with the `json` module, so the twin has no YAML parser of its own. |
 | `record.py` | The recorder: one record for each run, with the MCP server spans (from HyperDX, or from the span files of the bench stack) and the D5 proof. |
@@ -341,10 +341,12 @@ A translated org (GitLab) writes its records in the shapes above. The readers (t
 The arm `tools` reads Jira and Confluence through the open-source Atlassian MCP server over the twin. Most teams on Atlassian Cloud use Atlassian's hosted Rovo MCP server instead. It has a semantic `search` over Jira and Confluence, and Teamwork Graph tools that give the linked context of an item, and no mock can copy their ranking ([CTX-2075](https://linear.app/ctxpipe/issue/CTX-2075)). The arm `tools-rovo` is the arm `tools` with one change: Jira and Confluence are a real Cloud site with the Jira issues and the Confluence pages of the store, read through the hosted server (`rovo` of the arm in `arms.json`). GitHub and the list archive stay on the twin, and the preamble has the same words as the preamble of the arm `tools`.
 
 - **The token stays in the MCP proxy.** The agent gets the MCP server `atlassian` at `http://ctxpipe-mcp-proxy/mcp` (`mcp-proxy.yaml`). The proxy adds the Basic header of a scoped API token with read scopes only, and it forwards only to the hosted server. `run.py` reads the token from the env file (`--rovo-env`, default `~/.config/ctxpipe-bench/rovo.env`, mode 600), never from the environment, and gives it only to the Compose project of the trial. The egress allowlist of the agent holds the proxy, never an Atlassian host.
-- **The tools of a Cloud team.** The proxy allows each tool (`*`), so the agent gets the tool list of the server: its primary tools (26 on 2026-12-11), and `discover` with `executeRead` for the others. The list also has the write tools, but the token has read scopes only, so the server refuses each write: a tool error (`isError`, with `statusCode` 403 and "Insufficient scopes" in its text) inside an HTTP 200 answer. `rovo_load.py probe` proves it with one Confluence write and one Jira write on records that do not exist (space 0, issue FLINK-0), and `run.py` runs the arm only after that proof (`writeRefused` in `site.json`), with the same token and server (the proof holds a SHA-256 fingerprint of the token and the URL of the server).
+- **The tools of a Cloud team.** The proxy allows each tool (`*`), so the agent gets the tool list of the server. That list has the primary tools (26 on 2026-12-11), and `discover` with `executeRead` for the others.
+- **Read scopes only, with a proof.** The tool list also has the write tools. The token has read scopes only, so the server refuses each write. The refusal is a tool error inside an HTTP 200 answer: `isError`, with `statusCode` 403 and "Insufficient scopes" in its text. `rovo_load.py probe` tries one Confluence write and one Jira write, each on a record that does not exist (space 0, issue FLINK-0). `run.py` runs the arm only when the server refused both (`writeRefused` in `site.json`). The proof holds a SHA-256 fingerprint of the token and the URL of the server, so a new token or another server needs a new probe.
+- **A ready index.** `run.py` runs the arm only when the search of the probe found the known page and the known issue (`searchReady` in `site.json`). Before the index is ready, the arm would score too low.
 - **No Atlassian data of the twin.** The twin of the arm mounts a view of the store with only `github/`, `mail/` and `manifest.json` (hard links, `store-views/github-mail` beside the store), so it answers 404 under `/jira` and `/confluence`. `rovo-tools.yaml` gives the open-source server a profile, so it does not start.
 - **No cache.** The hosted server can change, as production can, so the arm never uses the cache.
-- **The record.** The proxy counts the HTTP status of each answer of the server (`proxy`). A 401, 403 or 429 refuses the run (`refused`, no score), as in the CTX arm; a refused write is a tool error, not an HTTP 403. A proxy that reached no server, when the agent made no Atlassian call, refuses the run too: a call of the GitHub twin does not count. A 5xx, a timeout or a tool error of the hosted server is the vendor's, as a Cloud team gets it: the record keeps it, but it is no own-service error. The tool calls by name are in `toolCalls`.
+- **The record.** The proxy counts the HTTP status of each answer of the server (`proxy`). `toolCalls` counts the tools by name, and `innerToolCalls` counts the tools that the agent ran by name through `executeRead`. A 401, 403 or 429 refuses the run (`refused`, no score), as in the CTX arm; a refused write is a tool error, not an HTTP 403. A proxy that reached no server, when the agent made no Atlassian call, refuses the run too: a call of the GitHub twin does not count. A 5xx, a timeout or a tool error of the hosted server is the vendor's, as a Cloud team gets it: the record keeps it, but it is no own-service error. The tool calls by name are in `toolCalls`.
 - **The citations.** Cloud gives each page a new id. Before the judge, the recorder gives the answer the Apache form of each record of the site (`vendor_citations` of `rovo_load.py`): a Cloud page URL or page ARI becomes the cwiki URL of its page id in the store, and an issue URL or ARI the Apache Jira URL. Thus the grader and the judge read it as an answer of the arm `tools`, and the judge does not see the site.
 
 ### The load of the site
@@ -359,7 +361,7 @@ python3 rovo_load.py confluence  # the space and the pages, each parent before i
 python3 rovo_load.py jira-csv    # the CSV files of the admin import, after the pages (no network)
 #   Jira settings > System > External System Import > CSV, for each file in turn (jira-import.md)
 python3 rovo_load.py jira-after  # the check of each issue, the issue links and the remote links
-python3 rovo_load.py probe       # the tools of the server; a write is refused; its search finds a known page and a known issue
+python3 rovo_load.py probe       # the tools of the server; two writes are refused; its search finds a known page and a known issue
 ```
 
 - **The cutoff.** Each Flink task has the snapshot T (2026-09-15), and the store is frozen at T, so one site with the store serves each task. `plan` counts the records after T (0).
@@ -377,6 +379,20 @@ python3 rovo_load.py probe       # the tools of the server; a write is refused; 
   - A page has the creation time of the load.
   - "Now" of the site is the real date, not T, so a relative date in JQL counts from today.
   - Other content of the site is search noise (`otherContent` of `site.json`).
+
+### The dry run
+
+The dry run tests the path of the arm with a stub of the hosted server: the proxy, the egress, the record and the citations. It makes no Atlassian call and needs no token. `rovo_stub.py` writes a stub site (`site.json`, and `stub.env` with a stub token) and serves two pages of the store and the issue FLINK-25421. It refuses the two writes of the probe for the scopes.
+
+```sh
+python3 rovo_stub.py 18975 ~/.cache/ctxpipe-bench/flink/rovo-stub &
+python3 rovo_load.py probe --out ~/.cache/ctxpipe-bench/flink/rovo-stub --env ~/.cache/ctxpipe-bench/flink/rovo-stub/stub.env --url http://127.0.0.1:18975/v2/mcp
+python3 run.py --twin flink-v1 --arms tools-rovo --models sonnet --trials 1 --tasks flink-t5-jira-flink-40708 --cap-usd 2 \
+  --rovo-site ~/.cache/ctxpipe-bench/flink/rovo-stub --rovo-env ~/.cache/ctxpipe-bench/flink/rovo-stub/stub.env \
+  --rovo-url http://host.docker.internal:18975/v2/mcp --out ~/.cache/ctxpipe-bench/runs/rovo-dry
+```
+
+A container of the trial reaches the stub at host.docker.internal, and the host at 127.0.0.1. Thus `run.py` reads the two names as one server when it checks the proof. A good dry run has a valid record with a score, `mcp__atlassian__` calls in `toolCalls`, and a Basic header on each request in `requests.jsonl`.
 
 ## The CTX arm
 

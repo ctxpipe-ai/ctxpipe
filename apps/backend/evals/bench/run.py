@@ -329,22 +329,18 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             SOURCE_TWIN_FRONTMATTER=str(corpus.twin_frontmatter(corpus_dir, build=False)),
             SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
         )
-    if arm.get("rovo"):
+    if proxied(arm):
+        # The arm tools-rovo: the hosted server, with the scoped token as
+        # Authorization, and each tool of the server. The CTX arm: the stack
+        # under test, with the bench key as x-api-key, and the tools of
+        # `mcpTools`.
+        rovo = arm.get("rovo")
         env.update(
-            MCP_PROXY_UPSTREAM=args.rovo_url or arm["rovo"],
-            MCP_PROXY_KEY=args.rovo["auth"],
-            MCP_PROXY_AUTH_HEADER="Authorization",
+            MCP_PROXY_UPSTREAM=(args.rovo_url or rovo) if rovo else endpoint["url"],
+            MCP_PROXY_KEY=args.rovo["auth"] if rovo else key,
+            MCP_PROXY_AUTH_HEADER="Authorization" if rovo else "x-api-key",
             MCP_PROXY_CONVERSATION_ID=run_id,
-            MCP_PROXY_TOOLS="*",
-            MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
-            MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
-        )
-    if arm["mcp"]:
-        env.update(
-            MCP_PROXY_UPSTREAM=endpoint["url"],
-            MCP_PROXY_KEY=key,
-            MCP_PROXY_CONVERSATION_ID=run_id,
-            MCP_PROXY_TOOLS=",".join(arm["mcpTools"]),
+            MCP_PROXY_TOOLS="*" if rovo else ",".join(arm["mcpTools"]),
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
@@ -376,6 +372,10 @@ def rovo_site(args, twin, url):
 
     The arm runs only with the token and the server `url` that the probe
     proved: the server refused their writes (`writeRefused` in site.json).
+    It runs only when the probe found the known page and issue in the index
+    of the search (`searchReady`). The host reaches a stub server at
+    127.0.0.1, and a container of the trial at host.docker.internal: the
+    proof of one holds for the other.
     """
     folder = Path(args.rovo_site or twin.get("rovo") or "").expanduser()
     if not (folder / "site.json").is_file():
@@ -383,10 +383,11 @@ def rovo_site(args, twin, url):
     site = rovo_load.read_json(folder / "site.json")
     if not site.get("pages") or not site.get("issues"):
         raise SystemExit(f"the site of {folder} is not loaded: run the steps of rovo_load.py up to jira-after")
-    env = rovo_load.read_env(args.rovo_env)
-    auth = rovo_load.basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"])
-    if site.get("writeRefused") != rovo_load.proof_of(auth, url):
+    auth = rovo_load.scoped_auth(rovo_load.read_env(args.rovo_env))
+    if site.get("writeRefused") != rovo_load.proof_of(auth, url.replace("//host.docker.internal", "//127.0.0.1")):
         raise SystemExit(f"no proof that the token of {args.rovo_env} cannot write on {url}: run `rovo_load.py probe` with that token and server (the arm forwards each tool of the server, also its write tools)")
+    if site.get("searchReady") is not True:
+        raise SystemExit(f"the search of {url} did not find the known page and issue: run `rovo_load.py probe` again when the index is ready")
     return {"auth": auth, "site": site, "view": store_view(Path(twin["store"]).expanduser())}
 
 

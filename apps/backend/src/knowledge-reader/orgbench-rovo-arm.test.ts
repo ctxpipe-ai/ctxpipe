@@ -335,6 +335,8 @@ describe("an answer of the arm tools-rovo", () => {
     const answer = [
       `The PTF design is in https://${SITE}/wiki/spaces/FLINK/pages/65601/FLIP-440+User-defined+SQL+operators and the follow-up in ari:cloud:confluence:c1d2:page/65602.`,
       `The event is https://${SITE}/browse/FLINK-40708; see also ari:cloud:jira:c1d2:issue/10042 and pageId=777.`,
+      // An Apache page id with the number of a Cloud id stays as it is.
+      "Background: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=65602.",
       "I used getConfluencePage and search to find them.",
     ].join("\n")
     const site = {
@@ -366,6 +368,7 @@ print(json.dumps({"text": text, "cited": sorted(grade.citation_items(text, gold[
       // A page id that is no page of the site stays as the answer wrote it.
       "wiki:298781093",
       "wiki:406620840",
+      "wiki:65602",
       "wiki:777",
     ])
   })
@@ -444,15 +447,20 @@ print(json.dumps({
     expect(override.services["ctxpipe-atlassian-mcp"].profiles).toHaveLength(1)
   })
 
-  it("runs the arm only with the token and the server whose writes the probe saw refused", () => {
+  it("runs the arm only with the token and the server whose writes the probe saw refused, and with a ready index", () => {
     const store = smallStore()
     const folder = mkdtempSync(join(tmpdir(), "orgbench-rovo-site-"))
-    const url = "https://mcp.atlassian.com/v2/mcp"
+    // The probe reached a stub at 127.0.0.1; the trial reaches it at
+    // host.docker.internal.
     write(join(folder, "site.json"), {
       site: SITE,
       pages: { "9002": "65602" },
       issues: { "10042": "FLINK-1" },
-      writeRefused: { key: fingerprint(AUTH), url },
+      writeRefused: {
+        key: fingerprint(AUTH),
+        url: "http://127.0.0.1:18975/v2/mcp",
+      },
+      searchReady: true,
     })
     const env = (token: string) => {
       const file = join(folder, `${token}.env`)
@@ -466,23 +474,28 @@ print(json.dumps({
       python(
         `import run
 from types import SimpleNamespace
+from pathlib import Path
 def outcome(env, url):
     try:
         return run.rovo_site(SimpleNamespace(rovo_site=sys.argv[2], rovo_env=env), {"store": sys.argv[3]}, url)["auth"]
     except SystemExit as stop:
-        return str(stop)[:40]
-print(json.dumps([outcome(sys.argv[4], sys.argv[6]), outcome(sys.argv[5], sys.argv[6]), outcome(sys.argv[4], "http://stub/mcp")]))`,
+        return str(stop)[:30]
+stub = "http://host.docker.internal:18975/v2/mcp"
+outcomes = [outcome(sys.argv[4], stub), outcome(sys.argv[5], stub), outcome(sys.argv[4], "https://mcp.atlassian.com/v2/mcp")]
+site = Path(sys.argv[2]) / "site.json"
+site.write_text(json.dumps(dict(json.loads(site.read_text()), searchReady=False)))
+print(json.dumps(outcomes + [outcome(sys.argv[4], stub)]))`,
         folder,
         store,
         env("scoped-token"),
         env("other-token"),
-        url,
       ),
     )
     expect(result).toEqual([
       AUTH,
       expect.stringMatching(/^no proof that the token/),
       expect.stringMatching(/^no proof that the token/),
+      expect.stringMatching(/^the search of /),
     ])
   })
 })
@@ -492,6 +505,7 @@ function rovoTrial(
   out: string,
   proxy: object,
   tool = "mcp__atlassian__search",
+  input: object = { query: "PTF" },
 ) {
   const trial = join(out, "jobs", "r1", "trial")
   const events = [
@@ -504,7 +518,7 @@ function rovoTrial(
             type: "tool_use",
             id: "t1",
             name: tool,
-            input: { query: "PTF" },
+            input,
           },
         ],
       },
@@ -567,7 +581,7 @@ from pathlib import Path
 os.environ.update(PATH=sys.argv[4] + os.pathsep + os.environ["PATH"], ANTHROPIC_AUTH_TOKEN="model-key")
 run = record.record_run(out=Path(sys.argv[2]), run_id="r1", model="sonnet", arm="tools-rovo", task="flink-t5-jira-flink-40708", trial=1, attempt=1, repos=12, cap_usd=1, mcp=False, started=0, ended=1, telemetry_env="production", task_dir=record.Path(sys.argv[3]), snapshot={}, sources=True, rovo={"site": "${SITE}", "pages": {"298781093": "65601"}})
 judged = Path(sys.argv[2]) / "judged.md"
-print(json.dumps({"run": {k: run[k] for k in ("score", "errorClass", "ownServiceErrors", "mcpErrors", "valid", "invalidReasons", "proxy")}, "seen": [judged.read_text()] if judged.is_file() else []}))`,
+print(json.dumps({"run": {k: run[k] for k in ("score", "errorClass", "ownServiceErrors", "mcpErrors", "valid", "invalidReasons", "proxy", "innerToolCalls")}, "seen": [judged.read_text()] if judged.is_file() else []}))`,
       out,
       join(BENCH, "tasks", "flink-v1", "flink-t5-jira-flink-40708"),
       bin,
@@ -600,6 +614,16 @@ describe("the recorder of the arm tools-rovo", () => {
     expect(run.errorClass).toBe("refused")
     expect(run.valid).toBe(false)
     expect(run.score).toBeNull()
+  })
+
+  it("counts the tools that the agent ran by name through executeRead", () => {
+    const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-record-"))
+    rovoTrial(out, { statuses: { "200": 3 } }, "mcp__atlassian__executeRead", {
+      name: "getGraphContext",
+      inputs: {},
+    })
+    const { run } = recordRovoRun(out)
+    expect(run.innerToolCalls).toEqual({ getGraphContext: 1 })
   })
 
   it("marks a run invalid when the proxy never reached the server, also when the agent used the GitHub twin", () => {
@@ -893,6 +917,7 @@ describe("the probe of the hosted server", () => {
       "search",
     ])
     // The proof names the token and the server that it proved.
+    expect(result.site.searchReady).toBe(true)
     expect(result.site.writeRefused).toEqual({
       key: fingerprint(AUTH),
       url: result.url,
@@ -936,6 +961,7 @@ describe("the probe of the hosted server", () => {
     const result = await probe("nothing")
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain("search finds page 'FLIP-1: Design': no")
+    expect(result.site.searchReady).toBe(false)
   })
 })
 
