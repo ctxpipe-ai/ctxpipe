@@ -293,6 +293,18 @@ print(json.dumps({"rows": rows, "files": files, "header": header, "read": read, 
     expect(links).toEqual([["501", LINK_TYPE, "FLINK-1", "FLINK-3"]])
   })
 
+  it("compares a summary of the site with the store as the Cloud import keeps it, with no control character", () => {
+    // Two summaries of the Flink store start with a backspace, which the
+    // Cloud import drops: jira-after must not count them as problems.
+    const result = JSON.parse(
+      python(
+        `import rovo_load
+print(json.dumps([rovo_load.visible("\\x08Parquet file system format support filter pushdown") == rovo_load.visible("Parquet file system format support filter pushdown "), rovo_load.visible("Parquet") == rovo_load.visible("Parquet sink")]))`,
+      ),
+    )
+    expect(result).toEqual([true, false])
+  })
+
   it("puts each page under its parent, with its authors and times as text, and its links and Jira macros on the site", () => {
     const store = smallStore()
     const result = JSON.parse(
