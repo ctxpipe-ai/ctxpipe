@@ -232,6 +232,7 @@ In the release test of the hosted runtime, each with its control:
 - A pool task whose URL nears its end is replaced.
 - Two brokers that claim one pool task at the same time: one wins, the other never uses the task. A second config write to the same object fails.
 - The channel route refuses a poll with no bearer token, or with the token of another session.
+- The internal hop of the rendezvous refuses a request from a session (through the proxy) and from the public API, with and without a session token.
 - A lookup of a test-controlled name reaches the resolver (the accepted path is recorded).
 - The channel: a command, a result, an OpenCode request, a poll held for 120 s, and 60 idle minutes, with the round-trip times recorded.
 
