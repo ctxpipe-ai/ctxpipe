@@ -14,7 +14,7 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning. T
 - Send independent calls in parallel.
 - Cite the `ref` of each fact that you use. Say "unverified" for a claim that has no ref.
 - Never put tokens or secrets in a query.
-- For a question about ctxpipe itself (setup, Workspaces, connections, MCP clients, self-hosting), read `https://docs.ctxpipe.ai/llms.txt`, then the page that matches. The tools serve organization context, not the ctxpipe docs.
+- The tools serve organization context, not the ctxpipe product docs. Do not search them for how to set up or use ctxpipe.
 
 ## Start
 
@@ -49,11 +49,10 @@ Use this loop each time the task needs to know how or why the organization built
 - A knowledge unit ref is its path in the Workspace repository, for example `knowledge/services/payments-api.md`. `read_file` needs `workspace` for it.
 - A repository file ref is `<handle>:<path>`, for example `example/payments-api:src/limits.ts`. The handle is `owner/name`.
 - A ref is relative to the `org` and `workspace` of the call. Use it with the same values.
-- A client that supports MCP resources can also open `ctxpipe://{org}/{workspace}/{+ref}`, for example `ctxpipe://acme/platform/knowledge/services/payments-api.md`. Prefer `read_file` for work that you drive yourself. The resource is for `@`-mention.
 
 ## Exclude your repository
 
-`search_code` and `find_symbol` need `excludeRepositories`. Put the handle or git URL of the repository you work in there. Use `[]` when you work in no linked repository. The other tools accept it too. `read_file` refuses an excluded repository with `excluded_repository`.
+`search_code` and `find_symbol` need `excludeRepositories`. Put the handle of the repository you work in there. Use `[]` when you work in no linked repository. The other tools accept it too. `read_file` refuses an excluded repository with `excluded_repository`.
 
 ## Pages and limits
 

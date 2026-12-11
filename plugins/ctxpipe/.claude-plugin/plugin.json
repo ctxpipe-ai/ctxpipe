@@ -1,8 +1,7 @@
 {
-  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "ctxpipe",
   "displayName": "ctxpipe",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Knowledge management for your software factory. ctxpipe pulls your organization's knowledge from every tool into one git repository that you own, distills your code into knowledge files, links it all, and serves the exact lines to Claude over MCP. This plugin connects the hosted ctxpipe MCP and teaches Claude when to search it, open the hits, and follow their links.",
   "author": {
     "name": "ctxpipe",
