@@ -763,6 +763,11 @@ def jira_csv(store, state, out):
     return 0
 
 
+def visible(text):
+    """The text as the Cloud import keeps it: with no control character (a summary of the store can start with a backspace), and with no space at its ends."""
+    return re.sub(r"[\x00-\x1f\x7f]", "", text).strip()
+
+
 def jira_after(site, store, state):
     """After the CSV import: the check of each issue (key, type, summary, status, resolution, created; the comments of a sample), the issue links and the remote links of the store.
 
@@ -785,7 +790,7 @@ def jira_after(site, store, state):
             problems["missing"] += 1
             continue
         problems["type"] += cloud["issuetype"]["name"] != rows[key]["Issue Type"]
-        problems["summary"] += cloud["summary"].strip() != fields["summary"].strip()
+        problems["summary"] += visible(cloud["summary"]) != visible(fields["summary"])
         problems["status"] += cloud["status"]["name"] != fields["status"]["name"]
         problems["resolution"] += (cloud.get("resolution") or {}).get("name") != (fields.get("resolution") or {}).get("name")
         problems["created"] += abs((parse_store_time(cloud["created"]) - parse_store_time(fields["created"])).total_seconds()) > 60
