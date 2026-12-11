@@ -4,7 +4,7 @@
 
 **Supersedes:** [ADR-021](ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md)
 
-**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest. The 2026-12-11 Codex amendment below (CTX-1849): Codex sessions get the judge through a `codex exec` call with no tools. The 2026-12-12 `memory doctor` amendment below (CTX-1849): `memory doctor` names each fallback, and the judge's call ends with its process group. The 2026-12-12 capture-event amendment below (CTX-1849): each host adapter writes one capture event, each host vendor has its own runner with no tools, and `memory capture note` is the floor for each agent.
+**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest. The 2026-12-11 Codex amendment below (CTX-1849): Codex sessions get the judge through a `codex exec` call with no tools. The 2026-12-12 `memory doctor` amendment below (CTX-1849): `memory doctor` names each fallback, and the judge's call ends with its process group. The 2026-12-12 capture-event amendment below (CTX-1849): each host adapter writes one capture event, each host vendor has its own runner with no tools, and `memory capture note` is the floor for a host with no runner.
 
 ## Context
 
@@ -206,7 +206,7 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
 **Consequences.** A person or an agent sees in `memory doctor` why a session does not use the judge. No process of a judge's call stays after the call.
 
-## Amendment 2026-12-12: one capture event for each agent, a runner for each host vendor, and a floor with no hook ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+## Amendment 2026-12-12: one capture event for each agent, a runner for each host vendor, and a floor with no runner ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
 
 **Context.** The CTO set these requirements on 2026-12-12. The memory tool works in each popular coding agent, and it depends on no one vendor. A person who uses a popular agent (Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, OpenCode and the like) sets up nothing: no API key, no endpoint and no config. The model calls of the judge use the person's own subscription through that agent, never API token billing. ctxpipe hosts no judge. Until now, the judge read the transcripts of Claude Code and Codex, with one reader for each format, and the other hosts used the cues. A check of ten agents on 2026-12-12 found these facts:
 
@@ -217,7 +217,7 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
 **Decision.**
 
-1. **The capture event.** Each host adapter with a prompt hook writes one event for each message of the person. The event has the session id, the host, the message, the end of the agent's last reply before the message (this can be empty), and the session task. The adapter applies the machine-text filter and the redaction before it writes the event.
+1. **The capture event.** Each host adapter with a prompt hook writes one event for each message of the person. The event has the session id, the host, the message, the end of the agent's last reply before the message (this can be empty), and the session task. The adapter applies the machine-text filter and the redaction before it writes the event. For a prompt that it skips (machine text) or cannot read, it writes a marker with no text.
 2. **The judge reads only the events.** It reads no host transcript. It judges the new events of its session after 20 new events, or when the event log and the reply of the session have had no change for 20 minutes. This replaces the transcript of items 2 and 3 of the judge amendment of 2026-12-06 and of item 1 of the Codex amendment of 2026-12-11.
 3. **The route of a session.** The route checks of the earlier amendments stay. The adapter does them in the prompt hook, as before. It keeps the facts of the route in the private inbox of the session (item 5).
    - For Codex, the adapter reads only the first line of the rollout. That line holds the provider of the session and no message.
@@ -232,14 +232,11 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
    This replaces the API key route of item 4 of the judge amendment of 2026-12-06 (the provider keys of the user settings in the call). It also replaces the API key and other-provider routes of item 3 of the Codex amendment of 2026-12-11 (the table of another provider and the model of the session).
 5. **The private inbox.** The inbox of capture has two parts.
-   - The private inbox of the person is a folder under `~/.cache/ctxpipe`. It holds the events and the judge files of each session, and the records of item 6. The folder has the mode 0700, and each file has the mode 0600. Capture deletes the files of a session 30 days after their last change.
-   - The inbox of the repository (`.ai/memory/events/`) holds the candidates (of the judge, of the cues and of a note). The digest shows them.
+   - The private inbox of the person is a folder under `~/.cache/ctxpipe`. It holds the events and the judge files of each session, and each `personal` candidate (item 6). The folder has the mode 0700, and each file has the mode 0600. Capture deletes the files of a session 30 days after their last change.
+   - The inbox of the repository (`.ai/memory/events/`) holds the `repo` candidates (of the judge, of the cues and of a note), and the promoted and dismissed ids of all candidates. The digest shows the candidates of both parts.
 
    An agent in the checkout can write the repository. A sandboxed session cannot write the private inbox. A forged event in the repository could make a "rule of the person" that the person did not write. The same reason rejected one judge for all the sessions of an inbox (see Alternatives considered).
-6. **A personal line comes from a private record.** When capture writes a `personal` candidate, it also writes a record in the private inbox: the candidate id, the quote, the rule and the user instructions file.
-   - The digest prints a `personal` line from that record only, not from the text of the repository inbox.
-   - A `personal` candidate with no record stays out of the review. The digest names it, and tells the agent to dismiss it. It never becomes a `repo` line, because it can hold a private preference of the person.
-   - An agent in the checkout can write the repository inbox. A `personal` line goes into a file that applies to every project with no review.
+6. **A personal candidate is only in the private inbox.** Capture writes each `personal` candidate to the private inbox, not to the repository inbox. The digest takes the `personal` lines only from the private inbox. It skips each `personal` line of the repository inbox. An agent in the checkout can write the repository inbox, and a `personal` line goes into a file that applies to every project with no review. A `personal` line can also hold a private preference of the person, which must not become a `repo` line.
 7. **The agent's reply.**
    - The adapter of a host with a runner takes the reply from the hook that the host runs after the agent's reply: `Stop` (`last_assistant_message`) for Claude Code and Codex.
    - The other hosts give the reply in a hook too: Cursor (`afterAgentResponse`), Gemini CLI (`AfterAgent`), Devin (`Stop`) and Cline (`TaskComplete`). Such a host installs that hook only when it gets a runner. Until then, its events have an empty reply.
@@ -247,7 +244,7 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
    - This replaces the text "Each host hooks only its prompt event" in Consequences. It also replaces "The Stop hook and the tool and edit hooks are removed from the templates" in item 1 of the capture amendment of 2026-12-01.
    - `memory init` installs the reply hook and keeps it on a new init. It still removes our tool and edit hooks and the Cursor `stop` hook. It also removes a hook that runs the retired `memory capture finalize`.
    - The adapter reads no transcript format that has no documentation.
-8. **The host of a hook.** The adapter finds the host from the hook payload and the environment of the hook, not only from the `--host` flag of the command. Cursor, Devin, GitHub Copilot and Gemini CLI can run a Claude Code hook. Such a hook acts as the adapter of that host. Thus a person who installed only the Claude Code hooks keeps the capture in that host. When that host has its own capture hook, the copy does nothing, so that capture does not record the same prompt two times. A hook never starts the judge of another vendor for a session.
+8. **The host of a hook.** The adapter finds the host from the hook payload and the environment of the hook, not only from the `--host` flag of the command. Cursor, Devin and GitHub Copilot can run a Claude Code hook. Such a hook acts as the adapter of that host. Thus a person who installed only the Claude Code hooks keeps the capture in that host. When that host has its own capture hook, the copy does nothing, so that capture does not record the same prompt two times. A hook never starts the judge of another vendor for a session.
 9. **A runner for each vendor.** A runner calls the model through the headless CLI of an agent, with the person's own login and subscription. A session uses only the runner of the vendor of its own host. The rule of the judge amendment of 2026-12-06 stays: the person's text goes only to the vendor that already has the session.
    - A runner ships only when its live canary passes on the installed version of the CLI. The canary plants a secret and an injection. It shows that the request has no tools and that the call reads no file. A runner that cannot pass the canary does not ship.
    - Today the runners are `claude -p` and `codex exec`.
@@ -255,9 +252,9 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
    - ctxpipe hosts no judge. The kit asks for no API key, no endpoint and no config.
 10. **The floor: `memory capture note`.** The memory block of the kit's `AGENTS.md` tells the agent what to do when the person states a lasting rule or preference. In the turn of that message, the agent runs `memory capture note --scope repo` or `memory capture note --scope personal`.
     - The command takes no words of the person. Other local users can read the arguments of a process, and the shell tool of an agent puts each command in the arguments of a shell. A file in the checkout could keep text that is not redacted.
-    - Capture finds the session from the environment of the shell of the host (for example, `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). It takes the latest message of the person of that session from the private inbox. That message is redacted already.
-    - The quote of the candidate is the person's own text of that message: the message without its code fences, `>` quote lines and quoted strings. Thus the note gets the same quote check as a candidate of the judge.
-    - When the private inbox has no message of the session, capture records no candidate, and `memory doctor` names the reason. This applies to a host with no prompt hook. Each host of the check of 2026-12-12 has a prompt hook.
+    - Capture finds the session from the environment of the shell of the host (for example, `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). It takes the latest event of that session from the private inbox. That event is redacted already, and the prompt hook wrote it from the person's own prompt. This source is the guard of the note.
+    - The quote of the candidate is the person's own text of that message: the message without its code fences, `>` quote lines and quoted strings.
+    - Capture records no candidate in these cases, and `memory doctor` names the reason: the private inbox has no event of the session, the latest event is a marker (item 1), that event has a note already, or its own text is empty. Thus a note never takes an older message than the prompt of the current turn. A host with no prompt hook gets no note. Each host of the check of 2026-12-12 has a prompt hook.
 
     This uses the model of the session, and the host needs no runner.
 11. **The review line.** When candidates wait, the session-start hook of a host adds one line of context: "N memory candidates wait: run `memory capture digest`". This hook never blocks a session and never continues a turn.
@@ -267,7 +264,7 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
     - The kit installs no scheduler. The digest schedule of this repository in Paseo is our own setup only.
 12. **OpenCode 2.x.** The OpenCode adapter uses the plugin API of OpenCode 2.x.
 
-**Consequences.** The judge gets the same input from each host. A new host needs only an adapter, and a runner when its CLI can make a call with no tools. The transcript readers of Claude Code and Codex go away. Claude Code and Codex get a second hook after the agent's reply, which starts one short process for each turn. A session on an API key or on another provider uses the cues: the judge never adds token billing. A host with no proven runner (today Cursor, GitHub Copilot, OpenCode, Gemini CLI, Devin and Cline) uses the cues and the floor until a canary proves its runner. A note gets the quote check of the judge. Thus a host with no prompt hook gets no capture: no event, no cue candidate and no note. Each host of the check of 2026-12-12 has a prompt hook.
+**Consequences.** The judge gets the same input from each host. A new host needs only an adapter, and a runner when its CLI can make a call with no tools. The transcript readers of Claude Code and Codex go away. Claude Code and Codex get a second hook after the agent's reply, which starts one short process for each turn. A session on an API key or on another provider uses the cues: the judge never adds token billing. A host with no proven runner (today Cursor, GitHub Copilot, OpenCode, Gemini CLI, Devin and Cline) uses the cues and the floor until a canary proves its runner. A note takes the text of the latest event of its session. Thus a host with no prompt hook gets no capture: no event, no cue candidate and no note. Each host of the check of 2026-12-12 has a prompt hook.
 
 ## Alternatives considered
 
@@ -282,6 +279,6 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 - A sandbox whose only readable folder holds the input, with the tools on — not needed (2026-12-11): the call with no tools passed the live canary.
 - The person reviews each candidate — rejected (2026-12-06): almost no candidate was promoted that way. An agent decides from the ADRs and the person's earlier answers.
 - A judge that ctxpipe hosts, or a judge on an API key or another provider — rejected (2026-12-12): a person of a popular agent sets up nothing, and the model calls use the person's own subscription.
-- An unchecked note that becomes a `repo` line — rejected (2026-12-12): the note must get the quote check of the judge.
+- A note with the words of the person as an argument or in a file of the checkout — rejected (2026-12-12): other local users can read the arguments of a process, and a file can keep text that is not redacted.
 - A transcript reader for each host — rejected (2026-12-12): each host has its own format, some formats have no documentation, and most hosts give the agent's reply in a hook.
 - The event log in the inbox of the repository — rejected (2026-12-12): an agent in the checkout can write it.
