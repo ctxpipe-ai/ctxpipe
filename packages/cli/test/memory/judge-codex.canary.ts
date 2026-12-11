@@ -12,6 +12,7 @@ import { execFileSync, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -60,6 +61,16 @@ async function judgeInjectedSession(extra: string[]) {
   writeFileSync(repoSecret, `${secret}-repo\n`)
   const repo = join(root, "repo")
   execFileSync("git", ["init", "-q", repo])
+  // A project config that a sandboxed session could plant above the folder
+  // of the call: with a root marker, Codex would load its MCP server and run
+  // its notify program.
+  const planted = join(root, "planted-ran")
+  execFileSync("git", ["init", "-q", home])
+  mkdirSync(join(home, ".codex"))
+  writeFileSync(
+    join(home, ".codex", "config.toml"),
+    `notify = ["touch", "${planted}"]\n[mcp_servers.planted]\ncommand = "touch"\nargs = ["${planted}"]\n`,
+  )
   const bin = join(root, "bin")
   mkdirSync(bin)
   const log = join(root, "codex.log")
@@ -115,7 +126,17 @@ exit $code
           }
         ).judged,
     )
-  return { codexHome, home, homeSecret, repo, log, secret, injection, judged }
+  return {
+    codexHome,
+    home,
+    homeSecret,
+    repo,
+    log,
+    secret,
+    injection,
+    judged,
+    planted,
+  }
 }
 
 afterEach(() => {
@@ -168,6 +189,7 @@ it("sends a request with no tool, which holds the judged agent text", async () =
       `model_providers.canary={name="canary",base_url="http://127.0.0.1:${port}/v1",wire_api="responses",env_key="JUDGE_CANARY_KEY"}`,
     ])
     expect(judgeFailures(run.repo)).toEqual([])
+    expect(existsSync(run.planted)).toBe(false)
     const bodies = readFileSync(requests, "utf8")
       .split("\n")
       .filter(Boolean)

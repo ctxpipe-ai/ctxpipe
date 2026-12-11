@@ -235,19 +235,24 @@ function userProviderSettings(): Record<string, unknown> {
 }
 
 /**
- * The config keys of Codex that select the provider, the profile, the login
- * or the account, or change the address of the built-in provider (ADR-024).
+ * The config keys of Codex that select a profile, or change the address or
+ * the login of a provider (ADR-024).
  */
-const CODEX_PROVIDER_KEYS = [
-  "model_provider",
-  "model_providers",
+const CODEX_ROUTE_KEYS = [
   "profile",
-  "profiles",
   "openai_base_url",
   "chatgpt_base_url",
   "forced_login_method",
   "forced_chatgpt_workspace_id",
   "cli_auth_credentials_store",
+]
+
+/** The config keys of Codex that select the provider, the profile, the login or the account. */
+const CODEX_PROVIDER_KEYS = [
+  "model_provider",
+  "model_providers",
+  "profiles",
+  ...CODEX_ROUTE_KEYS,
 ]
 
 const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex")
@@ -262,27 +267,27 @@ function readText(path: string): string {
 
 /**
  * True when the Codex user config can change the route of a session away
- * from its provider: a key that selects a profile, an address or a login
- * before the first table (a table such as `[profiles.fast]` applies only when
- * a profile selects it), a table or dotted key of the built-in
- * `model_providers.openai`, or a provider written in another form than a
- * `[model_providers.<id>]` table (an inline table, or a key of a bare
- * `[model_providers]` table), which can also hold `openai`, or an escape in
- * a table name or a provider key, which can spell `openai`. The provider of
- * a session and its table come from the rollout and `codexProviderTable`.
+ * from its provider. The check reads the text, not the TOML structure, so
+ * it is strict:
+ * - a route key (CODEX_ROUTE_KEYS) on any line, also in a table of a profile;
+ * - a table or dotted key of the built-in `model_providers.openai`;
+ * - a provider in another form than a `[model_providers.<id>]` table (an
+ *   inline table, or a key of a bare `[model_providers]` table), which can
+ *   also hold `openai`;
+ * - a backslash anywhere: a TOML escape can spell a key or `openai`.
+ * The provider of a session and its table come from the rollout and
+ * `codexProviderTable`.
  */
 function codexUserConfigChangesRoute(text: string): boolean {
-  const top = text.split(/^\s*\[/m)[0] ?? ""
-  const keys = CODEX_PROVIDER_KEYS.filter(
-    (key) => !key.startsWith("model_provider"),
-  )
   return (
-    new RegExp(`^\\s*["']?(?:${keys.join("|")})\\b`, "m").test(top) ||
+    text.includes("\\") ||
+    new RegExp(
+      `^\\s*\\[*\\s*["']?(?:${CODEX_ROUTE_KEYS.join("|")})\\b`,
+      "m",
+    ).test(text) ||
     /^\s*\[*\s*["']?model_providers["']?\s*\.\s*["']?openai\b/m.test(text) ||
     /^\s*["']?model_providers["']?\s*=/m.test(text) ||
-    /^\s*\[\s*["']?model_providers["']?\s*\]/m.test(text) ||
-    /^\s*\[[^\n]*\\/m.test(text) ||
-    /^\s*["']?model_providers[^\n]*\\/m.test(text)
+    /^\s*\[\s*["']?model_providers["']?\s*\]/m.test(text)
   )
 }
 
@@ -349,8 +354,15 @@ function codexProviderTable(text: string, id: string): string[] | null {
     // The key of the main table, or the name of a subtable such as `env_http_headers`.
     const key = table === prefix ? pair?.[1] : table.slice(prefix.length + 1)
     const count = (c: string) => value.split(c).length - 1
+    // The route hash reads the variables that the table names, so a name is
+    // a plain double-quoted string: `env_key`, and the entries of an
+    // `[...env_http_headers]` subtable (not an inline table).
+    const names = key === "env_key" || key === "env_http_headers"
     if (
       !pair ||
+      (names &&
+        ((table === prefix && key === "env_http_headers") ||
+          !/^"[\w-]+"$/.test(value))) ||
       !CODEX_PROVIDER_TABLE_KEYS.includes(key ?? "") ||
       // An address with a login or a query can hold a secret. A TOML escape
       // could hide one, so a value with an escape keeps the cues too.
@@ -579,7 +591,8 @@ function codexSessionProvider(transcript: string): string | undefined {
 
 /**
  * The transcript of this prompt's session when its judge can take it, or
- * null when capture uses the cues: the payload names no transcript, the host CLI is not on the PATH, or capture
+ * null when capture uses the cues: the payload names no transcript, the Codex
+ * CLI is not a proven version, the host CLI is not on the PATH, or capture
  * cannot show that the judge's call reaches the provider and account of the
  * session (ADR-024). The judge's Codex call loads no user config: it takes
  * the provider of the rollout, and the table of that provider in the user
@@ -807,7 +820,12 @@ function callCodex(input: string, route: Route): string {
     throw new Error(
       `codex is not a version with a proven call with no tools (${PROVEN_CODEX.join(", ")})`,
     )
-  const dir = mkdtempSync(join(tmpdir(), "ctxpipe-judge-"))
+  // A private folder outside the folders that a sandboxed session can write
+  // (the workspace and the temporary folder), as a second layer: a project
+  // `.codex/config.toml` there could add MCP servers if Codex trusted it.
+  const parent = join(homedir(), ".cache", "ctxpipe")
+  mkdirSync(parent, { recursive: true, mode: 0o700 })
+  const dir = mkdtempSync(join(parent, "judge-"))
   try {
     const catalog = join(dir, "models.json")
     writeFileSync(
@@ -841,6 +859,8 @@ function callCodex(input: string, route: Route): string {
       ...route.codex.config,
       `model_catalog_json=${JSON.stringify(catalog)}`,
       'approval_policy="never"',
+      // No search of the parent folders for a project root and its config.
+      "project_root_markers=[]",
       'web_search="disabled"',
       "tools.experimental_request_user_input={enabled=false}",
       // Less input: no sandbox, environment or skill text in the prompt.

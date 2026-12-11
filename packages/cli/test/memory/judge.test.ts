@@ -1127,6 +1127,9 @@ describe("memory/judge Codex", () => {
       'base_url = "https://a.example"\nhttp_headers = { Authorization = "Bearer s" }',
       'base_url = "https://a.example/v1?api-key=s"',
       'base_url = "https://a.example/v1\\u003Fapi-key=s"',
+      // A variable name that the route hash could not read.
+      "env_key = 'AZURE_KEY'",
+      'env_http_headers = { X-Team = "TEAM" }',
     ]) {
       writeFileSync(
         join(t.codexHome, "config.toml"),
@@ -1149,6 +1152,10 @@ describe("memory/judge Codex", () => {
       '[model_providers]\nopenai = { base_url = "https://proxy.example" }\n',
       'model_providers = { openai = { base_url = "https://proxy.example" } }\n',
       '[model_providers."op\\u0065nai"]\nbase_url = "https://proxy.example"\n',
+      // A quoted key, a route key in a profile, and a key after an array.
+      '"openai_base_url" = "https://proxy.example"\n',
+      '[profiles.work]\nopenai_base_url = "https://proxy.example"\n',
+      'notify = [\n["a"],\n]\nprofile = "work"\n',
     ]) {
       writeFileSync(join(t.codexHome, "config.toml"), config)
       expect(observe()).toEqual(cues)
