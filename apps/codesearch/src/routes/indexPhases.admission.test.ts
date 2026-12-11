@@ -36,10 +36,8 @@ vi.mock("../observability/logger.js", () => ({
   flushWorkflowLog: vi.fn(),
 }))
 
-import {
-  registerIndexPhaseRoutes,
-  resetPhaseRunsForTests,
-} from "./indexPhases.js"
+import { resetDetachedRunsForTests } from "./detachedRuns.js"
+import { registerIndexPhaseRoutes } from "./indexPhases.js"
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void
@@ -130,7 +128,7 @@ describe("index phase pipeline admission", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetIndexPipelineAdmissionForTests()
-    resetPhaseRunsForTests()
+    resetDetachedRunsForTests()
     getAccessibleRepositoryMock.mockImplementation(
       async (_db, repoId: string) => repo(repoId),
     )

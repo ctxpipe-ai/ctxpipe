@@ -30,9 +30,15 @@ const repositoryId = `repo_follow_up_${suffix}`
 const codesearch = "http://codesearch.follow-up.test"
 const tip = "b".repeat(40)
 
+// codesearch accepts the ref read and gives it on the read back (CTX-2068).
 useMswServer(
-  http.post(`${codesearch}/:repositoryId/resolve-ref`, () =>
-    HttpResponse.json({ hash: tip, branch: "main" }),
+  http.post(`${codesearch}/:repositoryId/resolve-ref`, ({ request }) =>
+    request.headers.get("prefer") === "respond-async"
+      ? HttpResponse.json({ ok: true, status: "running" }, { status: 202 })
+      : HttpResponse.json({ error: "no 202 asked" }, { status: 500 }),
+  ),
+  http.get(`${codesearch}/:repositoryId/resolve-ref`, () =>
+    HttpResponse.json({ status: "succeeded", hash: tip, branch: "main" }),
   ),
 )
 

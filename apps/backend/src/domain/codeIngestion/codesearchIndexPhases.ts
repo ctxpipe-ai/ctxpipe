@@ -186,9 +186,8 @@ export async function codesearchIndexCloneCheckout(
       auth,
       `/index/clone-checkout?${query}`,
       "clone-checkout",
+      z.object({ checkout: cloneCheckoutResultSchema }),
     )
-    if (!checkout)
-      throw new Error("codesearch index clone-checkout returned no checkout")
     return checkout
   }
   const data = await parseOrThrow(
@@ -221,7 +220,7 @@ export async function codesearchIndexZoekt(
   })
   if (res.status === 202) {
     await res.body?.cancel()
-    await waitForPhase(auth, "/index/zoekt", "zoekt")
+    await waitForPhase(auth, "/index/zoekt", "zoekt", z.object({}))
     return
   }
   await parseOrThrow(res, okResponseSchema, "codesearch index zoekt")
@@ -255,49 +254,49 @@ export async function codesearchIndexDetectLanguages(
  * Build one language's SCIP shard. `issue` is a public-facing note when the
  * shard was built but is incomplete (some TypeScript projects failed).
  */
-const phaseStatusSchema = z.object({
+const runStatusSchema = z.object({
   status: z.enum(["running", "succeeded", "failed"]),
-  issue: z.string().optional(),
   error: z.string().optional(),
-  /** The result of a clone. */
-  checkout: cloneCheckoutResultSchema.optional(),
-  /** The result of a merge. */
-  shardCount: z.number().int().nonnegative().optional(),
 })
 
-/** Reads an accepted phase back until it settles. */
-async function waitForPhase(
-  auth: CodesearchIndexAuth,
-  path: string,
-  phase: string,
-): Promise<Omit<z.infer<typeof phaseStatusSchema>, "status" | "error">> {
+/**
+ * Reads a codesearch run that answered 202 back each second until it
+ * settles, and gives the fields of its result (`result`). `label` names the
+ * call in each error: "codesearch index zoekt".
+ */
+export async function readBackCodesearchRun<T>(
+  read: () => Promise<Response>,
+  label: string,
+  result: z.ZodType<T>,
+): Promise<T> {
   for (;;) {
     try {
-      const res = await authorizedCodesearchFetch(path, auth, { method: "GET" })
+      const res = await read()
       if (res.status === 404) {
-        throw new Error(`codesearch index ${phase} status was lost`)
+        throw new Error(`${label} status was lost`)
       }
       if (!res.ok) {
         const failure = await readCodesearchError(res)
         throw new Error(
-          `codesearch index ${phase} status failed with status ${failure.status}: ${failure.message}`,
+          `${label} status failed with status ${failure.status}: ${failure.message}`,
         )
       }
-      const parsed = phaseStatusSchema.safeParse(await res.json())
-      if (!parsed.success) {
-        throw new Error(
-          `codesearch index ${phase} returned an unexpected status`,
-        )
+      const json: unknown = await res.json()
+      const run = runStatusSchema.safeParse(json)
+      if (!run.success) {
+        throw new Error(`${label} returned an unexpected status`)
       }
-      if (parsed.data.status === "running") {
+      if (run.data.status === "running") {
         await new Promise((resolve) => setTimeout(resolve, 1_000))
         continue
       }
-      if (parsed.data.status === "succeeded") {
-        const { status: _status, error: _error, ...result } = parsed.data
-        return result
+      if (run.data.status === "succeeded") {
+        const parsed = result.safeParse(json)
+        if (!parsed.success)
+          throw new Error(`${label} returned an unexpected result`)
+        return parsed.data
       }
-      const error = new Error(parsed.data.error ?? `${phase} indexing failed`)
+      const error = new Error(run.data.error ?? `${label} failed`)
       if (isMemoryFitFailure(error)) {
         throw new Error(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY, { cause: error })
       }
@@ -307,6 +306,20 @@ async function waitForPhase(
       await new Promise((resolve) => setTimeout(resolve, 1_000))
     }
   }
+}
+
+/** Reads an accepted index phase back until it settles. */
+function waitForPhase<T>(
+  auth: CodesearchIndexAuth,
+  path: string,
+  phase: string,
+  result: z.ZodType<T>,
+): Promise<T> {
+  return readBackCodesearchRun(
+    () => authorizedCodesearchFetch(path, auth, { method: "GET" }),
+    `codesearch index ${phase}`,
+    result,
+  )
 }
 
 export async function codesearchIndexScipLang(
@@ -323,11 +336,13 @@ export async function codesearchIndexScipLang(
     },
   )
   if (res.status === 202) {
-    return waitForPhase(
+    const { issue } = await waitForPhase(
       auth,
       `/index/scip/${encodeURIComponent(language)}`,
       `scip:${language}`,
+      z.object({ issue: z.string().optional() }),
     )
+    return issue ? { issue } : {}
   }
   const { issue } = await parseOrThrow(
     res,
@@ -360,9 +375,8 @@ export async function codesearchIndexMergeScip(
       auth,
       "/index/merge-scip",
       "merge-scip",
+      z.object({ shardCount: z.number().int().nonnegative() }),
     )
-    if (shardCount === undefined)
-      throw new Error("codesearch index merge-scip returned no shard count")
     return { shardCount }
   }
   return parseOrThrow(

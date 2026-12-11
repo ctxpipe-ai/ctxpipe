@@ -36,10 +36,8 @@ vi.mock("../observability/logger.js", () => ({
 }))
 
 import { errorFromIndexerExit } from "../domain/indexing/memoryFitError.js"
-import {
-  registerIndexPhaseRoutes,
-  resetPhaseRunsForTests,
-} from "./indexPhases.js"
+import { resetDetachedRunsForTests } from "./detachedRuns.js"
+import { registerIndexPhaseRoutes } from "./indexPhases.js"
 
 function createTestApp() {
   const app = new OpenAPIHono<AppEnv>()
@@ -61,7 +59,7 @@ function createTestApp() {
 describe("POST /{repoId}/index/scip/{lang}", () => {
   afterEach(() => {
     resetIndexPipelineAdmissionForTests()
-    resetPhaseRunsForTests()
+    resetDetachedRunsForTests()
   })
 
   beforeEach(() => {

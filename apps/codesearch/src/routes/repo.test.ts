@@ -21,6 +21,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest"
 
@@ -383,6 +384,57 @@ describe("POST /{repoId}/resolve-ref", () => {
     )
     expect((await res).status).toBe(500)
   }, 30_000)
+
+  // `ls-remote` can wait minutes for the git network gate (CTX-2068).
+  describe("a ref read that the backend reads back", () => {
+    const start = (branch: string, url: string) =>
+      createTestApp().request("/repo_abcdef27/resolve-ref", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          prefer: "respond-async",
+        },
+        body: JSON.stringify({ branch, plainGit: { url, http: true } }),
+      })
+    const read = async (branch: string) =>
+      (
+        await createTestApp().request(
+          `/repo_abcdef27/resolve-ref?branch=${branch}`,
+        )
+      ).json()
+
+    it("gives the hash on the read back", async () => {
+      expect((await start("main", plainGit().url)).status).toBe(202)
+      await vi.waitFor(async () =>
+        expect(await read("main")).toEqual({
+          status: "succeeded",
+          branch: "main",
+          hash: mainHash,
+        }),
+      )
+    })
+
+    it("stops git when no caller reads it", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setInterval"] })
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      const url = `http://127.0.0.1:${server.port}/team/stalled.git`
+      expect((await start("stalled", url)).status).toBe(202)
+      await vi.waitFor(
+        async () =>
+          expect(await processesWith("/team/stalled.git")).not.toEqual([]),
+        { timeout: 10_000 },
+      )
+      await vi.advanceTimersByTimeAsync(65_000)
+      await vi.waitFor(
+        async () =>
+          expect(await processesWith("/team/stalled.git")).toEqual([]),
+        { timeout: 5_000 },
+      )
+      expect(await read("stalled")).toMatchObject({ status: "failed" })
+    }, 30_000)
+  })
 
   it("resolves the remote default branch when the body has no branch", async () => {
     const res = await resolveRef({ plainGit: plainGit() })
