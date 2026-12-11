@@ -224,7 +224,7 @@ For each runtime, in the release test of that runtime: the traps of the probe (I
 
 Rejected by the CTO on 2026-12-11: downloads add run time that is not worth it here. The indexers stay offline.
 
-The list below is kept as a record of the rejected option. Nothing builds it.
+This list stays as a record of the rejected option. Nothing builds it.
 
 - **What it is:** the package managers of a run download dependencies through the NAT instance. A stricter form sends them only through the allow-list proxy of Agent Vault. Then a run reaches only the registries (Maven Central, the Gradle plugin portal, Packagist, the Go module proxy, crates.io, npm).
 - **What it fixes:**
