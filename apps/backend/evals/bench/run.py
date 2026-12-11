@@ -348,6 +348,9 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
         # The proxy keeps each tool call on the bench site (mcp-proxy.yaml):
         # the token can reach more sites of the account.
         env["MCP_PROXY_SITES"] = f"{args.rovo['site']['cloudId']},{args.rovo['site']['site']}"
+        # The write tools of the server: the agent sees them, and the proxy
+        # refuses each call (the token has read scopes only, too).
+        env["MCP_PROXY_DENY"] = ",".join(arm["rovoDenyTools"])
     return env
 
 
@@ -393,6 +396,8 @@ def rovo_site(args, twin, url):
     site = rovo_load.read_json(folder / "site.json")
     if not site.get("pages") or not site.get("issues"):
         raise SystemExit(f"the site of {folder} is not loaded: run the steps of rovo_load.py up to jira-after")
+    if site.get("loadProblems") != {}:
+        raise SystemExit(f"the check of the load of {folder} found problems or did not run ({site.get('loadProblems')}): run `rovo_load.py jira-after` again")
     auth = rovo_load.scoped_auth(rovo_load.read_env(args.rovo_env))
     if site.get("writeRefused") != rovo_load.proof_of(auth, url.replace("//host.docker.internal", "//127.0.0.1")):
         raise SystemExit(f"no proof that the token of {args.rovo_env} cannot write on {url}: run `rovo_load.py probe` with that token and server (the arm forwards each tool of the server, also its write tools)")

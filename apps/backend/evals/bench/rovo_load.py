@@ -401,7 +401,7 @@ class Site:
         """One request; it waits and sends again after a 429 or a 5xx (at most 6 times). A 404 of a GET gives None; a 404 of a write is an error, so the step does not count the write as done."""
         url = f"https://{self.host}{path}" + ("?" + urllib.parse.urlencode(query, doseq=True) if query else "")
         data = json.dumps(body).encode() if body is not None else None
-        headers = {"Authorization": self.auth, "Accept": "application/json", "User-Agent": "ctxpipe-orgbench-loader/1"}
+        headers = {"Authorization": self.auth, "Accept": "application/json", "User-Agent": "orgbench-loader/1"}
         if data is not None:
             headers["Content-Type"] = "application/json"
         for attempt in range(7):
@@ -831,6 +831,9 @@ def jira_after(site, store, state):
             if count % 20 == 0:
                 with lock:
                     state.save()
+    # run.py runs the arm only after a check with no problem: an issue that
+    # is not in the store, for example, is search noise.
+    state.data["loadProblems"] = dict(+problems)
     state.save()
     print(f"issues: {len(found)} on the site, {len(store.issues)} in the store; problems {dict(+problems) or 'none'}; {len(state.data['links'])} issue links, {len(state.data['remoteLinks'])} remote links")
     return 0 if not +problems else 1
@@ -852,7 +855,7 @@ class Mcp:
         if not notify:
             self.next_id += 1
             message["id"] = self.next_id
-        headers = {"Authorization": self.auth, "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "ctxpipe-orgbench-probe/1"}
+        headers = {"Authorization": self.auth, "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "orgbench-probe/1"}
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         request = urllib.request.Request(self.url, json.dumps(message).encode(), headers, method="POST")

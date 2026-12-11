@@ -10,7 +10,9 @@
 # arm gets the tool list of the server as a Cloud team gets it, and the
 # token has read scopes only. The token can reach more sites of the account
 # than the bench site, so the proxy keeps each tool call on the bench site
-# (PROXY_SITES).
+# (PROXY_SITES). It refuses the write tools of the server (PROXY_DENY) and
+# each tool that the server did not list, while the agent still sees the
+# whole tool list.
 services:
   ctxpipe-mcp-proxy:
     image: public.ecr.aws/docker/library/python:3.12.11-alpine3.22@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757
@@ -26,6 +28,7 @@ services:
       PROXY_TOOLS: ${MCP_PROXY_TOOLS:?}
       PROXY_MAX_TOOL_CALLS: ${MCP_PROXY_MAX_TOOL_CALLS:?}
       PROXY_SITES: ${MCP_PROXY_SITES:-}
+      PROXY_DENY: ${MCP_PROXY_DENY:-}
     volumes:
       - ${MCP_PROXY_OUT:?}:/out
     configs:
@@ -50,12 +53,21 @@ configs:
       #   the arm tools-rovo), each tool call stays on that site: a cloud id,
       #   a site host or the cloud id of an ARI in the arguments must name it
       #   (else a tool error, and no call goes out); a call with no cloud id
-      #   gets the cloud id of the site (except a tool with no site); the
-      #   answer of getAccessibleAtlassianResources lists that site only.
+      #   gets the cloud id of the site (except a tool with no site); an
+      #   answer loses each list item that names another site (a site host,
+      #   or the cloud id of an ARI), a text answer that names one is
+      #   replaced (filteredAnswers counts both), and the answer of
+      #   getAccessibleAtlassianResources lists that site only,
+      # - with `*`, only the tools that the server listed (tools/list) before
+      #   the first tool call: a tool that the list does not name gets no
+      #   call; and never a tool of PROXY_DENY (the write tools of the arm
+      #   tools-rovo), which the agent still sees in the list. Both get a
+      #   tool error.
       # /out/calls.json counts the forwarded tool calls and the HTTP status of
-      # each upstream response. A 5xx, a timeout or a connection error of the
-      # server is an error of the arm's own service (ADR-075 decision 7). A
-      # 401, 403 or 429 refuses the bench key: the run is invalid (record.py).
+      # each upstream response. In the CTX arm, a 5xx, a timeout or a
+      # connection error of the server is an error of the arm's own service
+      # (ADR-075 decision 7); in the arm tools-rovo, it is the vendor's. A 401,
+      # 403 or 429 refuses the key: the run is invalid (record.py).
       import http.client
       import http.server
       import json
@@ -74,11 +86,14 @@ configs:
       # The cloud id and the host of the bench site, or nothing (no rule).
       SITE_ID, SITE_HOST = (os.environ.get("PROXY_SITES") or ",").split(",")
       SITELESS = {"getAccessibleAtlassianResources", "atlassianUserInfo", "discover"}
+      DENY = set(filter(None, (os.environ.get("PROXY_DENY") or "").split(",")))
+      # The tools of the server's tools/list answers, until the first tool call.
+      listed = set()
       DROP = {"host", "connection", "content-length", "transfer-encoding", "traceparent", "tracestate", "baggage", "x-api-key", "authorization", "cookie", "x-ctxpipe-conversation-id"}
       lock = threading.Lock()
       # toolCallsAnswered: the forwarded tool calls with a 2xx answer (each
       # has a server span, except a call with bad arguments).
-      calls = {"toolCalls": 0, "toolCallsAnswered": 0, "statuses": {}, "timeouts": 0, "connectionErrors": 0, "refusedTools": 0, "refusedCap": 0, "refusedSites": 0}
+      calls = {"toolCalls": 0, "toolCallsAnswered": 0, "statuses": {}, "timeouts": 0, "connectionErrors": 0, "refusedTools": 0, "refusedCap": 0, "refusedSites": 0, "refusedWrites": 0, "filteredAnswers": 0}
 
 
       def save():
@@ -96,45 +111,94 @@ configs:
               save()
 
 
+      # A site host; a UUID that is not the tail of an account id
+      # (`712020:<uuid>`, not after a colon as in `ari:cloud:jira:1:<uuid>`);
+      # the cloud id of an ARI (`ari:cloud:jira:<id>:` or
+      # `ari:cloud:platform::site/<id>`).
+      HOST = re.compile(r"[a-z0-9][a-z0-9-]*\.(?:atlassian\.net|jira\.com)")
+      UUID = re.compile(r"(?<![0-9a-z-])(?:(?<!:)(\d+:))?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
+      ARI = re.compile(r"ari:cloud:[a-z-]+:(?::site/)?([0-9a-f]{8}-[0-9a-f-]{27})")
+
+
       def other_sites(value, key=""):
-          """The names of sites other than the bench site in the arguments of a tool call."""
+          """The names of other sites in the arguments of a tool call: each site host, each UUID (not of an account) and each cloud id must name the bench site."""
           if isinstance(value, dict):
               return [s for k, v in value.items() for s in other_sites(v, k)]
           if isinstance(value, list):
               return [s for v in value for s in other_sites(v, key)]
           if not isinstance(value, str):
               return []
-          found = []
-          if key.lower() == "cloudid" and value.lower().removeprefix("https://").removeprefix("http://").rstrip("/") not in (SITE_ID, SITE_HOST):
-              found.append(value)
-          found += [h for h in re.findall(r"[a-z0-9][a-z0-9-]*\.(?:atlassian\.net|jira\.com)", value.lower()) if h != SITE_HOST]
-          found += [c for c in re.findall(r"ari:cloud:[a-z-]+:([0-9a-f-]{36})", value.lower()) if c != SITE_ID]
+          text = value.lower()
+          found = [value] if key.lower() == "cloudid" and text.removeprefix("https://").removeprefix("http://").rstrip("/") not in (SITE_ID, SITE_HOST) else []
+          found += [h for h in HOST.findall(text) if h != SITE_HOST]
+          found += [m.group(2) for m in UUID.finditer(text) if not m.group(1) and m.group(2) != SITE_ID]
           return found
 
 
-      def bench_sites(value):
-          """A list of sites (each with an `id`) with the bench site only."""
-          if isinstance(value, list) and all(isinstance(v, dict) and "id" in v for v in value):
-              return [v for v in value if v["id"] == SITE_ID]
+      def names_other_site(text):
+          """Whether a part of an answer names another site: by a site host, or by the cloud id of an ARI."""
+          text = text.lower()
+          return any(h != SITE_HOST for h in HOST.findall(text)) or any(c != SITE_ID for c in ARI.findall(text))
+
+
+      def bench_only(value, sites=False):
+          """`value` without each list item that names another site; with `sites` (a list of sites), also without each site whose id is not the bench site."""
+          if isinstance(value, list):
+              return [bench_only(v, sites) for v in value if not names_other_site(json.dumps(v)) and not (sites and isinstance(v, dict) and v.get("id") not in (None, SITE_ID))]
           if isinstance(value, dict):
-              return {k: bench_sites(v) for k, v in value.items()}
+              return {k: bench_only(v, sites) for k, v in value.items()}
           return value
 
 
-      def filter_sites(body):
-          """The answer of getAccessibleAtlassianResources (JSON or server-sent events) with the bench site only; a part that is not JSON is an error."""
+      def messages(body):
+          """The JSON-RPC messages of an answer: one JSON message, or the `data:` lines of server-sent events."""
+          text = body.decode()
+          if text.lstrip().startswith("{"):
+              return [json.loads(text)]
+          return [json.loads(line[5:]) for line in text.split("\n") if line.startswith("data:")]
+
+
+      def learn_tools(body):
+          """The answer of tools/list as it is; its tool names join `listed` while no tool call went out."""
+          names = {str(tool["name"]) for m in messages(body) for tool in (m.get("result") or {}).get("tools") or []}
+          with lock:
+              if not calls["toolCalls"]:
+                  listed.update(names)
+          return body
+
+
+      def bench_answer(body, sites=False):
+          """A tool answer (JSON or server-sent events) without the parts that name another site, else the answer as it is. A text part that is JSON loses each such list item; another text part that names another site is replaced."""
+          changed = []
+
           def message(m):
               result = m.get("result") or {}
               for part in result.get("content") or []:
-                  if part.get("type") == "text":
-                      part["text"] = json.dumps(bench_sites(json.loads(part["text"])))
-              if "structuredContent" in result:
-                  result["structuredContent"] = bench_sites(result["structuredContent"])
+                  if part.get("type") != "text":
+                      continue
+                  try:
+                      value = json.loads(part["text"])
+                  except ValueError:
+                      if names_other_site(part["text"]):
+                          part["text"] = "The answer named another Atlassian site; the bench reads one site only."
+                          changed.append(part)
+                      continue
+                  if (kept := bench_only(value, sites)) != value:
+                      part["text"] = json.dumps(kept)
+                      changed.append(part)
+              if "structuredContent" in result and (kept := bench_only(result["structuredContent"], sites)) != result["structuredContent"]:
+                  result["structuredContent"] = kept
+                  changed.append(result)
               return json.dumps(m)
           text = body.decode()
           if text.lstrip().startswith("{"):
-              return message(json.loads(text)).encode()
-          return "\n".join("data: " + message(json.loads(line[5:])) if line.startswith("data:") else line for line in text.split("\n")).encode()
+              data = message(json.loads(text)).encode()
+          else:
+              data = "\n".join("data: " + message(json.loads(line[5:])) if line.startswith("data:") else line for line in text.split("\n")).encode()
+          if not changed:
+              return body
+          count("filteredAnswers")
+          return data
 
 
       class Proxy(http.server.BaseHTTPRequestHandler):
@@ -157,11 +221,19 @@ configs:
                   return self.send_error(400, "not JSON")
               if not isinstance(message, dict):
                   return self.send_error(400, "a batch is not allowed")
+              if message.get("method") == "tools/list" and "*" in TOOLS:
+                  return self.forward(body, rewrite=learn_tools)
               if message.get("method") == "tools/call":
                   name = str((message.get("params") or {}).get("name"))
                   if name not in TOOLS and "*" not in TOOLS:
                       count("refusedTools")
                       return self.send_error(403, "the arm does not allow this tool")
+                  if name in DENY:
+                      count("refusedWrites")
+                      return self.tool_error(message.get("id"), f"This bench reads only: the tool {name} writes, so the bench does not send it.")
+                  if "*" in TOOLS and name not in listed:
+                      count("refusedTools")
+                      return self.tool_error(message.get("id"), f"The server did not list the tool {name[:100]}.")
                   if SITE_ID:
                       arguments = (message.get("params") or {}).get("arguments") or {}
                       if other := other_sites(arguments):
@@ -177,8 +249,19 @@ configs:
                           return self.send_error(429, "the run used its tool calls")
                       calls["toolCalls"] += 1
                       save()
-                  return self.forward(body, tool_call=True, sites=bool(SITE_ID) and name == "getAccessibleAtlassianResources")
+                  sites = name == "getAccessibleAtlassianResources"
+                  return self.forward(body, tool_call=True, rewrite=(lambda data: bench_answer(data, sites)) if SITE_ID else None)
               self.forward(body)
+
+          def send_head(self, response, length=None):
+              """The status and the headers of the server's answer, without its cookies and its framing headers."""
+              self.send_response(response.status)
+              for k, v in response.getheaders():
+                  if k.lower() not in {"connection", "content-length", "transfer-encoding", "set-cookie"}:
+                      self.send_header(k, v)
+              if length is not None:
+                  self.send_header("content-length", str(length))
+              self.end_headers()
 
           def tool_error(self, message_id, text):
               """A tool result with an error: the call does not go to the server."""
@@ -189,7 +272,7 @@ configs:
               self.end_headers()
               self.wfile.write(data)
 
-          def forward(self, body, tool_call=False, sites=False):
+          def forward(self, body, tool_call=False, rewrite=None):
               if self.path != "/mcp":
                   return self.send_error(404)
               headers = {k: v for k, v in self.headers.items() if k.lower() not in DROP}
@@ -212,27 +295,18 @@ configs:
               count("statuses", str(response.status))
               if tool_call and response.status < 300:
                   count("toolCallsAnswered")
-              if sites and response.status < 300:
-                  # The whole answer, with the bench site only.
+              if rewrite and response.status < 300:
+                  # The whole answer, read (and rewritten) by `rewrite`.
                   try:
-                      data = filter_sites(response.read())
-                  except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
+                      data = rewrite(response.read())
+                  except (ValueError, TypeError, AttributeError, KeyError, UnicodeDecodeError):
                       upstream.close()
-                      return self.send_error(502, "the proxy cannot read the sites of the server")
+                      return self.send_error(502, "the proxy cannot read the answer of the server")
                   upstream.close()
-                  self.send_response(response.status)
-                  for k, v in response.getheaders():
-                      if k.lower() not in {"connection", "content-length", "transfer-encoding", "set-cookie"}:
-                          self.send_header(k, v)
-                  self.send_header("content-length", str(len(data)))
-                  self.end_headers()
+                  self.send_head(response, len(data))
                   self.wfile.write(data)
                   return
-              self.send_response(response.status)
-              for k, v in response.getheaders():
-                  if k.lower() not in {"connection", "content-length", "transfer-encoding", "set-cookie"}:
-                      self.send_header(k, v)
-              self.end_headers()
+              self.send_head(response)
               # Server-sent events: send each part when it comes.
               try:
                   while part := response.read1(65536):

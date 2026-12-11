@@ -394,6 +394,17 @@
       "mcp": false,
       "sourceTools": true,
       "rovo": "https://mcp.atlassian.com/v2/mcp",
+      "rovoDenyTools": [
+        "createConfluenceContent",
+        "updateConfluenceContent",
+        "createJiraIssue",
+        "editJiraIssue",
+        "transitionJiraIssue",
+        "addOrEditJiraIssueComment",
+        "addGraphContext",
+        "executeWrite",
+        "executeDestructive"
+      ],
       "goldContext": false,
       "disallowedTools": ["WebSearch", "WebFetch"],
       "serverReserveUsd": 0

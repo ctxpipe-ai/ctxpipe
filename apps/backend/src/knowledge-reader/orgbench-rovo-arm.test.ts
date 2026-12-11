@@ -435,8 +435,12 @@ print(json.dumps({
       MCP_PROXY_AUTH_HEADER: "Authorization",
       MCP_PROXY_TOOLS: "*",
       MCP_PROXY_OUT: join(out, "mcp", "r1"),
-      // The proxy keeps each tool call on the bench site.
+      // The proxy keeps each tool call on the bench site, and refuses the
+      // write tools of the server.
       MCP_PROXY_SITES: `c1d2,${SITE}`,
+      MCP_PROXY_DENY: expect.stringMatching(
+        /^createConfluenceContent,.*,executeWrite,executeDestructive$/,
+      ),
     })
     expect(env.STORE_TWIN_STORE).toBe(
       join(dirname(store), "store-views", "github-mail"),
@@ -465,6 +469,7 @@ print(json.dumps({
         url: "http://127.0.0.1:18975/v2/mcp",
       },
       searchReady: true,
+      loadProblems: {},
     })
     const env = (token: string) => {
       const file = join(folder, `${token}.env`)
@@ -487,7 +492,7 @@ def outcome(env, url):
 stub = "http://host.docker.internal:18975/v2/mcp"
 outcomes = [outcome(sys.argv[4], stub), outcome(sys.argv[5], stub), outcome(sys.argv[4], "https://mcp.atlassian.com/v2/mcp")]
 site = Path(sys.argv[2]) / "site.json"
-for change in ({"searchReady": False}, {"searchReady": True, "otherContent": {"space OTHER": 4}}, {"allowOtherContent": True}, {"tokenSites": ["c1d2", "c9z9"]}, {"tokenSites": ["c9z9"]}):
+for change in ({"searchReady": False}, {"searchReady": True, "otherContent": {"space OTHER": 4}}, {"allowOtherContent": True}, {"tokenSites": ["c1d2", "c9z9"]}, {"tokenSites": ["c9z9"]}, {"tokenSites": ["c1d2"], "loadProblems": {"issue links": 2}}, {"loadProblems": None}):
     site.write_text(json.dumps(dict(json.loads(site.read_text()), **change)))
     outcomes.append(outcome(sys.argv[4], stub))
 print(json.dumps(outcomes))`,
@@ -511,6 +516,9 @@ print(json.dumps(outcomes))`,
       AUTH,
       // A token that does not reach the bench site.
       expect.stringMatching(/^the token of /),
+      // The check of the load found problems, or did not run.
+      expect.stringMatching(/^the check of the load /),
+      expect.stringMatching(/^the check of the load /),
     ])
   })
 })
@@ -690,14 +698,17 @@ print(json.dumps([run.refusal_stop(streaks, "tools-rovo", refused, hosted=True) 
   })
 })
 
-/** Runs the script of mcp-proxy.yaml on a free port, against a node:http stand-in of the MCP server; `body` gets a function that posts one JSON-RPC message. */
 /** A request that the stand-in MCP server got through the proxy. */
 type Seen = {
   url: string
   headers: Record<string, unknown>
-  body: { params?: { arguments?: Record<string, unknown> } }
+  body: {
+    method?: string
+    params?: { name?: string; arguments?: Record<string, unknown> }
+  }
 }
 
+/** Runs the script of mcp-proxy.yaml on a free port, against a node:http stand-in of the MCP server; `body` gets a function that posts one JSON-RPC message. */
 async function withProxy(
   env: Record<string, string>,
   body: (
@@ -709,7 +720,10 @@ async function withProxy(
     out: string,
   ) => Promise<void>,
   // The answer of the stand-in server to a message: JSON-RPC `{}` by default.
-  answer: (message: { id?: number; params?: { name?: string } }) => {
+  answer: (message: {
+    id?: number
+    params?: { name?: string; arguments?: Record<string, unknown> }
+  }) => {
     type: string
     text: string
   } = (message) => ({
@@ -718,6 +732,28 @@ async function withProxy(
   }),
 ) {
   const seen: Seen[] = []
+  // The tools/list answer of the stand-in: the tools of the tests, and a
+  // new tool `lateTool` from the second list on.
+  let listings = 0
+  const listReply = (id?: number) => ({
+    type: "text/event-stream",
+    text: `event: message\ndata: ${JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        tools: [
+          "getConfluencePage",
+          "getConfluenceContent",
+          "search",
+          "executeRead",
+          "getAccessibleAtlassianResources",
+          "lookupJiraAccountId",
+          "createJiraIssue",
+          ...(listings++ > 0 ? ["lateTool"] : []),
+        ].map((name) => ({ name })),
+      },
+    })}\n\n`,
+  })
   const upstream = createServer((request, response) => {
     let text = ""
     request.on("data", (chunk) => {
@@ -730,7 +766,10 @@ async function withProxy(
         headers: request.headers,
         body: message,
       })
-      const reply = answer(message)
+      const reply =
+        message.method === "tools/list"
+          ? listReply(message.id)
+          : answer(message)
       response.writeHead(200, { "content-type": reply.type })
       response.end(reply.text)
     })
@@ -796,6 +835,7 @@ describe("the MCP proxy", () => {
     method: "tools/call",
     params: { name, arguments: args },
   })
+  const list = { jsonrpc: "2.0", id: 0, method: "tools/list" }
 
   it("sends the token of the arm tools-rovo as Authorization, never the credential of the client, and allows each tool", async () => {
     await withProxy(
@@ -805,6 +845,7 @@ describe("the MCP proxy", () => {
         PROXY_TOOLS: "*",
       },
       async (post, seen) => {
+        await post(list)
         expect(
           (
             await post(call("getConfluencePage"), {
@@ -812,10 +853,10 @@ describe("the MCP proxy", () => {
             })
           ).status,
         ).toBe(200)
-        expect(seen).toHaveLength(1)
-        expect(seen[0]?.url).toBe("/v2/mcp")
-        expect(seen[0]?.headers.authorization).toBe("Basic c2NvcGVkLXRva2Vu")
-        expect(seen[0]?.headers["x-api-key"]).toBeUndefined()
+        expect(seen).toHaveLength(2)
+        expect(seen[1]?.url).toBe("/v2/mcp")
+        expect(seen[1]?.headers.authorization).toBe("Basic c2NvcGVkLXRva2Vu")
+        expect(seen[1]?.headers["x-api-key"]).toBeUndefined()
       },
     )
   })
@@ -863,12 +904,13 @@ describe("the MCP proxy", () => {
             ],
           })
         }
+        await post(list)
         // The bench site, by its cloud id or its URL, goes to the server.
         await post(call("search", { cloudId: bench, query: "PTF" }))
         await post(
           call("search", { cloudId: `https://${SITE}/`, query: "PTF" }),
         )
-        expect(seen).toHaveLength(2)
+        expect(seen).toHaveLength(3)
         // Another site, by its cloud id, a URL or an ARI, does not.
         await refused(call("search", { cloudId: other, query: "PTF" }))
         await refused(
@@ -883,20 +925,43 @@ describe("the MCP proxy", () => {
             inputs: { id: `ari:cloud:jira:${other}:issue/1` },
           }),
         )
-        expect(seen).toHaveLength(2)
+        // A cloud id of another site under any key, in a platform ARI, or
+        // after a colon as the tail of an account id.
+        await refused(call("search", { cloudId: bench, siteId: other }))
+        await refused(
+          call("search", {
+            cloudId: bench,
+            query: `ari:cloud:platform::site/${other}`,
+          }),
+        )
+        await refused(
+          call("search", {
+            cloudId: bench,
+            query: `ari:cloud:jira:1:${other}:issue/1`,
+          }),
+        )
+        expect(seen).toHaveLength(3)
+        // An account id is not a site.
+        await post(
+          call("lookupJiraAccountId", {
+            cloudId: bench,
+            accountId: `712020:${other}`,
+          }),
+        )
+        expect(seen[3]?.body.params?.name).toBe("lookupJiraAccountId")
         // A call with no cloud id gets the cloud id of the bench site.
         await post(call("executeRead", { name: "getIssue", inputs: {} }))
-        expect(seen[2]?.body.params?.arguments?.cloudId).toBe(bench)
+        expect(seen[4]?.body.params?.arguments?.cloudId).toBe(bench)
         // The sites of the token: the bench site only.
         const { text } = await post(call("getAccessibleAtlassianResources"))
-        expect(seen[3]?.body.params?.arguments).toEqual({})
+        expect(seen[5]?.body.params?.arguments).toEqual({})
         const data = text.split("\n").find((line) => line.startsWith("data:"))
         const event = JSON.parse((data ?? "").slice(5))
         expect(JSON.parse(event.result.content[0].text)).toEqual([
           { id: bench, url: `https://${SITE}` },
         ])
         const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
-        expect(counts.refusedSites).toBe(3)
+        expect(counts.refusedSites).toBe(6)
       },
       (message) =>
         message.params?.name === "getAccessibleAtlassianResources"
@@ -926,6 +991,145 @@ describe("the MCP proxy", () => {
                 result: {},
               }),
             },
+    )
+  })
+})
+
+describe("the answers of the hosted server", () => {
+  const bench = "11111111-2222-3333-4444-555555555555"
+  const other = "99999999-8888-7777-6666-555555555555"
+  const search = (query: string) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "search", arguments: { cloudId: bench, query } },
+  })
+  /** The text parts of the answer of the proxy. */
+  const texts = (text: string) =>
+    (JSON.parse(text).result?.content ?? []).map(
+      (part: { text: string }) => part.text,
+    )
+  const benchItem = {
+    id: `ari:cloud:jira:${bench}:issue/10042`,
+    url: `https://${SITE}/browse/FLINK-1`,
+    title: "Kafka sink: café",
+  }
+  // The texts of the stand-in server, by the query of the search.
+  const answers: Record<string, string> = {
+    mixed: JSON.stringify({
+      results: [
+        benchItem,
+        { id: "x", url: "https://private.atlassian.net/browse/X-1" },
+        { id: `ari:cloud:confluence:${other}:page/7`, title: "Plan" },
+      ],
+    }),
+    markdown: "1. [X-1](https://private.atlassian.net/browse/X-1)",
+    plain: `${JSON.stringify({ results: [benchItem] }, null, 2)}`,
+  }
+
+  it("drops each part of an answer that names another site, and passes each other answer as the server sent it", async () => {
+    await withProxy(
+      {
+        PROXY_KEY: "Basic c2NvcGVkLXRva2Vu",
+        PROXY_AUTH_HEADER: "Authorization",
+        PROXY_TOOLS: "*",
+        PROXY_SITES: `${bench},${SITE}`,
+      },
+      async (post, _seen, out) => {
+        await post({ jsonrpc: "2.0", id: 0, method: "tools/list" })
+        // A list item of another site, by its host or the cloud id of its
+        // ARI, does not reach the agent.
+        const [mixed] = texts((await post(search("mixed"))).text)
+        expect(JSON.parse(mixed).results).toEqual([benchItem])
+        // A text that is not JSON and names another site is replaced.
+        expect(texts((await post(search("markdown"))).text)).toEqual([
+          "The answer named another Atlassian site; the bench reads one site only.",
+        ])
+        // An answer of the bench site alone reaches the agent byte for byte.
+        expect(texts((await post(search("plain"))).text)).toEqual([
+          answers.plain,
+        ])
+        // An answer that the proxy cannot read does not reach the agent.
+        expect((await post(search("broken"))).status).toBe(502)
+        const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
+        expect(counts.filteredAnswers).toBe(2)
+      },
+      (message) => {
+        const query = String(message.params?.arguments?.query)
+        return query === "broken"
+          ? { type: "application/json", text: "{not json" }
+          : {
+              type: "application/json",
+              text: JSON.stringify({
+                jsonrpc: "2.0",
+                id: message.id,
+                result: { content: [{ type: "text", text: answers[query] }] },
+              }),
+            }
+      },
+    )
+  })
+})
+
+describe("the write tools of the hosted server", () => {
+  const call = (name: string) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name, arguments: { cloudId: "c1d2" } },
+  })
+  const list = { jsonrpc: "2.0", id: 0, method: "tools/list" }
+  /** The text of the tool error in the answer of the proxy, or null for another answer. */
+  const toolError = (text: string) => {
+    const result = JSON.parse(text).result
+    return result?.isError ? result.content[0].text : null
+  }
+
+  it("refuses each write tool and each tool that the server did not list, while the agent still sees the whole list", async () => {
+    await withProxy(
+      {
+        PROXY_KEY: "Basic c2NvcGVkLXRva2Vu",
+        PROXY_AUTH_HEADER: "Authorization",
+        PROXY_TOOLS: "*",
+        PROXY_DENY: "createJiraIssue,executeWrite",
+      },
+      async (post, seen, out) => {
+        // Before the server lists its tools, no tool call goes out.
+        expect(toolError((await post(call("search"))).text)).toMatch(
+          /did not list the tool search/,
+        )
+        // The list goes to the agent as the server sent it, with the
+        // write tool.
+        const listed = (await post(list)).text
+        expect(listed).toContain('"name":"createJiraIssue"')
+        expect(toolError((await post(call("search"))).text)).toBeNull()
+        // A listed write tool, a write tool that is not listed, and a tool
+        // that is not listed get no call.
+        expect(toolError((await post(call("createJiraIssue"))).text)).toMatch(
+          /^This bench reads only: the tool createJiraIssue writes/,
+        )
+        expect(toolError((await post(call("executeWrite"))).text)).toMatch(
+          /^This bench reads only/,
+        )
+        expect(toolError((await post(call("hiddenTool"))).text)).toMatch(
+          /did not list the tool hiddenTool/,
+        )
+        // A tool of a later list does not join: the list of the session is
+        // fixed at the first tool call.
+        await post(list)
+        expect(toolError((await post(call("lateTool"))).text)).toMatch(
+          /did not list the tool lateTool/,
+        )
+        expect(
+          seen.map((s) =>
+            s.body.method === "tools/list"
+              ? s.body.method
+              : s.body.params?.name,
+          ),
+        ).toEqual(["tools/list", "search", "tools/list"])
+        const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
+        expect(counts).toMatchObject({ refusedWrites: 2, refusedTools: 3 })
+      },
     )
   })
 })

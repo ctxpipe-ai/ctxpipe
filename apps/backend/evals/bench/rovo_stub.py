@@ -121,7 +121,7 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     store = rovo_load.Store(args.store)
     # The stub site: its issue ids name only the known issue.
-    (folder / "site.json").write_text(json.dumps({"site": SITE, "cloudId": "stub-cloud-id", "pages": {page_id: cloud_id for cloud_id, page_id in PAGES.items()}, "issues": {"1": ISSUE}}, indent=1))
+    (folder / "site.json").write_text(json.dumps({"site": SITE, "cloudId": "stub-cloud-id", "pages": {page_id: cloud_id for cloud_id, page_id in PAGES.items()}, "issues": {"1": ISSUE}, "loadProblems": {}}, indent=1))
     (folder / "stub.env").write_text(f"ATLASSIAN_SITE={SITE}\nATLASSIAN_EMAIL={EMAIL}\nROVO_MCP_API_TOKEN={TOKEN}\n")
     http.server.ThreadingHTTPServer(("0.0.0.0", args.port), handler(Stub(store, folder))).serve_forever()
 
