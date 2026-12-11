@@ -272,11 +272,11 @@ def csv_files(store, size=2000):
         parent = (fields.get("parent") or {}).get("key")
         # Only a sub-task keeps its parent on the site (`issue_row`).
         families[parent if parent in store.issues and fields["issuetype"]["name"] == "Sub-task" else key].append(key)
-    fields = lambda key: store.issues[key]["fields"]
+    fields_of = lambda key: store.issues[key]["fields"]
     cases = {
         "subtask": lambda keys: len(keys) > 1,
-        "orphan": lambda keys: bool((fields(keys[0]).get("parent") or {}).get("key")) and len(keys) == 1,
-        "split": lambda keys: any(len(fields(k).get("description") or "") > PART or any(len(c.get("body") or "") > PART for c in fields(k)["comment"]["comments"]) for k in keys),
+        "orphan": lambda keys: bool((fields_of(keys[0]).get("parent") or {}).get("key")) and len(keys) == 1,
+        "split": lambda keys: any(len(fields_of(k).get("description") or "") > PART or any(len(c.get("body") or "") > PART for c in fields_of(k)["comment"]["comments"]) for k in keys),
     }
     found = [next((root for root, keys in families.items() if case(keys)), None) for case in cases.values()]
     test = [root for root in found if root is not None]
@@ -893,10 +893,10 @@ def probe(state, store, env, url, page_id, issue_key):
     `run.py` runs the arm only when the search found both (`searchReady` in
     site.json): before the index is ready, the arm would score too low.
 
-    The token must reach the bench site: `getAccessibleAtlassianResources`
-    must list it (`tokenSites` in site.json). The token can reach more sites
-    of the account, so the MCP proxy of the arm keeps each tool call on the
-    bench site (mcp-proxy.yaml, PROXY_SITES).
+    The token must reach the bench site alone: `getAccessibleAtlassianResources`
+    must list it and no other site (`tokenSites` in site.json). The MCP proxy
+    of the arm keeps each tool call on the bench site as a second layer
+    (mcp-proxy.yaml, PROXY_SITES).
 
     The tool list of the server also has its write tools. The proof of the
     read scopes is one write of Confluence and one of Jira, each on a record
@@ -919,8 +919,8 @@ def probe(state, store, env, url, page_id, issue_key):
         state.data["tokenSites"] = [] if error else sorted(str(resource.get("id")) for resource in json.loads(text))
     except (ValueError, TypeError, AttributeError):
         state.data["tokenSites"] = []
-    bench_site = cloud_id in state.data["tokenSites"]
-    print(f"the token reaches the bench site: {'yes' if bench_site else 'NO'} ({len(state.data['tokenSites'])} sites; the proxy keeps the agent on the bench site)")
+    bench_site = state.data["tokenSites"] == [cloud_id]
+    print(f"the token reaches the bench site alone: {'yes' if bench_site else 'NO'} ({len(state.data['tokenSites'])} sites)")
     writes = {
         "createConfluenceContent": {"cloudId": cloud_id, "parent": {"spaceId": "0"}, "contentType": "page", "title": "OrgBench scope check", "body": {"representation": "storage", "value": "<p>scope check</p>"}},
         "addOrEditJiraIssueComment": {"cloudId": cloud_id, "issueIdOrKey": f"{store.project_key}-0", "commentBody": "OrgBench scope check"},
@@ -928,13 +928,17 @@ def probe(state, store, env, url, page_id, issue_key):
     refused = []
     for name, arguments in writes.items():
         text, error = client.call(name, arguments) if name in state.data["tools"] else ("the tool is not in the list", False)
-        refused.append(error and "Insufficient scopes" in text)
+        try:
+            refusal = json.loads(text) if error else {}
+        except ValueError:
+            refusal = {}
+        refused.append(isinstance(refusal, dict) and refusal.get("statusCode") == 403 and "Insufficient scopes" in str(refusal.get("message")))
         print(f"the write {name} is refused for the scopes: {'yes' if refused[-1] else 'NO'} ({text[:200]})")
     state.data["writeRefused"] = proof_of(auth, url) if all(refused) else False
     state.data["searchReady"] = False
     state.save()
     if "search" not in state.data["tools"] or not state.data["writeRefused"] or not bench_site:
-        print("the server has no tool `search`" if "search" not in state.data["tools"] else "the arm needs a token that reaches the bench site, with read scopes only")
+        print("the server has no tool `search`" if "search" not in state.data["tools"] else "the arm needs a token that reaches the bench site alone, with read scopes only")
         return 1
     page = store.pages[page_id]
     cloud_page = state.data.get("pages", {}).get(page_id, "")

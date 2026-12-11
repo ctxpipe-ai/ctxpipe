@@ -403,7 +403,8 @@
         "addOrEditJiraIssueComment",
         "addGraphContext",
         "executeWrite",
-        "executeDestructive"
+        "executeDestructive",
+        "atlassianUserInfo"
       ],
       "goldContext": false,
       "disallowedTools": ["WebSearch", "WebFetch"],

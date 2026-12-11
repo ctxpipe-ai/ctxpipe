@@ -436,10 +436,10 @@ print(json.dumps({
       MCP_PROXY_TOOLS: "*",
       MCP_PROXY_OUT: join(out, "mcp", "r1"),
       // The proxy keeps each tool call on the bench site, and refuses the
-      // write tools of the server.
+      // write tools of the server and the tool that names the account.
       MCP_PROXY_SITES: `c1d2,${SITE}`,
       MCP_PROXY_DENY: expect.stringMatching(
-        /^createConfluenceContent,.*,executeWrite,executeDestructive$/,
+        /^createConfluenceContent,.*,executeWrite,executeDestructive,atlassianUserInfo$/,
       ),
     })
     expect(env.STORE_TWIN_STORE).toBe(
@@ -511,10 +511,9 @@ print(json.dumps(outcomes))`,
       // --allow-other-content`.
       expect.stringMatching(/^the site of /),
       AUTH,
-      // A token that also reaches another site of the account: the proxy
-      // keeps the agent on the bench site.
-      AUTH,
-      // A token that does not reach the bench site.
+      // A token that also reaches another site of the account, and a token
+      // that does not reach the bench site.
+      expect.stringMatching(/^the token of /),
       expect.stringMatching(/^the token of /),
       // The check of the load found problems, or did not run.
       expect.stringMatching(/^the check of the load /),
@@ -715,7 +714,7 @@ async function withProxy(
     post: (
       message: object,
       headers?: Record<string, string>,
-    ) => Promise<{ status: number; text: string }>,
+    ) => Promise<{ status: number; text: string; url: string }>,
     seen: Seen[],
     out: string,
   ) => Promise<void>,
@@ -813,7 +812,11 @@ async function withProxy(
           headers: { "content-type": "application/json", ...headers },
           body: JSON.stringify(message),
         })
-        return { status: response.status, text: await response.text() }
+        return {
+          status: response.status,
+          text: await response.text(),
+          url: response.url,
+        }
       } catch (error) {
         if (attempt > 50) throw error
         await new Promise((resolve) => setTimeout(resolve, 100))
@@ -940,6 +943,24 @@ describe("the MCP proxy", () => {
             query: `ari:cloud:jira:1:${other}:issue/1`,
           }),
         )
+        // A cloud id in a string that holds JSON.
+        await refused(
+          call("executeRead", {
+            name: "getIssue",
+            inputs: JSON.stringify({ cloudId: "other-site" }),
+          }),
+        )
+        // Only the methods of tools go out, and no GET stream.
+        const read = await post({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "resources/read",
+          params: { uri: "https://private.atlassian.net/wiki/x" },
+        })
+        expect(JSON.parse(read.text).error.code).toBe(-32601)
+        expect(
+          (await fetch(new URL("/mcp", read.url), { method: "GET" })).status,
+        ).toBe(405)
         expect(seen).toHaveLength(3)
         // An account id is not a site.
         await post(
@@ -961,7 +982,7 @@ describe("the MCP proxy", () => {
           { id: bench, url: `https://${SITE}` },
         ])
         const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
-        expect(counts.refusedSites).toBe(6)
+        expect(counts).toMatchObject({ refusedSites: 7, refusedMethods: 1 })
       },
       (message) =>
         message.params?.name === "getAccessibleAtlassianResources"
@@ -1024,6 +1045,9 @@ describe("the answers of the hosted server", () => {
       ],
     }),
     markdown: "1. [X-1](https://private.atlassian.net/browse/X-1)",
+    // A JSON escape of the dot in the host.
+    object:
+      '{"issue": {"url": "https://private.atlassian\\u002enet/browse/X-1"}}',
     plain: `${JSON.stringify({ results: [benchItem] }, null, 2)}`,
   }
 
@@ -1041,10 +1065,20 @@ describe("the answers of the hosted server", () => {
         // ARI, does not reach the agent.
         const [mixed] = texts((await post(search("mixed"))).text)
         expect(JSON.parse(mixed).results).toEqual([benchItem])
-        // A text that is not JSON and names another site is replaced.
-        expect(texts((await post(search("markdown"))).text)).toEqual([
-          "The answer named another Atlassian site; the bench reads one site only.",
-        ])
+        // An answer that still names another site, as text or in an object,
+        // also with a JSON escape, becomes a tool error.
+        for (const query of ["markdown", "object"]) {
+          const { text } = await post(search(query))
+          expect(JSON.parse(text).result).toEqual({
+            content: [
+              {
+                type: "text",
+                text: "The answer named another Atlassian site; the bench reads one site only.",
+              },
+            ],
+            isError: true,
+          })
+        }
         // An answer of the bench site alone reaches the agent byte for byte.
         expect(texts((await post(search("plain"))).text)).toEqual([
           answers.plain,
@@ -1052,7 +1086,7 @@ describe("the answers of the hosted server", () => {
         // An answer that the proxy cannot read does not reach the agent.
         expect((await post(search("broken"))).status).toBe(502)
         const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
-        expect(counts.filteredAnswers).toBe(2)
+        expect(counts.filteredAnswers).toBe(3)
       },
       (message) => {
         const query = String(message.params?.arguments?.query)
@@ -1106,10 +1140,10 @@ describe("the write tools of the hosted server", () => {
         // A listed write tool, a write tool that is not listed, and a tool
         // that is not listed get no call.
         expect(toolError((await post(call("createJiraIssue"))).text)).toMatch(
-          /^This bench reads only: the tool createJiraIssue writes/,
+          /^This bench does not run the tool createJiraIssue/,
         )
         expect(toolError((await post(call("executeWrite"))).text)).toMatch(
-          /^This bench reads only/,
+          /^This bench does not run the tool executeWrite/,
         )
         expect(toolError((await post(call("hiddenTool"))).text)).toMatch(
           /did not list the tool hiddenTool/,
@@ -1128,7 +1162,7 @@ describe("the write tools of the hosted server", () => {
           ),
         ).toEqual(["tools/list", "search", "tools/list"])
         const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
-        expect(counts).toMatchObject({ refusedWrites: 2, refusedTools: 3 })
+        expect(counts).toMatchObject({ deniedTools: 2, refusedTools: 3 })
       },
     )
   })
@@ -1148,6 +1182,7 @@ describe("the probe of the hosted server", () => {
       loop = false,
       noJiraWrite = false,
       sites = ["c1d2"],
+      refusalStatus = 403,
     } = {},
   ) {
     const store = smallStore()
@@ -1230,7 +1265,7 @@ describe("the probe of the hosted server", () => {
                       content: [
                         {
                           type: "text",
-                          text: `{"error":true,"message":"Insufficient scopes for \\"${message.params.name}\\".","statusCode":403}`,
+                          text: `{"error":true,"message":"Insufficient scopes for \\"${message.params.name}\\".","statusCode":${refusalStatus}}`,
                         },
                       ],
                     }
@@ -1326,18 +1361,31 @@ describe("the probe of the hosted server", () => {
     ])
   })
 
-  it("accepts a token that also reaches another site of the account, as the proxy keeps the agent on the bench site", async () => {
+  it("fails when the token also reaches another site of the account", async () => {
     const result = await probe("page 65602 and FLINK-1", {
       sites: ["c1d2", "c9z9"],
     })
-    expect(result.exitCode).toBe(0)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain(
+      "the token reaches the bench site alone: NO (2 sites)",
+    )
     expect(result.site.tokenSites).toEqual(["c1d2", "c9z9"])
   })
 
   it("fails when the token does not reach the bench site", async () => {
     const result = await probe("page 65602 and FLINK-1", { sites: ["c9z9"] })
     expect(result.exitCode).toBe(1)
-    expect(result.stdout).toContain("the token reaches the bench site: NO")
+    expect(result.stdout).toContain(
+      "the token reaches the bench site alone: NO",
+    )
+  })
+
+  it("fails when a write error is not the scope refusal of the server (statusCode 403)", async () => {
+    const result = await probe("page 65602 and FLINK-1", {
+      refusalStatus: 401,
+    })
+    expect(result.exitCode).toBe(1)
+    expect(result.site.writeRefused).toBe(false)
   })
 
   it("fails when the token can write in Jira", async () => {

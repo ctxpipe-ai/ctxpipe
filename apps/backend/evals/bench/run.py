@@ -345,11 +345,12 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
     if arm.get("rovo"):
-        # The proxy keeps each tool call on the bench site (mcp-proxy.yaml):
-        # the token can reach more sites of the account.
+        # The proxy keeps each tool call on the bench site (mcp-proxy.yaml), a
+        # second layer: the token reaches that site alone (rovo_site).
         env["MCP_PROXY_SITES"] = f"{args.rovo['site']['cloudId']},{args.rovo['site']['site']}"
-        # The write tools of the server: the agent sees them, and the proxy
-        # refuses each call (the token has read scopes only, too).
+        # The write tools of the server, and the tool that names the account
+        # of the token: the agent sees them, and the proxy refuses each call
+        # (the token has read scopes only, too).
         env["MCP_PROXY_DENY"] = ",".join(arm["rovoDenyTools"])
     return env
 
@@ -380,9 +381,9 @@ def rovo_site(args, twin, url):
 
     The arm runs only with the token and the server `url` that the probe
     proved: the server refused their writes (`writeRefused` in site.json).
-    The token must reach that site (`tokenSites`); the MCP proxy keeps each
-    tool call on it (`MCP_PROXY_SITES`), as the token can reach more sites
-    of the account. The arm runs only
+    The token must reach that site alone (`tokenSites`), and the MCP proxy
+    keeps each tool call on it as a second layer (`MCP_PROXY_SITES`). The
+    arm runs only
     when the probe found the known page and issue in the index of the search
     (`searchReady`), and on a site with other content only
     when `check` allowed it (`allowOtherContent`): the token reads the whole
@@ -401,8 +402,8 @@ def rovo_site(args, twin, url):
     auth = rovo_load.scoped_auth(rovo_load.read_env(args.rovo_env))
     if site.get("writeRefused") != rovo_load.proof_of(auth, url.replace("//host.docker.internal", "//127.0.0.1")):
         raise SystemExit(f"no proof that the token of {args.rovo_env} cannot write on {url}: run `rovo_load.py probe` with that token and server (the arm forwards each tool of the server, also its write tools)")
-    if not site.get("cloudId") or not site.get("site") or site["cloudId"] not in (site.get("tokenSites") or []):
-        raise SystemExit(f"the token of {args.rovo_env} does not reach the site of {folder} (`tokenSites` of the probe)")
+    if not site.get("cloudId") or not site.get("site") or site.get("tokenSites") != [site["cloudId"]]:
+        raise SystemExit(f"the token of {args.rovo_env} must reach the site of {folder} alone (`tokenSites` of the probe: {len(site.get('tokenSites') or [])} sites)")
     if site.get("otherContent") and not site.get("allowOtherContent"):
         raise SystemExit(f"the site of {folder} has other content, which the agent would read: run `rovo_load.py check --allow-other-content` only when the bench may share this site")
     if site.get("searchReady") is not True:

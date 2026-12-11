@@ -55,14 +55,16 @@ configs:
       #   (else a tool error, and no call goes out); a call with no cloud id
       #   gets the cloud id of the site (except a tool with no site); an
       #   answer loses each list item that names another site (a site host,
-      #   or the cloud id of an ARI), a text answer that names one is
-      #   replaced (filteredAnswers counts both), and the answer of
-      #   getAccessibleAtlassianResources lists that site only,
+      #   or the cloud id of an ARI), an answer that still names one becomes
+      #   a tool error (filteredAnswers counts both), and the answer of
+      #   getAccessibleAtlassianResources lists that site only; only the
+      #   JSON-RPC methods of tools go out (METHODS), and no GET stream of
+      #   the server, so no resource or prompt passes the site rule,
       # - with `*`, only the tools that the server listed (tools/list) before
       #   the first tool call: a tool that the list does not name gets no
       #   call; and never a tool of PROXY_DENY (the write tools of the arm
-      #   tools-rovo), which the agent still sees in the list. Both get a
-      #   tool error.
+      #   tools-rovo, and the tool that names the account of the token),
+      #   which the agent still sees in the list. Both get a tool error.
       # /out/calls.json counts the forwarded tool calls and the HTTP status of
       # each upstream response. In the CTX arm, a 5xx, a timeout or a
       # connection error of the server is an error of the arm's own service
@@ -87,13 +89,14 @@ configs:
       SITE_ID, SITE_HOST = (os.environ.get("PROXY_SITES") or ",").split(",")
       SITELESS = {"getAccessibleAtlassianResources", "atlassianUserInfo", "discover"}
       DENY = set(filter(None, (os.environ.get("PROXY_DENY") or "").split(",")))
+      METHODS = {"initialize", "ping", "tools/list", "tools/call"}
       # The tools of the server's tools/list answers, until the first tool call.
       listed = set()
       DROP = {"host", "connection", "content-length", "transfer-encoding", "traceparent", "tracestate", "baggage", "x-api-key", "authorization", "cookie", "x-ctxpipe-conversation-id"}
       lock = threading.Lock()
       # toolCallsAnswered: the forwarded tool calls with a 2xx answer (each
       # has a server span, except a call with bad arguments).
-      calls = {"toolCalls": 0, "toolCallsAnswered": 0, "statuses": {}, "timeouts": 0, "connectionErrors": 0, "refusedTools": 0, "refusedCap": 0, "refusedSites": 0, "refusedWrites": 0, "filteredAnswers": 0}
+      calls = {"toolCalls": 0, "toolCallsAnswered": 0, "statuses": {}, "timeouts": 0, "connectionErrors": 0, "refusedTools": 0, "refusedCap": 0, "refusedSites": 0, "deniedTools": 0, "refusedMethods": 0, "filteredAnswers": 0}
 
 
       def save():
@@ -128,6 +131,11 @@ configs:
               return [s for v in value for s in other_sites(v, key)]
           if not isinstance(value, str):
               return []
+          if value.lstrip()[:1] in ("{", "["):
+              try:
+                  return other_sites(json.loads(value), key)
+              except ValueError:
+                  pass
           text = value.lower()
           found = [value] if key.lower() == "cloudid" and text.removeprefix("https://").removeprefix("http://").rstrip("/") not in (SITE_ID, SITE_HOST) else []
           found += [h for h in HOST.findall(text) if h != SITE_HOST]
@@ -141,60 +149,66 @@ configs:
           return any(h != SITE_HOST for h in HOST.findall(text)) or any(c != SITE_ID for c in ARI.findall(text))
 
 
-      def bench_only(value, sites=False):
-          """`value` without each list item that names another site; with `sites` (a list of sites), also without each site whose id is not the bench site."""
+      def bench_only(value, site_list=False):
+          """`value` without each list item that names another site; with `site_list` (a list of sites), also without each site whose id is not the bench site."""
           if isinstance(value, list):
-              return [bench_only(v, sites) for v in value if not names_other_site(json.dumps(v)) and not (sites and isinstance(v, dict) and v.get("id") not in (None, SITE_ID))]
+              return [bench_only(v, site_list) for v in value if not names_other_site(json.dumps(v)) and not (site_list and isinstance(v, dict) and v.get("id") not in (None, SITE_ID))]
           if isinstance(value, dict):
-              return {k: bench_only(v, sites) for k, v in value.items()}
+              return {k: bench_only(v, site_list) for k, v in value.items()}
           return value
 
 
-      def messages(body):
-          """The JSON-RPC messages of an answer: one JSON message, or the `data:` lines of server-sent events."""
+      def each_message(body, change):
+          """The answer with `change(message)` in place of each JSON-RPC message: one JSON message, or the `data:` lines of server-sent events."""
           text = body.decode()
           if text.lstrip().startswith("{"):
-              return [json.loads(text)]
-          return [json.loads(line[5:]) for line in text.split("\n") if line.startswith("data:")]
+              return json.dumps(change(json.loads(text))).encode()
+          return "\n".join("data: " + json.dumps(change(json.loads(line[5:]))) if line.startswith("data:") else line for line in text.split("\n")).encode()
 
 
       def learn_tools(body):
           """The answer of tools/list as it is; its tool names join `listed` while no tool call went out."""
-          names = {str(tool["name"]) for m in messages(body) for tool in (m.get("result") or {}).get("tools") or []}
+          names = set()
+
+          def learn(m):
+              names.update(str(tool["name"]) for tool in (m.get("result") or {}).get("tools") or [])
+              return m
+          each_message(body, learn)
           with lock:
               if not calls["toolCalls"]:
                   listed.update(names)
           return body
 
 
-      def bench_answer(body, sites=False):
-          """A tool answer (JSON or server-sent events) without the parts that name another site, else the answer as it is. A text part that is JSON loses each such list item; another text part that names another site is replaced."""
+      def bench_answer(body, site_list=False):
+          """A tool answer without the list items that name another site, else the answer as it is. A message that still names another site, in any part, becomes a tool error (a notification: a warning)."""
           changed = []
 
-          def message(m):
+          def bench_result(m):
               result = m.get("result") or {}
+              parts = []
               for part in result.get("content") or []:
-                  if part.get("type") != "text":
-                      continue
-                  try:
-                      value = json.loads(part["text"])
-                  except ValueError:
-                      if names_other_site(part["text"]):
-                          part["text"] = "The answer named another Atlassian site; the bench reads one site only."
-                          changed.append(part)
-                      continue
-                  if (kept := bench_only(value, sites)) != value:
-                      part["text"] = json.dumps(kept)
-                      changed.append(part)
-              if "structuredContent" in result and (kept := bench_only(result["structuredContent"], sites)) != result["structuredContent"]:
+                  if part.get("type") == "text":
+                      try:
+                          value = json.loads(part["text"])
+                      except ValueError:
+                          value = None
+                      else:
+                          if (kept := bench_only(value, site_list)) != value:
+                              part["text"] = json.dumps(kept)
+                              changed.append(part)
+                          parts.append(kept)
+              if "structuredContent" in result and (kept := bench_only(result["structuredContent"], site_list)) != result["structuredContent"]:
                   result["structuredContent"] = kept
                   changed.append(result)
-              return json.dumps(m)
-          text = body.decode()
-          if text.lstrip().startswith("{"):
-              data = message(json.loads(text)).encode()
-          else:
-              data = "\n".join("data: " + message(json.loads(line[5:])) if line.startswith("data:") else line for line in text.split("\n")).encode()
+              if names_other_site(json.dumps([m, parts])):
+                  changed.append(m)
+                  notice = "The answer named another Atlassian site; the bench reads one site only."
+                  if "id" not in m:
+                      return {"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "warning", "data": notice}}
+                  return {"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": notice}], "isError": True}}
+              return m
+          data = each_message(body, bench_result)
           if not changed:
               return body
           count("filteredAnswers")
@@ -203,6 +217,8 @@ configs:
 
       class Proxy(http.server.BaseHTTPRequestHandler):
           def do_GET(self):
+              if SITE_ID:
+                  return self.send_error(405, "the bench sends no stream of the server")
               self.forward(None)
 
           def do_DELETE(self):
@@ -221,6 +237,10 @@ configs:
                   return self.send_error(400, "not JSON")
               if not isinstance(message, dict):
                   return self.send_error(400, "a batch is not allowed")
+              method = message.get("method")
+              if SITE_ID and method is not None and method not in METHODS and not str(method).startswith("notifications/"):
+                  count("refusedMethods")
+                  return self.reply(message.get("id"), {"error": {"code": -32601, "message": f"This bench does not send the method {str(method)[:100]}."}})
               if message.get("method") == "tools/list" and "*" in TOOLS:
                   return self.forward(body, rewrite=learn_tools)
               if message.get("method") == "tools/call":
@@ -229,8 +249,8 @@ configs:
                       count("refusedTools")
                       return self.send_error(403, "the arm does not allow this tool")
                   if name in DENY:
-                      count("refusedWrites")
-                      return self.tool_error(message.get("id"), f"This bench reads only: the tool {name} writes, so the bench does not send it.")
+                      count("deniedTools")
+                      return self.tool_error(message.get("id"), f"This bench does not run the tool {name}: it writes, or it names the account of the token.")
                   if "*" in TOOLS and name not in listed:
                       count("refusedTools")
                       return self.tool_error(message.get("id"), f"The server did not list the tool {name[:100]}.")
@@ -249,8 +269,8 @@ configs:
                           return self.send_error(429, "the run used its tool calls")
                       calls["toolCalls"] += 1
                       save()
-                  sites = name == "getAccessibleAtlassianResources"
-                  return self.forward(body, tool_call=True, rewrite=(lambda data: bench_answer(data, sites)) if SITE_ID else None)
+                  site_list = name == "getAccessibleAtlassianResources"
+                  return self.forward(body, tool_call=True, rewrite=(lambda data: bench_answer(data, site_list)) if SITE_ID else None)
               self.forward(body)
 
           def send_head(self, response, length=None):
@@ -265,7 +285,11 @@ configs:
 
           def tool_error(self, message_id, text):
               """A tool result with an error: the call does not go to the server."""
-              data = json.dumps({"jsonrpc": "2.0", "id": message_id, "result": {"content": [{"type": "text", "text": text}], "isError": True}}).encode()
+              self.reply(message_id, {"result": {"content": [{"type": "text", "text": text}], "isError": True}})
+
+          def reply(self, message_id, answer):
+              """A JSON-RPC answer of the proxy (`answer`: its result or error): the message does not go to the server."""
+              data = json.dumps({"jsonrpc": "2.0", "id": message_id, **answer}).encode()
               self.send_response(200)
               self.send_header("content-type", "application/json")
               self.send_header("content-length", str(len(data)))
