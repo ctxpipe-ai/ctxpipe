@@ -328,9 +328,9 @@ The S3 requests change a total by less than $1 a month.
 - No index run shares a kernel, a process list, a network or a disk with another run, of the same or of another organization. The rules that guarded the shared container go.
 - Clones never wait for an index job. The 429 stall of 2026-12-05 cannot happen again in this form.
 - C# can index again (the socket ban goes).
-- Each run starts in about 26 s on a warm instance, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). About 22% of the runs wait for a new m8g.xlarge: about 90 s more on average (amended 2026-12-11; information only, point 9 in the context).
+- Each run starts in 25 to 28 s on a warm instance, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). At today's wall time, about 24% of the runs wait for a new m8g.xlarge: about 90 s more on average (amended 2026-12-11; information only, point 9 in the context).
 - Go and Rust start with an empty cache in each run.
-- Hosted codesearch costs about $213 a month at the expected use, against $61 today (amended 2026-12-11). The m8g.xlarge hours of the runs are most of the difference.
+- Hosted codesearch costs about $213 a month at the expected use and today's wall time, against $61 today (amended 2026-12-11). The m8g.xlarge hours of the runs are most of the difference.
 - A run reaches only the run bucket and the VPC resolver. It sends nothing through the shared NAT instance: the CTO rejected the downloads option (decision 11).
 - Runner telemetry is the parsed run report on every runtime: the broker emits it.
 - ast-grep keeps a small wrapper of its own in the query server.
