@@ -147,7 +147,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 - **No task role.** Nothing in a session needs AWS: git and the model go through Agent Vault, and the config comes through a presigned URL. The execution role only pulls the sandbox image. The task has no log driver.
 - **The config object** holds three things: the proxy URL with the session credential, the CA of the proxy, and the address of the channel route. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned URLs (the GET of the config and the PUT of the start marker), never a proxy credential.
 - **The secrets in a session** stay as today: the vault session credential (one vault, with a TTL) and the OpenCode password of each turn. These are not AWS credentials.
-- **The broker rights:** the backend and the worker may run only the agent task family, on the shared cluster and capacity provider, in the agent task subnet, with no public address. They always pass the security group of the agent sessions, and no other group. They never set a `taskRoleArn` or `executionRoleArn` override (the conditions of ADR-081 decision 3). A test of the run-task call of the broker checks the security group and the overrides (decision 13).
+- **The broker rights:** the backend and the worker may run only the agent task family, on the shared cluster and capacity provider (a preview: its own, decision 10a), in the agent task subnet, with no public address. They always pass the security group of the agent sessions, and no other group. They never set a `taskRoleArn` or `executionRoleArn` override (the conditions of ADR-081 decision 3). A test of the run-task call of the broker checks the security group and the overrides (decision 13).
 
 ### 6. Security of the pool
 
@@ -211,8 +211,8 @@ When all sessions run on Nitro, these go:
 - **Each preview has its own scope**, because each preview runs unmerged code on its backend and worker. Each `pr` stack gets its own ECS cluster, its own Managed Instances capacity provider (m8g.large and m8g.xlarge) and its own agent config bucket.
   - The role of a preview has S3 rights only on its own bucket, and ECS rights only on its own cluster (an `ecs:cluster` condition). So it cannot read the config of another preview, or stop its tasks.
   - The sweep and the pool of a preview see only its own cluster and its own rows (each preview has its own database, ADR-061 decision 20).
-  - The policy of the agent endpoint allows only the agent config buckets of the previews (one name prefix). The security group keeps the sessions of two previews apart in the shared subnet, as on hosted.
-- The previews have no floor and a pool of 0 (both are deploy settings). So they have no fixed cost. A session in a preview waits for a task start, about 46 s to 127 s on a new instance (decision 2, one start path).
+  - The policy of the agent endpoint allows only the agent config buckets of the previews: one name prefix, and an `s3:ResourceAccount` condition that names the preview account. A bucket name is global, so the condition stops a bucket with the same prefix in another account. The security group keeps the sessions of two previews apart in the shared subnet, as on hosted.
+- The previews have no floor and a pool of 0 (both are deploy settings). So they have no fixed cost. A session in a preview waits for a task start, about 46 s on a new instance (an estimate for the agent image, as in the cost section; decision 2, one start path).
 - The previews move first (decision 12), and the traps of decision 13 run on a preview before they run on hosted.
 
 ### 11. What stays
@@ -238,6 +238,7 @@ In the release test of the hosted runtime, each with its control:
 - Through the proxy: a host that no rule names gets 403. A callback port that no rule names gets 403.
 - The deployed security groups: the index-run group has no egress except 443 to the S3 prefix list. The agent group has no egress except 14322 to the Agent Vault endpoint and 443 to the S3 prefix list. No group of the agent or index tasks allows 2049.
 - The config URL of a pool task gives 404 before the claim. After the claim it gives 404 again. A start marker that is already there gives 412, exit code 3 and the alarm. A `RunTask` with a role override is refused or never made.
+- The preview endpoint: from a preview session, a bucket in another account whose name has the prefix of the preview config buckets refuses a PUT and a GET through the endpoint.
 - The S3 paths: from an agent session, a valid index-run URL (a GET and a PUT) fails. From an index run, a valid pool URL fails. The agent endpoint refuses each bucket except the agent config bucket.
 - The sweep: a task with no pool row and no session is stopped. A `starting` row is not stopped before 5 minutes, and is stopped after them. A stopped pool task has no row. A claim never takes a task that is not `RUNNING`, or that has a container exit code. With the stop event of a claimed task held back, the next sweep fails the session on the stopped task and closes its vault. A claimed task with no channel poll within 60 s is stopped, and its vault is closed. A pool task with no claim exits at the expiry of its URL.
 - The run-task call of the broker always passes the security group of the agent sessions and no other group, in the agent task subnet, with no public address and no role override.
