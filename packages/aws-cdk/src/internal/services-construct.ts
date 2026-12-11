@@ -87,6 +87,8 @@ export class ServicesConstruct extends Construct {
         // exits. Codesearch is down for a short time at each deploy.
         minHealthyPercent: 0,
         maxHealthyPercent: 100,
+        // ECS refuses AZ rebalancing when maxHealthyPercent is 100 or less.
+        availabilityZoneRebalancing: ecs.AvailabilityZoneRebalancing.DISABLED,
         circuitBreaker: {
           rollback: true,
         },
