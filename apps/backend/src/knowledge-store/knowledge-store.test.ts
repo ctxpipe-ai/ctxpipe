@@ -36,14 +36,11 @@ function countingRead(queriesPerBatch: number) {
 }
 
 describe("readInBatches (CTX-2071)", () => {
-  it.each([
-    { batchesAtOnce: 4, queriesPerBatch: 1 },
-    { batchesAtOnce: 2, queriesPerBatch: 2 },
-  ])(
-    "runs at most 4 queries at once: $batchesAtOnce batches of $queriesPerBatch queries",
-    async ({ batchesAtOnce, queriesPerBatch }) => {
+  it.each([1, 2] as const)(
+    "runs at most 4 queries at once, with %i queries for each batch",
+    async (queriesPerBatch) => {
       const { counts, read } = countingRead(queriesPerBatch)
-      const firsts = await readInBatches(tuples, batchesAtOnce, read)
+      const firsts = await readInBatches(tuples, queriesPerBatch, read)
       expect(counts.batches).toBeGreaterThan(4)
       expect(counts.tuples).toBe(tuples.length)
       expect(counts.most).toBe(4)
