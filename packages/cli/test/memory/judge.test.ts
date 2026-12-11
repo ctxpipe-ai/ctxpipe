@@ -173,6 +173,7 @@ node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({result:fs.r
   writeFileSync(
     join(bin, "codex"),
     `#!/bin/sh
+if [ "$1" = --version ]; then echo "codex-cli $(cat "${root}/codex-version")"; exit 0; fi
 cat >> "${calls}"
 printf '\n--- %s\n' "$*" >> "${calls}"
 out=
@@ -189,6 +190,7 @@ cat "${answer}" > "$out"
 `,
   )
   chmodSync(join(bin, "codex"), 0o755)
+  writeFileSync(join(root, "codex-version"), "0.174.0")
   // A fake host process (Claude Code or Codex): it runs the command after
   // "--" as its child, and its own flags stand for the launch flags of the host.
   mkdirSync(join(root, "host"))
@@ -401,8 +403,7 @@ describe("memory/judge run", () => {
       cwd: t.repo,
     }
     const cues = { wrote: true, judge: false }
-    // Another host, Codex included, or no transcript.
-    expect(judgeRoute("codex", payload, t.repo)).toBeNull()
+    // Another host, or no transcript.
     expect(judgeRoute("cursor", payload, t.repo)).toBeNull()
     expect(
       observeUnderHost(t, { ...payload, transcript_path: undefined }),
@@ -1004,6 +1005,9 @@ describe("memory/judge Codex", () => {
     expect(launchFlagsSetProvider("codex", "codex -p work")).toBe(true)
     expect(launchFlagsSetProvider("codex", "codex --oss")).toBe(true)
     expect(
+      launchFlagsSetProvider("codex", "codex -copenai_base_url=https://x"),
+    ).toBe(true)
+    expect(
       launchFlagsSetProvider("codex", "codex -c model_provider=azure"),
     ).toBe(true)
     expect(
@@ -1077,7 +1081,7 @@ describe("memory/judge Codex", () => {
       '-c approval_policy="never"',
       '-c web_search="disabled"',
       "-c tools.experimental_request_user_input={enabled=false}",
-      "--disable shell_tool --disable view_image --disable goals --disable multi_agent",
+      "--disable shell_tool --disable view_image --disable goals --disable multi_agent --disable apps --disable plugins",
     ]) {
       expect(calls).toContain(flag)
     }
@@ -1117,14 +1121,27 @@ describe("memory/judge Codex", () => {
     writeFileSync(t.transcript, codexTranscript("azure", []))
     expect(observe()).toEqual(cues)
     writeFileSync(t.transcript, codexTranscript("openai", []))
-    // A provider key in the user config, or in the project config.
+    // A provider key in the user config, or in the project config. A table
+    // of a profile, or of another provider, applies only when it is selected.
     writeFileSync(
       join(t.codexHome, "config.toml"),
-      '[profiles.work]\nopenai_base_url = "https://proxy.example"\n',
+      'openai_base_url = "https://proxy.example"\n',
     )
     expect(observe()).toEqual(cues)
-    writeFileSync(join(t.codexHome, "config.toml"), 'model = "gpt-6-sol"\n')
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      '[model_providers.openai]\nbase_url = "https://proxy.example"\n',
+    )
+    expect(observe()).toEqual(cues)
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      'model = "gpt-6-sol"\n[profiles.fast]\nmodel_provider = "azure"\n[model_providers.azure]\nname = "Azure"\n',
+    )
     expect(observe().judge).toBe(true)
+    // A Codex version whose call with no tools is not proven.
+    writeFileSync(join(t.root, "codex-version"), "0.180.0")
+    expect(observe()).toEqual(cues)
+    writeFileSync(join(t.root, "codex-version"), "0.174.0")
     mkdirSync(join(t.repo, ".codex"))
     writeFileSync(
       join(t.repo, ".codex", "config.toml"),
@@ -1135,6 +1152,27 @@ describe("memory/judge Codex", () => {
     // A login with no account or key.
     writeFileSync(join(t.codexHome, "auth.json"), "{}")
     expect(observe()).toEqual(cues)
+  })
+
+  it("makes no call with a Codex version whose call with no tools is not proven", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      codexTranscript("openai", [codexItem("UserMessage", "Fix the build.")]),
+    )
+    idle(t.transcript)
+    // The CLI changed during the session.
+    writeFileSync(join(t.root, "codex-version"), "0.180.0")
+    await runJudge({
+      host: "codex",
+      sessionId: "c-10",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
+    expect(existsSync(t.calls)).toBe(false)
+    expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
+      "codex is not a version with a proven call with no tools (0.172, 0.174)",
+    ])
   })
 
   it("records a failure of codex for memory doctor and does not throw", async () => {

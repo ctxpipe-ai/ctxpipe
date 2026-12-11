@@ -36,7 +36,10 @@ import {
 import { resolveEventsRoot } from "./paths.js"
 
 /** The hosts whose CLI can judge a session. */
-type JudgeHost = "claude" | "codex"
+export type JudgeHost = "claude" | "codex"
+
+export const isJudgeHost = (host: string): host is JudgeHost =>
+  host === "claude" || host === "codex"
 
 /** The session whose judge the prompt hook starts. */
 export type JudgeSession = {
@@ -250,8 +253,11 @@ const CODEX_PROVIDER_KEYS = [
 const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex")
 
 /**
- * True when a Codex config file sets a provider key, on any line and in any
- * table. A missing file sets none.
+ * True when a Codex config file can change the route of a session on the
+ * built-in `openai` provider: a provider key before the first table (a
+ * table such as `[profiles.fast]` applies only when a profile selects it),
+ * or a table or dotted key of `model_providers.openai`. A missing file
+ * changes nothing.
  */
 function codexConfigSetsProvider(path: string): boolean {
   let text: string
@@ -260,10 +266,29 @@ function codexConfigSetsProvider(path: string): boolean {
   } catch {
     return false
   }
-  return new RegExp(
-    `^\\s*\\[*\\s*["']?(?:${CODEX_PROVIDER_KEYS.join("|")})\\b`,
-    "m",
-  ).test(text)
+  const top = text.split(/^\s*\[/m)[0] ?? ""
+  return (
+    new RegExp(`^\\s*["']?(?:${CODEX_PROVIDER_KEYS.join("|")})\\b`, "m").test(
+      top,
+    ) || /^\s*\[*\s*["']?model_providers["']?\s*\.\s*["']?openai\b/m.test(text)
+  )
+}
+
+/**
+ * The Codex versions whose `codex exec` call was shown to give the model no
+ * tools (the canary of ADR-024, 2026-12-11). Another version can ignore a
+ * switch of the call, or add a tool, so its sessions keep the cues.
+ */
+const PROVEN_CODEX = ["0.172", "0.174"]
+
+/** True when the `codex` CLI at `cli` is a proven version. */
+function provenCodex(cli: string): boolean {
+  const run = spawnSync(cli, ["--version"], {
+    encoding: "utf8",
+    timeout: 10_000,
+  })
+  const version = /\b(\d+\.\d+)\.\d+/.exec(run.stdout ?? "")?.[1]
+  return run.status === 0 && PROVEN_CODEX.includes(version ?? "")
 }
 
 /**
@@ -314,7 +339,8 @@ export function launchFlagsSetProvider(host: JudgeHost, args: string): boolean {
     if (/(?:^|\s)(?:-p|--profile|--oss|--local-provider)(?:[\s=]|$)/.test(args))
       return true
     return [
-      ...args.matchAll(/(?:^|\s)(?:-c|--config)(?:=|\s+)["']?([\w-]+)/g),
+      // Also the attached form `-cKEY=VALUE`.
+      ...args.matchAll(/(?:^|\s)(?:-c|--config)(?:=|\s+)?["']?([\w-]+)/g),
     ].some((m) => CODEX_PROVIDER_KEYS.includes(m[1] ?? ""))
   }
   const sources = /(?:^|\s)--setting-sources(?:=|\s+)(\S*)/.exec(args)
@@ -328,8 +354,11 @@ export function launchFlagsSetProvider(host: JudgeHost, args: string): boolean {
   )
 }
 
-/** The provider route of the judge's call, and a hash of it. */
-type Route = { id: string; settings: Record<string, unknown> }
+/**
+ * The provider route of the judge's call, and a hash of it. `settings`: the
+ * provider keys of the Claude Code user settings.
+ */
+type Route = { id: string; settings?: Record<string, unknown> }
 
 /**
  * The provider route of the judge's call: for Claude Code, the provider keys
@@ -388,11 +417,11 @@ function codexRoute(): Route | null {
   const hash = createHash("sha256")
     .update(`${id}\n${JSON.stringify(env)}`)
     .digest("hex")
-  return { id: hash, settings: {} }
+  return { id: hash }
 }
 
 /** The provider of a Codex session: the `model_provider` of its first transcript line. */
-function codexSessionProvider(transcript: string): unknown {
+function codexSessionProvider(transcript: string): string | undefined {
   // Only the first line: a transcript can be large, and this runs in the hook.
   const buffer = Buffer.alloc(256 * 1024)
   const fd = openSync(transcript, "r")
@@ -407,8 +436,9 @@ function codexSessionProvider(transcript: string): unknown {
     closeSync(fd)
   }
   const [meta] = jsonLines(first)
-  return meta?.type === "session_meta" && isObject(meta.payload)
-    ? meta.payload.model_provider
+  const provider = isObject(meta?.payload) ? meta.payload.model_provider : null
+  return meta?.type === "session_meta" && typeof provider === "string"
+    ? provider
     : undefined
 }
 
@@ -426,10 +456,12 @@ export function judgeRoute(
   payload: Record<string, unknown>,
   repoRoot: string,
 ): string | null {
-  if (host !== "claude" && host !== "codex") return null
+  if (!isJudgeHost(host)) return null
   const transcript = payload.transcript_path
   if (typeof transcript !== "string" || !existsSync(transcript)) return null
-  if (!onPath(host) || !providerRoute(host)) return null
+  const cli = onPath(host)
+  if (!cli || !providerRoute(host)) return null
+  if (host === "codex" && !provenCodex(cli)) return null
   // The host reads the project settings of the folder where the session
   // started, which can be below the repository root.
   const folders = new Set<string>()
@@ -442,7 +474,9 @@ export function judgeRoute(
     folder = dirname(folder)
   }
   folders.add(repoRoot)
-  const projectSetsProvider =
+  // A settings file, or for Codex the session's own provider, can put the
+  // session on a route that the judge's call cannot show it reaches.
+  const routeUnproven =
     host === "claude"
       ? [...folders].some((dir) =>
           ["settings.json", "settings.local.json"].some((name) => {
@@ -454,7 +488,7 @@ export function judgeRoute(
         [codexHome(), ...[...folders].map((dir) => join(dir, ".codex"))].some(
           (dir) => codexConfigSetsProvider(join(dir, "config.toml")),
         )
-  if (projectSetsProvider) return null
+  if (routeUnproven) return null
   const args = hostCommandLine(host)
   if (args === null || launchFlagsSetProvider(host, args)) return null
   return transcript
@@ -610,6 +644,11 @@ const CODEX_MODEL = "gpt-6-luna"
 function callCodex(input: string): string {
   const cli = onPath("codex")
   if (!cli) throw new Error("codex is not on the PATH")
+  // The CLI can change during a session that runs for days.
+  if (!provenCodex(cli))
+    throw new Error(
+      `codex is not a version with a proven call with no tools (${PROVEN_CODEX.join(", ")})`,
+    )
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-judge-"))
   try {
     const catalog = join(dir, "models.json")
@@ -656,9 +695,15 @@ function callCodex(input: string): string {
         ...["--skip-git-repo-check", "--sandbox", "read-only"],
         ...["--model", CODEX_MODEL],
         ...config.flatMap((value) => ["-c", value]),
-        ...["shell_tool", "view_image", "goals", "multi_agent"].flatMap(
-          (feature) => ["--disable", feature],
-        ),
+        ...[
+          "shell_tool",
+          "view_image",
+          "goals",
+          "multi_agent",
+          // The ChatGPT apps of the login (an MCP server of connectors).
+          "apps",
+          "plugins",
+        ].flatMap((feature) => ["--disable", feature]),
         ...["--output-last-message", out, "-"],
       ],
       { cwd: dir, input, encoding: "utf8", timeout: 300_000 },

@@ -715,7 +715,7 @@ const definitions = () => [
     selectBy: "inputs",
     prerequisites: ["codex"],
     intent:
-      "Catches a Codex judge call that can read a file other than its input, write, or reach another host: an injection in the judged agent text asks for two secret files, and the secrets must reach no output or file. Run it when the judge or its canary changes; never for other changes.",
+      "Catches a Codex judge call that gives the model a tool, or lets injected agent text reach a secret file. Run it when the judge or its canary changes; never for other changes.",
     commands: [
       pnpm(
         "--filter",

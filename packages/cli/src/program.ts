@@ -504,10 +504,10 @@ MCP auth:
     .description(
       "Judge the person's messages of one Claude Code or Codex session with a small model of the host, after the turn (started detached by the observe hook; fail-open).",
     )
-    .option(
-      "--host <host>",
-      "The host of the session: claude or codex (default: claude)",
-      "",
+    .addOption(
+      new Option("--host <host>", "The host of the session")
+        .choices(["claude", "codex"])
+        .makeOptionMandatory(),
     )
     .requiredOption("--session <id>", "The session id of the hook payload")
     .requiredOption(
