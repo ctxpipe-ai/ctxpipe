@@ -9,6 +9,7 @@ This ADR changes other ADRs as follows, from the start of its build:
 - [ADR-061](ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md):
   - Decisions 14, 15 and 17 (the AgentCore runtime, its invoke path and its memory snapshot) go.
   - Decision 16: the egress through Agent Vault stays. The CTO reversed the separate sandbox VPC on 2026-12-11: "We don't need a separate VPC, that was never a requirement." The instance-metadata exception of CTX-1219 goes too.
+  - Decision 21: the preview AgentCore runtime in `previews/base` goes. The previews run their agent sessions on Nitro (decision 10a).
   - The Workspace warm pool of the decision 18 amendment goes. A pool of blank tasks (decision 2) replaces it.
   - "Alternatives not taken" listed Nitro Sandboxes on ECS Managed Instances. This ADR selects them.
 - [ADR-081](ADR-081-one-nitro-sandbox-for-each-index-run.md) decision 6: the agent sessions share the capacity provider of the index runs. ADR-081 decision 12 ("Later: the agent sandboxes") is this ADR.
@@ -93,7 +94,7 @@ A session starts on a task that is already up, so that it does not wait for the 
 
 - A pool task holds no tenant data and no vault credential until its claim. It polls its config URL once a second.
 - **The row of a pool task** has three states. The broker writes the row as `starting` when it calls `RunTask`. The row goes to `ready` at the admission, and to `claimed` at the claim.
-- **The pool loop** of the broker runs each second. For each `starting` row, it reads `DescribeTasks` and does the admission check. It also starts a new pool task while the number of `starting` and `ready` rows is less than the pool size plus the number of waiting sessions. So each claim starts a refill, and a burst of sessions starts its tasks at the same time, not one after the other. The cost replay models this: each claim starts its own refill.
+- **The pool loop** of the broker runs each second. For each `starting` row, it reads `DescribeTasks` and does the admission check. It also starts a new pool task while the number of `starting` and `ready` rows is less than the pool size plus the number of waiting sessions. The count and the insert of the `starting` row happen under one Postgres advisory lock, so two brokers never start more tasks than the rule allows. So each claim starts a refill, and a burst of sessions starts its tasks at the same time, not one after the other. The cost replay models this: each claim starts its own refill.
 - **One start path.** When the pool is empty, a session waits for the next pool task, and it claims that task at its admission. There is no other start path.
 - **The admission.** The broker sets a row to `ready` when `DescribeTasks` shows the task `RUNNING` and its container has no `exitCode`. The claim statement takes only a `ready` row. Just before it writes the config, the broker does the same check again. If it fails, the broker deletes the row and takes another pool task.
 - **A stop removes the row.** Each stop event of a pool task deletes its row. If the row was `claimed`, the broker fails that session and closes its vault.
@@ -196,12 +197,19 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 When all sessions run on Nitro, these go:
 
-- The AgentCore runtime, its endpoint and its execution role.
+- The AgentCore runtime, its endpoint and its execution role, and the preview AgentCore runtime (decision 10a).
 - The separate sandbox VPC, with its DNS Firewall and its endpoints.
 - The instance-metadata exception of the ingest egress check (`169.254.169.254`). The check then refuses every metadata endpoint.
 - The shim and its blob staging. AgentCore logs the text of each command; a task with no log driver logs nothing.
 - The Workspace warm pool.
 - The AgentCore branches of the sandbox provider.
+
+### 10a. The previews
+
+- The previews move to Nitro too, so that they test the path of production. ADR-061 decision 21 gives them one preview AgentCore runtime in `previews/base`. That runtime goes with the delete step.
+- `previews/base` gets the same parts as hosted: an agent task subnet with its route table, its S3 gateway endpoint, its agent config bucket, its NACL and its security group, the Agent Vault endpoint in it, and a Managed Instances capacity provider with m8g.large and m8g.xlarge.
+- The previews have no floor and a pool of 0 (both are deploy settings). So they have no fixed cost. A session in a preview waits for a task start, about 46 s to 127 s on a new instance (decision 2, one start path).
+- The previews move first (decision 12), and the traps of decision 13 run on a preview before they run on hosted.
 
 ### 11. What stays
 
@@ -213,7 +221,7 @@ When all sessions run on Nitro, these go:
 ### 12. The migration order
 
 1. The infra (factory): the agent task subnet, its route table, its S3 gateway endpoint and the agent config bucket, its NACL and security group, the Agent Vault endpoint in it, the agent task definition, the pool, and the broker rights.
-2. The session agent in the sandbox image, and the `nitro` provider with the channel route.
+2. The session agent in the sandbox image, and the `nitro` provider with the channel route. The previews move first (decision 10a), and the traps of decision 13 run on a preview.
 3. The traps of decision 13, then two independent security audits, before any organization moves.
 4. Ingest first (background work), then chat.
 5. The AgentCore delete step (decision 10).
