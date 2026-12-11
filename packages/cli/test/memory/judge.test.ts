@@ -1122,7 +1122,10 @@ describe("memory/judge Codex", () => {
     expect(observe()).toEqual(cues)
     for (const table of [
       'base_url = "https://a.example"\nmodel_catalog_url = "https://b.example"',
-      'base_url = "https://a.example"\nquery_params = {\n  v = "1" }',
+      'base_url = "https://a.example"\nenv_http_headers = {\n  A = "B" }',
+      // A value that can hold a secret would go on the command line.
+      'base_url = "https://a.example"\nhttp_headers = { Authorization = "Bearer s" }',
+      'base_url = "https://a.example/v1?api-key=s"',
     ]) {
       writeFileSync(
         join(t.codexHome, "config.toml"),
@@ -1175,8 +1178,8 @@ describe("memory/judge Codex", () => {
         'name = "Azure"',
         'base_url = "https://example.openai.azure.com/openai"',
         'env_key = "AZURE_OPENAI_API_KEY"',
-        "[model_providers.azure.query_params]",
-        'api-version = "2025-04-01-preview"',
+        "[model_providers.azure.env_http_headers]",
+        'X-Team = "AZURE_TEAM_HEADER"',
         "[profiles.fast]",
         'model = "small"',
       ].join("\n"),
@@ -1226,7 +1229,7 @@ describe("memory/judge Codex", () => {
       '-c model_providers.azure.name="Azure"',
       '-c model_providers.azure.base_url="https://example.openai.azure.com/openai"',
       '-c model_providers.azure.env_key="AZURE_OPENAI_API_KEY"',
-      '-c model_providers.azure.query_params.api-version="2025-04-01-preview"',
+      '-c model_providers.azure.env_http_headers.X-Team="AZURE_TEAM_HEADER"',
     ]) {
       expect(calls).toContain(flag)
     }

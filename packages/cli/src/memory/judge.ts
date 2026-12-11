@@ -289,9 +289,12 @@ function codexProjectConfigSetsProvider(text: string): boolean {
 
 /**
  * The keys of a provider table that the judge's call takes: the address,
- * the protocol, the login and the request settings. Another key (for
- * example a model catalog address) could change the model entry of the
- * call, so a table with one keeps the cues.
+ * the protocol, the name of the key variable and the request settings. The
+ * values go on the command line, which other local users can read, so a
+ * key that can hold a secret is not here: a literal header or query value
+ * (`env_http_headers` names variables only). Another key, for example a
+ * model catalog address, could change the model entry of the call. A table
+ * with another key keeps the cues.
  */
 const CODEX_PROVIDER_TABLE_KEYS = [
   "name",
@@ -304,8 +307,6 @@ const CODEX_PROVIDER_TABLE_KEYS = [
   "stream_max_retries",
   "stream_idle_timeout_ms",
   "supports_websockets",
-  "query_params",
-  "http_headers",
   "env_http_headers",
 ]
 
@@ -317,7 +318,7 @@ const CODEX_PROVIDER_TABLE_KEYS = [
  * cannot show that its call reaches the provider of the session with no
  * tool.
  */
-export function codexProviderTable(text: string, id: string): string[] | null {
+function codexProviderTable(text: string, id: string): string[] | null {
   if (!/^[\w-]+$/.test(id)) return null
   const prefix = `model_providers.${id}`
   const out: string[] = []
@@ -344,7 +345,9 @@ export function codexProviderTable(text: string, id: string): string[] | null {
     if (
       !pair ||
       !CODEX_PROVIDER_TABLE_KEYS.includes(key ?? "") ||
-      /"""|\'\'\'|#/.test(value) ||
+      // An address with a login or a query can hold a secret.
+      (key === "base_url" && /[@?]/.test(value)) ||
+      /"""|'''|#/.test(value) ||
       count("[") !== count("]") ||
       count("{") !== count("}")
     )
@@ -735,16 +738,14 @@ function parseRows(text: string): Map<string, JudgeRow> {
   return rows
 }
 
-/** The small model of the judge's Codex call on the built-in `openai` provider. */
-const CODEX_MODEL = "gpt-6-luna"
-
 /**
  * The model of the judge's Codex call: the small model on `openai`; on
  * another provider, whose model names are its own, the latest model of the
  * session.
  */
 function codexModel(codex: NonNullable<Route["codex"]>): string {
-  if (codex.provider === "openai") return CODEX_MODEL
+  // The small model of the built-in provider.
+  if (codex.provider === "openai") return "gpt-6-luna"
   const models = jsonLines(readFileSync(codex.transcript, "utf8")).flatMap(
     (e) =>
       e.type === "turn_context" &&
