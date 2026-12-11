@@ -23,7 +23,7 @@
 # needs them: never into an argument, a log or a file of the repository.
 set -euo pipefail
 
-bench="$(cd "$(dirname "$0")" && pwd)"
+bench="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$bench/../../../.." && pwd)"
 state="$HOME/.cache/ctxpipe-bench/stack"
 port=3660
@@ -400,13 +400,19 @@ scip_gaps() {
 
 # Index the repositories of the Workspace at their pins in codesearch, with
 # only the codesearch steps of an ingestion (index-repos.ts): no model call.
+# First it migrates the database of the twin with the checkout that runs the
+# indexer, also when no hydrate runs: the workflow tables of the indexer must
+# have the schema of its checkout.
 # `--rebuild` indexes each repository again, also one that serves its pin;
 # `--reindex` also each repository with an incomplete SCIP index.
 index_repos() {
   local org="$1" workspace="$2" mode="${3:-}" log
   log="$state/index-$(date -u +%Y%m%dT%H%M%SZ).log"
   echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
-  local started=$SECONDS status=0
+  local started=$SECONDS status=0 b_suffix=""
+  [ "$t_db" = ctxpipe ] || b_suffix="-$t_db"
+  : >"$state/migrate$b_suffix.log"
+  migrate "$repo" "$t_db" CLICKHOUSE_URL="$t_ch"
   backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
     OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
     bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $mode >"$log" 2>&1 || status=$?
@@ -449,9 +455,9 @@ up() {
   # its indexes stay valid for each checkout.
   compose up --detach --no-recreate --wait codesearch >&2
 
-  # Only a hydrate migrates the hydrated database, with the checkout of this
-  # script: a later `up` from a branch does not change it. Its projection is
-  # the plane of this checkout: a build with the same projection reads it.
+  # A hydrate migrates the hydrated database, and so does each index below,
+  # with the checkout of this script. Its projection is the plane of this
+  # checkout: a build with the same projection reads it.
   twin_place "$twin"
   if [ "$(state_get "hydrated$t_sfx")" != "$(hydrate_target "$twin" "$twin")" ]; then
     if [ -n "$t_own" ] && [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$t_db'")" ]; then
@@ -715,6 +721,9 @@ backend_stop() {
   fi
   rm -f "$b_pid_file"
 }
+
+# Sourced (a test of a function): define the functions, run no command.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
 case "${1:-}" in
   up)
