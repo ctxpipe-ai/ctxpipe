@@ -1410,6 +1410,272 @@ describe("mergeIngestPublish", () => {
     })
   })
 
+  describe("an area file that an earlier run of another source published", () => {
+    const AREA = "knowledge/instructions/unit-testing.md"
+    const OTHER = "sources/github/example-org/billing.md"
+    type AreaRuleFixture = [
+      key: string,
+      value: string,
+      path: string,
+      core?: "core",
+    ]
+    type AreaRule = {
+      key: string
+      value: string
+      core: boolean
+      sources: Array<[string, string]>
+    }
+    const rulesOf = (source: string, rules: AreaRuleFixture[]): AreaRule[] =>
+      rules.map(([key, value, path, core]) => ({
+        key,
+        value,
+        core: core === "core",
+        sources: [[source, path]],
+      }))
+    const ruleLines = (r: AreaRule) =>
+      [
+        `- Use ${r.value} for ${r.key}.`,
+        `  - topic: \`${r.key}\` = \`${r.value}\`${r.core ? " (core)" : ""}`,
+        ...r.sources.map(
+          ([s, p]) => `  - source \`${s}\`, documented: \`${p}\``,
+        ),
+      ].join("\n")
+    const body = (
+      summary: string,
+      rules: AreaRule[],
+      notes: Array<[string, string]> = [],
+    ) =>
+      [
+        "",
+        "# Unit testing",
+        "",
+        "## Summary",
+        "",
+        summary,
+        "",
+        "## Rules",
+        "",
+        rules.map(ruleLines).join("\n\n"),
+        ...(notes.length
+          ? [
+              "",
+              "## Repository notes",
+              "",
+              notes.map(([s, t]) => `- \`${s}\`: ${t}`).join("\n"),
+            ]
+          : []),
+        "",
+      ].join("\n")
+    const front = (summary: string, host: Record<string, unknown> = {}) =>
+      `---\n${stringify({ kind: "InstructionUnit", name: "Unit testing", summary, ...host })}---\n`
+    /** The host fields of an area file with `sources`. */
+    const hostFields = (sources: string[], sha = "2".repeat(40)) => ({
+      generated_by: "ctxpipe-extract",
+      sources: [...sources].sort(),
+      source_sha: sha,
+      skill: "instruction-areas",
+      bundle: "bundle-1",
+    })
+    const SHARED_SUMMARY = "How the billing code is tested."
+    /** The default tip after the other source published its area file. */
+    const sharedBy = (rules: AreaRule[], tail = "") =>
+      commitOn(pinned, "refs/heads/main", {
+        files: {
+          [AREA]: `${front(SHARED_SUMMARY, hostFields([OTHER]))}${body(SHARED_SUMMARY, rules)}${tail}`,
+        },
+      })
+    const OWN_SUMMARY = "How the checkout code is tested."
+    /** The assembled tip of a run from the pin, which has no area file. */
+    const runTip = async (
+      rules: AreaRuleFixture[],
+      notes: Array<[string, string]> = [],
+    ) =>
+      (
+        await step({
+          ref: ASSEMBLED,
+          step: "skill:repository:instruction-areas:ws_alpha",
+          files: {
+            [AREA]: `${front(OWN_SUMMARY)}${body(
+              OWN_SUMMARY,
+              rulesOf(SOURCE_PATH, rules),
+              notes,
+            )}`,
+          },
+        })
+      ).sha
+    const OTHER_RULES: AreaRuleFixture[] = [
+      ["test-framework", "vitest", "AGENTS.md", "core"],
+      ["test-location", "beside-source", "AGENTS.md"],
+      ["mocking", "msw", "AGENTS.md"],
+      ["fixtures", "factories", "AGENTS.md"],
+      ["naming", "dot-test", "AGENTS.md"],
+    ]
+
+    it("joins the evidence of the run into the shared file with no model, and keeps the file of the other source", async () => {
+      // Both runs start from the same pin, which has no area file. Each
+      // writes a new area file of its own.
+      const current = sharedBy(rulesOf(OTHER, OTHER_RULES))
+      const tip = await runTip(
+        [
+          ["test-framework", "vitest", "CONTRIBUTING.md", "core"],
+          ["mocking", "nock", "CONTRIBUTING.md"],
+          ["coverage", "ninety-percent", "CONTRIBUTING.md"],
+          ["snapshots", "none", "CONTRIBUTING.md"],
+          ["naming", "dot-test", "CONTRIBUTING.md"],
+        ],
+        [[SOURCE_PATH, "The suite runs in one process."]],
+      )
+
+      const changes = await publish({ tip, current })
+
+      expect(changes.withheld).toEqual([])
+      expect(changes.areaLeftOut).toEqual([])
+      expect(changes.files.map((file) => file.path)).toEqual([AREA])
+      const joined = changes.files[0]?.content ?? ""
+      const attributes = parseYamlObject(splitFrontMatter(joined)?.yaml ?? "")
+      // The front matter and the summary of the shared file stay.
+      expect(attributes).toMatchObject({
+        summary: SHARED_SUMMARY,
+        sources: [OTHER, SOURCE_PATH].sort(),
+      })
+      expect(joined).not.toContain(OWN_SUMMARY)
+      // Each rule of the other source stays; the run adds its evidence to
+      // the rules that agree, its own rules, and its notes.
+      expect(joined).toContain(
+        [
+          "  - topic: `test-framework` = `vitest` (core)",
+          `  - source \`${OTHER}\`, documented: \`AGENTS.md\``,
+          `  - source \`${SOURCE_PATH}\`, documented: \`CONTRIBUTING.md\``,
+        ].join("\n"),
+      )
+      expect(joined).toContain(
+        [
+          "  - topic: `mocking` = `msw`",
+          `  - source \`${OTHER}\`, documented: \`AGENTS.md\``,
+          "",
+        ].join("\n"),
+      )
+      expect(joined).toContain("  - topic: `coverage` = `ninety-percent`")
+      expect(joined).toContain(
+        `- \`${SOURCE_PATH}\`: Uses \`nock\` for \`mocking\`; the shared rule says \`msw\`.`,
+      )
+      expect(joined).toContain(
+        `- \`${SOURCE_PATH}\`: The suite runs in one process.`,
+      )
+    })
+
+    it("removes only the evidence of the run when the run leaves the shared file", async () => {
+      const summary = "How the code is tested."
+      const both = (sha: string, document: string) =>
+        `${front(summary, hostFields([OTHER, SOURCE_PATH], sha))}${body(
+          summary,
+          rulesOf(
+            OTHER,
+            OTHER_RULES.map(([key, value]) => [key, value, document]),
+          ).map((r) =>
+            r.key === "naming"
+              ? { ...r, sources: [...r.sources, [SOURCE_PATH, "README.md"]] }
+              : r,
+          ),
+          [[SOURCE_PATH, "The suite runs in one process."]],
+        )}`
+      const base = commitOn(pinned, "refs/heads/main", {
+        files: { [AREA]: both("2".repeat(40), "AGENTS.md") },
+      })
+      // The run deletes the file; meanwhile the other source changed it.
+      const tip = commitOn(
+        base,
+        ASSEMBLED,
+        { deletes: [AREA] },
+        `Ingest step assemble:ws_alpha\n\nCtxpipe-Run: ${RUN}`,
+      )
+      const current = commitOn(base, "refs/heads/main", {
+        files: { [AREA]: both("3".repeat(40), "docs/testing.md") },
+      })
+
+      const changes = await publish({ tip, current, pinnedRevision: base })
+
+      expect(changes.withheld).toEqual([])
+      expect(changes.deletePaths).toEqual([])
+      const left = changes.files[0]?.content ?? ""
+      expect(
+        parseYamlObject(splitFrontMatter(left)?.yaml ?? "")?.sources,
+      ).toEqual([OTHER])
+      expect(left).toContain("`docs/testing.md`")
+      expect(left).not.toContain(SOURCE_PATH)
+    })
+
+    it("withholds the file with no model when a core rule of the run has another value", async () => {
+      const current = sharedBy(rulesOf(OTHER, OTHER_RULES))
+      const tip = await runTip([
+        ["test-framework", "jest", "CONTRIBUTING.md", "core"],
+        ...OTHER_RULES.slice(1).map(([key, value]): AreaRuleFixture => [
+          key,
+          value,
+          "CONTRIBUTING.md",
+        ]),
+      ])
+
+      const changes = await publish({ tip, current })
+
+      // The file keeps the version of the other source.
+      expect(changes.files).toEqual([])
+      expect(changes.withheld).toEqual([{ path: AREA, rules: ["shared_file"] }])
+      expect(changes.withheldReasons).toEqual([
+        {
+          rule: "shared_file",
+          reason:
+            "A core rule of this source has another value than the same rule of another source, so the practice is different and the source does not join the file",
+          files: 1,
+        },
+      ])
+    })
+
+    it("returns each rule that a full file leaves out, and keeps the rules of the other source and the human section", async () => {
+      const human =
+        "<!-- ctxpipe:human -->\nAsk the billing team first.\n<!-- /ctxpipe:human -->"
+      const otherRules = rulesOf(
+        OTHER,
+        Array.from({ length: 59 }, (_, i): AreaRuleFixture => [
+          `rule-${String(i + 1).padStart(2, "0")}`,
+          "yes",
+          "AGENTS.md",
+        ]),
+      )
+      const current = sharedBy(otherRules, `\n${human}\n`)
+      // The file takes 60 rules: one more rule fits.
+      const tip = await runTip([
+        ["rule-01", "yes", "CONTRIBUTING.md"],
+        ["rule-02", "yes", "CONTRIBUTING.md"],
+        ["extra-a", "yes", "CONTRIBUTING.md"],
+        ["extra-b", "yes", "CONTRIBUTING.md"],
+        ["extra-c", "yes", "CONTRIBUTING.md"],
+      ])
+
+      const changes = await publish({ tip, current })
+
+      expect(changes.withheld).toEqual([])
+      expect(changes.areaLeftOut).toEqual([
+        { path: AREA, limit: "60 rules", rule: "extra-b" },
+        { path: AREA, limit: "60 rules", rule: "extra-c" },
+      ])
+      const joined = changes.files[0]?.content ?? ""
+      for (const rule of otherRules)
+        expect(joined).toContain(`  - topic: \`${rule.key}\` = \`yes\`\n`)
+      expect(joined).toContain(
+        [
+          "  - topic: `rule-02` = `yes`",
+          `  - source \`${OTHER}\`, documented: \`AGENTS.md\``,
+          `  - source \`${SOURCE_PATH}\`, documented: \`CONTRIBUTING.md\``,
+        ].join("\n"),
+      )
+      expect(joined).toContain("  - topic: `extra-a` = `yes`")
+      expect(joined).not.toContain("extra-b")
+      expect(joined).not.toContain("extra-c")
+      expect(joined.endsWith(`\n${human}\n`)).toBe(true)
+    })
+  })
+
   describe("a merge with a file that an earlier run published (CTX-1102)", () => {
     // The merge keeps the line of the earlier publish and adds the run's line.
     const keepBothLines = async (

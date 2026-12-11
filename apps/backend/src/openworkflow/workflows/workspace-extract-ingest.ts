@@ -321,6 +321,24 @@ export function defineWorkspaceExtractIngestWorkflow() {
                                 files,
                               },
                             )
+                          // The rules and notes that a shared area file could
+                          // not take: one event for each limit, with a count.
+                          // A path or a topic key can hold model text.
+                          for (const limit of new Set(
+                            merged.areaLeftOut.map((item) => item.limit),
+                          ))
+                            logIngestEvent(
+                              "warn",
+                              "ingestion-v2.area-join-left-out",
+                              {
+                                ingestionRunId: ingest.runId,
+                                workspaceId: input.workspaceId,
+                                limit,
+                                items: merged.areaLeftOut.filter(
+                                  (item) => item.limit === limit,
+                                ).length,
+                              },
+                            )
                           // The list of withheld files can be long: the job keeps it,
                           // not the step output (CTX-1239).
                           await persistWriteJobUnchangedFiles(input.jobId, {
