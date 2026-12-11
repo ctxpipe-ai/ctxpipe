@@ -1,6 +1,6 @@
 # ADR-081: One Nitro sandbox for each index run
 
-**Status:** Accepted 2026-12-06 (amended 2026-12-06, [CTX-1949](https://linear.app/ctxpipe/issue/CTX-1949): the CTO drops the CloudTrail denies; no bucket policy on hosted; no OTLP from the sandbox, the broker emits the run report; amended 2026-12-07, [CTX-1952](https://linear.app/ctxpipe/issue/CTX-1952): no DescribeTasks deny, the runs share the task subnet, the decode budget of a SCIP file; amended 2026-12-11: the CTO rejects the dependency downloads of decision 11, and the indexers stay offline) | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
+**Status:** Accepted 2026-12-06 (amended 2026-12-06, [CTX-1949](https://linear.app/ctxpipe/issue/CTX-1949): the CTO drops the CloudTrail denies; no bucket policy on hosted; no OTLP from the sandbox, the broker emits the run report; amended 2026-12-07, [CTX-1952](https://linear.app/ctxpipe/issue/CTX-1952): no DescribeTasks deny, the runs share the task subnet, the decode budget of a SCIP file; amended 2026-12-11: the CTO rejects the dependency downloads of decision 11, the indexers stay offline, and the task subnet has no route to the NAT instance) | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
 
 Ticket: [CTX-1937](https://linear.app/ctxpipe/issue/CTX-1937). Epic: [CTX-1858](https://linear.app/ctxpipe/issue/CTX-1858). Evidence (private): [the Nitro probe and the capacity replay](https://linear.app/ctxpipe/document/adr-081-evidence-the-nitro-probe-and-the-capacity-replay-2026-12-06-273df34d779c).
 
@@ -38,7 +38,7 @@ The root cause is the shared container. On 2026-12-06 the CTO dropped the decisi
 
 When the CTO accepted this ADR (2026-12-06), the CTO decided four more points:
 
-5. The task subnet routes out through the NAT instance that hosted already has, with no NAT gateway and no CloudWatch Logs endpoint. The NACL and the security group allow only S3. A run sends no telemetry of its own: it returns its timings and outcomes in the run report, and the broker emits them (amended 2026-12-06, see decision 3).
+5. The task subnet uses no NAT gateway and no CloudWatch Logs endpoint. Its route to the NAT instance that hosted already has was removed on 2026-12-11, because the CTO rejected downloads (decision 11). The NACL and the security group allow only S3. A run sends no telemetry of its own: it returns its timings and outcomes in the run report, and the broker emits them (amended 2026-12-06, see decision 3).
 6. Git stays out of the sandbox. The package managers stay offline (the CTO's decision of 2026-12-01). The CTO rejected dependency downloads on 2026-12-11 (decision 11).
 7. Capacity is one small instance that is always on, plus autoscaled m8g.xlarge instances above it.
 8. In the CDK, the query server stays on Fargate. Only the index runs leave Fargate.
@@ -108,9 +108,9 @@ The codesearch query server (the Bun server) and the git broker in it stay trust
 
 ### 3. The network of a run (hosted)
 
-- **The task subnet** is a new subnet of the hosted VPC, in the zone of the NAT instance (`Network.natAzId` in `machines/hosted`, factory repo). Its route table sends the S3 prefix list to an S3 gateway endpoint of its own (below), and `0.0.0.0/0` to the NAT instance (a t4g.nano that Agent Vault and AgentCore already use). There is no NAT gateway, no Logs endpoint and no public IPv4.
+- **The task subnet** is a new subnet of the hosted VPC, in the zone of the NAT instance (`Network.natAzId` in `machines/hosted`, factory repo). Its route table holds only the local route and the S3 gateway endpoint of its own (below). It has no route to the NAT instance: that route was removed on 2026-12-11, because the CTO rejected downloads (decision 11). The subnet stays in the zone of the NAT instance, because a move would replace the subnet and the capacity provider in production, and the zone gives no path out. There is no NAT gateway, no Logs endpoint and no public IPv4.
 - **An S3 gateway endpoint of its own.** The existing S3 gateway endpoint serves the app subnets, and bucket policies can trust it. So the route table of the task subnet gets a second S3 gateway endpoint (free). Its policy allows only `s3:GetObject` and `s3:PutObject` on the bucket of the index runs. Thus a run reaches no app bucket, and no bucket of another account through a presigned URL that the run code brings.
-- **Only S3, through the gates.** The task security group has no inbound rule. Its egress is 443 to the S3 prefix list only. Nothing else passes the security group, except DNS to the VPC resolver (below). The NAT instance does not admit the task subnet. So the route to the NAT instance carries nothing. The CTO rejected the downloads option of decision 11, which had to open both gates.
+- **Only S3, through the gates.** The task security group has no inbound rule. Its egress is 443 to the S3 prefix list only. Nothing else passes the security group, except DNS to the VPC resolver (below). The task subnet has no route to the NAT instance, and the NAT instance does not admit the task subnet. The CTO rejected the downloads option of decision 11, which needed that route and both gates.
 - **Its NACL**, in this order:
   1. It drops all private and shared ranges in both directions: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, and each IPv6 range of the VPC (if any) with fc00::/7. These ranges hold the VPC CIDR, peered VPCs, and a Transit Gateway or VPN route. There is no exception: a run sends no telemetry.
   2. It allows the rest (S3 has public addresses).
@@ -198,7 +198,7 @@ The build removes each item and its tests when no runtime uses the in-container 
 
 ### 9. The migration order
 
-1. **Hosted** first: the capacity provider and its always-on instance, the task definition, the task subnet with its route and its gates, its NACL, its security groups, the reduced wrapper of ast-grep, and the broker path behind a setting of the deploy. Then the index runs of all organizations move.
+1. **Hosted** first: the capacity provider and its always-on instance, the task definition, the task subnet with its route table and its gates, its NACL, its security groups, the reduced wrapper of ast-grep, and the broker path behind a setting of the deploy. Then the index runs of all organizations move.
 2. **The CDK self-host:** the Managed Instances capacity provider for the index runs, the same task definition, and the smaller Fargate query server.
 3. **Docker Compose:** the run container and its narrow runner.
 
