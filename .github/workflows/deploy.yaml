@@ -115,23 +115,58 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # No layer cache: each job of this repository with `packages: write`,
-      # also a workflow on a branch before review, can write a tag of the
-      # GHCR cache package, and a production image must not import its
-      # layers (ADR-065, revision 2026-12-11).
+      # The layer cache is in the GitHub Actions cache, not in GHCR: each job
+      # with `packages: write`, also a workflow on a branch before review,
+      # can write a GHCR tag. The Actions cache is scoped by ref. A run on
+      # main restores only the entries that a job on main wrote (merged
+      # code), and a run on another ref cannot write into the scope of main.
+      # This job writes the cache only on main. There is one scope for each
+      # image (one Dockerfile and target) and architecture. mode=min keeps
+      # only the layers of the final image, because the repository has
+      # 10 GB of Actions cache. An error of the cache export does not stop
+      # the build (ADR-065, amendment CTX-2080).
       - name: Build and push by digest
-        id: build
+        id: cached
+        continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context || '.' }}
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
           platforms: linux/${{ env.ARCH }}
+          cache-from: type=gha,scope=deploy-${{ matrix.image }}-${{ env.ARCH }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope=deploy-{0}-{1},mode=min,ignore-error=true', matrix.image, env.ARCH) || '' }}
+          outputs: type=image,name=ghcr.io/ctxpipe-ai/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+
+      # GitHub can evict a layer blob while the cache index that names it
+      # stays. Then BuildKit fails the build with "BlobNotFound" (see the
+      # layer-cache job of ci.yaml). The two steps below then write a warning
+      # and build the image again with no cache import. The cold build writes
+      # a new index to the scope. Thus an eviction gives one cold build, not
+      # a failed deploy. Each failure of the cached build starts these steps,
+      # so a real build error runs the build two times before the job fails.
+      - name: Warn that the cached build failed
+        if: steps.cached.outcome == 'failure'
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: echo "::warning::The cached build of $IMAGE ($ARCH) failed. It builds again with no cache."
+
+      - name: Build and push by digest, no cache
+        id: cold
+        if: steps.cached.outcome == 'failure'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context || '.' }}
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          platforms: linux/${{ env.ARCH }}
+          no-cache: true
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope=deploy-{0}-{1},mode=min,ignore-error=true', matrix.image, env.ARCH) || '' }}
           outputs: type=image,name=ghcr.io/ctxpipe-ai/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Record the digest
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.cold.outputs.digest || steps.cached.outputs.digest }}
         run: |
           mkdir -p "$RUNNER_TEMP/digest"
           echo "$DIGEST" > "$RUNNER_TEMP/digest/$ARCH"
