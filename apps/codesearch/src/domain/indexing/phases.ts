@@ -870,7 +870,10 @@ export async function phaseCloneCheckout(
         // target fetch thus gets the commits between them, and the diff
         // finds the merge base. With no base, it would get the full history
         // of a target below the tip of the clone (3.34 GB for a large
-        // repository, CTX-1985), so the fetch gets only the target.
+        // repository, CTX-1985), so the fetch gets only the target. Git
+        // takes the shallow base for a commit with no parents: a merge above
+        // it of a branch that forked below it still gets that branch's
+        // history, as before this change.
         const fromHash = params.fromHash?.trim()
         const resolvedTarget = await withPhase("resolve_commit", async () =>
           resolveTargetCommitHash({
