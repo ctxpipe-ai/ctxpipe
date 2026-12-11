@@ -67,6 +67,11 @@ export type GitRemote = {
   /** The whole environment of the command: never merge it over `process.env`. */
   env: Record<string, string>
   limits?: PlainGitLimits
+  /**
+   * Aborts when the caller of the command is gone: codesearch then kills git
+   * and its helpers (CTX-1985).
+   */
+  signal?: AbortSignal
 }
 
 /** The limits of one git network command on a plain git remote. */

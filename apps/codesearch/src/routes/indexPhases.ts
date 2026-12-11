@@ -84,15 +84,16 @@ const cloneCheckoutRequestSchema = z
   .default({})
   .openapi("IndexCloneCheckoutRequest")
 
-const cloneCheckoutResponseSchema = z
-  .object({
-    ok: z.literal(true),
-    targetHash: z.string(),
-    ingestMode: z.enum(["full", "partial"]),
-    changedPaths: z.array(z.string()),
-    deletedPaths: z.array(z.string()),
-    renames: z.array(renameSchema),
-  })
+const cloneCheckoutResultSchema = z.object({
+  targetHash: z.string(),
+  ingestMode: z.enum(["full", "partial"]),
+  changedPaths: z.array(z.string()),
+  deletedPaths: z.array(z.string()),
+  renames: z.array(renameSchema),
+})
+
+const cloneCheckoutResponseSchema = cloneCheckoutResultSchema
+  .extend({ ok: z.literal(true) })
   .openapi("IndexCloneCheckoutResponse")
 
 const mergeScipResponseSchema = z
@@ -146,6 +147,10 @@ const phaseStatusSchema = z
   })
   .openapi("IndexPhaseStatus")
 
+const cloneCheckoutStatusSchema = phaseStatusSchema
+  .extend({ checkout: cloneCheckoutResultSchema.optional() })
+  .openapi("IndexCloneCheckoutStatus")
+
 const scipLangRequestSchema = z
   .object({
     detectedLanguages: z.array(z.string()).min(1),
@@ -174,7 +179,13 @@ const cloneCheckoutRoute = createRoute({
       content: {
         "application/json": { schema: cloneCheckoutResponseSchema },
       },
-      description: "Clone, checkout, and compute ingest diff",
+      description:
+        "Clone, checkout, and compute ingest diff (a request with no `Prefer: respond-async`)",
+    },
+    202: {
+      content: { "application/json": { schema: phaseAcceptedSchema } },
+      description:
+        "Clone accepted (a request with `Prefer: respond-async`); read it back until it settles",
     },
     403: {
       description:
@@ -194,6 +205,27 @@ const cloneCheckoutRoute = createRoute({
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "Clone/checkout failed" },
+  },
+})
+
+const cloneCheckoutStatusRoute = createRoute({
+  method: "get",
+  path: "/{repoId}/index/clone-checkout",
+  request: {
+    params: z.object({ repoId: repoIdParam }),
+    query: z.object({
+      targetHash: optionalGitRefOrSha.optional(),
+      fromHash: optionalGitRefOrSha.optional(),
+    }),
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: cloneCheckoutStatusSchema } },
+      description:
+        "In-flight or settled clone of the same `targetHash` and `fromHash`",
+    },
+    403: indexTokenDeniedResponse,
+    404: { description: "Clone has not been started" },
   },
 })
 
@@ -436,22 +468,36 @@ async function withIndexPipelineAdmission(
   }
 }
 
+type CloneCheckoutResult = z.infer<typeof cloneCheckoutResultSchema>
+
 type PhaseRun =
-  | { status: "running" }
-  | { status: "succeeded"; issue?: string }
+  /** `readAt`: the last POST or read of the run (Date.now()). */
+  | { status: "running"; readAt: number }
+  | { status: "succeeded"; issue?: string; checkout?: CloneCheckoutResult }
   | { status: "failed"; error: string }
 
 /**
  * The phases that continue after their POST answers 202, and that the
- * backend reads back: each SCIP language, and Zoekt (an index run in a
- * sandbox holds the time of each SCIP indexer too, ADR-081).
+ * backend reads back: each SCIP language, Zoekt (an index run in a sandbox
+ * holds the time of each SCIP indexer too, ADR-081), and the clone (the
+ * first clone of a large repository takes minutes, and Bun closes a request
+ * that gets no answer in 10 s, CTX-1985).
  */
 const phaseRuns = new Map<string, PhaseRun>()
 
 /**
+ * The time in which a caller reads a clone. A running clone that no caller
+ * read for this time has no caller: codesearch stops it, so that it does not
+ * hold the pipeline slot and the git network gate. A settled clone stays
+ * readable for this time. The backend reads a run each second.
+ */
+const CLONE_READ_WINDOW_MS = 60_000
+
+/**
  * The organization is part of the key, so that a token of another organization never reads, starts or clears this
  * run, also with the same repository id. An ingestion run indexes into the checkout of its revision, so the checkout
- * is part of it too. `phase`: `zoekt`, or `scip:<lang>`.
+ * is part of it too. `phase`: `zoekt`, `scip:<lang>`, or the
+ * phase of a clone ({@link clonePhase}).
  */
 function phaseRunKey(
   orgId: string,
@@ -460,6 +506,15 @@ function phaseRunKey(
   phase: string,
 ): string {
   return JSON.stringify([orgId, repoId, checkoutKey, phase])
+}
+
+/**
+ * The phase of a clone in its run key: two clones of one checkout with
+ * another target or base are two runs, so that no caller reads the result
+ * of another.
+ */
+function clonePhase(request: { targetHash?: string; fromHash?: string }) {
+  return `clone-checkout:${JSON.stringify([request.targetHash ?? null, request.fromHash ?? null])}`
 }
 
 export function resetPhaseRunsForTests(): void {
@@ -480,9 +535,11 @@ function phaseRunStatus(
       {
         status: "succeeded" as const,
         ...(run.issue ? { issue: run.issue } : {}),
+        ...(run.checkout ? { checkout: run.checkout } : {}),
       },
       200,
     )
+  run.readAt = Date.now()
   return c.json({ status: "running" as const }, 200)
 }
 
@@ -499,35 +556,52 @@ async function startDetachedPhase(
     orgId: string
     repoId: string
     checkoutKey: string
-    /** `zoekt`, or `scip:<lang>`. */
+    /** `zoekt`, `scip:<lang>`, or `clone-checkout` (for the logs). */
     phase: string
+    /** The phase in the run key, when it is not `phase`. */
+    runPhase?: string
+    /** The remote of a clone. */
+    remote?: Pick<IndexPhaseRepoContext, "githubToken" | "plainGit">
+    /**
+     * The clone: it stops when no caller reads it for
+     * {@link CLONE_READ_WINDOW_MS}, and its failure ends the pipeline of the
+     * repository, as the 500 of the clone POST with no 202 does.
+     */
+    clone?: true
     failure: string
-    run: (ctx: IndexPhaseRepoContext) => Promise<{ issue?: string }>
+    run: (
+      ctx: IndexPhaseRepoContext,
+      signal: AbortSignal,
+    ) => Promise<{ issue?: string; checkout?: CloneCheckoutResult }>
   },
 ): Promise<Response> {
   const key = phaseRunKey(
     input.orgId,
     input.repoId,
     input.checkoutKey,
-    input.phase,
+    input.runPhase ?? input.phase,
   )
-  if (phaseRuns.get(key)?.status === "running") {
+  const running = phaseRuns.get(key)
+  if (running?.status === "running") {
+    // The next call of the same run takes it over.
+    running.readAt = Date.now()
     return c.json({ ok: true as const, status: "running" as const }, 202)
   }
   const acquired = tryAcquireIndexPipeline(input.repoId)
   if (!acquired.ok) {
     return c.json({ error: "Index pipeline capacity exceeded" }, 429)
   }
-  phaseRuns.set(key, { status: "running" })
+  phaseRuns.set(key, { status: "running", readAt: Date.now() })
   const resolved = await resolvePhaseContext(
     input.db,
     input.orgId,
     input.repoId,
-    { checkoutKey: input.checkoutKey },
+    { checkoutKey: input.checkoutKey, ...input.remote },
   )
   if (!resolved.ok) {
     phaseRuns.delete(key)
     releaseIndexPipelineReference(input.repoId)
+    if (input.clone) releaseIndexPipelineReservation(input.repoId)
     return phaseContextErrorResponse(c, resolved)
   }
   const { ctx } = resolved
@@ -536,10 +610,26 @@ async function startDetachedPhase(
     repoId: input.repoId,
     phase: input.phase,
     ctx,
+    clone: input.clone,
     failure: input.failure,
-    run: () => input.run(ctx),
+    run: (signal) => input.run(ctx, signal),
   })
   return c.json({ ok: true as const, status: "running" as const }, 202)
+}
+
+/** The clone phase, with its log line. */
+async function cloneCheckout(
+  ctx: IndexPhaseRepoContext,
+  request: { targetHash?: string; fromHash?: string },
+  signal?: AbortSignal,
+): Promise<CloneCheckoutResult> {
+  getLogger().set({
+    step: "codesearch.index.phase.http",
+    phase: "clone-checkout",
+  })
+  getLogger().info("codesearch index phase clone-checkout")
+  flushWorkflowLog()
+  return phaseCloneCheckout(ctx, request, signal)
 }
 
 /** The Zoekt phase, with its log line. */
@@ -556,43 +646,77 @@ async function indexZoekt(
 async function runDetachedPhase(input: {
   key: string
   repoId: string
-  /** The phase for the logs: `zoekt`, or `scip:<lang>`. */
+  /** The phase for the logs: `zoekt`, `scip:<lang>`, or `clone-checkout`. */
   phase: string
   ctx: IndexPhaseRepoContext
+  clone?: true
   failure: string
-  run: () => Promise<{ issue?: string }>
+  run: (
+    signal: AbortSignal,
+  ) => Promise<{ issue?: string; checkout?: CloneCheckoutResult }>
 }): Promise<void> {
+  const stop = new AbortController()
+  const unread = input.clone
+    ? setInterval(() => {
+        const run = phaseRuns.get(input.key)
+        if (
+          run?.status === "running" &&
+          Date.now() - run.readAt >= CLONE_READ_WINDOW_MS
+        )
+          stop.abort(
+            new Error(
+              `No caller read the clone for ${CLONE_READ_WINDOW_MS / 1000} s, so codesearch stopped it`,
+            ),
+          )
+      }, 5_000)
+    : undefined
+  let failed = false
   try {
     const result = await withRepositoryIndexOperation(
       input.repoId,
       async () => {
         // The route read the row before this run held the lock: a purge can
-        // run between the two. Read it again, so that no index writes after it.
+        // run between the two. Read it again, so that no index writes after
+        // it. The text is not "Repository not found": the backend reads that
+        // text of a clone as a refusal of the git host.
         const repository = await getIndexableRepository(
           input.ctx.db,
           input.repoId,
           input.ctx.orgId,
           input.ctx.checkoutKey,
         )
-        if (!repository) throw new Error("Repository not found")
+        if (!repository)
+          throw new Error("The repository was deleted before its index phase")
+        stop.signal.throwIfAborted()
         return withLogger(
           createLogger({ repositoryId: input.ctx.repoId, phase: input.phase }),
-          input.run,
+          () => input.run(stop.signal),
         )
       },
     )
-    const issue = result?.issue
     phaseRuns.set(input.key, {
       status: "succeeded",
-      ...(issue ? { issue } : {}),
+      ...(result?.issue ? { issue: result.issue } : {}),
+      ...(result?.checkout ? { checkout: result.checkout } : {}),
     })
   } catch (error) {
+    failed = true
     phaseRuns.set(input.key, {
       status: "failed",
       error: userFacingIndexingError(error, input.failure),
     })
   } finally {
+    clearInterval(unread)
     releaseIndexPipelineReference(input.repoId)
+    if (input.clone) {
+      if (failed) releaseIndexPipelineReservation(input.repoId)
+      // Each target and base of a clone has its own key: drop the settled
+      // run when its caller had the time to read it.
+      const settled = phaseRuns.get(input.key)
+      setTimeout(() => {
+        if (phaseRuns.get(input.key) === settled) phaseRuns.delete(input.key)
+      }, CLONE_READ_WINDOW_MS).unref()
+    }
   }
 }
 
@@ -642,13 +766,30 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
         403,
       )
     }
+    const request = { targetHash: body.targetHash, fromHash: body.fromHash }
+    const remote = { githubToken: body.githubToken, plainGit: body.plainGit }
+    // A backend that reads the clone back asks for 202, as for Zoekt.
+    if (/\brespond-async\b/i.test(c.req.header("prefer") ?? ""))
+      return startDetachedPhase(c, {
+        db,
+        orgId: auth.orgId,
+        repoId,
+        checkoutKey,
+        phase: "clone-checkout",
+        runPhase: clonePhase(request),
+        remote,
+        clone: true,
+        failure: "Clone/checkout failed",
+        run: async (ctx, signal) => ({
+          checkout: await cloneCheckout(ctx, request, signal),
+        }),
+      })
     return finishIndexPipelineAdmission(
       repoId,
       withIndexPipelineAdmission(c, repoId, () =>
         withRepositoryIndexOperation(repoId, async () => {
           const resolved = await resolvePhaseContext(db, auth.orgId, repoId, {
-            githubToken: body.githubToken,
-            plainGit: body.plainGit,
+            ...remote,
             checkoutKey,
           })
           if (!resolved.ok) {
@@ -660,18 +801,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
                 repositoryId: resolved.ctx.repoId,
                 phase: "clone-checkout",
               }),
-              async () => {
-                getLogger().set({
-                  step: "codesearch.index.phase.http",
-                  phase: "clone-checkout",
-                })
-                getLogger().info("codesearch index phase clone-checkout")
-                flushWorkflowLog()
-                return phaseCloneCheckout(resolved.ctx, {
-                  targetHash: body.targetHash,
-                  fromHash: body.fromHash,
-                })
-              },
+              () => cloneCheckout(resolved.ctx, request),
             )
             return c.json({ ok: true as const, ...result }, 200)
           } catch (error) {
@@ -687,6 +817,24 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
         }),
       ),
       "end-on-error",
+    )
+  })
+
+  app.openapi(cloneCheckoutStatusRoute, async (c) => {
+    const auth = c.get("auth")
+    if (!auth) throw new Error("Missing auth context")
+    const { repoId } = c.req.valid("param")
+    return phaseRunStatus(
+      c,
+      phaseRuns.get(
+        phaseRunKey(
+          auth.orgId,
+          repoId,
+          checkoutKeyFromAuth(auth, repoId),
+          clonePhase(c.req.valid("query")),
+        ),
+      ),
+      "Clone",
     )
   })
 

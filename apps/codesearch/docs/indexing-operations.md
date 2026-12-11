@@ -3,6 +3,11 @@
 These notes are for work on the indexing of a repository: its phases, its logs, and the SCIP and Zoekt steps. [`AGENTS.md`](../AGENTS.md) links here.
 
 - Durable ingestion uses OpenWorkflow **`repository-index`** child steps that call codesearch phase APIs (`/clone-checkout`, `/zoekt`, `/detect-languages`, `/scip/{lang}`, `/merge-scip`). Legacy monolithic `POST /:repoId/index` remains as a composer for non-OW callers.
+- **The clone (CTX-1985):**
+  - Bun closes a request that gets no answer in 10 s (the default `idleTimeout` of Bun.serve). The work of a long sync phase call then continues with no caller.
+  - Thus the clone answers 202 to a request with `Prefer: respond-async`, as Zoekt does. The backend reads it back each second (`GET /{repoId}/index/clone-checkout?targetHash=…&fromHash=…`). Each target and base is its own run. A POST of a clone that runs joins it. A request with no such header gets 200 when the clone ends, so the deploy order does not matter.
+  - When no caller reads a running clone for 60 s, codesearch stops it. It kills git and its helpers, deletes the part of a first clone, marks the run failed, and frees the pipeline slot. A clone that waits for a lock or for the git network gate stops when the wait ends.
+  - The first clone is one commit deep. A fetch of a target that the clone does not have is one commit deep too, unless the clone has the base of a partial ingest. A fetch with no depth gets the commits down to the commits that the clone has, so a target below the tip of a busy repository got its full history (3.34 GB for a large repository). Git takes a shallow base for a commit with no parents: on a partial ingest, a merge above the base of a branch that forked below it still gets the history of that branch.
 - Quiet OpenRouter / empty Langfuse during a long job usually means the workflow is still in **codesearch index phases** (UI badge word **`indexing`**; Zoekt is step key **`indexing_search`** / step **6**), not idle.
 - Look for `codesearch.index.phase.*` / `codesearch.index.queue.*` in codesearch logs and `repository-index.*` / `repository-ingestion.step.*` on the worker.
 - OpenWorkflow step failures are logged to evlog as `repository-ingestion.step.<name>.attempt_failed` (and orchestrator `…child-failed`) — do not rely on the OpenWorkflow dashboard.

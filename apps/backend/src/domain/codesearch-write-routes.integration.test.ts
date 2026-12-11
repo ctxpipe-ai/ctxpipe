@@ -654,6 +654,7 @@ describe("the subject that the backend signs for each codesearch write route", (
     const routes = statuses.map(([route]) => route.replace(repo.id, "{repoId}"))
     for (const route of [
       "POST /{repoId}/index/clone-checkout",
+      "GET /{repoId}/index/clone-checkout",
       "POST /{repoId}/index/zoekt",
       "POST /{repoId}/index/detect-languages",
       "POST /{repoId}/index/scip/typescript",

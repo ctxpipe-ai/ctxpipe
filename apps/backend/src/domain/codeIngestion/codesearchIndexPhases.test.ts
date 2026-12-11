@@ -5,6 +5,7 @@ import { useMswServer } from "../../../test/msw.js"
 import { CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY } from "../../lib/memoryFitError.js"
 import {
   CodesearchAdmissionBusyError,
+  codesearchIndexCloneCheckout,
   codesearchIndexMergeScip,
   codesearchIndexScipLang,
   codesearchIndexZoekt,
@@ -224,6 +225,88 @@ describe("codesearchIndexZoekt when the phase is accepted", () => {
     await expect(
       codesearchIndexZoekt({ repositoryId: "repo_1", orgId: "org_1" }),
     ).rejects.toThrow("codesearch index zoekt status was lost")
+  })
+})
+
+describe("codesearchIndexCloneCheckout", () => {
+  const checkout = {
+    targetHash: "b".repeat(40),
+    ingestMode: "partial" as const,
+    changedPaths: ["a.txt"],
+    deletedPaths: [],
+    renames: [],
+  }
+
+  // The first clone of a large repository takes minutes, and codesearch
+  // closes a request with no answer after 10 s (CTX-1985).
+  it("asks for 202 and reads the clone of its target and base back", async () => {
+    let prefer: string | null = null
+    const reads: string[] = []
+    server.use(
+      http.post(`${base}/:repositoryId/index/clone-checkout`, ({ request }) => {
+        prefer = request.headers.get("prefer")
+        return HttpResponse.json(
+          { ok: true, status: "running" },
+          { status: 202 },
+        )
+      }),
+      http.get(`${base}/:repositoryId/index/clone-checkout`, ({ request }) => {
+        reads.push(new URL(request.url).search)
+        if (reads.length === 1) return HttpResponse.json({ status: "running" })
+        return HttpResponse.json({ status: "succeeded", checkout })
+      }),
+    )
+    await expect(
+      codesearchIndexCloneCheckout(
+        { repositoryId: "repo_1", orgId: "org_1" },
+        { targetHash: "b".repeat(40), fromHash: "a".repeat(40) },
+      ),
+    ).resolves.toEqual(checkout)
+    expect(prefer).toBe("respond-async")
+    expect(reads).toEqual([
+      `?targetHash=${"b".repeat(40)}&fromHash=${"a".repeat(40)}`,
+      `?targetHash=${"b".repeat(40)}&fromHash=${"a".repeat(40)}`,
+    ])
+  })
+
+  it("returns the answer of an older codesearch, with no read back", async () => {
+    let reads = 0
+    server.use(
+      http.post(`${base}/:repositoryId/index/clone-checkout`, () =>
+        HttpResponse.json({ ok: true, ...checkout }),
+      ),
+      http.get(`${base}/:repositoryId/index/clone-checkout`, () => {
+        reads += 1
+        return HttpResponse.json({ status: "succeeded", checkout })
+      }),
+    )
+    await expect(
+      codesearchIndexCloneCheckout(
+        { repositoryId: "repo_1", orgId: "org_1" },
+        {},
+      ),
+    ).resolves.toEqual(checkout)
+    expect(reads).toBe(0)
+  })
+
+  it("throws the git error of a failed clone", async () => {
+    server.use(
+      http.post(`${base}/:repositoryId/index/clone-checkout`, () =>
+        HttpResponse.json({ ok: true, status: "running" }, { status: 202 }),
+      ),
+      http.get(`${base}/:repositoryId/index/clone-checkout`, () =>
+        HttpResponse.json({
+          status: "failed",
+          error: "fatal: could not read Username for 'https://git.example'",
+        }),
+      ),
+    )
+    await expect(
+      codesearchIndexCloneCheckout(
+        { repositoryId: "repo_1", orgId: "org_1" },
+        {},
+      ),
+    ).rejects.toThrow("could not read Username")
   })
 })
 
