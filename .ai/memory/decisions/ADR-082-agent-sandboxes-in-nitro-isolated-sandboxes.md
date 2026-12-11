@@ -47,7 +47,7 @@ ADR-081 ("What Nitro gives") describes the platform: an ECS task with `ISOLATED_
 
 The start-time probe of the index runs (2026-12-11) measured the start of an isolated task:
 
-- **Warm** (the instance is up): about 10 s for the placement and the network interface, plus about 2 s for the container start, plus about 8 s for each GB of compressed image. This ADR calls that sum "the start-time fit". The data volume of each instance has 125 MB/s, and each task copies its image through it. The codesearch image (1.5 GB) gives 25.5 s; an image of 58 MB gives 11 s.
+- **Warm** (the instance is up): about 10 s for the placement and the network interface, plus about 2 s for the container start, plus about 8 s for each GB of compressed image. The data volume of each instance has 125 MB/s, and each task copies its image through it. The codesearch image (1.5 GB) gives 25.5 s; an image of 58 MB gives 11 s.
 - **Cold** (a new instance): about 25 s for the instance, plus the first pull of the image. The codesearch image gives 127 s; the 58 MB image gives 35 s. Each new task definition revision pays the first pull again on each instance.
 - **A pool of started tasks** that poll a presigned URL starts its work 0.3 to 1.3 s after the claim.
 
@@ -169,7 +169,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 - The agent image (the `agentcore` target of the chat sandbox image today) is 236 MB compressed for arm64. The start-time probe measured a refill of a pool task on the floor in about 16 s with a small image, and 25 s with a 1.5 GB image. On an m8g.large, the image phase is twice as long as on an m8g.xlarge (half the EBS throughput).
 - **The target is 120 MB compressed or less.** It moves the refill toward the 16 s of a small image, and it shortens the first pull after each deploy.
-- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image (16 s). With the 236 MB image of today, the refill on the m8g.large is about 4 s longer (its image phase is about 16 s for each GB), and the replay was not run again for that. An earlier replay with 4 GiB tasks gave the size of the effect: a smaller image moved the claims that wait from 18% to 17%, and their mean wait from 62 s to 52 s.
+- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image: 16 s, measured with a 58 MB image on an m8g.large. The image phase there is about 16 s for each GB, so the 236 MB image of today adds about 3 s to each refill. The replay was not run again for that. An earlier replay, on another basis (a 4 GiB task, and refills of 14 s and 13 s for the two image sizes), gave the size of the effect: the claims that wait went from 18% to 17%, and their mean wait from 62 s to 52 s.
 - How: a final stage that copies only what runs (Node, the arm64 binaries of OpenCode and ast-grep, git, ripgrep, curl and the session agent); no npm, no apt lists, no documents; and a check of each tool that no code path uses (for example `gh`).
 - The image cut is a separate PR, after the CTO accepts this ADR, with a low priority.
 
@@ -245,7 +245,7 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 | B-medium | not possible: ECS refuses a Nitro capacity provider with only m8g.medium | | | | |
 
 - **At today's use, the shape of this ADR costs about 3.2 times AgentCore:** about $133 a month with the floor, against about $41. The agent tasks add about $59 above the floor. With a pool of 2, which fills the floor, the cost is about $184 (4.5 times), and about 5% of the claims wait.
-- **On this floor, the shared provider and a provider of its own (B-large) cost about the same.** The m8g.large floor serves only the agent tasks in both. The shared provider adds that the agent tasks and the index runs use the same m8g.xlarge instances above the floor.
+- **On this floor, the shared provider and a provider of its own cost the same.** With a task of 1 vCPU and 2 GiB and a pool of 1, both pay the m8g.large floor and the same instances above it: about $133 a month. The m8g.large floor serves only the agent tasks in both. The shared provider adds that the agent tasks and the index runs use the same m8g.xlarge instances above the floor.
 - **The start.** AgentCore creates a session in p50 2.6 s. With a pool of 1, most claims start in about 1 s, and about 1 claim in 5 finds the pool empty and waits, about 50 s on average at the expected use (ingest bursts). With a pool of 2, about 1 claim in 20 waits.
 - **With growth:** the AgentCore cost grows with each session-hour. On the shared capacity, each m8g.xlarge holds 4 agent tasks for $0.20 an hour, and a session can use a free slot of an instance that the index runs started. The replay does not count those free slots, so its Nitro numbers are upper bounds.
 
@@ -273,7 +273,7 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 - **A WebSocket channel.** An upgrade does not pass Agent Vault.
 - **Inbound connections from the backend to the task.** The connect-back needs no inbound rule.
 - **A separate sandbox VPC with a DNS Firewall.** The CTO reversed it on 2026-12-11. The resolver path is accepted, as for the index runs.
-- **A capacity provider of its own** (an m8g.xlarge or m8g.large floor for the agent tasks only). On the m8g.large floor of CTO decision 5 it costs about the same as the shared provider, and with an m8g.xlarge floor it costs more. The CTO selected the shared provider (2026-12-11). A `.medium` floor is not possible.
+- **A capacity provider of its own** (an m8g.xlarge or m8g.large floor for the agent tasks only). On the m8g.large floor of CTO decision 5, with the same task size and pool, it costs the same as the shared provider (about $133 a month). With an m8g.xlarge floor it costs more. The CTO selected the shared provider (2026-12-11). A `.medium` floor is not possible.
 - **EFS for the Workspace storage** (decision 7).
 - **A task role for each session.** It needs an IAM role for each organization or session, and only EFS would use it.
 - **The Workspace warm pool on Nitro** (decision 2).
