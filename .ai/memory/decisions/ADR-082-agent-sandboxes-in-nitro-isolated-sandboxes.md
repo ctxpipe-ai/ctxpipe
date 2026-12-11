@@ -207,7 +207,11 @@ When all sessions run on Nitro, these go:
 ### 10a. The previews
 
 - The previews move to Nitro too, so that they test the path of production. ADR-061 decision 21 gives them one preview AgentCore runtime in `previews/base`. That runtime goes with the delete step.
-- `previews/base` gets the same parts as hosted: an agent task subnet with its route table, its S3 gateway endpoint, its agent config bucket, its NACL and its security group, the Agent Vault endpoint in it, and a Managed Instances capacity provider with m8g.large and m8g.xlarge.
+- `previews/base` gets the shared network parts: an agent task subnet with its route table, its S3 gateway endpoint, its NACL and its security group, and the Agent Vault endpoint in it.
+- **Each preview has its own scope**, because each preview runs unmerged code on its backend and worker. Each `pr` stack gets its own ECS cluster, its own Managed Instances capacity provider (m8g.large and m8g.xlarge) and its own agent config bucket.
+  - The role of a preview has S3 rights only on its own bucket, and ECS rights only on its own cluster (an `ecs:cluster` condition). So it cannot read the config of another preview, or stop its tasks.
+  - The sweep and the pool of a preview see only its own cluster and its own rows (each preview has its own database, ADR-061 decision 20).
+  - The policy of the agent endpoint allows only the agent config buckets of the previews (one name prefix). The security group keeps the sessions of two previews apart in the shared subnet, as on hosted.
 - The previews have no floor and a pool of 0 (both are deploy settings). So they have no fixed cost. A session in a preview waits for a task start, about 46 s to 127 s on a new instance (decision 2, one start path).
 - The previews move first (decision 12), and the traps of decision 13 run on a preview before they run on hosted.
 
@@ -272,7 +276,7 @@ The basis:
 
 The polling adds about $1 a month for each pool task, and the table holds it. The image size changes no cost in this table (decision 9 gives its small gain in wait).
 
-**The other shapes, with a task of 1 vCPU and 4 GiB and no pool** (an earlier size, for comparison; "wait" here: the share of starts that also wait for a new instance):
+**The other shapes, with a task of 1 vCPU and 4 GiB and no pool.** A is the shared capacity provider; B is a provider of its own for the agent tasks (an earlier size, for comparison; "wait" here: the share of starts that also wait for a new instance):
 
 | Shape | Floor | Expected | Starts that wait | Peak | Starts that wait |
 | --- | --- | --- | --- | --- | --- |
