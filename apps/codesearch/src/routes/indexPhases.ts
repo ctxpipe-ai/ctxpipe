@@ -486,17 +486,18 @@ type PhaseRun =
 const phaseRuns = new Map<string, PhaseRun>()
 
 /**
- * A clone that no caller read for this time has no caller: codesearch stops
- * it, so that it does not hold the pipeline slot and the git network gate.
- * The backend reads a run each second. A settled clone stays readable for
- * this time too.
+ * The time in which a caller reads a clone. A running clone that no caller
+ * read for this time has no caller: codesearch stops it, so that it does not
+ * hold the pipeline slot and the git network gate. A settled clone stays
+ * readable for this time. The backend reads a run each second.
  */
-const UNREAD_CLONE_STOP_MS = 60_000
+const CLONE_READ_WINDOW_MS = 60_000
 
 /**
  * The organization is part of the key, so that a token of another organization never reads, starts or clears this
  * run, also with the same repository id. An ingestion run indexes into the checkout of its revision, so the checkout
- * is part of it too. `phase`: `zoekt`, or `scip:<lang>`.
+ * is part of it too. `phase`: `zoekt`, `scip:<lang>`, or the
+ * phase of a clone ({@link clonePhase}).
  */
 function phaseRunKey(
   orgId: string,
@@ -563,7 +564,7 @@ async function startDetachedPhase(
     remote?: Pick<IndexPhaseRepoContext, "githubToken" | "plainGit">
     /**
      * The clone: it stops when no caller reads it for
-     * {@link UNREAD_CLONE_STOP_MS}, and its failure ends the pipeline of the
+     * {@link CLONE_READ_WINDOW_MS}, and its failure ends the pipeline of the
      * repository, as the 500 of the clone POST with no 202 does.
      */
     clone?: true
@@ -660,11 +661,11 @@ async function runDetachedPhase(input: {
         const run = phaseRuns.get(input.key)
         if (
           run?.status === "running" &&
-          Date.now() - run.readAt >= UNREAD_CLONE_STOP_MS
+          Date.now() - run.readAt >= CLONE_READ_WINDOW_MS
         )
           stop.abort(
             new Error(
-              `No caller read the clone for ${UNREAD_CLONE_STOP_MS / 1000} s, so codesearch stopped it`,
+              `No caller read the clone for ${CLONE_READ_WINDOW_MS / 1000} s, so codesearch stopped it`,
             ),
           )
       }, 5_000)
@@ -714,7 +715,7 @@ async function runDetachedPhase(input: {
       const settled = phaseRuns.get(input.key)
       setTimeout(() => {
         if (phaseRuns.get(input.key) === settled) phaseRuns.delete(input.key)
-      }, UNREAD_CLONE_STOP_MS).unref()
+      }, CLONE_READ_WINDOW_MS).unref()
     }
   }
 }

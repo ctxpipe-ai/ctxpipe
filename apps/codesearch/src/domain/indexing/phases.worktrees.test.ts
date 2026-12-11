@@ -135,6 +135,52 @@ describe("checkouts as worktrees of one shared clone", () => {
     ])
   })
 
+  // The fix above must not make a partial ingest deepen the clone, which can
+  // end in a fetch of the full history.
+  it("fetches only the commits after the base on a partial ingest", async () => {
+    const repos = join(root, "repos")
+    const grown = [
+      await bareRepository(repos, "team/grow.git", { "g.txt": "0\n" }),
+    ]
+    const work = join(root, "grow-work")
+    await git(["clone", "-q", join(repos, "team/grow.git"), work])
+    const who = ["-c", "user.email=t@example.com", "-c", "user.name=t"]
+    const push = async (count: number) => {
+      for (let n = 0; n < count; n++) {
+        await writeFile(join(work, "g.txt"), `${grown.length}\n`)
+        await git([...who, "commit", "-qam", `g${grown.length}`], work)
+        grown.push(await git(["rev-parse", "HEAD"], work))
+      }
+      await git(["push", "-q", "origin", "main"], work)
+    }
+    await push(3)
+    const url = `http://127.0.0.1:${server.port}/team/grow.git`
+    const ctx = {
+      ...context("repo_grow", "default"),
+      repoGitUrl: url,
+      plainGit: { url, http: true },
+      repoUrl: url,
+    }
+    await phaseCloneCheckout(ctx, { targetHash: grown[3] })
+    await push(6)
+
+    const next = await phaseCloneCheckout(ctx, {
+      targetHash: grown[6],
+      fromHash: grown[3],
+    })
+    expect(next.ingestMode).toBe("partial")
+    expect(next.changedPaths).toEqual(["g.txt"])
+    const objects = await git(
+      ["cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"],
+      repoSharedClonePath(ORG, "repo_grow"),
+    )
+    // The base and the three commits after it: not the commits before the
+    // base, and not the commits after the target.
+    expect(
+      objects.split("\n").filter((type) => type === "commit"),
+    ).toHaveLength(4)
+  })
+
   it("creates a worktree at the key path, and reuses it on the next run", async () => {
     const key = rev(shas[5] as string)
     const ctx = context("repo_create", key)

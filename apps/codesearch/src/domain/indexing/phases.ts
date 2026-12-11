@@ -331,8 +331,6 @@ async function ensureSharedClone(params: {
   }
   await rm(params.sharedPath, { recursive: true, force: true })
   // The target is relative to the cwd: no tenant id in argv (decision 7).
-  // A killed clone leaves its HEAD and a part of its pack: remove them, so
-  // that the next run does not take them for a clone.
   await withGitNetworkCommand(() =>
     runCommand(
       [
@@ -354,41 +352,63 @@ async function ensureSharedClone(params: {
       },
     ),
   ).catch(async (error: unknown) => {
+    // A killed clone leaves its HEAD and a part of its pack: remove them, so
+    // that the next run does not take them for a clone.
     await rm(params.sharedPath, { recursive: true, force: true })
     throw error
   })
 }
 
+async function hasCommit(clonePath: string, ref: string): Promise<boolean> {
+  try {
+    await runCommand(["git", "rev-parse", "--verify", `${ref}^{commit}`], {
+      cwd: clonePath,
+      env: brokerGitEnv({ gitDir: clonePath }),
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The commit of `refOrSha`, which a fetch adds when the clone does not have
+ * it. `history`: the fetch has no depth, so it gets the commits down to the
+ * commits that the clone has. Else it gets only the commit.
+ */
 async function ensureCommitInRepo(
   clonePath: string,
   refOrSha: string,
   remote: GitRemote,
+  history: boolean,
 ): Promise<string> {
   const trimmed = refOrSha.trim()
-  const local = { cwd: clonePath, env: brokerGitEnv({ gitDir: clonePath }) }
-  try {
-    await runCommand(
-      ["git", "rev-parse", "--verify", `${trimmed}^{commit}`],
-      local,
-    )
-  } catch {
-    // Only this commit, not its history: the clone is one commit deep, and
-    // a fetch with no depth of a commit below the tip gets the full history
-    // (CTX-1985). The diff deepens the clone until it has the merge base.
+  if (!(await hasCommit(clonePath, trimmed))) {
     await withGitNetworkCommand(() =>
-      runCommand(["git", "fetch", "--depth", "1", "origin", "--", trimmed], {
-        cwd: clonePath,
-        env: brokerGitEnv({ gitDir: clonePath, remote }),
-        limits: remote.limits,
-        signal: remote.signal,
-      }),
+      runCommand(
+        [
+          "git",
+          "fetch",
+          ...(history ? [] : ["--depth", "1"]),
+          "origin",
+          "--",
+          trimmed,
+        ],
+        {
+          cwd: clonePath,
+          env: brokerGitEnv({ gitDir: clonePath, remote }),
+          limits: remote.limits,
+          signal: remote.signal,
+        },
+      ),
     )
-    await runCommand(
-      ["git", "rev-parse", "--verify", `${trimmed}^{commit}`],
-      local,
-    )
+    if (!(await hasCommit(clonePath, trimmed)))
+      throw new Error(`The fetch did not give the commit ${trimmed}`)
   }
-  const out = await runCommandOutput(["git", "rev-parse", trimmed], local)
+  const out = await runCommandOutput(["git", "rev-parse", trimmed], {
+    cwd: clonePath,
+    env: brokerGitEnv({ gitDir: clonePath }),
+  })
   return out.trim()
 }
 
@@ -396,16 +416,23 @@ async function resolveTargetCommitHash(params: {
   remote: GitRemote
   clonePath: string
   targetHash?: string
+  history: boolean
 }): Promise<string> {
   if (params.targetHash && params.targetHash.trim().length > 0) {
     return ensureCommitInRepo(
       params.clonePath,
       params.targetHash.trim(),
       params.remote,
+      params.history,
     )
   }
   const { hash } = await resolveRepositoryRef({ remote: params.remote })
-  return ensureCommitInRepo(params.clonePath, hash, params.remote)
+  return ensureCommitInRepo(
+    params.clonePath,
+    hash,
+    params.remote,
+    params.history,
+  )
 }
 
 async function ensureMergeBaseAvailable(
@@ -838,11 +865,19 @@ export async function phaseCloneCheckout(
         // git made the shared clone with its own modes.
         await prepareRepositoryScope(ctx.orgId, ctx.repoId)
         await writeStep("checking_out")
-        const resolvedTarget = await withPhase("resolve_commit", () =>
+        // A fetch with no depth gets the commits down to those that the
+        // clone has. On a partial ingest with its base in the clone, the
+        // target fetch thus gets the commits between them, and the diff
+        // finds the merge base. With no base, it would get the full history
+        // of a target below the tip of the clone (3.34 GB for a large
+        // repository, CTX-1985), so the fetch gets only the target.
+        const fromHash = params.fromHash?.trim()
+        const resolvedTarget = await withPhase("resolve_commit", async () =>
           resolveTargetCommitHash({
             remote,
             clonePath: shared,
             targetHash: params.targetHash,
+            history: fromHash ? await hasCommit(shared, fromHash) : false,
           }),
         )
 
@@ -851,13 +886,15 @@ export async function phaseCloneCheckout(
         let deletedPaths: string[] = []
         let renames: { from: string; to: string }[] = []
 
-        if (params.fromHash && params.fromHash.trim().length > 0) {
-          const fromHash = params.fromHash.trim()
+        if (fromHash) {
           const diffResult = await withPhase("diff", async () => {
+            // A base that the clone does not have connects to nothing, so
+            // its fetch gets only the base; the merge base search deepens.
             const fromResolved = await ensureCommitInRepo(
               shared,
               fromHash,
               remote,
+              false,
             )
             await ensureMergeBaseAvailable(
               shared,
