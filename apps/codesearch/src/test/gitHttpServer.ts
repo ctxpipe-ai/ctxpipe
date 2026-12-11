@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import {
   createServer,
   type IncomingMessage,
@@ -136,4 +136,15 @@ export async function startGitHttpServer(
       await new Promise((resolve) => server.close(resolve))
     },
   }
+}
+
+/** The processes whose argv holds `text`, such as git and its HTTP helper. */
+export async function processesWith(text: string): Promise<string[]> {
+  const found: string[] = []
+  for (const pid of await readdir("/proc")) {
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue
+    const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")
+    if (argv.includes(text)) found.push(argv.replaceAll("\0", " "))
+  }
+  return found
 }
