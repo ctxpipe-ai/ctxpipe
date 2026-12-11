@@ -394,7 +394,7 @@ python3 rovo_load.py probe       # the tools of the server; two writes are refus
 
 ### The credits
 
-Rovo `search` and the Teamwork Graph tools use Rovo credits of the organization. No API gives the credits of a run: the admin page (admin.atlassian.com > Usage) shows them. Thus a person reads the credits used before and after the smoke run. Scale the credits of the smoke run to the runs of the full run. Stop when the full run would need more than 3,000 credits. The record keeps the Atlassian tools of each run by name (`toolCalls`, `innerToolCalls`), so the report can show the credits of each tool.
+Rovo `search` and the Teamwork Graph tools use Rovo credits of the organization. No API gives the credits of a run: the admin page (admin.atlassian.com > Usage) shows them. Thus a person reads the credits used before and after the smoke run. Scale the credits of the smoke run to the runs of the full run. Stop when the full run would need more than 3,000 credits. The lead of the step raised this limit from the 2,000 credits of the first brief of CTX-2075 on 2026-12-11, because the credits of the trial (1,000 free credits and a pay-as-you-go cap of 2,500) cover 3,000. The record keeps the Atlassian tools of each run by name (`toolCalls`, `innerToolCalls`), so the report can show the credits of each tool.
 
 ### The dry run
 
