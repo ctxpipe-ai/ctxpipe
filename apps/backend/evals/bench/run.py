@@ -371,18 +371,23 @@ def store_view(store):
     return view
 
 
-def rovo_site(args, twin):
-    """The arm tools-rovo: the Basic header of the scoped token (from the env file, never the environment) and the state of the loaded site (rovo_load.py)."""
+def rovo_site(args, twin, url):
+    """The arm tools-rovo: the Basic header of the scoped token (from the env file, never the environment) and the state of the loaded site (rovo_load.py).
+
+    The arm runs only with the token and the server `url` that the probe
+    proved: the server refused their writes (`writeRefused` in site.json).
+    """
     folder = Path(args.rovo_site or twin.get("rovo") or "").expanduser()
     if not (folder / "site.json").is_file():
         raise SystemExit(f"the arm tools-rovo needs a loaded Cloud site: no site.json in {folder} (rovo_load.py)")
     site = rovo_load.read_json(folder / "site.json")
     if not site.get("pages") or not site.get("issues"):
         raise SystemExit(f"the site of {folder} is not loaded: run the steps of rovo_load.py up to jira-after")
-    if site.get("writeRefused") is not True:
-        raise SystemExit(f"no proof that the token of {folder} cannot write: run `rovo_load.py probe` (the arm forwards each tool of the server, also its write tools)")
     env = rovo_load.read_env(args.rovo_env)
-    return {"auth": rovo_load.basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"]), "site": site, "view": store_view(Path(twin["store"]).expanduser())}
+    auth = rovo_load.basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"])
+    if site.get("writeRefused") != rovo_load.proof_of(auth, url):
+        raise SystemExit(f"no proof that the token of {args.rovo_env} cannot write on {url}: run `rovo_load.py probe` with that token and server (the arm forwards each tool of the server, also its write tools)")
+    return {"auth": auth, "site": site, "view": store_view(Path(twin["store"]).expanduser())}
 
 
 def cache_key(config, twin, arm_name, model, task_dir, trial, size):
@@ -587,7 +592,8 @@ def main():
     if not 1 <= concurrency <= MAX_AGENTS:
         raise SystemExit(f"--concurrency must be 1 to {MAX_AGENTS}: the bench stack is like production, and more agents overload it")
     # The view of the store is built once, before the runs: each run of the arm mounts it.
-    args.rovo = rovo_site(args, twin) if any(config["arms"][arm.split(":")[0]].get("rovo") for arm in arms) else None
+    rovo_urls = [config["arms"][arm.split(":")[0]]["rovo"] for arm in arms if config["arms"][arm.split(":")[0]].get("rovo")]
+    args.rovo = rovo_site(args, twin, args.rovo_url or rovo_urls[0]) if rovo_urls else None
     # The free keys of the agent slots: each CTX run takes one for its slot.
     keys = queue.SimpleQueue()
     if any(config["arms"][arm.split(":")[0]]["mcp"] for arm in arms):

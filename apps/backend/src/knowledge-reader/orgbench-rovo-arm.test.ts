@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import {
   chmodSync,
   mkdirSync,
@@ -48,6 +49,11 @@ const write = (file: string, value: unknown) => {
     typeof value === "string" ? value : JSON.stringify(value, null, 1),
   )
 }
+
+/** The Basic header of the test token, and its fingerprint in a write proof (`proof_of`). */
+const AUTH = `Basic ${Buffer.from("ada@example.com:scoped-token").toString("base64")}`
+const fingerprint = (auth: string) =>
+  createHash("sha256").update(auth).digest("hex")
 
 const LINK_TYPE = {
   name: "Reference",
@@ -437,6 +443,48 @@ print(json.dumps({
     const override = parse(readFileSync(join(BENCH, "rovo-tools.yaml"), "utf8"))
     expect(override.services["ctxpipe-atlassian-mcp"].profiles).toHaveLength(1)
   })
+
+  it("runs the arm only with the token and the server whose writes the probe saw refused", () => {
+    const store = smallStore()
+    const folder = mkdtempSync(join(tmpdir(), "orgbench-rovo-site-"))
+    const url = "https://mcp.atlassian.com/v2/mcp"
+    write(join(folder, "site.json"), {
+      site: SITE,
+      pages: { "9002": "65602" },
+      issues: { "10042": "FLINK-1" },
+      writeRefused: { key: fingerprint(AUTH), url },
+    })
+    const env = (token: string) => {
+      const file = join(folder, `${token}.env`)
+      write(
+        file,
+        `ATLASSIAN_SITE=${SITE}\nATLASSIAN_EMAIL=ada@example.com\nROVO_MCP_API_TOKEN=${token}\n`,
+      )
+      return file
+    }
+    const result = JSON.parse(
+      python(
+        `import run
+from types import SimpleNamespace
+def outcome(env, url):
+    try:
+        return run.rovo_site(SimpleNamespace(rovo_site=sys.argv[2], rovo_env=env), {"store": sys.argv[3]}, url)["auth"]
+    except SystemExit as stop:
+        return str(stop)[:40]
+print(json.dumps([outcome(sys.argv[4], sys.argv[6]), outcome(sys.argv[5], sys.argv[6]), outcome(sys.argv[4], "http://stub/mcp")]))`,
+        folder,
+        store,
+        env("scoped-token"),
+        env("other-token"),
+        url,
+      ),
+    )
+    expect(result).toEqual([
+      AUTH,
+      expect.stringMatching(/^no proof that the token/),
+      expect.stringMatching(/^no proof that the token/),
+    ])
+  })
 })
 
 /** A trial of the arm tools-rovo in `out`: one MCP call (`tool`) with a tool error, and the answer of `facts`. */
@@ -722,7 +770,7 @@ describe("the probe of the hosted server", () => {
         const message = JSON.parse(text)
         const auth = request.headers.authorization
         calls.push(
-          `${message.method} ${request.headers["mcp-session-id"] ?? "-"} ${auth === `Basic ${Buffer.from("ada@example.com:scoped-token").toString("base64")}`}`,
+          `${message.method} ${request.headers["mcp-session-id"] ?? "-"} ${auth === AUTH}`,
         )
         if (message.id === undefined) {
           response.writeHead(202)
@@ -822,7 +870,13 @@ describe("the probe of the hosted server", () => {
         }),
       )
       const site = JSON.parse(readFileSync(join(out, "site.json"), "utf8"))
-      return { stdout, exitCode, calls, site }
+      return {
+        stdout,
+        exitCode,
+        calls,
+        site,
+        url: `http://127.0.0.1:${port}/v2/mcp`,
+      }
     } finally {
       server.close()
     }
@@ -838,7 +892,11 @@ describe("the probe of the hosted server", () => {
       "getConfluencePage",
       "search",
     ])
-    expect(result.site.writeRefused).toBe(true)
+    // The proof names the token and the server that it proved.
+    expect(result.site.writeRefused).toEqual({
+      key: fingerprint(AUTH),
+      url: result.url,
+    })
     expect(result.calls).toEqual([
       "initialize - true",
       "notifications/initialized s1 true",

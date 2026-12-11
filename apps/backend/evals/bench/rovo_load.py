@@ -38,6 +38,7 @@ import collections
 import concurrent.futures
 import csv
 import datetime
+import hashlib
 import html
 import itertools
 import json
@@ -346,6 +347,11 @@ def read_env(path):
 
 def basic_auth_header(email, token):
     return "Basic " + base64.b64encode(f"{email}:{token}".encode()).decode()
+
+
+def proof_of(auth, url):
+    """The write proof of the probe (`writeRefused` in site.json): a SHA-256 fingerprint of the auth header and the URL of the server, so that a new token or another server needs a new proof."""
+    return {"key": hashlib.sha256(auth.encode()).hexdigest(), "url": url}
 
 
 class SiteError(Exception):
@@ -881,9 +887,11 @@ def probe(state, store, env, url, page_id, issue_key):
     for the scopes ("Insufficient scopes", a tool error inside an HTTP 200
     answer). A token with a write scope would change nothing either. A write
     tool that is not in the list fails the proof. `run.py` runs the arm only
-    after this proof (`writeRefused` in site.json).
+    after this proof (`writeRefused` in site.json, with a fingerprint of the
+    token and the URL of the server: `proof_of`).
     """
-    client = Mcp(url, basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"]))
+    auth = basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"])
+    client = Mcp(url, auth)
     info = client.start()
     tools = client.tools()
     state.data["tools"] = sorted(tool["name"] for tool in tools)
@@ -898,7 +906,7 @@ def probe(state, store, env, url, page_id, issue_key):
         text, error = client.call(name, arguments) if name in state.data["tools"] else ("the tool is not in the list", False)
         refused.append(error and "Insufficient scopes" in text)
         print(f"the write {name} is refused for the scopes: {'yes' if refused[-1] else 'NO'} ({text[:200]})")
-    state.data["writeRefused"] = all(refused)
+    state.data["writeRefused"] = proof_of(auth, url) if all(refused) else False
     state.save()
     search = next((tool for tool in tools if tool["name"] == "search"), None)
     if search is None or not state.data["writeRefused"]:
