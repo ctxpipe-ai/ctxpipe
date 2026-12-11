@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { observeCapture } from "../../src/memory/capture.js"
 import {
-  judgeCues,
+  judgeCueReasons,
   judgeFailures,
   launchFlagsSetProvider,
   personMessages,
@@ -404,7 +404,7 @@ describe("memory/judge run", () => {
     }
     const cues = { wrote: true, judge: false }
     // memory doctor names the reason of the latest fallback.
-    const reason = () => judgeCues(t.repo).at(-1)?.reason
+    const reason = () => judgeCueReasons(t.repo).at(-1)?.reason
     // No transcript.
     expect(
       observeUnderHost(t, { ...payload, transcript_path: undefined }),
@@ -498,9 +498,9 @@ describe("memory/judge run", () => {
     // A login with no account.
     writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
     // A prompt that goes to the judge again clears the reason of its session.
-    const count = judgeCues(t.repo).length
+    const count = judgeCueReasons(t.repo).length
     expect(observeUnderHost(t, payload).judge).toBe(true)
-    expect(judgeCues(t.repo)).toHaveLength(count - 1)
+    expect(judgeCueReasons(t.repo)).toHaveLength(count - 1)
     // Another login token for a resumed prompt stops the judge of the old token.
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
     expect(observeUnderHost(t, { ...payload, session_id: "s-10" }).judge).toBe(
@@ -1191,7 +1191,7 @@ describe("memory/judge Codex", () => {
     expect(observe()).toEqual(cues)
     const unproven =
       "codex 0.180.0 is not a version with a proven call with no tools (0.172, 0.174), so the judge is off for Codex until the live canary passes on it"
-    expect(judgeCues(t.repo).at(-1)?.reason).toBe(unproven)
+    expect(judgeCueReasons(t.repo).at(-1)?.reason).toBe(unproven)
     const doctor = JSON.parse(
       execFileSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
         cwd: t.repo,
@@ -1205,7 +1205,7 @@ describe("memory/judge Codex", () => {
     // A version probe that fails.
     writeFileSync(join(t.root, "codex-version"), "fail")
     expect(observe()).toEqual(cues)
-    expect(judgeCues(t.repo).at(-1)?.reason).toBe(
+    expect(judgeCueReasons(t.repo).at(-1)?.reason).toBe(
       "`codex --version` failed or did not end in 3 seconds",
     )
     // A table of the session's provider with only a subtable.

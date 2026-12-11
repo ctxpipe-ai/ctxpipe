@@ -475,6 +475,9 @@ export function launchFlagsSetProvider(host: JudgeHost, args: string): boolean {
   )
 }
 
+/** Why a prompt of the session goes to the cues and not to the judge, for `memory doctor`. */
+type Cues = { cues: string }
+
 /**
  * The provider route of the judge's call, and a hash of it. `settings`: the
  * provider keys of the Claude Code user settings. `codex`: the provider of a
@@ -493,7 +496,7 @@ type Route = {
  * login; for Codex, a hash of the login of the Codex auth file. Else the
  * reason why the judge cannot show the route, for `memory doctor`.
  */
-function providerRoute(host: JudgeHost, transcript: string): Route | string {
+function providerRoute(host: JudgeHost, transcript: string): Route | Cues {
   if (host === "codex") return codexRoute(transcript)
   const config = readJson(
     process.env.CLAUDE_CONFIG_DIR
@@ -504,11 +507,16 @@ function providerRoute(host: JudgeHost, transcript: string): Route | string {
   const key = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN
   const oauth = typeof account.accountUuid === "string"
   if (oauth && key)
-    return "Claude Code has a login and an ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, so the judge cannot tell which one the session uses"
+    return {
+      cues: "Claude Code has a login and an ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, so the judge cannot tell which one the session uses",
+    }
   const id = oauth
     ? `${account.accountUuid}/${String(account.organizationUuid ?? "")}`
     : key
-  if (!id) return "the Claude Code login has no account that the judge can read"
+  if (!id)
+    return {
+      cues: "the Claude Code login has no account that the judge can read",
+    }
   const settings = userProviderSettings()
   // The provider and login variables of the session process are part of the
   // route too, such as CLAUDE_CODE_OAUTH_TOKEN.
@@ -532,9 +540,9 @@ function providerRoute(host: JudgeHost, transcript: string): Route | string {
  * another provider has no table that the call can take, or `openai` has no
  * login.
  */
-function codexRoute(transcript: string): Route | string {
+function codexRoute(transcript: string): Route | Cues {
   const provider = codexSessionProvider(transcript)
-  if (!provider) return "the Codex rollout names no model provider"
+  if (!provider) return { cues: "the Codex rollout names no model provider" }
   // A system or managed config layer loads also with --ignore-user-config,
   // and it can add MCP servers: the call is proven only without one.
   const managed = [
@@ -548,13 +556,16 @@ function codexRoute(transcript: string): Route | string {
     ),
   ]
   const layer = managed.find((path) => existsSync(path))
-  if (layer) return `the managed Codex config ${layer} can add MCP servers`
+  if (layer)
+    return { cues: `the managed Codex config ${layer} can add MCP servers` }
   const config =
     provider === "openai"
       ? []
       : codexProviderTable(readText(join(codexHome(), "config.toml")), provider)
   if (!config)
-    return `the Codex user config has no plain [model_providers.${provider}] table that the judge's call can take`
+    return {
+      cues: `the Codex user config has no plain [model_providers.${provider}] table that the judge's call can take`,
+    }
   const auth = readJson(join(codexHome(), "auth.json"))
   const tokens = isObject(auth.tokens) ? auth.tokens : {}
   const login =
@@ -564,7 +575,7 @@ function codexRoute(transcript: string): Route | string {
         ? auth.OPENAI_API_KEY
         : ""
   if (provider === "openai" && !login)
-    return "the Codex auth file has no ChatGPT account or API key"
+    return { cues: "the Codex auth file has no ChatGPT account or API key" }
   // The variables that the table names for its key and headers.
   const named = config.flatMap((value) => {
     const m = /\.(?:env_key|env_http_headers\.[\w-]+)="([^"]+)"$/.exec(value)
@@ -621,14 +632,14 @@ export function judgeRoute(
   host: JudgeHost,
   payload: Record<string, unknown>,
   repoRoot: string,
-): { transcript: string } | { cues: string } {
+): { transcript: string } | Cues {
   const transcript = payload.transcript_path
   if (typeof transcript !== "string" || !existsSync(transcript))
     return { cues: "the hook payload names no transcript file" }
   const cli = onPath(host)
   if (!cli) return { cues: `${host} is not on the PATH` }
   const route = providerRoute(host, transcript)
-  if (typeof route === "string") return { cues: route }
+  if ("cues" in route) return route
   if (host === "codex") {
     const problem = codexVersionProblem(cli)
     if (problem) return { cues: problem }
@@ -647,19 +658,18 @@ export function judgeRoute(
   folders.add(repoRoot)
   // A settings file can put the session on a route that the judge's call
   // cannot show it reaches.
-  const files =
+  const setsProvider =
     host === "claude"
-      ? [...folders].flatMap((dir) =>
-          ["settings.json", "settings.local.json"].map((name) =>
-            join(dir, ".claude", name),
-          ),
-        )
-      : [...folders].map((dir) => join(dir, ".codex", "config.toml"))
-  const setsProvider = files.find((file) =>
-    host === "claude"
-      ? PROVIDER_KEYS.some((key) => key in readJson(file))
-      : codexProjectConfigSetsProvider(readText(file)),
-  )
+      ? [...folders]
+          .flatMap((dir) =>
+            ["settings.json", "settings.local.json"].map((name) =>
+              join(dir, ".claude", name),
+            ),
+          )
+          .find((file) => PROVIDER_KEYS.some((key) => key in readJson(file)))
+      : [...folders]
+          .map((dir) => join(dir, ".codex", "config.toml"))
+          .find((file) => codexProjectConfigSetsProvider(readText(file)))
   if (setsProvider) return { cues: `${setsProvider} can set a provider key` }
   const userConfig = join(codexHome(), "config.toml")
   if (host === "codex" && codexUserConfigChangesRoute(readText(userConfig)))
@@ -685,7 +695,7 @@ export function startJudge(
 ): void {
   const files = sessionFiles(session)
   const provider = providerRoute(session.host, session.transcript)
-  const route = typeof provider === "string" ? "" : provider.id
+  const route = "cues" in provider ? "" : provider.id
   // The session is on the judge again.
   rmSync(files.cues, { force: true })
   const before = existsSync(files.route)
@@ -734,7 +744,7 @@ export function startJudge(
     { cwd: session.cwd, detached: true, stdio: "ignore" },
   )
   child.on("error", (err) => {
-    record(files.failure, "error", `the judge did not start: ${err.message}`)
+    record(files.failure, "failure", `the judge did not start: ${err.message}`)
   })
   child.unref()
 }
@@ -1056,7 +1066,7 @@ function judgeBatch(
       ? readFileSync(routePath, "utf8")
       : route.id
     const now = providerRoute(host, route.codex?.transcript ?? "")
-    if (typeof now === "string" || now.id !== route.id || latest !== route.id) {
+    if ("cues" in now || now.id !== route.id || latest !== route.id) {
       throw new Error(
         "the provider route of the host login changed or is missing",
       )
@@ -1136,20 +1146,25 @@ export function stopJudge(
 ): void {
   const files = sessionFiles(session)
   writeFileSync(files.route, "")
-  record(files.cues, "reason", reason)
+  record(files.cues, "cues", reason)
 }
 
 /**
- * Record the last failure of a session's judge, or why the session uses the
- * cues, for `memory doctor`; it never throws.
+ * The kinds of record of a session's judge for `memory doctor`, each the
+ * extension of its file, with the JSON key of its text: the last failure,
+ * and why the latest prompt went to the cues.
  */
-function record(path: string, key: "error" | "reason", text: string): void {
+const RECORD_KEY = { failure: "error", cues: "reason" } as const
+type RecordKind = keyof typeof RECORD_KEY
+
+/** Record the last failure of a session's judge, or why the session uses the cues; it never throws. */
+function record(path: string, kind: RecordKind, text: string): void {
   try {
     writeFileSync(
       path,
       `${JSON.stringify({
         at: new Date().toISOString(),
-        [key]: redactText(text, 300).text,
+        [RECORD_KEY[kind]]: redactText(text, 300).text,
       })}\n`,
     )
   } catch {
@@ -1190,7 +1205,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
       // point, so a batch holds only messages whose turn ended.
       const fresh = messages.slice(judged, idle ? undefined : -1)
       if (fresh.length >= BATCH || (idle && fresh.length > 0)) {
-        if (typeof route === "string") throw new Error(route)
+        if ("cues" in route) throw new Error(route.cues)
         // The model gets the redacted text, and the quote check reads it too.
         // Nothing from before the line where this route starts goes to it:
         // the task is the first message on the route, and an agent reply
@@ -1246,7 +1261,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
       await new Promise((r) => setTimeout(r, POLL_MS))
     }
   } catch (err) {
-    record(failure, "error", String(err instanceof Error ? err.message : err))
+    record(failure, "failure", String(err instanceof Error ? err.message : err))
   } finally {
     rmSync(lock, { force: true })
   }
@@ -1255,13 +1270,12 @@ export async function runJudge(session: JudgeSession): Promise<void> {
 /** The records of one kind of each session, oldest first. */
 function judgeRecords(
   cwd: string,
-  ext: "failure" | "cues",
-  key: "error" | "reason",
+  kind: RecordKind,
 ): Array<{ at: string; text: string }> {
   const dir = judgeDir(cwd)
   let names: string[] = []
   try {
-    names = readdirSync(dir).filter((name) => name.endsWith(`.${ext}`))
+    names = readdirSync(dir).filter((name) => name.endsWith(`.${kind}`))
   } catch {
     return []
   }
@@ -1269,7 +1283,7 @@ function judgeRecords(
     .map((name) => readJson(join(dir, name)))
     .map((row) => ({
       at: String(row.at ?? ""),
-      text: String(row[key] ?? ""),
+      text: String(row[RECORD_KEY[kind]] ?? ""),
     }))
     .sort((a, b) => a.at.localeCompare(b.at))
 }
@@ -1281,7 +1295,7 @@ function judgeRecords(
 export function judgeFailures(
   cwd: string,
 ): Array<{ at: string; error: string }> {
-  return judgeRecords(cwd, "failure", "error").map(({ at, text }) => ({
+  return judgeRecords(cwd, "failure").map(({ at, text }) => ({
     at,
     error: text,
   }))
@@ -1292,8 +1306,10 @@ export function judgeFailures(
  * cues and not to the judge, oldest first, for `memory doctor`. A session
  * whose latest prompt went to the judge has none.
  */
-export function judgeCues(cwd: string): Array<{ at: string; reason: string }> {
-  return judgeRecords(cwd, "cues", "reason").map(({ at, text }) => ({
+export function judgeCueReasons(
+  cwd: string,
+): Array<{ at: string; reason: string }> {
+  return judgeRecords(cwd, "cues").map(({ at, text }) => ({
     at,
     reason: text,
   }))
