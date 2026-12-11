@@ -265,8 +265,10 @@ def csv_files(store, size=2000):
     number = lambda key: int(key.split("-")[1])
     families = collections.defaultdict(list)
     for key in sorted(store.issues, key=number):
-        parent = (store.issues[key]["fields"].get("parent") or {}).get("key")
-        families[parent if parent in store.issues else key].append(key)
+        fields = store.issues[key]["fields"]
+        parent = (fields.get("parent") or {}).get("key")
+        # Only a sub-task keeps its parent on the site (`issue_row`).
+        families[parent if parent in store.issues and fields["issuetype"]["name"] == "Sub-task" else key].append(key)
     fields = lambda key: store.issues[key]["fields"]
     cases = {
         "subtask": lambda keys: len(keys) > 1,
@@ -393,7 +395,7 @@ class Site:
         self.auth = basic_auth_header(env["ATLASSIAN_EMAIL"], env["ATLASSIAN_API_TOKEN"])
 
     def call(self, method, path, body=None, query=None):
-        """One request; it waits and sends again after a 429 or a 5xx (at most 6 times). A 404 gives None."""
+        """One request; it waits and sends again after a 429 or a 5xx (at most 6 times). A 404 of a GET gives None; a 404 of a write is an error, so the step does not count the write as done."""
         url = f"https://{self.host}{path}" + ("?" + urllib.parse.urlencode(query, doseq=True) if query else "")
         data = json.dumps(body).encode() if body is not None else None
         headers = {"Authorization": self.auth, "Accept": "application/json", "User-Agent": "ctxpipe-orgbench-loader/1"}
@@ -407,7 +409,7 @@ class Site:
                     return json.loads(text) if text.strip() else {}
             except urllib.error.HTTPError as error:
                 detail = error.read().decode(errors="replace")[:500]
-                if error.code == 404:
+                if error.code == 404 and method == "GET":
                     return None
                 if (error.code == 429 or error.code >= 500) and attempt < 6:
                     time.sleep(float(error.headers.get("Retry-After") or 2**attempt))
@@ -790,7 +792,9 @@ def jira_after(site, store, state):
         with lock:
             state.data["links"].append(link_id)
 
-    todo = [item for item in store.links() if item[0] not in set(state.data.setdefault("links", []))]
+    # Only the links of issues on the site: a link of an issue that a CSV
+    # file has not brought yet waits for the next run of this step.
+    todo = [item for item in store.links() if item[0] not in set(state.data.setdefault("links", [])) and item[2] in found and item[3] in found]
     if todo and "linkOrientation" not in state.data:
         # The REST API can name the two sides the other way: the first link
         # is read back once to find the orientation.
@@ -817,7 +821,7 @@ def jira_after(site, store, state):
             state.data["remoteLinks"].append(str(remote_link["id"]))
 
     remote_done = set(state.data.setdefault("remoteLinks", []))
-    remotes = [(key, r) for key, issue in store.issues.items() for r in issue.get("remotelinks") or [] if str(r["id"]) not in remote_done]
+    remotes = [(key, r) for key, issue in store.issues.items() if key in found for r in issue.get("remotelinks") or [] if str(r["id"]) not in remote_done]
     # Four at a time; the state is saved after each 20 calls.
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for count, _ in enumerate(pool.map(lambda job: job[0](job[1]), [(link, item) for item in todo] + [(remote, item) for item in remotes]), 1):

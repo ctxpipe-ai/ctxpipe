@@ -423,17 +423,23 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
 UNREAD = "BYOK: a generation record of OpenRouter was not read yet"
 
 
-def refusal_stop(streaks, build, run, limit=5):
+def refusal_stop(streaks, build, run, limit=5, hosted=False):
     """The stop message when the MCP server of `build` refused `limit` of its runs in a row, else None.
 
     `streaks` holds the count of each build, and a run that the server did
     not refuse ends the count of its build. A backend that refuses each run
     (for example the rate limit of its key) would spend the cap on runs that
-    measure nothing.
+    measure nothing. With `hosted`, `build` is the arm of a hosted server
+    (tools-rovo): its token, its credits or its rate limit stop the runs.
     """
     streaks[build] = streaks.get(build, 0) + 1 if run["errorClass"] == "refused" else 0
     if streaks[build] < limit:
         return None
+    if hosted:
+        return (
+            f"stop: the hosted MCP server of the arm {build} refused {streaks[build]} runs in a row ({run['invalidReasons'][0]}); "
+            "check the token of the env file, the Rovo credits and the rate limit, and run again: the refused runs run again"
+        )
     return (
         f"stop: the MCP server of build {build} refused {streaks[build]} runs in a row ({run['invalidReasons'][0]}); "
         f"see the log of its backend (stack.sh: ~/.cache/ctxpipe-bench/stack/backend-{build}.log), fix the backend or the key, "
@@ -844,7 +850,8 @@ def main():
                 if not_byok:
                     state["stop"] = f"BYOK check failed: {len(not_byok)} Claude answers of {run_id} did not use Anthropic with the Anthropic key of the account: {json.dumps(not_byok[:5])}. Each Claude call must use that key (the CTO); check the BYOK key in OpenRouter and the route of model-gateway.yaml."
                     state["status"] = 4
-                if arm["mcp"] and (refused := refusal_stop(state["refused"], build_of(arm_name), run)):
+                hosted = bool(arm.get("rovo"))
+                if proxied(arm) and (refused := refusal_stop(state["refused"], arm_name if hosted else build_of(arm_name), run, hosted=hosted)):
                     state["stop"] = state["stop"] or refused
                     state["status"] = state["status"] or 5
                 spent_now = state["spent"]

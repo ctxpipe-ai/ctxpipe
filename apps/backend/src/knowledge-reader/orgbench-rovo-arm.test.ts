@@ -632,6 +632,31 @@ describe("the recorder of the arm tools-rovo", () => {
     ])
   })
 
+  it("does not blame the hosted server for a run in which the proxy saw no request", () => {
+    const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-record-"))
+    rovoTrial(out, { statuses: {} }, "mcp__github__get_file_contents")
+    const { run } = recordRovoRun(out)
+    // The internal error of the GitHub twin is an error of the arm's own
+    // service, not a refusal of the hosted server.
+    expect(run.errorClass).toBe("own-service")
+    expect(run.invalidReasons).toEqual([])
+  })
+
+  it("stops the runs when the hosted server refused five runs in a row", () => {
+    const stops = JSON.parse(
+      python(
+        `import run
+streaks = {}
+refused = {"errorClass": "refused", "invalidReasons": ["the MCP server refused 2 requests (HTTP 401: 2)"]}
+print(json.dumps([run.refusal_stop(streaks, "tools-rovo", refused, hosted=True) for _ in range(5)]))`,
+      ),
+    )
+    expect(stops.slice(0, 4)).toEqual([null, null, null, null])
+    expect(stops[4]).toMatch(
+      /^stop: the hosted MCP server of the arm tools-rovo refused 5 runs in a row \(the MCP server refused 2 requests/,
+    )
+  })
+
   it("counts the tools that the agent ran by name through executeRead", () => {
     const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-record-"))
     rovoTrial(out, { statuses: { "200": 3 } }, "mcp__atlassian__executeRead", {

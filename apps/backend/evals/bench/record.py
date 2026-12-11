@@ -605,7 +605,9 @@ def server_refusal(proxy, mcp_calls, vendor=False):
         return f"the MCP proxy could not reach the MCP server ({unreached[0]} connection errors, {unreached[1]} timeouts), so the agent made no MCP call"
     # The hosted server of a vendor (the arm tools-rovo): a run in which it
     # gave no 2xx answer, whatever the status, had no Jira and no Confluence.
-    if vendor and mcp_calls == 0 and not answered:
+    # A run in which the proxy saw no request (a crash of the harness) is
+    # not the server's.
+    if vendor and mcp_calls == 0 and not answered and (statuses or any(unreached)):
         return f"the hosted MCP server gave no 2xx answer (HTTP {dict(statuses) or 'none'}), so the agent made no call of it"
     return None
 
