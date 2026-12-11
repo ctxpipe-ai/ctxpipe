@@ -2,14 +2,14 @@
 "@ctxpipe/aws-cdk": major
 ---
 
-release: **ctxpipe 4.0.0.** With 4.0, the knowledge of a team is a set of git repositories that people and agents share. Each change that ctxpipe makes is a commit or a pull request, so a person can see what ctxpipe knows and correct it. Agents get a small set of MCP tools that give a few relevant results and the links to follow. For the operator, ctxpipe runs its chat and ingestion agents and each code indexer in sandboxes that hold no tokens, fits into the AWS setup that you have, and runs on Amazon Bedrock.
+release: **ctxpipe 4.0.0.** With 4.0, the knowledge of a team is a set of git repositories that people and agents share. Each change that ctxpipe makes is a commit or a pull request, so a person can see what ctxpipe knows and correct it. Agents get a small set of MCP tools that give a few relevant results and the links to follow. For the operator, ctxpipe runs its chat and ingestion agents and each code indexer in sandboxes that hold no tokens. It also fits into the AWS setup that you have, and it runs on Amazon Bedrock.
 
 **Why 4.0 matters**
 
 - **Knowledge that people can review.** Workspaces replace the graph database of 3.2.0. Each piece of knowledge is a file in git, with its history.
 - **Better answers for agents.** A knowledge store on ClickHouse, a decision model and the "ask, open, follow" MCP tools replace the one advisor tool of 3.2.0.
-- **A security overhaul.** The agents and the code indexers run in sandboxes with no tokens, and Agent Vault adds the credentials to the requests of the agents.
-- **An easier install.** The stack can use your VPC, DNS zone, certificate and email domain, and it runs on Bedrock with models that a new AWS account can call.
+- **A security overhaul.** The agents and the code indexers run in sandboxes with no tokens. Agent Vault adds the credentials to the requests of the agents.
+- **An easier install.** The stack can use your VPC, DNS zone, certificate and email domain. It runs on Bedrock with models that a new AWS account can call.
 
 This is the first release on npm after 3.2.0. Version 3.3.0 was not published, so its changes are in this release too.
 
@@ -17,7 +17,7 @@ Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/sel
 
 **Highlights**
 
-- **Workspaces.** A Workspace is a git repository that holds the knowledge of a team: the files that ingestion writes from the code repositories that it links, the mirrors of the connectors (GitHub issues and pull requests, Linear, Notion, Slack, Confluence, PagerDuty, Plain and Buildkite), and the files that people write. Each change is a commit or a pull request. Thus a person can see what ctxpipe knows, review each change, and correct it.
+- **Workspaces.** A Workspace is a git repository that holds the knowledge of a team. It holds the files that ingestion writes from the code repositories that it links, and the files that people write. It also holds the mirrors of the connectors: GitHub issues and pull requests, Linear, Notion, Slack, Confluence, PagerDuty, Plain and Buildkite. Each change is a commit or a pull request. Thus a person can see what ctxpipe knows, review each change, and correct it.
 - **The knowledge store on ClickHouse.** The worker indexes each Workspace into ClickHouse. Search mixes full-text and semantic results, and a decision model judges which results answer the question. PDF, Office and HTML files and images become searchable text. Thus an agent gets a few relevant results, not a long list. AWS CDK adds one ClickHouse host, and Docker Compose adds the `clickhouse` service.
 - **MCP tools: ask, open, follow.** The MCP server at `/mcp` replaces `ctx_advisor` with read tools: `search_knowledge` (ask), `read_file` (open), `follow_links` (follow), and `list_workspaces`, `list_files`, `search_code` and `find_symbol`. Each result lists its linked items, for example the pull request that closed an issue. Thus an agent follows the links that matter, and does not read everything. The Claude plugin teaches this loop.
 - **Workspace chat.** Each conversation starts from a branch that you pick, and its changes go to a pull request. A turn continues on the server when the user leaves the page. On AWS CDK, chat and ingestion need the new sandbox host, which is on by default.
@@ -28,13 +28,13 @@ Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/sel
   - The backend signs its codesearch tokens with an Ed25519 key. This is the first step to a codesearch that holds no key that can sign a token.
   - Before each model call, the backend removes secrets from the text.
 - **Amazon Bedrock.** Chat, ingestion and the knowledge store work on Bedrock. Each model is optional, and the defaults are models that a new AWS account can call. The new function `deploymentNeeds()` lists the models, the Service Quotas and the monthly cost of a set of props before you deploy.
-- **Your own AWS setup.** `CtxPipe` can use a VPC and subnets, a Route 53 zone, an ACM certificate, an SES domain and a load balancer security group that you have. Without a zone, the stack output `DnsRecords` gives the records for your DNS admin.
+- **Your own AWS setup.** `CtxPipe` can use the VPC and subnets, the Route 53 zone, the ACM certificate, the SES domain and the load balancer security group that you have. Without a zone, the stack output `DnsRecords` gives the records for your DNS admin.
 - **A new install must use 4.0.0.** Version 3.2.0 pins Aurora PostgreSQL 16.4, and AWS no longer offers 16.4. The first deploy of 3.2.0 fails with `Cannot find version 16.4 for aurora-postgresql`.
 
 **Breaking changes**
 
 - AWS CDK props: `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. The `smtpSecret` property and the `SmtpSecretArn` output are removed, because the backend sends mail through the SES API. The `orgSlug` prop has no effect.
-- Model settings: each install must set the decision model (`decisionModel` on AWS CDK, `DECISION_MODEL_*` on Docker Compose), with `openai` (or an OpenAI-compatible server), `gemini` or `openrouter`. The one exception is a model provider on OpenRouter, which has a default decision model through the same key: on AWS CDK, an `openai-like` provider whose `baseUrl` is on `openrouter.ai`; on Docker Compose, `MODEL_PROVIDER=openrouter`, or `openai-like` with a URL on `openrouter.ai`. On AWS CDK, `cdk synth` fails when the decision model is missing. The decision model gets the search text and the section text, so on Bedrock this text goes to the provider of `decisionModel`, outside Bedrock.
+- Model settings: each install must set the decision model (`decisionModel` on AWS CDK, `DECISION_MODEL_*` on Docker Compose), with `openai` (or an OpenAI-compatible server), `gemini` or `openrouter`. The one exception is a model provider on OpenRouter, which has a default decision model through the same key. On AWS CDK, that is an `openai-like` provider whose `baseUrl` is on `openrouter.ai`. On Docker Compose, it is `MODEL_PROVIDER=openrouter`, or `openai-like` with a URL on `openrouter.ai`. On AWS CDK, `cdk synth` fails when the decision model is missing. The decision model gets the search text and the section text, so on Bedrock this text goes to the provider of `decisionModel`, outside Bedrock.
 - Bedrock: each chat tier must be an OpenAI model that the Bedrock Chat Completions API serves. In a US or EU Region, the default embedding model and image model change when the stack does not set them. Enable the default models in the Amazon Bedrock console before the deploy.
 - The old knowledge stack is removed: Neptune on AWS CDK, FalkorDB on Docker Compose, and the `GRAPH_DB_*` settings. AWS keeps a final snapshot of the Neptune cluster.
 - Aurora PostgreSQL moves to 16.13 in place, with a short database restart.

@@ -128,6 +128,7 @@ test("a release entry opens the version with no heading, and each group is sorte
 
 test("the guard accepts a release changeset", () => {
   assert.equal(changesetProblem('---\n"ctxpipe": major\n---\n\nrelease: **Version 2.**\n'), null)
+  assert.match(changesetProblem('---\n"ctxpipe": major\n---\n\nrelease!: **Version 2.**\n'), /no kind/)
 })
 
 test("regroup keeps a published version of a package that the release does not bump", () => {

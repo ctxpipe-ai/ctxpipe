@@ -98,9 +98,9 @@ passes.
      AWS CDK, that is an `openai-like` provider whose `baseUrl` is on
      `openrouter.ai`. On Docker Compose, it is `MODEL_PROVIDER=openrouter`, or
      `openai-like` with a `MODEL_PROVIDER_URL` on `openrouter.ai`. In 4.0.0,
-     `cdk synth` fails when the stack needs `decisionModel` and has none. On
-     Docker Compose, set `DECISION_MODEL_PROVIDER` and
-     `DECISION_MODEL_API_KEY`.
+     `cdk synth` fails when the stack needs `decisionModel` and has none.
+     When your Docker Compose install must set the decision model, set
+     `DECISION_MODEL_PROVIDER` and `DECISION_MODEL_API_KEY`.
    - The decision model gets the search text and the section text. On
      Bedrock, this text goes to the provider of `decisionModel`, outside
      Bedrock.

@@ -18,13 +18,14 @@ App packages (`@ctxpipe/backend`, `@ctxpipe/ui`, etc.) may appear in the changes
 
 ## Kind
 
-A changeset that names a package starts its summary with a kind tag. The release notes list the changes in three groups by kind.
+A changeset that names a package starts its summary with a kind tag. The release notes list the changes in three groups by kind. In each group, the entries are sorted by the bold area label at the start of their text, for example `**MCP:**`.
 
 | Tag | Use it for |
 |-----|------------|
 | `feature: ` | A new capability: a new connector, prop, page, tool, or command |
 | `improvement: ` | A change that makes an existing capability better: speed, quality, text, layout, or a dependency update |
 | `fix: ` | A correction of a defect: something that failed or gave a wrong result |
+| `release: ` | The announcement of a release, for example the highlights of a major version. Its text opens the version section, before the groups, with no heading and no commit. It takes no `!` |
 
 Add `!` before the colon for a breaking change, for example `fix!: `. A breaking change needs an action from the operator or the user. A major bump is also breaking. With `pnpm changeset`, type the tag at the start of the summary prompt. An empty changeset has no kind. The changeset guard fails for a changeset that names a package and has no kind ([ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 7).
 
