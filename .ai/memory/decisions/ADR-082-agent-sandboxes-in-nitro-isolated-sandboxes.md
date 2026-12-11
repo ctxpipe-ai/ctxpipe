@@ -130,10 +130,10 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 ### 4. The network (hosted)
 
-- **The agent task subnet** is a new subnet of the hosted VPC, beside the task subnet of the index runs, in the zone of the NAT instance. It has a route table of its own: the S3 prefix list to an S3 gateway endpoint of its own, and `0.0.0.0/0` to the NAT instance, which does not admit the subnet.
+- **The agent task subnet** is a new subnet of the hosted VPC, beside the task subnet of the index runs, in the zone of the NAT instance. It has a route table of its own, which holds only the `local` route and the S3 prefix list to an S3 gateway endpoint of its own. It has no `0.0.0.0/0` route: the sessions reach Agent Vault through its PrivateLink endpoint in the subnet, and nothing else needs a path out. The index task subnet has the same rule (factory #935).
 - **An S3 gateway endpoint of its own**, as the index task subnet has in ADR-081. The broker of the agent tasks is the backend and the worker, not codesearch. So the agent config needs a bucket that the role of that broker owns. Each task subnet then has its own route table and its own endpoint, as in ADR-081.
   - The agent config bucket is private. Only the role of the agent broker has S3 rights on it.
-  - The policy of the agent endpoint allows only `s3:GetObject` and `s3:PutObject` on the agent config bucket.
+  - **The policy of the agent endpoint**, in the form of the index endpoint of ADR-081: it allows only `s3:GetObject` and `s3:PutObject` on the objects of the agent config bucket. The principal must be the role of the agent broker (the backend or the worker). `aws:PrincipalAccount` and `aws:ResourceAccount` must be the hosted account. So tenant code in a session cannot write to a bucket of its own in another account through the regional gateway endpoint.
   - The role of the agent broker has an `aws:SourceVpce` deny on the agent config bucket, as the index broker has on the run bucket. It names only the agent endpoint and the S3 endpoint of the broker's subnets. The deny of the run bucket does not name the agent endpoint.
 - **Agent Vault through PrivateLink**, as today: the interface endpoint of the Agent Vault endpoint service has its network interface inside the agent task subnet. So the NACL needs no exception, and nothing in the subnet reaches the management API (14321).
 - **The task security group** has no inbound rule. Its egress is the Agent Vault endpoint on 14322 and 443 to the S3 prefix list. Nothing else.
@@ -212,7 +212,8 @@ When all sessions run on Nitro, these go:
   - The role of a preview has S3 rights only on its own bucket, and ECS rights only on its own cluster (an `ecs:cluster` condition). So it cannot read the config of another preview, or stop its tasks.
   - The role of a preview has the same `aws:SourceVpce` deny on its own bucket as on hosted (decision 4). It names only the agent endpoint of the previews and the S3 endpoint of the preview subnets. So a preview config URL works only in the preview VPC.
   - The sweep and the pool of a preview see only its own cluster and its own rows (each preview has its own database, ADR-061 decision 20).
-  - The policy of the agent endpoint allows only the agent config buckets of the previews: one name prefix, and an `s3:ResourceAccount` condition that names the preview account. A bucket name is global, so the condition stops a bucket with the same prefix in another account. The security group keeps the sessions of two previews apart in the shared subnet, as on hosted.
+  - The policy of the agent endpoint of the previews has the same form as on hosted: only `s3:GetObject` and `s3:PutObject`, on the agent config buckets of the previews (one name prefix), with the preview broker roles as the principal, and `aws:PrincipalAccount` and `aws:ResourceAccount` set to the preview account. A bucket name is global, so the account conditions stop a bucket with the same prefix in another account.
+  - The route table of the preview agent subnet holds only the `local` route and its S3 endpoint, as on hosted. The security group keeps the sessions of two previews apart in the shared subnet, as on hosted.
 - The previews have no floor and a pool of 0 (both are deploy settings). So they have no fixed cost. A session in a preview waits for a task start, about 46 s on a new instance (an estimate for the agent image, as in the cost section; decision 2, one start path).
 - The previews move first (decision 12), and the traps of decision 13 run on a preview before they run on hosted. The trap run sets the pool size of that preview to 1, because several traps need a pool task before its claim.
 
@@ -237,6 +238,8 @@ In the release test of the hosted runtime, each with its control:
 
 - From a session and from a pool task before its claim: IMDS, the credentials endpoint, the parent instance, a peer task in the same subnet, a task in the index task subnet, Agent Vault's management API, the backend direct, the NAT instance and the internet give nothing. The proxy gives 407 with no credential.
 - Through the proxy: a host that no rule names gets 403. A callback port that no rule names gets 403.
+- The deployed route tables: the table of the agent task subnet holds only the `local` route and its own S3 gateway endpoint, on hosted and in the previews.
+- The deployed endpoint policies: the policy of the agent endpoint allows nothing except `s3:GetObject` and `s3:PutObject` on the agent config bucket, for the role of the agent broker, with `aws:PrincipalAccount` and `aws:ResourceAccount` set to the account. The same check runs on the preview endpoint.
 - The deployed security groups: the index-run group has no egress except 443 to the S3 prefix list. The agent group has no egress except 14322 to the Agent Vault endpoint and 443 to the S3 prefix list. No group of the agent or index tasks allows 2049.
 - The config URL of a pool task gives 404 before the claim. After the claim it gives 404 again. A start marker that is already there gives 412, exit code 3 and the alarm. A `RunTask` with a role override is refused or never made.
 - The preview bucket: a valid preview config URL fails from outside the preview VPC.
