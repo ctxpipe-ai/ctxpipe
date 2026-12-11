@@ -94,14 +94,19 @@ A session starts on a task that is already up, so that it does not wait for the 
 - A pool task holds no tenant data and no vault credential until its claim. It polls its config URL once a second.
 - **A pool task has a key of its own.** At its start, the task makes a key pair in memory. Its first request puts the public key once, with `If-None-Match: *`, to a presigned PUT URL. The private key never leaves the memory of the task.
 - **Each presigned PUT URL signs the `if-none-match` header** (it is in `X-Amz-SignedHeaders`). So S3 refuses a PUT that leaves out the header, and a second PUT to the same object gets 412. This applies to the key, to the config write and to the start marker.
-- **The admission.** The broker reads the public key once, when it adds the task to the pool, and it stores the key in the pool row. At the claim, it seals the config only to that stored key.
+- **The row of a pool task** has three states. The broker writes the row as `starting` when it calls `RunTask`. The row goes to `ready` at the admission, and to `claimed` at the claim.
+- **The admission.** The broker reads the public key once, when it sets the row to `ready`, and it stores the key in the row. At the claim, it seals the config only to that stored key.
+- **A stop removes the row.** Each stop event of a pool task deletes its row. If the row was `claimed`, the broker fails that session and closes its vault.
 - One session claims it once, through its presigned config URL, as in ADR-081: the broker seals the config object to the public key of that task, the task reads and opens it, puts a single-use start marker, and the broker deletes the config. A reader of the config URL gets only the sealed object (decision 6 (b)).
 - **The claim is atomic.** A pool task is a row in Postgres. A broker is a backend or worker task. It claims a pool task in one statement that only one broker can win: `update … where id = (select … for update skip locked)`. The Workspace pool claims a session in this way today.
   - The statement marks the row as claimed, with the session and the time.
   - The broker then writes the config object with `If-None-Match: *`, so a second write to the same object fails.
   - A broker that loses the row or the write never uses that task. It takes another pool task, or it starts its session as a new task.
 - A claimed pool task ends with its session. It never goes back to the pool.
-- **No task stays without an owner.** The lifecycle sweep runs each minute. It stops each agent task that has no pool row and no session. It also stops each claimed task whose first channel poll did not come within 60 s of the claim: it fails that session and closes its vault. So a broker that stops between the claim and the config write leaves no task behind.
+- **No task stays without an owner.** The lifecycle sweep runs each minute.
+  - It stops each agent task that has no pool row and no session.
+  - It skips a `starting` row until 5 minutes after the `RunTask` call. After that time, it stops the task and deletes the row. A task that the broker starts for one session, when the pool is empty, gets its session row at the `RunTask` call.
+  - It stops each claimed task whose first channel poll did not come within 60 s of the claim. It fails that session and closes its vault. So a broker that stops between the claim and the config write leaves no task behind.
 - **A pool task has a deadline of its own.** It reads the expiry from its config URL (`X-Amz-Date` and `X-Amz-Expires`), and it exits at that time if no claim came.
 - **The pool size** is a deploy setting. The default is 1 (the ruling). The floor (one m8g.large) holds 2 tasks of this size, so a pool of 2 fits the floor too; its cost is in the cost section.
 - A pool task whose config URL nears its end is stopped and replaced, 10 minutes before the expiry (decision 6).
@@ -160,7 +165,8 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
     - The PUT URL of the key is in the same overrides. Its `if-none-match` header is signed, so nobody can replace a key that is there, and a PUT without the header fails.
     - The task makes one key PUT, with no retry. It exits with code 3 on each result other than 200 (a 412, a 403, a 5xx or a network error). It also exits with code 3 when the PUT has not succeeded within 2 s of its start.
     - So if another workload puts a key first, the task exits with code 3 in less than 2 s. That is well under the 5 s of the admission.
-    - The broker adds a task to the pool only when the key object is there and the task still runs at least 5 s after its start (`startedAt` of `DescribeTasks`). So a task in the pool put its own key. The broker stores that key in the pool row and seals only to it.
+    - The broker sets a row to `ready` only when the key object is there and the task still runs at least 5 s after its start (`startedAt` of `DescribeTasks`). So a task in the pool put its own key. The broker stores that key in the row and seals only to it.
+    - The claim statement takes only a `ready` row. Just before it seals the config, the broker checks with `DescribeTasks` that the task is `RUNNING`. If it is not, the broker deletes the row and takes another pool task.
   - The broker watches the stop of each pool task. A pool task that stops with code 3 raises the alarm event `pool_key_taken`. If a session claimed that task, the broker fails the session and closes its vault. The proxy credential in the config then stops working.
   - A pool task that cannot open its config exits with code 4. The broker raises the alarm event `config_open_failed`, fails the session and closes its vault.
   - Before the claim, the config object does not exist. Each poll of a pool task, and each request of another holder of the URL, gets 404 with no data.
@@ -225,7 +231,7 @@ In the release test of the hosted runtime, each with its control:
 - The sealed config: a second reader of the config URL gets an object that does not open with another key, and that holds no proxy credential in clear text. A key that is already there when the pool task starts gives 412, exit code 3 and the alarm `pool_key_taken`, and that task never goes into the pool.
 - The key PUT URL: a PUT without the `if-none-match` header is refused, and a second PUT of a key is refused. A key PUT that gives a status other than 200, or that takes more than 2 s, gives exit code 3, and that task never goes into the pool. The broker seals to the key in the pool row. A config that the task cannot open gives exit code 4, the alarm `config_open_failed`, and a closed vault.
 - The S3 paths: from an agent session, a valid index-run URL (a GET and a PUT) fails. From an index run, a valid pool URL fails. The agent endpoint refuses each bucket except the agent config bucket.
-- The sweep: a task with no pool row and no session is stopped. A claimed task with no channel poll within 60 s is stopped, and its vault is closed. A pool task with no claim exits at the expiry of its URL.
+- The sweep: a task with no pool row and no session is stopped. A `starting` row is not stopped before 5 minutes, and is stopped after them. A stopped pool task has no row. A claim never seals to a task that is not `RUNNING`. A claimed task with no channel poll within 60 s is stopped, and its vault is closed. A pool task with no claim exits at the expiry of its URL.
 - The run-task call of the broker always passes the security group of the agent sessions and no other group, in the agent task subnet, with no public address and no role override.
 - A pool task whose URL nears its end is replaced.
 - Two brokers that claim one pool task at the same time: one wins, the other never uses the task. A second config write to the same object fails.
