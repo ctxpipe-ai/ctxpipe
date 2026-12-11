@@ -93,11 +93,14 @@ passes.
    - Pick the provider of the decision model: `openai` (or an
      OpenAI-compatible server), `gemini`, or `openrouter`. Put its API key in
      Secrets Manager (AWS CDK) or in `.env` (Docker Compose). Each install
-     must set the decision model. The one exception is an `openai-like`
-     provider whose `baseUrl` is on OpenRouter: it has a default decision
-     model through that provider. In 4.0.0, `cdk synth` fails
-     when the stack needs `decisionModel` and has none. On Docker Compose,
-     set `DECISION_MODEL_PROVIDER` and `DECISION_MODEL_API_KEY`.
+     must set the decision model, except an install whose model provider is
+     on OpenRouter: it has a default decision model through the same key. On
+     AWS CDK, that is an `openai-like` provider whose `baseUrl` is on
+     `openrouter.ai`. On Docker Compose, it is `MODEL_PROVIDER=openrouter`, or
+     `openai-like` with a `MODEL_PROVIDER_URL` on `openrouter.ai`. In 4.0.0,
+     `cdk synth` fails when the stack needs `decisionModel` and has none. On
+     Docker Compose, set `DECISION_MODEL_PROVIDER` and
+     `DECISION_MODEL_API_KEY`.
    - The decision model gets the search text and the section text. On
      Bedrock, this text goes to the provider of `decisionModel`, outside
      Bedrock.
@@ -106,9 +109,9 @@ passes.
      Cohere Embed v4 and Amazon Nova 2 Lite. Each chat tier must now be an
      OpenAI model. A tier such as an Anthropic model makes each chat turn
      fail. Change these tiers, or remove `models` to use the defaults.
-   - When the model provider is OpenRouter, you set no decision model, and
-     you set `MODEL_PROVIDER_ALLOWLIST` (AWS CDK: `providerAllowlist`), put
-     `typesafe` in the list.
+   - Do you use the default decision model of OpenRouter, and do you set
+     `MODEL_PROVIDER_ALLOWLIST` (AWS CDK: `providerAllowlist`)? Then add
+     `typesafe` to the list.
 6. **AWS CDK: ask for SES production access.** After the upgrade, each user
    who signs in with an email and a password must click a verification link.
    Version 3.2.0 did not ask for it. In the SES sandbox, SES sends only to

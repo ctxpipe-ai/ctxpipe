@@ -67,14 +67,14 @@ export function regroup(changelog) {
     }
     if (parsed.kind === "release") {
       // Changesets indents each line after the first by two spaces.
-      byKind.get("release").push({ text: parsed.text.replace(/^ {2}/gm, "").replace(/^[ \t]+$/gm, "") })
+      byKind.get("release").push({ text: parsed.text.replace(/^ {2}/gm, "") })
       continue
     }
     const breaking = parsed.breaking || item.bump === "Major"
-    const area = /^\*\*([^*]+):\*\*/.exec(parsed.text)?.[1] ?? ""
+    // The text starts with its bold area label, so it is also the sort key.
     byKind.get(parsed.kind).push({
       breaking,
-      key: `${area}\n${parsed.text}`,
+      key: parsed.text,
       text: `- ${breaking ? "**Breaking:** " : ""}${commit}${parsed.text}`,
     })
   }

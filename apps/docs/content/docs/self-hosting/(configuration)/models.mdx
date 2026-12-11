@@ -133,8 +133,9 @@ On OpenRouter, each call allows only zero data retention (ZDR) endpoints. On
 another model provider, the data terms of that provider apply.
 
 Set a decision model (see [Decision model](#decision-model)). The one
-exception is `MODEL_PROVIDER=openrouter`, or `openai-like` on `openrouter.ai`:
-then the knowledge plane has a default decision model through the same key. On Bedrock, enable the embedding model
+exception is `MODEL_PROVIDER=openrouter`, or `openai-like` on
+`openrouter.ai`: then the knowledge plane has a default decision model
+through the same key. On Bedrock, enable the embedding model
 (Cohere Embed v4 in the US and the EU, else Titan Text Embeddings V2) and the
 image model in the Amazon Bedrock console for your region.
 
