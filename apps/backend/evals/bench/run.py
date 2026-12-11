@@ -315,7 +315,18 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             ATLASSIAN_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
             STORE_TWIN_SCRIPT=str(BENCH / "store_twin.py"),
             SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
-            STORE_TWIN_STORE=str(store_view(Path(twin["store"]).expanduser()) if arm.get("rovo") else Path(twin["store"]).expanduser()),
+            # The arm tools-rovo mounts the view of the store with no Jira and
+            # no Confluence (`store_view`, built once in `main`).
+            STORE_TWIN_STORE=str(args.rovo["view"] if arm.get("rovo") else Path(twin["store"]).expanduser()),
+            SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
+        )
+    elif arm.get("sourceTools"):
+        env.update(
+            GITHUB_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
+            SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
+            SOURCE_TWIN_GITHUB=str(corpus_dir / "github"),
+            SOURCE_TWIN_CHAT=str(corpus_dir / "chat"),
+            SOURCE_TWIN_FRONTMATTER=str(corpus.twin_frontmatter(corpus_dir, build=False)),
             SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
         )
     if arm.get("rovo"):
@@ -328,15 +339,6 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
-    elif arm.get("sourceTools"):
-        env.update(
-            GITHUB_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
-            SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
-            SOURCE_TWIN_GITHUB=str(corpus_dir / "github"),
-            SOURCE_TWIN_CHAT=str(corpus_dir / "chat"),
-            SOURCE_TWIN_FRONTMATTER=str(corpus.twin_frontmatter(corpus_dir, build=False)),
-            SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
-        )
     if arm["mcp"]:
         env.update(
             MCP_PROXY_UPSTREAM=endpoint["url"],
@@ -347,6 +349,11 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
     return env
+
+
+def proxied(arm):
+    """The arm has the MCP proxy of the trial (`mcp-proxy.yaml`): the CTX arm, and the arm tools-rovo."""
+    return bool(arm["mcp"] or arm.get("rovo"))
 
 
 def store_view(store):
@@ -372,8 +379,10 @@ def rovo_site(args, twin):
     site = rovo_load.read_json(folder / "site.json")
     if not site.get("pages") or not site.get("issues"):
         raise SystemExit(f"the site of {folder} is not loaded: run the steps of rovo_load.py up to jira-after")
+    if site.get("writeRefused") is not True:
+        raise SystemExit(f"no proof that the token of {folder} cannot write: run `rovo_load.py probe` (the arm forwards each tool of the server, also its write tools)")
     env = rovo_load.read_env(args.rovo_env)
-    return {"auth": rovo_load.basic(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"]), "site": site}
+    return {"auth": rovo_load.basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"]), "site": site, "view": store_view(Path(twin["store"]).expanduser())}
 
 
 def cache_key(config, twin, arm_name, model, task_dir, trial, size):
@@ -556,7 +565,7 @@ def main():
     parser.add_argument("--sentinel", type=int, help="the B1+ sentinel of a generation: B1+ runs again on the first N tasks (default: tiers.json)")
     parser.add_argument("--no-cache", action="store_true", help="run each baseline arm again and refresh its cache record; run the smoke tier again")
     parser.add_argument("--rovo-env", default=str(rovo_load.ENV), help="the arm tools-rovo: the env file of the Cloud site and its tokens (rovo_load.py)")
-    parser.add_argument("--rovo-site", help="the arm tools-rovo: the folder of site.json (default: `rovo` of the twin)")
+    parser.add_argument("--rovo-site", help="the arm tools-rovo: the folder of site.json (default: `rovo` of the twin; the dry run against a stub server gives the folder of the stub site)")
     parser.add_argument("--rovo-url", help="the arm tools-rovo: the MCP server (default: `rovo` of the arm; a stub for a dry run)")
     args = parser.parse_args()
     args.out = args.out.resolve()
@@ -577,10 +586,8 @@ def main():
     concurrency = args.concurrency or (AGENTS_PER_KEY if args.candidate else 1)
     if not 1 <= concurrency <= MAX_AGENTS:
         raise SystemExit(f"--concurrency must be 1 to {MAX_AGENTS}: the bench stack is like production, and more agents overload it")
+    # The view of the store is built once, before the runs: each run of the arm mounts it.
     args.rovo = rovo_site(args, twin) if any(config["arms"][arm.split(":")[0]].get("rovo") for arm in arms) else None
-    if args.rovo:
-        # Built once, before the runs: each run of the arm mounts it.
-        store_view(Path(twin["store"]).expanduser())
     # The free keys of the agent slots: each CTX run takes one for its slot.
     keys = queue.SimpleQueue()
     if any(config["arms"][arm.split(":")[0]]["mcp"] for arm in arms):
@@ -770,7 +777,7 @@ def main():
             snapshot = {}
             if arm.get("sourceTools"):
                 (args.out / "sources" / run_id).mkdir(parents=True)
-            if arm["mcp"] or arm.get("rovo"):
+            if proxied(arm):
                 (args.out / "mcp" / run_id).mkdir(parents=True)
             if arm["mcp"]:
                 snapshot["before"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
@@ -878,7 +885,7 @@ def main():
                 cache_path, cached = None, None
                 # A hosted server can change, as production can: the arm
                 # tools-rovo never uses the cache, as the CTX arm.
-                if not arm["mcp"] and not arm.get("rovo"):
+                if not proxied(arm):
                     cache_path = CACHE / f"{cache_key(config, twin, base, model, args.tasks_dir / task, trial, args.repos)}.json"
                     cached = json.loads(cache_path.read_text()) if cache_path.is_file() else None
                     # The B1+ sentinel runs again, so that a drift of the cache shows.

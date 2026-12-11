@@ -341,10 +341,10 @@ A translated org (GitLab) writes its records in the shapes above. The readers (t
 The arm `tools` reads Jira and Confluence through the open-source Atlassian MCP server over the twin. Most teams on Atlassian Cloud use Atlassian's hosted Rovo MCP server instead. It has a semantic `search` over Jira and Confluence, and Teamwork Graph tools that give the linked context of an item, and no mock can copy their ranking ([CTX-2075](https://linear.app/ctxpipe/issue/CTX-2075)). The arm `tools-rovo` is the arm `tools` with one change: Jira and Confluence are a real Cloud site with the Jira issues and the Confluence pages of the store, read through the hosted server (`rovo` of the arm in `arms.json`). GitHub and the list archive stay on the twin, and the preamble has the same words as the preamble of the arm `tools`.
 
 - **The token stays in the MCP proxy.** The agent gets the MCP server `atlassian` at `http://ctxpipe-mcp-proxy/mcp` (`mcp-proxy.yaml`). The proxy adds the Basic header of a scoped API token with read scopes only, and it forwards only to the hosted server. `run.py` reads the token from the env file (`--rovo-env`, default `~/.config/ctxpipe-bench/rovo.env`, mode 600), never from the environment, and gives it only to the Compose project of the trial. The egress allowlist of the agent holds the proxy, never an Atlassian host.
-- **The tools of a Cloud team.** The proxy allows each tool (`*`), so the agent gets the tool list of the server: its primary tools (26 on 2026-12-11), and `discover` with `executeRead` for the others. The list also has the write tools, but the token has read scopes only, so the server refuses each write (403, "Insufficient scopes").
+- **The tools of a Cloud team.** The proxy allows each tool (`*`), so the agent gets the tool list of the server: its primary tools (26 on 2026-12-11), and `discover` with `executeRead` for the others. The list also has the write tools, but the token has read scopes only, so the server refuses each write: a tool error (`isError`, with `statusCode` 403 and "Insufficient scopes" in its text) inside an HTTP 200 answer. `rovo_load.py probe` proves it with a page in a space that does not exist, and `run.py` runs the arm only after that proof (`writeRefused` in `site.json`).
 - **No Atlassian data of the twin.** The twin of the arm mounts a view of the store with only `github/`, `mail/` and `manifest.json` (hard links, `store-views/github-mail` beside the store), so it answers 404 under `/jira` and `/confluence`. `rovo-tools.yaml` gives the open-source server a profile, so it does not start.
 - **No cache.** The hosted server can change, as production can, so the arm never uses the cache.
-- **The record.** The proxy counts the HTTP status of each answer of the server (`proxy`). A 401, 403 or 429 refuses the run (`refused`, no score), as in the CTX arm. A 5xx, a timeout or a tool error of the hosted server is the vendor's, as a Cloud team gets it: the record keeps it, but it is no own-service error. The tool calls by name are in `toolCalls`.
+- **The record.** The proxy counts the HTTP status of each answer of the server (`proxy`). A 401, 403 or 429 refuses the run (`refused`, no score), as in the CTX arm; a refused write is a tool error, not an HTTP 403. A proxy that reached no server, when the agent made no Atlassian call, refuses the run too: a call of the GitHub twin does not count. A 5xx, a timeout or a tool error of the hosted server is the vendor's, as a Cloud team gets it: the record keeps it, but it is no own-service error. The tool calls by name are in `toolCalls`.
 - **The citations.** Cloud gives each page a new id. Before the judge, the recorder gives the answer the Apache form of each record of the site (`vendor_citations` of `rovo_load.py`): a Cloud page URL or page ARI becomes the cwiki URL of its page id in the store, and an issue URL or ARI the Apache Jira URL. Thus the grader and the judge read it as an answer of the arm `tools`, and the judge does not see the site.
 
 ### The load of the site
@@ -353,20 +353,30 @@ The arm `tools` reads Jira and Confluence through the open-source Atlassian MCP 
 
 ```sh
 python3 rovo_load.py plan        # the counts, the sizes and the records after T (no credentials)
-python3 rovo_load.py check       # the account and its time zone; the other content of the site
+python3 rovo_load.py check       # the account and its time zone; the other content of the site (it stops on other content without --allow-other-content)
 python3 rovo_load.py jira-setup  # the project, with the issue types, the classic workflow, the priorities, the resolutions, the link types, the versions and the components of Apache Jira
 python3 rovo_load.py confluence  # the space and the pages, each parent before its children, with their labels
-python3 rovo_load.py jira-csv    # the CSV files of the admin import (no network)
+python3 rovo_load.py jira-csv    # the CSV files of the admin import, after the pages (no network)
 #   Jira settings > System > External System Import > CSV, for each file in turn (jira-import.md)
 python3 rovo_load.py jira-after  # the check of each issue, the issue links and the remote links
-python3 rovo_load.py probe       # the tools of the server; its search finds a known page and a known issue
+python3 rovo_load.py probe       # the tools of the server; a write is refused; its search finds a known page and a known issue
 ```
 
 - **The cutoff.** Each Flink task has the snapshot T (2026-09-15), and the store is frozen at T, so one site with the store serves each task. `plan` counts the records after T (0).
-- **The keys.** Only the admin CSV import of Jira keeps the key of an issue and sets its creation, change and resolution times, and the time of each comment. The REST API cannot. A sub-task names its parent by the row id, so a parent and its sub-tasks are in one file.
+- **The keys.** Only the admin CSV import of Jira keeps the key of an issue and sets its creation and resolution times, and the time of each comment. The REST API cannot. A sub-task names its parent by the row id, so a parent and its sub-tasks are in one file.
 - **The people.** Cloud has no account for a person of the store, and the importer would make one for each name. Thus the text holds the names: `Reporter:` and `Assignee:` start a description, `Author:` starts a comment, and a page starts with its author, its last editor and their times on the Apache wiki.
-- **The links.** A link to a record of the store becomes a link of the site: a Jira browse URL, a cwiki page URL (by its Cloud id, or by its title before the pages exist), and each Jira macro, which then shows the issue of the site. A real team that moves to Cloud has such links, and the Teamwork Graph reads them as edges.
-- **The fidelity gaps.** Cloud has no changelog of an issue (the twin serves it). A sub-task whose parent is not in the store becomes a Task, and its text names the parent. A link to an issue outside the store cannot exist. A description or comment above 30,000 characters goes on in more comments. A page has the creation time of the load. "Now" of the site is the real date, not T, so a relative date in JQL counts from today. Other content of the site is search noise (`otherContent` of `site.json`).
+- **The links.** A link to a record of the store becomes a link of the site: a Jira browse URL, a cwiki page URL (by its Cloud id: the pages are loaded first), and each Jira macro, which then shows the issue of the site. A real team that moves to Cloud has such links, and the Teamwork Graph reads them as edges.
+- **The fidelity gaps.** `plan.json` counts each case.
+  - Cloud has no changelog of an issue (the twin serves it).
+  - The `updated` time of each issue is the time of the load: the CSV import does not keep the "Date Modified" column, and each issue link or remote link changes the time again. JQL on `updated` thus finds no old change.
+  - A sub-task whose parent is not in the store becomes a Task. An issue of another type with a parent keeps its type, without the parent: only a sub-task can have a parent in the classic project. The text of each names the parent.
+  - A link to an issue outside the store cannot exist.
+  - A description, an environment or a comment above 30,000 characters goes on in more comments.
+  - The site has no attachment. The store has no attachment file either: an issue lists the names of its files (`attachment`), which the twin serves and the site does not.
+  - Epic Link and Epic Name are not loaded: no issue of the Flink store has a value (`epicFields`).
+  - A page has the creation time of the load.
+  - "Now" of the site is the real date, not T, so a relative date in JQL counts from today.
+  - Other content of the site is search noise (`otherContent` of `site.json`).
 
 ## The CTX arm
 

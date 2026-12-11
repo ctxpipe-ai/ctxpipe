@@ -11,7 +11,7 @@ it. Run the steps in this order:
   python3 rovo_load.py jira-setup --store STORE --out DIR
   python3 rovo_load.py confluence --store STORE --out DIR
   python3 rovo_load.py jira-csv --store STORE --out DIR      (no network)
-  -- the admin CSV import of Jira imports DIR/jira.csv (DIR/jira-import.md) --
+  -- the admin CSV import of Jira imports DIR/jira-N.csv (DIR/jira-import.md) --
   python3 rovo_load.py jira-after --store STORE --out DIR
   python3 rovo_load.py probe --out DIR [--page ID --issue KEY]
 
@@ -53,14 +53,11 @@ import zoneinfo
 from pathlib import Path
 
 ENV = Path("~/.config/ctxpipe-bench/rovo.env").expanduser()
-MCP_URL = "https://mcp.atlassian.com/v2/mcp"
 # The text fields of Jira Cloud hold at most 32,767 characters. A longer
 # description or comment goes into parts of at most this size.
 PART = 30_000
 CWIKI = "https://cwiki.apache.org/confluence"
 JIRA = "https://issues.apache.org/jira"
-# The date form of the CSV file (the date format of the import).
-CSV_DATE = "%Y-%m-%d %H:%M:%S"
 
 
 # The store
@@ -70,7 +67,7 @@ def read_json(path):
     return json.loads(Path(path).read_text())
 
 
-def when(text):
+def parse_store_time(text):
     """A time of the store: the Jira form (`2014-06-08T16:28:31.000+0000`) or ISO 8601 with `Z`."""
     return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
@@ -81,7 +78,7 @@ class Store:
     def __init__(self, root):
         root = Path(root).expanduser()
         self.manifest = read_json(root / "manifest.json")
-        self.t = when(self.manifest["snapshotT"])
+        self.t = parse_store_time(self.manifest["snapshotT"])
         (self.project_key,) = self.manifest["jira"]["projects"]
         (self.space_key,) = self.manifest["confluence"]["spaces"]
         self.project = read_json(root / "jira" / "projects" / f"{self.project_key}.json")
@@ -133,15 +130,12 @@ def page_url(site, cloud_id):
     return f"https://{site}/wiki/spaces/FLINK/pages/{cloud_id}"
 
 
-def rewrite_links(text, site, store, pages, by_title=False):
+def rewrite_links(text, site, store, pages):
     """`text` with each link to a record of the store as a link of the Cloud site, and the page ids of the store that `pages` (store id: Cloud id) does not hold yet.
 
     A real team that moves to Cloud gets its links between Jira and
     Confluence on its own site, and the Teamwork Graph reads such a link as
     an edge. A link to a record that is not in the store stays as it is.
-    With `by_title`, a link to a page with no Cloud id yet becomes the title
-    URL of the site (`/wiki/display/FLINK/<title>`, which Cloud resolves):
-    the Jira import can then come before the pages.
     """
     missing = set()
 
@@ -150,8 +144,6 @@ def rewrite_links(text, site, store, pages, by_title=False):
             return match.group(0)
         if page_id in pages:
             return page_url(site, pages[page_id]) + (match.group("rest") or "")
-        if by_title:
-            return f"https://{site}/wiki/display/FLINK/{urllib.parse.quote_plus(store.pages[page_id]['title'], safe='')}" + (match.group("rest") or "")
         missing.add(page_id)
         return match.group(0)
 
@@ -160,8 +152,8 @@ def rewrite_links(text, site, store, pages, by_title=False):
     end = r"(?=[.,;:!]*(?:[\s\"'<>#|\]?)]|$))"
     by_id = re.compile(r"https?://cwiki\.apache\.org/confluence/(?:pages/viewpage\.action\?pageId=|spaces/FLINK/pages/)(\d+)(?:/[^\s\"'<>#|\])]*?" + end + r")?(?P<rest>#[^\s\"'<>|\])]*)?")
     text = by_id.sub(lambda m: page(m.group(1), m), text)
-    by_title = re.compile(r"https?://cwiki\.apache\.org/confluence/display/FLINK/([^\s\"'<>#|\]?)]+?)" + end + r"(?P<rest>#[^\s\"'<>|\])]*)?")
-    text = by_title.sub(lambda m: page(store.titles.get(urllib.parse.unquote_plus(m.group(1)), ""), m), text)
+    titled = re.compile(r"https?://cwiki\.apache\.org/confluence/display/FLINK/([^\s\"'<>#|\]?)]+?)" + end + r"(?P<rest>#[^\s\"'<>|\])]*)?")
+    text = titled.sub(lambda m: page(store.titles.get(urllib.parse.unquote_plus(m.group(1)), ""), m), text)
     browse = re.compile(r"https?://issues\.apache\.org/jira/browse/([A-Z][A-Z0-9]*-\d+)\b")
     text = browse.sub(lambda m: f"https://{site}/browse/{m.group(1)}" if m.group(1) in store.issues else m.group(0), text)
     return text, missing
@@ -200,7 +192,7 @@ def people_line(fields):
 
 def csv_date(text, zone):
     """A time of the store in the time zone of the account that imports the CSV file."""
-    return when(text).astimezone(zone).strftime(CSV_DATE)
+    return parse_store_time(text).astimezone(zone).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def issue_row(issue, store, site, pages, account_id, zone):
@@ -209,20 +201,26 @@ def issue_row(issue, store, site, pages, account_id, zone):
     parent = (fields.get("parent") or {}).get("key")
     issue_type = fields["issuetype"]["name"]
     lines = []
-    # A sub-task whose parent is not in the store cannot be a sub-task on
-    # Cloud: it becomes a Task, and its text names the parent.
-    if parent and parent not in store.issues:
-        issue_type, lines = "Task", [f"Sub-task of {parent} (not on this site)."]
+    # In the classic project of the site, only a sub-task can have a parent,
+    # and only a parent in the same import. A sub-task whose parent is not in
+    # the store becomes a Task; an issue of another type keeps its type. The
+    # text of each names the parent.
+    if parent and (issue_type != "Sub-task" or parent not in store.issues):
+        where = "" if parent in store.issues else " (not on this site)"
+        lines.append(f"Sub-task of {parent}{where}." if issue_type == "Sub-task" else f"Parent: {parent}{where}.")
+        issue_type, parent = ("Task" if issue_type == "Sub-task" else issue_type), None
     if people := people_line(fields):
         lines.append(people)
-    description, _ = rewrite_links(fields.get("description") or "", site, store, pages, by_title=True)
+    description, _ = rewrite_links(fields.get("description") or "", site, store, pages)
     description_parts = split("\n\n".join(lines + [description]).strip())
+    environment = split(fields.get("environment") or "")
     comments = []
     created = csv_date(fields["created"], zone)
-    for index, part in enumerate(description_parts[1:], 2):
-        comments.append(f"{created};{account_id};Description, part {index} of {len(description_parts)}.\n\n{part}")
+    for label, parts in (("Description", description_parts), ("Environment", environment)):
+        for index, part in enumerate(parts[1:], 2):
+            comments.append(f"{created};{account_id};{label}, part {index} of {len(parts)}.\n\n{part}")
     for comment in fields["comment"]["comments"]:
-        body, _ = rewrite_links(comment.get("body") or "", site, store, pages, by_title=True)
+        body, _ = rewrite_links(comment.get("body") or "", site, store, pages)
         author = (comment.get("author") or {}).get("displayName") or "unknown"
         parts = split(f"Author: {author}\n\n{body}")
         for index, part in enumerate(parts, 1):
@@ -232,7 +230,7 @@ def issue_row(issue, store, site, pages, account_id, zone):
     return {
         "Issue Key": issue["key"],
         "Issue Id": issue["id"],
-        "Parent Id": store.issues[parent]["id"] if parent in store.issues else "",
+        "Parent Id": store.issues[parent]["id"] if parent else "",
         "Issue Type": issue_type,
         "Summary": fields["summary"].strip(),
         "Status": fields["status"]["name"],
@@ -243,7 +241,7 @@ def issue_row(issue, store, site, pages, account_id, zone):
         # Jira imports a resolution date only with a resolution.
         "Date Resolved": csv_date(fields["resolutiondate"], zone) if resolution and fields.get("resolutiondate") else "",
         "Description": description_parts[0],
-        "Environment": split(fields.get("environment") or "")[0],
+        "Environment": environment[0],
         "Labels": list(fields.get("labels") or []),
         "Component": [c["name"] for c in fields.get("components") or []],
         "Fix Version": [v["name"] for v in fields.get("fixVersions") or []],
@@ -255,13 +253,13 @@ def issue_row(issue, store, site, pages, account_id, zone):
 REPEATED = ("Labels", "Component", "Fix Version", "Affects Version", "Comment")
 
 
-def csv_files(store, size=2000, first=("subtask", "orphan", "split")):
+def csv_files(store, size=2000):
     """The issue keys of each CSV file: a parent and its sub-tasks in one file (a sub-task names its parent by the row id of that file), at most about `size` rows in a file.
 
-    The first file is small: one family of each case of `first` (a parent
-    with sub-tasks, a sub-task whose parent is not in the store, a text that
-    goes into parts), so that a person checks the field map on it before the
-    large files.
+    The first file is small: one family of each case (a parent with
+    sub-tasks, an issue whose parent is not in the store, a text that goes
+    into parts), so that a person checks the field map on it before the large
+    files.
     """
     number = lambda key: int(key.split("-")[1])
     families = collections.defaultdict(list)
@@ -274,7 +272,7 @@ def csv_files(store, size=2000, first=("subtask", "orphan", "split")):
         "orphan": lambda keys: bool((fields(keys[0]).get("parent") or {}).get("key")) and len(keys) == 1,
         "split": lambda keys: any(len(fields(k).get("description") or "") > PART or any(len(c.get("body") or "") > PART for c in fields(k)["comment"]["comments"]) for k in keys),
     }
-    test = [next(root for root, keys in families.items() if cases[case](keys)) for case in first]
+    test = [next(root for root, keys in families.items() if case(keys)) for case in cases.values()]
     files = [[key for root in dict.fromkeys(test) for key in families[root]]]
     current = []
     for root, keys in families.items():
@@ -287,9 +285,8 @@ def csv_files(store, size=2000, first=("subtask", "orphan", "split")):
     return files + [current] if current else files
 
 
-def write_csv(rows, path, widths=None):
-    """The rows as one CSV file: a column of each name for each value of a repeated field, as the Jira import reads them. `widths` gives each file of an import the same columns."""
-    widths = widths or {name: max([len(row[name]) for row in rows] + [1]) for name in REPEATED}
+def write_csv(rows, path, widths):
+    """The rows as one CSV file: a column of each name for each value of a repeated field, as the Jira import reads them. `widths` (the most values of each repeated field in the import) gives each file of an import the same columns."""
     single = [name for name in rows[0] if name not in REPEATED]
     header = single + [name for name in REPEATED for _ in range(widths[name])]
     with open(path, "w", newline="", encoding="utf-8") as file:
@@ -347,7 +344,7 @@ def read_env(path):
     return values
 
 
-def basic(email, token):
+def basic_auth_header(email, token):
     return "Basic " + base64.b64encode(f"{email}:{token}".encode()).decode()
 
 
@@ -355,12 +352,31 @@ class SiteError(Exception):
     pass
 
 
+def paged(name, fetch, cap=1000):
+    """Each item of the list `name`. `fetch(cursor)` gives the items of one page and the cursor of the next page (None at the end); the first page has the cursor None.
+
+    A cursor that the list sent before, or more than `cap` pages, stops the
+    list with an error that names it: a list of an outside API can send its
+    pages again (lessons-learned, paging loops).
+    """
+    cursor, seen = None, set()
+    for _ in range(cap):
+        items, cursor = fetch(cursor)
+        yield from items
+        if cursor is None:
+            return
+        if cursor in seen:
+            raise SiteError(f"the list {name} sent the cursor {cursor!r} again: it stops")
+        seen.add(cursor)
+    raise SiteError(f"the list {name} has more than {cap} pages: it stops")
+
+
 class Site:
     """The REST APIs of the Cloud site, with the API token of the load."""
 
     def __init__(self, env):
         self.host = re.sub(r"^https?://|/+$", "", env["ATLASSIAN_SITE"])
-        self.auth = basic(env["ATLASSIAN_EMAIL"], env["ATLASSIAN_API_TOKEN"])
+        self.auth = basic_auth_header(env["ATLASSIAN_EMAIL"], env["ATLASSIAN_API_TOKEN"])
 
     def call(self, method, path, body=None, query=None):
         """One request; it waits and sends again after a 429 or a 5xx (at most 6 times). A 404 gives None."""
@@ -391,19 +407,23 @@ class Site:
         raise AssertionError("unreachable")
 
     def pages(self, path, query, key):
-        """Each item of a paged GET: Confluence v2 (`_links.next`), the Jira search (`nextPageToken`) or another Jira list (`startAt`, `isLast`)."""
-        query = dict(query)
-        while True:
-            data = self.call("GET", path, query=query) or {}
-            yield from data.get(key, [])
+        """Each item of a paged GET: Confluence v2 (`_links.next`), the Jira search (`nextPageToken`) or another Jira list (`startAt`, `isLast`). The cursor of a page is the query of the next page."""
+
+        def fetch(cursor):
+            current = dict(cursor or query)
+            data = self.call("GET", path, query=current) or {}
+            items = data.get(key, [])
             if (data.get("_links") or {}).get("next"):
-                query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(data["_links"]["next"]).query))
+                following = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(data["_links"]["next"]).query))
             elif data.get("nextPageToken"):
-                query["nextPageToken"] = data["nextPageToken"]
-            elif "startAt" in data and not data.get("isLast", True):
-                query["startAt"] = data["startAt"] + len(data.get(key, []))
+                following = {**current, "nextPageToken": data["nextPageToken"]}
+            elif "startAt" in data and not data.get("isLast", True) and items:
+                following = {**current, "startAt": data["startAt"] + len(items)}
             else:
-                return
+                following = None
+            return items, following and tuple(sorted(following.items()))
+
+        return paged(path, fetch)
 
 
 class State:
@@ -413,6 +433,11 @@ class State:
         self.path = Path(folder).expanduser() / "site.json"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.data = read_json(self.path) if self.path.is_file() else {}
+
+    def assert_ours(self, kind, key, exists):
+        """Stop the load when the site has the project or space `key` and this load did not make it (`made`): the load changes nothing that it did not make."""
+        if exists and kind not in self.data.get("made", []):
+            raise SystemExit(f"the site has a {kind} {key} that this load did not make: the load stops, so that it changes nothing that it did not make")
 
     def save(self):
         temporary = self.path.with_suffix(".tmp")
@@ -429,11 +454,13 @@ def plan(store, out):
     links = store.links()
     all_links = sum(len(issue["fields"].get("issuelinks") or []) for issue in store.issues.values())
     comments = [c for issue in store.issues.values() for c in issue["fields"]["comment"]["comments"]]
-    long_texts = sum(len(issue["fields"].get("description") or "") > PART for issue in store.issues.values()) + sum(len(c.get("body") or "") > PART for c in comments)
-    orphans = sorted(k for k, i in store.issues.items() if (i["fields"].get("parent") or {}).get("key") and i["fields"]["parent"]["key"] not in store.issues)
-    after_t = [k for k, i in store.issues.items() if when(i["fields"]["created"]) > store.t]
-    after_t += [p for p, page in store.pages.items() if when(page["version"]["when"]) > store.t]
-    after_t += [c["id"] for c in comments if when(c["created"]) > store.t]
+    long_texts = sum(len(issue["fields"].get(name) or "") > PART for issue in store.issues.values() for name in ("description", "environment")) + sum(len(c.get("body") or "") > PART for c in comments)
+    parents = {k: (i["fields"].get("parent") or {}).get("key") for k, i in store.issues.items()}
+    orphans = sorted(k for k, parent in parents.items() if parent and parent not in store.issues and store.issues[k]["fields"]["issuetype"]["name"] == "Sub-task")
+    other_children = sorted(k for k, parent in parents.items() if parent and store.issues[k]["fields"]["issuetype"]["name"] != "Sub-task")
+    after_t = [k for k, i in store.issues.items() if parse_store_time(i["fields"]["created"]) > store.t]
+    after_t += [p for p, page in store.pages.items() if parse_store_time(page["version"]["when"]) > store.t]
+    after_t += [c["id"] for c in comments if parse_store_time(c["created"]) > store.t]
     jira_bytes = sum(len((i["fields"].get(f) or "").encode()) for i in store.issues.values() for f in ("summary", "description", "environment")) + sum(len((c.get("body") or "").encode()) for c in comments)
     body_bytes = sum(len(p["body"]["storage"]["value"].encode()) for p in store.pages.values())
     result = {
@@ -450,6 +477,9 @@ def plan(store, out):
             "linkSides": all_links,
             "remoteLinks": sum(len(i.get("remotelinks") or []) for i in store.issues.values()),
             "subtasksWithParentOutsideStore": len(orphans),
+            "otherTypesWithParent": len(other_children),
+            "epicFields": sum(1 for i in store.issues.values() for name, value in i["fields"].items() if name.startswith("customfield_") and value),
+            "attachments": sum(len(i["fields"].get("attachment") or []) for i in store.issues.values()),
             "textsSplit": long_texts,
             "changelogEntries": sum(len((i.get("changelog") or {}).get("histories") or []) for i in store.issues.values()),
             "people": len({(i["fields"].get(f) or {}).get("displayName") for i in store.issues.values() for f in ("reporter", "assignee")} | {(c.get("author") or {}).get("displayName") for c in comments} - {None}),
@@ -473,17 +503,18 @@ def plan(store, out):
     return 0 if not after_t else 1
 
 
-def check(site, store, state):
+def check(site, store, state, allow_other):
     """The account, its time zone and the cloud id go to site.json, with the other content of the site (the search noise of the arm).
 
-    The load never changes or deletes content that it did not make. It
-    refuses a project or a space with the key of the store that it did not
-    make (`made` in site.json).
+    The scoped token of the arm reads the whole site, so the agent reads its
+    other content too: the check stops on other content unless
+    `allow_other` (a site that the bench may share). The load never changes
+    or deletes content that it did not make: it refuses a project or a space
+    with the key of the store that it did not make (`made` in site.json).
     """
     me = site.call("GET", "/rest/api/3/myself")
     tenant = site.call("GET", "/_edge/tenant_info")
     state.data.update(site=site.host, cloudId=tenant["cloudId"], accountId=me["accountId"], timeZone=me.get("timeZone") or "UTC")
-    made = state.data.setdefault("made", [])
     projects = {p["key"]: p["id"] for p in site.pages("/rest/api/3/project/search", {"maxResults": 50}, "values")}
     other = {f"project {key}": sum(1 for _ in site.pages("/rest/api/3/search/jql", {"jql": f"project = {key}", "fields": "key", "maxResults": 100}, "issues")) for key in projects if key != store.project_key}
     confluence = site.call("GET", "/wiki/api/v2/spaces", query={"limit": 1}) is not None
@@ -494,9 +525,10 @@ def check(site, store, state):
     state.data["otherContent"] = other
     state.save()
     print(f"site: account time zone {state.data['timeZone']}; Confluence {'on' if confluence else 'NOT on'} the site; other content (records): {other or 'none'}")
-    taken = [f"project {store.project_key}"] * (store.project_key in projects and "project" not in made) + [f"space {store.space_key}"] * (store.space_key in spaces and "space" not in made)
-    if taken:
-        print(f"the site has {' and '.join(taken)}, which this load did not make: the load stops, so that it changes nothing that it did not make")
+    state.assert_ours("project", store.project_key, store.project_key in projects)
+    state.assert_ours("space", store.space_key, store.space_key in spaces)
+    if other and not allow_other:
+        print("the site has other content, which the agent reads too: give --allow-other-content when the bench may share this site")
         return 1
     return 0
 
@@ -546,8 +578,7 @@ def jira_setup(site, store, state):
         link_names[link_type["name"]] = name
         state.save()
     project = site.call("GET", f"/rest/api/3/project/{store.project_key}")
-    if project is not None and "project" not in state.data.get("made", []):
-        raise SystemExit(f"the site has a project {store.project_key} that this load did not make: it stops (`check`)")
+    state.assert_ours("project", store.project_key, project is not None)
     if project is None:
         schemes = site.call("GET", "/rest/api/3/issuetypescheme", query={"maxResults": 50})["values"]
         scheme = next((s["id"] for s in schemes if s["name"] == "OrgBench issue types"), None) or site.call(
@@ -584,6 +615,12 @@ def jira_setup(site, store, state):
     return 0
 
 
+def update_page(site, cloud_id, title, body):
+    """A new version of a page of the site, with `title` and the storage `body`."""
+    current = site.call("GET", f"/wiki/api/v2/pages/{cloud_id}")
+    site.call("PUT", f"/wiki/api/v2/pages/{cloud_id}", {"id": cloud_id, "status": "current", "title": title, "body": {"representation": "storage", "value": body}, "version": {"number": current["version"]["number"] + 1}})
+
+
 def jira_server_id(site):
     """The id of the Jira of the site in a Jira macro of Confluence, or None (a macro with no id uses the Jira of the site)."""
     servers = site.call("GET", "/wiki/rest/jiraanywhere/1.0/servers")
@@ -593,8 +630,7 @@ def jira_server_id(site):
 def confluence(site, store, state):
     """The space and its pages, each parent before its children, with their labels. Pages whose links name a page that came later get a second version."""
     space = next(iter(site.pages("/wiki/api/v2/spaces", {"keys": store.space_key}, "results")), None)
-    if space is not None and "space" not in state.data.get("made", []):
-        raise SystemExit(f"the site has a space {store.space_key} that this load did not make: it stops (`check`)")
+    state.assert_ours("space", store.space_key, space is not None)
     if space is None:
         description = {"value": store.space["description"]["plain"]["value"], "representation": "plain"}
         space = site.call("POST", "/wiki/api/v2/spaces", {"key": store.space_key, "name": store.space["name"], "description": description})
@@ -614,15 +650,13 @@ def confluence(site, store, state):
         with lock:
             known = dict(pages)
         body, missing = page_body(page, site.host, store, known, server_id)
-        content = {"representation": "storage", "value": body}
         if page_id == home and space.get("homepageId"):
             # The homepage of the store is the homepage of the new space.
-            current = site.call("GET", f"/wiki/api/v2/pages/{space['homepageId']}")
-            site.call("PUT", f"/wiki/api/v2/pages/{space['homepageId']}", {"id": space["homepageId"], "status": "current", "title": page["title"], "body": content, "version": {"number": current["version"]["number"] + 1}})
             cloud = str(space["homepageId"])
+            update_page(site, cloud, page["title"], body)
         else:
             parent = store.parent(page_id)
-            request = {"spaceId": space["id"], "status": "current", "title": page["title"], "body": content}
+            request = {"spaceId": space["id"], "status": "current", "title": page["title"], "body": {"representation": "storage", "value": body}}
             if parent:
                 request["parentId"] = known[parent]
             try:
@@ -650,10 +684,8 @@ def confluence(site, store, state):
                     later.append(page_id)
                 state.save()
     for page_id in list(later):
-        body, missing = page_body(store.pages[page_id], site.host, store, pages, server_id)
-        cloud = pages[page_id]
-        current = site.call("GET", f"/wiki/api/v2/pages/{cloud}")
-        site.call("PUT", f"/wiki/api/v2/pages/{cloud}", {"id": cloud, "status": "current", "title": store.pages[page_id]["title"], "body": {"representation": "storage", "value": body}, "version": {"number": current["version"]["number"] + 1}})
+        body, _ = page_body(store.pages[page_id], site.host, store, pages, server_id)
+        update_page(site, pages[page_id], store.pages[page_id]["title"], body)
         later.remove(page_id)
         state.save()
     clashes = set(pages.values()) & set(store.pages)
@@ -664,11 +696,13 @@ def confluence(site, store, state):
 def jira_csv(store, state, out):
     """DIR/jira-N.csv: each issue of the store as one row of the admin CSV import, in the files of `csv_files`, with the field map in DIR/jira-import.md. No network.
 
-    A link to a page with a Cloud id (the pages loaded first) names the id,
-    and a link to another page names its title (`rewrite_links`).
+    It needs the Cloud id of each page (`confluence` first): a link to a
+    page names its Cloud id (`rewrite_links`).
     """
+    if len(state.data.get("pages", {})) < len(store.pages):
+        raise SystemExit("load the pages first (`confluence`): a link of an issue to a page names the Cloud id of the page")
     zone = zoneinfo.ZoneInfo(state.data["timeZone"])
-    rows = {key: issue_row(store.issues[key], store, state.data["site"], state.data.get("pages", {}), state.data["accountId"], zone) for key in store.issues}
+    rows = {key: issue_row(store.issues[key], store, state.data["site"], state.data["pages"], state.data["accountId"], zone) for key in store.issues}
     widths = {name: max(len(row[name]) for row in rows.values()) or 1 for name in REPEATED}
     out = Path(out).expanduser()
     files = csv_files(store)
@@ -700,63 +734,78 @@ def jira_csv(store, state, out):
 
 
 def jira_after(site, store, state):
-    """After the CSV import: the check of each issue (key, summary, type, status, resolution, created), the issue links and the remote links of the store."""
+    """After the CSV import: the check of each issue (key, type, summary, status, resolution, created; the comments of a sample), the issue links and the remote links of the store.
+
+    The CSV import gives each issue the time of the import as its `updated`
+    time, and so does each link of this step: Cloud cannot set it (README.md,
+    the fidelity gaps).
+    """
     found, ids = {}, {}
-    token = None
-    while True:
-        body = {"jql": f"project = {store.project_key} ORDER BY key ASC", "fields": ["summary", "issuetype", "status", "resolution", "created"], "maxResults": 100}
-        if token:
-            body["nextPageToken"] = token
-        data = site.call("POST", "/rest/api/3/search/jql", body)
-        for issue in data["issues"]:
-            found[issue["key"]], ids[issue["id"]] = issue["fields"], issue["key"]
-        token = data.get("nextPageToken")
-        if not token:
-            break
+    query = {"jql": f"project = {store.project_key} ORDER BY key ASC", "fields": "summary,issuetype,status,resolution,created", "maxResults": 100}
+    for issue in site.pages("/rest/api/3/search/jql", query, "issues"):
+        found[issue["key"]], ids[issue["id"]] = issue["fields"], issue["key"]
     state.data["issues"] = ids
     state.save()
+    zone = zoneinfo.ZoneInfo(state.data["timeZone"])
+    rows = {key: issue_row(issue, store, site.host, state.data["pages"], "-", zone) for key, issue in store.issues.items()}
     problems = collections.Counter()
     for key, issue in store.issues.items():
         fields, cloud = issue["fields"], found.get(key)
         if cloud is None:
             problems["missing"] += 1
             continue
+        problems["type"] += cloud["issuetype"]["name"] != rows[key]["Issue Type"]
         problems["summary"] += cloud["summary"].strip() != fields["summary"].strip()
         problems["status"] += cloud["status"]["name"] != fields["status"]["name"]
         problems["resolution"] += (cloud.get("resolution") or {}).get("name") != (fields.get("resolution") or {}).get("name")
-        problems["created"] += abs((when(cloud["created"]) - when(fields["created"])).total_seconds()) > 60
+        problems["created"] += abs((parse_store_time(cloud["created"]) - parse_store_time(fields["created"])).total_seconds()) > 60
     problems["extra"] = len(set(found) - set(store.issues))
-    done = set(state.data.setdefault("links", []))
-    orientation = state.data.get("linkOrientation")
-    for link_id, link_type, inward, outward in store.links():
-        if link_id in done:
-            continue
-        # The issue that holds the outward side in the store is `inward` here
-        # (its link names the other issue as `outwardIssue`). The REST API
-        # names the two sides the other way for some types, so the first link
+    # The comments of a sample of issues: as many as the CSV rows gave.
+    for key in sorted(store.issues)[:: max(1, len(store.issues) // 40)]:
+        problems["comments"] += (site.call("GET", f"/rest/api/3/issue/{key}/comment", query={"maxResults": 1}) or {}).get("total") != len(rows[key]["Comment"])
+    lock = threading.Lock()
+
+    def link(item):
+        """One issue link. The issue that holds the outward side in the store is `inward` here (its link names the other issue as `outwardIssue`)."""
+        link_id, link_type, inward, outward = item
+        pair = (inward, outward) if state.data["linkOrientation"] != "swapped" else (outward, inward)
+        site.call("POST", "/rest/api/3/issueLink", {"type": {"name": state.data["linkTypes"][link_type["name"]]}, "inwardIssue": {"key": pair[0]}, "outwardIssue": {"key": pair[1]}})
+        with lock:
+            state.data["links"].append(link_id)
+
+    todo = [item for item in store.links() if item[0] not in set(state.data.setdefault("links", []))]
+    if todo and "linkOrientation" not in state.data:
+        # The REST API can name the two sides the other way: the first link
         # is read back once to find the orientation.
-        pair = (inward, outward) if orientation != "swapped" else (outward, inward)
+        link_id, link_type, inward, outward = todo.pop(0)
         type_name = state.data["linkTypes"][link_type["name"]]
-        site.call("POST", "/rest/api/3/issueLink", {"type": {"name": type_name}, "inwardIssue": {"key": pair[0]}, "outwardIssue": {"key": pair[1]}})
-        if orientation is None:
-            links = site.call("GET", f"/rest/api/3/issue/{inward}", query={"fields": "issuelinks"})["fields"]["issuelinks"]
-            orientation = "same" if any((link.get("outwardIssue") or {}).get("key") == outward for link in links) else "swapped"
-            state.data["linkOrientation"] = orientation
-            if orientation == "swapped":
-                link = next(link for link in links if (link.get("inwardIssue") or {}).get("key") == outward)
-                site.call("DELETE", f"/rest/api/3/issueLink/{link['id']}")
-                site.call("POST", "/rest/api/3/issueLink", {"type": {"name": type_name}, "inwardIssue": {"key": outward}, "outwardIssue": {"key": inward}})
+        site.call("POST", "/rest/api/3/issueLink", {"type": {"name": type_name}, "inwardIssue": {"key": inward}, "outwardIssue": {"key": outward}})
+        links = site.call("GET", f"/rest/api/3/issue/{inward}", query={"fields": "issuelinks"})["fields"]["issuelinks"]
+        orientation = "same" if any((other.get("outwardIssue") or {}).get("key") == outward for other in links) else "swapped"
+        if orientation == "swapped":
+            wrong = next(other for other in links if (other.get("inwardIssue") or {}).get("key") == outward)
+            site.call("DELETE", f"/rest/api/3/issueLink/{wrong['id']}")
+            site.call("POST", "/rest/api/3/issueLink", {"type": {"name": type_name}, "inwardIssue": {"key": outward}, "outwardIssue": {"key": inward}})
+        state.data["linkOrientation"] = orientation
         state.data["links"].append(link_id)
         state.save()
+
+    def remote(item):
+        key, remote_link = item
+        url, _ = rewrite_links(remote_link["object"]["url"], site.host, store, state.data["pages"])
+        site.call("POST", f"/rest/api/3/issue/{key}/remotelink", {"object": {"url": url, "title": remote_link["object"].get("title") or url}})
+        with lock:
+            state.data["remoteLinks"].append(str(remote_link["id"]))
+
     remote_done = set(state.data.setdefault("remoteLinks", []))
-    for key, issue in store.issues.items():
-        for remote in issue.get("remotelinks") or []:
-            if str(remote["id"]) in remote_done:
-                continue
-            url, _ = rewrite_links(remote["object"]["url"], site.host, store, state.data["pages"])
-            site.call("POST", f"/rest/api/3/issue/{key}/remotelink", {"object": {"url": url, "title": remote["object"].get("title") or url}})
-            state.data["remoteLinks"].append(str(remote["id"]))
-            state.save()
+    remotes = [(key, r) for key, issue in store.issues.items() for r in issue.get("remotelinks") or [] if str(r["id"]) not in remote_done]
+    # Four at a time; the state is saved after each 20 calls.
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for count, _ in enumerate(pool.map(lambda job: job[0](job[1]), [(link, item) for item in todo] + [(remote, item) for item in remotes]), 1):
+            if count % 20 == 0:
+                with lock:
+                    state.save()
+    state.save()
     print(f"issues: {len(found)} on the site, {len(store.issues)} in the store; problems {dict(+problems) or 'none'}; {len(state.data['links'])} issue links, {len(state.data['remoteLinks'])} remote links")
     return 0 if not +problems else 1
 
@@ -798,13 +847,11 @@ class Mcp:
         return result
 
     def tools(self):
-        tools, cursor = [], None
-        while True:
+        def fetch(cursor):
             result = self.send("tools/list", {"cursor": cursor} if cursor else {})
-            tools += result.get("tools", [])
-            cursor = result.get("nextCursor")
-            if not cursor:
-                return tools
+            return result.get("tools", []), result.get("nextCursor") or None
+
+        return list(paged("tools/list", fetch))
 
     def call(self, name, arguments):
         result = self.send("tools/call", {"name": name, "arguments": arguments})
@@ -823,16 +870,27 @@ def search_arguments(tool, query, cloud_id):
 
 
 def probe(state, store, env, url, page_id, issue_key):
-    """The server lists its tools, and its `search` finds a known page and a known issue (the Rovo index is ready)."""
-    client = Mcp(url, basic(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"]))
+    """The server lists its tools, it refuses a write (the token has read scopes only), and its `search` finds a known page and a known issue (the Rovo index is ready).
+
+    The tool list of the server also has its write tools. The proof of the
+    read scopes is a page in a space that does not exist (id 0): the server
+    refuses it for the scopes with a tool error, inside an HTTP 200 answer.
+    A token with a write scope would make no page either. `run.py` runs the
+    arm only after this proof (`writeRefused` in site.json).
+    """
+    client = Mcp(url, basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"]))
     info = client.start()
     tools = client.tools()
     state.data["tools"] = sorted(tool["name"] for tool in tools)
-    state.save()
     print(f"server {info.get('serverInfo', {}).get('name')}: {len(tools)} tools: {', '.join(state.data['tools'])}")
+    write = {"cloudId": state.data.get("cloudId", ""), "parent": {"spaceId": "0"}, "contentType": "page", "title": "OrgBench scope check", "body": {"representation": "storage", "value": "<p>scope check</p>"}}
+    text, error = client.call("createConfluenceContent", write) if "createConfluenceContent" in state.data["tools"] else ("no write tool", True)
+    state.data["writeRefused"] = error and ("Insufficient scopes" in text or text == "no write tool")
+    state.save()
+    print(f"a write is refused: {'yes' if state.data['writeRefused'] else 'NO'} ({text[:200]})")
     search = next((tool for tool in tools if tool["name"] == "search"), None)
-    if search is None:
-        print("the server has no tool `search`")
+    if search is None or not state.data["writeRefused"]:
+        print("the server has no tool `search`" if search is None else "the token can write: the arm needs a token with read scopes only")
         return 1
     page = store.pages[page_id]
     cloud_page = state.data.get("pages", {}).get(page_id, "")
@@ -855,9 +913,10 @@ def main(argv=None):
     parser.add_argument("--store", default="~/.cache/ctxpipe-bench/flink/store", help="the vendor-JSON store of the twin")
     parser.add_argument("--out", default="~/.cache/ctxpipe-bench/flink/rovo", help="the folder of site.json, the CSV file and the plan (private: it names the site)")
     parser.add_argument("--env", default=str(ENV), help="the env file of the site and the tokens (mode 600)")
-    parser.add_argument("--url", default=MCP_URL, help="probe: the MCP server")
+    parser.add_argument("--url", default=read_json(Path(__file__).parent / "arms.json")["arms"]["tools-rovo"]["rovo"], help="probe: the MCP server (default: `rovo` of the arm in arms.json)")
     parser.add_argument("--page", default="298781093", help="probe: a page id of the store that search must find")
     parser.add_argument("--issue", default="FLINK-25421", help="probe: an issue key of the store that search must find")
+    parser.add_argument("--allow-other-content", action="store_true", help="check: the site may hold other content (the agent reads it too: search noise)")
     args = parser.parse_args(argv)
     store = Store(args.store)
     if args.step == "plan":
@@ -871,7 +930,7 @@ def main(argv=None):
     site = Site(env)
     if args.step != "check" and state.data.get("site") != site.host:
         raise SystemExit("run `check` first: site.json names no site, or another site")
-    step = {"check": lambda: check(site, store, state), "jira-setup": lambda: jira_setup(site, store, state), "confluence": lambda: confluence(site, store, state), "jira-after": lambda: jira_after(site, store, state)}
+    step = {"check": lambda: check(site, store, state, args.allow_other_content), "jira-setup": lambda: jira_setup(site, store, state), "confluence": lambda: confluence(site, store, state), "jira-after": lambda: jira_after(site, store, state)}
     return step[args.step]()
 
 

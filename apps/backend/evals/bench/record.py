@@ -614,7 +614,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
     gateway = read_json(out / "gateway" / run_id / "spend.json")
-    proxy = read_json(out / "mcp" / run_id / "calls.json") if mcp or rovo else {}
+    # The CTX arm and the arm tools-rovo reach their server through the MCP proxy.
+    proxied = mcp or rovo is not None
+    proxy = read_json(out / "mcp" / run_id / "calls.json") if proxied else {}
     # The arm tools: the requests that the source twin answered (source_twin.py).
     twin = read_json(out / "sources" / run_id / "calls.json") if sources else {}
     # Each tool call that the server answered has a span, except a call with
@@ -625,7 +627,10 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         server = server_spans(run_id, env=telemetry_env, started=started, ended=ended, expected_calls=expected_spans)
     statuses = proxy.get("statuses", {})
     mcp_calls = sum(n for name, n in tools.items() if name.startswith("mcp__"))
-    refusal = server_refusal(proxy, mcp_calls) if mcp or rovo else None
+    # The proxy of the arm tools-rovo serves only the Atlassian tools: a call
+    # of the GitHub twin is no call of that server.
+    server_calls = sum(n for name, n in tools.items() if name.startswith("mcp__atlassian__")) if rovo is not None else mcp_calls
+    refusal = server_refusal(proxy, server_calls) if proxied else None
     # The hosted Atlassian server of the arm tools-rovo is the vendor's, as a
     # Cloud team gets it: its 5xx, timeouts and tool errors stay in the record
     # (`proxy`, `mcpErrors`), but they are no error of the arm's own service.

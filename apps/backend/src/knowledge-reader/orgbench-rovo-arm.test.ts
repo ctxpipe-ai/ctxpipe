@@ -1,5 +1,6 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -54,7 +55,7 @@ const LINK_TYPE = {
   outward: "relates to",
 }
 
-/** A store with three issues and two pages, in the shapes of the Flink store. */
+/** A store with four issues and two pages, in the shapes of the Flink store. */
 function smallStore() {
   const root = mkdtempSync(join(tmpdir(), "orgbench-rovo-store-"))
   const issue = (key: string, id: string, fields: object) => ({
@@ -151,6 +152,13 @@ function smallStore() {
       ],
     }),
   )
+  write(
+    join(issues, "FLINK-4.json"),
+    issue("FLINK-4", "104", {
+      // Not a sub-task, with a parent: it keeps its type, not the parent.
+      parent: { key: "FLINK-997" },
+    }),
+  )
   const page = (
     id: string,
     title: string,
@@ -213,7 +221,7 @@ store = rovo_load.Store(sys.argv[2])
 zone = zoneinfo.ZoneInfo("Australia/Melbourne")
 rows = {k: rovo_load.issue_row(store.issues[k], store, "${SITE}", {"9002": "65602"}, "acc-1", zone) for k in store.issues}
 widths = {name: max(len(r[name]) for r in rows.values()) or 1 for name in rovo_load.REPEATED}
-files = rovo_load.csv_files(store, size=2, first=("subtask",))
+files = rovo_load.csv_files(store, size=2)
 header = rovo_load.write_csv([rows[k] for k in files[0]], Path(sys.argv[2]) / "jira-1.csv", widths)
 read = list(csv.reader(open(Path(sys.argv[2]) / "jira-1.csv", encoding="utf-8")))
 print(json.dumps({"rows": rows, "files": files, "header": header, "read": read, "links": store.links()}))`,
@@ -251,6 +259,7 @@ print(json.dumps({"rows": rows, "files": files, "header": header, "read": read, 
     // A sub-task whose parent is not in the store is a Task, and its text
     // names the parent; a long description goes on in a comment.
     expect(rows["FLINK-3"]["Issue Type"]).toBe("Task")
+    expect(rows["FLINK-3"]["Parent Id"]).toBe("")
     expect(rows["FLINK-3"].Description).toMatch(
       /^Sub-task of FLINK-998 \(not on this site\)\.\n\nReporter: Ada Example\.\n\nword /,
     )
@@ -260,12 +269,20 @@ print(json.dumps({"rows": rows, "files": files, "header": header, "read": read, 
         /^2026-01-02 21:00:00;acc-1;Description, part 2 of 2\.\n\nword /,
       ),
     ])
-    // A parent and its sub-tasks are in one file; the first file holds the
-    // cases that a person checks first.
-    expect(files).toEqual([["FLINK-1", "FLINK-2"], ["FLINK-3"]])
+    // An issue of another type keeps its type; only its text names the
+    // parent, as only a sub-task can have a parent on the site.
+    expect(rows["FLINK-4"]).toMatchObject({
+      "Issue Type": "Improvement",
+      "Parent Id": "",
+      Description:
+        "Parent: FLINK-997 (not on this site).\n\nReporter: Ada Example.",
+    })
+    // A parent and its sub-tasks are in one file; the first file holds one
+    // family of each case that a person checks first.
+    expect(files).toEqual([["FLINK-1", "FLINK-2", "FLINK-3"], ["FLINK-4"]])
     expect(header.filter((name: string) => name === "Comment")).toHaveLength(1)
     expect(read[0]).toEqual(header)
-    expect(read).toHaveLength(3)
+    expect(read).toHaveLength(4)
     // Link 501 is in the store once; 502 names an issue outside it.
     expect(links).toEqual([["501", LINK_TYPE, "FLINK-1", "FLINK-3"]])
   })
@@ -279,8 +296,7 @@ store = rovo_load.Store(sys.argv[2])
 home = rovo_load.page_body(store.pages["9001"], "${SITE}", store, {}, "srv-1")
 design = rovo_load.page_body(store.pages["9002"], "${SITE}", store, {"9001": "65601"}, "srv-1")
 plain = rovo_load.page_body(store.pages["9002"], "${SITE}", store, {"9001": "65601"}, None)
-title = rovo_load.rewrite_links("https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=9002#Motivation", "${SITE}", store, {}, by_title=True)
-print(json.dumps({"order": store.page_order(), "parent": store.parent("9002"), "home": [home[0], sorted(home[1])], "design": design[0], "plain": plain[0], "title": title[0]}))`,
+print(json.dumps({"order": store.page_order(), "parent": store.parent("9002"), "home": [home[0], sorted(home[1])], "design": design[0], "plain": plain[0]}))`,
         store,
       ),
     )
@@ -303,10 +319,6 @@ print(json.dumps({"order": store.page_order(), "parent": store.parent("9002"), "
     )
     expect(result.plain).toContain(
       '<ac:structured-macro ac:name="jira" ac:schema-version="1"><ac:parameter ac:name="key">FLINK-2</ac:parameter></ac:structured-macro>',
-    )
-    // Before the pages exist, the Jira import names a page by its title.
-    expect(result.title).toBe(
-      `https://${SITE}/wiki/display/FLINK/FLIP-1%3A+Design#Motivation`,
     )
   })
 })
@@ -365,7 +377,7 @@ from types import SimpleNamespace
 config = json.load(open(run.BENCH / "arms.json"))
 twin = dict(config["twins"]["flink-v1"], store=sys.argv[2])
 arm = config["arms"]["tools-rovo"]
-args = SimpleNamespace(out=Path(sys.argv[3]), rovo={"auth": "Basic c2NvcGVkLXRva2Vu", "site": {}}, rovo_url=None)
+args = SimpleNamespace(out=Path(sys.argv[3]), rovo={"auth": "Basic c2NvcGVkLXRva2Vu", "site": {}, "view": run.store_view(Path(sys.argv[2]))}, rovo_url=None)
 model = config["models"]["sonnet"]
 task = run.BENCH / "tasks" / "flink-v1" / "flink-t5-jira-flink-40708"
 job = run.job_config(args, config, twin, "tools-rovo", arm, model, task, "r1", Path("/corpus/view"))
@@ -427,11 +439,15 @@ print(json.dumps({
   })
 })
 
-/** A trial of the arm tools-rovo in `out`: one Atlassian call with a tool error, and the answer of `facts`. */
-function rovoTrial(out: string, proxy: object) {
+/** A trial of the arm tools-rovo in `out`: one MCP call (`tool`) with a tool error, and the answer of `facts`. */
+function rovoTrial(
+  out: string,
+  proxy: object,
+  tool = "mcp__atlassian__search",
+) {
   const trial = join(out, "jobs", "r1", "trial")
   const events = [
-    { type: "system", subtype: "init", tools: ["mcp__atlassian__search"] },
+    { type: "system", subtype: "init", tools: [tool] },
     {
       type: "assistant",
       message: {
@@ -439,7 +455,7 @@ function rovoTrial(out: string, proxy: object) {
           {
             type: "tool_use",
             id: "t1",
-            name: "mcp__atlassian__search",
+            name: tool,
             input: { query: "PTF" },
           },
         ],
@@ -476,20 +492,40 @@ function rovoTrial(out: string, proxy: object) {
   })
 }
 
-const recordRovoRun = (out: string) =>
-  JSON.parse(
+/**
+ * Records the trial of `out`. The judge panel calls models through `bun`
+ * (`record.panel_judgment`): a stand-in `bun` on the PATH keeps the answer
+ * that the judge gets and gives a panel.
+ */
+function recordRovoRun(out: string) {
+  const bin = join(out, "bin")
+  write(
+    join(bin, "bun"),
+    `#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --answer) cp "$2" "${out}/judged.md" ;;
+    --out) printf '%s' '{"reward": 0.6, "claims": [1], "citation": 0.5, "spentUsd": 0}' > "$2" ;;
+  esac
+  shift
+done
+`,
+  )
+  chmodSync(join(bin, "bun"), 0o755)
+  return JSON.parse(
     python(
-      `import record
+      `import os, record
 from pathlib import Path
-seen = []
-# The judge panel calls models through bun: the test keeps the answer that it gets.
-record.panel_judgment = lambda task_dir, facts: (seen.append(facts["answer"]), {"reward": 0.6, "claims": [1], "citation": 0.5, "spentUsd": 0})[1]
+os.environ.update(PATH=sys.argv[4] + os.pathsep + os.environ["PATH"], ANTHROPIC_AUTH_TOKEN="model-key")
 run = record.record_run(out=Path(sys.argv[2]), run_id="r1", model="sonnet", arm="tools-rovo", task="flink-t5-jira-flink-40708", trial=1, attempt=1, repos=12, cap_usd=1, mcp=False, started=0, ended=1, telemetry_env="production", task_dir=record.Path(sys.argv[3]), snapshot={}, sources=True, rovo={"site": "${SITE}", "pages": {"298781093": "65601"}})
-print(json.dumps({"run": {k: run[k] for k in ("score", "errorClass", "ownServiceErrors", "mcpErrors", "valid", "invalidReasons", "proxy")}, "seen": seen}))`,
+judged = Path(sys.argv[2]) / "judged.md"
+print(json.dumps({"run": {k: run[k] for k in ("score", "errorClass", "ownServiceErrors", "mcpErrors", "valid", "invalidReasons", "proxy")}, "seen": [judged.read_text()] if judged.is_file() else []}))`,
       out,
       join(BENCH, "tasks", "flink-v1", "flink-t5-jira-flink-40708"),
+      bin,
     ),
   )
+}
 
 describe("the recorder of the arm tools-rovo", () => {
   it("keeps the errors of the hosted server in the record, not as own-service errors, and gives the judge the Apache forms", () => {
@@ -516,6 +552,19 @@ describe("the recorder of the arm tools-rovo", () => {
     expect(run.errorClass).toBe("refused")
     expect(run.valid).toBe(false)
     expect(run.score).toBeNull()
+  })
+
+  it("marks a run invalid when the proxy never reached the server, also when the agent used the GitHub twin", () => {
+    const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-record-"))
+    rovoTrial(
+      out,
+      { statuses: {}, connectionErrors: 3 },
+      "mcp__github__get_file_contents",
+    )
+    const { run, seen } = recordRovoRun(out)
+    expect(run.errorClass).toBe("refused")
+    expect(run.valid).toBe(false)
+    expect(seen).toEqual([])
   })
 })
 
@@ -641,8 +690,12 @@ describe("the MCP proxy", () => {
 })
 
 describe("the probe of the hosted server", () => {
-  /** A stand-in of the MCP server: a session, two pages of tools, and a search that finds `hits`. */
-  async function probe(hits: string) {
+  /**
+   * A stand-in of the MCP server: a session, two pages of tools (or the same
+   * cursor again with `loop`), a write tool that the scopes refuse (or not,
+   * with `writes`), and a search that finds `hits`.
+   */
+  async function probe(hits: string, { writes = false, loop = false } = {}) {
     const store = smallStore()
     const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-probe-"))
     write(join(out, "site.json"), {
@@ -674,32 +727,51 @@ describe("the probe of the hosted server", () => {
         }
         const results: Record<string, object> = {
           initialize: { serverInfo: { name: "stand-in" }, capabilities: {} },
-          "tools/list": message.params?.cursor
-            ? { tools: [{ name: "getConfluencePage" }] }
-            : {
-                tools: [
-                  {
-                    name: "search",
-                    inputSchema: {
-                      type: "object",
-                      properties: {
-                        cloudId: { type: "string" },
-                        query: { type: "string" },
+          "tools/list":
+            message.params?.cursor && !loop
+              ? {
+                  tools: [
+                    { name: "getConfluencePage" },
+                    { name: "createConfluenceContent" },
+                  ],
+                }
+              : {
+                  tools: [
+                    {
+                      name: "search",
+                      inputSchema: {
+                        type: "object",
+                        properties: {
+                          cloudId: { type: "string" },
+                          query: { type: "string" },
+                        },
+                        required: ["cloudId", "query"],
                       },
-                      required: ["cloudId", "query"],
                     },
-                  },
-                ],
-                nextCursor: "2",
-              },
-          "tools/call": {
-            content: [
-              {
-                type: "text",
-                text: `${message.params?.arguments?.cloudId} ${message.params?.arguments?.query}: ${hits}`,
-              },
-            ],
-          },
+                  ],
+                  nextCursor: "2",
+                },
+          "tools/call":
+            message.params?.name === "createConfluenceContent"
+              ? writes
+                ? { content: [{ type: "text", text: '{"id": "1"}' }] }
+                : {
+                    isError: true,
+                    content: [
+                      {
+                        type: "text",
+                        text: '{"error":true,"message":"Insufficient scopes for \\"createConfluenceContent\\".","statusCode":403}',
+                      },
+                    ],
+                  }
+              : {
+                  content: [
+                    {
+                      type: "text",
+                      text: `${message.params?.arguments?.cloudId} ${message.params?.arguments?.query}: ${hits}`,
+                    },
+                  ],
+                },
         }
         // The server answers in server-sent events, and names the session.
         response.writeHead(200, {
@@ -741,17 +813,22 @@ describe("the probe of the hosted server", () => {
         }),
       )
       const site = JSON.parse(readFileSync(join(out, "site.json"), "utf8"))
-      return { stdout, exitCode, calls, tools: site.tools }
+      return { stdout, exitCode, calls, site }
     } finally {
       server.close()
     }
   }
 
-  it("finds a known page and a known issue when the index is ready", async () => {
+  it("finds a known page and a known issue when the index is ready, and proves that a write is refused", async () => {
     const result = await probe("page 65602 and FLINK-1")
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("search finds issue FLINK-1: yes")
-    expect(result.tools).toEqual(["getConfluencePage", "search"])
+    expect(result.site.tools).toEqual([
+      "createConfluenceContent",
+      "getConfluencePage",
+      "search",
+    ])
+    expect(result.site.writeRefused).toBe(true)
     expect(result.calls).toEqual([
       "initialize - true",
       "notifications/initialized s1 true",
@@ -759,7 +836,23 @@ describe("the probe of the hosted server", () => {
       "tools/list s1 true",
       "tools/call s1 true",
       "tools/call s1 true",
+      "tools/call s1 true",
     ])
+  })
+
+  it("fails when the token can write", async () => {
+    const result = await probe("page 65602 and FLINK-1", { writes: true })
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain("a write is refused: NO")
+    expect(result.site.writeRefused).toBe(false)
+  })
+
+  it("stops when the server sends a cursor of its tool list again", async () => {
+    const result = await probe("page 65602 and FLINK-1", { loop: true })
+    expect(result.exitCode).toBe(1)
+    expect(result.calls.filter((c) => c.startsWith("tools/list"))).toHaveLength(
+      2,
+    )
   })
 
   it("fails when search does not find them yet", async () => {
@@ -783,10 +876,13 @@ describe("the plan of the load", () => {
     expect(plan).toMatchObject({
       recordsAfterT: 0,
       jira: {
-        issues: 3,
+        issues: 4,
         linksInStore: 1,
         linkSidesOutsideStore: 1,
         subtasksWithParentOutsideStore: 1,
+        otherTypesWithParent: 1,
+        epicFields: 0,
+        attachments: 0,
         textsSplit: 1,
       },
       confluence: { pages: 2, jiraMacros: 1 },
