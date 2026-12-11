@@ -1,6 +1,6 @@
 # ADR-082: Agent sandboxes in Nitro isolated sandboxes
 
-**Status:** Proposed (2026-12-11) | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
+**Status:** Accepted 2026-12-12 | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
 
 Ticket: [CTX-2076](https://linear.app/ctxpipe/issue/CTX-2076).
 
@@ -258,6 +258,8 @@ In the release test of the hosted runtime, each with its control:
 ## Cost
 
 **At today's use, this shape costs about $133 a month, against $41 for AgentCore (3.2 times). With a pool of 1, 16% of the claims wait, about 19 s on average.**
+
+The m8g.large floor is in the plan of ADR-081 either way (the CTO keeps one small instance that is always on, and no index run fits on it). So against that plan, the move adds about $59 a month, about $18 more than AgentCore today.
 
 The basis:
 
