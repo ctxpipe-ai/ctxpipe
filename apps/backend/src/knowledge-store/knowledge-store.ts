@@ -3005,7 +3005,7 @@ const missingDocument = (
 })
 
 /**
- * `items` in batches for parallel queries. The neighbors of a hub document
+ * `tuples` in batches for parallel queries. The neighbors of a hub document
  * can be thousands of refs, and ClickHouse refuses a query parameter of more
  * than 128 KiB (`http_max_field_value_size`). Thus each batch has at most
  * 64 KiB of tuples (CTX-1688), by the length of the escaped and URL-encoded
