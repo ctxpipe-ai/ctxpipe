@@ -738,3 +738,9 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** tooling
 - **Date:** 2026-12-11
 - **Source:** CTX-1912: on 2026-12-08, the end of an agent session killed the OrgBench gold replay loop and its local store twin, both started with `nohup … &`, with no log line; the restart with a double fork and `setsid()` ran to the end. Lead request to record the rule for each bench agent.
+
+### Release notes and self-host docs never present OpenRouter as the default or recommended model provider; describe the model settings of each provider in neutral words
+- **Rule:** This rule applies to a changeset, the release notes, and each self-hosting docs page. Do not call OpenRouter the default, the recommended, or the usual model provider. Do not use it as the example provider ("for example Jev on OpenRouter"). Hosted ctxpipe uses OpenRouter. A self-hoster picks the provider and the model: Amazon Bedrock, an OpenAI-compatible endpoint, Gemini for the decision model, or OpenRouter. Describe each one in the same neutral words. Some true facts apply only to OpenRouter, for example a rule for a `baseUrl` on `openrouter.ai`, the zero data retention routing, or `MODEL_PROVIDER_ALLOWLIST`. For such a fact, name OpenRouter plainly as the condition ("when the `baseUrl` is on OpenRouter, …"), not as a default or a suggestion. This rule is about text. It does not change the code defaults of the model settings (see the rule on the default model tiers).
+- **Category:** docs
+- **Date:** 2026-12-11
+- **Source:** CTO, review of the 4.0.0 release notes of `@ctxpipe/aws-cdk` (CTX-1747): the highlights said "By default, this model is Jev on OpenRouter".

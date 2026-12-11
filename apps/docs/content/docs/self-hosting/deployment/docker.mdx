@@ -25,9 +25,16 @@ CODESEARCH_TOKEN_PRIVATE_KEY="<Ed25519 private key, one line>"
 CODESEARCH_TOKEN_PUBLIC_KEYS="<its public key, one line>"
 AUTH_BASE_URL=https://ctx.example.com
 CTXPIPE_PUBLIC_APP_URL=https://ctx.example.com
-MODEL_PROVIDER=openrouter
-MODEL_PROVIDER_API_KEY=<model-provider-key>
+MODEL_PROVIDER=<openai-like | bedrock | openrouter>
+MODEL_PROVIDER_URL=<base URL of your provider>
+MODEL_PROVIDER_API_KEY=<key of your model provider>
 ```
+
+Pick the model provider, its models, and the decision model of the knowledge
+plane: see [Choose the providers](/docs/self-hosting/models#choose-the-providers).
+Set `MODEL_PROVIDER_URL` for `openai-like`: without it, `openai-like` calls
+`https://openrouter.ai/api/v1`. `bedrock` needs no URL and no key. `azure` has
+no models for the knowledge plane, so no Workspace becomes ready with it.
 
 Make the key pair of the codesearch tokens. The backend and the worker sign
 with the private key. codesearch gets only the public key. These commands

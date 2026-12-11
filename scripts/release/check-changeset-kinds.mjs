@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
-import { groups, parseKind } from "./changelog.mjs"
+import { groups, parseKind, releaseKind } from "./changelog.mjs"
 
 // The problem of one changeset file, or null when it is valid.
 export function changesetProblem(text) {
@@ -18,7 +18,7 @@ export function changesetProblem(text) {
   // The summary starts after the end of the `---` line and one blank line.
   if (parseKind(text.slice(match[0].length).replace(/^\r?\n(\r?\n)?/, ""))) return null
   const tags = groups.map(([kind]) => `"${kind}: "`).join(", ")
-  return `names a package but has no kind. Start the summary with one of ${tags} (add "!" before the colon for a breaking change)`
+  return `names a package but has no kind. Start the summary with one of ${tags} (add "!" before the colon for a breaking change), or "${releaseKind}: " for the announcement of a release`
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

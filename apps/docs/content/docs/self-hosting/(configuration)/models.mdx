@@ -18,38 +18,48 @@ If you do not set **`MODEL_PROVIDER`**, it defaults to **`openai-like`**. A call
 
 For Vertex and other gateways that expect Bearer and a base URL, use **`openai-like`**. If you route through OpenRouter, use **`openrouter`**.
 
-## Recommended setups
+## Choose the providers
 
-| Deployment path | Chat, embeddings, and images | Decision model of the knowledge plane |
-| --- | --- | --- |
-| AWS CDK | Bedrock, with the task role of the services (`modelProvider.kind: "bedrock"`). The stack keeps no model key. | Jev on OpenRouter, with an OpenRouter key in `decisionModel` |
-| Docker Compose | OpenRouter (`MODEL_PROVIDER=openrouter` and `MODEL_PROVIDER_API_KEY`) | Jev on OpenRouter, with the same key. No extra setting. |
+You pick the provider and the model of each part. Each part can use another
+provider.
 
-On AWS CDK:
+| Part | Providers |
+| --- | --- |
+| Chat, embeddings, and images | Amazon Bedrock with the task role of the services (`bedrock`), an OpenAI-compatible API (`openai-like`), Azure OpenAI (`azure`, with no models for the knowledge plane), or OpenRouter (`openrouter`). See [`MODEL_PROVIDER` values](#model_provider-values). |
+| Decision model of the knowledge plane | `openai` (or an OpenAI-compatible server), `gemini`, or `openrouter`. See [Decision model](#decision-model). |
+
+On AWS CDK, for example with Bedrock and an OpenAI decision model:
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
   customDomain: { domainName: "app.example.com", hostedZone },
   modelProvider: { kind: "bedrock" }, // the defaults: models that a new account can call
   decisionModel: {
-    provider: "openrouter", // Jev, the default model of this provider
+    provider: "openai", // "openai" | "gemini" | "openrouter"
     apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
   },
 });
 ```
 
-On Docker Compose, add these values to `.env` (see
+On Docker Compose, for example with an OpenAI-compatible API, add these
+values to `.env` (see
 [Docker](/docs/self-hosting/deployment/docker#start-the-stack) for the other
-required values):
+required values). Set each model name: the default model names are model IDs
+of OpenRouter.
 
 ```bash
-MODEL_PROVIDER=openrouter
-MODEL_PROVIDER_API_KEY=sk-or-v1-...
+MODEL_PROVIDER=openai-like
+MODEL_PROVIDER_URL=<base URL of your provider>
+MODEL_PROVIDER_API_KEY=<key of your provider>
+MODEL_FAST_NAME=<model ID>
+MODEL_MEDIUM_NAME=<model ID>
+MODEL_HIGH_NAME=<model ID>
+MODEL_EMBEDDING_NAME=<embedding model ID>
+DECISION_MODEL_PROVIDER=openai
+DECISION_MODEL_API_KEY=<key of the decision provider>
 ```
 
-Another provider works too. Then set a decision model of its own (see
-[Decision model](#decision-model)). See
-[Knowledge plane](/docs/self-hosting/knowledge-plane) for what each model
+See [Knowledge plane](/docs/self-hosting/knowledge-plane) for what each model
 gets.
 
 ## Bedrock
@@ -122,9 +132,10 @@ weaker results.
 On OpenRouter, each call allows only zero data retention (ZDR) endpoints. On
 another model provider, the data terms of that provider apply.
 
-The decision model is Jev on OpenRouter by default. Only OpenRouter serves
-Jev, so with another model provider you must set a decision model (see
-[Decision model](#decision-model)). On Bedrock, enable the embedding model
+Set a decision model (see [Decision model](#decision-model)). The one
+exception is `MODEL_PROVIDER=openrouter`, or `openai-like` on
+`openrouter.ai`: then the knowledge plane has a default decision model
+through the same key. On Bedrock, enable the embedding model
 (Cohere Embed v4 in the US and the EU, else Titan Text Embeddings V2) and the
 image model in the Amazon Bedrock console for your region.
 
@@ -159,7 +170,7 @@ scrubber cannot run, the call fails. It has no setting. See
 
 \*Required for each provider except `bedrock`. The backend refuses model calls without it. For a provider that needs no key, such as Ollama, set any value that is not empty.
 
-\*\*Default `MODEL_PROVIDER_URL` is `https://openrouter.ai/api/v1` for `openai-like` and `openrouter` so bundled default model IDs stay valid.
+\*\*When `MODEL_PROVIDER_URL` is not set for `openai-like` or `openrouter`, ctxpipe calls `https://openrouter.ai/api/v1`, the API of the default model names. Set it for each other provider.
 
 Each model call to OpenRouter allows only zero data retention (ZDR) endpoints, with no data collection. A model with no ZDR endpoint fails. A call goes to OpenRouter when `MODEL_PROVIDER` is `openrouter`, or when `MODEL_PROVIDER_URL` is on `openrouter.ai`. Another OpenAI-compatible API does not get these routing fields.
 
@@ -171,7 +182,7 @@ ctxpipe supports three decision providers:
 
 | `DECISION_MODEL_PROVIDER` | Default `DECISION_MODEL_NAME` | Endpoint |
 | ------------------------- | ----------------------------- | -------- |
-| `openrouter` (default)    | `typesafe/jev-1.14` (Jev)     | OpenRouter Decisions API. Each call allows only ZDR endpoints. |
+| `openrouter`              | `typesafe/jev-1.14` (Jev)     | OpenRouter Decisions API. Each call allows only ZDR endpoints. |
 | `openai`                  | `gpt-6-luna`                  | OpenAI Decisions API (`/v1/decisions`), or a compatible server at `DECISION_MODEL_URL`. |
 | `gemini`                  | `gemini-decision-1`           | Gemini Decisions API (`/v1beta/decisions`). |
 
@@ -182,7 +193,7 @@ ctxpipe supports three decision providers:
 | `DECISION_MODEL_URL`      | No       | The endpoint of the provider | The base URL, for example of an OpenAI-compatible server. |
 | `DECISION_MODEL_API_KEY`  | Yes\*    | - | The API key of the decision provider. |
 
-\*When you do not set `DECISION_MODEL_API_KEY`, the decision model is Jev on OpenRouter, with `MODEL_PROVIDER_URL` and `MODEL_PROVIDER_API_KEY`. This works only when `MODEL_PROVIDER` is `openrouter`, or `openai-like` on `openrouter.ai`.
+\*Required, except when `MODEL_PROVIDER` is `openrouter`, or `openai-like` on `openrouter.ai`. With such a model provider and no `DECISION_MODEL_API_KEY`, the decision model is Jev through `MODEL_PROVIDER_URL` and `MODEL_PROVIDER_API_KEY`.
 
 Bedrock has no decision model. With `MODEL_PROVIDER=bedrock`, set a decision provider and its key. Your embedding and image calls stay on Bedrock (see [The knowledge store](#the-knowledge-store)). On AWS CDK, a `bedrock` install, or an `openai-like` one whose `baseUrl` is not on `openrouter.ai`, must set `decisionModel`: else `cdk synth` fails.
 
@@ -233,15 +244,6 @@ All providers use the same OpenAI-compatible embeddings API. Ollama exposes it a
 
 ## Provider Examples
 
-### OpenRouter (default host)
-
-```bash
-MODEL_PROVIDER_API_KEY=sk-or-v1-...
-# Optional explicit mode (enables OpenRouter extras; default URL is OpenRouter either way):
-# MODEL_PROVIDER=openrouter
-MODEL_PROVIDER_URL=https://openrouter.ai/api/v1
-```
-
 ### Azure OpenAI
 
 ```bash
@@ -259,6 +261,14 @@ MODEL_BEDROCK_AWS_REGION=us-east-1
 MODEL_EMBEDDING_NAME=cohere.embed-v4:0  # or global.cohere.embed-v4:0; Cohere only on Bedrock
 # ECS task role / instance profile supplies AWS credentials; no MODEL_PROVIDER_URL or API key.
 # Org SCPs must allow the underlying foundation-model ARN (see AWS CDK Bedrock callout above).
+```
+
+### OpenRouter
+
+```bash
+MODEL_PROVIDER_API_KEY=sk-or-v1-...
+MODEL_PROVIDER=openrouter  # adds the OpenRouter fallback models, prompt cache and reasoning flags
+MODEL_PROVIDER_URL=https://openrouter.ai/api/v1
 ```
 
 ### Ollama (local chat + embeddings)

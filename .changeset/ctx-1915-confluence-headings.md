@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-fix: Confluence page headings now stay Markdown headings (`#` to `######`) in the mirrored files. Before, each heading became a plain line, so search could not split a page into its sections. A page gets the new format when it syncs again: when someone edits it, or on the next full sync of its space.
+fix: **Connectors:** Confluence pages keep their headings as Markdown headings. Each page shows the time of its creation and of its last edit in Confluence, not the time of the first sync. A page gets the new format at its next sync. A space with more than 500 pages shows the cap message again, not "Invalid input". The Forge webhook accepts a call only from the Forge app of the connection.

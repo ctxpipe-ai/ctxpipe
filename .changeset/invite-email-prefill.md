@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-improvement: An invite link can give the invited address in its fragment (`#email=`). The invite page then fills the email field of the sign-up form with that address, and the person can change it. The page removes the fragment from the address bar, and browser telemetry removes a url-encoded address too.
+improvement: **Sign-in:** An invite link can give the invited address in its fragment (`#email=`), and the sign-up form fills it in. After an email sign-up, the "Check your email" page shows the address that the link went to. The OAuth consent page names the MCP client that asks for access, and the place that the browser goes back to. The organization step can deny the request.
