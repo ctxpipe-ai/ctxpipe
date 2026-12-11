@@ -13,6 +13,7 @@ import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import { CONNECTOR_MIRROR_ROOTS } from "../domain/codeIngestion/connectorMirrorPaths.js"
 import { LINEAR_ID_KEY_PREFIX } from "../domain/codeIngestion/referenceResolver.js"
+import { mapPool } from "../lib/mapPool.js"
 import { log } from "../observability/logger.js"
 
 /**
@@ -2569,63 +2570,56 @@ async function searchNeighbors(
   const inNeighbors =
     "(workspace_id, doc_key, version) IN {neighbors:Array(Tuple(String, String, String))}"
   // A hub document can have thousands of neighbors: they go in the batches
-  // of `parameterBatches` (CTX-2071). The view has one version of a
+  // of `readInBatches` (CTX-2071). The view has one version of a
   // document, so the chunks of a document come from one batch, and
   // `LIMIT BY` gives the same chunks as one query.
-  const batches = parameterBatches(versions(neighbors))
-  const [chunks, documents] = await Promise.all([
-    Promise.all(
-      batches.map((batch) =>
-        selectIn<DocumentRef & ChunkLines & { distance: number }>(
-          client,
-          scope,
-          "search.neighbor_chunks",
-          `SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal,
-             text, start_line AS startLine, end_line AS endLine,
-             cosineDistance(embedding, {queryVector:Array(Float32)}) AS distance
-           FROM chunks WHERE ${inWorkspaces} AND ${inNeighbors}
-           ORDER BY distance, ordinal
-           LIMIT {chunksPerDocument:UInt32} BY workspace_id, doc_key`,
-          {
-            neighbors: batch,
-            queryVector: input.vector,
-            chunksPerDocument: input.chunksPerDocument,
-          },
-          input.limits,
-        ),
+  const reads = await readInBatches(versions(neighbors), 2, (batch) =>
+    Promise.all([
+      selectIn<DocumentRef & ChunkLines & { distance: number }>(
+        client,
+        scope,
+        "search.neighbor_chunks",
+        `SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal,
+           text, start_line AS startLine, end_line AS endLine,
+           cosineDistance(embedding, {queryVector:Array(Float32)}) AS distance
+         FROM chunks WHERE ${inWorkspaces} AND ${inNeighbors}
+         ORDER BY distance, ordinal
+         LIMIT {chunksPerDocument:UInt32} BY workspace_id, doc_key`,
+        {
+          neighbors: batch,
+          queryVector: input.vector,
+          chunksPerDocument: input.chunksPerDocument,
+        },
+        input.limits,
       ),
-    ),
-    Promise.all(
-      batches.map((batch) =>
-        selectIn<
-          DocumentRef &
-            Pick<
-              KnowledgeDocument,
-              "error" | "title" | "sourceType" | "source" | "summary" | "mime"
-            >
-        >(
-          client,
-          scope,
-          "search.neighbor_documents",
-          `SELECT workspace_id AS workspaceId, doc_key AS docKey, error, title,
-             source_type AS sourceType, source, summary, mime
-           FROM documents WHERE ${inWorkspaces} AND ${inNeighbors}`,
-          { neighbors: batch },
-          input.limits,
-        ),
+      selectIn<
+        DocumentRef &
+          Pick<
+            KnowledgeDocument,
+            "error" | "title" | "sourceType" | "source" | "summary" | "mime"
+          >
+      >(
+        client,
+        scope,
+        "search.neighbor_documents",
+        `SELECT workspace_id AS workspaceId, doc_key AS docKey, error, title,
+           source_type AS sourceType, source, summary, mime
+         FROM documents WHERE ${inWorkspaces} AND ${inNeighbors}`,
+        { neighbors: batch },
+        input.limits,
       ),
-    ),
-  ])
+    ]),
+  )
+  const chunks = reads.flatMap(([batchChunks]) => batchChunks)
+  const documents = reads.flatMap(([, batchDocuments]) => batchDocuments)
   const fieldsOf = new Map(
-    documents
-      .flat()
-      .map(({ workspaceId, docKey, ...fields }) => [
-        documentId({ workspaceId, docKey }),
-        fields,
-      ]),
+    documents.map(({ workspaceId, docKey, ...fields }) => [
+      documentId({ workspaceId, docKey }),
+      fields,
+    ]),
   )
   const chunksOf = new Map<string, Evidence["chunks"]>()
-  for (const { workspaceId, docKey, ...chunk } of chunks.flat()) {
+  for (const { workspaceId, docKey, ...chunk } of chunks) {
     const id = documentId({ workspaceId, docKey })
     chunksOf.set(id, [...(chunksOf.get(id) ?? []), chunk])
   }
@@ -3041,8 +3035,23 @@ function parameterBatches(tuples: TupleParam[]): TupleParam[][] {
 }
 
 /**
+ * The result of `read` for each batch of `tuples` ({@link parameterBatches}),
+ * in the order of the batches. `read` runs `queriesPerBatch` queries for a
+ * batch. At most 4 queries of one read run at once: a hub document can give
+ * many batches, and each query can use the full memory cap of a search
+ * (CTX-2071).
+ */
+export function readInBatches<R>(
+  tuples: TupleParam[],
+  queriesPerBatch: 1 | 2,
+  read: (batch: TupleParam[]) => Promise<R>,
+): Promise<R[]> {
+  return mapPool(parameterBatches(tuples), 4 / queriesPerBatch, read)
+}
+
+/**
  * The document of each of `refs` that the view has, read in the batches of
- * {@link parameterBatches}.
+ * {@link readInBatches}.
  */
 async function readDocuments(
   client: ClickHouseClient,
@@ -3058,20 +3067,18 @@ async function readDocuments(
     requested,
     known ?? (await readHiddenCopies(client, scope, limits)),
   )
-  const rows = await Promise.all(
-    parameterBatches(refTuples(refs)).map((batch) =>
-      selectIn<DocumentRecord & { workspaceId: string }>(
-        client,
-        scope,
-        "documents",
-        `WITH tree_view AS (${treeView})
+  const rows = await readInBatches(refTuples(refs), 1, (batch) =>
+    selectIn<DocumentRecord & { workspaceId: string }>(
+      client,
+      scope,
+      "documents",
+      `WITH tree_view AS (${treeView})
          SELECT v.workspace_id AS workspaceId, ${viewDocumentColumns}
          FROM ${viewDocumentsFrom(
            "(workspace_id, doc_key) IN {refs:Array(Tuple(String, String))}",
          )}`,
-        { refs: batch },
-        limits,
-      ),
+      { refs: batch },
+      limits,
     ),
   )
   // The order of one query: ORDER BY workspaceId, docKey (UTF-8 bytes).
