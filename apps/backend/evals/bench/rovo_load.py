@@ -496,7 +496,7 @@ def plan(store, out):
             "attachments": sum(len(i["fields"].get("attachment") or []) for i in store.issues.values()),
             "textsSplit": long_texts,
             "changelogEntries": sum(len((i.get("changelog") or {}).get("histories") or []) for i in store.issues.values()),
-            "people": len({(i["fields"].get(f) or {}).get("displayName") for i in store.issues.values() for f in ("reporter", "assignee")} | {(c.get("author") or {}).get("displayName") for c in comments} - {None}),
+            "people": len(({(i["fields"].get(f) or {}).get("displayName") for i in store.issues.values() for f in ("reporter", "assignee")} | {(c.get("author") or {}).get("displayName") for c in comments}) - {None}),
             "types": dict(collections.Counter(i["fields"]["issuetype"]["name"] for i in store.issues.values())),
             "statuses": dict(collections.Counter(i["fields"]["status"]["name"] for i in store.issues.values())),
             "versions": len(store.project.get("versions") or []),
@@ -536,7 +536,7 @@ def check(site, store, state, allow_other):
     for key, space_id in spaces.items():
         if key != store.space_key:
             other[f"space {key}"] = sum(1 for _ in site.each(f"/wiki/api/v2/spaces/{space_id}/pages", {"limit": 250, "status": "current"}, "results"))
-    state.data["otherContent"] = other
+    state.data.update(otherContent=other, allowOtherContent=allow_other)
     state.save()
     print(f"site: account time zone {state.data['timeZone']}; Confluence {'on' if confluence else 'NOT on'} the site; other content (records): {other or 'none'}")
     state.assert_ours("project", store.project_key, store.project_key in projects)
@@ -810,7 +810,9 @@ def jira_after(site, store, state):
     def remote(item):
         key, remote_link = item
         url, _ = rewrite_links(remote_link["object"]["url"], site.host, store, state.data["pages"])
-        site.call("POST", f"/rest/api/3/issue/{key}/remotelink", {"object": {"url": url, "title": remote_link["object"].get("title") or url}})
+        # The global id of a remote link: a second POST updates the link, so a
+        # step that runs again makes no second link.
+        site.call("POST", f"/rest/api/3/issue/{key}/remotelink", {"globalId": f"orgbench-{remote_link['id']}", "object": {"url": url, "title": remote_link["object"].get("title") or url}})
         with lock:
             state.data["remoteLinks"].append(str(remote_link["id"]))
 

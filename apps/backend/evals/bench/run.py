@@ -361,9 +361,10 @@ def store_view(store):
     if not ((view / "manifest.json").is_file() and (view / "manifest.json").samefile(store / "manifest.json")):
         shutil.rmtree(view, ignore_errors=True)
         view.mkdir(parents=True)
-        os.link(store / "manifest.json", view / "manifest.json")
         for name in ("github", "mail"):
             corpus.link_tree(store / name, view / name)
+        # The manifest comes last: a build that stopped before it is built again.
+        os.link(store / "manifest.json", view / "manifest.json")
     return view
 
 
@@ -373,7 +374,9 @@ def rovo_site(args, twin, url):
     The arm runs only with the token and the server `url` that the probe
     proved: the server refused their writes (`writeRefused` in site.json).
     It runs only when the probe found the known page and issue in the index
-    of the search (`searchReady`). The host reaches a stub server at
+    of the search (`searchReady`), and on a site with other content only
+    when `check` allowed it (`allowOtherContent`): the token reads the whole
+    site. The host reaches a stub server at
     127.0.0.1, and a container of the trial at host.docker.internal: the
     proof of one holds for the other.
     """
@@ -386,6 +389,8 @@ def rovo_site(args, twin, url):
     auth = rovo_load.scoped_auth(rovo_load.read_env(args.rovo_env))
     if site.get("writeRefused") != rovo_load.proof_of(auth, url.replace("//host.docker.internal", "//127.0.0.1")):
         raise SystemExit(f"no proof that the token of {args.rovo_env} cannot write on {url}: run `rovo_load.py probe` with that token and server (the arm forwards each tool of the server, also its write tools)")
+    if site.get("otherContent") and not site.get("allowOtherContent"):
+        raise SystemExit(f"the site of {folder} has other content, which the agent would read: run `rovo_load.py check --allow-other-content` only when the bench may share this site")
     if site.get("searchReady") is not True:
         raise SystemExit(f"the search of {url} did not find the known page and issue: run `rovo_load.py probe` again when the index is ready")
     return {"auth": auth, "site": site, "view": store_view(Path(twin["store"]).expanduser())}
@@ -587,6 +592,9 @@ def main():
     cap_usd = args.cap_usd if args.cap_usd is not None else (tier["capUsd"] if tier else 2.0)
     if tier and cap_usd > tier["capUsd"]:
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
+    if args.tier == "release" and any(config["arms"][arm.split(":")[0]].get("rovo") for arm in arms):
+        # The agent of the arm sends search queries to an outside server.
+        raise SystemExit("the arm tools-rovo never runs the sealed tasks of the release tier: its search queries go to Atlassian's hosted server")
     if args.tier == "smoke" and (models != ["haiku"] or arms != ["ctx"] or args.candidate):
         raise SystemExit("the smoke tier runs only the CTX arm with Haiku; --mcp-url names the stack under test")
     concurrency = args.concurrency or (AGENTS_PER_KEY if args.candidate else 1)

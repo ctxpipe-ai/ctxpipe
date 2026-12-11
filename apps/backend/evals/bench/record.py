@@ -584,7 +584,7 @@ def read_json(path):
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
-def server_refusal(proxy, mcp_calls):
+def server_refusal(proxy, mcp_calls, vendor=False):
     """Why the MCP server refused the run, or None: the bench key, not the build, failed the run.
 
     The proxy counts the HTTP status of each upstream answer. A 401, 403 or
@@ -600,8 +600,13 @@ def server_refusal(proxy, mcp_calls):
         codes = ", ".join(f"HTTP {code}: {n}" for code, n in refused.items())
         return f"the MCP server refused {sum(refused.values())} requests ({codes}), so the bench key is rate limited or not accepted; the agent made {mcp_calls} MCP calls"
     unreached = proxy.get("connectionErrors", 0), proxy.get("timeouts", 0)
-    if mcp_calls == 0 and any(unreached) and not any(code.startswith("2") for code in statuses):
+    answered = any(code.startswith("2") for code in statuses)
+    if mcp_calls == 0 and any(unreached) and not answered:
         return f"the MCP proxy could not reach the MCP server ({unreached[0]} connection errors, {unreached[1]} timeouts), so the agent made no MCP call"
+    # The hosted server of a vendor (the arm tools-rovo): a run in which it
+    # gave no 2xx answer, whatever the status, had no Jira and no Confluence.
+    if vendor and mcp_calls == 0 and not answered:
+        return f"the hosted MCP server gave no 2xx answer (HTTP {dict(statuses) or 'none'}), so the agent made no call of it"
     return None
 
 
@@ -649,7 +654,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     # The proxy of the arm tools-rovo serves only the Atlassian tools: a call
     # of the GitHub twin is no call of that server.
     server_calls = sum(n for name, n in tools.items() if name.startswith("mcp__atlassian__")) if vendor else mcp_calls
-    refusal = server_refusal(proxy, server_calls) if proxied else None
+    refusal = server_refusal(proxy, server_calls, vendor) if proxied else None
     own_service = own_service_errors(proxy, twin, calls, mcp_errors, vendor)
     error = exception or (None if result else "no result event") or (None if reward_path.is_file() else "no reward")
     # The arm's own service errors count as failures; model API errors and

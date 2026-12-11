@@ -483,8 +483,10 @@ def outcome(env, url):
 stub = "http://host.docker.internal:18975/v2/mcp"
 outcomes = [outcome(sys.argv[4], stub), outcome(sys.argv[5], stub), outcome(sys.argv[4], "https://mcp.atlassian.com/v2/mcp")]
 site = Path(sys.argv[2]) / "site.json"
-site.write_text(json.dumps(dict(json.loads(site.read_text()), searchReady=False)))
-print(json.dumps(outcomes + [outcome(sys.argv[4], stub)]))`,
+for change in ({"searchReady": False}, {"searchReady": True, "otherContent": {"space OTHER": 4}}, {"allowOtherContent": True}):
+    site.write_text(json.dumps(dict(json.loads(site.read_text()), **change)))
+    outcomes.append(outcome(sys.argv[4], stub))
+print(json.dumps(outcomes))`,
         folder,
         store,
         env("scoped-token"),
@@ -496,6 +498,10 @@ print(json.dumps(outcomes + [outcome(sys.argv[4], stub)]))`,
       expect.stringMatching(/^no proof that the token/),
       expect.stringMatching(/^no proof that the token/),
       expect.stringMatching(/^the search of /),
+      // The token reads the whole site: other content needs `check
+      // --allow-other-content`.
+      expect.stringMatching(/^the site of /),
+      AUTH,
     ])
   })
 })
@@ -614,6 +620,16 @@ describe("the recorder of the arm tools-rovo", () => {
     expect(run.errorClass).toBe("refused")
     expect(run.valid).toBe(false)
     expect(run.score).toBeNull()
+  })
+
+  it("marks a run invalid when the hosted server gave no 2xx answer", () => {
+    const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-record-"))
+    rovoTrial(out, { statuses: { "503": 3 } }, "mcp__github__get_file_contents")
+    const { run } = recordRovoRun(out)
+    expect(run.errorClass).toBe("refused")
+    expect(run.invalidReasons).toEqual([
+      expect.stringMatching(/^the hosted MCP server gave no 2xx answer/),
+    ])
   })
 
   it("counts the tools that the agent ran by name through executeRead", () => {
