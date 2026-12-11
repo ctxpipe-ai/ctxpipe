@@ -267,7 +267,7 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
     - The kit installs no scheduler. The digest schedule of this repository in Paseo is our own setup only.
 12. **OpenCode 2.x.** The OpenCode adapter uses the plugin API of OpenCode 2.x.
 
-**Consequences.** The judge gets the same input from each host. A new host needs only an adapter, and a runner when its CLI can make a call with no tools. The transcript readers of Claude Code and Codex go away. Claude Code and Codex get a second hook after the agent's reply, which starts one short process for each turn. A session on an API key or on another provider uses the cues: the judge never adds token billing. A host with no proven runner (today Cursor, GitHub Copilot, OpenCode, Gemini CLI, Devin and Cline) uses the cues and the floor until a canary proves its runner. A note gets the quote check of the judge, so a host with no prompt hook gets no note.
+**Consequences.** The judge gets the same input from each host. A new host needs only an adapter, and a runner when its CLI can make a call with no tools. The transcript readers of Claude Code and Codex go away. Claude Code and Codex get a second hook after the agent's reply, which starts one short process for each turn. A session on an API key or on another provider uses the cues: the judge never adds token billing. A host with no proven runner (today Cursor, GitHub Copilot, OpenCode, Gemini CLI, Devin and Cline) uses the cues and the floor until a canary proves its runner. A note gets the quote check of the judge. Thus a host with no prompt hook gets no capture: no event, no cue candidate and no note. Each host of the check of 2026-12-12 has a prompt hook.
 
 ## Alternatives considered
 
