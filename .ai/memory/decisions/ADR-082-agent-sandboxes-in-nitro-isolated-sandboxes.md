@@ -92,7 +92,8 @@ The probe copied the hosted shape: one VPC, an instance subnet behind a NAT, an 
 A session starts on a task that is already up, so that it does not wait for the start of a task (a ruling of the security lead of the sandbox work, 2026-12-11):
 
 - A pool task holds no tenant data and no vault credential until its claim. It polls its config URL once a second.
-- One session claims it once, through its presigned config URL, as in ADR-081: the broker writes the config object, the task reads it, puts a single-use start marker, and the broker deletes the config.
+- **A pool task has a key of its own.** At its start, the task makes a key pair in memory. Its first request puts the public key once, with `If-None-Match: *`, to a presigned PUT URL. The private key never leaves the memory of the task.
+- One session claims it once, through its presigned config URL, as in ADR-081: the broker seals the config object to the public key of that task, the task reads and opens it, puts a single-use start marker, and the broker deletes the config. A reader of the config URL gets only the sealed object (decision 6 (b)).
 - **The claim is atomic.** A pool task is a row in Postgres. A broker (a backend or worker task) claims it in one statement that only one broker can win (`delete … where id = (select … for update skip locked)`, as the Workspace pool claims a session today). The broker then writes the config object with `If-None-Match: *`, so a second write to the same object fails. A broker that loses the row or the write never uses that task: it takes another pool task, or it starts its session as a new task.
 - A claimed pool task ends with its session. It never goes back to the pool.
 - **The pool size** is a deploy setting. The default is 1 (the ruling). The floor (one m8g.large) holds 2 tasks of this size, so a pool of 2 fits the floor too; its cost is in the cost section.
@@ -126,9 +127,9 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 ### 5. Credentials and the config handoff
 
 - **No task role.** Nothing in a session needs AWS: git and the model go through Agent Vault, and the config comes through a presigned URL. The execution role only pulls the sandbox image. The task has no log driver.
-- **The config object** holds the proxy URL with the session credential, the CA of the proxy, and the address of the channel route. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned GET URL of the config object, never a proxy credential.
+- **The config object** holds the proxy URL with the session credential, the CA of the proxy, and the address of the channel route. It holds no repository or organization name. The broker seals the whole object to the public key of the pool task (HPKE, RFC 9180, with X25519), so only that task can open it. The `RunTask` overrides, the task description and CloudTrail show only the presigned URLs (the GET of the config, the PUT of the key, the PUT of the start marker), never a proxy credential.
 - **The secrets in a session** stay as today: the vault session credential (one vault, with a TTL) and the OpenCode password of each turn. These are not AWS credentials.
-- **The broker rights:** the backend and the worker may run only the agent task family, on the shared cluster and capacity provider, in the agent task subnet, with no public address. They never set a `taskRoleArn` or `executionRoleArn` override (the conditions of ADR-081 decision 3).
+- **The broker rights:** the backend and the worker may run only the agent task family, on the shared cluster and capacity provider, in the agent task subnet, with no public address. They always pass the security group of the agent sessions, and no other group. They never set a `taskRoleArn` or `executionRoleArn` override (the conditions of ADR-081 decision 3). A test of the run-task call of the broker checks the security group and the overrides (decision 13).
 
 ### 6. Security of the pool
 
@@ -136,14 +137,16 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
   - A presigned URL ends when the temporary credentials that signed it end. The task-role credentials of a broker last about 6 hours (the start-time probe: 6.0 h left at the start of a task).
   - An SDK can sign with credentials that it refreshes only 5 to 15 minutes before their end. So the broker forces a fresh fetch of its credentials before it signs the config URL of a pool task.
   - The broker signs the config URL of a pool task with an expiry (`X-Amz-Expires`) of **5 hours**, and it stops and replaces each pool task at that time. The fresh credentials have about 6 hours left, so the URL ends at its expiry, not earlier.
-  - This is about 60 times the 5 minutes of an index run (ADR-081). The limits that stay are those of ADR-081: the broker role's `aws:SourceVpce` deny, the start marker with its 412 alarm, and the delete of the config at the claim. A pool task waits with no tenant data and no credential (c).
+  - This is about 60 times the 5 minutes of an index run (ADR-081). So the config is sealed to the key of the pool task (b): a holder of the URL gets nothing that it can use. The limits of ADR-081 stay too: the broker role's `aws:SourceVpce` deny, the start marker with its 412 alarm, and the delete of the config at the claim. A pool task waits with no tenant data and no credential (c).
   - The replacement costs little: on the floor, a new pool task is ready about 16 s after its start (the start-time probe), once in 5 hours for each pool task.
-- **(b) The claim race.**
+- **(b) The holders of the URL, the sealed config, and the claim race.**
+  - Who can hold the URLs of a pool task: each reader of the `RunTask` record (CloudTrail), the task description (`DescribeTasks`) or the task events. These are the admins and the read-only audit role of the agent hosts. The URLs work only through the S3 endpoints of the VPC (the broker role's `aws:SourceVpce` deny), so a workload in the VPC can use a URL that it gets, a session in the agent task subnet too. The URLs work for up to 5 hours.
+  - Thus a reader of the config URL must get nothing that it can use. The broker seals the config to the public key of the pool task, so a reader gets only ciphertext. Without the private key, it cannot get the proxy credential, and it cannot use the channel of the session, because Agent Vault adds the channel bearer only to a request with that credential.
+  - **The key of the task is the key that the broker uses.** The PUT URL of the key is in the same overrides. If another workload puts a key first, the task gets 412 on its first request, logs nothing else, and exits with code 3 in less than 1 s. The broker adds a task to the pool only when the key object is there and the task is still running at least 5 s after its start (`startedAt` of `DescribeTasks`). So a task in the pool put its own key.
+  - The broker watches the stop of each pool task. A pool task that stops with code 3 raises the alarm event `pool_key_taken`. If a session claimed that task, the broker fails the session and closes its vault, so the proxy credential in the config stops working.
   - Before the claim, the config object does not exist. Each poll of a pool task, and each request of another holder of the URL, gets 404 with no data.
-  - At the claim, the broker writes the config object. The pool task reads it within about 1 s and puts the start marker with `If-None-Match: *`.
-  - If another workload that has the URL puts the start marker first, the pool task gets 412 and exits with code 3. The broker logs the alarm event `start_marker_taken` (as ADR-081), fails the session and closes its vault, so the proxy credential in the config stops working. The session starts again on a new pool task.
-  - A workload that only reads the config, and puts no marker, holds the proxy credential of that session until the session ends and its vault closes. It can use the credential only through the Agent Vault endpoint, which only the agent task subnet reaches, and only for the rules of that vault.
-  - Who can hold the URL: the same readers as in ADR-081 (the admins, through the `RunTask` record and the task description). The URL works only through the S3 endpoints of the VPC (the broker role's `aws:SourceVpce` deny), for up to 5 hours.
+  - At the claim, the broker writes the sealed config object. The pool task reads it within about 1 s, opens it, and puts the start marker with `If-None-Match: *`.
+  - If another workload that has the URL puts the start marker first, the pool task gets 412 and exits with code 3. The broker logs the alarm event `start_marker_taken` (as ADR-081), fails the session and closes its vault. The session starts again on a new pool task.
 - **(c) What a pool task reaches before its claim.** The same as an index run, with one stated exception.
   - The same: no task role, the same NACL rules (all private ranges dropped), and no inbound rule.
   - The exception: a pool task uses the security group of the agent sessions, which allows egress to the Agent Vault endpoint on 14322 and 443 to the S3 prefix list. An awsvpc task cannot change its security group, and the session needs the endpoint after its claim.
@@ -200,6 +203,8 @@ In the release test of the hosted runtime, each with its control:
 - Through the proxy: a host that no rule names gets 403. A callback port that no rule names gets 403.
 - The deployed security groups: the index-run group has no egress except 443 to the S3 prefix list. The agent group has no egress except 14322 to the Agent Vault endpoint and 443 to the S3 prefix list. No group of the agent or index tasks allows 2049.
 - The config URL of a pool task gives 404 before the claim. After the claim it gives 404 again. A start marker that is already there gives 412, exit code 3 and the alarm. A `RunTask` with a role override is refused or never made.
+- The sealed config: a second reader of the config URL gets an object that does not open with another key, and that holds no proxy credential in clear text. A key that is already there when the pool task starts gives 412, exit code 3 and the alarm `pool_key_taken`, and that task never goes into the pool.
+- The run-task call of the broker always passes the security group of the agent sessions and no other group, in the agent task subnet, with no public address and no role override.
 - A pool task whose URL nears its end is replaced.
 - Two brokers that claim one pool task at the same time: one wins, the other never uses the task. A second config write to the same object fails.
 - The channel route refuses a poll with no bearer token, or with the token of another session.
@@ -257,7 +262,7 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 - The separate sandbox VPC, its DNS Firewall and its endpoints go with the AgentCore delete step. The resolver path is accepted for the sessions, as for the index runs.
 - With a pool of 1, most sessions start in about 1 s. About 1 claim in 5 waits for a refill, which is slower than AgentCore (p50 2.6 s).
 - At today's use, the hosted cost of the agent sandboxes goes from about $41 to about $133 a month (3.2 times) with a pool of 1, the m8g.large floor included.
-- The config URL of a pool task lives 5 hours, against the 5 minutes of an index run.
+- The config URL of a pool task lives 5 hours, against the 5 minutes of an index run. So the broker seals the config to a key of the pool task, and the sandbox image needs an HPKE library.
 - The backend gets a channel route and a rendezvous of its own. The worker gets the callback rules of the backend.
 - The Workspace warm pool goes. A pool of blank tasks replaces it.
 
