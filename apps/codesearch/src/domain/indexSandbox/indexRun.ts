@@ -11,8 +11,10 @@
  *    URL is single use in effect.
  * 5. It waits for the task. At the deadline it stops the task: the run is a
  *    timeout. On a taken start marker (exit code 3), the run fails and the
- *    broker raises an alarm. It reads the output only on exit code 0, with
- *    the strict readers.
+ *    broker raises an alarm. On exit code 4 the runner got no config. Then a
+ *    start marker that is there is one that the run did not put: the run
+ *    fails, and the broker raises the same alarm. It reads the output only
+ *    on exit code 0, with the strict readers.
  * 6. It deletes each object of the run.
  */
 import { randomBytes } from "node:crypto"
@@ -283,6 +285,25 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
       await new Promise((resolve) => setTimeout(resolve, pollMs))
     }
 
+    const exitCode = task.containers?.find(
+      (container) => container.name === INDEX_SANDBOX_CONTAINER_NAME,
+    )?.exitCode
+    // On exit code 4 the runner got no config, so it did not put the start
+    // marker. The alarm comes before the timeout check below.
+    if (
+      exitCode === INDEX_SANDBOX_EXIT_CODE.startMarkerTaken ||
+      (exitCode === INDEX_SANDBOX_EXIT_CODE.configMissing &&
+        (await objectExists(s3, Bucket, keys.startMarker)))
+    ) {
+      log.error({
+        step: "codesearch.index.sandbox.start_marker_taken",
+        runId,
+        exitCode,
+      })
+      throw new IndexRunFailedError(
+        "The start marker of the index run was already there: another party read its config first",
+      )
+    }
     // A task that stopped after the deadline (between two polls) is a
     // timeout too, also when it exited with 0.
     const endedAt = task.executionStoppedAt ?? task.stoppedAt
@@ -291,15 +312,6 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
       return { status: "timeout", runId }
     }
 
-    const exitCode = task.containers?.find(
-      (container) => container.name === INDEX_SANDBOX_CONTAINER_NAME,
-    )?.exitCode
-    if (exitCode === INDEX_SANDBOX_EXIT_CODE.startMarkerTaken) {
-      log.error({ step: "codesearch.index.sandbox.start_marker_taken", runId })
-      throw new IndexRunFailedError(
-        "The start marker of the index run was already there: another party read its config first",
-      )
-    }
     if (exitCode !== INDEX_SANDBOX_EXIT_CODE.ok)
       throw new IndexRunFailedError(
         exitCode === undefined

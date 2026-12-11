@@ -45,8 +45,15 @@ export const INDEX_RUN_CONFIG_URL_ENV = "INDEX_RUN_CONFIG_URL"
  * The exit codes of the runner. The broker reads the outputs only after
  * `ok`. `startMarkerTaken`: the start marker was already there (HTTP 412),
  * so another party read the config first, and no indexer ran.
+ * `configMissing`: the runner did not get a valid config, and no indexer
+ * ran. The broker raises the alarm on this code only when the start marker
+ * of the run is there.
  */
-export const INDEX_SANDBOX_EXIT_CODE = { ok: 0, startMarkerTaken: 3 } as const
+export const INDEX_SANDBOX_EXIT_CODE = {
+  ok: 0,
+  startMarkerTaken: 3,
+  configMissing: 4,
+} as const
 
 /** The largest run report that the broker reads. */
 export const INDEX_RUN_REPORT_MAX_BYTES = 64 * 1024
