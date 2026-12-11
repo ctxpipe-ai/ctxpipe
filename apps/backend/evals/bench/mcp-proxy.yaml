@@ -69,8 +69,8 @@ configs:
       #   which the agent still sees in the list. Both get a tool error,
       # - with PROXY_REDACT (a JSON list: the account ids, names and emails of
       #   the people of the bench site), each tool answer has "a user of the
-      #   site" in place of each of them (redactedAnswers), also in a JSON
-      #   escape or a URL.
+      #   site" in place of each of them and of each avatar URL
+      #   (redactedAnswers), also in a JSON escape or a URL.
       # /out/calls.json counts the forwarded tool calls and the HTTP status of
       # each upstream response. In the CTX arm, a 5xx, a timeout or a
       # connection error of the server is an error of the arm's own service
@@ -93,11 +93,15 @@ configs:
       MAX_BODY = 64 * 1024
       # The cloud id and the host of the bench site, or nothing (no rule).
       SITE_ID, SITE_HOST = (os.environ.get("PROXY_SITES") or ",").split(",")
-      SITELESS = {"getAccessibleAtlassianResources", "atlassianUserInfo", "discover"}
+      SITELESS = {"getAccessibleAtlassianResources", "discover"}
       DENY = set(filter(None, (os.environ.get("PROXY_DENY") or "").split(",")))
       METHODS = {"initialize", "ping", "tools/list", "tools/call"}
       PEOPLE = json.loads(os.environ.get("PROXY_REDACT") or "[]")
-      REDACT = re.compile("|".join(re.escape(form) for person in sorted(PEOPLE, key=len, reverse=True) for form in {person, json.dumps(person)[1:-1], quote(person, safe="")}), re.I) if PEOPLE else None
+      # Each person as a whole word: as it is, in a JSON escape and in a URL,
+      # in any case (a value of 3 characters or less: in its own case only);
+      # and each avatar URL, which holds the hash of an email and initials.
+      AVATAR = r"https?:(?:\\?/){2}(?:secure\.gravatar\.com|avatar-management[a-z0-9.-]*\.atl-paas\.net)(?:\\?/(?:[^\s\"'\\)]|\\/)*)?"
+      REDACT = re.compile("|".join([AVATAR] + [rf"(?<!\w)({'' if len(form) < 4 else '?i:'}{re.escape(form)})(?!\w)" for person in sorted(PEOPLE, key=len, reverse=True) for form in {person, json.dumps(person)[1:-1], quote(person, safe="")}])) if PEOPLE else None
       # The tools of the server's tools/list answers, until the first tool call.
       listed = set()
       DROP = {"host", "connection", "content-length", "transfer-encoding", "traceparent", "tracestate", "baggage", "x-api-key", "authorization", "cookie", "x-ctxpipe-conversation-id"}

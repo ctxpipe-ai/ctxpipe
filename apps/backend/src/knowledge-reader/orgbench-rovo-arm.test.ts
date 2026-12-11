@@ -457,6 +457,31 @@ print(json.dumps({
     expect(override.services["ctxpipe-atlassian-mcp"].profiles).toHaveLength(1)
   })
 
+  it("runs the arm only on dev tasks, never with the holdout or the release tier", () => {
+    const outcomes = JSON.parse(
+      python(
+        `import run
+outcomes = []
+for tier in ("holdout", "release"):
+    sys.argv = ["run.py", "--twin", "flink-v1", "--arms", "tools-rovo", "--tier", tier, "--out", sys.argv[2]]
+    try:
+        run.main()
+    except SystemExit as stop:
+        outcomes.append(str(stop))
+print(json.dumps(outcomes))`,
+        mkdtempSync(join(tmpdir(), "orgbench-rovo-tier-")),
+      ),
+    )
+    expect(outcomes).toEqual([
+      expect.stringMatching(
+        /^the arm tools-rovo runs only dev tasks, not the tier holdout/,
+      ),
+      expect.stringMatching(
+        /^the arm tools-rovo runs only dev tasks, not the tier release/,
+      ),
+    ])
+  })
+
   it("runs the arm only with the token and the server whose writes the probe saw refused, and with a ready index", () => {
     const store = smallStore()
     const folder = mkdtempSync(join(tmpdir(), "orgbench-rovo-site-"))
@@ -1130,6 +1155,14 @@ describe("the answers of the hosted server", () => {
       key: "FLINK-1",
       comments: [
         { author: person, body: "Robert Metzger wrote: the sink drops rows." },
+        {
+          author: {
+            displayName: "Bo",
+            avatarUrl:
+              "https://secure.gravatar.com/avatar/0bc83cb571cd1c50ba6f3e8a78ef1346?d=https%3A%2F%2Favatar.example%2Finitials%2FBO-1.png",
+          },
+          body: "Bob and bo keep their names.",
+        },
       ],
       link: `ari:cloud:identity::user/${account}`,
     })
@@ -1145,6 +1178,7 @@ describe("the answers of the hosted server", () => {
           "Ada Lovelace",
           "ada@example.com",
           "Zoë Example",
+          "Bo",
         ]),
       },
       async (post, _seen, out) => {
@@ -1155,11 +1189,14 @@ describe("the answers of the hosted server", () => {
         ]
         for (const text of answers) {
           expect(text).not.toMatch(
-            /aaaaaaaa-bbbb|Ada Lovelace|ada@example\.com|ada%40example|Zo(ë|\\\\u00eb) Example/i,
+            /aaaaaaaa-bbbb|Ada Lovelace|ada@example\.com|ada%40example|Zo(ë|\\\\u00eb) Example|gravatar|BO-1/i,
           )
+          expect(text).not.toMatch(/\bBo\b/)
           expect(text).toContain("a user of the site")
         }
         expect(answers[0]).toContain("Robert Metzger wrote")
+        // A short name is a person only as a whole word in its own case.
+        expect(answers[0]).toContain("Bob and bo keep their names.")
         const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
         expect(counts.redactedAnswers).toBe(2)
       },

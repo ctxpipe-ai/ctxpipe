@@ -344,17 +344,17 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
-    if arm.get("rovo"):
-        # The proxy keeps each tool call on the bench site (mcp-proxy.yaml), a
-        # second layer: the token reaches that site alone (rovo_site).
-        env["MCP_PROXY_SITES"] = f"{args.rovo['site']['cloudId']},{args.rovo['site']['site']}"
-        # The write tools of the server, and the tool that names the account
-        # of the token: the agent sees them, and the proxy refuses each call
-        # (the token has read scopes only, too).
-        env["MCP_PROXY_DENY"] = ",".join(arm["rovoDenyTools"])
-        # The people of the site, and the email of the token: no tool answer
-        # gives them to the agent.
-        env["MCP_PROXY_REDACT"] = args.rovo["redact"]
+        if rovo:
+            # The proxy keeps each tool call on the bench site (mcp-proxy.yaml),
+            # a second layer: the token reaches that site alone (rovo_site).
+            env["MCP_PROXY_SITES"] = f"{args.rovo['site']['cloudId']},{args.rovo['site']['site']}"
+            # The write tools of the server, and the tool that names the
+            # account of the token: the agent sees them, and the proxy refuses
+            # each call (the token has read scopes only, too).
+            env["MCP_PROXY_DENY"] = ",".join(arm["rovoDenyTools"])
+            # The people of the site, and the email of the token: no tool
+            # answer gives them to the agent.
+            env["MCP_PROXY_REDACT"] = args.rovo["redact"]
     return env
 
 
@@ -619,9 +619,11 @@ def main():
     cap_usd = args.cap_usd if args.cap_usd is not None else (tier["capUsd"] if tier else 2.0)
     if tier and cap_usd > tier["capUsd"]:
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
-    if args.tier == "release" and any(config["arms"][arm.split(":")[0]].get("rovo") for arm in arms):
+    if tier and tier["splits"] != ["dev"] and any(config["arms"][arm.split(":")[0]].get("rovo") for arm in arms):
         # The agent of the arm sends search queries to an outside server.
-        raise SystemExit("the arm tools-rovo never runs the sealed tasks of the release tier: its search queries go to Atlassian's hosted server")
+        # Without a tier, or with a dev tier, `tiers.select_tasks` takes no
+        # holdout and no sealed task.
+        raise SystemExit(f"the arm tools-rovo runs only dev tasks, not the tier {args.tier}: its search queries go to Atlassian's hosted server")
     if args.tier == "smoke" and (models != ["haiku"] or arms != ["ctx"] or args.candidate):
         raise SystemExit("the smoke tier runs only the CTX arm with Haiku; --mcp-url names the stack under test")
     concurrency = args.concurrency or (AGENTS_PER_KEY if args.candidate else 1)

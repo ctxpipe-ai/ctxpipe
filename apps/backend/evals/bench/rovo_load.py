@@ -544,7 +544,7 @@ def check(site, store, state, allow_other):
     # (not of an app): the MCP proxy of the arm keeps them from the agent.
     people = [me] + [u for u in paged("users", users) if u.get("accountType") == "atlassian"]
     values = (v for u in people for v in (u.get("accountId"), re.sub(r"[:-]", "", u.get("accountId") or ""), u.get("displayName"), u.get("emailAddress")))
-    state.data["people"] = sorted({str(v) for v in values if v and len(str(v)) > 3})
+    state.data["people"] = sorted({str(v) for v in values if v})
     projects = {p["key"]: p["id"] for p in site.each("/rest/api/3/project/search", {"maxResults": 50}, "values")}
     other = {f"project {key}": sum(1 for _ in site.each("/rest/api/3/search/jql", {"jql": f"project = {key}", "fields": "key", "maxResults": 100}, "issues")) for key in projects if key != store.project_key}
     confluence = site.call("GET", "/wiki/api/v2/spaces", query={"limit": 1}) is not None
