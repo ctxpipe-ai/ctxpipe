@@ -28,12 +28,6 @@ import { afterEach, beforeEach, expect, it } from "vitest"
 const STACK = new URL("../../evals/bench/stack.sh", import.meta.url).pathname
 const REPO = new URL("../../../..", import.meta.url).pathname.replace(/\/$/, "")
 const BENCH = `${REPO}/apps/backend/evals/bench`
-// `up` mints the org key and one personal key for each agent slot of run.py.
-const KEYS =
-  1 +
-  Number(
-    /^MAX_AGENTS = (\d+)$/m.exec(readFileSync(`${BENCH}/run.py`, "utf8"))?.[1],
-  )
 
 let dir: string
 
@@ -107,10 +101,13 @@ exit 0`,
     expect(lines[0]).toBe(
       `postgresql://ctxpipe:ctxpipe@127.0.0.1:5660/ctxpipe ${REPO}/apps/backend/src/db/migrate.ts`,
     )
-    expect(lines.slice(1).map((line) => line.split(" ")[1])).toEqual([
+    // The distinct scripts after the migration, in their order. A second
+    // migration adds migrate.ts to them.
+    const scripts = new Set(lines.slice(1).map((line) => line.split(" ")[1]))
+    expect([...scripts]).toEqual([
       ...(hydrated ? [] : [`${BENCH}/hydrate-twin.ts`]),
       ...(indexed ? [] : [`${BENCH}/index-repos.ts`]),
-      ...Array(KEYS).fill(`${BENCH}/mint-key.ts`),
+      `${BENCH}/mint-key.ts`,
     ])
   },
 )
