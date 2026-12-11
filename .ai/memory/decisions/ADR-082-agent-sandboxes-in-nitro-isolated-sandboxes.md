@@ -95,7 +95,7 @@ A session starts on a task that is already up, so that it does not wait for the 
 
 - A pool task holds no tenant data and no vault credential until its claim. It polls its config URL once a second.
 - **The row of a pool task** has three states. The broker writes the row as `starting` when it calls `RunTask`. The row goes to `ready` at the admission, and to `claimed` at the claim.
-- **The pool loop** of the broker runs each second. For each `starting` row, it reads `DescribeTasks` and does the admission check. It also starts a new pool task while the number of `starting` and `ready` rows is less than the pool size plus the number of waiting sessions. The count and the insert of the `starting` row happen under one Postgres advisory lock, so two brokers never start more tasks than the rule allows. So each claim starts a refill, and a burst of sessions starts its tasks at the same time, not one after the other. The cost replay models this: each claim starts its own refill.
+- **The pool loop** of the broker runs each second. For each `starting` row, it reads `DescribeTasks` and does the admission check. It also starts a new pool task while the number of `starting` and `ready` rows is less than the pool size plus the number of waiting sessions. The count and the insert of the `starting` row happen under one Postgres advisory lock, so two brokers never start more tasks than the rule allows. So each claim starts a refill, and a burst of sessions starts its tasks at the same time, not one after the other. The cost replay models this: each claim starts its own refill when it arrives.
 - **One start path.** When the pool is empty, a session waits for the next pool task, and it claims that task at its admission. There is no other start path.
 - **The admission.** The broker sets a row to `ready` when `DescribeTasks` shows the task `RUNNING` and its container has no `exitCode`. The claim statement takes only a `ready` row. Just before it writes the config, the broker does the same check again. If it fails, the broker deletes the row and takes another pool task.
 - **A stop removes the row.** Each stop event of a pool task deletes its row. If the row was `claimed`, the broker fails that session and closes its vault.
@@ -131,7 +131,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 ### 4. The network (hosted)
 
-- **The agent task subnet** is a new subnet of the hosted VPC, beside the task subnet of the index runs, in the zone of the NAT instance. It has a route table of its own, which holds only the `local` route and the S3 prefix list to an S3 gateway endpoint of its own. It has no `0.0.0.0/0` route: the sessions reach Agent Vault through its PrivateLink endpoint in the subnet, and nothing else needs a path out. The index task subnet has the same rule (factory #935).
+- **The agent task subnet** is a new subnet of the hosted VPC, beside the task subnet of the index runs, in the zone of the NAT instance. It has a route table of its own, which holds only the `local` route and the S3 prefix list to an S3 gateway endpoint of its own. It has no `0.0.0.0/0` route: the sessions reach Agent Vault through its PrivateLink endpoint in the subnet, and nothing else needs a path out. The factory has the same rule for the index task subnet (factory #935). The text of ADR-081 decision 3 still names a NAT route there, and factory #935 is the newer state.
 - **An S3 gateway endpoint of its own**, as the index task subnet has in ADR-081. The broker of the agent tasks is the backend and the worker, not codesearch. So the agent config needs a bucket that the role of that broker owns. Each task subnet then has its own route table and its own endpoint, as in ADR-081.
   - The agent config bucket is private. Only the role of the agent broker has S3 rights on it.
   - **The policy of the agent endpoint**, in the form of the index endpoint of ADR-081: it allows only `s3:GetObject` and `s3:PutObject` on the objects of the agent config bucket. The principal must be the role of the agent broker (the backend or the worker). `aws:PrincipalAccount` and `aws:ResourceAccount` must be the hosted account. So tenant code in a session cannot write to a bucket of its own in another account through the regional gateway endpoint.
@@ -190,7 +190,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 - The agent image (the `agentcore` target of the chat sandbox image today) is 236 MB compressed for arm64. The start-time probe measured a refill of a pool task on the floor (an m8g.large) in about 16 s with a small image. With a 1.5 GB image, it measured 25.5 s on an m8g.xlarge. On the m8g.large, the rate below gives about 36 s for that image (an estimate). On an m8g.large, the image phase is twice as long as on an m8g.xlarge (half the EBS throughput).
 - **The target is 120 MB compressed or less.** It moves the refill toward the 16 s of a small image, and it shortens the first pull after each deploy.
-- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image: 16 s, measured with a 58 MB image on an m8g.large. The image phase there is about 16 s for each GB, so the 236 MB image of today adds about 3 s to each refill. The replay was not run again for the 236 MB image. An earlier replay used another basis: a 4 GiB task, and refills of 14 s and 13 s for the two image sizes. In that replay, the claims that wait went from 18% to 17%. Their mean wait went from 62 s to 52 s. These figures are indicative only.
+- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image: 16 s, measured with a 58 MB image on an m8g.large. The image phase there is about 16 s for each GB, so the 236 MB image of today adds about 3 s to each refill. The replay was not run again for the 236 MB image. An earlier replay used another basis: a 4 GiB task, and refills of 14 s and 13 s for the two image sizes. It also started the refill of a waiting claim only when that claim got its task. In that replay, the claims that wait went from 18% to 17%. Their mean wait went from 62 s to 52 s. These figures are indicative only.
 - How: a final stage that copies only what runs (Node, the arm64 binaries of OpenCode and ast-grep, git, ripgrep, curl and the session agent); no npm, no apt lists, no documents; and a check of each tool that no code path uses (for example `gh`).
 - The image cut is a separate PR, after the CTO accepts this ADR, with a low priority.
 
@@ -257,14 +257,14 @@ In the release test of the hosted runtime, each with its control:
 
 ## Cost
 
-**At today's use, this shape costs about $133 a month, against $41 for AgentCore (3.2 times). With a pool of 1, 18% of the claims wait, about 52 s on average.**
+**At today's use, this shape costs about $133 a month, against $41 for AgentCore (3.2 times). With a pool of 1, 16% of the claims wait, about 19 s on average.**
 
 The basis:
 
 - The replay of the 26 days above, in 5-minute steps: the sessions at once and the session starts of each step.
 - The measured placement, for a task of 1 vCPU and 2 GiB: the m8g.large floor holds 2, and each m8g.xlarge holds 4. The table also gives the 4 GiB size (1 on the floor, 2 on an m8g.xlarge) and 0.5 vCPU (2 and 5).
 - us-west-2, on demand, with the Managed Instances fee: m8g.xlarge $0.20106 an hour, m8g.large $0.10054 an hour. An instance above the floor stays 15 minutes after its last need (ADR-081, [ASSUMED 1]).
-- With no pool, each start waits for a task start: about 16 s on a free slot and about 46 s on a new instance. With a pool, a claim waits only when the pool is empty. Each claim starts a refill. A refill takes about 16 s on a free slot (the start-time probe). On a new instance, it takes about 46 s: an estimate between the 35 s cold start of the probe with a 58 MB image and its 127 s with a 1.5 GB image. The claims fall at random times in their step (10 runs).
+- With no pool, each start waits for a task start: about 16 s on a free slot and about 46 s on a new instance. With a pool, a claim waits only when the pool is empty. Each claim starts its own refill when it arrives (decision 2), so the refills of a burst run at the same time. A claim that finds the pool empty takes the first task that becomes ready. A refill takes about 16 s on a free slot (the start-time probe). On a new instance, it takes about 46 s: an estimate between the 35 s cold start of the probe with a 58 MB image and its 127 s with a 1.5 GB image. The claims fall at random times in their step (10 runs).
 - "Peak" is the busiest day (2026-11-24) for each day of a month.
 - No new interface endpoint and no new NAT: the hosted VPC has them. The new S3 gateway endpoint and the agent config bucket cost nothing at this use.
 
@@ -273,13 +273,13 @@ The basis:
 | Task size | Pool | Above the floor (expected) | With the floor (expected) | Claims that wait (expected) | With the floor (peak) | Claims that wait (peak) |
 | --- | --- | --- | --- | --- | --- | --- |
 | AgentCore today | | | 41 | 0% (create p50 2.6 s) | 122 | 0% |
-| **1 vCPU, 2 GiB (this ADR)** | **1 (the default)** | 59 | **133** | **18%**, mean wait 52 s | 283 | 18%, mean wait 24 s |
-| 1 vCPU, 2 GiB | 2 (fills the floor) | 111 | 184 | 5%, mean wait 33 s | 311 | 3%, mean wait 12 s |
-| 0.5 vCPU, 2 GiB | 1 | 55 | 129 | 18%, mean wait 52 s | 258 | 17% |
-| 0.5 vCPU, 2 GiB | 2 (fills the floor) | 106 | 180 | 5%, mean wait 33 s | 285 | 3% |
+| **1 vCPU, 2 GiB (this ADR)** | **1 (the default)** | 59 | **133** | **16%**, mean wait 19 s | 283 | 16%, mean wait 15 s |
+| 1 vCPU, 2 GiB | 2 (fills the floor) | 111 | 184 | 4%, mean wait 16 s | 311 | 3%, mean wait 11 s |
+| 0.5 vCPU, 2 GiB | 1 | 55 | 129 | 15%, mean wait 18 s | 258 | 15% |
+| 0.5 vCPU, 2 GiB | 2 (fills the floor) | 106 | 180 | 4%, mean wait 16 s | 285 | 3% |
 | 0.5 vCPU, 2 GiB | none | 26 | 100 | each start waits 16 to 46 s | 200 | each start |
-| 1 vCPU, 4 GiB | 1 | 138 | 212 | 19%, mean wait 60 s | 458 | 20% |
-| 1 vCPU, 4 GiB | 2 | 224 | 297 | 6%, mean wait 35 s | 544 | 3% |
+| 1 vCPU, 4 GiB | 1 | 138 | 212 | 17%, mean wait 20 s | 458 | 17% |
+| 1 vCPU, 4 GiB | 2 | 224 | 297 | 5%, mean wait 17 s | 544 | 3% |
 
 The polling adds about $1 a month for each pool task, and the table holds it. The image size changes no cost in this table (decision 9 gives its small gain in wait).
 
@@ -295,9 +295,9 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 | B-large ×2: two m8g.large | 147 | 182 | 18% | 358 | 21% |
 | B-medium | not possible: ECS refuses a Nitro capacity provider with only m8g.medium | | | | |
 
-- **At today's use, the shape of this ADR costs about 3.2 times AgentCore:** about $133 a month with the floor, against about $41. The agent tasks add about $59 above the floor. With a pool of 2, which fills the floor, the cost is about $184 (4.5 times), and about 5% of the claims wait.
+- **At today's use, the shape of this ADR costs about 3.2 times AgentCore:** about $133 a month with the floor, against about $41. The agent tasks add about $59 above the floor. With a pool of 2, which fills the floor, the cost is about $184 (4.5 times), and about 4% of the claims wait.
 - **A provider of its own was not replayed** at the size of 1 vCPU and 2 GiB with a pool. The only rows of that shape are for a 4 GiB task with no pool (the table above). The CTO selected the shared provider (2026-12-11).
-- **The start.** AgentCore creates a session in p50 2.6 s. With a pool of 1, most claims start in about 1 s, and about 1 claim in 5 finds the pool empty and waits, about 50 s on average at the expected use (ingest bursts). With a pool of 2, about 1 claim in 20 waits.
+- **The start.** AgentCore creates a session in p50 2.6 s. With a pool of 1, most claims start in about 1 s, and about 1 claim in 6 finds the pool empty and waits, about 19 s on average at the expected use (ingest bursts). With a pool of 2, about 1 claim in 25 waits.
 - **With growth:** the AgentCore cost grows with each session-hour. On the shared capacity, each m8g.xlarge holds 4 agent tasks for $0.20 an hour, and a session can use a free slot of an instance that the index runs started. The replay does not count those free slots, so its Nitro numbers are upper bounds.
 
 ## Consequences
@@ -306,7 +306,7 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 - No session shares a kernel, a process list, a network or a disk with another session or with an index run.
 - The agent sessions and the index runs use one platform, one capacity provider and one kind of trap test.
 - The separate sandbox VPC, its DNS Firewall and its endpoints go with the AgentCore delete step. The resolver path is accepted for the sessions, as for the index runs.
-- With a pool of 1, most sessions start in about 1 s. About 1 claim in 5 waits for a refill, which is slower than AgentCore (p50 2.6 s).
+- With a pool of 1, most sessions start in about 1 s. About 1 claim in 6 waits for a refill, about 19 s on average, which is slower than AgentCore (p50 2.6 s).
 - At today's use, the hosted cost of the agent sandboxes goes from about $41 to about $133 a month (3.2 times) with a pool of 1, the m8g.large floor included.
 - The config URL of a pool task lives 5 hours, against the 5 minutes of an index run. A reader of the task record can read it (decision 6 (b), CTO decision of 2026-12-07).
 - The backend gets a channel route and a rendezvous of its own. The worker gets the callback rules of the backend.
