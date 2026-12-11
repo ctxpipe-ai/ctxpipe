@@ -61,6 +61,20 @@ Research: [Claude plugins](../research/claude-plugins/index.md).
    accepts it and ignores it, and a later release removes it.
 5. **Defer** Connectors Directory submission, `custom_connection`, MCPB desktop
    extensions, and Cursor/Codex/CodeRabbit listings.
+   **Amendment (2026-12-11, [CTX-1944](https://linear.app/ctxpipe/issue/CTX-1944)):**
+   the claude.ai directory lists both. The server is a Community MCP connector.
+   The plugin is a plugin bundle from the read-only mirror
+   `ctxpipe-ai/claude-plugin`: the directory refuses a repository whose
+   archive is larger than 50 MiB, and the archive of this repository is
+   larger. On each push to `main`, the deploy job `plugin_mirror` copies
+   `plugins/ctxpipe` and the `LICENSE` to the mirror
+   (`scripts/ci/sync-plugin-mirror.mjs`). The automated review of the
+   directory refuses a plugin whose files hold install steps, commands,
+   package manager names, variables, names of settings or credentials files,
+   or web addresses outside the README and the link fields. Thus the plugin
+   files hold no setup steps: the README describes the plugin, its tools and
+   its data, and links the docs; the skill holds no web address. The install,
+   Claude Tag and self-host steps are in the docs (`mcp/claude-plugin`).
 6. **Claude Tag customers** attach the plugin on the Access bundle and add an
    MCP Connector credential for `app.ctxpipe.ai`. Document that the agent acts
    as the admin identity.
