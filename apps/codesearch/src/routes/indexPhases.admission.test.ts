@@ -298,6 +298,27 @@ describe("index phase pipeline admission", () => {
     })
   })
 
+  // The merge and the upload of a large index can pass the 10 s after which
+  // Bun closes a request (CTX-2068).
+  it("accepts a merge that the backend reads back, and then frees the slot", async () => {
+    vi.stubEnv("CODESEARCH_INDEX_PIPELINE_CONCURRENCY", "1")
+    const app = createTestApp()
+    expect((await postClone(app, "repo_aaaaaa")).status).toBe(200)
+    const merge = await app.request("/repo_aaaaaa/index/merge-scip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Prefer: "respond-async" },
+      body: JSON.stringify({ detectedLanguages: ["go"] }),
+    })
+    expect(merge.status).toBe(202)
+    await vi.waitFor(async () => {
+      const read = await app.request("/repo_aaaaaa/index/merge-scip")
+      expect(await read.json()).toEqual({ status: "succeeded", shardCount: 1 })
+    })
+    expect(phaseMarkCheckoutIndexedMock).toHaveBeenCalledTimes(1)
+    // The merge ends the pipeline of the repository, as its 200 does.
+    expect((await postClone(app, "repo_bbbbbb")).status).toBe(200)
+  })
+
   it("drops the reservation when merge-scip throws unexpectedly", async () => {
     vi.stubEnv("CODESEARCH_INDEX_PIPELINE_CONCURRENCY", "1")
     const app = createTestApp()

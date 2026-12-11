@@ -660,6 +660,7 @@ describe("the subject that the backend signs for each codesearch write route", (
       "POST /{repoId}/index/scip/typescript",
       "GET /{repoId}/index/scip/typescript",
       "POST /{repoId}/index/merge-scip",
+      "GET /{repoId}/index/merge-scip",
       "POST /{repoId}/checkouts/delete",
       "POST /{repoId}/checkouts/sweep",
       "POST /{repoId}/purge",

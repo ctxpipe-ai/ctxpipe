@@ -261,6 +261,8 @@ const phaseStatusSchema = z.object({
   error: z.string().optional(),
   /** The result of a clone. */
   checkout: cloneCheckoutResultSchema.optional(),
+  /** The result of a merge. */
+  shardCount: z.number().int().nonnegative().optional(),
 })
 
 /** Reads an accepted phase back until it settles. */
@@ -268,10 +270,7 @@ async function waitForPhase(
   auth: CodesearchIndexAuth,
   path: string,
   phase: string,
-): Promise<{
-  issue?: string
-  checkout?: z.infer<typeof cloneCheckoutResultSchema>
-}> {
+): Promise<Omit<z.infer<typeof phaseStatusSchema>, "status" | "error">> {
   for (;;) {
     try {
       const res = await authorizedCodesearchFetch(path, auth, { method: "GET" })
@@ -295,11 +294,8 @@ async function waitForPhase(
         continue
       }
       if (parsed.data.status === "succeeded") {
-        const { issue, checkout } = parsed.data
-        return {
-          ...(issue ? { issue } : {}),
-          ...(checkout ? { checkout } : {}),
-        }
+        const { status: _status, error: _error, ...result } = parsed.data
+        return result
       }
       const error = new Error(parsed.data.error ?? `${phase} indexing failed`)
       if (isMemoryFitFailure(error)) {
@@ -346,13 +342,29 @@ export async function codesearchIndexMergeScip(
   detectedLanguages: string[],
   languagesToMerge?: string[],
 ): Promise<{ shardCount: number }> {
+  // The merge and the upload of a large index can pass the 10 s after which
+  // codesearch (Bun) closes a request with no answer (CTX-2068). So this
+  // client asks for 202 and reads the merge back. An older codesearch
+  // answers 200 when the merge is done.
   const res = await codesearchPhaseFetch("/index/merge-scip", auth, {
     method: "POST",
+    headers: { Prefer: "respond-async" },
     body: JSON.stringify({
       detectedLanguages,
       ...(languagesToMerge !== undefined ? { languagesToMerge } : {}),
     }),
   })
+  if (res.status === 202) {
+    await res.body?.cancel()
+    const { shardCount } = await waitForPhase(
+      auth,
+      "/index/merge-scip",
+      "merge-scip",
+    )
+    if (shardCount === undefined)
+      throw new Error("codesearch index merge-scip returned no shard count")
+    return { shardCount }
+  }
   return parseOrThrow(
     res,
     mergeScipResponseSchema,

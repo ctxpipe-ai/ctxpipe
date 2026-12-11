@@ -151,6 +151,10 @@ const cloneCheckoutStatusSchema = phaseStatusSchema
   .extend({ checkout: cloneCheckoutResultSchema.optional() })
   .openapi("IndexCloneCheckoutStatus")
 
+const mergeScipStatusSchema = phaseStatusSchema
+  .extend({ shardCount: z.number().int().nonnegative().optional() })
+  .openapi("IndexMergeScipStatus")
+
 const scipLangRequestSchema = z
   .object({
     detectedLanguages: z.array(z.string()).min(1),
@@ -363,13 +367,33 @@ const mergeScipRoute = createRoute({
   responses: {
     200: {
       content: { "application/json": { schema: mergeScipResponseSchema } },
-      description: "SCIP shards merged",
+      description:
+        "SCIP shards merged (a request with no `Prefer: respond-async`)",
+    },
+    202: {
+      content: { "application/json": { schema: phaseAcceptedSchema } },
+      description:
+        "Merge accepted (a request with `Prefer: respond-async`); read it back until it settles",
     },
     404: repositoryNotFoundResponse,
     403: indexTokenDeniedResponse,
     429: { description: "Index pipeline capacity exceeded" },
     503: { description: "Database not available" },
     500: { description: "SCIP merge failed" },
+  },
+})
+
+const mergeScipStatusRoute = createRoute({
+  method: "get",
+  path: "/{repoId}/index/merge-scip",
+  request: { params: z.object({ repoId: repoIdParam }) },
+  responses: {
+    200: {
+      content: { "application/json": { schema: mergeScipStatusSchema } },
+      description: "In-flight or settled merge",
+    },
+    403: indexTokenDeniedResponse,
+    404: { description: "Merge has not been started" },
   },
 })
 
@@ -470,18 +494,27 @@ async function withIndexPipelineAdmission(
 
 type CloneCheckoutResult = z.infer<typeof cloneCheckoutResultSchema>
 
+/** The result of a phase run: the fields of its status read. */
+type PhaseResult = {
+  issue?: string
+  /** The clone. */
+  checkout?: CloneCheckoutResult
+  /** The merge. */
+  shardCount?: number
+}
+
 type PhaseRun =
   /** `readAt`: the last POST or read of the run (Date.now()). */
   | { status: "running"; readAt: number }
-  | { status: "succeeded"; issue?: string; checkout?: CloneCheckoutResult }
+  | ({ status: "succeeded" } & PhaseResult)
   | { status: "failed"; error: string }
 
 /**
  * The phases that continue after their POST answers 202, and that the
  * backend reads back: each SCIP language, Zoekt (an index run in a sandbox
- * holds the time of each SCIP indexer too, ADR-081), and the clone (the
- * first clone of a large repository takes minutes, and Bun closes a request
- * that gets no answer in 10 s, CTX-1985).
+ * holds the time of each SCIP indexer too, ADR-081), the clone (the first
+ * clone of a large repository takes minutes, and Bun closes a request that
+ * gets no answer in 10 s, CTX-1985), and the merge (CTX-2068).
  */
 const phaseRuns = new Map<string, PhaseRun>()
 
@@ -530,17 +563,24 @@ function phaseRunStatus(
   if (!run) return c.json({ error: `${phase} has not been started` }, 404)
   if (run.status === "failed")
     return c.json({ status: "failed" as const, error: run.error }, 200)
-  if (run.status === "succeeded")
-    return c.json(
-      {
-        status: "succeeded" as const,
-        ...(run.issue ? { issue: run.issue } : {}),
-        ...(run.checkout ? { checkout: run.checkout } : {}),
-      },
-      200,
-    )
+  if (run.status === "succeeded") return c.json(run, 200)
   run.readAt = Date.now()
   return c.json({ status: "running" as const }, 200)
+}
+
+/** What a detached phase does besides Zoekt and SCIP. */
+type DetachedPhasePolicy = {
+  /**
+   * The clone: the run stops when no caller reads it for
+   * {@link CLONE_READ_WINDOW_MS}. Its key is per request, so its settled run
+   * goes after that time too.
+   */
+  stopWhenUnread?: true
+  /**
+   * The run ends the pipeline of the repository, as the POST with no 202
+   * does: the clone when it fails, the merge always.
+   */
+  endsPipeline?: "on-failure" | "always"
 }
 
 /**
@@ -556,23 +596,18 @@ async function startDetachedPhase(
     orgId: string
     repoId: string
     checkoutKey: string
-    /** `zoekt`, `scip:<lang>`, or `clone-checkout` (for the logs). */
+    /** `zoekt`, `scip:<lang>`, `clone-checkout` or `merge-scip` (logs). */
     phase: string
     /** The phase in the run key, when it is not `phase`. */
     runPhase?: string
     /** The remote of a clone. */
     remote?: Pick<IndexPhaseRepoContext, "githubToken" | "plainGit">
-    /**
-     * The clone: it stops when no caller reads it for
-     * {@link CLONE_READ_WINDOW_MS}, and its failure ends the pipeline of the
-     * repository, as the 500 of the clone POST with no 202 does.
-     */
-    clone?: true
+    policy?: DetachedPhasePolicy
     failure: string
     run: (
       ctx: IndexPhaseRepoContext,
       signal: AbortSignal,
-    ) => Promise<{ issue?: string; checkout?: CloneCheckoutResult }>
+    ) => Promise<PhaseResult>
   },
 ): Promise<Response> {
   const key = phaseRunKey(
@@ -601,7 +636,8 @@ async function startDetachedPhase(
   if (!resolved.ok) {
     phaseRuns.delete(key)
     releaseIndexPipelineReference(input.repoId)
-    if (input.clone) releaseIndexPipelineReservation(input.repoId)
+    if (input.policy?.endsPipeline)
+      releaseIndexPipelineReservation(input.repoId)
     return phaseContextErrorResponse(c, resolved)
   }
   const { ctx } = resolved
@@ -610,7 +646,7 @@ async function startDetachedPhase(
     repoId: input.repoId,
     phase: input.phase,
     ctx,
-    clone: input.clone,
+    policy: input.policy,
     failure: input.failure,
     run: (signal) => input.run(ctx, signal),
   })
@@ -632,6 +668,22 @@ async function cloneCheckout(
   return phaseCloneCheckout(ctx, request, signal)
 }
 
+/** The merge phase: the checkout is indexed also when the merge fails. */
+async function mergeScip(
+  ctx: IndexPhaseRepoContext,
+  body: z.infer<typeof mergeScipRequestSchema>,
+): Promise<{ shardCount: number }> {
+  try {
+    const { shardCount } = await phaseMergeScip(ctx, {
+      detectedLanguages: body.detectedLanguages,
+      languagesToMerge: body.languagesToMerge,
+    })
+    return { shardCount }
+  } finally {
+    await phaseMarkCheckoutIndexed(ctx)
+  }
+}
+
 /** The Zoekt phase, with its log line. */
 async function indexZoekt(
   ctx: IndexPhaseRepoContext,
@@ -649,14 +701,12 @@ async function runDetachedPhase(input: {
   /** The phase for the logs: `zoekt`, `scip:<lang>`, or `clone-checkout`. */
   phase: string
   ctx: IndexPhaseRepoContext
-  clone?: true
+  policy?: DetachedPhasePolicy
   failure: string
-  run: (
-    signal: AbortSignal,
-  ) => Promise<{ issue?: string; checkout?: CloneCheckoutResult }>
+  run: (signal: AbortSignal) => Promise<PhaseResult>
 }): Promise<void> {
   const stop = new AbortController()
-  const unread = input.clone
+  const unread = input.policy?.stopWhenUnread
     ? setInterval(() => {
         const run = phaseRuns.get(input.key)
         if (
@@ -694,11 +744,7 @@ async function runDetachedPhase(input: {
         )
       },
     )
-    phaseRuns.set(input.key, {
-      status: "succeeded",
-      ...(result?.issue ? { issue: result.issue } : {}),
-      ...(result?.checkout ? { checkout: result.checkout } : {}),
-    })
+    phaseRuns.set(input.key, { status: "succeeded", ...result })
   } catch (error) {
     failed = true
     phaseRuns.set(input.key, {
@@ -708,8 +754,10 @@ async function runDetachedPhase(input: {
   } finally {
     clearInterval(unread)
     releaseIndexPipelineReference(input.repoId)
-    if (input.clone) {
-      if (failed) releaseIndexPipelineReservation(input.repoId)
+    const ends = input.policy?.endsPipeline
+    if (ends === "always" || (ends === "on-failure" && failed))
+      releaseIndexPipelineReservation(input.repoId)
+    if (input.policy?.stopWhenUnread) {
       // Each target and base of a clone has its own key: drop the settled
       // run when its caller had the time to read it.
       const settled = phaseRuns.get(input.key)
@@ -778,7 +826,7 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
         phase: "clone-checkout",
         runPhase: clonePhase(request),
         remote,
-        clone: true,
+        policy: { stopWhenUnread: true, endsPipeline: "on-failure" },
         failure: "Clone/checkout failed",
         run: async (ctx, signal) => ({
           checkout: await cloneCheckout(ctx, request, signal),
@@ -992,6 +1040,24 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     )
   })
 
+  app.openapi(mergeScipStatusRoute, async (c) => {
+    const auth = c.get("auth")
+    if (!auth) throw new Error("Missing auth context")
+    const { repoId } = c.req.valid("param")
+    return phaseRunStatus(
+      c,
+      phaseRuns.get(
+        phaseRunKey(
+          auth.orgId,
+          repoId,
+          checkoutKeyFromAuth(auth, repoId),
+          "merge-scip",
+        ),
+      ),
+      "Merge",
+    )
+  })
+
   app.openapi(mergeScipRoute, async (c) => {
     const db = c.get("db")
     if (!db) return c.json({ error: "Database not configured" }, 503)
@@ -999,6 +1065,19 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
     if (!auth) throw new Error("Missing auth context")
     const { repoId } = c.req.valid("param")
     const body = c.req.valid("json")
+    // A backend that reads the merge back asks for 202, as for Zoekt: the
+    // merge and the upload of a large index can pass the 10 s of Bun.
+    if (/\brespond-async\b/i.test(c.req.header("prefer") ?? ""))
+      return startDetachedPhase(c, {
+        db,
+        orgId: auth.orgId,
+        repoId,
+        checkoutKey: checkoutKeyFromAuth(auth, repoId),
+        phase: "merge-scip",
+        policy: { endsPipeline: "always" },
+        failure: "SCIP merge failed",
+        run: (ctx) => mergeScip(ctx, body),
+      })
     return finishIndexPipelineAdmission(
       repoId,
       withIndexPipelineAdmission(c, repoId, () =>
@@ -1010,23 +1089,12 @@ export function registerIndexPhaseRoutes(app: OpenAPIHono<AppEnv>) {
             return phaseContextErrorResponse(c, resolved)
           }
           try {
-            let shardCount = 0
-            await withLogger(
+            const { shardCount } = await withLogger(
               createLogger({
                 repositoryId: resolved.ctx.repoId,
                 phase: "merge-scip",
               }),
-              async () => {
-                try {
-                  const published = await phaseMergeScip(resolved.ctx, {
-                    detectedLanguages: body.detectedLanguages,
-                    languagesToMerge: body.languagesToMerge,
-                  })
-                  shardCount = published.shardCount
-                } finally {
-                  await phaseMarkCheckoutIndexed(resolved.ctx)
-                }
-              },
+              () => mergeScip(resolved.ctx, body),
             )
             return c.json({ ok: true as const, shardCount }, 200)
           } catch (error) {

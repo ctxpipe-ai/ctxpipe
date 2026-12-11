@@ -889,9 +889,16 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
       return c.json({ error: "Access denied" }, 403)
     }
     try {
+      // Bun closes a request that gets no answer in 10 s, and the caller can
+      // go away: `ls-remote` then stops, so that it does not hold the git
+      // network gate with no caller (CTX-2068).
       const resolved = await withRepositoryGitRemote(
         { gitUrl: repo.gitUrl, githubToken, plainGit },
-        (remote) => resolveRepositoryRef({ remote, branch }),
+        (remote) =>
+          resolveRepositoryRef({
+            remote: { ...remote, signal: c.req.raw.signal },
+            branch,
+          }),
       )
       return c.json(resolved, 200)
     } catch (error) {

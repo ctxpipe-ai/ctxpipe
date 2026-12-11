@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -22,6 +22,7 @@ import {
   bareRepository,
   type GitHttpRequest,
   git,
+  processesWith,
   redirectToDotGit,
   startGitHttpServer,
 } from "../../test/gitHttpServer.js"
@@ -137,17 +138,6 @@ function context(
 
 function since(before: number): GitHttpRequest[] {
   return server.requests.slice(before)
-}
-
-/** The processes whose argv holds `text` (git and its HTTP helper). */
-async function processesWith(text: string): Promise<string[]> {
-  const found: string[] = []
-  for (const pid of await readdir("/proc")) {
-    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue
-    const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")
-    if (argv.includes(text)) found.push(argv.replaceAll("\0", " "))
-  }
-  return found
 }
 
 describe("phaseCloneCheckout of a plain git repository", () => {
