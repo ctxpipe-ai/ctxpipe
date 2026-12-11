@@ -165,7 +165,7 @@ This work found known issues of the Zulip set. The Zulip set stays as it is, so 
 
 ## The GitLab task set
 
-`tasks/gitlab-v1/` holds the T5 tasks of the GitLab twin ([CTX-1912](https://linear.app/ctxpipe/issue/CTX-1912), twin `gitlab-v1` of `arms.json`: the context repo at `7ec0448f`, T = 2026-10-15T00:00:00Z). The tasks have the layout and the `dataset.json` of `tasks/flink-v1/`. The people keep their real public logins (`publicLogins`). The data comes from the anonymous pull of the section "The GitLab twin" below, with its limits.
+`tasks/gitlab-v1/` holds the T5 tasks of the GitLab twin ([CTX-1912](https://linear.app/ctxpipe/issue/CTX-1912), twin `gitlab-v1` of `arms.json`: the context repo at `c3d2ff8f` (the tree of `7ec0448f` with the gitlab.com sources, in one commit dated at T), T = 2026-10-15T00:00:00Z). The tasks have the layout and the `dataset.json` of `tasks/flink-v1/`. The people keep their real public logins (`publicLogins`). The data comes from the anonymous pull of the section "The GitLab twin" below, with its limits.
 
 The set of 2026-12-08 came from 100 of the 207 T5 trails of `mine_gitlab_tasks.py`, in the fixed order of the draft. The drafter refused 29, and 1 had a leak. The panel removed 23, the probe removed 1, and the headroom check removed 3 (`dropped.headroom`). 43 tasks stayed: 32 `dev`, 7 `holdout` and 4 `sealed`. The sealed tasks are only in the private folder `sealed` of the twin. The draft also took 20 of the 22 T8a groups (the default quota of T8a). The org rule removed each of them (`org-rule`: a T8a gold names only repositories). The model calls of the steps cost $9.65 (`spentUsd` of `dataset.json`).
 
