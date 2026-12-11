@@ -60,9 +60,9 @@ import {
  * account (2026-12-06, a Fargate cluster, a container named `runner`, the
  * same RunTask body as the broker), then sanitized: each id, account,
  * address and name is a placeholder (`recordings/ecs/`, the wire JSON). The
- * exit codes 3 and 4 (2026-12-11) and the stop at the deadline are
- * recorded too. The failure
- * states that a healthy task cannot show are marked where they are made.
+ * exit codes 3 and 4 (2026-12-11) and the stop at the deadline are recorded
+ * too. The failure states that a healthy task cannot show are marked where
+ * they are made.
  */
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
@@ -99,6 +99,7 @@ const events: Array<Record<string, unknown>> = []
 /** The ECS states of the task, each one a recorded DescribeTasks answer. */
 type TaskState =
   | "exitLate"
+  | "exit4Late"
   | "provisioning"
   | "running"
   | "exit0"
@@ -278,6 +279,7 @@ beforeAll(async () => {
   runTaskAnswer = await recording("runtask")
   stopTaskAnswer = await recording("stoptask")
   const exit0 = await recording("describetasks-exit0")
+  const exit4 = await recording("describetasks-exit4")
   describeAnswers = {
     provisioning: await recording("describetasks-provisioning"),
     running: await recording("describetasks-running"),
@@ -288,18 +290,37 @@ beforeAll(async () => {
     exit1: JSON.parse(
       JSON.stringify(exit0).replace('"exitCode":0', '"exitCode":1'),
     ) as Recorded,
-    exit4: await recording("describetasks-exit4"),
+    exit4,
     stopped: await recording("describetasks-stopped-by-user"),
-    // Made by hand: the recorded exit 0, with the stop times one hour from
-    // now, after the deadline of each run of these tests.
-    exitLate: JSON.parse(
-      JSON.stringify(exit0).replace(
-        /"(executionStoppedAt|stoppedAt)":[0-9.]+/g,
-        `"$1":${Date.now() / 1000 + 3600}`,
-      ),
-    ) as Recorded,
+    // Made by hand: the recorded exit 0 and exit 4, with the stop times one
+    // hour from now, after the deadline of each run of these tests.
+    exitLate: late(exit0),
+    exit4Late: late(exit4),
   }
 })
+
+function late(answer: Recorded): Recorded {
+  return JSON.parse(
+    JSON.stringify(answer).replace(
+      /"(executionStoppedAt|stoppedAt)":[0-9.]+/g,
+      `"$1":${Date.now() / 1000 + 3600}`,
+    ),
+  ) as Recorded
+}
+
+/** The run failed on a start marker that it did not put, and the broker raised the alarm. */
+async function expectStartMarkerAlarm(error: unknown, exitCode: number) {
+  expect(error).toBeInstanceOf(IndexRunFailedError)
+  expect(String(error)).toMatch(/start marker/)
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      level: "error",
+      step: "codesearch.index.sandbox.start_marker_taken",
+      exitCode,
+    }),
+  )
+  expect(await s3Server.keys()).toEqual([])
+}
 
 beforeEach(() => {
   s3Server.stubEnv("unused")
@@ -475,17 +496,10 @@ describe("runIndexSandbox", () => {
       })
       await honestRunner(configUrl, task)
     }
-    const error = await run().catch((caught: unknown) => caught)
-    expect(error).toBeInstanceOf(IndexRunFailedError)
-    expect(String(error)).toMatch(/start marker/)
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        level: "error",
-        step: "codesearch.index.sandbox.start_marker_taken",
-        exitCode: 3,
-      }),
+    await expectStartMarkerAlarm(
+      await run().catch((caught: unknown) => caught),
+      3,
     )
-    expect(await s3Server.keys()).toEqual([])
     expect(await readdir(root)).not.toContain(`output-${outputCount}`)
     // The run span says so, and no span of the report comes from the run.
     const finished = spans.getFinishedSpans()
@@ -502,17 +516,43 @@ describe("runIndexSandbox", () => {
       expect(await configDeletedStatus(configUrl)).toBe(404)
       task.state = "exit4"
     }
-    const error = await run().catch((caught: unknown) => caught)
-    expect(error).toBeInstanceOf(IndexRunFailedError)
-    expect(String(error)).toMatch(/start marker/)
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        level: "error",
-        step: "codesearch.index.sandbox.start_marker_taken",
-        exitCode: 4,
+    await expectStartMarkerAlarm(
+      await run().catch((caught: unknown) => caught),
+      4,
+    )
+  })
+
+  it("on exit 4, raises the alarm on a start marker that is there when the task stopped", async () => {
+    let stolen: IndexRunConfig | undefined
+    runner = async (configUrl, task) => {
+      stolen = await getConfig(configUrl)
+      task.state = "running"
+    }
+    // Another party puts the marker, and the task stops with exit 4.
+    ecsServer.use(
+      http.post(ecsUrl, async ({ request }) => {
+        const action = request.headers.get("x-amz-target") ?? ""
+        if (!action.endsWith(".DescribeTasks") || !stolen) return undefined
+        expect((await putMarker(stolen)).ok).toBe(true)
+        task.state = "exit4"
+        return undefined
       }),
     )
-    expect(await s3Server.keys()).toEqual([])
+    await expectStartMarkerAlarm(
+      await run().catch((caught: unknown) => caught),
+      4,
+    )
+  })
+
+  it("on exit 4 after the deadline, raises the alarm on a start marker that the run did not put", async () => {
+    runner = async (configUrl, task) => {
+      expect((await putMarker(await getConfig(configUrl))).ok).toBe(true)
+      task.state = "exit4Late"
+    }
+    await expectStartMarkerAlarm(
+      await run().catch((caught: unknown) => caught),
+      4,
+    )
   })
 
   it("fails a run that did not get its config, with no alarm when no start marker was put", async () => {

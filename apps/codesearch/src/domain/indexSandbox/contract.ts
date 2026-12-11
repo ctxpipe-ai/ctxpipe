@@ -46,8 +46,8 @@ export const INDEX_RUN_CONFIG_URL_ENV = "INDEX_RUN_CONFIG_URL"
  * `ok`. `startMarkerTaken`: the start marker was already there (HTTP 412),
  * so another party read the config first, and no indexer ran.
  * `configMissing`: the runner did not get a valid config, and no indexer
- * ran. The broker raises the alarm on this code only when it saw the start
- * marker of the run.
+ * ran. The broker raises the alarm on this code only when the start marker
+ * of the run is there.
  */
 export const INDEX_SANDBOX_EXIT_CODE = {
   ok: 0,
