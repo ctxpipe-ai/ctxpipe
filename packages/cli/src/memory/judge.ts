@@ -291,8 +291,13 @@ function codexUserConfigChangesRoute(text: string): boolean {
   )
 }
 
-/** True when a project config of Codex sets a provider key, on any line and in any table. */
+/**
+ * True when a project config of Codex sets a provider key, on any line and
+ * in any table, or has a backslash.
+ */
 function codexProjectConfigSetsProvider(text: string): boolean {
+  // A TOML escape can spell a key.
+  if (text.includes("\\")) return true
   return new RegExp(
     `^\\s*\\[*\\s*["']?(?:${CODEX_PROVIDER_KEYS.join("|")})\\b`,
     "m",
@@ -340,11 +345,14 @@ function codexProviderTable(text: string, id: string): string[] | null {
     const line = raw.trim()
     if (!line || line.startsWith("#")) continue
     if (line.startsWith("[")) {
-      table = line.replace(/^\[+|\]+$/g, "").replace(/["'\s]/g, "")
+      // A header can end with a comment.
+      const header = line.replace(/\s*#.*$/, "")
+      table = header.replace(/^\[+|\]+$/g, "").replace(/["'\s]/g, "")
       if (table === prefix || table.startsWith(`${prefix}.`)) {
         // An array of tables cannot be one `-c` value.
-        if (line.startsWith("[[")) return null
-        found = true
+        if (header.startsWith("[[")) return null
+        // A subtable alone is not the table of the provider.
+        if (table === prefix) found = true
       }
       continue
     }
@@ -384,15 +392,19 @@ function codexProviderTable(text: string, id: string): string[] | null {
  */
 const PROVEN_CODEX = ["0.172", "0.174"]
 
-/** True when the `codex` CLI at `cli` is a proven version. */
-function provenCodex(cli: string): boolean {
+/**
+ * Whether the `codex` CLI at `cli` is a proven version, or `failed` when it
+ * fails or does not answer in 3 seconds.
+ */
+function codexVersion(cli: string): "proven" | "unproven" | "failed" {
   const run = spawnSync(cli, ["--version"], {
     encoding: "utf8",
     // It also runs in the prompt hook: a hung CLI must not hold the prompt.
     timeout: 3_000,
   })
+  if (run.status !== 0) return "failed"
   const version = /\b(\d+\.\d+)\.\d+/.exec(run.stdout ?? "")?.[1]
-  return run.status === 0 && PROVEN_CODEX.includes(version ?? "")
+  return PROVEN_CODEX.includes(version ?? "") ? "proven" : "unproven"
 }
 
 /**
@@ -608,7 +620,16 @@ export function judgeRoute(
   if (typeof transcript !== "string" || !existsSync(transcript)) return null
   const cli = onPath(host)
   if (!cli || !providerRoute(host, transcript)) return null
-  if (host === "codex" && !provenCodex(cli)) return null
+  if (host === "codex") {
+    const version = codexVersion(cli)
+    if (version === "failed" && typeof payload.session_id === "string") {
+      recordFailure(
+        sessionFiles({ sessionId: payload.session_id, cwd: repoRoot }).failure,
+        "codex --version failed or did not end in 3 seconds; the session uses the cues",
+      )
+    }
+    if (version !== "proven") return null
+  }
   // The host reads the project settings of the folder where the session
   // started, which can be below the repository root.
   const folders = new Set<string>()
@@ -704,17 +725,7 @@ export function startJudge(
     { cwd: session.cwd, detached: true, stdio: "ignore" },
   )
   child.on("error", (err) => {
-    try {
-      writeFileSync(
-        files.failure,
-        JSON.stringify({
-          at: new Date().toISOString(),
-          error: `the judge did not start: ${redactText(err.message, 200).text}`,
-        }),
-      )
-    } catch {
-      // fail-open
-    }
+    recordFailure(files.failure, `the judge did not start: ${err.message}`)
   })
   child.unref()
 }
@@ -816,7 +827,7 @@ function callCodex(input: string, route: Route): string {
   const cli = onPath("codex")
   if (!cli) throw new Error("codex is not on the PATH")
   // The CLI can change during a session that runs for days.
-  if (!provenCodex(cli))
+  if (codexVersion(cli) !== "proven")
     throw new Error(
       `codex is not a version with a proven call with no tools (${PROVEN_CODEX.join(", ")})`,
     )
@@ -1087,6 +1098,21 @@ export function stopJudge(
   writeFileSync(sessionFiles(session).route, "")
 }
 
+/** Record the last failure of a session's judge for `memory doctor`; it never throws. */
+function recordFailure(path: string, error: string): void {
+  try {
+    writeFileSync(
+      path,
+      `${JSON.stringify({
+        at: new Date().toISOString(),
+        error: redactText(error, 300).text,
+      })}\n`,
+    )
+  } catch {
+    // fail-open
+  }
+}
+
 /** The session's judge files. The inbox ignores itself before any write. */
 function sessionFiles(session: Pick<JudgeSession, "sessionId" | "cwd">) {
   const dir = join(ensureEventsDir(session.cwd), "judge")
@@ -1176,20 +1202,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
       await new Promise((r) => setTimeout(r, POLL_MS))
     }
   } catch (err) {
-    try {
-      writeFileSync(
-        failure,
-        `${JSON.stringify({
-          at: new Date().toISOString(),
-          error: redactText(
-            String(err instanceof Error ? err.message : err),
-            300,
-          ).text,
-        })}\n`,
-      )
-    } catch {
-      // fail-open
-    }
+    recordFailure(failure, String(err instanceof Error ? err.message : err))
   } finally {
     rmSync(lock, { force: true })
   }

@@ -172,7 +172,7 @@ node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({result:fs.r
   writeFileSync(
     join(bin, "codex"),
     `#!/bin/sh
-if [ "$1" = --version ]; then echo "codex-cli $(cat "${root}/codex-version")"; exit 0; fi
+if [ "$1" = --version ]; then v=$(cat "${root}/codex-version"); [ "$v" = fail ] && exit 1; echo "codex-cli $v"; exit 0; fi
 cat >> "${calls}"
 printf '\n--- %s\n' "$*" >> "${calls}"
 out=
@@ -1168,11 +1168,32 @@ describe("memory/judge Codex", () => {
     // A Codex version whose call with no tools is not proven.
     writeFileSync(join(t.root, "codex-version"), "0.180.0")
     expect(observe()).toEqual(cues)
+    // A version probe that fails: the cues, and a failure for memory doctor.
+    writeFileSync(join(t.root, "codex-version"), "fail")
+    expect(observe()).toEqual(cues)
+    expect(judgeFailures(t.repo).map((f) => f.error)).toContain(
+      "codex --version failed or did not end in 3 seconds; the session uses the cues",
+    )
+    // A table of the session's provider with only a subtable.
+    writeFileSync(t.transcript, codexTranscript("azure", []))
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      '[model_providers.azure.env_http_headers]\nX = "V"\n',
+    )
+    writeFileSync(join(t.root, "codex-version"), "0.174.0")
+    expect(observe()).toEqual(cues)
+    writeFileSync(join(t.codexHome, "config.toml"), 'model = "gpt-6-sol"\n')
+    writeFileSync(t.transcript, codexTranscript("openai", []))
     writeFileSync(join(t.root, "codex-version"), "0.174.0")
     mkdirSync(join(t.repo, ".codex"))
     writeFileSync(
       join(t.repo, ".codex", "config.toml"),
       'model_provider = "proxy"\n',
+    )
+    expect(observe()).toEqual(cues)
+    writeFileSync(
+      join(t.repo, ".codex", "config.toml"),
+      '"op\\u0065nai_base_url" = "https://proxy.example"\n',
     )
     expect(observe()).toEqual(cues)
     writeFileSync(join(t.repo, ".codex", "config.toml"), "")
@@ -1187,7 +1208,7 @@ describe("memory/judge Codex", () => {
       join(t.codexHome, "config.toml"),
       [
         'model_provider = "azure"',
-        "[model_providers.azure]",
+        "[model_providers.azure] # the team gateway",
         'name = "Azure"',
         'base_url = "https://example.openai.azure.com/openai"',
         'env_key = "AZURE_OPENAI_API_KEY"',
