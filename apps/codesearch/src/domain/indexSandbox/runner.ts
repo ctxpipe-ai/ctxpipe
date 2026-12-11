@@ -5,7 +5,8 @@
  * 1. It reads the config object from the presigned GET URL in its env, and
  *    puts the start marker with `If-None-Match: *`. When the marker is
  *    already there (HTTP 412), another party read the config first, and the
- *    runner exits at once with `startMarkerTaken`.
+ *    runner exits at once with `startMarkerTaken`. When it does not get a
+ *    valid config, it exits with `configMissing`.
  * 2. It gets the checkout tarball, detects the languages, and runs each SCIP
  *    indexer and `zoekt-index` with today's offline settings and limits. The
  *    jobs end before the deadline of the run, so that the uploads fit.

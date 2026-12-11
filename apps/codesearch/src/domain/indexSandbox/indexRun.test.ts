@@ -60,7 +60,8 @@ import {
  * account (2026-12-06, a Fargate cluster, a container named `runner`, the
  * same RunTask body as the broker), then sanitized: each id, account,
  * address and name is a placeholder (`recordings/ecs/`, the wire JSON). The
- * exit code 3 and the stop at the deadline are recorded too. The failure
+ * exit codes 3 and 4 (2026-12-11) and the stop at the deadline are
+ * recorded too. The failure
  * states that a healthy task cannot show are marked where they are made.
  */
 
@@ -161,6 +162,17 @@ async function getConfig(configUrl: string): Promise<IndexRunConfig> {
   const response = await fetch(configUrl)
   if (!response.ok) throw new Error(`config GET gave ${response.status}`)
   return loopbackConfig.parse(await response.json())
+}
+
+/** Waits until the broker deleted the config object; gives the last status. */
+async function configDeletedStatus(configUrl: string): Promise<number> {
+  let status = 0
+  for (let tries = 0; tries < 200; tries += 1) {
+    status = (await fetch(configUrl)).status
+    if (status === 404) break
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  return status
 }
 
 const putMarker = (config: IndexRunConfig) =>
@@ -276,11 +288,7 @@ beforeAll(async () => {
     exit1: JSON.parse(
       JSON.stringify(exit0).replace('"exitCode":0', '"exitCode":1'),
     ) as Recorded,
-    // Made by hand: the recorded exit 0 with exit code 4, the runner that
-    // did not get its config.
-    exit4: JSON.parse(
-      JSON.stringify(exit0).replace('"exitCode":0', '"exitCode":4'),
-    ) as Recorded,
+    exit4: await recording("describetasks-exit4"),
     stopped: await recording("describetasks-stopped-by-user"),
     // Made by hand: the recorded exit 0, with the stop times one hour from
     // now, after the deadline of each run of these tests.
@@ -431,11 +439,7 @@ describe("runIndexSandbox", () => {
     runner = async (configUrl, task) => {
       const config = await getConfig(configUrl)
       expect((await putMarker(config)).ok).toBe(true)
-      for (let tries = 0; tries < 200; tries += 1) {
-        replay = (await fetch(configUrl)).status
-        if (replay === 404) break
-        await new Promise((resolve) => setTimeout(resolve, 20))
-      }
+      replay = await configDeletedStatus(configUrl)
       task.state = "exit1"
     }
     await expect(run()).rejects.toBeInstanceOf(IndexRunFailedError)
@@ -495,10 +499,7 @@ describe("runIndexSandbox", () => {
       // Another party read the config first and set the marker. The broker
       // deleted the config, so the runner did not get it.
       expect((await putMarker(await getConfig(configUrl))).ok).toBe(true)
-      for (let tries = 0; tries < 200; tries += 1) {
-        if ((await fetch(configUrl)).status === 404) break
-        await new Promise((resolve) => setTimeout(resolve, 20))
-      }
+      expect(await configDeletedStatus(configUrl)).toBe(404)
       task.state = "exit4"
     }
     const error = await run().catch((caught: unknown) => caught)
