@@ -2,10 +2,10 @@ name: Pinned git
 description: >
   Put the pinned git first on PATH. The toolchain record holds the major and
   minor version of git (scripts/checks/toolchain.mjs), and the Merge gate
-  manifest job writes one record for all lanes. The Blacksmith image and the
-  GitHub-hosted image have different git versions, so each job that writes the
-  record or runs a lane with git in its key uses this action (ADR-065). The
-  first run on a runner type builds git from the release tarball, which the
+  manifest job writes one record for all lanes. An update of the runner image
+  can change its git version, so each job that writes the record or runs a
+  lane with git in its key uses this action (ADR-065). The first run on a
+  runner type builds git from the release tarball, which the
   SHA-256 checks; the cache keeps the build. To change the version, change the
   version and the hash.
 runs:

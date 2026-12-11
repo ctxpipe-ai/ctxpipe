@@ -26,10 +26,10 @@
 //   `environment: workbench`. To add a paid or outside check, put the job in
 //   `workbench`: this guard enforces it.
 // - RAILWAY_WORKSPACE_TOKEN and NEON_API_KEY never go to a job in `workbench`.
-// - A sticky disk or an actions/cache key that a job with a secret mounts or
-//   restores is not written by a job that runs untrusted code. The check
-//   reads each `${{ … }}` part of a key as "any text", and a `restore-keys`
-//   entry as a prefix. This rule also reads deploy.yaml. (setup-node `cache:`
+// - An actions/cache key that a job with a secret restores is not written
+//   by a job that runs untrusted code. The check reads each `${{ … }}` part
+//   of a key as "any text", and a `restore-keys` entry as a prefix. This
+//   rule also reads deploy.yaml. (setup-node `cache:`
 //   entries are GitHub caches, scoped to the branch of the run: a PR run
 //   cannot write to the scope of main.)
 // Untrusted code: a package manager, npm (use a pinned release binary with a
@@ -246,10 +246,10 @@ function parse(text) {
   return { workflowEnv, workflowPermissions, jobs }
 }
 
-// What a cache step does with its key: a sticky disk and actions/cache read
-// and write, actions/cache/restore reads, actions/cache/save writes.
+// What a cache step does with its key: actions/cache reads and writes,
+// actions/cache/restore reads, actions/cache/save writes.
 function cacheAccess(uses) {
-  if (/^(useblacksmith\/stickydisk|actions\/cache)@/.test(uses))
+  if (/^actions\/cache@/.test(uses))
     return { read: true, write: true }
   if (/^actions\/cache\/restore@/.test(uses))
     return { read: true, write: false }
