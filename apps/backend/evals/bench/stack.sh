@@ -194,12 +194,14 @@ index_volumes() {
   fi
 }
 
+# Migrate the database $2 with the checkout $1. The log is new at each
+# migration: $state/migrate-<database>.log.
 migrate() {
-  local checkout="$1" database="$2"
+  local checkout="$1" database="$2" log="$state/migrate-$2.log"
   shift 2
   backend_env "$state" DATABASE_URL="$db_owner/$database" DATABASE_APP_PASSWORD=ctxpipe "$@" -- \
-    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >>"$state/migrate${b_suffix:-}.log" 2>&1 ||
-    fail "the migrations of $checkout failed on $database (log: $state/migrate${b_suffix:-}.log)"
+    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >"$log" 2>&1 ||
+    fail "the migrations of $checkout failed on $database (log: $log)"
 }
 
 # The spend of the earlier attempts of the hydrate of $1 (the twin, its
@@ -224,7 +226,8 @@ hydrate_target() {
 
 # Hydrate the twin $3 into the Postgres database $5 and the ClickHouse
 # database of the URL $6, with the code of the checkout $4, and record the
-# target (label $2) in the state key $1.
+# target (label $2) in the state key $1. The caller migrates the database
+# first.
 hydrate() {
   local key="$1" label="$2" twin="$3" checkout="$4" database="$5" ch="$6"
   local source sha org workspace name target cap out
@@ -244,10 +247,6 @@ hydrate() {
   out="$(mktemp -d "$state/hydrate/$label-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
   printf '%s' "$target" >"$out/target"
   printf '%s' "$cap" >"$out/cap"
-  local b_suffix=""
-  [ "$database" = ctxpipe ] || b_suffix="-$database"
-  : >"$state/migrate$b_suffix.log"
-  migrate "$checkout" "$database" CLICKHOUSE_URL="$ch"
   # The hydrate runs the projection of the checkout. A build that is older
   # than the bench stack has no script of its own: it gets the script of
   # this checkout, which calls the hydrate of the code of the build.
@@ -376,6 +375,7 @@ plane_of() {
     curl -sSf "$clickhouse_server/" --data-binary "DROP DATABASE IF EXISTS $b_template" >/dev/null
     curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE $b_template" >/dev/null
   fi
+  migrate "$checkout" "$b_template" CLICKHOUSE_URL="$b_clickhouse"
   hydrate "$b_template" "$twin@$b_plane" "$twin" "$checkout" "$b_template" "$b_clickhouse"
 }
 
@@ -400,19 +400,13 @@ scip_gaps() {
 
 # Index the repositories of the Workspace at their pins in codesearch, with
 # only the codesearch steps of an ingestion (index-repos.ts): no model call.
-# First it migrates the database of the twin with the checkout that runs the
-# indexer, also when no hydrate runs: the workflow tables of the indexer must
-# have the schema of its checkout.
 # `--rebuild` indexes each repository again, also one that serves its pin;
 # `--reindex` also each repository with an incomplete SCIP index.
 index_repos() {
   local org="$1" workspace="$2" mode="${3:-}" log
   log="$state/index-$(date -u +%Y%m%dT%H%M%SZ).log"
   echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
-  local started=$SECONDS status=0 b_suffix=""
-  [ "$t_db" = ctxpipe ] || b_suffix="-$t_db"
-  : >"$state/migrate$b_suffix.log"
-  migrate "$repo" "$t_db" CLICKHOUSE_URL="$t_ch"
+  local started=$SECONDS status=0
   backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
     OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
     bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $mode >"$log" 2>&1 || status=$?
@@ -430,11 +424,9 @@ up() {
     esac
   done
   mkdir -p "$state/git" "$state/otel"
-  local source sha org workspace name
+  local source sha name
   source="$(twin_value "$twin" t.context.repo)"
   sha="$(twin_value "$twin" t.workspaceSha)"
-  org="$(twin_value "$twin" t.ctxOrg)"
-  workspace="$(twin_value "$twin" t.ctxWorkspace)"
   name="${source##*/}.git"
 
   # The mirror of the context repo, read with the GitHub login of this host.
@@ -455,15 +447,28 @@ up() {
   # its indexes stay valid for each checkout.
   compose up --detach --no-recreate --wait codesearch >&2
 
-  # A hydrate migrates the hydrated database, and so does each index below,
-  # with the checkout of this script. Its projection is the plane of this
-  # checkout: a build with the same projection reads it.
+  serve_twin "$twin" "$reindex"
+  status "$twin"
+}
+
+# Serve the twin $1 on the running stores. $2 is `--reindex` or empty.
+# First, migrate the database of the twin with the checkout of this script.
+# Do this also when no hydrate runs: the indexer and the key minting of this
+# checkout need its schema. Then hydrate the twin if it needs a hydrate,
+# index it, and mint the keys.
+serve_twin() {
+  local twin="$1" reindex="$2" org workspace
+  org="$(twin_value "$twin" t.ctxOrg)"
+  workspace="$(twin_value "$twin" t.ctxWorkspace)"
   twin_place "$twin"
+  if [ -n "$t_own" ] && [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$t_db'")" ]; then
+    psql_owner -d postgres -c "create database $t_db" >/dev/null
+    curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE IF NOT EXISTS $t_db" >/dev/null
+  fi
+  migrate "$repo" "$t_db" CLICKHOUSE_URL="$t_ch"
+  # The projection of the hydrate is the plane of this checkout: a build with
+  # the same projection reads it.
   if [ "$(state_get "hydrated$t_sfx")" != "$(hydrate_target "$twin" "$twin")" ]; then
-    if [ -n "$t_own" ] && [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$t_db'")" ]; then
-      psql_owner -d postgres -c "create database $t_db" >/dev/null
-      curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE IF NOT EXISTS $t_db" >/dev/null
-    fi
     hydrate "hydrated$t_sfx" "$twin" "$twin" "$repo" "$t_db" "$t_ch"
     state_set "plane$t_sfx" "$(plane_id "$repo")"
   fi
@@ -525,7 +530,6 @@ up() {
     done
     state_set "userkeys$t_sfx" "$org $(volume_id) $agent_slots"
   fi
-  status "$twin"
 }
 
 status() {
@@ -658,7 +662,6 @@ backend_start() {
   # copy of the next one.
   copy_database "$b_template" "$b_db"
   copy_agent_keys "$b_db"
-  : >"$state/migrate$b_suffix.log"
   # The ClickHouse database of a plane is shared by each backend on it. The
   # migrations of the checkout bring it up to the schema of that checkout. A
   # ClickHouse migration only adds a nullable column or a table, so an older
