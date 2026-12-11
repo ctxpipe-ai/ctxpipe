@@ -23,6 +23,7 @@ import {
   launchFlagsSetProvider,
   personMessages,
   quoteIsOwn,
+  runCall,
   runJudge,
 } from "../../src/memory/judge.js"
 
@@ -1405,6 +1406,39 @@ while [ ! -s "${pidFile}" ]; do sleep 0.05; done
       cwd: t.repo,
     })
     expect(judgeFailures(t.repo)).toEqual([])
+    const pid = Number(readFileSync(pidFile, "utf8"))
+    const alive = () => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    for (let i = 0; i < 50 && alive(); i += 1) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    expect(alive()).toBe(false)
+  })
+
+  it("ends the whole process group of a call at the time limit, also when a child holds the output pipe", async () => {
+    const root = mkdtempSync(join(tmpdir(), "judge-limit-"))
+    const pidFile = join(root, "child.pid")
+    // A launcher that hangs, and a child that keeps its output pipe and
+    // ignores SIGTERM and the end of its parent.
+    const launcher = join(root, "codex")
+    writeFileSync(
+      launcher,
+      `#!/bin/sh
+sh -c 'trap "" TERM HUP; echo $$ > "${pidFile}"; exec sleep 60' &
+exec sleep 60
+`,
+    )
+    chmodSync(launcher, 0o755)
+    const started = Date.now()
+    const run = runCall(launcher, [], root, "", 1_000)
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(run.error?.message).toContain("ETIMEDOUT")
     const pid = Number(readFileSync(pidFile, "utf8"))
     const alive = () => {
       try {

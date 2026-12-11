@@ -931,18 +931,25 @@ function callCodex(input: string, route: Route): string {
 }
 
 /**
- * Run the host CLI for one call of the judge, for at most 5 minutes. The
+ * Run the host CLI for one call of the judge, for at most `limitMs` (5
+ * minutes for the judge). The
  * call leads a process group of its own (`detached`, which Node and Bun also
  * take in `spawnSync`), and the whole group ends with the call: a launcher,
  * such as the npm Node wrapper of `codex`, can otherwise leave the real CLI
  * running after the time limit ends the launcher.
  */
-function runCall(cli: string, args: string[], cwd: string, input: string) {
+export function runCall(
+  cli: string,
+  args: string[],
+  cwd: string,
+  input: string,
+  limitMs = 300_000,
+) {
   const options = {
     cwd,
     input,
     encoding: "utf8",
-    timeout: 300_000,
+    timeout: limitMs,
     // A launcher that ignores SIGTERM would hold the judge.
     killSignal: "SIGKILL",
     detached: true,
