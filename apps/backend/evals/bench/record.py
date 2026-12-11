@@ -607,8 +607,8 @@ def server_refusal(proxy, mcp_calls, vendor=False):
     # gave no 2xx answer, whatever the status, had no Jira and no Confluence.
     # A run in which the proxy saw no request (a crash of the harness) is
     # not the server's.
-    if vendor and mcp_calls == 0 and not answered and (statuses or any(unreached)):
-        return f"the hosted MCP server gave no 2xx answer (HTTP {dict(statuses) or 'none'}), so the agent made no call of it"
+    if vendor and mcp_calls == 0 and statuses and not answered:
+        return f"the hosted MCP server gave no 2xx answer (HTTP {dict(statuses)}), so the agent made no call of it"
     return None
 
 

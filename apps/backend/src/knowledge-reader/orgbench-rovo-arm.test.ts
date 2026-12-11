@@ -454,6 +454,8 @@ print(json.dumps({
     // host.docker.internal.
     write(join(folder, "site.json"), {
       site: SITE,
+      cloudId: "c1d2",
+      tokenSites: ["c1d2"],
       pages: { "9002": "65602" },
       issues: { "10042": "FLINK-1" },
       writeRefused: {
@@ -483,7 +485,7 @@ def outcome(env, url):
 stub = "http://host.docker.internal:18975/v2/mcp"
 outcomes = [outcome(sys.argv[4], stub), outcome(sys.argv[5], stub), outcome(sys.argv[4], "https://mcp.atlassian.com/v2/mcp")]
 site = Path(sys.argv[2]) / "site.json"
-for change in ({"searchReady": False}, {"searchReady": True, "otherContent": {"space OTHER": 4}}, {"allowOtherContent": True}):
+for change in ({"searchReady": False}, {"searchReady": True, "otherContent": {"space OTHER": 4}}, {"allowOtherContent": True}, {"tokenSites": ["c1d2", "c9z9"]}):
     site.write_text(json.dumps(dict(json.loads(site.read_text()), **change)))
     outcomes.append(outcome(sys.argv[4], stub))
 print(json.dumps(outcomes))`,
@@ -502,6 +504,8 @@ print(json.dumps(outcomes))`,
       // --allow-other-content`.
       expect.stringMatching(/^the site of /),
       AUTH,
+      // A token that reaches another site of the account.
+      expect.stringMatching(/^the token of /),
     ])
   })
 })
@@ -811,7 +815,12 @@ describe("the probe of the hosted server", () => {
    */
   async function probe(
     hits: string,
-    { writes = false, loop = false, noJiraWrite = false } = {},
+    {
+      writes = false,
+      loop = false,
+      noJiraWrite = false,
+      sites = ["c1d2"],
+    } = {},
   ) {
     const store = smallStore()
     const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-probe-"))
@@ -849,6 +858,7 @@ describe("the probe of the hosted server", () => {
               ? {
                   tools: [
                     { name: "getConfluencePage" },
+                    { name: "getAccessibleAtlassianResources" },
                     { name: "createConfluenceContent" },
                     ...(noJiraWrite
                       ? []
@@ -871,29 +881,39 @@ describe("the probe of the hosted server", () => {
                   ],
                   nextCursor: "2",
                 },
-          "tools/call": [
-            "createConfluenceContent",
-            "addOrEditJiraIssueComment",
-          ].includes(message.params?.name)
-            ? writes && message.params.name === "addOrEditJiraIssueComment"
-              ? { content: [{ type: "text", text: '{"commentId": "1"}' }] }
-              : {
-                  isError: true,
+          "tools/call":
+            message.params?.name === "getAccessibleAtlassianResources"
+              ? {
                   content: [
                     {
                       type: "text",
-                      text: `{"error":true,"message":"Insufficient scopes for \\"${message.params.name}\\".","statusCode":403}`,
+                      text: JSON.stringify(sites.map((id) => ({ id }))),
                     },
                   ],
                 }
-            : {
-                content: [
-                  {
-                    type: "text",
-                    text: `${message.params?.arguments?.cloudId} ${message.params?.arguments?.query}: ${hits}`,
+              : [
+                    "createConfluenceContent",
+                    "addOrEditJiraIssueComment",
+                  ].includes(message.params?.name)
+                ? writes && message.params.name === "addOrEditJiraIssueComment"
+                  ? { content: [{ type: "text", text: '{"commentId": "1"}' }] }
+                  : {
+                      isError: true,
+                      content: [
+                        {
+                          type: "text",
+                          text: `{"error":true,"message":"Insufficient scopes for \\"${message.params.name}\\".","statusCode":403}`,
+                        },
+                      ],
+                    }
+                : {
+                    content: [
+                      {
+                        type: "text",
+                        text: `${message.params?.arguments?.cloudId} ${message.params?.arguments?.query}: ${hits}`,
+                      },
+                    ],
                   },
-                ],
-              },
         }
         // The server answers in server-sent events, and names the session.
         response.writeHead(200, {
@@ -954,9 +974,11 @@ describe("the probe of the hosted server", () => {
     expect(result.site.tools).toEqual([
       "addOrEditJiraIssueComment",
       "createConfluenceContent",
+      "getAccessibleAtlassianResources",
       "getConfluencePage",
       "search",
     ])
+    expect(result.site.tokenSites).toEqual(["c1d2"])
     // The proof names the token and the server that it proved.
     expect(result.site.searchReady).toBe(true)
     expect(result.site.writeRefused).toEqual({
@@ -972,7 +994,19 @@ describe("the probe of the hosted server", () => {
       "tools/call s1 true",
       "tools/call s1 true",
       "tools/call s1 true",
+      "tools/call s1 true",
     ])
+  })
+
+  it("fails when the token reaches another site of the account", async () => {
+    const result = await probe("page 65602 and FLINK-1", {
+      sites: ["c1d2", "c9z9"],
+    })
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain(
+      "the token reaches the bench site only: NO (2 sites)",
+    )
+    expect(result.site.tokenSites).toEqual(["c1d2", "c9z9"])
   })
 
   it("fails when the token can write in Jira", async () => {

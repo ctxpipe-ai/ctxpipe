@@ -373,8 +373,9 @@ def rovo_site(args, twin, url):
 
     The arm runs only with the token and the server `url` that the probe
     proved: the server refused their writes (`writeRefused` in site.json).
-    It runs only when the probe found the known page and issue in the index
-    of the search (`searchReady`), and on a site with other content only
+    The token must reach that site only (`tokenSites`). The arm runs only
+    when the probe found the known page and issue in the index of the search
+    (`searchReady`), and on a site with other content only
     when `check` allowed it (`allowOtherContent`): the token reads the whole
     site. The host reaches a stub server at
     127.0.0.1, and a container of the trial at host.docker.internal: the
@@ -389,6 +390,8 @@ def rovo_site(args, twin, url):
     auth = rovo_load.scoped_auth(rovo_load.read_env(args.rovo_env))
     if site.get("writeRefused") != rovo_load.proof_of(auth, url.replace("//host.docker.internal", "//127.0.0.1")):
         raise SystemExit(f"no proof that the token of {args.rovo_env} cannot write on {url}: run `rovo_load.py probe` with that token and server (the arm forwards each tool of the server, also its write tools)")
+    if site.get("tokenSites") != [site.get("cloudId")]:
+        raise SystemExit(f"the token of {args.rovo_env} must reach the site of {folder} only (`tokenSites` of the probe): the agent could read another site of the account")
     if site.get("otherContent") and not site.get("allowOtherContent"):
         raise SystemExit(f"the site of {folder} has other content, which the agent would read: run `rovo_load.py check --allow-other-content` only when the bench may share this site")
     if site.get("searchReady") is not True:

@@ -887,6 +887,11 @@ def probe(state, store, env, url, page_id, issue_key):
     `run.py` runs the arm only when the search found both (`searchReady` in
     site.json): before the index is ready, the arm would score too low.
 
+    The proxy forwards each tool, and a tool takes the cloud id of a site.
+    Thus the token must reach the bench site only, not another site of the
+    account with private data: `getAccessibleAtlassianResources` must list
+    that one site (`tokenSites` in site.json).
+
     The tool list of the server also has its write tools. The proof of the
     read scopes is one write of Confluence and one of Jira, each on a record
     that does not exist (space 0, issue FLINK-0): the server must refuse each
@@ -903,6 +908,13 @@ def probe(state, store, env, url, page_id, issue_key):
     state.data["tools"] = sorted(tool["name"] for tool in tools)
     print(f"server {info.get('serverInfo', {}).get('name')}: {len(tools)} tools: {', '.join(state.data['tools'])}")
     cloud_id = state.data.get("cloudId", "")
+    text, error = client.call("getAccessibleAtlassianResources", {}) if "getAccessibleAtlassianResources" in state.data["tools"] else ("the tool is not in the list", True)
+    try:
+        state.data["tokenSites"] = [] if error else sorted(str(resource.get("id")) for resource in json.loads(text))
+    except (ValueError, TypeError, AttributeError):
+        state.data["tokenSites"] = []
+    only_site = state.data["tokenSites"] == [cloud_id]
+    print(f"the token reaches the bench site only: {'yes' if only_site else 'NO'} ({len(state.data['tokenSites'])} sites)")
     writes = {
         "createConfluenceContent": {"cloudId": cloud_id, "parent": {"spaceId": "0"}, "contentType": "page", "title": "OrgBench scope check", "body": {"representation": "storage", "value": "<p>scope check</p>"}},
         "addOrEditJiraIssueComment": {"cloudId": cloud_id, "issueIdOrKey": f"{store.project_key}-0", "commentBody": "OrgBench scope check"},
@@ -915,8 +927,8 @@ def probe(state, store, env, url, page_id, issue_key):
     state.data["writeRefused"] = proof_of(auth, url) if all(refused) else False
     state.data["searchReady"] = False
     state.save()
-    if "search" not in state.data["tools"] or not state.data["writeRefused"]:
-        print("the server has no tool `search`" if "search" not in state.data["tools"] else "no proof that the token cannot write: the arm needs a token with read scopes only, whose writes the server refuses")
+    if "search" not in state.data["tools"] or not state.data["writeRefused"] or not only_site:
+        print("the server has no tool `search`" if "search" not in state.data["tools"] else "the arm needs a token that reaches the bench site only, with read scopes only")
         return 1
     page = store.pages[page_id]
     cloud_page = state.data.get("pages", {}).get(page_id, "")
