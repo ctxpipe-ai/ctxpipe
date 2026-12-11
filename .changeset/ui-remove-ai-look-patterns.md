@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-improvement: The product UI is quieter. A quiet button shows a background wash on hover, not a teal glow. A status dot pulses only while work runs. No text is smaller than 12 px. Empty states have no icon tile, page titles have no mono eyebrow label, and the settings cards have no corner crosses.
+improvement: **UI:** The product text says "ctxpipe" in place of "ctx|". Only the logo keeps "ctx|". The product UI is quieter and more even: one set of text styles and space values, dark toasts and warnings with the color on the icon, no text smaller than 12 px, and a status dot that pulses only while work runs. A dialog closes at once.

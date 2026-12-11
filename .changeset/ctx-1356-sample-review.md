@@ -1,5 +1,4 @@
 ---
-"@ctxpipe/aws-cdk": patch
 ---
 
 improvement: UI fixes from the review of a sample of the stories:

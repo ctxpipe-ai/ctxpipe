@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-improvement: Worker: the claim takes the next workflow run from the org that runs the fewest runs now. A large backlog of one org no longer holds back the runs of the other orgs. One org alone still uses each free slot.
+improvement: **Worker:** The workflow worker claims the run that waits longest, from the organization that runs the fewest runs now. A large backlog of one organization no longer holds back the other organizations, and one organization alone still uses each free slot. The worker reports its queue depth as the OpenTelemetry gauge `openworkflow.queue.depth`.

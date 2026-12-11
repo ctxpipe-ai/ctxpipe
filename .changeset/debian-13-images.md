@@ -1,5 +1,4 @@
 ---
-"@ctxpipe/aws-cdk": patch
 ---
 
 fix: The codesearch runtime and the chat sandbox image now use Debian 13 (Trixie). Debian 12 has critical CVEs that it does not fix. The chat sandbox uses the slim Node image, which is about half the size. Codesearch keeps JDK 17, now from the Temurin image, and Maven 3.9.

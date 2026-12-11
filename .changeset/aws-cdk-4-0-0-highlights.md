@@ -2,31 +2,45 @@
 "@ctxpipe/aws-cdk": major
 ---
 
-feature!: These are the highlights of 4.0.0, the first release on npm after 3.2.0. Version 3.3.0 was not published, so the changes of [its section](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/CHANGELOG.md#330) are also new in 4.0.0. Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2). It replaces the upgrade lines of the 3.3.0 section.
+feature!: **ctxpipe 4.0.0.** This is the first release on npm after 3.2.0, and the largest change since 3.0. Version 3.3.0 was not published, so its changes are in this release too.
+
+In 3.2.0, ctxpipe kept the knowledge of an organization in a graph database, and agents asked one advisor tool. In 4.0, each team keeps its knowledge in Workspaces: git repositories that people and agents can read, change and review. A new knowledge store on ClickHouse indexes each Workspace. Agents read it through a small set of MCP tools, and people use it through Workspace chat. The agents of chat and ingestion run in sandboxes that hold no tokens, and each code indexer runs in a sandbox with no network. The stack can use your own VPC, DNS zone, certificate and email domain, and it runs on Amazon Bedrock with models that a new AWS account can call.
+
+Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
 
 **Highlights**
 
-- **Workspaces.** A Workspace keeps the knowledge of an organization in a git repository. It links code repositories for search, and the connectors write into it. Each Workspace has a chat with Files, Diff, and Graph panes.
-- **The knowledge plane on ClickHouse.** The worker indexes each Workspace into ClickHouse, the new knowledge store. Chat and MCP read the knowledge from it. A decision model judges which results answer a question. By default, this model is Jev on OpenRouter. AWS CDK adds one ClickHouse host. Docker Compose adds the `clickhouse` service.
-- **The chat sandbox host.** Workspace chat runs each conversation in its own Docker container, and ingestion runs its steps in containers too. On AWS CDK, the containers run on a new EC2 host, which is on by default. Agent Vault on the host adds the credentials to the requests of each sandbox, so a sandbox holds no GitHub token.
-- **The MCP read tools.** The MCP server at `/mcp` has the read tools `list_workspaces`, `search_knowledge`, `get_related`, `list_files`, `read_file`, `search_code`, and `find_symbol`. They replace `ctx_advisor`.
+- **Workspaces.** A Workspace is a git repository that holds the knowledge of a team: the files that ingestion writes from the code repositories that it links, the mirrors of the connectors (GitHub issues and pull requests, Linear, Notion, Slack, Confluence, PagerDuty, Plain and Buildkite), and the files that people write. Each change is a commit or a pull request. Thus a person can see what ctxpipe knows, review each change, and correct it.
+- **The knowledge store on ClickHouse.** The worker indexes each Workspace into ClickHouse. Search mixes full-text and semantic results, and a decision model judges which results answer the question. PDF, Office and HTML files and images become searchable text. Thus an agent gets a few relevant results, not a long list. AWS CDK adds one ClickHouse host, and Docker Compose adds the `clickhouse` service.
+- **MCP tools: ask, open, follow.** The MCP server at `/mcp` replaces `ctx_advisor` with read tools: `search_knowledge` (ask), `read_file` (open), `follow_links` (follow), and `list_workspaces`, `list_files`, `search_code` and `find_symbol`. Each result lists its linked items, for example the pull request that closed an issue. Thus an agent follows the links that matter, and does not read everything. The Claude plugin teaches this loop.
+- **Workspace chat.** Each conversation starts from a branch that you pick, and its changes go to a pull request. A turn continues on the server when the user leaves the page.
+- **Sandboxes that hold no tokens.** This release is a security overhaul of how ctxpipe runs agents and code:
+  - The agents of Workspace chat and of ingestion run in sandboxes that hold no GitHub token, no model key and no backend secret. Agent Vault keeps the short-lived credentials of each run and adds them to the outbound requests of the sandbox. Model calls go through the model proxy of the backend, which adds the provider key. Thus a prompt-injected agent cannot read a GitHub token or a model key. The GitHub token of a run is revoked when the run ends.
+  - An ingestion sandbox can fetch only its own repositories, and it cannot push.
+  - Each SCIP indexer, each Zoekt index run and each structural search of codesearch runs in the checkout sandbox, under its own user ID. It can read only its own repository (Landlock), cannot open a network socket (seccomp), and gets no credentials. Thus code in a hostile repository cannot read other repositories or send data out during the index.
+  - The backend signs its codesearch tokens with an Ed25519 key. This is the first step to a codesearch that holds no key that can sign a token.
+  - Before each model call, the backend removes secrets from the text.
+- **Amazon Bedrock.** Chat, ingestion and the knowledge store work on Bedrock. Each model is optional, and the defaults are models that a new AWS account can call. The new function `deploymentNeeds()` lists the models, the Service Quotas and the monthly cost of a set of props before you deploy.
+- **Your own AWS setup.** `CtxPipe` can use a VPC and subnets, a Route 53 zone, an ACM certificate, an SES domain and a load balancer security group that you have. Without a zone, the stack output `DnsRecords` gives the records for your DNS admin.
 - **A new install must use 4.0.0.** Version 3.2.0 pins Aurora PostgreSQL 16.4, and AWS no longer offers 16.4. The first deploy of 3.2.0 fails with `Cannot find version 16.4 for aurora-postgresql`.
 
 **Breaking changes**
 
 - AWS CDK props: `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. The `smtpSecret` property and the `SmtpSecretArn` output are removed, because the backend sends mail through the SES API. The `orgSlug` prop has no effect.
-- Model settings: a `bedrock` install, and an `openai-like` install whose `baseUrl` is not on OpenRouter, must set `decisionModel`. If it does not, `cdk synth` fails. With `decisionModel` set, a Bedrock install sends its search text and section text to the provider of `decisionModel` (for example Jev on OpenRouter), outside AWS. On Bedrock, each chat tier must be an OpenAI model. In a US or EU region, the default Bedrock embedding model and image model change when the stack does not set them.
+- Model settings: each install must set the decision model (`decisionModel` on AWS CDK, `DECISION_MODEL_*` on Docker Compose), with `openai` (or an OpenAI-compatible server), `gemini` or `openrouter`. The one exception is an `openai-like` provider whose `baseUrl` is on OpenRouter: it uses Jev through that provider when no decision model is set. Else `cdk synth` fails. The decision model gets the search text and the section text, so on Bedrock this text goes to the provider of `decisionModel`, outside Bedrock.
+- Bedrock: each chat tier must be an OpenAI model that the Bedrock Chat Completions API serves. In a US or EU Region, the default embedding model and image model change when the stack does not set them. Enable the default models in the Amazon Bedrock console before the deploy.
 - The old knowledge stack is removed: Neptune on AWS CDK, FalkorDB on Docker Compose, and the `GRAPH_DB_*` settings. AWS keeps a final snapshot of the Neptune cluster.
 - Aurora PostgreSQL moves to 16.13 in place, with a short database restart.
-- Sign-in: when the deployment sends mail, each user who signs in with an email and a password must verify the address one time. On AWS CDK, the deployment always sends mail.
-- GitHub: the GitHub App needs **Contents** and **Pull requests** read and write, and **Issues** read-only. `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` must be the client of the GitHub App in `GITHUB_APP_ID`.
-- MCP: the tool `ctx_advisor` is removed.
-- MCP: the server ignores the `?orgSlug=` URL parameter. Each read tool needs the argument `org`, also with one organization. Only `list_workspaces` can omit it: it then lists the Workspaces of each allowed organization.
-- MCP: the knowledge tools have no `validAt` and no `validBetween` arguments. Use `updatedAfter`.
-- MCP: in an organization with more than one Workspace, `read_file`, `list_files`, `get_related`, `search_code`, and `find_symbol` need the argument `workspace`.
-- MCP: the code tools read only the repositories that the Workspace links.
-- API: the API and MCP refuse a key-bound (DPoP) access token.
+- Codesearch: the data moves to a new, empty location (the EFS root directory `/codesearch-v3`, or the Compose volume `codesearch_data_v3`), and codesearch indexes each repository again. codesearch is down for a short time at each deploy.
 - Docker Compose: Postgres keeps its data on the named volume `postgres_data`, and it has no host port. Copy the data of 3.2.0 to the volume one time, before the first start.
+- Docker Compose: the Docker host needs Linux 5.19 or later, with Landlock in the active LSM list (Landlock ABI 2). Else codesearch does not start.
+- Docker Compose: codesearch needs `CODESEARCH_DATA_TOKEN`. `pnpm start` writes one into `.env`. If you start Compose another way, run `node scripts/ensure-codesearch-data-token.mjs` first.
+- Docker Compose: set the Ed25519 key pair of the codesearch tokens (`CODESEARCH_TOKEN_PRIVATE_KEY` and `CODESEARCH_TOKEN_PUBLIC_KEYS`). Version 4.0.0 still works without it, but a later release requires it.
+- Sign-in: when the deployment sends mail, each user who signs in with an email and a password must verify the address one time. On AWS CDK, the deployment always sends mail.
+- GitHub: the GitHub App needs **Contents** and **Pull requests** set to read and write, and **Issues** read-only. `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` must be the client of the GitHub App in `GITHUB_APP_ID`.
+- API: the API and MCP refuse a key-bound (DPoP) access token.
+- MCP: the tool `ctx_advisor` is removed. The server ignores the `?orgSlug=` URL parameter. A tool call names its organization with the argument `org`, which it can omit only when the connection reads one organization.
+- MCP, for clients of the canary builds: `get_related` is now `follow_links`, with no alias. `search_knowledge` takes one `workspace`, not a `workspaces` list. In an organization with more than one Workspace, each data tool needs `workspace`. The code tools read only the repositories that the Workspace links. The knowledge tools have no `validAt` and no `validBetween`: use `updatedAfter`. `read_file` gives its result in `files`.
 - The `ctxpipe` CLI needs Node.js 22.12 or newer.
 
 **Upgrading from 3.2.0**
@@ -34,10 +48,10 @@ feature!: These are the highlights of 4.0.0, the first release on npm after 3.2.
 Follow each step of [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2). The page also gives the added monthly cost. In short:
 
 1. Take a database snapshot.
-2. Change the permissions of the GitHub App. The owner of each installation must then accept them.
-3. Prepare the model settings of the knowledge plane. On Bedrock, put a key for the decision model in Secrets Manager. Enable the default models in the Bedrock console.
+2. Change the permissions of the GitHub App. The owner of each installation must then accept them. Make sure that the GitHub sign-in client is the client of the App.
+3. Pick the provider and the model of the decision model, and put its key in Secrets Manager or in `.env`. On Bedrock, enable the default models in the Bedrock console.
 4. AWS CDK: ask for SES production access, so that each user gets the verification mail.
 5. AWS CDK: read the `EngineVersion` of the Aurora cluster. If it is higher than 16.13, set that version in your CDK app.
-6. AWS CDK: run `pnpm add @ctxpipe/aws-cdk@^4.0.0`. Change the props above. Run `cdk deploy`. If CloudFormation rolls the deploy back, a snapshot of the new ClickHouse data volume stays. Delete it, or keep it for the next try.
-7. Docker Compose: check out the tag `@ctxpipe/aws-cdk@4.0.0`. Copy the Postgres data to `postgres_data`. Build and start the `deploy` profile.
-8. After the upgrade, create the Workspaces, because the upgrade makes none. Link the repositories to them. Wait for the first projection of each Workspace. Update your MCP clients.
+6. AWS CDK: run `pnpm add @ctxpipe/aws-cdk@^4.0.0`. Change the props above, and add `decisionModel` if your install needs it. Run `cdk deploy`. If CloudFormation rolls the deploy back, a snapshot of the new ClickHouse data volume stays. Delete it, or keep it for the next try.
+7. Docker Compose: check the kernel of the Docker host. Check out the tag `@ctxpipe/aws-cdk@4.0.0`. Set the Ed25519 key pair in `.env`. Copy the Postgres data to `postgres_data`. Run `node scripts/ensure-codesearch-data-token.mjs`, then build and start the `deploy` profile.
+8. After the upgrade, create the Workspaces, because the upgrade makes none. Link the repositories to them. Wait for the first projection of each Workspace. Update your MCP clients. On AWS CDK, delete the final Neptune snapshot when you do not need it.

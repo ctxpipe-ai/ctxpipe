@@ -2,6 +2,4 @@
 "@ctxpipe/aws-cdk": minor
 ---
 
-feature: ctxpipe mirrors GitHub issues into each Workspace that links the repository, the same as closed pull requests. ctxpipe writes each issue to one file at `github/issues/<owner>/<repo>/<number>.md`, and the graph reads it as an `Issue`. When you link a repository, ctxpipe backfills its 200 most recently updated issues.
-
-Before you upgrade, give your GitHub App the repository permission **Issues: Read-only** and subscribe it to the **Issues** event. Then the owner of each installation must accept the new permission. Until the owner accepts, ctxpipe does not mirror issues; pull requests and indexing continue to work. When the owner accepts, ctxpipe backfills the issues of each linked repository.
+feature: **GitHub:** ctxpipe mirrors the issues of each linked repository into the Workspace, one file for each issue at `github/issues/<owner>/<repo>/<number>.md`, as it mirrors closed pull requests. When you link a repository, ctxpipe copies its 200 most recently updated issues. A renamed or moved repository keeps its mirrors under the new name. Action: give the GitHub App the repository permission **Issues: Read-only** and subscribe it to the **Issues** event. Then the owner of each installation must accept the change. Until then, ctxpipe mirrors no issues, and the rest works.

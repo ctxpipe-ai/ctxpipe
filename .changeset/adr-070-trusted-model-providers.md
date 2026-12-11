@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-improvement: Each model call to OpenRouter now allows only zero data retention (ZDR) endpoints with no data collection: the model tiers, the embeddings and the OpenAI-compatible proxy routes too, not only the knowledge plane. A model with no ZDR endpoint fails. The new optional setting `MODEL_PROVIDER_ALLOWLIST` (OpenRouter provider slugs, separated by commas) limits each OpenRouter call to these providers.
+improvement: **Models:** When the model provider is OpenRouter, each model call goes only to endpoints with zero data retention and no data collection, and a model with no such endpoint fails. `MODEL_PROVIDER_ALLOWLIST` (AWS CDK: `modelProvider.providerAllowlist`) limits these calls to the OpenRouter providers that you name.

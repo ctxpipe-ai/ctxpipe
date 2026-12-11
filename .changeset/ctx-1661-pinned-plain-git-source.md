@@ -1,5 +1,5 @@
 ---
-"@ctxpipe/aws-cdk": patch
+"@ctxpipe/aws-cdk": minor
 ---
 
-feature: Workspace sources: a plain git source file can pin a full commit SHA with the key `commit`. Each ingestion of a pinned repository reads that commit, not the tip of a branch, when each plain git source of the org that names the repository pins the same commit. The OrgBench corpus steps write such source files for the public repositories of a twin, in place of private snapshot copies.
+feature: **Workspaces:** A Workspace can link a plain git repository by its `https` URL (Workspace settings > Sources > Add repositories > Paste URL). ctxpipe reads it with no credential, and a source file can pin a full commit SHA with the key `commit`. A self-hosted deployment with Docker sandboxes (`SANDBOX_PROVIDER=docker`) also accepts `http://`, another port, an IP address, or an internal host. ssh, `git://` and `file://` are not supported.

@@ -1,5 +1,5 @@
 ---
-"@ctxpipe/aws-cdk": patch
+"@ctxpipe/aws-cdk": minor
 ---
 
-improvement: Ingestion writes more knowledge. The `ownership` skill reads `OWNERS` and `OWNERS_ALIASES` files: each alias becomes a Team file. A new `feature-gates` skill writes one FeatureGate file for each Kubernetes feature gate and each Rust compiler feature. A fast-tier model step chooses the ambiguous roots of `discover-roots`, so they are not dropped. Package and repository files get the purpose of the package as their summary, not a placeholder (CTX-1513, CTX-1514). A purpose that looks like an instruction to an agent is not used, so the file is still written (CTX-1536).
+feature: **Ingestion:** Ingestion runs its steps in sandboxes, and writes the knowledge of each code repository into the Workspaces that link it. It writes decision files for ADRs and other design records (KEP, RFC, PEP, and design folders), Team files from `OWNERS` files, FeatureGate files, and files for more code roots (Cargo path dependencies and nested workspaces, Go `main` packages). It has no count limits: a run of a large monorepo publishes all of its files, and only byte and time limits split the work. More than one re-ingestion can run at the same time, and ingestion uses at most half of the worker slots.
