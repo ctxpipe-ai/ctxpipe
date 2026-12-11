@@ -21,13 +21,16 @@ const renameSchema = z.object({
   to: z.string(),
 })
 
-const cloneCheckoutResponseSchema = z.object({
-  ok: z.literal(true),
+const cloneCheckoutResultSchema = z.object({
   targetHash: z.string(),
   ingestMode: z.enum(["full", "partial"]),
   changedPaths: z.array(z.string()),
   deletedPaths: z.array(z.string()),
   renames: z.array(renameSchema),
+})
+
+const cloneCheckoutResponseSchema = cloneCheckoutResultSchema.extend({
+  ok: z.literal(true),
 })
 
 const detectLanguagesResponseSchema = z.object({
@@ -165,10 +168,29 @@ export async function codesearchIndexCloneCheckout(
   deletedPaths: string[]
   renames: Array<{ from: string; to: string }>
 }> {
+  // The first clone of a large repository takes minutes, and codesearch
+  // (Bun) closes a request that gets no answer in 10 s. So this client asks
+  // for 202 and reads the clone back, as for Zoekt (CTX-1985). An older
+  // codesearch answers 200 when the clone is done.
   const res = await codesearchPhaseFetch("/index/clone-checkout", auth, {
     method: "POST",
+    headers: { Prefer: "respond-async" },
     body: JSON.stringify(body),
   })
+  if (res.status === 202) {
+    await res.body?.cancel()
+    const query = new URLSearchParams()
+    if (body.targetHash) query.set("targetHash", body.targetHash)
+    if (body.fromHash) query.set("fromHash", body.fromHash)
+    const { checkout } = await waitForPhase(
+      auth,
+      `/index/clone-checkout?${query}`,
+      "clone-checkout",
+    )
+    if (!checkout)
+      throw new Error("codesearch index clone-checkout returned no checkout")
+    return checkout
+  }
   const data = await parseOrThrow(
     res,
     cloneCheckoutResponseSchema,
@@ -237,6 +259,8 @@ const phaseStatusSchema = z.object({
   status: z.enum(["running", "succeeded", "failed"]),
   issue: z.string().optional(),
   error: z.string().optional(),
+  /** The result of a clone. */
+  checkout: cloneCheckoutResultSchema.optional(),
 })
 
 /** Reads an accepted phase back until it settles. */
@@ -244,7 +268,10 @@ async function waitForPhase(
   auth: CodesearchIndexAuth,
   path: string,
   phase: string,
-): Promise<{ issue?: string }> {
+): Promise<{
+  issue?: string
+  checkout?: z.infer<typeof cloneCheckoutResultSchema>
+}> {
   for (;;) {
     try {
       const res = await authorizedCodesearchFetch(path, auth, { method: "GET" })
@@ -268,7 +295,11 @@ async function waitForPhase(
         continue
       }
       if (parsed.data.status === "succeeded") {
-        return parsed.data.issue ? { issue: parsed.data.issue } : {}
+        const { issue, checkout } = parsed.data
+        return {
+          ...(issue ? { issue } : {}),
+          ...(checkout ? { checkout } : {}),
+        }
       }
       const error = new Error(parsed.data.error ?? `${phase} indexing failed`)
       if (isMemoryFitFailure(error)) {

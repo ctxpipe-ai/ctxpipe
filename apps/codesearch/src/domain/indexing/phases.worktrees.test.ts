@@ -117,6 +117,24 @@ const worktreeList = (repoId: string) =>
   git(["worktree", "list", "--porcelain"], repoSharedClonePath(ORG, repoId))
 
 describe("checkouts as worktrees of one shared clone", () => {
+  // The tip of a busy repository moves between the ref read and the clone,
+  // so the first clone often has a target below the tip (CTX-1985).
+  it("fetches a target below the tip with no history on the first clone", async () => {
+    const ctx = context("repo_below_tip", rev(shas[2] as string))
+    const result = await phaseCloneCheckout(ctx, { targetHash: shas[2] })
+    expect(result.targetHash).toBe(shas[2])
+    expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("2\n")
+    const objects = await git(
+      ["cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"],
+      repoSharedClonePath(ORG, "repo_below_tip"),
+    )
+    // The tip of the clone and the target: not the commits below them.
+    expect(objects.split("\n").filter((type) => type === "commit")).toEqual([
+      "commit",
+      "commit",
+    ])
+  })
+
   it("creates a worktree at the key path, and reuses it on the next run", async () => {
     const key = rev(shas[5] as string)
     const ctx = context("repo_create", key)
