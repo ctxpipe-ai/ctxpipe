@@ -115,7 +115,7 @@ export async function runIndexSandbox(input: {
       step: "codesearch.index_run.config_failed",
       error: errorMessage(error),
     })
-    return 1
+    return INDEX_SANDBOX_EXIT_CODE.configMissing
   }
   const deadlineMs = Date.parse(config.deadline)
   // At the deadline, the broker stops the task; the runner ends first.

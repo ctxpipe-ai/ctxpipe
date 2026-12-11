@@ -103,6 +103,7 @@ type TaskState =
   | "exit0"
   | "exit3"
   | "exit1"
+  | "exit4"
   | "stopped"
 type Task = { state: TaskState }
 let describeAnswers: Record<TaskState, Recorded>
@@ -274,6 +275,11 @@ beforeAll(async () => {
     // runner that a healthy task cannot show.
     exit1: JSON.parse(
       JSON.stringify(exit0).replace('"exitCode":0', '"exitCode":1'),
+    ) as Recorded,
+    // Made by hand: the recorded exit 0 with exit code 4, the runner that
+    // did not get its config.
+    exit4: JSON.parse(
+      JSON.stringify(exit0).replace('"exitCode":0', '"exitCode":4'),
     ) as Recorded,
     stopped: await recording("describetasks-stopped-by-user"),
     // Made by hand: the recorded exit 0, with the stop times one hour from
@@ -472,6 +478,7 @@ describe("runIndexSandbox", () => {
       expect.objectContaining({
         level: "error",
         step: "codesearch.index.sandbox.start_marker_taken",
+        exitCode: 3,
       }),
     )
     expect(await s3Server.keys()).toEqual([])
@@ -481,6 +488,41 @@ describe("runIndexSandbox", () => {
     expect(finished.map((span) => span.name)).toEqual(["index.sandbox.run"])
     expect(finished[0]?.attributes["index.sandbox.outcome"]).toBe("failed")
     expect(finished[0]?.status.code).toBe(SpanStatusCode.ERROR)
+  })
+
+  it("on a start marker that the run did not put, and no config for the run, fails the run and raises the alarm", async () => {
+    runner = async (configUrl, task) => {
+      // Another party read the config first and set the marker. The broker
+      // deleted the config, so the runner did not get it.
+      expect((await putMarker(await getConfig(configUrl))).ok).toBe(true)
+      for (let tries = 0; tries < 200; tries += 1) {
+        if ((await fetch(configUrl)).status === 404) break
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      task.state = "exit4"
+    }
+    const error = await run().catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(IndexRunFailedError)
+    expect(String(error)).toMatch(/start marker/)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        step: "codesearch.index.sandbox.start_marker_taken",
+        exitCode: 4,
+      }),
+    )
+    expect(await s3Server.keys()).toEqual([])
+  })
+
+  it("fails a run that did not get its config, with no alarm when no start marker was put", async () => {
+    runner = async (_, task) => {
+      task.state = "exit4"
+    }
+    await expect(run()).rejects.toThrow(/exit code 4/)
+    expect(events.map((event) => event["step"])).not.toContain(
+      "codesearch.index.sandbox.start_marker_taken",
+    )
+    expect(await s3Server.keys()).toEqual([])
   })
 
   it("fails a run with another exit code, and reads no output", async () => {
