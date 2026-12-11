@@ -64,7 +64,12 @@ type Manifest = {
   sites: { github?: string; jira?: string; confluence?: string; mail?: string }
 }
 /** `gitlab`: the clone URL of a repository that is on gitlab.com, not on GitHub. */
-type RepoPin = { fullName: string; url: string; commit: string; gitlab?: string }
+type RepoPin = {
+  fullName: string
+  url: string
+  commit: string
+  gitlab?: string
+}
 type StoreUser = { login: string; type: "User" | "Bot" } | null
 type GithubRecord = {
   issue: {
