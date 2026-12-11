@@ -213,7 +213,7 @@ When all sessions run on Nitro, these go:
   - The sweep and the pool of a preview see only its own cluster and its own rows (each preview has its own database, ADR-061 decision 20).
   - The policy of the agent endpoint allows only the agent config buckets of the previews: one name prefix, and an `s3:ResourceAccount` condition that names the preview account. A bucket name is global, so the condition stops a bucket with the same prefix in another account. The security group keeps the sessions of two previews apart in the shared subnet, as on hosted.
 - The previews have no floor and a pool of 0 (both are deploy settings). So they have no fixed cost. A session in a preview waits for a task start, about 46 s on a new instance (an estimate for the agent image, as in the cost section; decision 2, one start path).
-- The previews move first (decision 12), and the traps of decision 13 run on a preview before they run on hosted.
+- The previews move first (decision 12), and the traps of decision 13 run on a preview before they run on hosted. The trap run sets the pool size of that preview to 1, because several traps need a pool task before its claim.
 
 ### 11. What stays
 
