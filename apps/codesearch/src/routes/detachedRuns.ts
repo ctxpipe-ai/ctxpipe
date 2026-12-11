@@ -6,13 +6,14 @@
  * that can take longer answers 202, and the caller reads the run back.
  */
 
-type DetachedRun<Result extends object> =
+type DetachedRun =
   /** `readAt`: the last POST or read of the run (Date.now()). */
   | { status: "running"; readAt: number }
-  | ({ status: "succeeded" } & Result)
+  /** With the fields of the result that the read gives. */
+  | ({ status: "succeeded" } & object)
   | { status: "failed"; error: string }
 
-const runs = new Map<string, DetachedRun<object>>()
+const runs = new Map<string, DetachedRun>()
 
 /**
  * The time in which a caller reads a run. A run with `stopWhenUnread` that
@@ -72,10 +73,10 @@ export function readRun(
  * and no new caller gets the stop. Its key is per request, so the settled
  * run goes after that time too. `onEnd` runs last.
  */
-export async function runDetached<Result extends object>(input: {
+export async function runDetached(input: {
   key: string
   stopUnreadAs?: string
-  run: (signal: AbortSignal) => Promise<Result>
+  run: (signal: AbortSignal) => Promise<object>
   error: (error: unknown) => string
   onEnd?: (failed: boolean) => void
 }): Promise<void> {
@@ -100,7 +101,7 @@ export async function runDetached<Result extends object>(input: {
       }, 5_000)
     : undefined
   let failed = false
-  let settled: DetachedRun<object> | undefined
+  let settled: DetachedRun | undefined
   try {
     settled = { status: "succeeded", ...(await input.run(stop.signal)) }
   } catch (error) {

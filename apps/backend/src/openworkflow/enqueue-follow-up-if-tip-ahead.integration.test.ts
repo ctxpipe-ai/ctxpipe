@@ -148,7 +148,9 @@ describe("enqueueFollowUpIfTipAhead (Postgres)", () => {
       }),
     )
     await expect(
-      resolveRepositoryRef({ orgId, repositoryId }),
+      withLogger(createLogger({ test: "ref-read" }), () =>
+        resolveRepositoryRef({ orgId, repositoryId }),
+      ),
     ).resolves.toEqual({ branch: "main", hash: tip })
     expect(reads).toBe(2)
   })
