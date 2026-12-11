@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { homedir, tmpdir, userInfo } from "node:os"
 import { basename, delimiter, dirname, join, relative } from "node:path"
 
 import { isObject, parseJsonObject } from "../mcp/json.js"
@@ -267,7 +267,8 @@ function readText(path: string): string {
  * a profile selects it), a table or dotted key of the built-in
  * `model_providers.openai`, or a provider written in another form than a
  * `[model_providers.<id>]` table (an inline table, or a key of a bare
- * `[model_providers]` table), which can also hold `openai`. The provider of
+ * `[model_providers]` table), which can also hold `openai`, or an escape in
+ * a table name or a provider key, which can spell `openai`. The provider of
  * a session and its table come from the rollout and `codexProviderTable`.
  */
 function codexUserConfigChangesRoute(text: string): boolean {
@@ -279,7 +280,9 @@ function codexUserConfigChangesRoute(text: string): boolean {
     new RegExp(`^\\s*["']?(?:${keys.join("|")})\\b`, "m").test(top) ||
     /^\s*\[*\s*["']?model_providers["']?\s*\.\s*["']?openai\b/m.test(text) ||
     /^\s*["']?model_providers["']?\s*=/m.test(text) ||
-    /^\s*\[\s*["']?model_providers["']?\s*\]/m.test(text)
+    /^\s*\[\s*["']?model_providers["']?\s*\]/m.test(text) ||
+    /^\s*\[[^\n]*\\/m.test(text) ||
+    /^\s*["']?model_providers[^\n]*\\/m.test(text)
   )
 }
 
@@ -505,6 +508,19 @@ function providerRoute(host: JudgeHost, transcript: string): Route | null {
 function codexRoute(transcript: string): Route | null {
   const provider = codexSessionProvider(transcript)
   if (!provider) return null
+  // A system or managed config layer loads also with --ignore-user-config,
+  // and it can add MCP servers: the call is proven only without one.
+  const managed = [
+    "/etc/codex/config.toml",
+    "/etc/codex/managed_config.toml",
+    "/Library/Managed Preferences/com.openai.codex.plist",
+    join(
+      "/Library/Managed Preferences",
+      userInfo().username,
+      "com.openai.codex.plist",
+    ),
+  ]
+  if (managed.some((path) => existsSync(path))) return null
   const config =
     provider === "openai"
       ? []
@@ -519,8 +535,17 @@ function codexRoute(transcript: string): Route | null {
         ? auth.OPENAI_API_KEY
         : ""
   if (provider === "openai" && !login) return null
+  // The variables that the table names for its key and headers.
+  const named = config.flatMap((value) => {
+    const m = /\.(?:env_key|env_http_headers\.[\w-]+)="([^"]+)"$/.exec(value)
+    return m?.[1] ? [m[1]] : []
+  })
   const env = Object.entries(process.env)
-    .filter(([name]) => /^(OPENAI_|CODEX_HOME$|CODEX_API_KEY$)/.test(name))
+    .filter(
+      ([name]) =>
+        /^(OPENAI_|CODEX_HOME$|CODEX_API_KEY$)/.test(name) ||
+        named.includes(name),
+    )
     .sort(([a], [b]) => a.localeCompare(b))
   const hash = createHash("sha256")
     .update(

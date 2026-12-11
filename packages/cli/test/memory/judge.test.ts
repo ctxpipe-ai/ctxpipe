@@ -1148,6 +1148,7 @@ describe("memory/judge Codex", () => {
       '[model_providers.openai]\nbase_url = "https://proxy.example"\n',
       '[model_providers]\nopenai = { base_url = "https://proxy.example" }\n',
       'model_providers = { openai = { base_url = "https://proxy.example" } }\n',
+      '[model_providers."op\\u0065nai"]\nbase_url = "https://proxy.example"\n',
     ]) {
       writeFileSync(join(t.codexHome, "config.toml"), config)
       expect(observe()).toEqual(cues)
@@ -1240,6 +1241,32 @@ describe("memory/judge Codex", () => {
     }
     expect(calls).not.toContain("profiles")
     expect(calls).toContain('"slug":"my-deployment"')
+    // Another key in the variable that the table names is another route: a
+    // later prompt with it stops a judge of the old key.
+    const key = createHash("sha256").update("c-11").digest("hex").slice(0, 16)
+    const route = join(
+      t.repo,
+      ".ai",
+      "memory",
+      "events",
+      "judge",
+      `${key}.route`,
+    )
+    const first = readFileSync(route, "utf8")
+    vi.stubEnv("AZURE_OPENAI_API_KEY", "another-key")
+    observeUnderHost(
+      t,
+      {
+        prompt: "Next step.",
+        session_id: "c-11",
+        transcript_path: t.transcript,
+        cwd: t.repo,
+      },
+      [],
+      codexEntry,
+      "codex",
+    )
+    expect(readFileSync(route, "utf8")).not.toBe(first)
   })
 
   it("makes no call with a Codex version whose call with no tools is not proven", async () => {
