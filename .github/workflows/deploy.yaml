@@ -140,11 +140,11 @@ jobs:
 
       # GitHub can evict a layer blob while the cache index that names it
       # stays. Then BuildKit fails the build with "BlobNotFound" (see the
-      # layer-cache job of ci.yaml). This step builds the image again and
-      # ignores the cache, and it writes a new index to the scope. Thus an
-      # eviction gives one cold build, not a failed deploy. Each failure of
-      # the cached build starts this step, so a real build error runs the
-      # build two times before the job fails.
+      # layer-cache job of ci.yaml). The two steps below then write a warning
+      # and build the image again with no cache import. The cold build writes
+      # a new index to the scope. Thus an eviction gives one cold build, not
+      # a failed deploy. Each failure of the cached build starts these steps,
+      # so a real build error runs the build two times before the job fails.
       - name: Warn that the cached build failed
         if: steps.cached.outcome == 'failure'
         env:
