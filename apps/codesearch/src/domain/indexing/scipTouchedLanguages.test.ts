@@ -23,6 +23,12 @@ describe("selectTouchedScipIndexers", () => {
     ).toEqual(["python", "java"])
   })
 
+  it("selects only Ruby for a changed Sorbet .rbi file", () => {
+    expect(
+      selectTouchedScipIndexers(["go", "ruby"], ["sorbet/rbi/app.rbi"]),
+    ).toEqual(["ruby"])
+  })
+
   it("reindexes every detected language when a path is uncertain", () => {
     expect(
       selectTouchedScipIndexers(detected, ["tools/generate.proto"]),

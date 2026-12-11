@@ -174,11 +174,16 @@ class ScipJobTimeoutError extends Error {
 /**
  * scip-ruby ended on SIGSEGV or SIGABRT. scip-ruby 0.4.7 crashes on some
  * valid Ruby code (a bad_alloc while it formats a type error), and a crash
- * on one file stops the index of the whole checkout.
+ * on one file stops the index of the whole checkout. Only scip-ruby gives
+ * this error: a crash of another indexer stays a failure. The message keeps
+ * the end of the stderr (the backtrace of Sorbet), as the error of a failed
+ * exit does.
  */
-class ScipIndexerCrashError extends Error {
-  constructor(indexerId: ScipIndexerId, exitCode: number) {
-    super(`SCIP indexer "${indexerId}" crashed with exit code ${exitCode}`)
+class ScipRubyCrashError extends Error {
+  constructor(exitCode: number, stderr: string) {
+    super(
+      `SCIP indexer "ruby" crashed with exit code ${exitCode}${stderr.trim() ? `: ${stderr.trim().slice(-2000)}` : ""}`,
+    )
   }
 }
 
@@ -425,6 +430,13 @@ async function runIndexerSubprocess(
     })
     throw new Error(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
   }
+  if (
+    input.indexerId === "ruby" &&
+    (exitCode === 128 + constants.signals.SIGSEGV ||
+      exitCode === 128 + constants.signals.SIGABRT)
+  ) {
+    throw new ScipRubyCrashError(exitCode, stderr)
+  }
   // scip-ruby (Sorbet) exits with 100 at the end of a full run that found
   // errors in the code, for example a gemspec version that it cannot read.
   // It still writes the full index (the last argument). A critical error
@@ -436,13 +448,6 @@ async function runIndexerSubprocess(
       (shard) => shard.isFile() && shard.size > 0,
       () => false,
     ))
-  if (
-    input.indexerId === "ruby" &&
-    (exitCode === 128 + constants.signals.SIGSEGV ||
-      exitCode === 128 + constants.signals.SIGABRT)
-  ) {
-    throw new ScipIndexerCrashError(input.indexerId, exitCode)
-  }
   if (exitCode !== 0 && !acceptedSorbetErrorExit) {
     if (exitCode === 137) {
       tryEmitIndexEvent("codesearch.index.memory_exceeded", {
@@ -557,7 +562,7 @@ async function runScipIndexerInCheckout(
     const gap =
       error instanceof ScipJobTimeoutError
         ? "timeout"
-        : error instanceof ScipIndexerCrashError
+        : error instanceof ScipRubyCrashError
           ? "indexer_crashed"
           : undefined
     if (!gap) throw error
@@ -1142,6 +1147,7 @@ const GAP_TEXT: Record<ScipGap, string> = {
   php_parser_conflict:
     "The vendor folder has nikic/php-parser 5, which scip-php cannot run with",
   timeout: "The indexer did not end in its time limit",
+  // Only scip-ruby gives this gap (`ScipRubyCrashError`).
   indexer_crashed:
     "scip-ruby stopped with a crash on the code of the repository",
 }
