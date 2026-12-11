@@ -56,6 +56,7 @@ The start-time probe of the index runs (2026-12-11) measured the start of an iso
 
 - The agent sandboxes move from AgentCore to Nitro isolated sandboxes. One reason is cost: the agent sessions and the index runs can then share the instances that are always on.
 - No separate VPC. The agent sandboxes run in the hosted VPC, in a task subnet of their own, beside the task subnet of the index runs. The VPC resolver is accepted as a path out, as in ADR-081 decision 3 (CTO decision 1 of 2026-12-06).
+- The agent tasks share the capacity provider and the cluster of the index runs, not a provider of their own.
 - Decision 5: the floor of the capacity provider is the smallest type that can hold work.
 - No change to the AgentCore path before the CTO accepts this ADR.
 
@@ -212,7 +213,7 @@ When all sessions run on Nitro, these go:
   - The role of a preview has S3 rights only on its own bucket, and ECS rights only on its own cluster (an `ecs:cluster` condition). So it cannot read the config of another preview, or stop its tasks.
   - The role of a preview has the same `aws:SourceVpce` deny on its own bucket as on hosted (decision 4). It names only the agent endpoint of the previews and the S3 endpoint of the preview subnets. So a preview config URL works only in the preview VPC.
   - The sweep and the pool of a preview see only its own cluster and its own rows (each preview has its own database, ADR-061 decision 20).
-  - The policy of the agent endpoint of the previews has the same form as on hosted: only `s3:GetObject` and `s3:PutObject`, on the agent config buckets of the previews (one name prefix), with the preview broker roles as the principal, and `aws:PrincipalAccount` and `aws:ResourceAccount` set to the preview account. A bucket name is global, so the account conditions stop a bucket with the same prefix in another account.
+  - The policy of the agent endpoint of the previews has the same form as on hosted. It allows only `s3:GetObject` and `s3:PutObject` on the agent config buckets of the previews (one name prefix). The principal must be a preview broker role. `aws:PrincipalAccount` and `aws:ResourceAccount` must be the preview account. A bucket name is global, so the account conditions stop a bucket with the same prefix in another account.
   - The route table of the preview agent subnet holds only the `local` route and its S3 endpoint, as on hosted. The security group keeps the sessions of two previews apart in the shared subnet, as on hosted.
 - The previews have no floor and a pool of 0 (both are deploy settings). So they have no fixed cost. A session in a preview waits for a task start, about 46 s on a new instance (an estimate for the agent image, as in the cost section; decision 2, one start path).
 - The previews move first (decision 12), and the traps of decision 13 run on a preview before they run on hosted. The trap run sets the pool size of that preview to 1, because several traps need a pool task before its claim.

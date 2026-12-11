@@ -242,7 +242,7 @@ The default stays offline. This option is for a later decision of the CTO. Nothi
 
 ### 12. Later: the agent sandboxes
 
-Superseded by [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md): the agent sandboxes share the capacity provider and the cluster of the index runs (CTO decision 4, 2026-12-11).
+[ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) (Proposed) replaces this decision when the CTO accepts it: the agent sandboxes share the capacity provider and the cluster of the index runs (the CTO's decision of 2026-12-11).
 
 The same platform can run the agent sandboxes: one isolated task for each agent session, on its own capacity provider and cluster, with its own subnet, NACL and security group. These points are open for that ADR:
 
