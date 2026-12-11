@@ -108,6 +108,7 @@ A session starts on a task that is already up, so that it does not wait for the 
 - **No task stays without an owner.** The lifecycle sweep runs each minute.
   - It stops each agent task that has no pool row and no session.
   - It skips a `starting` row until 5 minutes after the `RunTask` call. After that time, it stops the task and deletes the row.
+  - It runs `DescribeTasks` for each `claimed` row. If the task is not `RUNNING`, it fails the session and closes its vault. So a stop event that is lost or late keeps a vault open for 1 minute at most.
   - It stops each claimed task whose first channel poll did not come within 60 s of the claim. It fails that session and closes its vault. So a broker that stops between the claim and the config write leaves no task behind.
 - **A pool task has a deadline of its own.** It reads the expiry from its config URL (`X-Amz-Date` and `X-Amz-Expires`), and it exits at that time if no claim came.
 - **The pool size** is a deploy setting. The default is 1 (the ruling). The floor (one m8g.large) holds 2 tasks of this size, so a pool of 2 fits the floor too; its cost is in the cost section.
@@ -165,13 +166,14 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
   - Without the proxy credential, the reader cannot use the channel of the session either. Agent Vault adds the channel bearer only to a request that has that credential.
   - **The key of the task is the key that the broker uses.**
     - The PUT URL of the key is in the same overrides. Its `if-none-match` header is signed, so nobody can replace a key that is there, and a PUT without the header fails.
-    - The task makes one key PUT, with no retry. It exits with code 3 on each result other than 200 (a 412, a 403, a 5xx or a network error). It also exits with code 3 when the PUT has not succeeded within 2 s of the container start. The task reads that start (`StartedAt` of its container) from the task metadata endpoint, and it compares it with its own clock. A skew of that clock changes the 2 s limit. The margin of 3 s accepts a skew of less than 3 s, and the release test measures the skew.
+    - The task makes one key PUT, with no retry. It exits with code 3 on each result other than 200 (a 412, a 403, a 5xx or a network error). It also exits with code 3 when the PUT has not succeeded within 2 s of the container start. The task reads that start (`StartedAt` of its container) from the task metadata endpoint, and it compares it with its own clock. A skew of that clock changes the 2 s limit.
+    - The margin is the 5 s of the admission (below) minus the 2 s limit: 3 s. It has two parts. The clock skew of the task must be less than 1 s. ECS must show a stop within 2 s. The release test measures both.
     - So if another workload puts a key first, the task exits with code 3 in less than 2 s. That is well under the 5 s of the admission.
     - The broker sets a row to `ready` only when two things are true. The key object is there. The task still runs at least 5 s after the task `startedAt` of `DescribeTasks`. ECS sets `startedAt` after the container starts, so the margin is at least 3 s.
     - The task "still runs" when `lastStatus` and `desiredStatus` are both `RUNNING`, and the container has no `exitCode`.
     - So a task in the pool put its own key. The broker stores that key in the row and seals only to it.
     - The claim statement takes only a `ready` row. Just before it seals the config, the broker does the same check again. If it fails, the broker deletes the row and takes another pool task.
-    - The margin assumes that ECS shows a stop within 3 s. If ECS shows a stop later, the stop event still removes the row and closes the vault of a claimed session (decision 2).
+    - The margin assumes that ECS shows a stop within 2 s. If ECS shows a stop later, the stop event still removes the row and closes the vault of a claimed session (decision 2). The sweep also checks each `claimed` row (decision 2).
   - The broker watches the stop of each pool task. The broker chooses the alarm of a stop with code 3 by the state of the row. In the state `starting`, the key PUT failed, was slow, or found a key: the alarm event is `pool_key_failed`. In the state `claimed`, the start marker was taken: the alarm event is `start_marker_taken`. If a session claimed that task, the broker fails the session and closes its vault. The proxy credential in the config then stops working.
   - A pool task that cannot open its config exits with code 5 (code 4 of ADR-081 has another meaning). The broker raises the alarm event `config_open_failed`, fails the session and closes its vault.
   - Before the claim, the config object does not exist. Each poll of a pool task, and each request of another holder of the URL, gets 404 with no data.
@@ -208,7 +210,14 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 ### 10. What goes with the AgentCore delete step
 
-When all sessions run on Nitro: the AgentCore runtime, its endpoint and its execution role; the separate sandbox VPC with its DNS Firewall and its endpoints; the instance-metadata exception of the ingest egress check (`169.254.169.254`), which then refuses every metadata endpoint; the shim and its blob staging (AgentCore logs the text of each command; a task with no log driver logs nothing); the Workspace warm pool; and the AgentCore branches of the sandbox provider.
+When all sessions run on Nitro, these go:
+
+- The AgentCore runtime, its endpoint and its execution role.
+- The separate sandbox VPC, with its DNS Firewall and its endpoints.
+- The instance-metadata exception of the ingest egress check (`169.254.169.254`). The check then refuses every metadata endpoint.
+- The shim and its blob staging. AgentCore logs the text of each command; a task with no log driver logs nothing.
+- The Workspace warm pool.
+- The AgentCore branches of the sandbox provider.
 
 ### 11. What stays
 
@@ -236,7 +245,7 @@ In the release test of the hosted runtime, each with its control:
 - The sealed config: a second reader of the config URL gets an object that does not open with another key, and that holds no proxy credential in clear text. A key that is already there when the pool task starts gives 412, exit code 3 and the alarm `pool_key_failed`, and that task never goes into the pool.
 - The key PUT URL: a PUT without the `if-none-match` header is refused, and a second PUT of a key is refused. A key PUT that gives a status other than 200, or that takes more than 2 s, gives exit code 3, and that task never goes into the pool. The broker seals to the key in the pool row. A config that the task cannot open gives exit code 5, the alarm `config_open_failed`, and a closed vault.
 - The S3 paths: from an agent session, a valid index-run URL (a GET and a PUT) fails. From an index run, a valid pool URL fails. The agent endpoint refuses each bucket except the agent config bucket.
-- The sweep: a task with no pool row and no session is stopped. A `starting` row is not stopped before 5 minutes, and is stopped after them. A stopped pool task has no row. A claim never seals to a task that is not `RUNNING`, or that has a container exit code. A trap test holds back the stop event of a task that exited with code 3: no config is sealed to that task. A trap test delays the boot of the session agent past 2 s: the task exits with code 3 and never goes into the pool. A claimed task with no channel poll within 60 s is stopped, and its vault is closed. A pool task with no claim exits at the expiry of its URL.
+- The sweep: a task with no pool row and no session is stopped. A `starting` row is not stopped before 5 minutes, and is stopped after them. A stopped pool task has no row. A claim never seals to a task that is not `RUNNING`, or that has a container exit code. A trap test holds back the stop event of a task that exited with code 3: no config is sealed to that task. With the stop event lost, the next sweep fails a claimed session on a stopped task and closes its vault. A trap test delays the boot of the session agent past 2 s: the task exits with code 3 and never goes into the pool. A claimed task with no channel poll within 60 s is stopped, and its vault is closed. A pool task with no claim exits at the expiry of its URL.
 - The run-task call of the broker always passes the security group of the agent sessions and no other group, in the agent task subnet, with no public address and no role override.
 - A pool task whose URL nears its end is replaced.
 - Two brokers that claim one pool task at the same time: one wins, the other never uses the task. A second config write to the same object fails.
