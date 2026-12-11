@@ -600,6 +600,7 @@ async function startDetachedPhase(
   if (!resolved.ok) {
     phaseRuns.delete(key)
     releaseIndexPipelineReference(input.repoId)
+    if (input.clone) releaseIndexPipelineReservation(input.repoId)
     return phaseContextErrorResponse(c, resolved)
   }
   const { ctx } = resolved

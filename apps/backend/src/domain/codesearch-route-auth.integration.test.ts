@@ -315,6 +315,7 @@ describe("the token checks of the codesearch routes of a repository", () => {
       ),
     ].sort()
     expect(routes).toEqual([
+      "GET /:repoId/index/clone-checkout",
       "GET /:repoId/index/scip/:lang",
       "GET /:repoId/index/zoekt",
       "POST /:repoId/index",
