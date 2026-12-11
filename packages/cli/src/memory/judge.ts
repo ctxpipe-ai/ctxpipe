@@ -84,7 +84,7 @@ Classes:
 
 Rules:
 - Use the agent's message to understand short answers ("yes, always", "no, never do that").
-- A short answer to the agent's question is "repo" when it states a lasting rule ("yes, always", "no, never do that"), or when its reason is a lasting principle of the project, not a fact of the current change. Agent: "Should I add a flag for this?" Person: "no, flags make the code harder to read" is "repo". An answer that approves, rejects or picks an option for the current change ("yes, do it", "no, skip it", "go with 2", "no, that one is flaky") is "task".
+- A short answer to the agent's question is "repo" only when its reason is a lasting principle of the project, not a fact of the current change. Agent: "Should I add a flag for this?" Person: "no, flags make the code harder to read" is "repo". An answer that approves, rejects or picks an option for the current change ("yes, do it", "no, skip it", "go with 2", "no, that one is flaky") is "task".
 - Words like "always", "never", "don't" do not make a rule by themselves. "Don't merge yet", "never mind", "always the same error" are not rules.
 - A correction of the agent's general behavior ("I told you, never X") is a lasting rule.
 - Pasted or quoted text (logs, issues, documents) is not the person's rule.
