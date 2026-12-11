@@ -982,6 +982,19 @@ const codexEntry = [
   ...["--event", "UserPromptSubmit"],
 ]
 
+/** True when the process `pid` ends in 5 seconds. */
+async function endsSoon(pid: number): Promise<boolean> {
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return true
+    }
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  return false
+}
+
 describe("memory/judge Codex", () => {
   beforeEach(() => {
     vi.unstubAllEnvs()
@@ -1407,18 +1420,7 @@ while [ ! -s "${pidFile}" ]; do sleep 0.05; done
     })
     expect(judgeFailures(t.repo)).toEqual([])
     const pid = Number(readFileSync(pidFile, "utf8"))
-    const alive = () => {
-      try {
-        process.kill(pid, 0)
-        return true
-      } catch {
-        return false
-      }
-    }
-    for (let i = 0; i < 50 && alive(); i += 1) {
-      await new Promise((r) => setTimeout(r, 100))
-    }
-    expect(alive()).toBe(false)
+    expect(await endsSoon(pid)).toBe(true)
   })
 
   it("ends the whole process group of a call at the time limit, also when a child holds the output pipe", async () => {
@@ -1440,17 +1442,6 @@ exec sleep 60
     expect(Date.now() - started).toBeLessThan(10_000)
     expect(run.error?.message).toContain("ETIMEDOUT")
     const pid = Number(readFileSync(pidFile, "utf8"))
-    const alive = () => {
-      try {
-        process.kill(pid, 0)
-        return true
-      } catch {
-        return false
-      }
-    }
-    for (let i = 0; i < 50 && alive(); i += 1) {
-      await new Promise((r) => setTimeout(r, 100))
-    }
-    expect(alive()).toBe(false)
+    expect(await endsSoon(pid)).toBe(true)
   })
 })
