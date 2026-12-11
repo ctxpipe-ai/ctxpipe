@@ -18,7 +18,7 @@ App packages (`@ctxpipe/backend`, `@ctxpipe/ui`, etc.) may appear in the changes
 
 ## Kind
 
-A changeset that names a package starts its summary with a kind tag. The release notes list the changes in three groups by kind. In each group, the entries are sorted by the bold area label at the start of their text, for example `**MCP:**`.
+A changeset that names a package starts its summary with a kind tag. The release notes list the changes in three groups by kind. The text of a `release: ` changeset opens the version section, before the groups. In each group, the entries are sorted by the bold area label at the start of their text, for example `**MCP:**`.
 
 | Tag | Use it for |
 |-----|------------|
