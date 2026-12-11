@@ -1,6 +1,6 @@
 ---
 title: Claude plugin
-description: Install the ctxpipe Claude plugin for Claude Code, Cowork, and Claude Tag in Slack.
+description: Install the ctxpipe Claude plugin from the Claude directory, in Claude, Cowork, Claude Code, and Claude Tag in Slack.
 ---
 
 The ctxpipe Claude plugin is the supported way to give Claude a **named, attachable**
@@ -55,21 +55,20 @@ The Claude directory lists ctxpipe twice. Install one of them, not both:
 
 - **The plugin**: the ctxpipe MCP server and the **ctxpipe-context** skill.
   Open [ctxpipe in the plugin directory](https://claude.ai/plugins/id/plugin_01SaQE5R8FP22N1z6fDnKwyb)
-  and install it. When you are signed in to Claude, you can also
-  [open the plugin in Customize](https://claude.ai/customize/plugins/id/efbaf2c9-4dbe-44cc-b1fc-7dd128587de8%40anthropic-plugin-directory).
+  and install it.
 - **The connector**: the ctxpipe MCP server only, with no skill. Open
   [ctxpipe in the connector directory](https://claude.ai/directory/connectors/ctxpipe)
   and select **Connect**.
 
-Claude then opens ctxpipe in the browser. Sign in and select the organizations
-that Claude can read. To check the setup, ask Claude to call `list_workspaces`.
+Then [authorize the client](/docs/mcp/mcp-docs#authorize-the-client) and
+[check the connection](/docs/mcp/mcp-docs#check-the-connection).
 
 Skills from the plugin are the part that Help Center documents in web chat; do
 not assume hooks or sub-agents run there.
 
-On Team and Enterprise, an owner who wants a copy that the organization
-controls can instead upload a ZIP of `plugins/ctxpipe`, or sync a **private**
-marketplace repository that vendors this folder. Public GitHub is not a valid
+On Team and Enterprise, an owner can keep a copy that the organization
+controls. Upload a ZIP of `plugins/ctxpipe`, or sync a **private** marketplace
+repository that holds a copy of this folder. Public GitHub is not a valid
 source for an organization marketplace — copy the files.
 
 ## Claude Tag (Slack)
@@ -129,7 +128,7 @@ The self-hosted deployment must include the OAuth organization set.
 
 ## Related
 
-- [Connect your agent](/docs/mcp/mcp-docs) — CLI and manual client configuration
+- [Connect your agent](/docs/mcp/mcp-docs) — Claude directory, CLI, and manual client configuration
 - [Use ctxpipe from your agent](/docs/mcp/use-from-your-agent) — the tools
 - [Connected apps](/docs/mcp/connected-apps) — change organizations or revoke
 - [Self-hosted MCP](/docs/self-hosting/mcp) — operator checks
