@@ -90,11 +90,8 @@ jobs:
     # runner: it builds the linux/amd64 image of each service natively.
     runs-on: ubuntu-24.04
     environment: production
-    # No other job caches amd64, so this job reads and writes its own tag.
     env:
       ARCH: amd64
-      CACHE_FROM: type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:deploy-${{ matrix.image }}-amd64
-      CACHE_TO: type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:deploy-${{ matrix.image }}-amd64,mode=max,ignore-error=true
     strategy:
       fail-fast: false
       matrix: &build_images
@@ -114,11 +111,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The layer cache is in the public GHCR package of the CI caches (see
-      # the layer-cache job of ci.yaml); each job sets its tags in its env.
-      # GHCR does not limit a tag to one workflow: each job of this
-      # repository with `packages: write` can write any tag of the package.
-      # This workflow runs only on main.
+      # No layer cache: each job of this repository with `packages: write`,
+      # also a workflow on a branch before review, can write a tag of the
+      # GHCR cache package, and a production image must not import its
+      # layers (ADR-065, revision 2026-12-11).
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -128,8 +124,6 @@ jobs:
           target: ${{ matrix.target }}
           platforms: linux/${{ env.ARCH }}
           outputs: type=image,name=ghcr.io/ctxpipe-ai/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: ${{ env.CACHE_FROM }}
-          cache-to: ${{ env.CACHE_TO }}
 
       - name: Record the digest
         env:
@@ -151,12 +145,8 @@ jobs:
     if: needs.image_plan.outputs.build != '[]'
     runs-on: ubuntu-26.04-arm
     environment: production
-    # It reads the tag that the layer-cache job of ci.yaml writes on main,
-    # and writes no cache.
     env:
       ARCH: arm64
-      CACHE_FROM: type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:${{ startsWith(matrix.image, 'chat-sandbox') && 'chat-sandbox-arm64' || format('production-{0}', matrix.image) }}
-      CACHE_TO: ""
     strategy:
       fail-fast: false
       matrix: *build_images
