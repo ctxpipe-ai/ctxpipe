@@ -523,7 +523,7 @@ def plan(store, out):
 
 
 def check(site, store, state, allow_other):
-    """The account, its time zone and the cloud id go to site.json, with the other content of the site (the search noise of the arm).
+    """The account, its time zone, the cloud id and the people of the site go to site.json, with the other content of the site (the search noise of the arm).
 
     The scoped token of the arm reads the whole site, so the agent reads its
     other content too: the check stops on other content unless
@@ -534,6 +534,17 @@ def check(site, store, state, allow_other):
     me = site.call("GET", "/rest/api/3/myself")
     tenant = site.call("GET", "/_edge/tenant_info")
     state.data.update(site=site.host, cloudId=tenant["cloudId"], accountId=me["accountId"], timeZone=me.get("timeZone") or "UTC")
+
+    def users(start):
+        page = site.call("GET", "/rest/api/3/users/search", query={"startAt": start or 0, "maxResults": 100}) or []
+        return page, ((start or 0) + len(page) if len(page) == 100 else None)
+
+    # The account id (also in the form of a personal space key, with no `:`
+    # and no `-`), the name and the visible email of each person of the site
+    # (not of an app): the MCP proxy of the arm keeps them from the agent.
+    people = [me] + [u for u in paged("users", users) if u.get("accountType") == "atlassian"]
+    values = (v for u in people for v in (u.get("accountId"), re.sub(r"[:-]", "", u.get("accountId") or ""), u.get("displayName"), u.get("emailAddress")))
+    state.data["people"] = sorted({str(v) for v in values if v and len(str(v)) > 3})
     projects = {p["key"]: p["id"] for p in site.each("/rest/api/3/project/search", {"maxResults": 50}, "values")}
     other = {f"project {key}": sum(1 for _ in site.each("/rest/api/3/search/jql", {"jql": f"project = {key}", "fields": "key", "maxResults": 100}, "issues")) for key in projects if key != store.project_key}
     confluence = site.call("GET", "/wiki/api/v2/spaces", query={"limit": 1}) is not None

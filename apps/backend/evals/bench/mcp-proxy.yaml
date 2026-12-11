@@ -12,7 +12,8 @@
 # than the bench site, so the proxy keeps each tool call on the bench site
 # (PROXY_SITES). It refuses the write tools of the server (PROXY_DENY) and
 # each tool that the server did not list, while the agent still sees the
-# whole tool list.
+# whole tool list. It keeps the people of the site from the agent
+# (PROXY_REDACT).
 services:
   ctxpipe-mcp-proxy:
     image: public.ecr.aws/docker/library/python:3.12.11-alpine3.22@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757
@@ -29,6 +30,7 @@ services:
       PROXY_MAX_TOOL_CALLS: ${MCP_PROXY_MAX_TOOL_CALLS:?}
       PROXY_SITES: ${MCP_PROXY_SITES:-}
       PROXY_DENY: ${MCP_PROXY_DENY:-}
+      PROXY_REDACT: ${MCP_PROXY_REDACT:-}
     volumes:
       - ${MCP_PROXY_OUT:?}:/out
     configs:
@@ -64,7 +66,11 @@ configs:
       #   the first tool call: a tool that the list does not name gets no
       #   call; and never a tool of PROXY_DENY (the write tools of the arm
       #   tools-rovo, and the tool that names the account of the token),
-      #   which the agent still sees in the list. Both get a tool error.
+      #   which the agent still sees in the list. Both get a tool error,
+      # - with PROXY_REDACT (a JSON list: the account ids, names and emails of
+      #   the people of the bench site), each tool answer has "a user of the
+      #   site" in place of each of them (redactedAnswers), also in a JSON
+      #   escape or a URL.
       # /out/calls.json counts the forwarded tool calls and the HTTP status of
       # each upstream response. In the CTX arm, a 5xx, a timeout or a
       # connection error of the server is an error of the arm's own service
@@ -76,7 +82,7 @@ configs:
       import os
       import re
       import threading
-      from urllib.parse import urlsplit
+      from urllib.parse import quote, urlsplit
 
       UPSTREAM = urlsplit(os.environ["PROXY_UPSTREAM"])
       KEY = os.environ["PROXY_KEY"]
@@ -90,13 +96,15 @@ configs:
       SITELESS = {"getAccessibleAtlassianResources", "atlassianUserInfo", "discover"}
       DENY = set(filter(None, (os.environ.get("PROXY_DENY") or "").split(",")))
       METHODS = {"initialize", "ping", "tools/list", "tools/call"}
+      PEOPLE = json.loads(os.environ.get("PROXY_REDACT") or "[]")
+      REDACT = re.compile("|".join(re.escape(form) for person in sorted(PEOPLE, key=len, reverse=True) for form in {person, json.dumps(person)[1:-1], quote(person, safe="")}), re.I) if PEOPLE else None
       # The tools of the server's tools/list answers, until the first tool call.
       listed = set()
       DROP = {"host", "connection", "content-length", "transfer-encoding", "traceparent", "tracestate", "baggage", "x-api-key", "authorization", "cookie", "x-ctxpipe-conversation-id"}
       lock = threading.Lock()
       # toolCallsAnswered: the forwarded tool calls with a 2xx answer (each
       # has a server span, except a call with bad arguments).
-      calls = {"toolCalls": 0, "toolCallsAnswered": 0, "statuses": {}, "timeouts": 0, "connectionErrors": 0, "refusedTools": 0, "refusedCap": 0, "refusedSites": 0, "deniedTools": 0, "refusedMethods": 0, "filteredAnswers": 0}
+      calls = {"toolCalls": 0, "toolCallsAnswered": 0, "statuses": {}, "timeouts": 0, "connectionErrors": 0, "refusedTools": 0, "refusedCap": 0, "refusedSites": 0, "deniedTools": 0, "refusedMethods": 0, "filteredAnswers": 0, "redactedAnswers": 0}
 
 
       def save():
@@ -158,6 +166,17 @@ configs:
           return value
 
 
+      def redact(value):
+          """`value` with "a user of the site" in place of each person of PROXY_REDACT."""
+          if isinstance(value, str):
+              return REDACT.sub("a user of the site", value)
+          if isinstance(value, list):
+              return [redact(v) for v in value]
+          if isinstance(value, dict):
+              return {k: redact(v) for k, v in value.items()}
+          return value
+
+
       def each_message(body, change):
           """The answer with `change(message)` in place of each JSON-RPC message: one JSON message, or the `data:` lines of server-sent events."""
           text = body.decode()
@@ -209,9 +228,13 @@ configs:
                   return {"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": notice}], "isError": True}}
               return m
           data = each_message(body, bench_result)
-          if not changed:
-              return body
-          count("filteredAnswers")
+          if changed:
+              count("filteredAnswers")
+          else:
+              data = body
+          if REDACT and (kept := each_message(data, redact)) != each_message(data, lambda m: m):
+              count("redactedAnswers")
+              return kept
           return data
 
 

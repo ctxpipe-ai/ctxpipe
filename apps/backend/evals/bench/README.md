@@ -348,6 +348,7 @@ The arm `tools` reads Jira and Confluence through the open-source Atlassian MCP 
   - A call with no cloud id gets the cloud id of the site, except a tool with no site.
   - Each answer loses the list items that name another site by a host or by the cloud id of an ARI. An answer that still names another site, in any part, becomes a tool error. `filteredAnswers` in the counts of the proxy counts these answers. An answer that the proxy cannot read gets an error, not the answer.
   - Only the JSON-RPC methods of tools go to the server (`initialize`, `ping`, `tools/list`, `tools/call` and notifications), and the proxy refuses the GET stream of the server. Thus no resource and no prompt of the server passes the site rule.
+- **No person of the site.** The import account wrote each comment and page of the load, and the existing pages have their own authors. `check` saves the account id, the name and the visible email of each person of the site (`people` in `site.json`, local only). `run.py` gives them and the email of the env file to the proxy (`MCP_PROXY_REDACT`, never in the job config), and runs the arm only when `people` holds the import account. The proxy replaces each of them in each tool answer with "a user of the site" (`redactedAnswers`).
 - **No write, and not the account.** The proxy refuses each tool of `rovoDenyTools` of the arm in `arms.json` with a tool error: the write tools of the server, and `atlassianUserInfo`, which gives the name and the email of the account of the token to the model. The agent still sees the whole tool list. With `*`, the proxy also refuses each tool that the server did not list before the first tool call, so a new write tool cannot pass by its name. The token with read scopes only is the second layer.
 - **A clean load.** `run.py` runs the arm only after a `jira-after` check with no problem (`loadProblems` in `site.json`). For example, an issue that is not in the store would be search noise.
 - **A ready index.** `run.py` runs the arm only when the search of the probe found the known page and the known issue (`searchReady` in `site.json`). Before the index is ready, the arm would score too low.
@@ -389,12 +390,12 @@ python3 rovo_load.py probe       # the tools of the server; two writes are refus
   - "Now" of the site is the real date, not T, so a relative date in JQL counts from today.
   - Other content of the site is search noise (`otherContent` of `site.json`).
   - A write gets the error text of the proxy ("This bench does not run the tool"), not the "Insufficient scopes" of the server.
-  - The agent cannot read the account of the token (`atlassianUserInfo`). The agent of a Cloud team can.
+  - The agent cannot read the account of the token (`atlassianUserInfo`), and it sees no person of the site: who wrote a comment or a page on the site is "a user of the site". The agent of a Cloud team sees them. The Apache authors stay, because the load puts them in the text.
   - 2 loaded records name another company's Atlassian site. The answer filter of the proxy can drop them from a list, or replace a text answer that holds them (`filteredAnswers`).
 
 ### The credits
 
-Rovo `search` and the Teamwork Graph tools use Rovo credits of the organization. No API gives the credits of a run: the admin page (admin.atlassian.com > Usage) shows them. Thus a person reads the credits used before and after the smoke run. Scale the credits of the smoke run to the runs of the full run. Stop when the full run would need more than 3,000 credits. The lead of the step raised this limit from the 2,000 credits of the first brief of CTX-2075 on 2026-12-11, because the credits of the trial (1,000 free credits and a pay-as-you-go cap of 2,500) cover 3,000. The record keeps the Atlassian tools of each run by name (`toolCalls`, `innerToolCalls`), so the report can show the credits of each tool.
+Rovo `search` and the Teamwork Graph tools use Rovo credits of the organization. No API gives the credits of a run: the admin page (admin.atlassian.com > Usage) shows them. Thus a person reads the credits used before and after the smoke run. Scale the credits of the smoke run to the runs of the full run. Stop when the full run would need more than 2,000 credits, and report the estimate. The record keeps the Atlassian tools of each run by name (`toolCalls`, `innerToolCalls`), so the report can show the credits of each tool.
 
 ### The dry run
 

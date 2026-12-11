@@ -352,6 +352,9 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
         # of the token: the agent sees them, and the proxy refuses each call
         # (the token has read scopes only, too).
         env["MCP_PROXY_DENY"] = ",".join(arm["rovoDenyTools"])
+        # The people of the site, and the email of the token: no tool answer
+        # gives them to the agent.
+        env["MCP_PROXY_REDACT"] = args.rovo["redact"]
     return env
 
 
@@ -399,7 +402,10 @@ def rovo_site(args, twin, url):
         raise SystemExit(f"the site of {folder} is not loaded: run the steps of rovo_load.py up to jira-after")
     if site.get("loadProblems") != {}:
         raise SystemExit(f"the check of the load of {folder} found problems or did not run ({site.get('loadProblems')}): run `rovo_load.py jira-after` again")
-    auth = rovo_load.scoped_auth(rovo_load.read_env(args.rovo_env))
+    env = rovo_load.read_env(args.rovo_env)
+    auth = rovo_load.scoped_auth(env)
+    if not site.get("accountId") or site["accountId"] not in (site.get("people") or []):
+        raise SystemExit(f"the site of {folder} has no list of its people (`people` of `rovo_load.py check`), which the proxy keeps from the agent: run `check` again")
     if site.get("writeRefused") != rovo_load.proof_of(auth, url.replace("//host.docker.internal", "//127.0.0.1")):
         raise SystemExit(f"no proof that the token of {args.rovo_env} cannot write on {url}: run `rovo_load.py probe` with that token and server (the arm forwards each tool of the server, also its write tools)")
     if not site.get("cloudId") or not site.get("site") or site.get("tokenSites") != [site["cloudId"]]:
@@ -408,7 +414,7 @@ def rovo_site(args, twin, url):
         raise SystemExit(f"the site of {folder} has other content, which the agent would read: run `rovo_load.py check --allow-other-content` only when the bench may share this site")
     if site.get("searchReady") is not True:
         raise SystemExit(f"the search of {url} did not find the known page and issue: run `rovo_load.py probe` again when the index is ready")
-    return {"auth": auth, "site": site, "view": store_view(Path(twin["store"]).expanduser())}
+    return {"auth": auth, "site": site, "view": store_view(Path(twin["store"]).expanduser()), "redact": json.dumps(sorted({*site["people"], env["ATLASSIAN_EMAIL"]}))}
 
 
 def cache_key(config, twin, arm_name, model, task_dir, trial, size):

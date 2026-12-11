@@ -386,7 +386,7 @@ from types import SimpleNamespace
 config = json.load(open(run.BENCH / "arms.json"))
 twin = dict(config["twins"]["flink-v1"], store=sys.argv[2])
 arm = config["arms"]["tools-rovo"]
-args = SimpleNamespace(out=Path(sys.argv[3]), rovo={"auth": "Basic c2NvcGVkLXRva2Vu", "site": {"site": "${SITE}", "cloudId": "c1d2"}, "view": run.store_view(Path(sys.argv[2]))}, rovo_url=None)
+args = SimpleNamespace(out=Path(sys.argv[3]), rovo={"auth": "Basic c2NvcGVkLXRva2Vu", "site": {"site": "${SITE}", "cloudId": "c1d2"}, "view": run.store_view(Path(sys.argv[2])), "redact": json.dumps(["acc-1", "Ada Lovelace", "ada@example.com"])}, rovo_url=None)
 model = config["models"]["sonnet"]
 task = run.BENCH / "tasks" / "flink-v1" / "flink-t5-jira-flink-40708"
 job = run.job_config(args, config, twin, "tools-rovo", arm, model, task, "r1", Path("/corpus/view"))
@@ -428,7 +428,9 @@ print(json.dumps({
       transport: "streamable-http",
       url: "http://ctxpipe-mcp-proxy/mcp",
     })
-    expect(JSON.stringify(job)).not.toMatch(/c2NvcGVkLXRva2Vu|Basic/)
+    expect(JSON.stringify(job)).not.toMatch(
+      /c2NvcGVkLXRva2Vu|Basic|Ada Lovelace|ada@example\.com/,
+    )
     expect(env).toMatchObject({
       MCP_PROXY_UPSTREAM: "https://mcp.atlassian.com/v2/mcp",
       MCP_PROXY_KEY: "Basic c2NvcGVkLXRva2Vu",
@@ -438,6 +440,8 @@ print(json.dumps({
       // The proxy keeps each tool call on the bench site, and refuses the
       // write tools of the server and the tool that names the account.
       MCP_PROXY_SITES: `c1d2,${SITE}`,
+      // The people of the site and the email of the token.
+      MCP_PROXY_REDACT: '["acc-1", "Ada Lovelace", "ada@example.com"]',
       MCP_PROXY_DENY: expect.stringMatching(
         /^createConfluenceContent,.*,executeWrite,executeDestructive,atlassianUserInfo$/,
       ),
@@ -470,6 +474,8 @@ print(json.dumps({
       },
       searchReady: true,
       loadProblems: {},
+      accountId: "acc-1",
+      people: ["Ada Lovelace", "acc-1"],
     })
     const env = (token: string) => {
       const file = join(folder, `${token}.env`)
@@ -484,15 +490,15 @@ print(json.dumps({
         `import run
 from types import SimpleNamespace
 from pathlib import Path
-def outcome(env, url):
+def outcome(env, url, key="auth"):
     try:
-        return run.rovo_site(SimpleNamespace(rovo_site=sys.argv[2], rovo_env=env), {"store": sys.argv[3]}, url)["auth"]
+        return run.rovo_site(SimpleNamespace(rovo_site=sys.argv[2], rovo_env=env), {"store": sys.argv[3]}, url)[key]
     except SystemExit as stop:
-        return str(stop)[:30]
+        return str(stop)
 stub = "http://host.docker.internal:18975/v2/mcp"
-outcomes = [outcome(sys.argv[4], stub), outcome(sys.argv[5], stub), outcome(sys.argv[4], "https://mcp.atlassian.com/v2/mcp")]
+outcomes = [json.loads(outcome(sys.argv[4], stub, "redact")), outcome(sys.argv[4], stub), outcome(sys.argv[5], stub), outcome(sys.argv[4], "https://mcp.atlassian.com/v2/mcp")]
 site = Path(sys.argv[2]) / "site.json"
-for change in ({"searchReady": False}, {"searchReady": True, "otherContent": {"space OTHER": 4}}, {"allowOtherContent": True}, {"tokenSites": ["c1d2", "c9z9"]}, {"tokenSites": ["c9z9"]}, {"tokenSites": ["c1d2"], "loadProblems": {"issue links": 2}}, {"loadProblems": None}):
+for change in ({"searchReady": False}, {"searchReady": True, "otherContent": {"space OTHER": 4}}, {"allowOtherContent": True}, {"tokenSites": ["c1d2", "c9z9"]}, {"tokenSites": ["c9z9"]}, {"tokenSites": ["c1d2"], "loadProblems": {"issue links": 2}}, {"loadProblems": None}, {"loadProblems": {}, "people": ["Ada Lovelace"]}):
     site.write_text(json.dumps(dict(json.loads(site.read_text()), **change)))
     outcomes.append(outcome(sys.argv[4], stub))
 print(json.dumps(outcomes))`,
@@ -503,6 +509,8 @@ print(json.dumps(outcomes))`,
       ),
     )
     expect(result).toEqual([
+      // The proxy gets the people of the site and the email of the token.
+      ["Ada Lovelace", "acc-1", "ada@example.com"],
       AUTH,
       expect.stringMatching(/^no proof that the token/),
       expect.stringMatching(/^no proof that the token/),
@@ -518,6 +526,8 @@ print(json.dumps(outcomes))`,
       // The check of the load found problems, or did not run.
       expect.stringMatching(/^the check of the load /),
       expect.stringMatching(/^the check of the load /),
+      // The people of the site do not hold the import account.
+      expect.stringMatching(/^the site of .* has no list of its people/),
     ])
   })
 })
@@ -1101,6 +1111,72 @@ describe("the answers of the hosted server", () => {
               }),
             }
       },
+    )
+  })
+
+  it("never gives the agent a known account id, name or email of a person of the site", async () => {
+    const account = "712020:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    const person = {
+      accountId: account,
+      displayName: "Ada Lovelace",
+      emailAddress: "Ada@Example.com",
+      avatarUrls: {
+        "48x48": `https://avatar.example/${encodeURIComponent(account)}/48`,
+      },
+    }
+    // A comment of the import account, with its Apache author in the text,
+    // and a page of another person, whose name has a JSON escape.
+    const issue = JSON.stringify({
+      key: "FLINK-1",
+      comments: [
+        { author: person, body: "Robert Metzger wrote: the sink drops rows." },
+      ],
+      link: `ari:cloud:identity::user/${account}`,
+    })
+    const page = '{"title": "FLIP-1", "author": "Zo\\u00eb Example"}'
+    await withProxy(
+      {
+        PROXY_KEY: "Basic c2NvcGVkLXRva2Vu",
+        PROXY_AUTH_HEADER: "Authorization",
+        PROXY_TOOLS: "*",
+        PROXY_SITES: `${bench},${SITE}`,
+        PROXY_REDACT: JSON.stringify([
+          account,
+          "Ada Lovelace",
+          "ada@example.com",
+          "Zoë Example",
+        ]),
+      },
+      async (post, _seen, out) => {
+        await post({ jsonrpc: "2.0", id: 0, method: "tools/list" })
+        const answers = [
+          (await post(search("issue"))).text,
+          (await post(search("page"))).text,
+        ]
+        for (const text of answers) {
+          expect(text).not.toMatch(
+            /aaaaaaaa-bbbb|Ada Lovelace|ada@example\.com|ada%40example|Zo(ë|\\\\u00eb) Example/i,
+          )
+          expect(text).toContain("a user of the site")
+        }
+        expect(answers[0]).toContain("Robert Metzger wrote")
+        const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
+        expect(counts.redactedAnswers).toBe(2)
+      },
+      (message) => ({
+        type: "text/event-stream",
+        text: `event: message\ndata: ${JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          result:
+            message.params?.arguments?.query === "issue"
+              ? {
+                  content: [{ type: "text", text: issue }],
+                  structuredContent: JSON.parse(issue),
+                }
+              : { content: [{ type: "text", text: page }] },
+        })}\n\n`,
+      }),
     )
   })
 })
