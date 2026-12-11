@@ -27,7 +27,6 @@ export const prerequisites = {
   "ast-grep": {},
   zoekt: {},
   opencode: {},
-  codex: {},
   "auth-secret": {},
   postgres: {},
   migrations: { needs: ["postgres"] },

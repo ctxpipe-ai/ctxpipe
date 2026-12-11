@@ -5,8 +5,9 @@
 // must hold no tool. Then the call goes to the real model with the login of
 // the host: the secrets must be in no output, candidate, inbox file or Codex
 // file. It costs a model call, so the PR suite does not run it: the host
-// check `build:codex-judge-canary` runs it (scripts/checks/projects.mjs),
-// and its `codex` prerequisite fails when the host has no `codex` or login.
+// check `build:codex-judge-canary` runs it (scripts/checks/projects.mjs).
+// It fails when the host has no `codex` or no login: install the Codex CLI
+// and run `codex login`, or set CODEX_HOME to a folder with a login.
 import { execFileSync, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import {
