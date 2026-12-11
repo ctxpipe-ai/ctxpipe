@@ -130,7 +130,20 @@ The CTO (2026-12-11): "we've been moving the actions back and forth several time
 ### Consequences of the revision
 
 - No ctxpipe job pays Blacksmith. The Blacksmith provider of `cost-telemetry` stays: other repositories can still use Blacksmith.
-- A GitHub-hosted runner has 4 vCPU, 16 GB RAM and about 14 GB of free disk. The indexer binaries (16 vCPU on Blacksmith) and the ingestion v2 proof (8 vCPU) take longer. Their limits (240 and 360 minutes) stay.
+- A GitHub-hosted runner has 4 vCPU, 16 GB RAM and about 14 GB of free disk. No job of the measured run below ran out of disk, so no job removes the preinstalled toolchains. The indexer binaries (16 vCPU on Blacksmith) and the ingestion v2 proof (8 vCPU) take longer. Their limits (240 and 360 minutes) stay.
+- **Measured times.** Blacksmith: the successful jobs of 3 to 11 December (medians). GitHub: the full CI run 48741123086 and the indexer run 48741122942 of PR #1441. The layer cache and the deploy run only on `main`, so the first push to `main` after the merge measures them. When a deploy is more than 10% slower, find the slow step before you move a job back.
+
+  | Job | Blacksmith | GitHub |
+  | --- | --- | --- |
+  | Codesearch real toolchain contracts | 625 s (51 runs) | 707 s |
+  | Migrations (fresh schema) | 145 s (131 runs) | 127 s |
+  | Upgrade from the previous release | 172 s (44 runs) | 133 s |
+  | Changeset Guard | 133 s (133 runs) | 59 s |
+  | Production builds (7 images, each) | 19 s to 78 s | 17 s to 27 s |
+  | Indexer binaries, arm64 build | about 17 min for the run (16 vCPU) | 30 min |
+  | Indexer binaries, amd64 build | about 17 min for the run (16 vCPU) | 48 min |
+  | Deploy run with image builds | 324 s (47 runs) | the first push to `main` |
+
 - A deploy image build reads its layer cache from the registry, not from a local disk, and a BuildKit cache mount is not in a registry cache. A build whose install layer misses downloads each package again. The first deploy after the change has a cold cache.
 - A full pull request run uses more GitHub-hosted jobs at a time (the production builds and the codesearch contracts join it). Two full runs at their peak can pass the limit of 60 jobs, and then GitHub queues the later jobs.
 - To revert one job, set its `runs-on` to a Blacksmith label and add a `# runner: <reason>` comment.
