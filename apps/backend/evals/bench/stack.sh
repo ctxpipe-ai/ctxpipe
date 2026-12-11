@@ -409,7 +409,9 @@ index_repos() {
   local org="$1" workspace="$2" mode="${3:-}" log
   log="$state/index-$(date -u +%Y%m%dT%H%M%SZ).log"
   echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
-  local started=$SECONDS status=0
+  local started=$SECONDS status=0 b_suffix=""
+  [ "$t_db" = ctxpipe ] || b_suffix="-$t_db"
+  : >"$state/migrate$b_suffix.log"
   migrate "$repo" "$t_db" CLICKHOUSE_URL="$t_ch"
   backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
     OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
