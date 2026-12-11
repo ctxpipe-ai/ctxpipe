@@ -195,8 +195,7 @@ index_volumes() {
 }
 
 # Migrate the database $2 with the checkout $1. The log is new at each
-# migration: $state/migrate-<database>.log. The caller of `hydrate` migrates
-# its database first.
+# migration: $state/migrate-<database>.log.
 migrate() {
   local checkout="$1" database="$2" log="$state/migrate-$2.log"
   shift 2
@@ -227,7 +226,8 @@ hydrate_target() {
 
 # Hydrate the twin $3 into the Postgres database $5 and the ClickHouse
 # database of the URL $6, with the code of the checkout $4, and record the
-# target (label $2) in the state key $1.
+# target (label $2) in the state key $1. The caller migrates the database
+# first.
 hydrate() {
   local key="$1" label="$2" twin="$3" checkout="$4" database="$5" ch="$6"
   local source sha org workspace name target cap out
@@ -451,11 +451,11 @@ up() {
   status "$twin"
 }
 
-# The twin $1 on the running stores: its database,
-# migrated first with the checkout of this script (also when no hydrate runs,
-# so that the indexer and the key minting of this checkout find their
-# schema), the hydrate when the twin needs one, the index, and the keys.
-# $2 is `--reindex` or empty.
+# Serve the twin $1 on the running stores. $2 is `--reindex` or empty.
+# First, migrate the database of the twin with the checkout of this script.
+# Do this also when no hydrate runs: the indexer and the key minting of this
+# checkout need its schema. Then hydrate the twin if it needs a hydrate,
+# index it, and mint the keys.
 serve_twin() {
   local twin="$1" reindex="$2" org workspace
   org="$(twin_value "$twin" t.ctxOrg)"
