@@ -637,6 +637,10 @@ export function toConfluenceMarkdownFile(input: {
   pageId: string
   title: string
   bodyStorage: string
+  /** When the page was created in Confluence. */
+  createdAt?: string | null
+  /** When the page was last edited in Confluence. */
+  updatedAt?: string | null
   pages: ConfluencePageTreeNode[]
   selectedIds: Set<string>
   pathRootSkipPageIds?: Set<string>
@@ -679,7 +683,24 @@ export function toConfluenceMarkdownFile(input: {
         resolution,
       ),
   )
-  const content = `${[
+  // The front matter gives the times of the page in Confluence. Without
+  // them, the hydrate dates the page at the commit of its first sync.
+  const times = [
+    input.createdAt ? `createdAt: ${JSON.stringify(input.createdAt)}` : null,
+    input.updatedAt ? `updatedAt: ${JSON.stringify(input.updatedAt)}` : null,
+  ].filter((line): line is string => line !== null)
+  const frontMatter =
+    times.length > 0
+      ? [
+          "---",
+          "source: confluence",
+          `pageId: ${JSON.stringify(input.pageId)}`,
+          ...times,
+          "---",
+          "",
+        ].join("\n")
+      : ""
+  const content = `${frontMatter}${[
     `# ${input.title}`,
     body,
     ...(additionalAttachments.length > 0
