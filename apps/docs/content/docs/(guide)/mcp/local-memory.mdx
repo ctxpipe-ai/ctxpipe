@@ -62,7 +62,9 @@ memory keeps those lessons:
      Codex do the same when their command is not on the `PATH`, or when the
      judge cannot show that it uses the provider of the session: a project
      settings file or a launch flag that changes the provider, or a Codex
-     provider that has no plain table in your `~/.codex/config.toml`.
+     provider that has no plain table in your `~/.codex/config.toml`. They also
+     do it with a `codex` version on which the call with no tools is not proven
+     yet. `memory doctor` names the reason for each such session.
 
    Candidates go to `.ai/memory/events/` of the main checkout, also from a
    linked worktree, so that a removed worktree does not lose them. They stay on

@@ -25,7 +25,7 @@ import {
   type MemoryHost,
 } from "./host-memory.js"
 import { instructionSizeCheck } from "./instruction-size.js"
-import { judgeFailures } from "./judge.js"
+import { judgeCues, judgeFailures } from "./judge.js"
 import { lessonHeadingsCheck } from "./lesson-headings.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
@@ -95,6 +95,8 @@ type StatusSnapshot = {
   openCandidates: number
   /** The failures of the judge that the inbox records, oldest first. */
   judgeFailures: Array<{ at: string; error: string }>
+  /** Why the latest prompt of a Claude Code or Codex session went to the cues, oldest first. */
+  judgeCues: Array<{ at: string; reason: string }>
   /** The agent hosts with a memory capture hook, in the repository or the home directory. */
   captureHosts: Client[]
   /** The hosts of this repository that keep their own memory, and what its committed config sets. */
@@ -129,6 +131,7 @@ function collectStatus(baseUrl: string): StatusSnapshot {
     uncommitted: uncommittedMemory(cwd),
     openCandidates: openCandidates(cwd).candidates.length,
     judgeFailures: judgeFailures(cwd),
+    judgeCues: judgeCues(cwd),
     captureHosts: hosts,
     // A host counts when it has a capture hook or its config folder is in the repository.
     hostMemory: (Object.keys(HOST_MEMORY) as MemoryHost[])
@@ -197,6 +200,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
           : `${status.openCandidates} open — review with \`${runner} memory capture digest\``,
     },
     judgeCheck(status.judgeFailures),
+    judgeRouteCheck(status.judgeCues),
   ]
 }
 
@@ -207,6 +211,23 @@ function judgeCheck(failures: StatusSnapshot["judgeFailures"]): DoctorCheck {
     name: "judge",
     status: "warn",
     detail: `${failures.length} judge failure(s); the last at ${last.at}: ${last.error}`,
+  }
+}
+
+/** The sessions whose latest prompt went to the cues, with each reason once, newest first. */
+function judgeRouteCheck(cues: StatusSnapshot["judgeCues"]): DoctorCheck {
+  if (cues.length === 0) {
+    return {
+      name: "judge-route",
+      status: "ok",
+      detail: "no Claude Code or Codex session uses the cues",
+    }
+  }
+  const reasons = [...new Set(cues.map((c) => c.reason).reverse())]
+  return {
+    name: "judge-route",
+    status: "warn",
+    detail: `${cues.length} session(s) use the cues, not the judge, the last at ${cues.at(-1)?.at}: ${reasons.join("; ")}`,
   }
 }
 

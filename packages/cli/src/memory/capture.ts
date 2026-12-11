@@ -468,20 +468,20 @@ export function observeCapture(opts: {
   // A host whose CLI can judge the session after the turn gets no cue
   // candidate: the judge reads this prompt from the transcript (ADR-024).
   if (isJudgeHost(opts.host)) {
-    const transcript = judgeRoute(opts.host, opts.payload, repoRoot)
-    if (transcript) {
+    const route = judgeRoute(opts.host, opts.payload, repoRoot)
+    if ("transcript" in route) {
       return {
         wrote: false,
         judge: {
           host: opts.host,
           sessionId,
-          transcript,
+          transcript: route.transcript,
           cwd: repoRoot,
           prompt,
         },
       }
     }
-    stopJudge({ sessionId, cwd: repoRoot })
+    stopJudge({ sessionId, cwd: repoRoot }, route.cues)
   }
 
   const redacted = redactText(prompt)

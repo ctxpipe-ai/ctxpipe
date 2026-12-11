@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { observeCapture } from "../../src/memory/capture.js"
 import {
+  judgeCues,
   judgeFailures,
   launchFlagsSetProvider,
   personMessages,
@@ -402,10 +403,13 @@ describe("memory/judge run", () => {
       cwd: t.repo,
     }
     const cues = { wrote: true, judge: false }
+    // memory doctor names the reason of the latest fallback.
+    const reason = () => judgeCues(t.repo).at(-1)?.reason
     // No transcript.
     expect(
       observeUnderHost(t, { ...payload, transcript_path: undefined }),
     ).toEqual(cues)
+    expect(reason()).toBe("the hook payload names no transcript file")
     // A launch flag that names a settings file, or sets a provider key.
     expect(
       observeUnderHost(
@@ -418,6 +422,9 @@ describe("memory/judge run", () => {
         ["--settings", "./s.json"],
       ),
     ).toEqual(cues)
+    expect(reason()).toBe(
+      "a launch flag of claude can change the provider route",
+    )
     expect(
       observeUnderHost(
         t,
@@ -461,6 +468,9 @@ describe("memory/judge run", () => {
         prompt: "From now on, never use the proxy.",
       }),
     ).toEqual(cues)
+    expect(reason()).toBe(
+      `${join(sub, ".claude", "settings.json")} can set a provider key`,
+    )
     // A project settings file with a provider key.
     mkdirSync(join(t.repo, ".claude"))
     writeFileSync(
@@ -481,9 +491,16 @@ describe("memory/judge run", () => {
         prompt: "From now on, never use the tunnel.",
       }),
     ).toEqual(cues)
+    expect(reason()).toBe(
+      "Claude Code has a login and an ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, so the judge cannot tell which one the session uses",
+    )
     vi.stubEnv("ANTHROPIC_API_KEY", "")
     // A login with no account.
     writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
+    // A prompt that goes to the judge again clears the reason of its session.
+    const count = judgeCues(t.repo).length
+    expect(observeUnderHost(t, payload).judge).toBe(true)
+    expect(judgeCues(t.repo)).toHaveLength(count - 1)
     // Another login token for a resumed prompt stops the judge of the old token.
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
     expect(observeUnderHost(t, { ...payload, session_id: "s-10" }).judge).toBe(
@@ -510,6 +527,9 @@ describe("memory/judge run", () => {
         prompt: "From now on, never use the mirror.",
       }),
     ).toEqual(cues)
+    expect(reason()).toBe(
+      "the Claude Code login has no account that the judge can read",
+    )
   })
 
   it("judges an idle session once, keeps only rules whose quote is the person's own, and records nothing twice", async () => {
@@ -1165,14 +1185,28 @@ describe("memory/judge Codex", () => {
       'model = "gpt-6-sol"\n[profiles.fast]\nmodel_provider = "azure"\n[model_providers.azure]\nname = "Azure"\n',
     )
     expect(observe().judge).toBe(true)
-    // A Codex version whose call with no tools is not proven.
+    // A Codex version whose call with no tools is not proven: memory doctor
+    // names the version, and that the judge is off until the canary passes.
     writeFileSync(join(t.root, "codex-version"), "0.180.0")
     expect(observe()).toEqual(cues)
-    // A version probe that fails: the cues, and a failure for memory doctor.
+    const unproven =
+      "codex 0.180.0 is not a version with a proven call with no tools (0.172, 0.174), so the judge is off for Codex until the live canary passes on it"
+    expect(judgeCues(t.repo).at(-1)?.reason).toBe(unproven)
+    const doctor = JSON.parse(
+      execFileSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+        cwd: t.repo,
+        encoding: "utf8",
+      }),
+    ) as { checks: Array<{ name: string; status: string; detail: string }> }
+    expect(doctor.checks.find((c) => c.name === "judge-route")).toMatchObject({
+      status: "warn",
+      detail: expect.stringContaining(unproven) as string,
+    })
+    // A version probe that fails.
     writeFileSync(join(t.root, "codex-version"), "fail")
     expect(observe()).toEqual(cues)
-    expect(judgeFailures(t.repo).map((f) => f.error)).toContain(
-      "codex --version failed or did not end in 3 seconds; the session uses the cues",
+    expect(judgeCues(t.repo).at(-1)?.reason).toBe(
+      "`codex --version` failed or did not end in 3 seconds",
     )
     // A table of the session's provider with only a subtable.
     writeFileSync(t.transcript, codexTranscript("azure", []))
@@ -1314,7 +1348,7 @@ describe("memory/judge Codex", () => {
     })
     expect(existsSync(t.calls)).toBe(false)
     expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
-      "codex is not a version with a proven call with no tools (0.172, 0.174)",
+      "codex 0.180.0 is not a version with a proven call with no tools (0.172, 0.174), so the judge is off for Codex until the live canary passes on it",
     ])
   })
 
@@ -1336,5 +1370,53 @@ describe("memory/judge Codex", () => {
       "codex exec failed: boom",
     ])
     expect(candidates(t.repo)).toEqual([])
+  })
+
+  it("ends the whole process group of the call, so a launcher cannot leave the real codex running", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      codexTranscript("openai", [codexItem("UserMessage", "Fix the build.")]),
+    )
+    idle(t.transcript)
+    writeFileSync(
+      t.answer,
+      line({ id: "m1", class: "task", quote: "", rule: "" }),
+    )
+    // A launcher, as the npm Node wrapper: it starts the real CLI as its
+    // child, and ends. The child ignores the end of its parent and SIGTERM.
+    const pidFile = join(t.root, "child.pid")
+    writeFileSync(
+      join(t.root, "bin", "codex"),
+      `#!/bin/sh
+if [ "$1" = --version ]; then echo "codex-cli 0.174.0"; exit 0; fi
+sh -c 'trap "" TERM HUP; echo $$ > "${pidFile}"; exec sleep 60' </dev/null >/dev/null 2>&1 &
+while [ $# -gt 0 ]; do
+  [ "$1" = --output-last-message ] && cat "${t.answer}" > "$2"
+  shift
+done
+while [ ! -s "${pidFile}" ]; do sleep 0.05; done
+`,
+    )
+    await runJudge({
+      host: "codex",
+      sessionId: "c-11",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
+    expect(judgeFailures(t.repo)).toEqual([])
+    const pid = Number(readFileSync(pidFile, "utf8"))
+    const alive = () => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    for (let i = 0; i < 50 && alive(); i += 1) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    expect(alive()).toBe(false)
   })
 })
