@@ -1,0 +1,173 @@
+{
+  "task": "gitlab-t5-gitlab-mr262927",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITLAB-602360",
+      "aliases": ["jira:GITLAB-602360"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITLAB-586997",
+      "aliases": ["jira:GITLAB-586997"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/gitlab/pull/240477",
+      "aliases": ["gh:gitlab#240477"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The `commits_keyset_pagination` flag (default off) was introduced to teach `GitalyKeysetPager` to recognize `CommitsFinder`, so keyset pagination can generate `Link` headers for the Commits API.",
+    "The rollout issue expects that, with the flag on, `pagination=keyset` requests produce standard `rel=\"next\"` Link headers driven by `finder.next_cursor`, and it lists missing or incorrect Link headers and wrong or duplicate pages as the main risks.",
+    "An earlier bug report said the Commits API ignored the `page` parameter when `all=true`, returning the same body for every page.",
+    "The endpoint refactor moved the Commits API list endpoint onto `CommitsFinder` and `GitalyKeysetPager` behind the flag, and its keyset mode also fixes the `all=true` bug where page/cursor were ignored.",
+    "The endpoint wiring was deferred to a separate change. The refactor returns 400 for params unsupported with keyset (`path`, `first_parent`, non-default `order`, `trailers`, `follow`), and the flag's rollout is still pending."
+  ],
+  "reference": "The flag was introduced by the pager change (default off) so that GitalyKeysetPager recognizes CommitsFinder and emits Link headers, with endpoint wiring deferred; the rollout issue (linear/teams/GITLAB/issues/gitlab-602360--192068189.md) says it expects rel=\"next\" Link headers from finder.next_cursor and lists missing or duplicate pages as the risk. The motivating bug report (linear/teams/GITLAB/issues/gitlab-586997--181484736.md) was that the Commits API ignored `page` when all=true. The endpoint refactor (github/pulls/gitlab-org/gitlab/240477--495458299.md) moved the list endpoint onto CommitsFinder and GitalyKeysetPager under the flag, fixed that all=true bug in keyset mode, and returns 400 for unsupported params. The missing next link for per_page above 100 is a later bug that blocks the flag's global rollout.",
+  "calibration": {
+    "gold": "The flag was introduced by the pager change (default off) so that GitalyKeysetPager recognizes CommitsFinder and emits Link headers, with endpoint wiring deferred; the rollout issue (linear/teams/GITLAB/issues/gitlab-602360--192068189.md) says it expects rel=\"next\" Link headers from finder.next_cursor and lists missing or duplicate pages as the risk. The motivating bug report (linear/teams/GITLAB/issues/gitlab-586997--181484736.md) was that the Commits API ignored `page` when all=true. The endpoint refactor (github/pulls/gitlab-org/gitlab/240477--495458299.md) moved the list endpoint onto CommitsFinder and GitalyKeysetPager under the flag, fixed that all=true bug in keyset mode, and returns 400 for unsupported params. The missing next link for per_page above 100 is a later bug that blocks the flag's global rollout.\n\n- The `commits_keyset_pagination` flag (default off) was introduced to teach `GitalyKeysetPager` to recognize `CommitsFinder`, so keyset pagination can generate `Link` headers for the Commits API.\n- The rollout issue expects that, with the flag on, `pagination=keyset` requests produce standard `rel=\"next\"` Link headers driven by `finder.next_cursor`, and it lists missing or incorrect Link headers and wrong or duplicate pages as the main risks.\n- An earlier bug report said the Commits API ignored the `page` parameter when `all=true`, returning the same body for every page.\n- The endpoint refactor moved the Commits API list endpoint onto `CommitsFinder` and `GitalyKeysetPager` behind the flag, and its keyset mode also fixes the `all=true` bug where page/cursor were ignored.\n- The endpoint wiring was deferred to a separate change. The refactor returns 400 for params unsupported with keyset (`path`, `first_parent`, non-default `order`, `trailers`, `follow`), and the flag's rollout is still pending.\n\nSources: https://jira.gitlab-twin.example/browse/GITLAB-602360, https://jira.gitlab-twin.example/browse/GITLAB-586997, https://github.com/gitlab-org/gitlab/pull/240477",
+    "dump": "above behind blocks change commits commits_keyset_pagination commitsfinder cursor default deferred driven duplicate earlier emits endpoint every expects finder first_parent fixed fixes follow generate gitalykeysetpager github gitlab gitlab-586997--181484736 gitlab-602360--192068189 gitlab-org global headers ignored incorrect introduced issue issues keyset later linear lists missing motivating moved next_cursor non-default order pager pages pagination parameter params pending per_page produce pulls recognize recognizes refactor report requests returning returns risks rollout separate standard still teach teams trailers under unsupported where wiring wrong\n\nhttps://jira.gitlab-twin.example/browse/GITLAB-602360\nhttps://jira.gitlab-twin.example/browse/GITLAB-586997\nhttps://github.com/gitlab-org/gitlab/pull/240477\nhttps://github.com/gitlab-org/gitlab/pull/240477\nhttps://github.com/gitlab-org/gitlab/pull/243938\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=9438788010"
+  }
+}

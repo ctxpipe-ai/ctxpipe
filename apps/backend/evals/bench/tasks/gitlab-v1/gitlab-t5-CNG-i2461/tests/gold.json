@@ -1,0 +1,173 @@
+{
+  "task": "gitlab-t5-CNG-i2461",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/CNG-2415",
+      "aliases": ["jira:CNG-2415"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EARTIFACTS-3",
+      "aliases": ["jira:EARTIFACTS-3"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/CNG/pull/3080",
+      "aliases": ["gh:CNG#3080"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The flake-rev bump workflow is an unchecked open item in the nix variant follow-up tracker: NIX_FLAKE_REV is bumped manually today and reviewed like any other pin.",
+    "The tracker names nix-chaos as a candidate for automating the bump MRs, rather than a generic dependency-update bot, because the pin selects a whole flake plus its generated version registry rather than a single dependency version.",
+    "The tracker was split out of the design doc's \"Open items\" section following review feedback on the design-docs MR, because these are TODOs rather than living design documentation.",
+    "The design-docs MR added and updated the nix variant doc, which previously described only a single static HARDENED_BUILDS_FLAKE_REF pin, to cover version resolution (three-tier NIX_FLAKE_REF precedence) and a scope rule that the variant is a thin integration layer over hardened-builds.",
+    "The parent initiative for Cloud Native GitLab Nix variants aims to port the legacy components to Nix (non-FIPS EE, non-FIPS CE and FIPS containers), and the exit criteria do not set any flake-rev or backport policy, so that policy remains undecided."
+  ],
+  "reference": "The pin started as a single static HARDENED_BUILDS_FLAKE_REF in the nix variant design doc, which the design-docs MR (cng 3080) updated with version-resolution and scope-discipline sections. Reviewers there asked that the TODOs be moved out of the doc's \"Open items\" into a tracker (CNG-2415). That tracker lists the flake-rev bump workflow as still open: NIX_FLAKE_REV is bumped manually and reviewed like any other CNG pin. It names nix-chaos as a candidate for automating the bump MRs instead of a generic dependency bot, because the pin selects a whole flake and its version registry. The wider initiative (EARTIFACTS-3) only sets exit criteria for building non-FIPS EE/CE and FIPS Nix containers, so whether to float the reference, how to record provenance, and the backport policy are not decided in these records.",
+  "calibration": {
+    "gold": "The pin started as a single static HARDENED_BUILDS_FLAKE_REF in the nix variant design doc, which the design-docs MR (cng 3080) updated with version-resolution and scope-discipline sections. Reviewers there asked that the TODOs be moved out of the doc's \"Open items\" into a tracker (CNG-2415). That tracker lists the flake-rev bump workflow as still open: NIX_FLAKE_REV is bumped manually and reviewed like any other CNG pin. It names nix-chaos as a candidate for automating the bump MRs instead of a generic dependency bot, because the pin selects a whole flake and its version registry. The wider initiative (EARTIFACTS-3) only sets exit criteria for building non-FIPS EE/CE and FIPS Nix containers, so whether to float the reference, how to record provenance, and the backport policy are not decided in these records.\n\n- The flake-rev bump workflow is an unchecked open item in the nix variant follow-up tracker: NIX_FLAKE_REV is bumped manually today and reviewed like any other pin.\n- The tracker names nix-chaos as a candidate for automating the bump MRs, rather than a generic dependency-update bot, because the pin selects a whole flake plus its generated version registry rather than a single dependency version.\n- The tracker was split out of the design doc's \"Open items\" section following review feedback on the design-docs MR, because these are TODOs rather than living design documentation.\n- The design-docs MR added and updated the nix variant doc, which previously described only a single static HARDENED_BUILDS_FLAKE_REF pin, to cover version resolution (three-tier NIX_FLAKE_REF precedence) and a scope rule that the variant is a thin integration layer over hardened-builds.\n- The parent initiative for Cloud Native GitLab Nix variants aims to port the legacy components to Nix (non-FIPS EE, non-FIPS CE and FIPS containers), and the exit criteria do not set any flake-rev or backport policy, so that policy remains undecided.\n\nSources: https://jira.gitlab-twin.example/browse/CNG-2415, https://jira.gitlab-twin.example/browse/EARTIFACTS-3, https://github.com/gitlab-org/CNG/pull/3080",
+    "dump": "added asked automating backport because building bumped candidate cloud cng-2415 components containers cover criteria decided dependency dependency-update described design design-docs documentation eartifacts-3 feedback flake flake-rev float follow-up following generated generic gitlab hardened-builds hardened_builds_flake_ref initiative instead integration items layer legacy lists living manually moved names native nix-chaos nix_flake_ref nix_flake_rev non-fips other parent policy precedence previously provenance rather record records reference registry remains resolution review reviewed reviewers scope scope-discipline section sections selects single split started static still there these three-tier today todos tracker unchecked undecided updated variant variants version version-resolution whether which whole wider workflow\n\nhttps://jira.gitlab-twin.example/browse/CNG-2415\nhttps://jira.gitlab-twin.example/browse/EARTIFACTS-3\nhttps://github.com/gitlab-org/CNG/pull/3080\nhttps://github.com/gitlab-org/CNG/pull/3080\nhttps://github.com/gitlab-org/CNG/pull/3119\nhttps://github.com/gitlab-org/CNG/pull/3025\nhttps://github.com/gitlab-org/CNG/pull/3141"
+  }
+}

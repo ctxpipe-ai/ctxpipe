@@ -1,0 +1,174 @@
+{
+  "task": "gitlab-t5-charts-gitlab-i6719",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/gitlab-org/charts-gitlab/pull/436",
+      "aliases": ["gh:charts-gitlab#436"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/CNG/pull/133",
+      "aliases": ["gh:CNG#133"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/CHARTS-254",
+      "aliases": ["jira:CHARTS-254"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The chart change introduced a shared `_certificates` template that injects an init container, which builds a complete system CA bundle into a shared emptyDir volume mounted at /etc/ssl/certs in the application containers.",
+    "Custom CAs from secrets listed in `global.certificates.customCAs` are mounted via a projected volume at /usr/local/share/ca-certificates into the init container and merged into the bundle. Symlinks are dereferenced so the volume contents are portable.",
+    "The chart change depended on a CNG change that added an alpine-based certificates image with the ca-certificates package installed, so `update-ca-certificates` can generate the volume with custom CAs.",
+    "The root CA store freshness question (CHARTS-254) was settled by keeping the ca-certificates package up to date inside the containers' own images rather than mounting the host CA store; mounting anything from the host was rejected.",
+    "The chart change closed the custom root CA request directly and the CA store freshness request indirectly, because the init container ships an updated ca-certificates bundle.",
+    "In the CNG image PR, the image tag was tied to the ca-certificates package version (CA_PKG_VERSION, combined with a hash) so a no-op daily push occurs unless the package changes, keeping the store current without needless image updates."
+  ],
+  "reference": "The init container was introduced by the chart PR (github/pulls/gitlab-org/charts-gitlab/436--14994944.md), which added the shared certificates template: an init container builds the full CA bundle, including custom CAs from a projected secret volume, into an emptyDir mounted at /etc/ssl/certs with symlinks dereferenced, and it closes the custom root CA issue directly and CHARTS-254 indirectly. It depends on the CNG PR (github/pulls/gitlab-org/CNG/133--14988052.md), which added the alpine-certificates image with ca-certificates installed so update-ca-certificates can build the volume, with image tags keyed to the ca-certificates package version to avoid needless pushes. CHARTS-254 (linear/teams/CHARTS/issues/charts-254--9415455.md) decided that freshness comes from maintaining ca-certificates inside the containers rather than mounting the host CA store.",
+  "calibration": {
+    "gold": "The init container was introduced by the chart PR (github/pulls/gitlab-org/charts-gitlab/436--14994944.md), which added the shared certificates template: an init container builds the full CA bundle, including custom CAs from a projected secret volume, into an emptyDir mounted at /etc/ssl/certs with symlinks dereferenced, and it closes the custom root CA issue directly and CHARTS-254 indirectly. It depends on the CNG PR (github/pulls/gitlab-org/CNG/133--14988052.md), which added the alpine-certificates image with ca-certificates installed so update-ca-certificates can build the volume, with image tags keyed to the ca-certificates package version to avoid needless pushes. CHARTS-254 (linear/teams/CHARTS/issues/charts-254--9415455.md) decided that freshness comes from maintaining ca-certificates inside the containers rather than mounting the host CA store.\n\n- The chart change introduced a shared `_certificates` template that injects an init container, which builds a complete system CA bundle into a shared emptyDir volume mounted at /etc/ssl/certs in the application containers.\n- Custom CAs from secrets listed in `global.certificates.customCAs` are mounted via a projected volume at /usr/local/share/ca-certificates into the init container and merged into the bundle. Symlinks are dereferenced so the volume contents are portable.\n- The chart change depended on a CNG change that added an alpine-based certificates image with the ca-certificates package installed, so `update-ca-certificates` can generate the volume with custom CAs.\n- The root CA store freshness question (CHARTS-254) was settled by keeping the ca-certificates package up to date inside the containers' own images rather than mounting the host CA store; mounting anything from the host was rejected.\n- The chart change closed the custom root CA request directly and the CA store freshness request indirectly, because the init container ships an updated ca-certificates bundle.\n- In the CNG image PR, the image tag was tied to the ca-certificates package version (CA_PKG_VERSION, combined with a hash) so a no-op daily push occurs unless the package changes, keeping the store current without needless image updates.\n\nSources: https://github.com/gitlab-org/charts-gitlab/pull/436, https://github.com/gitlab-org/CNG/pull/133, https://jira.gitlab-twin.example/browse/CHARTS-254",
+    "dump": "added alpine-based alpine-certificates anything application avoid because build builds bundle ca-certificates ca_pkg_version certificates certs change changes chart charts charts-254 charts-254--9415455 charts-gitlab closed closes combined comes complete container containers contents current custom customcas daily decided depended depends dereferenced directly emptydir freshness generate github gitlab-org global image images including indirectly injects inside installed introduced issue issues keeping keyed linear listed local maintaining merged mounted mounting needless no-op occurs package portable projected pulls pushes question rather rejected request secret secrets settled share shared ships store symlinks system teams template unless update-ca-certificates updated updates version volume which without\n\nhttps://github.com/gitlab-org/charts-gitlab/pull/436\nhttps://github.com/gitlab-org/CNG/pull/133\nhttps://jira.gitlab-twin.example/browse/CHARTS-254\nhttps://jira.gitlab-twin.example/browse/CHARTS-255\nhttps://jira.gitlab-twin.example/browse/CHARTS-4109\nhttps://github.com/gitlab-org/CNG/pull/3080\nhttps://github.com/gitlab-org/charts-gitlab/pull/436"
+  }
+}

@@ -1,0 +1,54 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "gitlab-v1"
+snapshot = "2026-10-15T00:00:00Z"
+family = "T5"
+split = "holdout"
+base_time = "2026-11-24T08:32:49Z"
+sources_needed = ["jira", "tracker:CNG", "tracker:gitaly"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 0
+repos = [
+  "gitlab-org/gitlab-runner",
+  "gitlab-org/CNG",
+  "gitlab-org/gitlab",
+  "gitlab-org/gitaly",
+  "gitlab-org/gitlab-shell",
+  "gitlab-org/container-registry",
+]
+gold_context = [
+  "linear/teams/EPIC/issues/epic-22761--194414345.md",
+  "github/pulls/gitlab-org/CNG/3010--504585320.md",
+  "linear/teams/GITALY/issues/gitaly-7305--194414636.md",
+  "github/pulls/gitlab-org/gitaly/8992--505084236.md",
+]
+gold_urls = [
+  "https://jira.gitlab-twin.example/browse/EPIC-22761",
+  "https://github.com/gitlab-org/CNG/pull/3010",
+  "https://jira.gitlab-twin.example/browse/GITALY-7305",
+  "https://github.com/gitlab-org/gitaly/pull/8992",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://gitlab.com/gitlab-org/gitlab-runner/-/work_items/40648"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

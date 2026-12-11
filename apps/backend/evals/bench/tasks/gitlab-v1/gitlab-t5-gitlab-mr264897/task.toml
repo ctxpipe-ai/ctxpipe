@@ -1,0 +1,45 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "gitlab-v1"
+snapshot = "2026-10-15T00:00:00Z"
+family = "T5"
+split = "dev"
+base_time = "2026-10-25T04:57:43Z"
+sources_needed = ["jira", "wiki"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 1
+repos = ["gitlab-org/gitlab"]
+gold_context = [
+  "linear/teams/GITLAB/issues/gitlab-603313--192720996.md",
+  "confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md",
+  "confluence/HB/triage-operations--6466197540.md",
+]
+gold_urls = [
+  "https://jira.gitlab-twin.example/browse/GITLAB-603313",
+  "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889",
+  "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6466197540",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://gitlab.com/gitlab-org/gitlab/-/merge_requests/264897"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

@@ -1,0 +1,173 @@
+{
+  "task": "gitlab-t5-gitlab-i639382",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=2422160006",
+      "aliases": ["wiki:2422160006"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITLAB-616174",
+      "aliases": ["jira:GITLAB-616174"]
+    },
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7558901195",
+      "aliases": ["wiki:7558901195"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The Artifact Registry authentication decision is that clients present short-lived tokens issued by GitLab Rails through a dedicated token-exchange endpoint, which the registry validates locally.",
+    "The authentication ADR ties the short TTL to bounding a leaked token's exposure, and says this reasoning does not apply to the long-lived static credential of the non-production development mode, which carries no principal.",
+    "The authorization ADR treats every credential type, including CI job tokens, as the same User principal, so a leaked CI job token carries the user's full permissions. It accepts this as a deliberate closed-beta trade-off because tokens are short-lived by default, and differentiating authorization by credential type is still an open question.",
+    "The authentication ADR states that signing keys are cached and refreshed periodically, with a stale key retained briefly if a refresh fails, but a separate issue records that the userauth JWKS is fetched once per process and never refreshed, so neither mechanism exists.",
+    "Because of that gap, after a Cloud Connector signing-key rotation, tokens signed with the new key fail verification until restart, which breaks Artifact Registry client-request authentication, and the ADR and interface-agreement requirement are listed as documentation to correct."
+  ],
+  "reference": "The authentication ADR (confluence ADR-020) decides that the Artifact Registry validates short-lived Rails-issued tokens locally, and it justifies the short TTL as bounding a leaked token's exposure. It excludes the long-lived static development-mode credential, which establishes no principal. The authorization ADR (confluence ADR-021) relies on that short lifetime: all credential types, including CI job tokens, resolve to the same User principal, so a leaked job token carries full user permissions. It accepts this for closed beta, and differentiating by credential type is open. The Jira issue GITLAB-616174 shows that the ADR's claim about periodic, cached key refresh with stale-key retention does not match the code, because JWKS is fetched once and never refreshed. Token verification therefore breaks after key rotation until restart, and the ADR needs correcting.",
+  "calibration": {
+    "gold": "The authentication ADR (confluence ADR-020) decides that the Artifact Registry validates short-lived Rails-issued tokens locally, and it justifies the short TTL as bounding a leaked token's exposure. It excludes the long-lived static development-mode credential, which establishes no principal. The authorization ADR (confluence ADR-021) relies on that short lifetime: all credential types, including CI job tokens, resolve to the same User principal, so a leaked job token carries full user permissions. It accepts this for closed beta, and differentiating by credential type is open. The Jira issue GITLAB-616174 shows that the ADR's claim about periodic, cached key refresh with stale-key retention does not match the code, because JWKS is fetched once and never refreshed. Token verification therefore breaks after key rotation until restart, and the ADR needs correcting.\n\n- The Artifact Registry authentication decision is that clients present short-lived tokens issued by GitLab Rails through a dedicated token-exchange endpoint, which the registry validates locally.\n- The authentication ADR ties the short TTL to bounding a leaked token's exposure, and says this reasoning does not apply to the long-lived static credential of the non-production development mode, which carries no principal.\n- The authorization ADR treats every credential type, including CI job tokens, as the same User principal, so a leaked CI job token carries the user's full permissions. It accepts this as a deliberate closed-beta trade-off because tokens are short-lived by default, and differentiating authorization by credential type is still an open question.\n- The authentication ADR states that signing keys are cached and refreshed periodically, with a stale key retained briefly if a refresh fails, but a separate issue records that the userauth JWKS is fetched once per process and never refreshed, so neither mechanism exists.\n- Because of that gap, after a Cloud Connector signing-key rotation, tokens signed with the new key fail verification until restart, which breaks Artifact Registry client-request authentication, and the ADR and interface-agreement requirement are listed as documentation to correct.\n\nSources: https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=2422160006, https://jira.gitlab-twin.example/browse/GITLAB-616174, https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7558901195",
+    "dump": "about accepts adr-020 adr-021 after apply artifact authentication authorization because bounding breaks briefly cached carries claim client-request clients closed closed-beta cloud confluence connector correct correcting credential decides decision dedicated default deliberate development development-mode differentiating documentation endpoint establishes every excludes exists exposure fails fetched gitlab gitlab-616174 including interface-agreement issue issued justifies leaked lifetime listed locally long-lived match mechanism needs neither never non-production periodic periodically permissions present principal process question rails rails-issued reasoning records refresh refreshed registry relies requirement resolve restart retained retention rotation separate short short-lived shows signed signing signing-key stale stale-key states static still therefore through token token-exchange tokens trade-off treats types until userauth validates verification which\n\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=2422160006\nhttps://jira.gitlab-twin.example/browse/GITLAB-616174\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7558901195\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=2422160006\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7558901195\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=4162891093\nhttps://jira.gitlab-twin.example/browse/GITLAB-616174\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6183212583"
+  }
+}
