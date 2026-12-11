@@ -12,6 +12,7 @@ This ADR changes other ADRs as follows, from the start of its build:
   - The Workspace warm pool of the decision 18 amendment goes. A pool of blank tasks (decision 2) replaces it.
   - "Alternatives not taken" listed Nitro Sandboxes on ECS Managed Instances. This ADR selects them.
 - [ADR-081](ADR-081-one-nitro-sandbox-for-each-index-run.md) decision 6: the agent sessions share the capacity provider of the index runs. ADR-081 decision 12 ("Later: the agent sandboxes") is this ADR.
+- The floor of ADR-081 decision 6 is not this ADR's change. CTO decision 5 (2026-12-11) sets it: one m8g.large always on, in a provider with m8g.large and m8g.xlarge. No index run fits on an m8g.large, so the index runs always use m8g.xlarge instances. The floor work of ADR-081 replays the index runs on that floor (their cost and their wait). This ADR did not measure them.
 
 ## Context
 
@@ -125,7 +126,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 ### 5. Credentials and the config handoff
 
 - **No task role.** Nothing in a session needs AWS: git and the model go through Agent Vault, and the config comes through a presigned URL. The execution role only pulls the sandbox image. The task has no log driver.
-- **The config object** holds the proxy URL with the session credential, the CA of the proxy, the address of the channel route and a random session id. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned GET URL of the config object, never a proxy credential.
+- **The config object** holds the proxy URL with the session credential, the CA of the proxy, and the address of the channel route. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned GET URL of the config object, never a proxy credential.
 - **The secrets in a session** stay as today: the vault session credential (one vault, with a TTL) and the OpenCode password of each turn. These are not AWS credentials.
 - **The broker rights:** the backend and the worker may run only the agent task family, on the shared cluster and capacity provider, in the agent task subnet, with no public address. They never set a `taskRoleArn` or `executionRoleArn` override (the conditions of ADR-081 decision 3).
 
@@ -134,7 +135,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 - **(a) The URL lifetime and the replacement.**
   - A presigned URL ends when the temporary credentials that signed it end. The task-role credentials of a broker last about 6 hours (the start-time probe: 6.0 h left at the start of a task).
   - An SDK can sign with credentials that it refreshes only 5 to 15 minutes before their end. So the broker forces a fresh fetch of its credentials before it signs the config URL of a pool task.
-  - The config URL of a pool task thus lives about 6 hours. The broker stops and replaces each pool task after **5 hours**, before its URL ends.
+  - The broker signs the config URL of a pool task with an expiry (`X-Amz-Expires`) of **5 hours**, and it stops and replaces each pool task at that time. The fresh credentials have about 6 hours left, so the URL ends at its expiry, not earlier.
   - This is about 60 times the 5 minutes of an index run (ADR-081). The limits that stay are those of ADR-081: the broker role's `aws:SourceVpce` deny, the start marker with its 412 alarm, and the delete of the config at the claim. A pool task waits with no tenant data and no credential (c).
   - The replacement costs little: on the floor, a new pool task is ready about 16 s after its start (the start-time probe), once in 5 hours for each pool task.
 - **(b) The claim race.**
@@ -162,13 +163,13 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 - The agent tasks run on the Managed Instances capacity provider of ADR-081 decision 6, with CTO decision 5: one provider with `allowedInstanceTypes` m8g.large and m8g.xlarge. One m8g.large is always on (the floor), and m8g.xlarge instances start when needed. The floor holds 2 agent tasks and no index run. The pool tasks hold slots of the floor. The index runs (2 vCPU, 6 GiB) and the agent sessions above the floor use m8g.xlarge (4 agent tasks, or 1 index run and 2 agent tasks). The placement on this provider is proven in the build of the floor. The types and the count stay settings of the deploy.
 - The isolation is the same as between two index runs: a VM for each task. Each kind of task keeps its own subnet, NACL and security group.
-- One provider has no priority. An ingest burst can start new instances, and an index run can then wait for one. The ADR-081 limit of about 5% of runs that wait applies to the sum.
+- One provider has no priority. An ingest burst can start new m8g.xlarge instances, which the index runs use too. The wait of the index runs on this floor comes from the floor work of ADR-081 (above). This ADR did not measure it.
 
 ### 9. The image of the agent tasks
 
 - The agent image (the `agentcore` target of the chat sandbox image today) is 236 MB compressed for arm64. The start-time probe measured a refill of a pool task on the floor in about 16 s with a small image, and 25 s with a 1.5 GB image. On an m8g.large, the image phase is twice as long as on an m8g.xlarge (half the EBS throughput).
 - **The target is 120 MB compressed or less.** It moves the refill toward the 16 s of a small image, and it shortens the first pull after each deploy.
-- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. In the earlier replay with a pool of 1, a smaller image moved the claims that wait from 18% to 17%, and their mean wait from 62 s to 52 s.
+- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image (16 s). With the 236 MB image of today, the refill on the m8g.large is about 4 s longer (its image phase is about 16 s for each GB), and the replay was not run again for that. An earlier replay with 4 GiB tasks gave the size of the effect: a smaller image moved the claims that wait from 18% to 17%, and their mean wait from 62 s to 52 s.
 - How: a final stage that copies only what runs (Node, the arm64 binaries of OpenCode and ast-grep, git, ripgrep, curl and the session agent); no npm, no apt lists, no documents; and a check of each tool that no code path uses (for example `gh`).
 - The image cut is a separate PR, after the CTO accepts this ADR, with a low priority.
 
@@ -216,18 +217,18 @@ The basis:
 - "Peak" is the busiest day (2026-11-24) for each day of a month.
 - No new endpoint and no new NAT: the hosted VPC has them.
 
-**The shape of this ADR and its options** (USD a month; ADR-081 pays the floor):
+**The shape of this ADR and its options** (USD a month). The first cost column is what the agent tasks add above the floor. No index run fits on the m8g.large floor, so the floor serves only the agent tasks, and the second column adds its cost ($73.39 a month):
 
-| Task size | Pool | Expected | Claims that wait (expected) | Peak | Claims that wait (peak) |
-| --- | --- | --- | --- | --- | --- |
-| AgentCore today | | 41 | 0% (create p50 2.6 s) | 122 | 0% |
-| **1 vCPU, 2 GiB (this ADR)** | **1 (the default)** | **59** | **18%**, mean wait 52 s | 210 | 18%, mean wait 24 s |
-| 1 vCPU, 2 GiB | 2 (fills the floor) | 111 | 5%, mean wait 33 s | 237 | 3%, mean wait 12 s |
-| 0.5 vCPU, 2 GiB | 1 | 55 | 18%, mean wait 52 s | 185 | 17% |
-| 0.5 vCPU, 2 GiB | 2 (fills the floor) | 106 | 5%, mean wait 33 s | 211 | 3% |
-| 0.5 vCPU, 2 GiB | none | 26 | each start waits 16 to 46 s | 127 | each start |
-| 1 vCPU, 4 GiB | 1 | 138 | 19%, mean wait 60 s | 385 | 20% |
-| 1 vCPU, 4 GiB | 2 | 224 | 6%, mean wait 35 s | 471 | 3% |
+| Task size | Pool | Above the floor (expected) | With the floor (expected) | Claims that wait (expected) | With the floor (peak) | Claims that wait (peak) |
+| --- | --- | --- | --- | --- | --- | --- |
+| AgentCore today | | | 41 | 0% (create p50 2.6 s) | 122 | 0% |
+| **1 vCPU, 2 GiB (this ADR)** | **1 (the default)** | 59 | **133** | **18%**, mean wait 52 s | 283 | 18%, mean wait 24 s |
+| 1 vCPU, 2 GiB | 2 (fills the floor) | 111 | 184 | 5%, mean wait 33 s | 311 | 3%, mean wait 12 s |
+| 0.5 vCPU, 2 GiB | 1 | 55 | 129 | 18%, mean wait 52 s | 258 | 17% |
+| 0.5 vCPU, 2 GiB | 2 (fills the floor) | 106 | 180 | 5%, mean wait 33 s | 285 | 3% |
+| 0.5 vCPU, 2 GiB | none | 26 | 100 | each start waits 16 to 46 s | 200 | each start |
+| 1 vCPU, 4 GiB | 1 | 138 | 212 | 19%, mean wait 60 s | 458 | 20% |
+| 1 vCPU, 4 GiB | 2 | 224 | 297 | 6%, mean wait 35 s | 544 | 3% |
 
 The polling adds about $1 a month for each pool task, and the table holds it. The image size changes no cost in this table (decision 9 gives its small gain in wait).
 
@@ -243,8 +244,8 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 | B-large ×2: two m8g.large | 147 | 182 | 18% | 358 | 21% |
 | B-medium | not possible: ECS refuses a Nitro capacity provider with only m8g.medium | | | | |
 
-- **At today's use, the shape of this ADR costs about 1.4 times AgentCore:** about $59 a month, against about $41. With a pool of 2, which fills the floor, it costs about $111 (2.7 times), and about 5% of the claims wait. With a 4 GiB task, a pool of 1 costs about $138 (3.4 times), because the pool task then holds the one slot of the floor.
-- **A is still the cheapest Nitro shape.** Each B shape pays a floor of its own and costs more at the same or a worse wait.
+- **At today's use, the shape of this ADR costs about 3.2 times AgentCore:** about $133 a month with the floor, against about $41. The agent tasks add about $59 above the floor. With a pool of 2, which fills the floor, the cost is about $184 (4.5 times), and about 5% of the claims wait.
+- **On this floor, the shared provider and a provider of its own (B-large) cost about the same.** The m8g.large floor serves only the agent tasks in both. The shared provider adds that the agent tasks and the index runs use the same m8g.xlarge instances above the floor.
 - **The start.** AgentCore creates a session in p50 2.6 s. With a pool of 1, most claims start in about 1 s, and about 1 claim in 5 finds the pool empty and waits, about 50 s on average at the expected use (ingest bursts). With a pool of 2, about 1 claim in 20 waits.
 - **With growth:** the AgentCore cost grows with each session-hour. On the shared capacity, each m8g.xlarge holds 4 agent tasks for $0.20 an hour, and a session can use a free slot of an instance that the index runs started. The replay does not count those free slots, so its Nitro numbers are upper bounds.
 
@@ -255,8 +256,8 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 - The agent sessions and the index runs use one platform, one capacity provider and one kind of trap test.
 - The separate sandbox VPC, its DNS Firewall and its endpoints go with the AgentCore delete step. The resolver path is accepted for the sessions, as for the index runs.
 - With a pool of 1, most sessions start in about 1 s. About 1 claim in 5 waits for a refill, which is slower than AgentCore (p50 2.6 s).
-- At today's use, the hosted cost of the agent sandboxes goes from about $41 to about $59 a month (1.4 times), with a pool of 1.
-- The config URL of a pool task lives up to 5 hours, against the 5 minutes of an index run.
+- At today's use, the hosted cost of the agent sandboxes goes from about $41 to about $133 a month (3.2 times) with a pool of 1, the m8g.large floor included.
+- The config URL of a pool task lives 5 hours, against the 5 minutes of an index run.
 - The backend gets a channel route and a rendezvous of its own. The worker gets the callback rules of the backend.
 - The Workspace warm pool goes. A pool of blank tasks replaces it.
 
@@ -272,7 +273,7 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 - **A WebSocket channel.** An upgrade does not pass Agent Vault.
 - **Inbound connections from the backend to the task.** The connect-back needs no inbound rule.
 - **A separate sandbox VPC with a DNS Firewall.** The CTO reversed it on 2026-12-11. The resolver path is accepted, as for the index runs.
-- **A capacity provider of its own** (an m8g.xlarge or m8g.large floor). It costs more at the same or a worse wait. A `.medium` floor is not possible.
+- **A capacity provider of its own** (an m8g.xlarge or m8g.large floor for the agent tasks only). On the m8g.large floor of CTO decision 5 it costs about the same as the shared provider, and with an m8g.xlarge floor it costs more. The CTO selected the shared provider (2026-12-11). A `.medium` floor is not possible.
 - **EFS for the Workspace storage** (decision 7).
 - **A task role for each session.** It needs an IAM role for each organization or session, and only EFS would use it.
 - **The Workspace warm pool on Nitro** (decision 2).
