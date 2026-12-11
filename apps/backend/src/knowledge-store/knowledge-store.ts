@@ -2573,6 +2573,7 @@ async function searchNeighbors(
   // of `readInBatches` (CTX-2071). The view has one version of a
   // document, so the chunks of a document come from one batch, and
   // `LIMIT BY` gives the same chunks as one query.
+  // Two queries for each batch: at most 4 queries at once.
   const reads = await readInBatches(versions(neighbors), 2, (batch) =>
     Promise.all([
       selectIn<DocumentRef & ChunkLines & { distance: number }>(
@@ -3036,17 +3037,17 @@ function parameterBatches(tuples: TupleParam[]): TupleParam[][] {
 
 /**
  * The result of `read` for each batch of `tuples` ({@link parameterBatches}),
- * in the order of the batches. `read` runs `queriesPerBatch` queries for a
- * batch. At most 4 queries of one read run at once: a hub document can give
- * many batches, and each query can use the full memory cap of a search
- * (CTX-2071).
+ * in the order of the batches, with at most `batchesAtOnce` reads at once. A
+ * hub document can give many batches, and each query can use the full
+ * memory cap of a search. Thus a caller keeps `batchesAtOnce` times the
+ * queries of one `read` at 4 or less (CTX-2071).
  */
 export function readInBatches<R>(
   tuples: TupleParam[],
-  queriesPerBatch: 1 | 2,
+  batchesAtOnce: number,
   read: (batch: TupleParam[]) => Promise<R>,
 ): Promise<R[]> {
-  return mapPool(parameterBatches(tuples), 4 / queriesPerBatch, read)
+  return mapPool(parameterBatches(tuples), batchesAtOnce, read)
 }
 
 /**
@@ -3067,7 +3068,7 @@ async function readDocuments(
     requested,
     known ?? (await readHiddenCopies(client, scope, limits)),
   )
-  const rows = await readInBatches(refTuples(refs), 1, (batch) =>
+  const rows = await readInBatches(refTuples(refs), 4, (batch) =>
     selectIn<DocumentRecord & { workspaceId: string }>(
       client,
       scope,

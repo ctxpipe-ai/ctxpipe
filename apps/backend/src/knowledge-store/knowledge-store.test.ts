@@ -14,8 +14,8 @@ const tuples = Array.from(
 )
 
 /**
- * A read that counts its queries in flight: each query waits for a timer, so
- * the queries of the batches overlap when they can.
+ * A read that counts its queries in flight: each query waits some
+ * microtasks, so the queries of the batches overlap when they can.
  */
 function countingRead(queriesPerBatch: number) {
   let inFlight = 0
@@ -23,7 +23,7 @@ function countingRead(queriesPerBatch: number) {
   const query = async () => {
     inFlight += 1
     counts.most = Math.max(counts.most, inFlight)
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    for (let tick = 0; tick < 10; tick += 1) await Promise.resolve()
     inFlight -= 1
   }
   const read = async (batch: TupleParam[]) => {
@@ -36,11 +36,14 @@ function countingRead(queriesPerBatch: number) {
 }
 
 describe("readInBatches (CTX-2071)", () => {
-  it.each([1, 2] as const)(
-    "runs at most 4 queries at once, with %i queries for each batch",
-    async (queriesPerBatch) => {
+  it.each([
+    { batchesAtOnce: 4, queriesPerBatch: 1 },
+    { batchesAtOnce: 2, queriesPerBatch: 2 },
+  ])(
+    "runs at most 4 queries at once: $batchesAtOnce batches of $queriesPerBatch queries",
+    async ({ batchesAtOnce, queriesPerBatch }) => {
       const { counts, read } = countingRead(queriesPerBatch)
-      const firsts = await readInBatches(tuples, queriesPerBatch, read)
+      const firsts = await readInBatches(tuples, batchesAtOnce, read)
       expect(counts.batches).toBeGreaterThan(4)
       expect(counts.tuples).toBe(tuples.length)
       expect(counts.most).toBe(4)
