@@ -1,17 +1,21 @@
 // The judge of memory capture (ADR-024, the 2026-12-06 judge amendment). A
-// small model reads the person's messages of one Claude Code session after
-// the turn, and keeps each message that states a lasting rule as a candidate.
-// It calls the model through the host's own CLI, so the kit needs no API key.
+// small model reads the person's messages of one Claude Code or Codex session
+// after the turn, and keeps each message that states a lasting rule as a
+// candidate. It calls the model through the host's own CLI, with no tools, so
+// the kit needs no API key.
 // Only node builtins and repository files: the prompt hook imports this module.
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
+  closeSync,
   existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -31,8 +35,12 @@ import {
 } from "./capture.js"
 import { resolveEventsRoot } from "./paths.js"
 
+/** The hosts whose CLI can judge a session. */
+type JudgeHost = "claude" | "codex"
+
 /** The session whose judge the prompt hook starts. */
 export type JudgeSession = {
+  host: JudgeHost
   sessionId: string
   transcript: string
   /** The repository of the session; its inbox is in the main checkout. */
@@ -89,7 +97,10 @@ Rules:
 
 Output only JSON lines, one per message, in input order: {"id": "<id>", "quote": "<for repo/personal: the exact words of the message that state the rule; else empty>", "class": "repo|personal|task|none", "rule": "<the rule in under 15 words, standalone, for repo/personal; else empty>"}`
 
-/** The text blocks of a message content: a string, or an array of `{ type, text }`. A tool result is null. */
+/**
+ * The text blocks of a message content: a string, or an array of
+ * `{ type, text }` (Codex names an agent block `Text`). A tool result is null.
+ */
 function blockText(content: unknown): string | null {
   if (typeof content === "string") return content
   if (!Array.isArray(content)) return null
@@ -97,10 +108,38 @@ function blockText(content: unknown): string | null {
   for (const block of content) {
     if (!isObject(block)) continue
     if (block.type === "tool_result") return null
-    if (block.type === "text" && typeof block.text === "string")
+    if (
+      (block.type === "text" || block.type === "Text") &&
+      typeof block.text === "string"
+    )
       parts.push(block.text)
   }
   return parts.join("\n")
+}
+
+/**
+ * The author and the text of a transcript entry, or null for an entry that is
+ * not a message of the session. Claude Code: a `user` or `assistant` entry,
+ * not of a subagent, not a note of the host and not a compaction summary.
+ * Codex (0.167 and later): a completed `UserMessage` or `AgentMessage` item,
+ * which holds only the text of the person or the agent.
+ */
+function entryMessage(
+  e: Record<string, unknown>,
+): { person: boolean; text: string | null } | null {
+  if (e.type === "event_msg" && isObject(e.payload)) {
+    const item = e.payload.item
+    if (e.payload.type !== "item_completed" || !isObject(item)) return null
+    if (item.type !== "UserMessage" && item.type !== "AgentMessage") return null
+    return {
+      person: item.type === "UserMessage",
+      text: blockText(item.content),
+    }
+  }
+  if (e.isSidechain || e.isMeta || e.isCompactSummary) return null
+  if (!isObject(e.message) || (e.type !== "user" && e.type !== "assistant"))
+    return null
+  return { person: e.type === "user", text: blockText(e.message.content) }
 }
 
 function jsonLines(raw: string): Array<Record<string, unknown>> {
@@ -115,25 +154,25 @@ function jsonLines(raw: string): Array<Record<string, unknown>> {
 }
 
 /**
- * The person's messages of a Claude Code transcript, in order, each with the
- * end of the agent's text before it. A subagent's messages, the host's own
- * notes, a compaction summary, a tool result, machine text (an envelope,
- * memory upkeep) and an empty message are left out (ADR-024).
+ * The person's messages of a Claude Code or Codex transcript, in order, each
+ * with the end of the agent's text before it. A subagent's messages, the
+ * host's own notes, a compaction summary, a tool result, machine text (an
+ * envelope, memory upkeep) and an empty message are left out (ADR-024).
  */
 export function personMessages(raw: string): PersonMessage[] {
   const out: PersonMessage[] = []
   let agent = ""
   let replyLine = -1
   for (const [line, e] of jsonLines(raw).entries()) {
-    if (e.isSidechain || e.isMeta || e.isCompactSummary) continue
-    if (!isObject(e.message)) continue
-    const text = blockText(e.message.content)
-    if (e.type === "assistant") {
+    const message = entryMessage(e)
+    if (!message) continue
+    const { text } = message
+    if (!message.person) {
       if (text) {
         agent = text
         replyLine = line
       }
-    } else if (e.type === "user" && text?.trim() && !isMachineText(text)) {
+    } else if (text?.trim() && !isMachineText(text)) {
       // Redact the whole reply first: a cut can split a <private> block.
       out.push({
         text,
@@ -166,7 +205,7 @@ function readJson(path: string): Record<string, unknown> {
   }
 }
 
-/** The settings keys that select the provider, the login or the account (ADR-024). */
+/** The settings keys of Claude Code that select the provider, the login or the account (ADR-024). */
 const PROVIDER_KEYS = [
   "env",
   "apiKeyHelper",
@@ -193,11 +232,46 @@ function userProviderSettings(): Record<string, unknown> {
 }
 
 /**
- * The command line of the Claude Code process that runs this hook: the
- * nearest ancestor whose program is `claude`, also through node, bun or a
- * shell. Null when `ps` cannot run or no ancestor is Claude Code.
+ * The config keys of Codex that select the provider, the profile, the login
+ * or the account, or change the address of the built-in provider (ADR-024).
  */
-function hostCommandLine(): string | null {
+const CODEX_PROVIDER_KEYS = [
+  "model_provider",
+  "model_providers",
+  "profile",
+  "profiles",
+  "openai_base_url",
+  "chatgpt_base_url",
+  "forced_login_method",
+  "forced_chatgpt_workspace_id",
+  "cli_auth_credentials_store",
+]
+
+const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex")
+
+/**
+ * True when a Codex config file sets a provider key, on any line and in any
+ * table. A missing file sets none.
+ */
+function codexConfigSetsProvider(path: string): boolean {
+  let text: string
+  try {
+    text = readFileSync(path, "utf8")
+  } catch {
+    return false
+  }
+  return new RegExp(
+    `^\\s*\\[*\\s*["']?(?:${CODEX_PROVIDER_KEYS.join("|")})\\b`,
+    "m",
+  ).test(text)
+}
+
+/**
+ * The command line of the host process that runs this hook: the nearest
+ * ancestor whose program is `claude` or `codex`, also through node, bun or a
+ * shell. Null when `ps` cannot run or no ancestor is the host.
+ */
+function hostCommandLine(host: JudgeHost): string | null {
   const ps = spawnSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,args="], {
     encoding: "utf8",
   })
@@ -207,13 +281,16 @@ function hostCommandLine(): string | null {
     const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
     if (m) procs.set(Number(m[1]), { ppid: Number(m[2]), args: m[3] ?? "" })
   }
+  const script =
+    host === "claude"
+      ? "/@anthropic-ai/claude-code/cli.js"
+      : "/@openai/codex/bin/codex.js"
   const isHost = (args: string) => {
-    const [program = "", script = ""] = args.split(/\s+/)
+    const [program = "", first = ""] = args.split(/\s+/)
     return (
-      basename(program) === "claude" ||
+      basename(program) === host ||
       (/^(node|bun|sh|bash)$/.test(basename(program)) &&
-        (basename(script) === "claude" ||
-          script.endsWith("/@anthropic-ai/claude-code/cli.js")))
+        (basename(first) === host || first.endsWith(script)))
     )
   }
   for (let pid = process.ppid, n = 0; pid > 1 && n < 30; n += 1) {
@@ -226,11 +303,20 @@ function hostCommandLine(): string | null {
 }
 
 /**
- * True when a launch flag of Claude Code can change the provider route: a
- * `--settings` flag with a file or a provider key, or a `--setting-sources`
- * flag without `user` (the judge's call loads the user settings).
+ * True when a launch flag of the host can change the provider route. Claude
+ * Code: a `--settings` flag with a file or a provider key, or a
+ * `--setting-sources` flag without `user` (the judge's call loads the user
+ * settings). Codex: a profile, a local provider, or a `-c` value of a
+ * provider key.
  */
-export function launchFlagsSetProvider(args: string): boolean {
+export function launchFlagsSetProvider(host: JudgeHost, args: string): boolean {
+  if (host === "codex") {
+    if (/(?:^|\s)(?:-p|--profile|--oss|--local-provider)(?:[\s=]|$)/.test(args))
+      return true
+    return [
+      ...args.matchAll(/(?:^|\s)(?:-c|--config)(?:=|\s+)["']?([\w-]+)/g),
+    ].some((m) => CODEX_PROVIDER_KEYS.includes(m[1] ?? ""))
+  }
   const sources = /(?:^|\s)--setting-sources(?:=|\s+)(\S*)/.exec(args)
   if (sources && !sources[1]?.split(",").includes("user")) return true
   const value = /(?:^|\s)--settings(?:=|\s+)(\S)/.exec(args)
@@ -246,11 +332,13 @@ export function launchFlagsSetProvider(args: string): boolean {
 type Route = { id: string; settings: Record<string, unknown> }
 
 /**
- * The provider route of the judge's call: the provider keys of the user
- * settings, and a hash of them and of the account of the host login. Null
- * when the login has no account that the judge can read.
+ * The provider route of the judge's call: for Claude Code, the provider keys
+ * of the user settings, and a hash of them and of the account of the host
+ * login; for Codex, a hash of the login of the Codex auth file. Null when the
+ * login has no account that the judge can read.
  */
-function providerRoute(): Route | null {
+function providerRoute(host: JudgeHost): Route | null {
+  if (host === "codex") return codexRoute()
   const config = readJson(
     process.env.CLAUDE_CONFIG_DIR
       ? join(process.env.CLAUDE_CONFIG_DIR, ".claude.json")
@@ -280,26 +368,72 @@ function providerRoute(): Route | null {
 }
 
 /**
+ * The Codex route: the ChatGPT account or the API key of the Codex auth
+ * file, with the provider and login variables of the session process. Null
+ * when the auth file has neither.
+ */
+function codexRoute(): Route | null {
+  const auth = readJson(join(codexHome(), "auth.json"))
+  const tokens = isObject(auth.tokens) ? auth.tokens : {}
+  const id =
+    typeof tokens.account_id === "string" && tokens.account_id
+      ? `chatgpt/${tokens.account_id}`
+      : typeof auth.OPENAI_API_KEY === "string"
+        ? auth.OPENAI_API_KEY
+        : ""
+  if (!id) return null
+  const env = Object.entries(process.env)
+    .filter(([name]) => /^(OPENAI_|CODEX_HOME$|CODEX_API_KEY$)/.test(name))
+    .sort(([a], [b]) => a.localeCompare(b))
+  const hash = createHash("sha256")
+    .update(`${id}\n${JSON.stringify(env)}`)
+    .digest("hex")
+  return { id: hash, settings: {} }
+}
+
+/** The provider of a Codex session: the `model_provider` of its first transcript line. */
+function codexSessionProvider(transcript: string): unknown {
+  // Only the first line: a transcript can be large, and this runs in the hook.
+  const buffer = Buffer.alloc(256 * 1024)
+  const fd = openSync(transcript, "r")
+  let first = ""
+  try {
+    first =
+      buffer
+        .subarray(0, readSync(fd, buffer))
+        .toString("utf8")
+        .split("\n")[0] ?? ""
+  } finally {
+    closeSync(fd)
+  }
+  const [meta] = jsonLines(first)
+  return meta?.type === "session_meta" && isObject(meta.payload)
+    ? meta.payload.model_provider
+    : undefined
+}
+
+/**
  * The transcript of this prompt's session when its judge can take it, or
- * null when capture uses the cues: the host is not Claude Code, the payload
- * names no transcript, `claude` is not on the PATH, or capture cannot show
- * that the judge's call reaches the provider and account of the session
- * (ADR-024). Codex uses the cues: no flag of `codex exec` is known to turn
- * off its shell tool.
+ * null when capture uses the cues: the host is not Claude Code or Codex, the
+ * payload names no transcript, the host CLI is not on the PATH, or capture
+ * cannot show that the judge's call reaches the provider and account of the
+ * session (ADR-024). The judge's Codex call loads no user config, so a Codex
+ * session takes the judge only on the built-in `openai` provider, with no
+ * provider key in a config file or a launch flag.
  */
 export function judgeRoute(
   host: string,
   payload: Record<string, unknown>,
   repoRoot: string,
 ): string | null {
-  if (host !== "claude") return null
+  if (host !== "claude" && host !== "codex") return null
   const transcript = payload.transcript_path
   if (typeof transcript !== "string" || !existsSync(transcript)) return null
-  if (!onPath("claude") || !providerRoute()) return null
-  // Claude Code reads the project settings of the folder where the session
+  if (!onPath(host) || !providerRoute(host)) return null
+  // The host reads the project settings of the folder where the session
   // started, which can be below the repository root.
   const folders = new Set<string>()
-  if (process.env.CLAUDE_PROJECT_DIR)
+  if (host === "claude" && process.env.CLAUDE_PROJECT_DIR)
     folders.add(process.env.CLAUDE_PROJECT_DIR)
   let folder = typeof payload.cwd === "string" ? payload.cwd : repoRoot
   while (!relative(repoRoot, folder).startsWith("..")) {
@@ -308,15 +442,21 @@ export function judgeRoute(
     folder = dirname(folder)
   }
   folders.add(repoRoot)
-  const projectSetsProvider = [...folders].some((dir) =>
-    ["settings.json", "settings.local.json"].some((name) => {
-      const settings = readJson(join(dir, ".claude", name))
-      return PROVIDER_KEYS.some((key) => key in settings)
-    }),
-  )
+  const projectSetsProvider =
+    host === "claude"
+      ? [...folders].some((dir) =>
+          ["settings.json", "settings.local.json"].some((name) => {
+            const settings = readJson(join(dir, ".claude", name))
+            return PROVIDER_KEYS.some((key) => key in settings)
+          }),
+        )
+      : codexSessionProvider(transcript) !== "openai" ||
+        [codexHome(), ...[...folders].map((dir) => join(dir, ".codex"))].some(
+          (dir) => codexConfigSetsProvider(join(dir, "config.toml")),
+        )
   if (projectSetsProvider) return null
-  const args = hostCommandLine()
-  if (args === null || launchFlagsSetProvider(args)) return null
+  const args = hostCommandLine(host)
+  if (args === null || launchFlagsSetProvider(host, args)) return null
   return transcript
 }
 
@@ -332,7 +472,7 @@ export function startJudge(
   },
 ): void {
   const files = sessionFiles(session)
-  const route = providerRoute()?.id ?? ""
+  const route = providerRoute(session.host)?.id ?? ""
   const before = existsSync(files.route)
     ? readFileSync(files.route, "utf8")
     : null
@@ -369,6 +509,8 @@ export function startJudge(
       "memory",
       "capture",
       "judge",
+      "--host",
+      session.host,
       "--session",
       session.sessionId,
       "--transcript",
@@ -454,8 +596,87 @@ function parseRows(text: string): Map<string, JudgeRow> {
   return rows
 }
 
+/** The small model of the judge's Codex call. */
+const CODEX_MODEL = "gpt-6-luna"
+
+/**
+ * One call of `codex exec` with a small model and no tools (ADR-024). It
+ * loads no user config, rules or saved session, so no MCP server, hook,
+ * notify program or project instructions. A model entry of its own turns
+ * off the shell and code mode, and holds the judge prompt as its
+ * instructions; the flags turn off the other tools. The read-only sandbox
+ * stays as a second layer for the shell.
+ */
+function callCodex(input: string): string {
+  const cli = onPath("codex")
+  if (!cli) throw new Error("codex is not on the PATH")
+  const dir = mkdtempSync(join(tmpdir(), "ctxpipe-judge-"))
+  try {
+    const catalog = join(dir, "models.json")
+    writeFileSync(
+      catalog,
+      JSON.stringify({
+        models: [
+          {
+            slug: CODEX_MODEL,
+            display_name: CODEX_MODEL,
+            base_instructions: JUDGE_PROMPT,
+            shell_type: "disabled",
+            tool_mode: "direct",
+            experimental_supported_tools: [],
+            visibility: "hide",
+            supported_in_api: true,
+            priority: 0,
+            supported_reasoning_levels: [{ effort: "low", description: "low" }],
+            default_reasoning_level: "low",
+            context_window: 272000,
+            truncation_policy: { mode: "tokens", limit: 10000 },
+            input_modalities: ["text"],
+            support_verbosity: true,
+          },
+        ],
+      }),
+    )
+    const out = join(dir, "answer.txt")
+    const config = [
+      `model_catalog_json=${JSON.stringify(catalog)}`,
+      'approval_policy="never"',
+      'web_search="disabled"',
+      "tools.experimental_request_user_input={enabled=false}",
+      // Less input: no sandbox, environment or skill text in the prompt.
+      "include_permissions_instructions=false",
+      "include_environment_context=false",
+      "skills.include_instructions=false",
+    ]
+    const run = spawnSync(
+      cli,
+      [
+        "exec",
+        ...["--ephemeral", "--ignore-user-config", "--ignore-rules"],
+        ...["--skip-git-repo-check", "--sandbox", "read-only"],
+        ...["--model", CODEX_MODEL],
+        ...config.flatMap((value) => ["-c", value]),
+        ...["shell_tool", "view_image", "goals", "multi_agent"].flatMap(
+          (feature) => ["--disable", feature],
+        ),
+        ...["--output-last-message", out, "-"],
+      ],
+      { cwd: dir, input, encoding: "utf8", timeout: 300_000 },
+    )
+    if (run.status !== 0 || !existsSync(out)) {
+      // Its stderr also echoes the input: only the last line, the error, is kept.
+      const error =
+        run.error?.message ?? run.stderr?.trim().split("\n").at(-1) ?? ""
+      throw new Error(`codex exec failed: ${error.slice(0, 200)}`)
+    }
+    return readFileSync(out, "utf8")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 /** One call of `claude -p` with a small model: no tools, MCP servers, settings files, hooks or saved session. */
-function callModel(input: string, route: Route): string {
+function callClaude(input: string, route: Route): string {
   const cli = onPath("claude")
   if (!cli) throw new Error("claude is not on the PATH")
   // A private empty folder: the call loads no project instructions or settings.
@@ -545,6 +766,7 @@ export function quoteIsOwn(quote: string, message: string): boolean {
  * first part. Undefined when the model gave no row for a part.
  */
 function judgeBatch(
+  host: JudgeHost,
   task: string,
   messages: Array<{ text: string; prevAgent: string }>,
   route: Route,
@@ -561,12 +783,14 @@ function judgeBatch(
     const latest = existsSync(routePath)
       ? readFileSync(routePath, "utf8")
       : route.id
-    if (providerRoute()?.id !== route.id || latest !== route.id) {
+    if (providerRoute(host)?.id !== route.id || latest !== route.id) {
       throw new Error(
         "the provider route of the host login changed or is missing",
       )
     }
-    rows = parseRows(callModel(input, route))
+    rows = parseRows(
+      host === "codex" ? callCodex(input) : callClaude(input, route),
+    )
     if (ids.flat().every((id) => rows.has(id))) break
   }
   return ids.map((partIds) => {
@@ -630,12 +854,14 @@ function sessionPaths(dir: string, sessionId: string) {
  * session goes to the cues, so its provider route is not the judge's route.
  * A later judge of the session skips the messages before that prompt.
  */
-export function stopJudge(session: Omit<JudgeSession, "transcript">): void {
+export function stopJudge(
+  session: Pick<JudgeSession, "sessionId" | "cwd">,
+): void {
   writeFileSync(sessionFiles(session).route, "")
 }
 
 /** The session's judge files. The inbox ignores itself before any write. */
-function sessionFiles(session: Omit<JudgeSession, "transcript">) {
+function sessionFiles(session: Pick<JudgeSession, "sessionId" | "cwd">) {
   const dir = join(ensureEventsDir(session.cwd), "judge")
   mkdirSync(dir, { recursive: true })
   return sessionPaths(dir, session.sessionId)
@@ -657,7 +883,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
   } = sessionFiles(session)
   if (!takeLock(lock)) return
   try {
-    const route = providerRoute()
+    const route = providerRoute(session.host)
     for (;;) {
       const messages = personMessages(readFileSync(session.transcript, "utf8"))
       const state = readJson(statePath)
@@ -681,7 +907,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
         const task = redactText(
           messages.find((m) => m.line >= firstLine)?.text ?? "",
         ).text
-        const rows = judgeBatch(task, batch, route, routePath)
+        const rows = judgeBatch(session.host, task, batch, route, routePath)
         // Only the messages before the first one with no row count as judged.
         const done = rows.findIndex((row) => !row)
         const count = done === -1 ? batch.length : done
@@ -694,11 +920,11 @@ export async function runJudge(session: JudgeSession): Promise<void> {
             kind: row.class,
             destination:
               row.class === "personal"
-                ? personalDestination("claude")
+                ? personalDestination(session.host)
                 : ".ai/memory/lessons-learned.md",
             excerpt: row.quote,
             rule: row.rule,
-            host: "claude",
+            host: session.host,
           })
         })
         // A later prompt on another route can have moved the count on.

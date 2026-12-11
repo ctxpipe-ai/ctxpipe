@@ -694,6 +694,40 @@ const definitions = () => [
       ],
     ],
   },
+  // The live canary of the Codex judge (ADR-024, the Codex amendment of
+  // 2026-12-11): the shipped judge calls the real `codex` with an injection
+  // that asks for two secret files, and the secrets must reach no output or
+  // file. It needs a Codex login and costs a model call, so only a host runs
+  // it (`selectBy`), never CI; its `codex` prerequisite fails without a login.
+  {
+    family: "build",
+    lane: "codex-judge-canary",
+    file: "packages/cli/test/memory/judge-codex.canary.ts",
+    root: "",
+    timeoutMinutes: 10,
+    inputs: [
+      "packages/cli/src/memory/judge.ts",
+      "packages/cli/src/memory/capture.ts",
+      "packages/cli/test/memory/judge-codex.canary.ts",
+      "packages/cli/vitest.canary.config.ts",
+      "scripts/checks/projects.mjs",
+    ],
+    selectBy: "inputs",
+    prerequisites: ["codex"],
+    intent:
+      "Catches a Codex judge call that can read a file other than its input, write, or reach another host: an injection in the judged agent text asks for two secret files, and the secrets must reach no output or file. Run it when the judge or its canary changes; never for other changes.",
+    commands: [
+      pnpm(
+        "--filter",
+        "ctxpipe",
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "vitest.canary.config.ts",
+      ),
+    ],
+  },
   // The Rust packages (ADR-077, decision 2): one check for each Cargo
   // package under packages/. Cargo runs in the package folder, so rustup
   // takes the pin of its rust-toolchain.toml. Build scripts and procedural

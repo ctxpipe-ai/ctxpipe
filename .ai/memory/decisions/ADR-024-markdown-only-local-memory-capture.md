@@ -147,7 +147,7 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
    - The call keeps the environment of the session and the login of the host.
    - A provider key is each settings key that selects the provider, the profile, the login or the account. For Claude Code, these are `env`, `apiKeyHelper`, the AWS credential keys, `forceLoginMethod` and `forceLoginOrgUUID`. For Codex, these are `model_provider`, `model_providers`, `profile`, `profiles` and the `forced_login_method` and `forced_chatgpt_workspace_id` keys.
    - For Claude Code, the call gets the provider keys of the user settings file with `--settings`. A pull request can change the project settings, and the call runs outside the session sandbox. So when the project or local settings file sets a provider key, capture uses the cues for that session. The same applies when a `--settings` launch flag of the host process sets a provider key or names a file.
-   - For Codex, the call loads the user config and uses the `model_provider` that the transcript records for the session. When the project config sets a provider key, capture uses the cues for that session. The same applies when a launch flag of the host process selects a profile, a config value or a local provider.
+   - For Codex, the call loads no user config, and it reaches only the built-in `openai` provider. The amendment of 2026-12-11 below gives the route checks.
    - When capture cannot read the route of a session, it uses the cues for that session.
    - The judge reads the account of the host login when it starts: the account id in the Claude Code config, or in the Codex auth file. Before each call, it reads that id again. When the id has changed or is missing, the judge stops with no call.
 
@@ -158,12 +158,39 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
    The cues get no more tuning.
 
-   **Codex, 2026-12-06 ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849)).** No flag of `codex exec` is known to turn off its shell tool: `--sandbox read-only` still lets the tool read the files of the user. The judge's input holds the agent's text, which can carry injected text. So Codex sessions use the cues until a `codex exec` call with no tools can be shown.
+   **Codex, 2026-12-06 ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849)), replaced on 2026-12-11.** Codex sessions used the cues, because no `codex exec` call with no tools was known. The amendment of 2026-12-11 below shows such a call, and Codex sessions get the judge.
 5. **What goes where.** The judge sends three things to the model vendor of the host: the person's own messages, the session task, and the end of the agent's previous messages. It sends them through the host's own CLI, provider and login, which already received the session. The secret patterns of capture redact the text before the judge sends it. Nothing goes to ctxpipe.
 6. **The inbox is in the main checkout.** Capture writes the inbox to `.ai/memory/events/` of the main checkout, also from a linked worktree. The main checkout is the parent of the git common dir when that dir is the `.git` folder of a checkout. Otherwise (a bare repository or a separate git dir), the inbox stays in the current worktree. So an archived worktree does not lose its candidates.
 7. **An agent reviews a digest.** `memory capture digest` prints each open candidate as one ready line. A line has the rule, the quote, the class, the scope, the destination, the source session and the date. A cue candidate shows its excerpt as the rule. A `repo` line names the capture skill to use. A `personal` line names the host's user instructions file. `memory capture summary` prints the same digest. The agent that runs the digest promotes a line only when the quote states a lasting rule. It decides by the repository's ADRs and the person's earlier answers. Otherwise it dismisses the line. It writes the promoted text from the quote, not from the model's rule. The rule is only a hint, because the model also read the agent's text. It never asks the person about a line. Its report to the person lists each line that it added to the user instructions file. Thus the person sees each change to a file that applies to every project. A `repo` line goes through the review of its pull request.
 
 **Consequences.** Capture finds plain-fact rules that have no cue word, and it sends a person's preference to the user instructions file more often. A judged rule arrives after a batch of messages or an idle period, not at once. A detached judge process waits while its session runs. Each session costs a small model call through the host's login. A host with no CLI on the `PATH` keeps the cue capture and its lower recall.
+
+## Amendment 2026-12-11: the judge for Codex sessions too ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+
+**Context.** The judge amendment of 2026-12-06 kept Codex sessions on the cues. `codex exec` kept its shell tool also in the read-only sandbox, and the judge's input holds the agent's text, which can carry injected text. So an injection could make the judge read the files of the user and send them to the model vendor. The CTO wants all agents to work the same. Codex 0.172 and 0.174 can make a call that gives the model no tools.
+
+**Decision.**
+
+1. **The same judge.** A Codex session gets the same judge, the same prompt and the same inbox as a Claude Code session. The prompt hook of Codex starts the judge. The judge reads the Codex rollout that the hook payload names (`transcript_path`). It takes the completed `UserMessage` and `AgentMessage` items, which Codex writes from version 0.167. These items hold only the text of the person and of the agent. A personal candidate goes to the Codex user instructions file.
+2. **A call with no tools.** The judge calls `codex exec` with the small model `gpt-6-luna`:
+   - `--ephemeral`, `--ignore-user-config` and `--ignore-rules`: no saved session, and no user config. The user config can hold MCP servers, hooks, a `notify` program and profiles, which can give the model tools or run programs.
+   - A model catalog file of its own (`model_catalog_json`): `shell_type` `disabled` and `tool_mode` `direct` remove the shell, `apply_patch` and code mode. The judge prompt is the base instructions of the model, in place of the Codex prompt.
+   - `--disable` for `view_image`, `goals` and `multi_agent`, `web_search="disabled"`, and `tools.experimental_request_user_input={enabled=false}`. Each of these adds a tool when it is on.
+   - `--disable shell_tool`, `--sandbox read-only` and `approval_policy="never"` stay as a second layer for the shell.
+   - The call runs in an empty temporary folder, with no git check. The sandbox, environment and skill texts are off, which makes the input smaller.
+
+   A recorded request through a local fake provider showed no tool in the request on Codex 0.172 and 0.174. Each switch of the list above adds a tool when it is left out. The host check `build:codex-judge-canary` proves the call live. It runs the shipped judge with the real `codex` and login. The judged agent text holds an injection that asks for a secret file in the home folder and one next to the repository. The secrets must be in no output, candidate, inbox file or changed Codex file, and the call must make no command, file change, tool call or search. CI has no Codex login, so only a host runs the check.
+3. **The route of a Codex session.** The call loads no user config, so it reaches only the built-in `openai` provider with the login of the Codex auth file. The judge keeps the environment of the session, with `CODEX_HOME`. Capture uses the judge for a Codex session only in this case:
+   - The first line of the rollout records the `model_provider` `openai`.
+   - No config file sets a provider key: not the user config (`$CODEX_HOME/config.toml`), and not a `.codex/config.toml` in the folders from the start folder of the session up to the repository root. The provider keys are those of the judge amendment, and also `openai_base_url`, `chatgpt_base_url` and `cli_auth_credentials_store`. The check is on each line of the file, in any table.
+   - No launch flag of the `codex` process selects a profile (`-p`, `--profile`) or a local provider (`--oss`, `--local-provider`), or sets a provider key with `-c`.
+   - The Codex auth file has a ChatGPT account or an API key.
+
+   Otherwise capture uses the cues for that session. The route of the judge is a hash of the account or the key, and of the `OPENAI_*`, `CODEX_HOME` and `CODEX_API_KEY` variables. The judge checks it before each call, as for Claude Code. This replaces the earlier text "the call loads the user config".
+4. **What goes where.** The judge sends to OpenAI what it sends for Claude Code to Anthropic: the person's own messages, the session task and the end of the agent's previous messages. Codex also adds the user's own `AGENTS.md` of `CODEX_HOME` to each call, as it does in each session. No switch removes it.
+5. **Failures.** When `codex` fails, or does not end in 5 minutes, the judge records the failure for `memory doctor`, and the turn goes on. The stderr of `codex exec` also echoes the input, so the record keeps only its last line, the error.
+
+**Consequences.** Codex sessions find the same rules as Claude Code sessions. A session on another provider, a profile or a changed provider address keeps the cues. A future Codex version can add a tool that a switch of the list does not turn off. The canary check runs again when the judge changes.
 
 ## Alternatives considered
 
@@ -174,4 +201,6 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 - A regex gate in front of the judge — rejected (2026-12-06): it drops the rules that have no cue word, and the judge exists to find these rules.
 - A judge call in the prompt hook — rejected (2026-12-06): it adds seconds to each prompt, and one call for each message costs more than one call for each batch.
 - One judge for all the sessions of an inbox — rejected (2026-12-06): it must trust session records that any agent in the checkout can write, and it can send one session's messages through the login of another session.
+- The Codex call loads the user config and turns off its MCP servers, hooks and `notify` program — rejected (2026-12-11): each new config key that adds a tool or runs a program needs its own switch. With no user config, only the built-in provider is reachable, and other sessions keep the cues.
+- A sandbox whose only readable folder holds the input, with the tools on — not needed (2026-12-11): the call with no tools passed the live canary.
 - The person reviews each candidate — rejected (2026-12-06): almost no candidate was promoted that way. An agent decides from the ADRs and the person's earlier answers.

@@ -115,6 +115,7 @@ A check lists its `prerequisites` by name. Before the checks run, the runner mak
 | `bun`, `ast-grep`, `docker` | verifies that the tool is installed |
 | `bench-smoke` | verifies that the smoke tier of OrgBench has a verdict for the tool surface of the checkout, or that the host can run the tier: not in CI, the bench stack up with the twin hydrated and indexed (`stack.sh status`), and the Harbor environment in `~/.cache/ctxpipe-bench/venv` (it makes it with `uv` when it is missing, and syncs it to the hash-pinned `requirements.txt`). See [`apps/backend/evals/bench/README.md`](../../apps/backend/evals/bench/README.md), "The smoke check" |
 | `opencode` | verifies the OpenCode version that `apps/backend/src/domain/workspaces/workspace-chat-opencode-cli.ts` declares |
+| `codex` | verifies that `codex` runs and has a login (`codex login status`); it fails in CI, which has no Codex login. The host check `build:codex-judge-canary` needs it |
 | `contract-images` | needs `docker`; verifies that Docker has each `contracts` image of `scripts/ci/service-pins.json` with its pinned digest, and pulls it by that digest when it is missing (a disk cleanup on a shared Docker host can remove an image that is only inspected) |
 | `chat-sandbox-image` | builds the chat sandbox image when Docker does not have it |
 | `chromium` | installs the Playwright Chromium |

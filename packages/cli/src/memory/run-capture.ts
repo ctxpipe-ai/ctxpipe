@@ -66,11 +66,15 @@ export async function runMemoryCaptureObserve(opts: {
  * writes to stdout and never fails: a failure goes to the inbox (ADR-024).
  */
 export async function runMemoryCaptureJudge(opts: {
+  host: string
   session: string
   transcript: string
 }): Promise<void> {
   try {
+    // A judge of an older hook names no host: it was a Claude Code judge.
+    if (opts.host && opts.host !== "claude" && opts.host !== "codex") return
     await runJudge({
+      host: opts.host === "codex" ? "codex" : "claude",
       sessionId: opts.session,
       transcript: opts.transcript,
       cwd: process.cwd(),
