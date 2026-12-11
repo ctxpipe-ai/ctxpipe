@@ -385,7 +385,7 @@ python3 rovo_load.py probe       # the tools of the server; two writes are refus
   - "Now" of the site is the real date, not T, so a relative date in JQL counts from today.
   - Other content of the site is search noise (`otherContent` of `site.json`).
   - A write gets the error text of the proxy ("This bench reads only"), not the "Insufficient scopes" of the server.
-  - Two records of the Flink data name the host of another Atlassian site in their text (FLINK-38819 and the page 435028214). The answer filter of the proxy can drop them from a list, or replace a text answer that holds them (`filteredAnswers`).
+  - 2 loaded records name another company's Atlassian site. The answer filter of the proxy can drop them from a list, or replace a text answer that holds them (`filteredAnswers`).
 
 ### The credits
 
