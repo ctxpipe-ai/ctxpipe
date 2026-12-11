@@ -714,3 +714,15 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** tooling
 - **Date:** 2026-12-05
 - **Source:** CTX-1912: the OrgBench GitLab pull looped on cached pages of one merge request (an empty page with a null cursor, then the first page again), grew to about 390 GB, and macOS killed it; the hourly loop started it again for 15 hours after its ticket closed. Lead request to record the rule.
+
+### Whoever merges the last PR of an issue closes the issue
+- **Rule:** Whoever merges the last PR of a Linear issue, a builder or a lead that merges for a builder, moves the issue to `Done` in the same step. Do not wait for the Linear GitHub integration. A PR that is only "part of CTX-n" leaves the issue open only when work remains; the merger then writes on the issue what remains.
+- **Category:** workflow
+- **Date:** 2026-12-09
+- **Source:** CTO, flow review of 2026-12-09: merged work stayed In Progress in Linear (CTX-2043)
+
+### After a code owner approves, merge main into the branch only for a conflict or a red gate, and request the review again when a push dismisses it
+- **Rule:** For a PR that needs a code owner's approval (`.github/CODEOWNERS`): after the approval, merge `main` into the branch only for a real conflict or a red gate. When a push dismisses the approval, request the review again in the same step and say so on the issue. When the gate is green and only the approval is missing, move the issue to `Waiting for human` with one line: what to approve, who approves it (a code owner), and the link.
+- **Category:** workflow
+- **Date:** 2026-12-09
+- **Source:** CTO, flow review of 2026-12-09: a PR's approval was dismissed by merges of `main` and it waited 2.5 days (CTX-2043)
