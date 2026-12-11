@@ -64,6 +64,33 @@ describe("Confluence markdown paths", () => {
     expect(file.content).toBe("# Design\n\nHello\n")
   })
 
+  it("writes the creation and last-edit times of the page as front matter", () => {
+    const file = toConfluenceMarkdownFile({
+      spaceKey: "ENG",
+      pageId: "42",
+      title: "Design",
+      bodyStorage: "<p>Hello</p>",
+      createdAt: "2019-03-04T05:06:07.000Z",
+      updatedAt: "2024-06-07T08:09:10.000Z",
+      pages,
+      selectedIds: new Set(["42"]),
+    })
+    expect(file.content).toBe(
+      [
+        "---",
+        "source: confluence",
+        'pageId: "42"',
+        'createdAt: "2019-03-04T05:06:07.000Z"',
+        'updatedAt: "2024-06-07T08:09:10.000Z"',
+        "---",
+        "# Design",
+        "",
+        "Hello",
+        "",
+      ].join("\n"),
+    )
+  })
+
   it("keys branch and ancestor directories immutably by page id", () => {
     const pages = [
       { id: "1", title: "Parent", parentId: null },

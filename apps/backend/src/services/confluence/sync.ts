@@ -608,6 +608,8 @@ export async function captureConfluenceContent(input: {
             pageId: page.id,
             title: page.title,
             bodyStorage: pageWithBody.bodyStorage,
+            createdAt: pageWithBody.createdAt,
+            updatedAt: pageWithBody.updatedAt,
             pages: treeNodes,
             selectedIds: selectedSetForTree,
             pathRootSkipPageIds,
