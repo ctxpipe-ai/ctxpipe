@@ -19,7 +19,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { observeCapture } from "../../src/memory/capture.js"
 import {
   judgeFailures,
-  judgeRoute,
   launchFlagsSetProvider,
   personMessages,
   quoteIsOwn,
@@ -403,8 +402,7 @@ describe("memory/judge run", () => {
       cwd: t.repo,
     }
     const cues = { wrote: true, judge: false }
-    // Another host, or no transcript.
-    expect(judgeRoute("cursor", payload, t.repo)).toBeNull()
+    // No transcript.
     expect(
       observeUnderHost(t, { ...payload, transcript_path: undefined }),
     ).toEqual(cues)
@@ -1007,6 +1005,7 @@ describe("memory/judge Codex", () => {
     expect(
       launchFlagsSetProvider("codex", "codex -copenai_base_url=https://x"),
     ).toBe(true)
+    expect(launchFlagsSetProvider("codex", "codex -pwork")).toBe(true)
     expect(
       launchFlagsSetProvider("codex", "codex -c model_provider=azure"),
     ).toBe(true)
@@ -1117,9 +1116,21 @@ describe("memory/judge Codex", () => {
     // A launch flag that selects a profile or sets a provider key.
     expect(observe(["-p", "work"])).toEqual(cues)
     expect(observe(["-c", "model_provider=azure"])).toEqual(cues)
-    // A session on another provider.
+    // A session on another provider: with no table of it in the user config,
+    // with a key that is not a route key, or with a value on more lines.
     writeFileSync(t.transcript, codexTranscript("azure", []))
     expect(observe()).toEqual(cues)
+    for (const table of [
+      'base_url = "https://a.example"\nmodel_catalog_url = "https://b.example"',
+      'base_url = "https://a.example"\nquery_params = {\n  v = "1" }',
+    ]) {
+      writeFileSync(
+        join(t.codexHome, "config.toml"),
+        `[model_providers.azure]\n${table}\n`,
+      )
+      expect(observe()).toEqual(cues)
+    }
+    writeFileSync(join(t.codexHome, "config.toml"), "")
     writeFileSync(t.transcript, codexTranscript("openai", []))
     // A provider key in the user config, or in the project config. A table
     // of a profile, or of another provider, applies only when it is selected.
@@ -1152,6 +1163,75 @@ describe("memory/judge Codex", () => {
     // A login with no account or key.
     writeFileSync(join(t.codexHome, "auth.json"), "{}")
     expect(observe()).toEqual(cues)
+  })
+
+  it("judges a session on another provider through its own table and model", async () => {
+    const t = setup()
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      [
+        'model_provider = "azure"',
+        "[model_providers.azure]",
+        'name = "Azure"',
+        'base_url = "https://example.openai.azure.com/openai"',
+        'env_key = "AZURE_OPENAI_API_KEY"',
+        "[model_providers.azure.query_params]",
+        'api-version = "2025-04-01-preview"',
+        "[profiles.fast]",
+        'model = "small"',
+      ].join("\n"),
+    )
+    // No ChatGPT login: the provider has its own key.
+    writeFileSync(join(t.codexHome, "auth.json"), "{}")
+    writeFileSync(
+      t.transcript,
+      codexTranscript("azure", [
+        { type: "turn_context", payload: { model: "my-deployment" } },
+        codexItem("UserMessage", "We deploy only from the release branch."),
+      ]),
+    )
+    writeFileSync(
+      t.answer,
+      line({
+        id: "m1",
+        class: "repo",
+        quote: "We deploy only from the release branch",
+        rule: "Deploy only from the release branch.",
+      }),
+    )
+    expect(
+      observeUnderHost(
+        t,
+        {
+          prompt: "We deploy only from the release branch.",
+          session_id: "c-11",
+          transcript_path: t.transcript,
+          cwd: t.repo,
+        },
+        [],
+        codexEntry,
+        "codex",
+      ),
+    ).toEqual({ wrote: false, judge: true })
+    for (let i = 0; i < 50 && candidates(t.repo).length === 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    expect(candidates(t.repo).map((c) => c.rule)).toEqual([
+      "Deploy only from the release branch.",
+    ])
+    const calls = readFileSync(t.calls, "utf8")
+    for (const flag of [
+      "--model my-deployment",
+      '-c model_provider="azure"',
+      '-c model_providers.azure.name="Azure"',
+      '-c model_providers.azure.base_url="https://example.openai.azure.com/openai"',
+      '-c model_providers.azure.env_key="AZURE_OPENAI_API_KEY"',
+      '-c model_providers.azure.query_params.api-version="2025-04-01-preview"',
+    ]) {
+      expect(calls).toContain(flag)
+    }
+    expect(calls).not.toContain("profiles")
+    expect(calls).toContain('"slug":"my-deployment"')
   })
 
   it("makes no call with a Codex version whose call with no tools is not proven", async () => {

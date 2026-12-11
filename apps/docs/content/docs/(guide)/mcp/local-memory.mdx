@@ -45,9 +45,9 @@ memory keeps those lessons:
    - **In Claude Code and Codex**, the prompt hook starts a *judge* in the
      background and returns at once. After 20 new messages, or after 20 minutes
      with no activity in the session, the judge sends your messages of the
-     session to a small model of the same vendor: a small Claude model through
+     session to a model of the same provider: a small Claude model through
      your own `claude` command, or a small OpenAI model through your own `codex`
-     command. With each message, it also sends your first message of the
+     command (on another provider of Codex, the model of the session). With each message, it also sends your first message of the
      session and the end of the agent's message before it. Codex also adds your
      own `AGENTS.md` instructions file of the Codex home folder, as it does in
      each session. The judge uses your own login, so the text goes to the same
@@ -62,7 +62,7 @@ memory keeps those lessons:
      Codex do the same when their command is not on the `PATH`, or when the
      judge cannot show that it uses the provider of the session: a project
      settings file or a launch flag that changes the provider, or a Codex
-     session on a provider other than the built-in OpenAI one.
+     provider that has no plain table in your `~/.codex/config.toml`.
 
    Candidates go to `.ai/memory/events/` of the main checkout, also from a
    linked worktree, so that a removed worktree does not lose them. They stay on

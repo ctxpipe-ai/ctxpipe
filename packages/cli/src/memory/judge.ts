@@ -252,26 +252,106 @@ const CODEX_PROVIDER_KEYS = [
 
 const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex")
 
-/**
- * True when a Codex config file can change the route of a session on the
- * built-in `openai` provider: a provider key before the first table (a
- * table such as `[profiles.fast]` applies only when a profile selects it),
- * or a table or dotted key of `model_providers.openai`. A missing file
- * changes nothing.
- */
-function codexConfigSetsProvider(path: string): boolean {
-  let text: string
+function readText(path: string): string {
   try {
-    text = readFileSync(path, "utf8")
+    return readFileSync(path, "utf8")
   } catch {
-    return false
+    return ""
   }
+}
+
+/**
+ * True when the Codex user config can change the route of a session away
+ * from its provider: a key that selects a profile, an address or a login
+ * before the first table (a table such as `[profiles.fast]` applies only when
+ * a profile selects it), or a table or dotted key of the built-in
+ * `model_providers.openai`. The provider of a session and its table come
+ * from the rollout and `codexProviderTable`.
+ */
+function codexUserConfigChangesRoute(text: string): boolean {
   const top = text.split(/^\s*\[/m)[0] ?? ""
-  return (
-    new RegExp(`^\\s*["']?(?:${CODEX_PROVIDER_KEYS.join("|")})\\b`, "m").test(
-      top,
-    ) || /^\s*\[*\s*["']?model_providers["']?\s*\.\s*["']?openai\b/m.test(text)
+  const keys = CODEX_PROVIDER_KEYS.filter(
+    (key) => !key.startsWith("model_provider"),
   )
+  return (
+    new RegExp(`^\\s*["']?(?:${keys.join("|")})\\b`, "m").test(top) ||
+    /^\s*\[*\s*["']?model_providers["']?\s*\.\s*["']?openai\b/m.test(text)
+  )
+}
+
+/** True when a project config of Codex sets a provider key, on any line and in any table. */
+function codexProjectConfigSetsProvider(text: string): boolean {
+  return new RegExp(
+    `^\\s*\\[*\\s*["']?(?:${CODEX_PROVIDER_KEYS.join("|")})\\b`,
+    "m",
+  ).test(text)
+}
+
+/**
+ * The keys of a provider table that the judge's call takes: the address,
+ * the protocol, the login and the request settings. Another key (for
+ * example a model catalog address) could change the model entry of the
+ * call, so a table with one keeps the cues.
+ */
+const CODEX_PROVIDER_TABLE_KEYS = [
+  "name",
+  "base_url",
+  "env_key",
+  "env_key_instructions",
+  "wire_api",
+  "requires_openai_auth",
+  "request_max_retries",
+  "stream_max_retries",
+  "stream_idle_timeout_ms",
+  "supports_websockets",
+  "query_params",
+  "http_headers",
+  "env_http_headers",
+]
+
+/**
+ * The table of the provider `id` in a Codex config, as `-c` values for the
+ * judge's call. Null when the config has no `[model_providers.<id>]` table,
+ * when the table has a key that is not in CODEX_PROVIDER_TABLE_KEYS, or when
+ * a line of it is not a plain `key = value` on one line: then the judge
+ * cannot show that its call reaches the provider of the session with no
+ * tool.
+ */
+export function codexProviderTable(text: string, id: string): string[] | null {
+  if (!/^[\w-]+$/.test(id)) return null
+  const prefix = `model_providers.${id}`
+  const out: string[] = []
+  let table = ""
+  let found = false
+  for (const raw of text.split("\n")) {
+    const line = raw.trim()
+    if (!line || line.startsWith("#")) continue
+    if (line.startsWith("[")) {
+      table = line.replace(/^\[+|\]+$/g, "").replace(/["'\s]/g, "")
+      if (table === prefix || table.startsWith(`${prefix}.`)) {
+        // An array of tables cannot be one `-c` value.
+        if (line.startsWith("[[")) return null
+        found = true
+      }
+      continue
+    }
+    if (table !== prefix && !table.startsWith(`${prefix}.`)) continue
+    const pair = /^([\w-]+)\s*=\s*(.+)$/.exec(line)
+    const value = pair?.[2] ?? ""
+    // The key of the main table, or the name of a subtable such as `http_headers`.
+    const key = table === prefix ? pair?.[1] : table.slice(prefix.length + 1)
+    const count = (c: string) => value.split(c).length - 1
+    if (
+      !pair ||
+      !CODEX_PROVIDER_TABLE_KEYS.includes(key ?? "") ||
+      /"""|\'\'\'|#/.test(value) ||
+      count("[") !== count("]") ||
+      count("{") !== count("}")
+    )
+      return null
+    out.push(`${table}.${pair[1]}=${value}`)
+  }
+  return found ? out : null
 }
 
 /**
@@ -285,7 +365,8 @@ const PROVEN_CODEX = ["0.172", "0.174"]
 function provenCodex(cli: string): boolean {
   const run = spawnSync(cli, ["--version"], {
     encoding: "utf8",
-    timeout: 10_000,
+    // It also runs in the prompt hook: a hung CLI must not hold the prompt.
+    timeout: 3_000,
   })
   const version = /\b(\d+\.\d+)\.\d+/.exec(run.stdout ?? "")?.[1]
   return run.status === 0 && PROVEN_CODEX.includes(version ?? "")
@@ -336,7 +417,10 @@ function hostCommandLine(host: JudgeHost): string | null {
  */
 export function launchFlagsSetProvider(host: JudgeHost, args: string): boolean {
   if (host === "codex") {
-    if (/(?:^|\s)(?:-p|--profile|--oss|--local-provider)(?:[\s=]|$)/.test(args))
+    // Also the attached form `-pNAME`.
+    if (
+      /(?:^|\s)(?:-p\S*|--profile|--oss|--local-provider)(?:[\s=]|$)/.test(args)
+    )
       return true
     return [
       // Also the attached form `-cKEY=VALUE`.
@@ -356,9 +440,15 @@ export function launchFlagsSetProvider(host: JudgeHost, args: string): boolean {
 
 /**
  * The provider route of the judge's call, and a hash of it. `settings`: the
- * provider keys of the Claude Code user settings.
+ * provider keys of the Claude Code user settings. `codex`: the provider of a
+ * Codex session, the `-c` values of its table, and the transcript, whose
+ * model the call uses on a provider other than `openai`.
  */
-type Route = { id: string; settings?: Record<string, unknown> }
+type Route = {
+  id: string
+  settings?: Record<string, unknown>
+  codex?: { provider: string; config: string[]; transcript: string }
+}
 
 /**
  * The provider route of the judge's call: for Claude Code, the provider keys
@@ -366,8 +456,8 @@ type Route = { id: string; settings?: Record<string, unknown> }
  * login; for Codex, a hash of the login of the Codex auth file. Null when the
  * login has no account that the judge can read.
  */
-function providerRoute(host: JudgeHost): Route | null {
-  if (host === "codex") return codexRoute()
+function providerRoute(host: JudgeHost, transcript: string): Route | null {
+  if (host === "codex") return codexRoute(transcript)
   const config = readJson(
     process.env.CLAUDE_CONFIG_DIR
       ? join(process.env.CLAUDE_CONFIG_DIR, ".claude.json")
@@ -397,27 +487,39 @@ function providerRoute(host: JudgeHost): Route | null {
 }
 
 /**
- * The Codex route: the ChatGPT account or the API key of the Codex auth
- * file, with the provider and login variables of the session process. Null
- * when the auth file has neither.
+ * The Codex route: the provider that the rollout records for the session,
+ * the table of that provider in the user config (none for the built-in
+ * `openai`), the ChatGPT account or the API key of the Codex auth file, and
+ * the provider and login variables of the session process. Null when the
+ * rollout names no provider, when another provider has no table that the
+ * call can take, or when `openai` has no login.
  */
-function codexRoute(): Route | null {
+function codexRoute(transcript: string): Route | null {
+  const provider = codexSessionProvider(transcript)
+  if (!provider) return null
+  const config =
+    provider === "openai"
+      ? []
+      : codexProviderTable(readText(join(codexHome(), "config.toml")), provider)
+  if (!config) return null
   const auth = readJson(join(codexHome(), "auth.json"))
   const tokens = isObject(auth.tokens) ? auth.tokens : {}
-  const id =
+  const login =
     typeof tokens.account_id === "string" && tokens.account_id
       ? `chatgpt/${tokens.account_id}`
       : typeof auth.OPENAI_API_KEY === "string"
         ? auth.OPENAI_API_KEY
         : ""
-  if (!id) return null
+  if (provider === "openai" && !login) return null
   const env = Object.entries(process.env)
     .filter(([name]) => /^(OPENAI_|CODEX_HOME$|CODEX_API_KEY$)/.test(name))
     .sort(([a], [b]) => a.localeCompare(b))
   const hash = createHash("sha256")
-    .update(`${id}\n${JSON.stringify(env)}`)
+    .update(
+      `${provider}\n${JSON.stringify(config)}\n${login}\n${JSON.stringify(env)}`,
+    )
     .digest("hex")
-  return { id: hash }
+  return { id: hash, codex: { provider, config, transcript } }
 }
 
 /** The provider of a Codex session: the `model_provider` of its first transcript line. */
@@ -444,23 +546,22 @@ function codexSessionProvider(transcript: string): string | undefined {
 
 /**
  * The transcript of this prompt's session when its judge can take it, or
- * null when capture uses the cues: the host is not Claude Code or Codex, the
- * payload names no transcript, the host CLI is not on the PATH, or capture
+ * null when capture uses the cues: the payload names no transcript, the host CLI is not on the PATH, or capture
  * cannot show that the judge's call reaches the provider and account of the
- * session (ADR-024). The judge's Codex call loads no user config, so a Codex
- * session takes the judge only on the built-in `openai` provider, with no
- * provider key in a config file or a launch flag.
+ * session (ADR-024). The judge's Codex call loads no user config: it takes
+ * the provider of the rollout, and the table of that provider in the user
+ * config, so no other key of a config file or a launch flag may change the
+ * route.
  */
 export function judgeRoute(
-  host: string,
+  host: JudgeHost,
   payload: Record<string, unknown>,
   repoRoot: string,
 ): string | null {
-  if (!isJudgeHost(host)) return null
   const transcript = payload.transcript_path
   if (typeof transcript !== "string" || !existsSync(transcript)) return null
   const cli = onPath(host)
-  if (!cli || !providerRoute(host)) return null
+  if (!cli || !providerRoute(host, transcript)) return null
   if (host === "codex" && !provenCodex(cli)) return null
   // The host reads the project settings of the folder where the session
   // started, which can be below the repository root.
@@ -474,8 +575,8 @@ export function judgeRoute(
     folder = dirname(folder)
   }
   folders.add(repoRoot)
-  // A settings file, or for Codex the session's own provider, can put the
-  // session on a route that the judge's call cannot show it reaches.
+  // A settings file can put the session on a route that the judge's call
+  // cannot show it reaches.
   const routeUnproven =
     host === "claude"
       ? [...folders].some((dir) =>
@@ -484,9 +585,13 @@ export function judgeRoute(
             return PROVIDER_KEYS.some((key) => key in settings)
           }),
         )
-      : codexSessionProvider(transcript) !== "openai" ||
-        [codexHome(), ...[...folders].map((dir) => join(dir, ".codex"))].some(
-          (dir) => codexConfigSetsProvider(join(dir, "config.toml")),
+      : codexUserConfigChangesRoute(
+          readText(join(codexHome(), "config.toml")),
+        ) ||
+        [...folders].some((dir) =>
+          codexProjectConfigSetsProvider(
+            readText(join(dir, ".codex", "config.toml")),
+          ),
         )
   if (routeUnproven) return null
   const args = hostCommandLine(host)
@@ -506,7 +611,7 @@ export function startJudge(
   },
 ): void {
   const files = sessionFiles(session)
-  const route = providerRoute(session.host)?.id ?? ""
+  const route = providerRoute(session.host, session.transcript)?.id ?? ""
   const before = existsSync(files.route)
     ? readFileSync(files.route, "utf8")
     : null
@@ -630,8 +735,28 @@ function parseRows(text: string): Map<string, JudgeRow> {
   return rows
 }
 
-/** The small model of the judge's Codex call. */
+/** The small model of the judge's Codex call on the built-in `openai` provider. */
 const CODEX_MODEL = "gpt-6-luna"
+
+/**
+ * The model of the judge's Codex call: the small model on `openai`; on
+ * another provider, whose model names are its own, the latest model of the
+ * session.
+ */
+function codexModel(codex: NonNullable<Route["codex"]>): string {
+  if (codex.provider === "openai") return CODEX_MODEL
+  const models = jsonLines(readFileSync(codex.transcript, "utf8")).flatMap(
+    (e) =>
+      e.type === "turn_context" &&
+      isObject(e.payload) &&
+      typeof e.payload.model === "string"
+        ? [e.payload.model]
+        : [],
+  )
+  const model = models.at(-1)
+  if (!model) throw new Error("the Codex session names no model yet")
+  return model
+}
 
 /**
  * One call of `codex exec` with a small model and no tools (ADR-024). It
@@ -641,7 +766,9 @@ const CODEX_MODEL = "gpt-6-luna"
  * instructions; the flags turn off the other tools. The read-only sandbox
  * stays as a second layer for the shell.
  */
-function callCodex(input: string): string {
+function callCodex(input: string, route: Route): string {
+  if (!route.codex) throw new Error("the Codex route names no provider")
+  const model = codexModel(route.codex)
   const cli = onPath("codex")
   if (!cli) throw new Error("codex is not on the PATH")
   // The CLI can change during a session that runs for days.
@@ -657,8 +784,8 @@ function callCodex(input: string): string {
       JSON.stringify({
         models: [
           {
-            slug: CODEX_MODEL,
-            display_name: CODEX_MODEL,
+            slug: model,
+            display_name: model,
             base_instructions: JUDGE_PROMPT,
             shell_type: "disabled",
             tool_mode: "direct",
@@ -678,6 +805,9 @@ function callCodex(input: string): string {
     )
     const out = join(dir, "answer.txt")
     const config = [
+      // The provider of the session, and its table from the user config.
+      `model_provider=${JSON.stringify(route.codex.provider)}`,
+      ...route.codex.config,
       `model_catalog_json=${JSON.stringify(catalog)}`,
       'approval_policy="never"',
       'web_search="disabled"',
@@ -693,7 +823,7 @@ function callCodex(input: string): string {
         "exec",
         ...["--ephemeral", "--ignore-user-config", "--ignore-rules"],
         ...["--skip-git-repo-check", "--sandbox", "read-only"],
-        ...["--model", CODEX_MODEL],
+        ...["--model", model],
         ...config.flatMap((value) => ["-c", value]),
         ...[
           "shell_tool",
@@ -828,13 +958,14 @@ function judgeBatch(
     const latest = existsSync(routePath)
       ? readFileSync(routePath, "utf8")
       : route.id
-    if (providerRoute(host)?.id !== route.id || latest !== route.id) {
+    const now = providerRoute(host, route.codex?.transcript ?? "")
+    if (now?.id !== route.id || latest !== route.id) {
       throw new Error(
         "the provider route of the host login changed or is missing",
       )
     }
     rows = parseRows(
-      host === "codex" ? callCodex(input) : callClaude(input, route),
+      host === "codex" ? callCodex(input, route) : callClaude(input, route),
     )
     if (ids.flat().every((id) => rows.has(id))) break
   }
@@ -928,7 +1059,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
   } = sessionFiles(session)
   if (!takeLock(lock)) return
   try {
-    const route = providerRoute(session.host)
+    const route = providerRoute(session.host, session.transcript)
     for (;;) {
       const messages = personMessages(readFileSync(session.transcript, "utf8"))
       const state = readJson(statePath)
