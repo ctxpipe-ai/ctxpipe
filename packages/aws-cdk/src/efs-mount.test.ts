@@ -161,6 +161,12 @@ describe("Codesearch EFS mount", () => {
       (codesearchService?.[1].Properties as Record<string, unknown>)
         .DeploymentConfiguration,
     ).toMatchObject({ MinimumHealthyPercent: 0, MaximumPercent: 100 })
+    // ECS refuses an update with AZ rebalancing when MaximumPercent is 100
+    // or less (CTX-1945).
+    expect(
+      (codesearchService?.[1].Properties as Record<string, unknown>)
+        .AvailabilityZoneRebalancing,
+    ).toBe("DISABLED")
   })
 
   it("waits for EFS mount targets before starting codesearch service", () => {
