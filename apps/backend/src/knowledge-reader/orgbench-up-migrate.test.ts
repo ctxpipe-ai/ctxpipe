@@ -14,18 +14,26 @@ import { afterEach, beforeEach, expect, it } from "vitest"
 
 /*
  * `stack.sh up` serves a twin (`serve_twin`) with the code of the checkout of
- * `stack.sh`: the indexer and the key minting. Their tables must have the
- * schema of the same checkout, also when no hydrate runs (CTX-1912: the
- * index of a twin that was hydrated with an older checkout failed on a
+ * `stack.sh`: the hydrate, the indexer and the key minting. Their tables must
+ * have the schema of the same checkout, also when no hydrate runs (CTX-1912:
+ * the index of a twin that was hydrated with an older checkout failed on a
  * missing column). So `serve_twin` migrates the database of the twin once,
  * first. The test sources `stack.sh` and runs its real functions. Only the
  * environment is fake: `bun` records each call with its database and writes
- * the key file of mint-key.ts, `docker` answers as stores that hold an
- * indexed twin, and `security` is a keychain that stores an item but finds none.
+ * the output of hydrate-twin.ts and mint-key.ts, `docker` answers as stores
+ * that hold an indexed twin, and `security` is a keychain that stores an item
+ * but finds none.
  */
 
 const STACK = new URL("../../evals/bench/stack.sh", import.meta.url).pathname
 const REPO = new URL("../../../..", import.meta.url).pathname.replace(/\/$/, "")
+const BENCH = `${REPO}/apps/backend/evals/bench`
+// `up` mints the org key and one personal key for each agent slot of run.py.
+const KEYS =
+  1 +
+  Number(
+    /^MAX_AGENTS = (\d+)$/m.exec(readFileSync(`${BENCH}/run.py`, "utf8"))?.[1],
+  )
 
 let dir: string
 
@@ -41,11 +49,12 @@ function fake(bin: string, name: string, body: string) {
 }
 
 it.each([
-  ["the index runs", false],
-  ["no index runs (the twin is indexed already)", true],
+  ["a hydrate and the index run", false, false],
+  ["the index runs", true, false],
+  ["no hydrate and no index run", true, true],
 ])(
-  "migrates the twin database once, before the index and the key minting, when %s",
-  (_case, indexed) => {
+  "migrates the twin database once, before the rest, when %s",
+  (_case, hydrated, indexed) => {
     const bin = join(dir, "bin")
     const state = join(dir, "state")
     const calls = join(dir, "calls")
@@ -56,7 +65,12 @@ it.each([
       bin,
       "bun",
       `echo "$DATABASE_URL $2" >>"${calls}"
-while [ $# -gt 0 ]; do [ "$1" = --out ] && echo key >"$2"; shift; done
+while [ $# -gt 0 ]; do
+  if [ "$1" = --out ]; then
+    if [ -d "$2" ]; then echo '{"spentUsd":0}' >"$2/hydrate.json"; else echo key >"$2"; fi
+  fi
+  shift
+done
 exit 0`,
     )
     // A volume has one creation time; the stores hold 10 indexed repositories.
@@ -66,40 +80,37 @@ exit 0`,
       `case "$*" in *"volume inspect"*) echo created ;; *psql*) echo "10 10 0" ;; esac
 exit 0`,
     )
-    // \`security -i\` stores an item; a find finds none.
+    // `security -i` stores an item; a find finds none.
     fake(
       bin,
       "security",
       `[ "$1" = -i ] && { cat >/dev/null; exit 0; }\nexit 1`,
     )
     const script = `
-    source "${STACK}"
-    state="${state}"
-    twin_place "$default_twin"
-    # The twin is hydrated already: no hydrate runs.
-    state_set hydrated "$(hydrate_target "$default_twin" "$default_twin")"
-    ${indexed ? 'state_set indexed "$(twin_value "$default_twin" t.ctxOrg) $(index_volumes)"' : ""}
-    serve_twin "$default_twin" "$(twin_value "$default_twin" t.ctxOrg)" "$(twin_value "$default_twin" t.ctxWorkspace)" ""
-  `
+      source "${STACK}"
+      state="${state}"
+      twin_place "$default_twin"
+      ${hydrated ? 'state_set hydrated "$(hydrate_target "$default_twin" "$default_twin")"' : ""}
+      ${indexed ? 'state_set indexed "$(twin_value "$default_twin" t.ctxOrg) $(index_volumes)"' : ""}
+      serve_twin "$default_twin" ""
+    `
     execFileSync("bash", ["-c", script], {
       env: {
         PATH: `${bin}:${process.env.PATH}`,
         HOME: process.env.HOME,
         USER: "bench",
+        MODEL_PROVIDER_API_KEY: "no-model-key",
       },
       stdio: "pipe",
     })
     const lines = readFileSync(calls, "utf8").trim().split("\n")
-    const scripts = lines.map((line) => line.split(" ")[1])
     expect(lines[0]).toBe(
       `postgresql://ctxpipe:ctxpipe@127.0.0.1:5660/ctxpipe ${REPO}/apps/backend/src/db/migrate.ts`,
     )
-    expect(
-      scripts.filter((path) => path?.endsWith("/migrate.ts")),
-    ).toHaveLength(1)
-    expect(scripts.slice(1)).toEqual([
-      ...(indexed ? [] : [`${REPO}/apps/backend/evals/bench/index-repos.ts`]),
-      ...Array(9).fill(`${REPO}/apps/backend/evals/bench/mint-key.ts`),
+    expect(lines.slice(1).map((line) => line.split(" ")[1])).toEqual([
+      ...(hydrated ? [] : [`${BENCH}/hydrate-twin.ts`]),
+      ...(indexed ? [] : [`${BENCH}/index-repos.ts`]),
+      ...Array(KEYS).fill(`${BENCH}/mint-key.ts`),
     ])
   },
 )

@@ -195,13 +195,13 @@ index_volumes() {
 }
 
 # Migrate the database $2 with the checkout $1. The log is new at each
-# migration: $state/migrate-<database>.log.
+# migration: $state/migrate-<database>.log. The caller of `hydrate` migrates
+# its database first.
 migrate() {
   local checkout="$1" database="$2" log="$state/migrate-$2.log"
   shift 2
-  : >"$log"
   backend_env "$state" DATABASE_URL="$db_owner/$database" DATABASE_APP_PASSWORD=ctxpipe "$@" -- \
-    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >>"$log" 2>&1 ||
+    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >"$log" 2>&1 ||
     fail "the migrations of $checkout failed on $database (log: $log)"
 }
 
@@ -247,7 +247,6 @@ hydrate() {
   out="$(mktemp -d "$state/hydrate/$label-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
   printf '%s' "$target" >"$out/target"
   printf '%s' "$cap" >"$out/cap"
-  migrate "$checkout" "$database" CLICKHOUSE_URL="$ch"
   # The hydrate runs the projection of the checkout. A build that is older
   # than the bench stack has no script of its own: it gets the script of
   # this checkout, which calls the hydrate of the code of the build.
@@ -376,6 +375,7 @@ plane_of() {
     curl -sSf "$clickhouse_server/" --data-binary "DROP DATABASE IF EXISTS $b_template" >/dev/null
     curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE $b_template" >/dev/null
   fi
+  migrate "$checkout" "$b_template" CLICKHOUSE_URL="$b_clickhouse"
   hydrate "$b_template" "$twin@$b_plane" "$twin" "$checkout" "$b_template" "$b_clickhouse"
 }
 
@@ -424,11 +424,9 @@ up() {
     esac
   done
   mkdir -p "$state/git" "$state/otel"
-  local source sha org workspace name
+  local source sha name
   source="$(twin_value "$twin" t.context.repo)"
   sha="$(twin_value "$twin" t.workspaceSha)"
-  org="$(twin_value "$twin" t.ctxOrg)"
-  workspace="$(twin_value "$twin" t.ctxWorkspace)"
   name="${source##*/}.git"
 
   # The mirror of the context repo, read with the GitHub login of this host.
@@ -449,17 +447,19 @@ up() {
   # its indexes stay valid for each checkout.
   compose up --detach --no-recreate --wait codesearch >&2
 
-  serve_twin "$twin" "$org" "$workspace" "$reindex"
+  serve_twin "$twin" "$reindex"
   status "$twin"
 }
 
-# The twin $1 (org $2, Workspace $3) on the running stores: its database,
+# The twin $1 on the running stores: its database,
 # migrated first with the checkout of this script (also when no hydrate runs,
 # so that the indexer and the key minting of this checkout find their
 # schema), the hydrate when the twin needs one, the index, and the keys.
-# $4 is `--reindex` or empty.
+# $2 is `--reindex` or empty.
 serve_twin() {
-  local twin="$1" org="$2" workspace="$3" reindex="$4"
+  local twin="$1" reindex="$2" org workspace
+  org="$(twin_value "$twin" t.ctxOrg)"
+  workspace="$(twin_value "$twin" t.ctxWorkspace)"
   twin_place "$twin"
   if [ -n "$t_own" ] && [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$t_db'")" ]; then
     psql_owner -d postgres -c "create database $t_db" >/dev/null
