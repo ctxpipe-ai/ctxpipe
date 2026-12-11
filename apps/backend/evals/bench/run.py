@@ -619,18 +619,21 @@ def main():
     cap_usd = args.cap_usd if args.cap_usd is not None else (tier["capUsd"] if tier else 2.0)
     if tier and cap_usd > tier["capUsd"]:
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
-    if tier and tier["splits"] != ["dev"] and any(config["arms"][arm.split(":")[0]].get("rovo") for arm in arms):
+    rovo_urls = [config["arms"][arm.split(":")[0]]["rovo"] for arm in arms if config["arms"][arm.split(":")[0]].get("rovo")]
+    if rovo_urls and tier and tier["splits"] != ["dev"]:
         # The agent of the arm sends search queries to an outside server.
         # Without a tier, or with a dev tier, `tiers.select_tasks` takes no
         # holdout and no sealed task.
         raise SystemExit(f"the arm tools-rovo runs only dev tasks, not the tier {args.tier}: its search queries go to Atlassian's hosted server")
+    if rovo_urls and (not twin.get("rovo") or args.tasks_dir.resolve() != (BENCH / "tasks" / args.twin).resolve()):
+        # The Cloud site holds the store of one twin: the Flink twin.
+        raise SystemExit(f"the arm tools-rovo runs only the tasks of the twin whose store is on the Cloud site (`rovo` of the twin in arms.json), from its own task folder: not {args.twin} with {args.tasks_dir}")
     if args.tier == "smoke" and (models != ["haiku"] or arms != ["ctx"] or args.candidate):
         raise SystemExit("the smoke tier runs only the CTX arm with Haiku; --mcp-url names the stack under test")
     concurrency = args.concurrency or (AGENTS_PER_KEY if args.candidate else 1)
     if not 1 <= concurrency <= MAX_AGENTS:
         raise SystemExit(f"--concurrency must be 1 to {MAX_AGENTS}: the bench stack is like production, and more agents overload it")
     # The view of the store is built once, before the runs: each run of the arm mounts it.
-    rovo_urls = [config["arms"][arm.split(":")[0]]["rovo"] for arm in arms if config["arms"][arm.split(":")[0]].get("rovo")]
     args.rovo = rovo_site(args, twin, args.rovo_url or rovo_urls[0]) if rovo_urls else None
     # The free keys of the agent slots: each CTX run takes one for its slot.
     keys = queue.SimpleQueue()

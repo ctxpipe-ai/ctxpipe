@@ -457,13 +457,13 @@ print(json.dumps({
     expect(override.services["ctxpipe-atlassian-mcp"].profiles).toHaveLength(1)
   })
 
-  it("runs the arm only on dev tasks, never with the holdout or the release tier", () => {
+  it("runs the arm only on the dev tasks of the Flink twin, from its own task folder", () => {
     const outcomes = JSON.parse(
       python(
         `import run
 outcomes = []
-for tier in ("holdout", "release"):
-    sys.argv = ["run.py", "--twin", "flink-v1", "--arms", "tools-rovo", "--tier", tier, "--out", sys.argv[2]]
+for extra in (["--tier", "holdout"], ["--tier", "release"], ["--twin", "zulip-v2"], ["--tasks-dir", str(run.BENCH / "tasks" / "zulip-v2")]):
+    sys.argv = ["run.py", "--twin", "flink-v1", "--arms", "tools-rovo", "--out", sys.argv[2], *extra]
     try:
         run.main()
     except SystemExit as stop:
@@ -478,6 +478,14 @@ print(json.dumps(outcomes))`,
       ),
       expect.stringMatching(
         /^the arm tools-rovo runs only dev tasks, not the tier release/,
+      ),
+      // Another twin, or another task folder: the site holds the Flink
+      // store only.
+      expect.stringMatching(
+        /^the arm tools-rovo runs only the tasks of the twin whose store is on the Cloud site/,
+      ),
+      expect.stringMatching(
+        /^the arm tools-rovo runs only the tasks of the twin whose store is on the Cloud site/,
       ),
     ])
   })
