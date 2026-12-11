@@ -166,8 +166,7 @@ The m8g.large does not make an index run start faster, because no run goes on it
 - **Nothing smaller.** ECS refuses a provider of m8g.medium: "Managed Instances capacity provider with Nitro Enclaves enabled must specify at least one instance type that supports Nitro Enclaves".
 - **The run stays at 2 vCPU and 6 GiB.** With 5.5 GiB, a run fits on an m8g.large. But it starts in 41 s on a warm instance, against 25.5 s on an m8g.xlarge, because an m8g.large has half the EBS throughput. Also, one start failed with `NE_ERR_MEM_MAX_REGIONS`.
 - **Two runs on one m8g.xlarge** need CPU overcommit (the pool has 3 vCPU). The probes of 2026-12-06 and 2026-12-11 showed that ECS places them so.
-- **The cost and the wait are information only** (point 9 in the context). At the expected use and the probed speed, this capacity costs $188.74 a month. 22% of the runs wait for a new m8g.xlarge: about 90 s on average, and at most about 100 s. With the m8g.xlarge floor, the cost is $157.17 a month, and 4% of the runs wait. The always-on part drops from $146.77 to $73.39 a month. But with no run slot on the floor, the runs use more m8g.xlarge hours. The floor table in "Cost" has the numbers.
-- **Above the floor,** a new m8g.xlarge takes about 127 s to the first instruction (25.5 s warm). The provider ends an idle one after `infrastructureOptimization.scaleInAfter` (900 s). This time sets the share of the runs that wait ("Cost").
+- **The cost and the wait are information only** (point 9 in the context). At the expected use and the probed speed, this capacity costs $188.74 a month. 22% of the runs wait for a new m8g.xlarge: about 90 s on average, and at most about 100 s. With the m8g.xlarge floor, the cost is $157.17 a month, and 4% of the runs wait. The always-on part drops from $146.77 to $73.39 a month. But with no run slot on the floor, the runs use more m8g.xlarge hours. The idle time of an m8g.xlarge (`infrastructureOptimization.scaleInAfter`, 900 s) sets the share of the runs that wait. The tables in "Cost" have the numbers.
 - **The self-host CDK** scales to zero.
 - **The size is a setting.** The instance types of the provider, the count of the always-on instances and `scaleInAfter` are settings of the deploy. They can change without a new ADR.
 
@@ -336,7 +335,7 @@ The S3 requests change a total by less than $1 a month.
 
 ## Open points for the build
 
-- **The run deadline** for the whole task. `scaleInAfter` is 900 s (a setting; decision 6).
+- **The run deadline** for the whole task.
 
 ## Rejected options
 
