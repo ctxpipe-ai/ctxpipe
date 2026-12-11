@@ -2572,11 +2572,7 @@ async function searchNeighbors(
   // of `parameterBatches` (CTX-2071). The view has one version of a
   // document, so the chunks of a document come from one batch, and
   // `LIMIT BY` gives the same chunks as one query.
-  const batches = parameterBatches(neighbors, (row) => [
-    row.workspaceId,
-    row.docKey,
-    row.version,
-  ])
+  const batches = parameterBatches(versions(neighbors))
   const [chunks, documents] = await Promise.all([
     Promise.all(
       batches.map((batch) =>
@@ -2591,7 +2587,7 @@ async function searchNeighbors(
            ORDER BY distance, ordinal
            LIMIT {chunksPerDocument:UInt32} BY workspace_id, doc_key`,
           {
-            neighbors: versions(batch),
+            neighbors: batch,
             queryVector: input.vector,
             chunksPerDocument: input.chunksPerDocument,
           },
@@ -2614,7 +2610,7 @@ async function searchNeighbors(
           `SELECT workspace_id AS workspaceId, doc_key AS docKey, error, title,
              source_type AS sourceType, source, summary, mime
            FROM documents WHERE ${inWorkspaces} AND ${inNeighbors}`,
-          { neighbors: versions(batch) },
+          { neighbors: batch },
           input.limits,
         ),
       ),
@@ -3014,29 +3010,31 @@ const missingDocument = (
  * than 128 KiB (`http_max_field_value_size`). Thus each batch has at most
  * 64 KiB of tuples (CTX-1688), by the length of the escaped and URL-encoded
  * text: a key with characters outside ASCII, or with quotes, has more bytes
- * than characters. `tuple` gives the strings of the tuple of an item.
+ * than characters.
  */
-function parameterBatches<T>(items: T[], tuple: (item: T) => string[]): T[][] {
+function parameterBatches(tuples: TupleParam[]): TupleParam[][] {
   // The length of a string of a query parameter in the URL: the client
   // escapes a backslash and a quote, then the URL encodes the text.
   const urlLength = (value: string) =>
     new URLSearchParams({ v: value.replace(/[\\']/g, "\\$&") }).toString()
       .length - 2
-  const batches: T[][] = []
+  const batches: TupleParam[][] = []
   let size = Number.POSITIVE_INFINITY
-  for (const item of items) {
+  for (const tuple of tuples) {
     // The text of the tuple in the URL: each string with its escapes and
     // its two quotes, the commas and the brackets (3 characters each).
-    const strings = tuple(item)
     const length =
-      strings.reduce((sum, value) => sum + urlLength(value), 0) +
-      9 * strings.length +
+      tuple.values.reduce<number>(
+        (sum, value) => sum + urlLength(String(value)),
+        0,
+      ) +
+      9 * tuple.values.length +
       6
     if (size + length > 64 * 1024) {
       batches.push([])
       size = 0
     }
-    batches.at(-1)?.push(item)
+    batches.at(-1)?.push(tuple)
     size += length
   }
   return batches
@@ -3061,20 +3059,19 @@ async function readDocuments(
     known ?? (await readHiddenCopies(client, scope, limits)),
   )
   const rows = await Promise.all(
-    parameterBatches(refs, (ref) => [ref.workspaceId, ref.docKey]).map(
-      (batch) =>
-        selectIn<DocumentRecord & { workspaceId: string }>(
-          client,
-          scope,
-          "documents",
-          `WITH tree_view AS (${treeView})
+    parameterBatches(refTuples(refs)).map((batch) =>
+      selectIn<DocumentRecord & { workspaceId: string }>(
+        client,
+        scope,
+        "documents",
+        `WITH tree_view AS (${treeView})
          SELECT v.workspace_id AS workspaceId, ${viewDocumentColumns}
          FROM ${viewDocumentsFrom(
            "(workspace_id, doc_key) IN {refs:Array(Tuple(String, String))}",
          )}`,
-          { refs: refTuples(batch) },
-          limits,
-        ),
+        { refs: batch },
+        limits,
+      ),
     ),
   )
   // The order of one query: ORDER BY workspaceId, docKey (UTF-8 bytes).
