@@ -393,18 +393,20 @@ function codexProviderTable(text: string, id: string): string[] | null {
 const PROVEN_CODEX = ["0.172", "0.174"]
 
 /**
- * Whether the `codex` CLI at `cli` is a proven version, or `failed` when it
- * fails or does not answer in 3 seconds.
+ * Why the `codex` CLI at `cli` cannot judge: it fails, it does not answer in
+ * 3 seconds, or it is not a proven version. Null for a proven version.
  */
-function codexVersion(cli: string): "proven" | "unproven" | "failed" {
+function codexVersionProblem(cli: string): string | null {
   const run = spawnSync(cli, ["--version"], {
     encoding: "utf8",
     // It also runs in the prompt hook: a hung CLI must not hold the prompt.
     timeout: 3_000,
   })
-  if (run.status !== 0) return "failed"
-  const version = /\b(\d+\.\d+)\.\d+/.exec(run.stdout ?? "")?.[1]
-  return PROVEN_CODEX.includes(version ?? "") ? "proven" : "unproven"
+  if (run.status !== 0)
+    return "`codex --version` failed or did not end in 3 seconds"
+  const version = /\b(\d+\.\d+)\.\d+\S*/.exec(run.stdout ?? "")
+  if (PROVEN_CODEX.includes(version?.[1] ?? "")) return null
+  return `codex ${version?.[0] ?? "with no version"} is not a version with a proven call with no tools (${PROVEN_CODEX.join(", ")}), so the judge is off for Codex until the live canary passes on it`
 }
 
 /**
@@ -473,6 +475,9 @@ export function launchFlagsSetProvider(host: JudgeHost, args: string): boolean {
   )
 }
 
+/** Why a prompt of the session goes to the cues and not to the judge, for `memory doctor`. */
+type Cues = { cues: string }
+
 /**
  * The provider route of the judge's call, and a hash of it. `settings`: the
  * provider keys of the Claude Code user settings. `codex`: the provider of a
@@ -488,10 +493,10 @@ type Route = {
 /**
  * The provider route of the judge's call: for Claude Code, the provider keys
  * of the user settings, and a hash of them and of the account of the host
- * login; for Codex, a hash of the login of the Codex auth file. Null when the
- * login has no account that the judge can read.
+ * login; for Codex, a hash of the login of the Codex auth file. Else the
+ * reason why the judge cannot show the route, for `memory doctor`.
  */
-function providerRoute(host: JudgeHost, transcript: string): Route | null {
+function providerRoute(host: JudgeHost, transcript: string): Route | Cues {
   if (host === "codex") return codexRoute(transcript)
   const config = readJson(
     process.env.CLAUDE_CONFIG_DIR
@@ -501,12 +506,17 @@ function providerRoute(host: JudgeHost, transcript: string): Route | null {
   const account = isObject(config.oauthAccount) ? config.oauthAccount : {}
   const key = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN
   const oauth = typeof account.accountUuid === "string"
-  // With both a login and a key, the judge cannot tell which one the session uses.
-  if (oauth && key) return null
+  if (oauth && key)
+    return {
+      cues: "Claude Code has a login and an ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, so the judge cannot tell which one the session uses",
+    }
   const id = oauth
     ? `${account.accountUuid}/${String(account.organizationUuid ?? "")}`
     : key
-  if (!id) return null
+  if (!id)
+    return {
+      cues: "the Claude Code login has no account that the judge can read",
+    }
   const settings = userProviderSettings()
   // The provider and login variables of the session process are part of the
   // route too, such as CLAUDE_CODE_OAUTH_TOKEN.
@@ -525,13 +535,14 @@ function providerRoute(host: JudgeHost, transcript: string): Route | null {
  * The Codex route: the provider that the rollout records for the session,
  * the table of that provider in the user config (none for the built-in
  * `openai`), the ChatGPT account or the API key of the Codex auth file, and
- * the provider and login variables of the session process. Null when the
- * rollout names no provider, when another provider has no table that the
- * call can take, or when `openai` has no login.
+ * the provider and login variables of the session process. Else the reason:
+ * the rollout names no provider, a system or managed config is present,
+ * another provider has no table that the call can take, or `openai` has no
+ * login.
  */
-function codexRoute(transcript: string): Route | null {
+function codexRoute(transcript: string): Route | Cues {
   const provider = codexSessionProvider(transcript)
-  if (!provider) return null
+  if (!provider) return { cues: "the Codex rollout names no model provider" }
   // A system or managed config layer loads also with --ignore-user-config,
   // and it can add MCP servers: the call is proven only without one.
   const managed = [
@@ -544,12 +555,17 @@ function codexRoute(transcript: string): Route | null {
       "com.openai.codex.plist",
     ),
   ]
-  if (managed.some((path) => existsSync(path))) return null
+  const layer = managed.find((path) => existsSync(path))
+  if (layer)
+    return { cues: `the managed Codex config ${layer} can add MCP servers` }
   const config =
     provider === "openai"
       ? []
       : codexProviderTable(readText(join(codexHome(), "config.toml")), provider)
-  if (!config) return null
+  if (!config)
+    return {
+      cues: `the Codex user config has no plain [model_providers.${provider}] table that the judge's call can take`,
+    }
   const auth = readJson(join(codexHome(), "auth.json"))
   const tokens = isObject(auth.tokens) ? auth.tokens : {}
   const login =
@@ -558,7 +574,8 @@ function codexRoute(transcript: string): Route | null {
       : typeof auth.OPENAI_API_KEY === "string"
         ? auth.OPENAI_API_KEY
         : ""
-  if (provider === "openai" && !login) return null
+  if (provider === "openai" && !login)
+    return { cues: "the Codex auth file has no ChatGPT account or API key" }
   // The variables that the table names for its key and headers.
   const named = config.flatMap((value) => {
     const m = /\.(?:env_key|env_http_headers\.[\w-]+)="([^"]+)"$/.exec(value)
@@ -603,32 +620,29 @@ function codexSessionProvider(transcript: string): string | undefined {
 
 /**
  * The transcript of this prompt's session when its judge can take it, or
- * null when capture uses the cues: the payload names no transcript, the Codex
- * CLI is not a proven version, the host CLI is not on the PATH, or capture
- * cannot show that the judge's call reaches the provider and account of the
- * session (ADR-024). The judge's Codex call loads no user config: it takes
- * the provider of the rollout, and the table of that provider in the user
- * config, so no other key of a config file or a launch flag may change the
- * route.
+ * the reason why capture uses the cues: the payload names no transcript, the
+ * Codex CLI is not a proven version, the host CLI is not on the PATH, or
+ * capture cannot show that the judge's call reaches the provider and account
+ * of the session (ADR-024). The judge's Codex call loads no user config: it
+ * takes the provider of the rollout, and the table of that provider in the
+ * user config, so no other key of a config file or a launch flag may change
+ * the route.
  */
 export function judgeRoute(
   host: JudgeHost,
   payload: Record<string, unknown>,
   repoRoot: string,
-): string | null {
+): { transcript: string } | Cues {
   const transcript = payload.transcript_path
-  if (typeof transcript !== "string" || !existsSync(transcript)) return null
+  if (typeof transcript !== "string" || !existsSync(transcript))
+    return { cues: "the hook payload names no transcript file" }
   const cli = onPath(host)
-  if (!cli || !providerRoute(host, transcript)) return null
+  if (!cli) return { cues: `${host} is not on the PATH` }
+  const route = providerRoute(host, transcript)
+  if ("cues" in route) return route
   if (host === "codex") {
-    const version = codexVersion(cli)
-    if (version === "failed" && typeof payload.session_id === "string") {
-      recordFailure(
-        sessionFiles({ sessionId: payload.session_id, cwd: repoRoot }).failure,
-        "codex --version failed or did not end in 3 seconds; the session uses the cues",
-      )
-    }
-    if (version !== "proven") return null
+    const problem = codexVersionProblem(cli)
+    if (problem) return { cues: problem }
   }
   // The host reads the project settings of the folder where the session
   // started, which can be below the repository root.
@@ -644,26 +658,28 @@ export function judgeRoute(
   folders.add(repoRoot)
   // A settings file can put the session on a route that the judge's call
   // cannot show it reaches.
-  const routeUnproven =
+  const setsProvider =
     host === "claude"
-      ? [...folders].some((dir) =>
-          ["settings.json", "settings.local.json"].some((name) => {
-            const settings = readJson(join(dir, ".claude", name))
-            return PROVIDER_KEYS.some((key) => key in settings)
-          }),
-        )
-      : codexUserConfigChangesRoute(
-          readText(join(codexHome(), "config.toml")),
-        ) ||
-        [...folders].some((dir) =>
-          codexProjectConfigSetsProvider(
-            readText(join(dir, ".codex", "config.toml")),
-          ),
-        )
-  if (routeUnproven) return null
+      ? [...folders]
+          .flatMap((dir) =>
+            ["settings.json", "settings.local.json"].map((name) =>
+              join(dir, ".claude", name),
+            ),
+          )
+          .find((file) => PROVIDER_KEYS.some((key) => key in readJson(file)))
+      : [...folders]
+          .map((dir) => join(dir, ".codex", "config.toml"))
+          .find((file) => codexProjectConfigSetsProvider(readText(file)))
+  if (setsProvider) return { cues: `${setsProvider} can set a provider key` }
+  const userConfig = join(codexHome(), "config.toml")
+  if (host === "codex" && codexUserConfigChangesRoute(readText(userConfig)))
+    return { cues: `${userConfig} can change the provider route` }
   const args = hostCommandLine(host)
-  if (args === null || launchFlagsSetProvider(host, args)) return null
-  return transcript
+  if (args === null)
+    return { cues: `ps shows no ${host} process above the hook` }
+  if (launchFlagsSetProvider(host, args))
+    return { cues: `a launch flag of ${host} can change the provider route` }
+  return { transcript }
 }
 
 /**
@@ -678,7 +694,10 @@ export function startJudge(
   },
 ): void {
   const files = sessionFiles(session)
-  const route = providerRoute(session.host, session.transcript)?.id ?? ""
+  const provider = providerRoute(session.host, session.transcript)
+  const route = "cues" in provider ? "" : provider.id
+  // The session is on the judge again.
+  rmSync(files.cues, { force: true })
   const before = existsSync(files.route)
     ? readFileSync(files.route, "utf8")
     : null
@@ -725,7 +744,7 @@ export function startJudge(
     { cwd: session.cwd, detached: true, stdio: "ignore" },
   )
   child.on("error", (err) => {
-    recordFailure(files.failure, `the judge did not start: ${err.message}`)
+    record(files.failure, "failure", `the judge did not start: ${err.message}`)
   })
   child.unref()
 }
@@ -827,10 +846,8 @@ function callCodex(input: string, route: Route): string {
   const cli = onPath("codex")
   if (!cli) throw new Error("codex is not on the PATH")
   // The CLI can change during a session that runs for days.
-  if (codexVersion(cli) !== "proven")
-    throw new Error(
-      `codex is not a version with a proven call with no tools (${PROVEN_CODEX.join(", ")})`,
-    )
+  const problem = codexVersionProblem(cli)
+  if (problem) throw new Error(problem)
   // A private folder outside the folders that a sandboxed session can write
   // (the workspace and the temporary folder), as a second layer: a project
   // `.codex/config.toml` there could add MCP servers if Codex trusted it.
@@ -879,7 +896,7 @@ function callCodex(input: string, route: Route): string {
       "include_environment_context=false",
       "skills.include_instructions=false",
     ]
-    const run = spawnSync(
+    const run = runCall(
       cli,
       [
         "exec",
@@ -898,7 +915,8 @@ function callCodex(input: string, route: Route): string {
         ].flatMap((feature) => ["--disable", feature]),
         ...["--output-last-message", out, "-"],
       ],
-      { cwd: dir, input, encoding: "utf8", timeout: 300_000 },
+      dir,
+      input,
     )
     if (run.status !== 0 || !existsSync(out)) {
       // Its stderr also echoes the input: only the last line, the error, is kept.
@@ -910,6 +928,39 @@ function callCodex(input: string, route: Route): string {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+/**
+ * Run the host CLI for one call of the judge. The call can run for at most
+ * `limitMs`. The judge uses 5 minutes. The call is the leader of a new
+ * process group (`detached`). Node and Bun accept this option in
+ * `spawnSync` too. When the call ends, the whole group ends. Without this, a
+ * launcher such as the npm Node wrapper of `codex` can stop at the time
+ * limit and leave the real CLI running.
+ */
+export function runCall(
+  cli: string,
+  args: string[],
+  cwd: string,
+  input: string,
+  limitMs = 300_000,
+) {
+  const options = {
+    cwd,
+    input,
+    encoding: "utf8",
+    timeout: limitMs,
+    // A launcher that ignores SIGTERM would hold the judge.
+    killSignal: "SIGKILL",
+    detached: true,
+  } as const
+  const run = spawnSync(cli, args, options)
+  try {
+    if (run.pid) process.kill(-run.pid, "SIGKILL")
+  } catch {
+    // The group has ended already.
+  }
+  return run
 }
 
 /** One call of `claude -p` with a small model: no tools, MCP servers, settings files, hooks or saved session. */
@@ -927,7 +978,7 @@ function callClaude(input: string, route: Route): string {
       JSON.stringify({ ...route.settings, disableAllHooks: true }),
       { mode: 0o600 },
     )
-    const run = spawnSync(
+    const run = runCall(
       cli,
       [
         "-p",
@@ -948,7 +999,8 @@ function callClaude(input: string, route: Route): string {
         "--system-prompt",
         JUDGE_PROMPT,
       ],
-      { cwd: dir, input, encoding: "utf8", timeout: 300_000 },
+      dir,
+      input,
     )
     const out = parseJsonObject(run.stdout || null)
     if (run.status !== 0 || out.is_error || typeof out.result !== "string") {
@@ -1021,7 +1073,7 @@ function judgeBatch(
       ? readFileSync(routePath, "utf8")
       : route.id
     const now = providerRoute(host, route.codex?.transcript ?? "")
-    if (now?.id !== route.id || latest !== route.id) {
+    if ("cues" in now || now.id !== route.id || latest !== route.id) {
       throw new Error(
         "the provider route of the host login changed or is missing",
       )
@@ -1074,7 +1126,8 @@ function judgeDir(cwd: string): string {
  * The files of a session's judge in the judge folder: the lock, the state
  * (the judged count, and the transcript line where the route of the session
  * starts), the
- * route of the latest prompt, and the last failure.
+ * route of the latest prompt, the last failure, and why the latest prompt
+ * went to the cues.
  */
 function sessionPaths(dir: string, sessionId: string) {
   const key = createHash("sha256").update(sessionId).digest("hex").slice(0, 16)
@@ -1084,28 +1137,41 @@ function sessionPaths(dir: string, sessionId: string) {
     state: at("json"),
     route: at("route"),
     failure: at("failure"),
+    cues: at("cues"),
   }
 }
 
 /**
  * Stop a running judge of this session before its next call: a prompt of the
  * session goes to the cues, so its provider route is not the judge's route.
- * A later judge of the session skips the messages before that prompt.
+ * A later judge of the session skips the messages before that prompt. The
+ * reason goes to `memory doctor`.
  */
 export function stopJudge(
   session: Pick<JudgeSession, "sessionId" | "cwd">,
+  reason: string,
 ): void {
-  writeFileSync(sessionFiles(session).route, "")
+  const files = sessionFiles(session)
+  writeFileSync(files.route, "")
+  record(files.cues, "cues", reason)
 }
 
-/** Record the last failure of a session's judge for `memory doctor`; it never throws. */
-function recordFailure(path: string, error: string): void {
+/**
+ * The kinds of record of a session's judge for `memory doctor`, each the
+ * extension of its file, with the JSON key of its text: the last failure,
+ * and why the latest prompt went to the cues.
+ */
+const RECORD_KEY = { failure: "error", cues: "reason" } as const
+type RecordKind = keyof typeof RECORD_KEY
+
+/** Record the last failure of a session's judge, or why the session uses the cues; it never throws. */
+function record(path: string, kind: RecordKind, text: string): void {
   try {
     writeFileSync(
       path,
       `${JSON.stringify({
         at: new Date().toISOString(),
-        error: redactText(error, 300).text,
+        [RECORD_KEY[kind]]: redactText(text, 300).text,
       })}\n`,
     )
   } catch {
@@ -1146,7 +1212,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
       // point, so a batch holds only messages whose turn ended.
       const fresh = messages.slice(judged, idle ? undefined : -1)
       if (fresh.length >= BATCH || (idle && fresh.length > 0)) {
-        if (!route) throw new Error("the host login has no account")
+        if ("cues" in route) throw new Error(route.cues)
         // The model gets the redacted text, and the quote check reads it too.
         // Nothing from before the line where this route starts goes to it:
         // the task is the first message on the route, and an agent reply
@@ -1202,10 +1268,31 @@ export async function runJudge(session: JudgeSession): Promise<void> {
       await new Promise((r) => setTimeout(r, POLL_MS))
     }
   } catch (err) {
-    recordFailure(failure, String(err instanceof Error ? err.message : err))
+    record(failure, "failure", String(err instanceof Error ? err.message : err))
   } finally {
     rmSync(lock, { force: true })
   }
+}
+
+/** The records of one kind of each session, oldest first. */
+function judgeRecords(
+  cwd: string,
+  kind: RecordKind,
+): Array<{ at: string; text: string }> {
+  const dir = judgeDir(cwd)
+  let names: string[] = []
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith(`.${kind}`))
+  } catch {
+    return []
+  }
+  return names
+    .map((name) => readJson(join(dir, name)))
+    .map((row) => ({
+      at: String(row.at ?? ""),
+      text: String(row[RECORD_KEY[kind]] ?? ""),
+    }))
+    .sort((a, b) => a.at.localeCompare(b.at))
 }
 
 /**
@@ -1215,18 +1302,22 @@ export async function runJudge(session: JudgeSession): Promise<void> {
 export function judgeFailures(
   cwd: string,
 ): Array<{ at: string; error: string }> {
-  const dir = judgeDir(cwd)
-  let names: string[] = []
-  try {
-    names = readdirSync(dir).filter((name) => name.endsWith(".failure"))
-  } catch {
-    return []
-  }
-  return names
-    .map((name) => readJson(join(dir, name)))
-    .map((row) => ({
-      at: String(row.at ?? ""),
-      error: String(row.error ?? ""),
-    }))
-    .sort((a, b) => a.at.localeCompare(b.at))
+  return judgeRecords(cwd, "failure").map(({ at, text }) => ({
+    at,
+    error: text,
+  }))
+}
+
+/**
+ * Why the latest prompt of each Claude Code or Codex session went to the
+ * cues and not to the judge, oldest first, for `memory doctor`. A session
+ * whose latest prompt went to the judge has none.
+ */
+export function judgeCueReasons(
+  cwd: string,
+): Array<{ at: string; reason: string }> {
+  return judgeRecords(cwd, "cues").map(({ at, text }) => ({
+    at,
+    reason: text,
+  }))
 }
