@@ -5,22 +5,36 @@ import { withGitNetworkCommand } from "../indexing/indexerProcessSemaphore.js"
 
 async function runCommand(cmd: string[], remote: GitRemote): Promise<string> {
   // A network command: never beside a SCIP job (ADR-079, decision 7).
-  const [stdout, stderr, exitCode] = await withGitNetworkCommand(() => {
-    // A plain git remote has a time limit; Bun kills git after it, and when
-    // the caller is gone.
+  const [stdout, stderr, exitCode] = await withGitNetworkCommand(async () => {
+    remote.signal?.throwIfAborted()
+    // A plain git remote has a time limit; Bun kills git after it. When the
+    // caller is gone, the kill stops git and its HTTP helper: they are a
+    // process group of their own.
     const subprocess = spawnBroker(cmd, {
       env: brokerGitEnv({ remote }),
       stdout: "pipe",
       stderr: "pipe",
       timeout: remote.limits?.timeoutMs,
-      signal: remote.signal,
       killSignal: "SIGKILL",
+      detached: remote.signal !== undefined,
     })
-    return Promise.all([
-      new Response(subprocess.stdout).text(),
-      new Response(subprocess.stderr).text(),
-      subprocess.exited,
-    ])
+    const kill = () => {
+      try {
+        process.kill(-subprocess.pid, "SIGKILL")
+      } catch {
+        subprocess.kill("SIGKILL")
+      }
+    }
+    remote.signal?.addEventListener("abort", kill, { once: true })
+    try {
+      return await Promise.all([
+        new Response(subprocess.stdout).text(),
+        new Response(subprocess.stderr).text(),
+        subprocess.exited,
+      ])
+    } finally {
+      remote.signal?.removeEventListener("abort", kill)
+    }
   })
   if (exitCode !== 0) {
     throw new Error(
