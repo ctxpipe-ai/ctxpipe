@@ -238,6 +238,9 @@ def issue_row(issue, store, site, pages, account_id, zone):
         "Resolution": resolution,
         "Priority": (fields.get("priority") or {}).get("name") or "",
         "Date Created": created,
+        # Jira Cloud does not keep this column (README.md, the fidelity gaps),
+        # but the saved configuration of the import maps it, and the files
+        # that are on the site have it: it stays, so each file is the same.
         "Date Modified": csv_date(fields["updated"], zone),
         # Jira imports a resolution date only with a resolution.
         "Date Resolved": csv_date(fields["resolutiondate"], zone) if resolution and fields.get("resolutiondate") else "",
@@ -887,10 +890,10 @@ def probe(state, store, env, url, page_id, issue_key):
     `run.py` runs the arm only when the search found both (`searchReady` in
     site.json): before the index is ready, the arm would score too low.
 
-    The proxy forwards each tool, and a tool takes the cloud id of a site.
-    Thus the token must reach the bench site only, not another site of the
-    account with private data: `getAccessibleAtlassianResources` must list
-    that one site (`tokenSites` in site.json).
+    The token must reach the bench site: `getAccessibleAtlassianResources`
+    must list it (`tokenSites` in site.json). The token can reach more sites
+    of the account, so the MCP proxy of the arm keeps each tool call on the
+    bench site (mcp-proxy.yaml, PROXY_SITES).
 
     The tool list of the server also has its write tools. The proof of the
     read scopes is one write of Confluence and one of Jira, each on a record
@@ -913,8 +916,8 @@ def probe(state, store, env, url, page_id, issue_key):
         state.data["tokenSites"] = [] if error else sorted(str(resource.get("id")) for resource in json.loads(text))
     except (ValueError, TypeError, AttributeError):
         state.data["tokenSites"] = []
-    only_site = state.data["tokenSites"] == [cloud_id]
-    print(f"the token reaches the bench site only: {'yes' if only_site else 'NO'} ({len(state.data['tokenSites'])} sites)")
+    bench_site = cloud_id in state.data["tokenSites"]
+    print(f"the token reaches the bench site: {'yes' if bench_site else 'NO'} ({len(state.data['tokenSites'])} sites; the proxy keeps the agent on the bench site)")
     writes = {
         "createConfluenceContent": {"cloudId": cloud_id, "parent": {"spaceId": "0"}, "contentType": "page", "title": "OrgBench scope check", "body": {"representation": "storage", "value": "<p>scope check</p>"}},
         "addOrEditJiraIssueComment": {"cloudId": cloud_id, "issueIdOrKey": f"{store.project_key}-0", "commentBody": "OrgBench scope check"},
@@ -927,8 +930,8 @@ def probe(state, store, env, url, page_id, issue_key):
     state.data["writeRefused"] = proof_of(auth, url) if all(refused) else False
     state.data["searchReady"] = False
     state.save()
-    if "search" not in state.data["tools"] or not state.data["writeRefused"] or not only_site:
-        print("the server has no tool `search`" if "search" not in state.data["tools"] else "the arm needs a token that reaches the bench site only, with read scopes only")
+    if "search" not in state.data["tools"] or not state.data["writeRefused"] or not bench_site:
+        print("the server has no tool `search`" if "search" not in state.data["tools"] else "the arm needs a token that reaches the bench site, with read scopes only")
         return 1
     page = store.pages[page_id]
     cloud_page = state.data.get("pages", {}).get(page_id, "")

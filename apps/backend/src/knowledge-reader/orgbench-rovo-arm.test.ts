@@ -386,7 +386,7 @@ from types import SimpleNamespace
 config = json.load(open(run.BENCH / "arms.json"))
 twin = dict(config["twins"]["flink-v1"], store=sys.argv[2])
 arm = config["arms"]["tools-rovo"]
-args = SimpleNamespace(out=Path(sys.argv[3]), rovo={"auth": "Basic c2NvcGVkLXRva2Vu", "site": {}, "view": run.store_view(Path(sys.argv[2]))}, rovo_url=None)
+args = SimpleNamespace(out=Path(sys.argv[3]), rovo={"auth": "Basic c2NvcGVkLXRva2Vu", "site": {"site": "${SITE}", "cloudId": "c1d2"}, "view": run.store_view(Path(sys.argv[2]))}, rovo_url=None)
 model = config["models"]["sonnet"]
 task = run.BENCH / "tasks" / "flink-v1" / "flink-t5-jira-flink-40708"
 job = run.job_config(args, config, twin, "tools-rovo", arm, model, task, "r1", Path("/corpus/view"))
@@ -435,6 +435,8 @@ print(json.dumps({
       MCP_PROXY_AUTH_HEADER: "Authorization",
       MCP_PROXY_TOOLS: "*",
       MCP_PROXY_OUT: join(out, "mcp", "r1"),
+      // The proxy keeps each tool call on the bench site.
+      MCP_PROXY_SITES: `c1d2,${SITE}`,
     })
     expect(env.STORE_TWIN_STORE).toBe(
       join(dirname(store), "store-views", "github-mail"),
@@ -485,7 +487,7 @@ def outcome(env, url):
 stub = "http://host.docker.internal:18975/v2/mcp"
 outcomes = [outcome(sys.argv[4], stub), outcome(sys.argv[5], stub), outcome(sys.argv[4], "https://mcp.atlassian.com/v2/mcp")]
 site = Path(sys.argv[2]) / "site.json"
-for change in ({"searchReady": False}, {"searchReady": True, "otherContent": {"space OTHER": 4}}, {"allowOtherContent": True}, {"tokenSites": ["c1d2", "c9z9"]}):
+for change in ({"searchReady": False}, {"searchReady": True, "otherContent": {"space OTHER": 4}}, {"allowOtherContent": True}, {"tokenSites": ["c1d2", "c9z9"]}, {"tokenSites": ["c9z9"]}):
     site.write_text(json.dumps(dict(json.loads(site.read_text()), **change)))
     outcomes.append(outcome(sys.argv[4], stub))
 print(json.dumps(outcomes))`,
@@ -504,7 +506,10 @@ print(json.dumps(outcomes))`,
       // --allow-other-content`.
       expect.stringMatching(/^the site of /),
       AUTH,
-      // A token that reaches another site of the account.
+      // A token that also reaches another site of the account: the proxy
+      // keeps the agent on the bench site.
+      AUTH,
+      // A token that does not reach the bench site.
       expect.stringMatching(/^the token of /),
     ])
   })
@@ -686,23 +691,48 @@ print(json.dumps([run.refusal_stop(streaks, "tools-rovo", refused, hosted=True) 
 })
 
 /** Runs the script of mcp-proxy.yaml on a free port, against a node:http stand-in of the MCP server; `body` gets a function that posts one JSON-RPC message. */
+/** A request that the stand-in MCP server got through the proxy. */
+type Seen = {
+  url: string
+  headers: Record<string, unknown>
+  body: { params?: { arguments?: Record<string, unknown> } }
+}
+
 async function withProxy(
   env: Record<string, string>,
   body: (
     post: (
       message: object,
       headers?: Record<string, string>,
-    ) => Promise<number>,
-    seen: { url: string; headers: Record<string, unknown> }[],
+    ) => Promise<{ status: number; text: string }>,
+    seen: Seen[],
+    out: string,
   ) => Promise<void>,
+  // The answer of the stand-in server to a message: JSON-RPC `{}` by default.
+  answer: (message: { id?: number; params?: { name?: string } }) => {
+    type: string
+    text: string
+  } = (message) => ({
+    type: "application/json",
+    text: JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }),
+  }),
 ) {
-  const seen: { url: string; headers: Record<string, unknown> }[] = []
+  const seen: Seen[] = []
   const upstream = createServer((request, response) => {
-    seen.push({ url: request.url ?? "", headers: request.headers })
-    request.resume()
+    let text = ""
+    request.on("data", (chunk) => {
+      text += chunk
+    })
     request.on("end", () => {
-      response.writeHead(200, { "content-type": "application/json" })
-      response.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }))
+      const message = JSON.parse(text || "{}")
+      seen.push({
+        url: request.url ?? "",
+        headers: request.headers,
+        body: message,
+      })
+      const reply = answer(message)
+      response.writeHead(200, { "content-type": reply.type })
+      response.end(reply.text)
     })
   })
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve))
@@ -744,8 +774,7 @@ async function withProxy(
           headers: { "content-type": "application/json", ...headers },
           body: JSON.stringify(message),
         })
-        await response.text()
-        return response.status
+        return { status: response.status, text: await response.text() }
       } catch (error) {
         if (attempt > 50) throw error
         await new Promise((resolve) => setTimeout(resolve, 100))
@@ -753,7 +782,7 @@ async function withProxy(
     }
   }
   try {
-    await body(post, seen)
+    await body(post, seen, out)
   } finally {
     proxy.kill()
     upstream.close()
@@ -761,11 +790,11 @@ async function withProxy(
 }
 
 describe("the MCP proxy", () => {
-  const call = (name: string) => ({
+  const call = (name: string, args: object = {}) => ({
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name, arguments: {} },
+    params: { name, arguments: args },
   })
 
   it("sends the token of the arm tools-rovo as Authorization, never the credential of the client, and allows each tool", async () => {
@@ -777,9 +806,11 @@ describe("the MCP proxy", () => {
       },
       async (post, seen) => {
         expect(
-          await post(call("getConfluencePage"), {
-            authorization: "Bearer from-the-agent",
-          }),
+          (
+            await post(call("getConfluencePage"), {
+              authorization: "Bearer from-the-agent",
+            })
+          ).status,
         ).toBe(200)
         expect(seen).toHaveLength(1)
         expect(seen[0]?.url).toBe("/v2/mcp")
@@ -797,11 +828,104 @@ describe("the MCP proxy", () => {
         PROXY_TOOLS: "search_knowledge,read_file",
       },
       async (post, seen) => {
-        expect(await post(call("search_knowledge"))).toBe(200)
-        expect(await post(call("delete_everything"))).toBe(403)
+        expect((await post(call("search_knowledge"))).status).toBe(200)
+        expect((await post(call("delete_everything"))).status).toBe(403)
         expect(seen).toHaveLength(1)
         expect(seen[0]?.headers["x-api-key"]).toBe("bench-key")
+        // No site rule in the CTX arm: the arguments stay as they are.
+        expect(seen[0]?.body.params?.arguments).toEqual({})
       },
+    )
+  })
+
+  it("keeps each tool call of the arm tools-rovo on the bench site, also when the token reaches another site", async () => {
+    const bench = "11111111-2222-3333-4444-555555555555"
+    const other = "99999999-8888-7777-6666-555555555555"
+    await withProxy(
+      {
+        PROXY_KEY: "Basic c2NvcGVkLXRva2Vu",
+        PROXY_AUTH_HEADER: "Authorization",
+        PROXY_TOOLS: "*",
+        PROXY_SITES: `${bench},${SITE}`,
+      },
+      async (post, seen, out) => {
+        const refused = async (message: object) => {
+          const { status, text } = await post(message)
+          expect(status).toBe(200)
+          expect(JSON.parse(text).result).toMatchObject({
+            isError: true,
+            content: [
+              {
+                text: expect.stringMatching(
+                  /^This bench reads one Atlassian site only/,
+                ),
+              },
+            ],
+          })
+        }
+        // The bench site, by its cloud id or its URL, goes to the server.
+        await post(call("search", { cloudId: bench, query: "PTF" }))
+        await post(
+          call("search", { cloudId: `https://${SITE}/`, query: "PTF" }),
+        )
+        expect(seen).toHaveLength(2)
+        // Another site, by its cloud id, a URL or an ARI, does not.
+        await refused(call("search", { cloudId: other, query: "PTF" }))
+        await refused(
+          call("getConfluenceContent", {
+            cloudId: bench,
+            contentUrl: "https://private.atlassian.net/wiki/spaces/X/pages/1",
+          }),
+        )
+        await refused(
+          call("executeRead", {
+            name: "getIssue",
+            inputs: { id: `ari:cloud:jira:${other}:issue/1` },
+          }),
+        )
+        expect(seen).toHaveLength(2)
+        // A call with no cloud id gets the cloud id of the bench site.
+        await post(call("executeRead", { name: "getIssue", inputs: {} }))
+        expect(seen[2]?.body.params?.arguments?.cloudId).toBe(bench)
+        // The sites of the token: the bench site only.
+        const { text } = await post(call("getAccessibleAtlassianResources"))
+        expect(seen[3]?.body.params?.arguments).toEqual({})
+        const data = text.split("\n").find((line) => line.startsWith("data:"))
+        const event = JSON.parse((data ?? "").slice(5))
+        expect(JSON.parse(event.result.content[0].text)).toEqual([
+          { id: bench, url: `https://${SITE}` },
+        ])
+        const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
+        expect(counts.refusedSites).toBe(3)
+      },
+      (message) =>
+        message.params?.name === "getAccessibleAtlassianResources"
+          ? {
+              type: "text/event-stream",
+              text: `event: message\ndata: ${JSON.stringify({
+                jsonrpc: "2.0",
+                id: message.id,
+                result: {
+                  content: [
+                    {
+                      type: "text",
+                      text: JSON.stringify([
+                        { id: bench, url: `https://${SITE}` },
+                        { id: other, url: "https://private.atlassian.net" },
+                      ]),
+                    },
+                  ],
+                },
+              })}\n\n`,
+            }
+          : {
+              type: "application/json",
+              text: JSON.stringify({
+                jsonrpc: "2.0",
+                id: message.id,
+                result: {},
+              }),
+            },
     )
   })
 })
@@ -998,15 +1122,18 @@ describe("the probe of the hosted server", () => {
     ])
   })
 
-  it("fails when the token reaches another site of the account", async () => {
+  it("accepts a token that also reaches another site of the account, as the proxy keeps the agent on the bench site", async () => {
     const result = await probe("page 65602 and FLINK-1", {
       sites: ["c1d2", "c9z9"],
     })
-    expect(result.exitCode).toBe(1)
-    expect(result.stdout).toContain(
-      "the token reaches the bench site only: NO (2 sites)",
-    )
+    expect(result.exitCode).toBe(0)
     expect(result.site.tokenSites).toEqual(["c1d2", "c9z9"])
+  })
+
+  it("fails when the token does not reach the bench site", async () => {
+    const result = await probe("page 65602 and FLINK-1", { sites: ["c9z9"] })
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain("the token reaches the bench site: NO")
   })
 
   it("fails when the token can write in Jira", async () => {
