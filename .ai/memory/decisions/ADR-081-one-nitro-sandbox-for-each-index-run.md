@@ -154,7 +154,9 @@ The query server stays on Fargate. Only the index runs move off Fargate, to a Ma
 
 **The always-on instance is one m8g.large** (2 vCPU, 8 GiB, $73.39 a month on demand with the Managed Instances fee). It holds no index run. **Each index run goes to an m8g.xlarge**, which ECS starts when a run finds no free slot. This replaces the m8g.xlarge floor of 2026-12-06 (amended 2026-12-11). The evidence is the CTO's decision 5 of 2026-12-11 (point 9 in the context) and the probe of 2026-12-11.
 
-- **One capacity provider with two types.** Its `allowedInstanceTypes` is `[m8g.large, m8g.xlarge]`, and ECS puts each task on the cheapest type that fits it. The floor placeholder (64 MiB, not a sandbox) keeps the m8g.large up. A run (2 vCPU, 6 GiB) takes 6,611 MiB on the instance, and an m8g.large registers only 6,088 MiB. Also, the sandbox pool of a 2 vCPU parent has 1 vCPU (the AWS rule in the context above). So ECS puts each run on an m8g.xlarge: one that is up, or a new one. This is a setting of the deploy. There is no second provider, no custom scaler and no placement constraint.
+The m8g.large does not make an index run start faster, because no run goes on it. It is there because the CTO keeps one small instance always on (points 7 and 9 in the context).
+
+- **One capacity provider with two types.** Its `allowedInstanceTypes` is `[m8g.large, m8g.xlarge]`, and ECS puts each task on the cheapest type that fits it. The floor placeholder (64 MiB, not a sandbox) keeps the m8g.large up. A run (2 vCPU, 6 GiB) takes 6,611 MiB on the instance, and an m8g.large registers only 6,088 MiB. Only this memory keeps the runs off the m8g.large: ECS overcommits the CPU. So ECS puts each run on an m8g.xlarge: one that is up, or a new one. If the run task becomes smaller than this, the runs can go to the m8g.large. This is a setting of the deploy. There is no second provider, no custom scaler and no placement constraint.
 - **The probe (2026-12-11, the self-host sandbox account)** used one such provider, with the hosted floor placeholder and a task of the run size:
   - The placeholder went to an m8g.large.
   - A run started a new m8g.xlarge.
@@ -164,9 +166,8 @@ The query server stays on Fargate. Only the index runs move off Fargate, to a Ma
 - **Nothing smaller.** ECS refuses a provider of m8g.medium: "Managed Instances capacity provider with Nitro Enclaves enabled must specify at least one instance type that supports Nitro Enclaves".
 - **The run stays at 2 vCPU and 6 GiB.** With 5.5 GiB, a run fits on an m8g.large. But it starts in 41 s on a warm instance, against 25.5 s on an m8g.xlarge, because an m8g.large has half the EBS throughput. Also, one start failed with `NE_ERR_MEM_MAX_REGIONS`.
 - **Two runs on one m8g.xlarge** need CPU overcommit (the pool has 3 vCPU). The probes of 2026-12-06 and 2026-12-11 showed that ECS places them so.
-- **The cost and the wait are information only** (point 9 in the context). At the expected use and the probed speed, this capacity costs $188.74 a month, and 22% of the runs wait for a new m8g.xlarge (about 90 s, at most about 100 s). With the m8g.xlarge floor, the cost is $157.17 a month, and 4% of the runs wait. The always-on part drops from $146.77 to $73.39 a month. But with no run slot on the floor, the runs use more m8g.xlarge hours. The floor table in "Cost" has the numbers.
+- **The cost and the wait are information only** (point 9 in the context). At the expected use and the probed speed, this capacity costs $188.74 a month. 22% of the runs wait for a new m8g.xlarge: about 90 s on average, and at most about 100 s. With the m8g.xlarge floor, the cost is $157.17 a month, and 4% of the runs wait. The always-on part drops from $146.77 to $73.39 a month. But with no run slot on the floor, the runs use more m8g.xlarge hours. The floor table in "Cost" has the numbers.
 - **Above the floor,** a new m8g.xlarge takes about 127 s to the first instruction (25.5 s warm). The provider ends an idle one after `infrastructureOptimization.scaleInAfter` (900 s). This time sets the share of the runs that wait ("Cost").
-- **The agent sandboxes** move to Nitro ([CTX-2076](https://linear.app/ctxpipe/issue/CTX-2076)). Their pool tasks are meant to use the free memory of the m8g.large floor.
 - **The self-host CDK** scales to zero.
 - **The size is a setting.** The instance types of the provider, the count of the always-on instances and `scaleInAfter` are settings of the deploy. They can change without a new ADR.
 
@@ -265,7 +266,7 @@ The same platform can run the agent sandboxes: one isolated task for each agent 
 The basis (the method and the raw numbers are in the private evidence document):
 
 - us-west-2, on demand. m8g.xlarge: $0.17952 an hour EC2 and $0.02154 an hour Managed Instances fee (AWS Price List API, 2026-12-06).
-- A replay of the 1,113 index runs of 2026-11-29 to 2026-12-05 (production traces), against the capacity of decision 6 (replay of 2026-12-11). A run that finds no free slot starts an m8g.xlarge: its first instruction comes 126.6 s later, against 25.5 s on a warm instance (measured 2026-12-11). An m8g.xlarge ends 900 s after its last run. m8g.large: $0.08976 an hour EC2 and $0.010776 an hour Managed Instances fee.
+- A replay of the 1,113 index runs of 2026-11-29 to 2026-12-05 (production traces), against the capacity of decision 6 (replay of 2026-12-11). A run that finds no free slot starts an m8g.xlarge: its first instruction comes 126.6 s later, against 25.5 s on a warm instance (measured 2026-12-11). An m8g.xlarge ends 900 s after its last run: the probe of 2026-12-11 measured about 1 minute more than `scaleInAfter` (900 s). m8g.large: $0.08976 an hour EC2 and $0.010776 an hour Managed Instances fee.
 - The network adds no NAT hours and no endpoint hours: the NAT instance and the ECR endpoints exist, and a run sends nothing through the NAT instance. Each new instance pulls the 1.485 GB image through the ECR endpoint ($0.01 a GB).
 - The query server, today's hosted cost and the self-host lines come from an earlier cost model (the evidence document, section 3).
 
@@ -277,7 +278,7 @@ The basis (the method and the raw numbers are in the private evidence document):
 | Expected: the measured week | 4,836 | 73.39 | 511.7 | 102.89 | 17.27 | 193.55 | 212.60 |
 | Peak: the peak day, each day | 7,665 | 73.39 | 695.7 | 139.87 | 18.07 | 231.33 | 250.38 |
 
-- At the expected use, 24% of the runs wait for a new m8g.xlarge at today's wall time, and 22% at the probed speed (the floor table below). A run that waits starts about 100 s later.
+- At the expected use, 24% of the runs wait for a new m8g.xlarge at today's wall time, and 22% at the probed speed (the floor table below). A run that waits starts about 90 s later on average, and at most about 100 s later.
 - At the probed speed (each run 0.59 times its time of today), the expected total is $188.74.
 
 **The floor** (USD a month, at the probed speed; the replay of 2026-12-11; information only, point 9 in the context):
@@ -312,11 +313,10 @@ The table of the other `.xlarge` floor types (c8g, m7g and m6g) of 2026-12-06 is
 - **The query server line at $19.05** needs the shared host to shrink from r7g.large to r7g.medium. ClickHouse and codesearch then share 1 vCPU. On the same r7g.large, the line is $51.52.
 - **Self-host** scales to zero. The index runs use one m8g.xlarge 4 hours a day (small) or 10 hours a day (medium). Its VPC already has one NAT gateway, so the network adds no NAT hours.
 
-**The three assumptions that remain:**
+**The two assumptions that remain** (amended 2026-12-11: the probe measured the idle tail of [ASSUMED 1], see the basis above):
 
-1. **[ASSUMED 1] A 15-minute idle tail** of each instance above the floor. Measured on 2026-12-11 (amended): an idle m8g.xlarge ends about 1 minute after `scaleInAfter` (900 s).
-2. **[ASSUMED 2] 30 GB of gp3 for each instance** while it runs. The probe did not measure the volumes of a Managed Instances instance.
-3. **[ASSUMED 3] A run holds its slot for its wall time of today** plus 28 s. The time of today includes waits for a pipeline or the SCIP slot. At the probed speed, the expected total is $12.68 a month less.
+- **[ASSUMED 2] 30 GB of gp3 for each instance** while it runs. The probe did not measure the volumes of a Managed Instances instance.
+- **[ASSUMED 3] A run holds its slot for its wall time of today**, from its start, plus the start time: 25.5 s on a warm instance, or 126.6 s on a new one. The time of today includes waits for a pipeline or the SCIP slot. At the probed speed, the expected total is $4.81 a month less.
 
 The S3 requests change a total by less than $1 a month.
 
@@ -325,7 +325,7 @@ The S3 requests change a total by less than $1 a month.
 - No index run shares a kernel, a process list, a network or a disk with another run, of the same or of another organization. The rules that guarded the shared container go.
 - Clones never wait for an index job. The 429 stall of 2026-12-05 cannot happen again in this form.
 - C# can index again (the socket ban goes).
-- Each run starts in about 26 s on a warm instance, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). About 22% of the runs wait about 90 s more for a new m8g.xlarge (amended 2026-12-11; information only, point 9 in the context).
+- Each run starts in about 26 s on a warm instance, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). About 22% of the runs wait for a new m8g.xlarge: about 90 s more on average (amended 2026-12-11; information only, point 9 in the context).
 - Go and Rust start with an empty cache in each run.
 - Hosted codesearch costs about $213 a month at the expected use, against $61 today (amended 2026-12-11). The m8g.xlarge hours of the runs are most of the difference.
 - A run reaches only the run bucket and the VPC resolver. It sends nothing through the shared NAT instance until the downloads option.
@@ -336,7 +336,6 @@ The S3 requests change a total by less than $1 a month.
 
 ## Open points for the build
 
-- **How the floor stays up** (closed 2026-12-11). A service of placeholder tasks keeps the m8g.large up. ECS puts a run on a free slot of a running m8g.xlarge before it starts a new one (decision 6).
 - **The run deadline** for the whole task. `scaleInAfter` is 900 s (a setting; decision 6).
 
 ## Rejected options
@@ -350,6 +349,6 @@ The S3 requests change a total by less than $1 a month.
 - **A deny of `ecs:DescribeTasks` on the index cluster for each role except the broker role.** Rejected by the CTO on 2026-12-07: not a risk to worry about.
 - **CloudTrail denies, a trail-bucket policy and a break-glass reader role.** Rejected by the CTO on 2026-12-06: in production only the admins can read the `RunTask` record, and they can read the run objects directly.
 - **A bucket policy or a resource control policy on hosted's run bucket.** Rejected by the epic lead's ruling of 2026-12-06. The private bucket, the broker-only rights and the broker role's `aws:SourceVpce` deny are sufficient. Each extra policy is one more place that can open the bucket.
-- **Scale to zero for hosted.** The CTO selected one instance that is always on, so that most runs start warm.
+- **Scale to zero for hosted.** The CTO selected one small instance that is always on (points 7 and 9 in the context). Since 2026-12-11 it is an m8g.large that holds no index run, so it does not make a run start warm (decision 6).
 - **A bridge network for Compose runs.** A Compose run needs no network, and a bridge needs host firewall rules in two chains. It comes back only with the downloads option of decision 11.
 - **ast-grep in an isolated task.** A warm start of 28 s is too slow for a request, and the task would need a copy of the checkout for each request.
