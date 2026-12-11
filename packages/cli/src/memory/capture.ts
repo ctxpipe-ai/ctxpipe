@@ -8,7 +8,12 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
-import { type JudgeSession, judgeRoute, stopJudge } from "./judge.js"
+import {
+  isJudgeHost,
+  type JudgeSession,
+  judgeRoute,
+  stopJudge,
+} from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
 
 export { resolveRepoRoot } from "./paths.js"
@@ -462,14 +467,22 @@ export function observeCapture(opts: {
     "unknown"
   // A host whose CLI can judge the session after the turn gets no cue
   // candidate: the judge reads this prompt from the transcript (ADR-024).
-  const transcript = judgeRoute(opts.host, opts.payload, repoRoot)
-  if (transcript) {
-    return {
-      wrote: false,
-      judge: { sessionId, transcript, cwd: repoRoot, prompt },
+  if (isJudgeHost(opts.host)) {
+    const route = judgeRoute(opts.host, opts.payload, repoRoot)
+    if ("transcript" in route) {
+      return {
+        wrote: false,
+        judge: {
+          host: opts.host,
+          sessionId,
+          transcript: route.transcript,
+          cwd: repoRoot,
+          prompt,
+        },
+      }
     }
+    stopJudge({ sessionId, cwd: repoRoot }, route.cues)
   }
-  if (opts.host === "claude") stopJudge({ sessionId, cwd: repoRoot })
 
   const redacted = redactText(prompt)
   const c = classifyText(redacted.text, opts.host)
