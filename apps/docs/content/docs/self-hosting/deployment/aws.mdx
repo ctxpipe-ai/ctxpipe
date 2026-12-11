@@ -46,10 +46,11 @@ Add the construct to your stack. Follow the same pattern as
 
 `modelProvider` is a union of two variants: **openai-like** (default) and **bedrock**. Both variants set the tiers through the same `models` prop (`fast` is required).
 
-We recommend Bedrock for an AWS install. Chat, the embeddings, and the image
-model then use the task role of the services, and the stack keeps no model
-key. Only the decision model of the knowledge plane (Jev) uses OpenRouter. See
-[Recommended setups](/docs/self-hosting/models#recommended-setups).
+With Bedrock, chat, the embeddings, and the image model use the task role
+of the services, and the stack keeps no model key. The decision model of the
+knowledge plane has its own provider and key (see
+[Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane)).
+See [Choose the providers](/docs/self-hosting/models#choose-the-providers).
 
 #### OpenAI-compatible provider
 
@@ -74,24 +75,29 @@ new CtxPipe(stack, "CtxPipe", {
   size: "medium",
   customDomain: { domainName: "app.example.com", hostedZone },
   modelProvider: {
-    baseUrl: "https://openrouter.ai/api/v1",
+    baseUrl: "https://api.openai.com/v1",
     apiKey: cdk.SecretValue.unsafePlainText(String(modelApiKey)),
     models: {
-      fast: "openai/gpt-6-luna?reasoning.effort=high",
-      // Optional: medium, high, embedding, vision
+      fast: "gpt-6-luna?reasoning.effort=high",
+      embedding: "text-embedding-3-large",
+      // Optional: medium, high, vision
     },
+  },
+  decisionModel: {
+    provider: "openai",
+    apiKey: cdk.SecretValue.unsafePlainText(String(modelApiKey)),
   },
 });
 ```
 
-With the OpenRouter base URL, the decision model of the knowledge plane is
-Jev with the same key. With another base URL, also set `decisionModel` (see
-[Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane)).
-To limit the OpenRouter providers of each call, see `providerAllowlist` in
-[the `modelProvider` union](#modelprovider-union).
+An `openai-like` provider must also set `decisionModel` (see
+[Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane)),
+except when its `baseUrl` is on `openrouter.ai`. With a `baseUrl` on
+`openrouter.ai`, `providerAllowlist` can limit the OpenRouter providers of
+each call (see [the `modelProvider` union](#modelprovider-union)).
 Set `models.embedding` for a provider that is not OpenRouter. Without it, the
-backend uses `openai/text-embedding-3-large`, an OpenRouter model id that other
-providers do not know.
+backend uses `openai/text-embedding-3-large`, a model ID of OpenRouter that
+other providers do not know.
 
 #### Amazon Bedrock (task role)
 
@@ -128,7 +134,7 @@ new CtxPipe(stack, "CtxPipe", {
 
 #### Decision model of the knowledge plane
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock and another base URL have no decision model, so such an install must set `decisionModel`. Else `cdk synth` fails, and the message names the props to change.
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. Set it with `decisionModel`: pick the provider (`openai` or an OpenAI-compatible server, `gemini`, or `openrouter`), and give its key. Each install must set it, except an `openai-like` `modelProvider` whose `baseUrl` is on `openrouter.ai`: that install has a default decision model through the same key. Else `cdk synth` fails, and the message names the props to change.
 
 The embeddings and the image reading of a Bedrock install stay on Bedrock. The embedding model is Cohere Embed v4 in a US or EU region, with up to 96 texts in each call. In another region, it is Titan Text Embeddings V2. Enable both models in the Amazon Bedrock console of the stack region. The default image model is Amazon Nova 2 Lite through the inference profile of the geography in a US or EU region (`us.amazon.nova-2-lite-v1:0`), and GPT-6.1 Terra through the geographic inference profile in another region. A geographic profile can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
 
@@ -136,9 +142,9 @@ The embeddings and the image reading of a Bedrock install stay on Bedrock. The e
 new CtxPipe(stack, "CtxPipe", {
   // ...customDomain, modelProvider (kind: "bedrock")
   decisionModel: {
-    provider: "openrouter", // "openrouter" | "openai" | "gemini"
+    provider: "openai", // "openai" | "gemini" | "openrouter"
     apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
-    model: "typesafe/jev-1.14", // optional; the default model of the provider
+    // model: optional; the default model of the provider
     // baseUrl: optional, for example of an OpenAI-compatible server
   },
 });
@@ -161,8 +167,8 @@ It always uses Bedrock. It reads `domainName`, `hostedZoneId`, `hostedZoneName`,
 `stackName`, `modelFast`, `modelMedium`, `modelHigh`,
 `modelEmbedding`, and `modelVision` from the context. Bedrock has no decision
 model for the knowledge plane, and `cdk synth` fails without one. Thus the
-example also reads the required `decisionProvider` (`openrouter`, `openai`,
-or `gemini`; default `openrouter`) and
+example also reads `decisionProvider` (`openai`, `gemini`, or `openrouter`)
+and
 `decisionApiKeySecretArn` (the ARN of the Secrets Manager secret that holds
 its API key). The ARN in `cdk.json` is a placeholder: give the ARN of your
 secret with `-c decisionApiKeySecretArn`. `auroraEngineVersion`
@@ -171,7 +177,7 @@ for a new cluster. The README of the example lists each value:
 
 ```bash
 cdk deploy \
-  -c decisionProvider=openrouter \
+  -c decisionProvider=openai \
   -c decisionApiKeySecretArn=arn:aws:secretsmanager:us-east-1:123456789012:secret:ctxpipe/decision-model-api-key \
   -c domainName=app.example.com \
   -c hostedZoneId=Z0123456789ABCDEF \

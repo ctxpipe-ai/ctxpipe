@@ -2,9 +2,16 @@
 "@ctxpipe/aws-cdk": major
 ---
 
-feature!: **ctxpipe 4.0.0.** This is the first release on npm after 3.2.0, and the largest change since 3.0. Version 3.3.0 was not published, so its changes are in this release too.
+release: **ctxpipe 4.0.0.** With 4.0, the knowledge of a team is a set of git repositories that people and agents share. Each change that ctxpipe makes is a commit or a pull request, so a person can see what ctxpipe knows and correct it. Agents get a small set of MCP tools that give a few relevant results and the links to follow. For the operator, ctxpipe runs its chat and ingestion agents and each code indexer in sandboxes that hold no tokens, fits into the AWS setup that you have, and runs on Amazon Bedrock.
 
-In 3.2.0, ctxpipe kept the knowledge of an organization in a graph database, and agents asked one advisor tool. In 4.0, each team keeps its knowledge in Workspaces: git repositories that people and agents can read, change and review. A new knowledge store on ClickHouse indexes each Workspace. Agents read it through a small set of MCP tools, and people use it through Workspace chat. The agents of chat and ingestion run in sandboxes that hold no tokens, and each code indexer runs in a sandbox with no network. The stack can use your own VPC, DNS zone, certificate and email domain, and it runs on Amazon Bedrock with models that a new AWS account can call.
+**Why 4.0 matters**
+
+- **Knowledge that people can review.** Workspaces replace the graph database of 3.2.0. Each piece of knowledge is a file in git, with its history.
+- **Better answers for agents.** A knowledge store on ClickHouse, a decision model and the "ask, open, follow" MCP tools replace the one advisor tool of 3.2.0.
+- **A security overhaul.** The agents and the code indexers run in sandboxes with no tokens, and Agent Vault adds the credentials to the requests of the agents.
+- **An easier install.** The stack can use your VPC, DNS zone, certificate and email domain, and it runs on Bedrock with models that a new AWS account can call.
+
+This is the first release on npm after 3.2.0. Version 3.3.0 was not published, so its changes are in this release too.
 
 Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
 
@@ -14,7 +21,7 @@ Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/sel
 - **The knowledge store on ClickHouse.** The worker indexes each Workspace into ClickHouse. Search mixes full-text and semantic results, and a decision model judges which results answer the question. PDF, Office and HTML files and images become searchable text. Thus an agent gets a few relevant results, not a long list. AWS CDK adds one ClickHouse host, and Docker Compose adds the `clickhouse` service.
 - **MCP tools: ask, open, follow.** The MCP server at `/mcp` replaces `ctx_advisor` with read tools: `search_knowledge` (ask), `read_file` (open), `follow_links` (follow), and `list_workspaces`, `list_files`, `search_code` and `find_symbol`. Each result lists its linked items, for example the pull request that closed an issue. Thus an agent follows the links that matter, and does not read everything. The Claude plugin teaches this loop.
 - **Workspace chat.** Each conversation starts from a branch that you pick, and its changes go to a pull request. A turn continues on the server when the user leaves the page.
-- **Sandboxes that hold no tokens.** This release is a security overhaul of how ctxpipe runs agents and code:
+- **A security overhaul: sandboxes with no tokens, behind Agent Vault.** This release hardens how ctxpipe runs agents and code:
   - The agents of Workspace chat and of ingestion run in sandboxes that hold no GitHub token, no model key and no backend secret. Agent Vault keeps the short-lived credentials of each run and adds them to the outbound requests of the sandbox. Model calls go through the model proxy of the backend, which adds the provider key. Thus a prompt-injected agent cannot read a GitHub token or a model key. The GitHub token of a run is revoked when the run ends.
   - An ingestion sandbox can fetch only its own repositories, and it cannot push.
   - Each SCIP indexer, each Zoekt index run and each structural search of codesearch runs in the checkout sandbox, under its own user ID. It can read only its own repository (Landlock), cannot open a network socket (seccomp), and gets no credentials. Thus code in a hostile repository cannot read other repositories or send data out during the index.
@@ -27,7 +34,7 @@ Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/sel
 **Breaking changes**
 
 - AWS CDK props: `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. The `smtpSecret` property and the `SmtpSecretArn` output are removed, because the backend sends mail through the SES API. The `orgSlug` prop has no effect.
-- Model settings: each install must set the decision model (`decisionModel` on AWS CDK, `DECISION_MODEL_*` on Docker Compose), with `openai` (or an OpenAI-compatible server), `gemini` or `openrouter`. The one exception is an `openai-like` provider whose `baseUrl` is on OpenRouter: it uses Jev through that provider when no decision model is set. Else `cdk synth` fails. The decision model gets the search text and the section text, so on Bedrock this text goes to the provider of `decisionModel`, outside Bedrock.
+- Model settings: each install must set the decision model (`decisionModel` on AWS CDK, `DECISION_MODEL_*` on Docker Compose), with `openai` (or an OpenAI-compatible server), `gemini` or `openrouter`. The one exception is an `openai-like` provider whose `baseUrl` is on OpenRouter: it has a default decision model through that provider. Else `cdk synth` fails. The decision model gets the search text and the section text, so on Bedrock this text goes to the provider of `decisionModel`, outside Bedrock.
 - Bedrock: each chat tier must be an OpenAI model that the Bedrock Chat Completions API serves. In a US or EU Region, the default embedding model and image model change when the stack does not set them. Enable the default models in the Amazon Bedrock console before the deploy.
 - The old knowledge stack is removed: Neptune on AWS CDK, FalkorDB on Docker Compose, and the `GRAPH_DB_*` settings. AWS keeps a final snapshot of the Neptune cluster.
 - Aurora PostgreSQL moves to 16.13 in place, with a short database restart.
