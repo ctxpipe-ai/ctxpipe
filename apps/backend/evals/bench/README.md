@@ -18,6 +18,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `store-to-context.ts`, `jira-markup.ts` | The converters of a store into the ctxpipe mirror shapes, with the renderers of the product mirrors: the context repository of the CTX arm. `jira-markup.ts` converts Jira wiki markup to Markdown. |
 | `store_twin.py`, `store-tools.yaml` | The source tools of the arm `tools` for a twin with a store: the store twin (GitHub, Jira, Confluence and the list archive) with the GitHub and Atlassian MCP servers (see [The store twin](#the-store-twin)). |
 | `store_fidelity.py` | The search fidelity of the store twin against the real APIs. |
+| `rovo_load.py`, `rovo-tools.yaml` | The arm `tools-rovo`: the loader of the Jira and Confluence of a store into a real Atlassian Cloud site, and the Compose override of the arm (see [The arm tools-rovo](#the-arm-tools-rovo)). |
 | `flink_pull.py`, `flink_freeze.py` | The raw pulls of the Flink twin and their freeze into the store at T (with the Jira scope, see [The freeze rules](#the-freeze-rules)): all issues of Jira FLINK and all pages of the cwiki space FLINK; the human mail of dev@flink.apache.org and the pull requests and issues of 12 repositories from 2025-03-15 (18 months before T); the Jira remote links of the issues made from 2026-03-15; and the repositories at T. |
 | `twin-frontmatter.ts` | The frontmatter of each Markdown file of a corpus view as one JSON file, read with the YAML parser of the mirrors (`yaml`). `corpus.py` writes it once for each view, beside the views (`~/.cache/ctxpipe-bench/corpus/twin/`), and the twin reads it with the `json` module, so the twin has no YAML parser of its own. |
 | `record.py` | The recorder: one record for each run, with the MCP server spans (from HyperDX, or from the span files of the bench stack) and the D5 proof. |
@@ -334,6 +335,38 @@ A translated org (GitLab) writes its records in the shapes above. The readers (t
   | `artifact fetch` | 0.80 | 0.90 | 0.50 | 1.00 |
   | `async state` | 0.70 | 0.20 | 1.00 | 0.20 |
   | Mean | 0.665 | 0.633 | 0.860 | 0.437 |
+
+## The arm tools-rovo
+
+The arm `tools` reads Jira and Confluence through the open-source Atlassian MCP server over the twin. Most teams on Atlassian Cloud use Atlassian's hosted Rovo MCP server instead. It has a semantic `search` over Jira and Confluence, and Teamwork Graph tools that give the linked context of an item, and no mock can copy their ranking ([CTX-2075](https://linear.app/ctxpipe/issue/CTX-2075)). The arm `tools-rovo` is the arm `tools` with one change: Jira and Confluence are a real Cloud site with the Jira issues and the Confluence pages of the store, read through the hosted server (`rovo` of the arm in `arms.json`). GitHub and the list archive stay on the twin, and the preamble has the same words as the preamble of the arm `tools`.
+
+- **The token stays in the MCP proxy.** The agent gets the MCP server `atlassian` at `http://ctxpipe-mcp-proxy/mcp` (`mcp-proxy.yaml`). The proxy adds the Basic header of a scoped API token with read scopes only, and it forwards only to the hosted server. `run.py` reads the token from the env file (`--rovo-env`, default `~/.config/ctxpipe-bench/rovo.env`, mode 600), never from the environment, and gives it only to the Compose project of the trial. The egress allowlist of the agent holds the proxy, never an Atlassian host.
+- **The tools of a Cloud team.** The proxy allows each tool (`*`), so the agent gets the tool list of the server: its primary tools, and `discover` with `executeRead` for the others. The server shows only the tools that the scopes of the token allow.
+- **No Atlassian data of the twin.** The twin of the arm mounts a view of the store with only `github/`, `mail/` and `manifest.json` (hard links, `store-views/github-mail` beside the store), so it answers 404 under `/jira` and `/confluence`. `rovo-tools.yaml` gives the open-source server a profile, so it does not start.
+- **No cache.** The hosted server can change, as production can, so the arm never uses the cache.
+- **The record.** The proxy counts the HTTP status of each answer of the server (`proxy`). A 401, 403 or 429 refuses the run (`refused`, no score), as in the CTX arm. A 5xx, a timeout or a tool error of the hosted server is the vendor's, as a Cloud team gets it: the record keeps it, but it is no own-service error. The tool calls by name are in `toolCalls`.
+- **The citations.** Cloud gives each page a new id. Before the judge, the recorder gives the answer the Apache form of each record of the site (`vendor_citations` of `rovo_load.py`): a Cloud page URL or page ARI becomes the cwiki URL of its page id in the store, and an issue URL or ARI the Apache Jira URL. Thus the grader and the judge read it as an answer of the arm `tools`, and the judge does not see the site.
+
+### The load of the site
+
+`rovo_load.py` loads the site from the store and checks it, step by step. Each step can run again and skips what is done. The state of the load is in `site.json` of the folder `rovo` of the twin (`~/.cache/ctxpipe-bench/flink/rovo`): the site, the Cloud id of each page, the issue ids and the tool names of the server. It names the site, so it stays in the cache, never in git.
+
+```sh
+python3 rovo_load.py plan        # the counts, the sizes and the records after T (no credentials)
+python3 rovo_load.py check       # the account and its time zone; the other content of the site
+python3 rovo_load.py jira-setup  # the project, with the issue types, the classic workflow, the priorities, the resolutions, the link types, the versions and the components of Apache Jira
+python3 rovo_load.py confluence  # the space and the pages, each parent before its children, with their labels
+python3 rovo_load.py jira-csv    # the CSV files of the admin import (no network)
+#   Jira settings > System > External System Import > CSV, for each file in turn (jira-import.md)
+python3 rovo_load.py jira-after  # the check of each issue, the issue links and the remote links
+python3 rovo_load.py probe       # the tools of the server; its search finds a known page and a known issue
+```
+
+- **The cutoff.** Each Flink task has the snapshot T (2026-09-15), and the store is frozen at T, so one site with the store serves each task. `plan` counts the records after T (0).
+- **The keys.** Only the admin CSV import of Jira keeps the key of an issue and sets its creation, change and resolution times, and the time of each comment. The REST API cannot. A sub-task names its parent by the row id, so a parent and its sub-tasks are in one file.
+- **The people.** Cloud has no account for a person of the store, and the importer would make one for each name. Thus the text holds the names: `Reporter:` and `Assignee:` start a description, `Author:` starts a comment, and a page starts with its author, its last editor and their times on the Apache wiki.
+- **The links.** A link to a record of the store becomes a link of the site: a Jira browse URL, a cwiki page URL (by its Cloud id, or by its title before the pages exist), and each Jira macro, which then shows the issue of the site. A real team that moves to Cloud has such links, and the Teamwork Graph reads them as edges.
+- **The fidelity gaps.** Cloud has no changelog of an issue (the twin serves it). A sub-task whose parent is not in the store becomes a Task, and its text names the parent. A link to an issue outside the store cannot exist. A description or comment above 30,000 characters goes on in more comments. A page has the creation time of the load. "Now" of the site is the real date, not T, so a relative date in JQL counts from today. Other content of the site is search noise (`otherContent` of `site.json`).
 
 ## The CTX arm
 

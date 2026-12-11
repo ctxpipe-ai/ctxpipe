@@ -1,0 +1,795 @@
+import { execFile, execFileSync, spawn } from "node:child_process"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { promisify } from "node:util"
+
+import { describe, expect, it } from "vitest"
+import { parse } from "yaml"
+
+/*
+ * The arm `tools-rovo` of OrgBench (CTX-2075): the Jira and Confluence of a
+ * store on a real Atlassian Cloud site, read through Atlassian's hosted Rovo
+ * MCP server. The loader (`evals/bench/rovo_load.py`), the runner
+ * (`run.py`), the recorder (`record.py`) and the MCP proxy
+ * (`mcp-proxy.yaml`), run with python3 on a small store. The site and the
+ * MCP server are node:http stand-ins: the clients are python3 child
+ * processes, which msw cannot see.
+ */
+
+const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+const SITE = "bench-test.atlassian.net"
+
+const python = (code: string, ...args: string[]) =>
+  execFileSync(
+    "python3",
+    [
+      "-c",
+      `import json, sys; sys.path.insert(0, sys.argv[1]); ${code}`,
+      BENCH,
+      ...args,
+    ],
+    { encoding: "utf8" },
+  )
+
+const write = (file: string, value: unknown) => {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(
+    file,
+    typeof value === "string" ? value : JSON.stringify(value, null, 1),
+  )
+}
+
+const LINK_TYPE = {
+  name: "Reference",
+  inward: "is related to",
+  outward: "relates to",
+}
+
+/** A store with three issues and two pages, in the shapes of the Flink store. */
+function smallStore() {
+  const root = mkdtempSync(join(tmpdir(), "orgbench-rovo-store-"))
+  const issue = (key: string, id: string, fields: object) => ({
+    id,
+    key,
+    fields: {
+      summary: `Summary of ${key}`,
+      description: null,
+      environment: null,
+      issuetype: { name: "Improvement" },
+      status: { name: "Open" },
+      resolution: null,
+      priority: { name: "Major" },
+      components: [],
+      fixVersions: [],
+      versions: [],
+      labels: [],
+      reporter: { displayName: "Ada Example" },
+      assignee: null,
+      created: "2026-01-02T10:00:00.000+0000",
+      updated: "2026-01-05T10:00:00.000+0000",
+      resolutiondate: null,
+      parent: null,
+      subtasks: [],
+      issuelinks: [],
+      comment: { comments: [] },
+      ...fields,
+    },
+    remotelinks: [],
+  })
+  write(join(root, "manifest.json"), {
+    org: "flink",
+    snapshotT: "2026-09-15T00:00:00Z",
+    jira: { projects: ["FLINK"] },
+    confluence: { spaces: ["FLINK"] },
+    mail: { lists: [] },
+  })
+  write(join(root, "github", "apache", "flink", "1.json"), {})
+  write(join(root, "mail", "dev@flink.apache.org", "threads.json"), [])
+  write(join(root, "jira", "projects", "FLINK.json"), {
+    key: "FLINK",
+    name: "Flink",
+    versions: [],
+    components: [],
+  })
+  const issues = join(root, "jira", "issues", "FLINK")
+  write(
+    join(issues, "FLINK-1.json"),
+    issue("FLINK-1", "101", {
+      summary: "Design the new sink ",
+      description:
+        "See https://cwiki.apache.org/confluence/display/FLINK/FLIP-1%3A+Design, https://issues.apache.org/jira/browse/FLINK-2 and https://issues.apache.org/jira/browse/FLINK-999.",
+      status: { name: "Resolved" },
+      resolution: { name: "Fixed" },
+      resolutiondate: "2026-01-04T10:00:00.000+0000",
+      assignee: { displayName: "Bo Example" },
+      labels: ["pull-request-available"],
+      components: [{ name: "API / Core" }],
+      fixVersions: [{ name: "2.1.0" }],
+      issuelinks: [
+        { id: "501", type: LINK_TYPE, outwardIssue: { key: "FLINK-3" } },
+        // The other issue is not in the store: no link on the site.
+        { id: "502", type: LINK_TYPE, outwardIssue: { key: "FLINK-999" } },
+      ],
+      comment: {
+        comments: [
+          {
+            id: "1",
+            author: { displayName: "Cy Example" },
+            body: "Looks good.",
+            created: "2026-01-03T10:00:00.000+0000",
+          },
+        ],
+      },
+    }),
+  )
+  write(
+    join(issues, "FLINK-2.json"),
+    issue("FLINK-2", "102", {
+      issuetype: { name: "Sub-task" },
+      parent: { key: "FLINK-1" },
+    }),
+  )
+  write(
+    join(issues, "FLINK-3.json"),
+    issue("FLINK-3", "103", {
+      issuetype: { name: "Sub-task" },
+      // The parent is not in the store: the issue becomes a Task.
+      parent: { key: "FLINK-998" },
+      // 400 lines of 101 characters: more than the 30,000 of one part.
+      description: `${"word ".repeat(20)}\n`.repeat(400),
+      issuelinks: [
+        { id: "501", type: LINK_TYPE, inwardIssue: { key: "FLINK-1" } },
+      ],
+    }),
+  )
+  const page = (
+    id: string,
+    title: string,
+    ancestors: object[],
+    body: string,
+  ) => ({
+    id,
+    type: "page",
+    status: "current",
+    title,
+    space: { key: "FLINK", name: "Apache Flink" },
+    version: {
+      by: { displayName: "Dee Example" },
+      when: "2024-02-01T00:00:00.000Z",
+      number: 3,
+    },
+    history: {
+      createdDate: "2020-01-01T00:00:00.000Z",
+      createdBy: { displayName: "Eve Example" },
+    },
+    ancestors,
+    body: { storage: { value: body } },
+    metadata: { labels: { results: [{ name: "accepted" }] } },
+  })
+  write(join(root, "confluence", "spaces", "FLINK.json"), {
+    key: "FLINK",
+    name: "Apache Flink",
+    homepage: { id: "9001" },
+    description: { plain: { value: "Flink" } },
+  })
+  write(
+    join(root, "confluence", "pages", "9002.json"),
+    page(
+      "9002",
+      "FLIP-1: Design",
+      [{ id: "9001", title: "Apache Flink Home" }],
+      '<p>Fixes <a href="https://issues.apache.org/jira/browse/FLINK-1">FLINK-1</a> and see <a href="https://cwiki.apache.org/confluence/display/FLINK/Apache+Flink+Home">home</a>.</p><ac:structured-macro ac:name="jira" ac:schema-version="1"><ac:parameter ac:name="server">ASF JIRA</ac:parameter><ac:parameter ac:name="serverId">5aa69414-a9e9-3523-82ec-879b028fb15b</ac:parameter><ac:parameter ac:name="key">FLINK-2</ac:parameter></ac:structured-macro>',
+    ),
+  )
+  write(
+    join(root, "confluence", "pages", "9001.json"),
+    page(
+      "9001",
+      "Apache Flink Home",
+      [],
+      '<p>See <a href="https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=9002">the design</a>.</p>',
+    ),
+  )
+  return root
+}
+
+describe("the loader of the Cloud site", () => {
+  it("writes each issue as a row of the admin CSV import, with the people in the text and the times of the store", () => {
+    const store = smallStore()
+    const result = JSON.parse(
+      python(
+        `import csv, zoneinfo, rovo_load
+from pathlib import Path
+store = rovo_load.Store(sys.argv[2])
+zone = zoneinfo.ZoneInfo("Australia/Melbourne")
+rows = {k: rovo_load.issue_row(store.issues[k], store, "${SITE}", {"9002": "65602"}, "acc-1", zone) for k in store.issues}
+widths = {name: max(len(r[name]) for r in rows.values()) or 1 for name in rovo_load.REPEATED}
+files = rovo_load.csv_files(store, size=2, first=("subtask",))
+header = rovo_load.write_csv([rows[k] for k in files[0]], Path(sys.argv[2]) / "jira-1.csv", widths)
+read = list(csv.reader(open(Path(sys.argv[2]) / "jira-1.csv", encoding="utf-8")))
+print(json.dumps({"rows": rows, "files": files, "header": header, "read": read, "links": store.links()}))`,
+        store,
+      ),
+    )
+    const { rows, files, header, read, links } = result
+    expect(rows["FLINK-1"]).toMatchObject({
+      "Issue Key": "FLINK-1",
+      "Issue Id": "101",
+      "Parent Id": "",
+      Summary: "Design the new sink",
+      Status: "Resolved",
+      Resolution: "Fixed",
+      // The times of the store, in the time zone of the account.
+      "Date Created": "2026-01-02 21:00:00",
+      "Date Modified": "2026-01-05 21:00:00",
+      "Date Resolved": "2026-01-04 21:00:00",
+      Labels: ["pull-request-available"],
+      Component: ["API / Core"],
+      "Fix Version": ["2.1.0"],
+      Comment: ["2026-01-03 21:00:00;acc-1;Author: Cy Example\n\nLooks good."],
+    })
+    // The people are text; a link to a record of the store is a link of
+    // the site (a page with a Cloud id by its id), and another link stays.
+    expect(rows["FLINK-1"].Description).toBe(
+      `Reporter: Ada Example. Assignee: Bo Example.\n\nSee https://${SITE}/wiki/spaces/FLINK/pages/65602, https://${SITE}/browse/FLINK-2 and https://issues.apache.org/jira/browse/FLINK-999.`,
+    )
+    expect(rows["FLINK-2"]).toMatchObject({
+      "Parent Id": "101",
+      "Issue Type": "Sub-task",
+      Resolution: "",
+      "Date Resolved": "",
+    })
+    // A sub-task whose parent is not in the store is a Task, and its text
+    // names the parent; a long description goes on in a comment.
+    expect(rows["FLINK-3"]["Issue Type"]).toBe("Task")
+    expect(rows["FLINK-3"].Description).toMatch(
+      /^Sub-task of FLINK-998 \(not on this site\)\.\n\nReporter: Ada Example\.\n\nword /,
+    )
+    expect(rows["FLINK-3"].Description.length).toBeLessThanOrEqual(30_000)
+    expect(rows["FLINK-3"].Comment).toEqual([
+      expect.stringMatching(
+        /^2026-01-02 21:00:00;acc-1;Description, part 2 of 2\.\n\nword /,
+      ),
+    ])
+    // A parent and its sub-tasks are in one file; the first file holds the
+    // cases that a person checks first.
+    expect(files).toEqual([["FLINK-1", "FLINK-2"], ["FLINK-3"]])
+    expect(header.filter((name: string) => name === "Comment")).toHaveLength(1)
+    expect(read[0]).toEqual(header)
+    expect(read).toHaveLength(3)
+    // Link 501 is in the store once; 502 names an issue outside it.
+    expect(links).toEqual([["501", LINK_TYPE, "FLINK-1", "FLINK-3"]])
+  })
+
+  it("puts each page under its parent, with its authors and times as text, and its links and Jira macros on the site", () => {
+    const store = smallStore()
+    const result = JSON.parse(
+      python(
+        `import rovo_load
+store = rovo_load.Store(sys.argv[2])
+home = rovo_load.page_body(store.pages["9001"], "${SITE}", store, {}, "srv-1")
+design = rovo_load.page_body(store.pages["9002"], "${SITE}", store, {"9001": "65601"}, "srv-1")
+plain = rovo_load.page_body(store.pages["9002"], "${SITE}", store, {"9001": "65601"}, None)
+title = rovo_load.rewrite_links("https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=9002#Motivation", "${SITE}", store, {}, by_title=True)
+print(json.dumps({"order": store.page_order(), "parent": store.parent("9002"), "home": [home[0], sorted(home[1])], "design": design[0], "plain": plain[0], "title": title[0]}))`,
+        store,
+      ),
+    )
+    expect(result.order).toEqual(["9001", "9002"])
+    expect(result.parent).toBe("9001")
+    // The home page links to a page that has no Cloud id yet: the load
+    // gives it a second version when that page exists.
+    expect(result.home[0]).toBe(
+      '<p><em>Created by Eve Example on 2020-01-01. Last edited by Dee Example on 2024-02-01 (version 3).</em></p><p>See <a href="https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=9002">the design</a>.</p>',
+    )
+    expect(result.home[1]).toEqual(["9002"])
+    expect(result.design).toContain(
+      `<a href="https://${SITE}/browse/FLINK-1">FLINK-1</a>`,
+    )
+    expect(result.design).toContain(
+      `<a href="https://${SITE}/wiki/spaces/FLINK/pages/65601">home</a>`,
+    )
+    expect(result.design).toContain(
+      '<ac:parameter ac:name="server">System Jira</ac:parameter><ac:parameter ac:name="serverId">srv-1</ac:parameter><ac:parameter ac:name="key">FLINK-2</ac:parameter>',
+    )
+    expect(result.plain).toContain(
+      '<ac:structured-macro ac:name="jira" ac:schema-version="1"><ac:parameter ac:name="key">FLINK-2</ac:parameter></ac:structured-macro>',
+    )
+    // Before the pages exist, the Jira import names a page by its title.
+    expect(result.title).toBe(
+      `https://${SITE}/wiki/display/FLINK/FLIP-1%3A+Design#Motivation`,
+    )
+  })
+})
+
+describe("an answer of the arm tools-rovo", () => {
+  it("names each record of the site in its Apache form, so the grader scores it as an answer of the arm tools", () => {
+    const task = join(BENCH, "tasks", "flink-v1", "flink-t5-jira-flink-40708")
+    const answer = [
+      `The PTF design is in https://${SITE}/wiki/spaces/FLINK/pages/65601/FLIP-440+User-defined+SQL+operators and the follow-up in ari:cloud:confluence:c1d2:page/65602.`,
+      `The event is https://${SITE}/browse/FLINK-40708; see also ari:cloud:jira:c1d2:issue/10042 and pageId=777.`,
+      "I used getConfluencePage and search to find them.",
+    ].join("\n")
+    const site = {
+      site: SITE,
+      pages: { "298781093": "65601", "406620840": "65602" },
+      issues: { "10042": "FLINK-25421" },
+      tools: ["getConfluencePage", "search"],
+    }
+    const result = JSON.parse(
+      python(
+        `import grade, rovo_load
+text = rovo_load.vendor_citations(sys.argv[2], json.loads(sys.argv[3]))
+gold = json.load(open(sys.argv[4]))
+print(json.dumps({"text": text, "cited": sorted(grade.citation_items(text, gold["citationForms"]))}))`,
+        answer,
+        JSON.stringify(site),
+        join(task, "tests", "gold.json"),
+      ),
+    )
+    expect(result.text).not.toContain(SITE)
+    expect(result.text).toContain(
+      "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=298781093",
+    )
+    // A camelCase tool name is blinded; `search` is also a word.
+    expect(result.text).toContain("I used [tool] and search")
+    expect(result.cited).toEqual([
+      "jira:FLINK-25421",
+      "jira:FLINK-40708",
+      // A page id that is no page of the site stays as the answer wrote it.
+      "wiki:298781093",
+      "wiki:406620840",
+      "wiki:777",
+    ])
+  })
+})
+
+describe("the runner of the arm tools-rovo", () => {
+  it("gives the agent the hosted server only through the MCP proxy, with no token, and a twin with no Jira and no Confluence", () => {
+    const store = smallStore()
+    const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-run-"))
+    const result = JSON.parse(
+      python(
+        `import os, run
+from pathlib import Path
+from types import SimpleNamespace
+config = json.load(open(run.BENCH / "arms.json"))
+twin = dict(config["twins"]["flink-v1"], store=sys.argv[2])
+arm = config["arms"]["tools-rovo"]
+args = SimpleNamespace(out=Path(sys.argv[3]), rovo={"auth": "Basic c2NvcGVkLXRva2Vu", "site": {}}, rovo_url=None)
+model = config["models"]["sonnet"]
+task = run.BENCH / "tasks" / "flink-v1" / "flink-t5-jira-flink-40708"
+job = run.job_config(args, config, twin, "tools-rovo", arm, model, task, "r1", Path("/corpus/view"))
+os.environ.update(ANTHROPIC_BASE_URL="https://example.invalid", ANTHROPIC_AUTH_TOKEN="model-key")
+env = run.harbor_env(args, config, twin, arm, model, "r1", None, Path("/corpus/view"))
+view = Path(env["STORE_TWIN_STORE"])
+print(json.dumps({
+  "job": job,
+  "env": {k: v for k, v in env.items() if k.startswith(("MCP_PROXY", "STORE_TWIN_STORE", "ATLASSIAN"))},
+  "view": sorted(p.name for p in view.iterdir()),
+  "preambles": [run.preamble(config, twin, config["arms"][name], name, run.task_repos(task)) for name in ("tools", "tools-rovo")],
+}))`,
+        store,
+        out,
+      ),
+    )
+    const { job, env, view, preambles } = result
+    expect(
+      job.environment.extra_docker_compose.map((f: string) =>
+        f.split("/").at(-1),
+      ),
+    ).toEqual([
+      "model-gateway.yaml",
+      "egress-sidecar.yaml",
+      "store-tools.yaml",
+      "mcp-proxy.yaml",
+      "rovo-tools.yaml",
+    ])
+    // The agent reaches the proxy, never an Atlassian host or the
+    // Atlassian alias of the twin.
+    expect(job.agents[0].extra_allowed_hosts).toEqual([
+      "ctxpipe-model-gateway",
+      "github-snapshot",
+      "lists-snapshot",
+      "ctxpipe-mcp-proxy",
+    ])
+    expect(job.agents[0].mcp_servers[1]).toEqual({
+      name: "atlassian",
+      transport: "streamable-http",
+      url: "http://ctxpipe-mcp-proxy/mcp",
+    })
+    expect(JSON.stringify(job)).not.toMatch(/c2NvcGVkLXRva2Vu|Basic/)
+    expect(env).toMatchObject({
+      MCP_PROXY_UPSTREAM: "https://mcp.atlassian.com/v2/mcp",
+      MCP_PROXY_KEY: "Basic c2NvcGVkLXRva2Vu",
+      MCP_PROXY_AUTH_HEADER: "Authorization",
+      MCP_PROXY_TOOLS: "*",
+      MCP_PROXY_OUT: join(out, "mcp", "r1"),
+    })
+    expect(env.STORE_TWIN_STORE).toBe(
+      join(dirname(store), "store-views", "github-mail"),
+    )
+    expect(view).toEqual(["github", "mail", "manifest.json"])
+    // The same words as the arm tools.
+    expect(preambles[1]).toBe(preambles[0])
+    // The open-source Atlassian server of the twin does not start.
+    const override = parse(readFileSync(join(BENCH, "rovo-tools.yaml"), "utf8"))
+    expect(override.services["ctxpipe-atlassian-mcp"].profiles).toHaveLength(1)
+  })
+})
+
+/** A trial of the arm tools-rovo in `out`: one Atlassian call with a tool error, and the answer of `facts`. */
+function rovoTrial(out: string, proxy: object) {
+  const trial = join(out, "jobs", "r1", "trial")
+  const events = [
+    { type: "system", subtype: "init", tools: ["mcp__atlassian__search"] },
+    {
+      type: "assistant",
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: "t1",
+            name: "mcp__atlassian__search",
+            input: { query: "PTF" },
+          },
+        ],
+      },
+    },
+    {
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t1",
+            is_error: true,
+            content: [{ type: "text", text: '{"code": "internal"}' }],
+          },
+        ],
+      },
+    },
+    { type: "result", subtype: "success", num_turns: 3, usage: {} },
+  ]
+  write(
+    join(trial, "agent", "claude-code.txt"),
+    events.map((e) => JSON.stringify(e)).join("\n"),
+  )
+  write(join(trial, "verifier", "reward.txt"), "0.1")
+  write(join(trial, "verifier", "facts.json"), {
+    needsPanel: true,
+    answer: `See https://${SITE}/wiki/spaces/FLINK/pages/65601/FLIP-440`,
+  })
+  write(join(trial, "result.json"), {})
+  write(join(out, "mcp", "r1", "calls.json"), proxy)
+  write(join(out, "sources", "r1", "calls.json"), {
+    statuses: { "200": 2 },
+  })
+}
+
+const recordRovoRun = (out: string) =>
+  JSON.parse(
+    python(
+      `import record
+from pathlib import Path
+seen = []
+# The judge panel calls models through bun: the test keeps the answer that it gets.
+record.panel_judgment = lambda task_dir, facts: (seen.append(facts["answer"]), {"reward": 0.6, "claims": [1], "citation": 0.5, "spentUsd": 0})[1]
+run = record.record_run(out=Path(sys.argv[2]), run_id="r1", model="sonnet", arm="tools-rovo", task="flink-t5-jira-flink-40708", trial=1, attempt=1, repos=12, cap_usd=1, mcp=False, started=0, ended=1, telemetry_env="production", task_dir=record.Path(sys.argv[3]), snapshot={}, sources=True, rovo={"site": "${SITE}", "pages": {"298781093": "65601"}})
+print(json.dumps({"run": {k: run[k] for k in ("score", "errorClass", "ownServiceErrors", "mcpErrors", "valid", "invalidReasons", "proxy")}, "seen": seen}))`,
+      out,
+      join(BENCH, "tasks", "flink-v1", "flink-t5-jira-flink-40708"),
+    ),
+  )
+
+describe("the recorder of the arm tools-rovo", () => {
+  it("keeps the errors of the hosted server in the record, not as own-service errors, and gives the judge the Apache forms", () => {
+    const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-record-"))
+    rovoTrial(out, { statuses: { "200": 4, "502": 1 }, timeouts: 1 })
+    const { run, seen } = recordRovoRun(out)
+    expect(run).toMatchObject({
+      score: 0.6,
+      errorClass: null,
+      ownServiceErrors: 0,
+      mcpErrors: { internal: 1 },
+      valid: true,
+      proxy: { statuses: { "502": 1 }, timeouts: 1 },
+    })
+    expect(seen).toEqual([
+      "See https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=298781093",
+    ])
+  })
+
+  it("marks a run invalid when the server refused the token", () => {
+    const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-record-"))
+    rovoTrial(out, { statuses: { "401": 2 } })
+    const { run } = recordRovoRun(out)
+    expect(run.errorClass).toBe("refused")
+    expect(run.valid).toBe(false)
+    expect(run.score).toBeNull()
+  })
+})
+
+/** Runs the script of mcp-proxy.yaml on a free port, against a node:http stand-in of the MCP server; `body` gets a function that posts one JSON-RPC message. */
+async function withProxy(
+  env: Record<string, string>,
+  body: (
+    post: (
+      message: object,
+      headers?: Record<string, string>,
+    ) => Promise<number>,
+    seen: { url: string; headers: Record<string, unknown> }[],
+  ) => Promise<void>,
+) {
+  const seen: { url: string; headers: Record<string, unknown> }[] = []
+  const upstream = createServer((request, response) => {
+    seen.push({ url: request.url ?? "", headers: request.headers })
+    request.resume()
+    request.on("end", () => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }))
+    })
+  })
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve))
+  const port = await new Promise<number>((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port: free } = probe.address() as AddressInfo
+      probe.close(() => resolve(free))
+    })
+  })
+  const out = mkdtempSync(join(tmpdir(), "orgbench-proxy-"))
+  const compose = parse(readFileSync(join(BENCH, "mcp-proxy.yaml"), "utf8"))
+  const script: string = compose.configs["mcp-proxy"].content
+  const file = join(out, "proxy.py")
+  writeFileSync(
+    file,
+    script
+      .replaceAll('"/out/', `"${out}/`)
+      .replace('(("", 80)', `(("127.0.0.1", ${port})`),
+  )
+  const { port: upstreamPort } = upstream.address() as AddressInfo
+  const proxy = spawn("python3", ["-u", file], {
+    env: {
+      PATH: process.env.PATH,
+      PROXY_UPSTREAM: `http://127.0.0.1:${upstreamPort}/v2/mcp`,
+      PROXY_CONVERSATION_ID: "r1",
+      PROXY_MAX_TOOL_CALLS: "120",
+      ...env,
+    },
+    stdio: "ignore",
+  })
+  const post = async (
+    message: object,
+    headers: Record<string, string> = {},
+  ) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify(message),
+        })
+        await response.text()
+        return response.status
+      } catch (error) {
+        if (attempt > 50) throw error
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+    }
+  }
+  try {
+    await body(post, seen)
+  } finally {
+    proxy.kill()
+    upstream.close()
+  }
+}
+
+describe("the MCP proxy", () => {
+  const call = (name: string) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name, arguments: {} },
+  })
+
+  it("sends the token of the arm tools-rovo as Authorization, never the credential of the client, and allows each tool", async () => {
+    await withProxy(
+      {
+        PROXY_KEY: "Basic c2NvcGVkLXRva2Vu",
+        PROXY_AUTH_HEADER: "Authorization",
+        PROXY_TOOLS: "*",
+      },
+      async (post, seen) => {
+        expect(
+          await post(call("getConfluencePage"), {
+            authorization: "Bearer from-the-agent",
+          }),
+        ).toBe(200)
+        expect(seen).toHaveLength(1)
+        expect(seen[0]?.url).toBe("/v2/mcp")
+        expect(seen[0]?.headers.authorization).toBe("Basic c2NvcGVkLXRva2Vu")
+        expect(seen[0]?.headers["x-api-key"]).toBeUndefined()
+      },
+    )
+  })
+
+  it("sends the bench key of the CTX arm as x-api-key, and refuses a tool that arms.json does not list", async () => {
+    await withProxy(
+      {
+        PROXY_KEY: "bench-key",
+        PROXY_AUTH_HEADER: "x-api-key",
+        PROXY_TOOLS: "search_knowledge,read_file",
+      },
+      async (post, seen) => {
+        expect(await post(call("search_knowledge"))).toBe(200)
+        expect(await post(call("delete_everything"))).toBe(403)
+        expect(seen).toHaveLength(1)
+        expect(seen[0]?.headers["x-api-key"]).toBe("bench-key")
+      },
+    )
+  })
+})
+
+describe("the probe of the hosted server", () => {
+  /** A stand-in of the MCP server: a session, two pages of tools, and a search that finds `hits`. */
+  async function probe(hits: string) {
+    const store = smallStore()
+    const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-probe-"))
+    write(join(out, "site.json"), {
+      site: SITE,
+      cloudId: "c1d2",
+      pages: { "9002": "65602" },
+    })
+    const envFile = join(out, "rovo.env")
+    write(
+      envFile,
+      `ATLASSIAN_SITE=${SITE}\nATLASSIAN_EMAIL=ada@example.com\nROVO_MCP_API_TOKEN='scoped-token'\n`,
+    )
+    const calls: string[] = []
+    const server = createServer((request, response) => {
+      let text = ""
+      request.on("data", (chunk) => {
+        text += chunk
+      })
+      request.on("end", () => {
+        const message = JSON.parse(text)
+        const auth = request.headers.authorization
+        calls.push(
+          `${message.method} ${request.headers["mcp-session-id"] ?? "-"} ${auth === `Basic ${Buffer.from("ada@example.com:scoped-token").toString("base64")}`}`,
+        )
+        if (message.id === undefined) {
+          response.writeHead(202)
+          response.end()
+          return
+        }
+        const results: Record<string, object> = {
+          initialize: { serverInfo: { name: "stand-in" }, capabilities: {} },
+          "tools/list": message.params?.cursor
+            ? { tools: [{ name: "getConfluencePage" }] }
+            : {
+                tools: [
+                  {
+                    name: "search",
+                    inputSchema: {
+                      type: "object",
+                      properties: {
+                        cloudId: { type: "string" },
+                        query: { type: "string" },
+                      },
+                      required: ["cloudId", "query"],
+                    },
+                  },
+                ],
+                nextCursor: "2",
+              },
+          "tools/call": {
+            content: [
+              {
+                type: "text",
+                text: `${message.params?.arguments?.cloudId} ${message.params?.arguments?.query}: ${hits}`,
+              },
+            ],
+          },
+        }
+        // The server answers in server-sent events, and names the session.
+        response.writeHead(200, {
+          "content-type": "text/event-stream",
+          "mcp-session-id": "s1",
+        })
+        response.end(
+          `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: results[message.method] })}\n\n`,
+        )
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const { port } = server.address() as AddressInfo
+    try {
+      const { stdout, exitCode } = await promisify(execFile)(
+        "python3",
+        [
+          join(BENCH, "rovo_load.py"),
+          "probe",
+          "--store",
+          store,
+          "--out",
+          out,
+          "--env",
+          envFile,
+          "--url",
+          `http://127.0.0.1:${port}/v2/mcp`,
+          "--page",
+          "9002",
+          "--issue",
+          "FLINK-1",
+        ],
+        { encoding: "utf8" },
+      ).then(
+        ({ stdout }) => ({ stdout, exitCode: 0 }),
+        (error: { stdout: string; code: number }) => ({
+          stdout: error.stdout,
+          exitCode: error.code,
+        }),
+      )
+      const site = JSON.parse(readFileSync(join(out, "site.json"), "utf8"))
+      return { stdout, exitCode, calls, tools: site.tools }
+    } finally {
+      server.close()
+    }
+  }
+
+  it("finds a known page and a known issue when the index is ready", async () => {
+    const result = await probe("page 65602 and FLINK-1")
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain("search finds issue FLINK-1: yes")
+    expect(result.tools).toEqual(["getConfluencePage", "search"])
+    expect(result.calls).toEqual([
+      "initialize - true",
+      "notifications/initialized s1 true",
+      "tools/list s1 true",
+      "tools/list s1 true",
+      "tools/call s1 true",
+      "tools/call s1 true",
+    ])
+  })
+
+  it("fails when search does not find them yet", async () => {
+    const result = await probe("nothing")
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain("search finds page 'FLIP-1: Design': no")
+  })
+})
+
+describe("the plan of the load", () => {
+  it("counts the records and finds none after T", () => {
+    const store = smallStore()
+    const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-plan-"))
+    python(
+      "import rovo_load; rovo_load.main(['plan', '--store', sys.argv[2], '--out', sys.argv[3]])",
+      store,
+      out,
+    )
+    expect(readdirSync(out)).toEqual(["plan.json"])
+    const plan = JSON.parse(readFileSync(join(out, "plan.json"), "utf8"))
+    expect(plan).toMatchObject({
+      recordsAfterT: 0,
+      jira: {
+        issues: 3,
+        linksInStore: 1,
+        linkSidesOutsideStore: 1,
+        subtasksWithParentOutsideStore: 1,
+        textsSplit: 1,
+      },
+      confluence: { pages: 2, jiraMacros: 1 },
+    })
+  })
+})

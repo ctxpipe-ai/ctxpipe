@@ -1,0 +1,14 @@
+# The arm tools-rovo (CTX-2075; README.md, "The arm tools-rovo"). run.py adds
+# this file after store-tools.yaml and mcp-proxy.yaml.
+#
+# Jira and Confluence come from Atlassian's hosted Rovo MCP server, over a
+# Cloud site with the Jira issues and the Confluence pages of the store. The
+# MCP proxy holds the token and reaches only that server. The store twin
+# serves only GitHub and the list archive: run.py mounts a view of the store
+# with no jira/ and no confluence/, so the twin answers 404 under /jira and
+# /confluence. The open-source Atlassian MCP server of store-tools.yaml does
+# not start: a service with a profile starts only when a command names the
+# profile, and Harbor names none.
+services:
+  ctxpipe-atlassian-mcp:
+    profiles: [arm-tools-only]

@@ -25,6 +25,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from rovo_load import vendor_citations
+
 # The provenance of a hit or a file of the MCP tools: `served: {branch, sha}`
 # as JSON, or the same keys as indented text.
 SERVED = re.compile(r'served"?\s*:\s*\{?\s*"?branch"?\s*:\s*"?([^\s",}]+)"?\s*,?\s*"?sha"?\s*:\s*"?([0-9a-f]{40})')
@@ -296,7 +298,11 @@ def refused_input(text):
 
 def result_code(block):
     """The error code of an MCP error result: the code of a tool error, or `schema` for bad arguments."""
-    text = result_text(block)
+    return error_code(result_text(block))
+
+
+def error_code(text):
+    """The error code of the text of an MCP error result (`result_code`)."""
     # The MCP SDK refuses bad arguments before the tool runs: no span, only this text.
     if refused_input(text):
         return "schema"
@@ -599,7 +605,8 @@ def server_refusal(proxy, mcp_calls):
     return None
 
 
-def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False):
+def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None):
+    """The record of one run. `rovo` is the site of the arm tools-rovo (site.json of rovo_load.py), else None."""
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
     result, tools, mcp_errors, served, calls, init_tools, empty = transcript(trial_dir / "agent" / "claude-code.txt")
@@ -607,7 +614,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
     gateway = read_json(out / "gateway" / run_id / "spend.json")
-    proxy = read_json(out / "mcp" / run_id / "calls.json") if mcp else {}
+    proxy = read_json(out / "mcp" / run_id / "calls.json") if mcp or rovo else {}
     # The arm tools: the requests that the source twin answered (source_twin.py).
     twin = read_json(out / "sources" / run_id / "calls.json") if sources else {}
     # Each tool call that the server answered has a span, except a call with
@@ -618,13 +625,17 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         server = server_spans(run_id, env=telemetry_env, started=started, ended=ended, expected_calls=expected_spans)
     statuses = proxy.get("statuses", {})
     mcp_calls = sum(n for name, n in tools.items() if name.startswith("mcp__"))
-    refusal = server_refusal(proxy, mcp_calls) if mcp else None
+    refusal = server_refusal(proxy, mcp_calls) if mcp or rovo else None
+    # The hosted Atlassian server of the arm tools-rovo is the vendor's, as a
+    # Cloud team gets it: its 5xx, timeouts and tool errors stay in the record
+    # (`proxy`, `mcpErrors`), but they are no error of the arm's own service.
+    vendor = rovo is not None
+    own_codes = [error_code(c["result"]) for c in calls if c["error"] and c["name"].startswith("mcp__") and not c["name"].startswith("mcp__atlassian__")] if vendor else mcp_errors
     own_service = (
-        sum(n for code, n in statuses.items() if code.startswith("5"))
+        (0 if vendor else sum(n for code, n in statuses.items() if code.startswith("5")) + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0))
         # A 5xx of the source twin is an error of the arm's own service too (decision 7).
         + sum(n for code, n in (twin.get("statuses") or {}).items() if code.startswith("5"))
-        + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0)
-        + sum(code in OWN_SERVICE_CODES for code in mcp_errors)
+        + sum(code in OWN_SERVICE_CODES for code in own_codes)
     )
     error = exception or (None if result else "no result event") or (None if reward_path.is_file() else "no reward")
     # The arm's own service errors count as failures; model API errors and
@@ -652,6 +663,10 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     # An own-service error fails the run whatever the answer says, and a
     # refused run counts in no report, so neither needs a judgment.
     if raw is not None and error_class not in ("own-service", "refused") and facts.get("needsPanel"):
+        if rovo:
+            # The Cloud site gives new page ids: the grader and the judge read
+            # the answer with the Apache forms of each record (rovo_load.py).
+            facts = {**facts, "answer": vendor_citations(facts.get("answer", ""), rovo)}
         panel = panel_judgment(task_dir, facts)
         if panel.get("reward") is None:
             # The judge is no part of the arm: a failed judgment runs again.
