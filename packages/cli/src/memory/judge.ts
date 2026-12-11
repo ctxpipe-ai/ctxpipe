@@ -264,9 +264,11 @@ function readText(path: string): string {
  * True when the Codex user config can change the route of a session away
  * from its provider: a key that selects a profile, an address or a login
  * before the first table (a table such as `[profiles.fast]` applies only when
- * a profile selects it), or a table or dotted key of the built-in
- * `model_providers.openai`. The provider of a session and its table come
- * from the rollout and `codexProviderTable`.
+ * a profile selects it), a table or dotted key of the built-in
+ * `model_providers.openai`, or a provider written in another form than a
+ * `[model_providers.<id>]` table (an inline table, or a key of a bare
+ * `[model_providers]` table), which can also hold `openai`. The provider of
+ * a session and its table come from the rollout and `codexProviderTable`.
  */
 function codexUserConfigChangesRoute(text: string): boolean {
   const top = text.split(/^\s*\[/m)[0] ?? ""
@@ -275,7 +277,9 @@ function codexUserConfigChangesRoute(text: string): boolean {
   )
   return (
     new RegExp(`^\\s*["']?(?:${keys.join("|")})\\b`, "m").test(top) ||
-    /^\s*\[*\s*["']?model_providers["']?\s*\.\s*["']?openai\b/m.test(text)
+    /^\s*\[*\s*["']?model_providers["']?\s*\.\s*["']?openai\b/m.test(text) ||
+    /^\s*["']?model_providers["']?\s*=/m.test(text) ||
+    /^\s*\[\s*["']?model_providers["']?\s*\]/m.test(text)
   )
 }
 
@@ -339,15 +343,16 @@ function codexProviderTable(text: string, id: string): string[] | null {
     if (table !== prefix && !table.startsWith(`${prefix}.`)) continue
     const pair = /^([\w-]+)\s*=\s*(.+)$/.exec(line)
     const value = pair?.[2] ?? ""
-    // The key of the main table, or the name of a subtable such as `http_headers`.
+    // The key of the main table, or the name of a subtable such as `env_http_headers`.
     const key = table === prefix ? pair?.[1] : table.slice(prefix.length + 1)
     const count = (c: string) => value.split(c).length - 1
     if (
       !pair ||
       !CODEX_PROVIDER_TABLE_KEYS.includes(key ?? "") ||
-      // An address with a login or a query can hold a secret.
+      // An address with a login or a query can hold a secret. A TOML escape
+      // could hide one, so a value with an escape keeps the cues too.
       (key === "base_url" && /[@?]/.test(value)) ||
-      /"""|'''|#/.test(value) ||
+      /"""|'''|#|\\/.test(value) ||
       count("[") !== count("]") ||
       count("{") !== count("}")
     )

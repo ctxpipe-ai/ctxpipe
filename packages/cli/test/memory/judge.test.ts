@@ -1126,6 +1126,7 @@ describe("memory/judge Codex", () => {
       // A value that can hold a secret would go on the command line.
       'base_url = "https://a.example"\nhttp_headers = { Authorization = "Bearer s" }',
       'base_url = "https://a.example/v1?api-key=s"',
+      'base_url = "https://a.example/v1\\u003Fapi-key=s"',
     ]) {
       writeFileSync(
         join(t.codexHome, "config.toml"),
@@ -1142,11 +1143,15 @@ describe("memory/judge Codex", () => {
       'openai_base_url = "https://proxy.example"\n',
     )
     expect(observe()).toEqual(cues)
-    writeFileSync(
-      join(t.codexHome, "config.toml"),
+    // An override of the built-in provider, in each form of TOML.
+    for (const config of [
       '[model_providers.openai]\nbase_url = "https://proxy.example"\n',
-    )
-    expect(observe()).toEqual(cues)
+      '[model_providers]\nopenai = { base_url = "https://proxy.example" }\n',
+      'model_providers = { openai = { base_url = "https://proxy.example" } }\n',
+    ]) {
+      writeFileSync(join(t.codexHome, "config.toml"), config)
+      expect(observe()).toEqual(cues)
+    }
     writeFileSync(
       join(t.codexHome, "config.toml"),
       'model = "gpt-6-sol"\n[profiles.fast]\nmodel_provider = "azure"\n[model_providers.azure]\nname = "Azure"\n',
