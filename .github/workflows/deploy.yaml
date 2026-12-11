@@ -79,9 +79,9 @@ jobs:
   # Each image that the plan selects builds natively on an amd64 runner and on
   # an arm64 runner (GitHub-hosted, free for a public repository). QEMU is too
   # slow for the codesearch toolchain. Each build pushes its image by digest
-  # only. The publish_images job then joins the two
-  # digests in one manifest list with the tags <sha> and latest. The AWS hosts
-  # (Graviton) pull the linux/arm64 image. Self-hosters can run either.
+  # only. The publish_images job then joins the two digests in one manifest
+  # list with the tags <sha> and latest. The AWS hosts (Graviton) pull the
+  # linux/arm64 image. Self-hosters can run either.
   build_images_amd64:
     timeout-minutes: 45
     name: Build image (${{ matrix.image }}, amd64)
@@ -111,9 +111,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # One layer cache for each image and architecture, in the public GHCR
-      # package of the CI caches (see the layer-cache job of ci.yaml). Only
-      # this workflow writes the `deploy-` tags, and it runs only on main.
+      # The layer cache is in the public GHCR package of the CI caches (see
+      # the layer-cache job of ci.yaml). An arm64 build reads the tag that the
+      # layer-cache job writes on main, and writes no cache. An amd64 build
+      # reads and writes its own `deploy-<image>-amd64` tag: no other job
+      # caches amd64. GHCR does not limit a tag to one workflow: each job of
+      # this repository with `packages: write` can write any tag of the
+      # package. This workflow runs only on main.
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -123,8 +127,8 @@ jobs:
           target: ${{ matrix.target }}
           platforms: linux/${{ env.ARCH }}
           outputs: type=image,name=ghcr.io/ctxpipe-ai/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:deploy-${{ matrix.image }}-${{ env.ARCH }}
-          cache-to: type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:deploy-${{ matrix.image }}-${{ env.ARCH }},mode=max,ignore-error=true
+          cache-from: type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:${{ env.ARCH == 'amd64' && format('deploy-{0}-amd64', matrix.image) || startsWith(matrix.image, 'chat-sandbox') && 'chat-sandbox-arm64' || format('production-{0}', matrix.image) }}
+          cache-to: ${{ env.ARCH == 'amd64' && format('type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:deploy-{0}-amd64,mode=max,ignore-error=true', matrix.image) || '' }}
 
       - name: Record the digest
         env:

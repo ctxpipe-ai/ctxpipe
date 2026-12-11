@@ -5,13 +5,12 @@ name: Main caches
 # saves the pnpm store on main. A pull request run restores a cache of main,
 # but not a cache of another pull request. The job uses the keys of the pull
 # request jobs, so a pull request job restores the store and does not save
-# its own copy. setup-node keys the
-# pnpm store by the OS, the architecture and the lockfile hash, so a push
-# that changes the lockfile starts this workflow. A push that changes the
-# Node version also starts it, so that the store holds the key of the PR
-# jobs after a toolchain change. The nightly jobs of ci.yaml
-# also save the store when they miss it. When the key is already in the
-# cache, setup-node saves nothing.
+# its own copy. setup-node keys the pnpm store by the OS, the architecture
+# and the lockfile hash, so a push that changes the lockfile starts this
+# workflow. A push that changes the Node version also starts it, so that the
+# store holds the key of the PR jobs after a toolchain change. The nightly
+# jobs of ci.yaml also save the store when they miss it. When the key is
+# already in the cache, setup-node saves nothing.
 #
 # The job also restores or builds the file converter
 # (.github/actions/converter), keyed by the files of the converter. Without

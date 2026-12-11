@@ -116,6 +116,14 @@ const allJobs = readdirSync(directory)
     ])
   })
 
+test("no job uses a Blacksmith action", () => {
+  // Each job runs on a GitHub-hosted runner (ADR-065), and a Blacksmith
+  // action (checkout, builder, sticky disk) needs a Blacksmith runner.
+  for (const [name, job] of allJobs)
+    for (const step of job.steps ?? [])
+      assert.doesNotMatch(step.uses ?? "", /^useblacksmith\//, name)
+})
+
 test("the toolchain record and the git lanes use the pinned git", () => {
   // The Merge gate manifest job records git (major and minor) for every key.
   // An update of the runner image can change its git version, so the
