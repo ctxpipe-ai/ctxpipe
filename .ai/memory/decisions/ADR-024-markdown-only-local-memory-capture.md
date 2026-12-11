@@ -4,7 +4,7 @@
 
 **Supersedes:** [ADR-021](ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md)
 
-**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest.
+**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest. The 2026-12-12 capture-event amendment below (CTX-1849): each host adapter writes one capture event, each host vendor has its own runner with no tools, and `memory capture note` is the floor for each agent.
 
 ## Context
 
@@ -206,6 +206,35 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
 **Consequences.** A person or an agent sees in `memory doctor` why a session does not use the judge. No process of a judge's call stays after the call.
 
+## Amendment 2026-12-12: one capture event for each agent, a runner for each host vendor, and a floor with no hook ([CTX-1849](https://linear.app/ctxpipe/issue/CTX-1849))
+
+**Context.** The CTO set these requirements on 2026-12-12. The memory tool works in each popular coding agent, and it depends on no one vendor. A person who uses a popular agent (Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, OpenCode and the like) sets up nothing: no API key, no endpoint and no config. The model calls of the judge use the person's own subscription through that agent, never API token billing. ctxpipe hosts no judge. Until now, the judge read the transcripts of Claude Code and Codex, with one reader for each format, and the other hosts used the cues. A check of ten agents on 2026-12-12 found these facts:
+
+- Most hosts give the agent's last reply in a hook that runs after the reply: Claude Code and Codex (`Stop`, `last_assistant_message`), Cursor (`afterAgentResponse`, `text`), Gemini CLI (`AfterAgent`, `prompt_response`), Devin (`Stop`, `last_assistant_message`) and Cline (`TaskComplete`). OpenCode gives it through its plugin client. GitHub Copilot gives only the path of a transcript, and the format of that transcript has no documentation.
+- Only `claude -p` and `codex exec` have a proven call with no tools. The headless CLIs of Cursor, GitHub Copilot, OpenCode, Devin and Cline can turn off their tools only in part.
+- Cursor, Devin and GitHub Copilot also run the Claude Code hooks of `.claude/settings.json`. Thus a hook that `memory init` installs for Claude Code can run in a session of another vendor.
+- OpenCode 2.x has a new plugin API. The plugin of `memory init` uses the OpenCode 1.x event `chat.message`, which OpenCode 2.x does not run. Thus capture records nothing on OpenCode 2.x.
+
+**Decision.**
+
+1. **The capture event.** Each host adapter writes one event for each message of the person. The event has the session id, the host, the message, the end of the agent's last reply before the message (this can be empty), and the session task (the first message of the person in the session). The adapter applies the machine-text filter and the redaction before it writes the event. The judge reads only these events. It reads no host transcript. The prompt hook starts the judge, and the judge judges in batches, as in the amendment of 2026-12-06. This replaces item 2 of the amendment of 2026-12-06 and the transcript of item 1 of the amendment of 2026-12-11.
+2. **The agent's reply.** The adapter takes the reply from the hook that the host runs after the agent's reply (the list in Context). That hook only records the reply for the next event of its session. It prints nothing that continues or blocks a turn, so item 1 of the Stop amendment of 2026-12-01 stays. This replaces the text "Each host hooks only its prompt event" in Consequences. A host that gives no reply in a hook writes an empty reply. The adapter reads no transcript format that has no documentation.
+3. **A private event log.** The events of a session go to a folder of the person under `~/.cache/ctxpipe`, not to the inbox of the repository. Only the candidates of the judge go to the inbox. An agent in the checkout can write the repository, but a sandboxed session cannot write that folder. A forged event in the repository could make a "rule of the person" that the person did not write. The same reason rejected one judge for all the sessions of an inbox (see Alternatives considered).
+4. **The host of a hook.** The adapter finds the host from the hook payload and the environment of the hook, not only from the `--host` flag of the command. A Claude Code hook that runs in Cursor, Devin, GitHub Copilot or Gemini CLI acts as the adapter of that host. When that host has its own capture hook, the copy does nothing, so that capture does not record the same prompt two times. A hook never starts the judge of another vendor for a session.
+5. **A runner for each vendor.** A runner calls the model through the headless CLI of an agent, with the person's own login and subscription. A session uses only the runner of the vendor of its own host. The rule of the amendment of 2026-12-06 stays: the person's text goes only to the vendor that already has the session.
+   - A runner ships only when its live canary passes on the installed version of the CLI. The canary plants a secret and an injection. It shows that the request has no tools and that the call reads no file. A runner that cannot pass the canary does not ship.
+   - Today the runners are `claude -p` and `codex exec`.
+   - A session of a host with no proven runner uses the cues, and `memory doctor` names the reason.
+   - ctxpipe hosts no judge. The kit asks for no API key, no endpoint and no config.
+6. **The floor: `memory capture note`.** The memory block of the kit's `AGENTS.md` tells the agent to run `memory capture note "<the exact words of the person>"` when the person states a lasting rule or preference. This works in each agent with no hook, and it uses the model of the session.
+   - When the session has a prompt hook, the quote of the note must be in a recorded message of the person in that session. If it is not, capture records no candidate.
+   - When the host has no prompt hook, capture cannot check the quote. Then the candidate is `unchecked`. The digest can promote an unchecked candidate only as a `repo` line, which goes through the review of a pull request.
+   - An unchecked candidate never goes to the user instructions file of the person. That file applies to every project and gets no review, so an agent with injected text could write a rule in the name of the person into it.
+7. **The review line.** When candidates wait, the session-start hook of a host adds one line of context: "N memory candidates wait: run `memory capture digest`". This hook never blocks a session and never continues a turn. On a host with no session-start hook, the memory block of `AGENTS.md` gives the same instruction. The kit installs no scheduler. The digest schedule of this repository in Paseo is our own setup only.
+8. **OpenCode 2.x.** The OpenCode adapter uses the plugin API of OpenCode 2.x.
+
+**Consequences.** The judge gets the same input from each host. A new host needs only an adapter, and a runner when its CLI can make a call with no tools. The transcript readers of Claude Code and Codex go away. Claude Code and Codex get a second hook after the agent's reply, which starts one short process for each turn. A host with no proven runner (today Cursor, GitHub Copilot, OpenCode, Gemini CLI, Devin and Cline) uses the cues and the floor until a canary proves its runner. An unchecked note gets into the repository only through a pull request with a review.
+
 ## Alternatives considered
 
 - Keep hybrid search runtime — rejected (split brain, ops cost, weaker Git review story).
@@ -218,3 +247,6 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 - The Codex call loads the user config and turns off its MCP servers, hooks and `notify` program — rejected (2026-12-11): each new config key that adds a tool or runs a program needs its own switch. The call takes only the provider table of the session, with an allowlist of its keys.
 - A sandbox whose only readable folder holds the input, with the tools on — not needed (2026-12-11): the call with no tools passed the live canary.
 - The person reviews each candidate — rejected (2026-12-06): almost no candidate was promoted that way. An agent decides from the ADRs and the person's earlier answers.
+- A judge that ctxpipe hosts, or a judge on an API key — rejected (2026-12-12): a person of a popular agent sets up nothing, and the model calls use the person's own subscription.
+- A transcript reader for each host — rejected (2026-12-12): each host has its own format, some formats have no documentation, and most hosts give the agent's reply in a hook.
+- The event log in the inbox of the repository — rejected (2026-12-12): an agent in the checkout can write it.
