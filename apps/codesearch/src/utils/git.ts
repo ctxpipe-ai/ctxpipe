@@ -7,6 +7,7 @@ import {
   plainGitRemoteFault,
   withGitConfig,
 } from "../../../../shared/plain-git.js"
+import { spawnBroker } from "./brokerSpawn.js"
 
 function isGitHubUrl(gitUrl: string): boolean {
   if (gitUrl.startsWith("git@github.com:")) return true
@@ -67,6 +68,11 @@ export type GitRemote = {
   /** The whole environment of the command: never merge it over `process.env`. */
   env: Record<string, string>
   limits?: PlainGitLimits
+  /**
+   * Aborts when the caller of the command is gone: codesearch then kills git
+   * and its helpers (CTX-1985).
+   */
+  signal?: AbortSignal
 }
 
 /** The limits of one git network command on a plain git remote. */
@@ -239,4 +245,75 @@ export function brokerGitEnv(input: {
     ],
     ["protocol.https.allow", "always"],
   ])
+}
+
+/**
+ * Runs a git command and gives its output and exit code. With `limits` (a
+ * plain git remote) or a `signal`, git and its helpers run in a process group
+ * of their own, and the kill at the time limit or at the abort stops each of
+ * them. Each file that git writes stays below `limits.maxFileBytes`. Throws
+ * at the time limit and at the abort.
+ */
+export async function runGitProcess(
+  cmd: string[],
+  options: {
+    cwd?: string
+    env?: Record<string, string | undefined>
+    limits?: PlainGitLimits
+    signal?: AbortSignal
+  },
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const { limits, signal } = options
+  signal?.throwIfAborted()
+  // `ulimit -f` counts 512-byte blocks; `exec` leaves one process. Git then
+  // dies of SIGXFSZ.
+  const subprocess = spawnBroker(
+    limits
+      ? [
+          "sh",
+          "-c",
+          'ulimit -f "$0" && exec "$@"',
+          String(Math.ceil(limits.maxFileBytes / 512)),
+          ...cmd,
+        ]
+      : cmd,
+    {
+      cwd: options.cwd,
+      env: options.env,
+      stdout: "pipe",
+      stderr: "pipe",
+      detached: limits !== undefined || signal !== undefined,
+    },
+  )
+  const kill = () => {
+    try {
+      process.kill(-subprocess.pid, "SIGKILL")
+    } catch {
+      subprocess.kill("SIGKILL")
+    }
+  }
+  let timedOut = false
+  const killTimer = limits
+    ? setTimeout(() => {
+        timedOut = true
+        kill()
+      }, limits.timeoutMs)
+    : undefined
+  signal?.addEventListener("abort", kill, { once: true })
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(subprocess.stdout).text(),
+      new Response(subprocess.stderr).text(),
+      subprocess.exited,
+    ])
+    signal?.throwIfAborted()
+    if (timedOut)
+      throw new Error(
+        `${cmd[0]} ${cmd[1] ?? ""} did not finish in ${limits?.timeoutMs} ms, so it was stopped`,
+      )
+    return { stdout, stderr, exitCode }
+  } finally {
+    if (killTimer !== undefined) clearTimeout(killTimer)
+    signal?.removeEventListener("abort", kill)
+  }
 }

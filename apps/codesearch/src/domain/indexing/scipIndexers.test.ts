@@ -714,6 +714,84 @@ describe("runScipIndexer", () => {
     }
   })
 
+  // scip-ruby 0.4.7 crashes on some valid Ruby code (a bad_alloc while it
+  // formats a type error, or a segmentation fault): the gap is visible, and
+  // the SCIP alert does not count it as a failure.
+  it.each([
+    ["SIGSEGV", 139],
+    ["SIGABRT", 134],
+  ])(
+    "skips scip-ruby that ends on %s with an empty shard and a gap",
+    async (_, exitCode) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      const shardPath = join(directory, "shards", "ruby.scip")
+      writeFiles(checkoutPath, { "app.rb": "class App\nend\n" })
+      vi.stubGlobal("Bun", {
+        spawn: vi.fn(() => fakeSubprocess(Promise.resolve(exitCode))),
+      })
+      const record: ScipRunRecord = {}
+
+      try {
+        const result = await withScipRunRecord(record, () =>
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId: "ruby",
+            checkoutPath,
+            shardPath,
+          }),
+        )
+
+        const text =
+          "Ruby code intelligence is missing. scip-ruby stopped with a crash on the code of the repository."
+        expect(result).toEqual({ issue: text, skipped: "indexer_crashed" })
+        expect(record).toEqual({
+          issue: { kind: "missing", gap: "indexer_crashed" },
+          skips: { indexer_crashed: 1 },
+        })
+        expect(
+          scipIssueText("ruby", { kind: "missing", gap: "indexer_crashed" }),
+        ).toBe(text)
+        expect(readFileSync(shardPath).length).toBeGreaterThan(0)
+        expect(decodeScipIndex(readFileSync(shardPath)).documents).toEqual([])
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each([
+    ["a crash of another indexer", "debian", 139, "failed with exit code 139"],
+    [
+      "a SIGKILL of scip-ruby",
+      "ruby",
+      137,
+      "Codebase didn't fit available memory",
+    ],
+  ] as const)("keeps %s a failure", async (_, indexerId, exitCode, message) => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    writeFiles(checkoutPath, { "app.rb": "class App\nend\n" })
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn(() => fakeSubprocess(Promise.resolve(exitCode))),
+    })
+
+    try {
+      await expect(
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId,
+          checkoutPath,
+          shardPath: join(directory, "shards", `${indexerId}.scip`),
+        }),
+      ).rejects.toThrow(message)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it.each([
     ["ruby with no shard", "ruby", false],
     ["another indexer", "debian", true],

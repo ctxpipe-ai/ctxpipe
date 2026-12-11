@@ -58,7 +58,6 @@ const EXACT_FILE_MARKERS: ReadonlyArray<{
   { name: "Cargo.toml", indexer: "rust" },
   { name: "compile_commands.json", indexer: "clang" },
   { name: "CMakeLists.txt", indexer: "clang" },
-  { name: "Gemfile", indexer: "ruby" },
   { name: "pubspec.yaml", indexer: "dart" },
   { name: "composer.json", indexer: "php" },
 ]
@@ -67,7 +66,10 @@ const EXTENSION_MARKERS: ReadonlyArray<{
   extension: string
   indexer: ScipIndexerId
 }> = [
-  { extension: ".gemspec", indexer: "ruby" },
+  // scip-ruby (Sorbet) reads only .rb and .rbi files. A Gemfile, a gemspec
+  // or a rake file with no such file makes it exit 1.
+  { extension: ".rb", indexer: "ruby" },
+  { extension: ".rbi", indexer: "ruby" },
   { extension: ".csproj", indexer: "dotnet" },
   { extension: ".sln", indexer: "dotnet" },
   { extension: ".vbproj", indexer: "dotnet" },

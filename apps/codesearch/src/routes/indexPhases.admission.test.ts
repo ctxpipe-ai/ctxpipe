@@ -36,6 +36,7 @@ vi.mock("../observability/logger.js", () => ({
   flushWorkflowLog: vi.fn(),
 }))
 
+import { resetDetachedRunsForTests } from "./detachedRuns.js"
 import { registerIndexPhaseRoutes } from "./indexPhases.js"
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -84,6 +85,28 @@ async function postClone(
   })
 }
 
+/** The clone POST of a backend that reads the clone back. */
+async function postCloneAsync(
+  app: ReturnType<typeof createTestApp>,
+  repoId: string,
+) {
+  return app.request(`/${repoId}/index/clone-checkout`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Prefer: "respond-async" },
+    body: JSON.stringify({ targetHash: "a".repeat(40) }),
+  })
+}
+
+async function readClone(
+  app: ReturnType<typeof createTestApp>,
+  repoId: string,
+) {
+  const response = await app.request(
+    `/${repoId}/index/clone-checkout?targetHash=${"a".repeat(40)}`,
+  )
+  return response.json()
+}
+
 async function postMerge(
   app: ReturnType<typeof createTestApp>,
   repoId: string,
@@ -97,6 +120,7 @@ async function postMerge(
 
 describe("index phase pipeline admission", () => {
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllEnvs()
     resetIndexPipelineAdmissionForTests()
   })
@@ -104,6 +128,7 @@ describe("index phase pipeline admission", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetIndexPipelineAdmissionForTests()
+    resetDetachedRunsForTests()
     getAccessibleRepositoryMock.mockImplementation(
       async (_db, repoId: string) => repo(repoId),
     )
@@ -193,6 +218,119 @@ describe("index phase pipeline admission", () => {
     })
     expect((await postClone(app, "repo_bbbbbb")).status).toBe(429)
     expect((await postMerge(app, "repo_aaaaaa")).status).toBe(200)
+    expect((await postClone(app, "repo_bbbbbb")).status).toBe(200)
+  })
+
+  // A clone of a large repository takes minutes, and its caller can go away
+  // (CTX-1985): the clone must then stop and free the slot.
+  describe("a clone that the backend reads back", () => {
+    /** A clone that runs until its signal aborts; the last signal. */
+    function cloneUntilStopped(): { signal?: AbortSignal } {
+      const seen: { signal?: AbortSignal } = {}
+      phaseCloneCheckoutMock.mockImplementation(
+        (_ctx: unknown, _request: unknown, signal: AbortSignal) =>
+          new Promise((_resolve, reject) => {
+            seen.signal = signal
+            signal.addEventListener("abort", () => reject(signal.reason))
+          }),
+      )
+      return seen
+    }
+
+    it("gives the result of the clone to the read of its target", async () => {
+      const app = createTestApp()
+      expect((await postCloneAsync(app, "repo_aaaaaa")).status).toBe(202)
+      await vi.waitFor(async () =>
+        expect(await readClone(app, "repo_aaaaaa")).toEqual({
+          status: "succeeded",
+          checkout: {
+            targetHash: "abc",
+            ingestMode: "full",
+            changedPaths: [],
+            deletedPaths: [],
+            renames: [],
+          },
+        }),
+      )
+      // Another target of the same checkout is another clone.
+      const other = await app.request(
+        `/repo_aaaaaa/index/clone-checkout?targetHash=${"b".repeat(40)}`,
+      )
+      expect(other.status).toBe(404)
+    })
+
+    it("stops a clone that no caller reads, and frees the slot for another repository", async () => {
+      vi.stubEnv("CODESEARCH_INDEX_PIPELINE_CONCURRENCY", "1")
+      vi.useFakeTimers()
+      const clone = cloneUntilStopped()
+      const app = createTestApp()
+      expect((await postCloneAsync(app, "repo_aaaaaa")).status).toBe(202)
+      await vi.waitFor(() => expect(clone.signal).toBeDefined())
+      expect((await postCloneAsync(app, "repo_bbbbbb")).status).toBe(429)
+
+      await vi.advanceTimersByTimeAsync(65_000)
+
+      expect(clone.signal?.aborted).toBe(true)
+      // The stopped clone has no caller: it leaves its key.
+      expect(await readClone(app, "repo_aaaaaa")).toEqual({
+        error: "Clone has not been started",
+      })
+      expect((await postCloneAsync(app, "repo_bbbbbb")).status).toBe(202)
+    })
+
+    it("starts a new clone for the POST that comes after a stop", async () => {
+      vi.useFakeTimers()
+      const clone = cloneUntilStopped()
+      const app = createTestApp()
+      expect((await postCloneAsync(app, "repo_aaaaaa")).status).toBe(202)
+      await vi.waitFor(() => expect(clone.signal).toBeDefined())
+      await vi.advanceTimersByTimeAsync(65_000)
+      const stopped = clone.signal
+
+      expect((await postCloneAsync(app, "repo_aaaaaa")).status).toBe(202)
+      await vi.waitFor(() => expect(clone.signal).not.toBe(stopped))
+      expect(clone.signal?.aborted).toBe(false)
+      expect(phaseCloneCheckoutMock).toHaveBeenCalledTimes(2)
+      expect(await readClone(app, "repo_aaaaaa")).toEqual({ status: "running" })
+    })
+
+    it("does not stop a clone that its caller reads, and a POST of the same clone joins it", async () => {
+      vi.useFakeTimers()
+      const clone = cloneUntilStopped()
+      const app = createTestApp()
+      expect((await postCloneAsync(app, "repo_aaaaaa")).status).toBe(202)
+      await vi.waitFor(() => expect(clone.signal).toBeDefined())
+      for (let second = 0; second < 180; second += 30) {
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(await readClone(app, "repo_aaaaaa")).toEqual({
+          status: "running",
+        })
+      }
+      expect(clone.signal?.aborted).toBe(false)
+      // The retry of a backend that lost its read takes the clone over.
+      expect((await postCloneAsync(app, "repo_aaaaaa")).status).toBe(202)
+      expect(phaseCloneCheckoutMock).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // The merge and the upload of a large index can pass the 10 s after which
+  // Bun closes a request (CTX-2068).
+  it("accepts a merge that the backend reads back, and then frees the slot", async () => {
+    vi.stubEnv("CODESEARCH_INDEX_PIPELINE_CONCURRENCY", "1")
+    const app = createTestApp()
+    expect((await postClone(app, "repo_aaaaaa")).status).toBe(200)
+    const merge = await app.request("/repo_aaaaaa/index/merge-scip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Prefer: "respond-async" },
+      body: JSON.stringify({ detectedLanguages: ["go"] }),
+    })
+    expect(merge.status).toBe(202)
+    await vi.waitFor(async () => {
+      const read = await app.request("/repo_aaaaaa/index/merge-scip")
+      expect(await read.json()).toEqual({ status: "succeeded", shardCount: 1 })
+    })
+    expect(phaseMarkCheckoutIndexedMock).toHaveBeenCalledTimes(1)
+    // The merge ends the pipeline of the repository, as its 200 does.
     expect((await postClone(app, "repo_bbbbbb")).status).toBe(200)
   })
 

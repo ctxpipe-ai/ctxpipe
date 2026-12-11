@@ -33,6 +33,7 @@ import { spawnBroker } from "../../utils/brokerSpawn.js"
 import {
   brokerGitEnv,
   type GitRemote,
+  runGitProcess,
   withRepositoryGitRemote,
 } from "../../utils/git.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
@@ -180,70 +181,24 @@ async function runCommand(
     env?: Record<string, string | undefined>
     /** The time and size limits of a plain git command (CTX-815). */
     limits?: GitRemote["limits"]
+    /** Stops the command when its caller is gone ({@link GitRemote}). */
+    signal?: AbortSignal
   },
 ): Promise<void> {
-  const limits = options?.limits
-  // `ulimit -f` counts 512-byte blocks; `exec` leaves one process. Each
-  // file that git writes (the pack, a checkout file) stays below the limit:
-  // git then dies of SIGXFSZ.
-  const subprocess = spawnBroker(
-    limits
-      ? [
-          "sh",
-          "-c",
-          'ulimit -f "$0" && exec "$@"',
-          String(Math.ceil(limits.maxFileBytes / 512)),
-          ...cmd,
-        ]
-      : cmd,
-    {
-      cwd: options?.cwd,
-      env: options?.env,
-      stdout: "pipe",
-      stderr: "pipe",
-      // With a time limit, git and its helpers get their own process group,
-      // so the kill stops each of them.
-      detached: limits !== undefined,
-    },
-  )
-  let timedOut = false
-  const killTimer = limits
-    ? setTimeout(() => {
-        timedOut = true
-        try {
-          process.kill(-subprocess.pid, "SIGKILL")
-        } catch {
-          subprocess.kill("SIGKILL")
-        }
-      }, limits.timeoutMs)
-    : undefined
-
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(subprocess.stdout).text(),
-      new Response(subprocess.stderr).text(),
-      subprocess.exited,
-    ])
-    if (timedOut)
-      throw new Error(
-        `${cmd[0]} ${cmd[1] ?? ""} did not finish in ${limits?.timeoutMs} ms, so it was stopped`,
-      )
-    if (exitCode !== 0) {
-      if (exitCode === 137) {
-        tryEmitIndexEvent("codesearch.index.memory_exceeded", {
-          cmd: cmd[0],
-          exitCode,
-        })
-      }
-      throw errorFromIndexerExit({
+  const { stdout, stderr, exitCode } = await runGitProcess(cmd, options ?? {})
+  if (exitCode !== 0) {
+    if (exitCode === 137) {
+      tryEmitIndexEvent("codesearch.index.memory_exceeded", {
+        cmd: cmd[0],
         exitCode,
-        stderr,
-        stdout,
-        headline: `Command failed with exit code ${exitCode}`,
       })
     }
-  } finally {
-    if (killTimer !== undefined) clearTimeout(killTimer)
+    throw errorFromIndexerExit({
+      exitCode,
+      stderr,
+      stdout,
+      headline: `Command failed with exit code ${exitCode}`,
+    })
   }
 }
 
@@ -338,37 +293,67 @@ async function ensureSharedClone(params: {
         cwd: dirname(params.sharedPath),
         env: brokerGitEnv({ remote }),
         limits: remote.limits,
+        signal: remote.signal,
       },
     ),
-  )
+  ).catch(async (error: unknown) => {
+    // A killed clone leaves its HEAD and a part of its pack: remove them, so
+    // that the next run does not take them for a clone.
+    await rm(params.sharedPath, { recursive: true, force: true })
+    throw error
+  })
 }
 
+async function hasCommit(clonePath: string, ref: string): Promise<boolean> {
+  try {
+    await runCommand(["git", "rev-parse", "--verify", `${ref}^{commit}`], {
+      cwd: clonePath,
+      env: brokerGitEnv({ gitDir: clonePath }),
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The commit of `refOrSha`, which a fetch adds when the clone does not have
+ * it. `history`: the fetch has no depth, so it gets the commits down to the
+ * commits that the clone has. Else it gets only the commit.
+ */
 async function ensureCommitInRepo(
   clonePath: string,
   refOrSha: string,
   remote: GitRemote,
+  history: boolean,
 ): Promise<string> {
   const trimmed = refOrSha.trim()
-  const local = { cwd: clonePath, env: brokerGitEnv({ gitDir: clonePath }) }
-  try {
-    await runCommand(
-      ["git", "rev-parse", "--verify", `${trimmed}^{commit}`],
-      local,
-    )
-  } catch {
+  if (!(await hasCommit(clonePath, trimmed))) {
     await withGitNetworkCommand(() =>
-      runCommand(["git", "fetch", "origin", "--", trimmed], {
-        cwd: clonePath,
-        env: brokerGitEnv({ gitDir: clonePath, remote }),
-        limits: remote.limits,
-      }),
+      runCommand(
+        [
+          "git",
+          "fetch",
+          ...(history ? [] : ["--depth", "1"]),
+          "origin",
+          "--",
+          trimmed,
+        ],
+        {
+          cwd: clonePath,
+          env: brokerGitEnv({ gitDir: clonePath, remote }),
+          limits: remote.limits,
+          signal: remote.signal,
+        },
+      ),
     )
-    await runCommand(
-      ["git", "rev-parse", "--verify", `${trimmed}^{commit}`],
-      local,
-    )
+    if (!(await hasCommit(clonePath, trimmed)))
+      throw new Error(`The fetch did not give the commit ${trimmed}`)
   }
-  const out = await runCommandOutput(["git", "rev-parse", trimmed], local)
+  const out = await runCommandOutput(["git", "rev-parse", trimmed], {
+    cwd: clonePath,
+    env: brokerGitEnv({ gitDir: clonePath }),
+  })
   return out.trim()
 }
 
@@ -376,16 +361,23 @@ async function resolveTargetCommitHash(params: {
   remote: GitRemote
   clonePath: string
   targetHash?: string
+  history: boolean
 }): Promise<string> {
   if (params.targetHash && params.targetHash.trim().length > 0) {
     return ensureCommitInRepo(
       params.clonePath,
       params.targetHash.trim(),
       params.remote,
+      params.history,
     )
   }
   const { hash } = await resolveRepositoryRef({ remote: params.remote })
-  return ensureCommitInRepo(params.clonePath, hash, params.remote)
+  return ensureCommitInRepo(
+    params.clonePath,
+    hash,
+    params.remote,
+    params.history,
+  )
 }
 
 async function ensureMergeBaseAvailable(
@@ -396,6 +388,8 @@ async function ensureMergeBaseAvailable(
 ): Promise<void> {
   const maxIterations = 24
   for (let i = 0; i < maxIterations; i++) {
+    // The loop below continues after a failed fetch, but not after a stop.
+    remote.signal?.throwIfAborted()
     const subprocess = spawnBroker(["git", "merge-base", fromSha, toSha], {
       cwd: clonePath,
       env: brokerGitEnv({ gitDir: clonePath }),
@@ -410,6 +404,7 @@ async function ensureMergeBaseAvailable(
           cwd: clonePath,
           env: brokerGitEnv({ gitDir: clonePath, remote }),
           limits: remote.limits,
+          signal: remote.signal,
         }),
       )
     } catch {
@@ -422,6 +417,7 @@ async function ensureMergeBaseAvailable(
         cwd: clonePath,
         env: brokerGitEnv({ gitDir: clonePath, remote }),
         limits: remote.limits,
+        signal: remote.signal,
       }),
     )
   } catch {
@@ -777,9 +773,15 @@ function monotonicWriteStep(ctx: IndexPhaseRepoContext): WriteStep {
     })
 }
 
+/**
+ * Clones or fetches the target, computes the ingest diff, and checks the
+ * target out. `signal` aborts when the caller is gone: each git network
+ * command then stops (CTX-1985).
+ */
 export async function phaseCloneCheckout(
   ctx: IndexPhaseRepoContext,
   params: { targetHash?: string; fromHash?: string },
+  signal?: AbortSignal,
 ): Promise<CloneCheckoutResult> {
   const writeStep = monotonicWriteStep(ctx)
   const repository = {
@@ -791,8 +793,9 @@ export async function phaseCloneCheckout(
   // `withRepositoryGitRemote` refuses a repository with no GitHub token and
   // no checked plain git remote before any git command. Fetches and worktree
   // changes of one shared clone run one at a time.
-  return withRepositoryGitRemote(repository, (remote) =>
-    withSharedClone(
+  return withRepositoryGitRemote(repository, (gitRemote) => {
+    const remote = { ...gitRemote, signal }
+    return withSharedClone(
       ctx.sharedClonePath,
       async () => {
         const shared = ctx.sharedClonePath
@@ -807,11 +810,22 @@ export async function phaseCloneCheckout(
         // git made the shared clone with its own modes.
         await prepareRepositoryScope(ctx.orgId, ctx.repoId)
         await writeStep("checking_out")
-        const resolvedTarget = await withPhase("resolve_commit", () =>
+        // A fetch with no depth gets the commits down to those that the
+        // clone has. On a partial ingest with its base in the clone, the
+        // target fetch thus gets the commits between them, and the diff
+        // finds the merge base. With no base, it would get the full history
+        // of a target below the tip of the clone (3.34 GB for a large
+        // repository, CTX-1985), so the fetch gets only the target. Git
+        // takes the shallow base for a commit with no parents: a merge above
+        // it of a branch that forked below it still gets that branch's
+        // history, as before this change.
+        const fromHash = params.fromHash?.trim()
+        const resolvedTarget = await withPhase("resolve_commit", async () =>
           resolveTargetCommitHash({
             remote,
             clonePath: shared,
             targetHash: params.targetHash,
+            history: fromHash ? await hasCommit(shared, fromHash) : false,
           }),
         )
 
@@ -820,13 +834,15 @@ export async function phaseCloneCheckout(
         let deletedPaths: string[] = []
         let renames: { from: string; to: string }[] = []
 
-        if (params.fromHash && params.fromHash.trim().length > 0) {
-          const fromHash = params.fromHash.trim()
+        if (fromHash) {
           const diffResult = await withPhase("diff", async () => {
+            // A base that the clone does not have connects to nothing, so
+            // its fetch gets only the base; the merge base search deepens.
             const fromResolved = await ensureCommitInRepo(
               shared,
               fromHash,
               remote,
+              false,
             )
             await ensureMergeBaseAvailable(
               shared,
@@ -852,6 +868,7 @@ export async function phaseCloneCheckout(
           }
         }
 
+        signal?.throwIfAborted()
         await withPhase("checkout", () =>
           ensureCheckoutWorktree({
             sharedPath: shared,
@@ -869,8 +886,8 @@ export async function phaseCloneCheckout(
         }
       },
       ctx.clonePath,
-    ),
-  )
+    )
+  })
 }
 
 /**

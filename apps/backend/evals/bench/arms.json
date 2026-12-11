@@ -79,13 +79,15 @@
       },
       "store": "~/.cache/ctxpipe-bench/flink/store",
       "sealed": "~/.cache/ctxpipe-bench/sealed/flink-v1",
+      "rovo": "~/.cache/ctxpipe-bench/flink/rovo",
       "ctxOrg": "orgbench-flink",
       "ctxWorkspace": "flink",
       "codesearchPort": 7690,
-      "codesearchImage": "ctxpipe-bench-codesearch:main-c4b35227c",
+      "codesearchImage": "ctxpipe-bench-codesearch:main-77b23d4bd",
       "workspaceSha": "b8c6ebb7b3fdd0578fdc34168a08644915ab1445",
       "where": {
         "tools": "{checkout} The pull requests of the organization are on GitHub (owner apache): use the GitHub MCP tools. Its issue tracker is Jira (project FLINK) and its wiki is Confluence (space FLINK): use the Atlassian MCP tools. Its mailing list dev@flink.apache.org is in a Pony Mail archive at http://lists-snapshot: use its API with curl, with no credential (GET /api/stats.lua?list=dev&domain=flink.apache.org&q=WORDS searches the messages, with d=lte=1y or d=dfr=YYYY-MM-DD|dto=YYYY-MM-DD for the dates; GET /api/thread.lua?id=ID gives a thread, and GET /api/email.lua?id=ID one message).",
+        "tools-rovo": "{checkout} The pull requests of the organization are on GitHub (owner apache): use the GitHub MCP tools. Its issue tracker is Jira (project FLINK) and its wiki is Confluence (space FLINK): use the Atlassian MCP tools. Its mailing list dev@flink.apache.org is in a Pony Mail archive at http://lists-snapshot: use its API with curl, with no credential (GET /api/stats.lua?list=dev&domain=flink.apache.org&q=WORDS searches the messages, with d=lte=1y or d=dfr=YYYY-MM-DD|dto=YYYY-MM-DD for the dates; GET /api/thread.lua?id=ID gives a thread, and GET /api/email.lua?id=ID one message).",
         "ctx": "{checkout} The pull requests, the issues (in the Linear shape), the wiki pages, the mailing list threads (in the Slack shape) and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
       },
       "taskset": {
@@ -172,7 +174,7 @@
       "plan": "../knowledge/fixtures/orgbench-gitlab-v1.plan.json",
       "context": {
         "repo": "ctxpipe-ai/orgbench-gitlab-context",
-        "sha": "7ec0448f81074e6070da5db25448d7177032394b",
+        "sha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",
         "paths": ["github", "linear", "confluence"]
       },
       "store": "~/.cache/ctxpipe-bench/gitlab/store",
@@ -180,8 +182,8 @@
       "ctxOrg": "orgbench-gitlab",
       "ctxWorkspace": "gitlab",
       "codesearchPort": 7700,
-      "codesearchImage": "ctxpipe-bench-codesearch:main-6c16329ed",
-      "workspaceSha": "7ec0448f81074e6070da5db25448d7177032394b",
+      "codesearchImage": "ctxpipe-bench-codesearch:main-77b23d4bd",
+      "workspaceSha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",
       "where": {
         "tools": "{checkout} The merge requests of the organization are on GitHub (owner gitlab-org), as pull requests: use the GitHub MCP tools. Its issues and epics are in Jira (one project for each repository, and one for the epics of each group), and its handbook, with the architecture design documents, is in Confluence (space HB): use the Atlassian MCP tools.",
         "ctx": "{checkout} The merge requests, the issues and epics (in the Linear shape), the handbook pages and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
@@ -381,6 +383,29 @@
       "mountRepos": true,
       "mcp": false,
       "sourceTools": true,
+      "goldContext": false,
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0
+    },
+    "tools-rovo": {
+      "where": "{checkout}",
+      "mountCorpus": false,
+      "mountRepos": true,
+      "mcp": false,
+      "sourceTools": true,
+      "rovo": "https://mcp.atlassian.com/v2/mcp",
+      "rovoDenyTools": [
+        "createConfluenceContent",
+        "updateConfluenceContent",
+        "createJiraIssue",
+        "editJiraIssue",
+        "transitionJiraIssue",
+        "addOrEditJiraIssueComment",
+        "addGraphContext",
+        "executeWrite",
+        "executeDestructive",
+        "atlassianUserInfo"
+      ],
       "goldContext": false,
       "disallowedTools": ["WebSearch", "WebFetch"],
       "serverReserveUsd": 0

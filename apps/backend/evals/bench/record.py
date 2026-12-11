@@ -25,6 +25,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from rovo_load import vendor_citations
+
 # The provenance of a hit or a file of the MCP tools: `served: {branch, sha}`
 # as JSON, or the same keys as indented text.
 SERVED = re.compile(r'served"?\s*:\s*\{?\s*"?branch"?\s*:\s*"?([^\s",}]+)"?\s*,?\s*"?sha"?\s*:\s*"?([0-9a-f]{40})')
@@ -296,7 +298,11 @@ def refused_input(text):
 
 def result_code(block):
     """The error code of an MCP error result: the code of a tool error, or `schema` for bad arguments."""
-    text = result_text(block)
+    return error_code(result_text(block))
+
+
+def error_code(text):
+    """The error code of the text of an MCP error result (`result_code`)."""
     # The MCP SDK refuses bad arguments before the tool runs: no span, only this text.
     if refused_input(text):
         return "schema"
@@ -578,7 +584,7 @@ def read_json(path):
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
-def server_refusal(proxy, mcp_calls):
+def server_refusal(proxy, mcp_calls, vendor=False):
     """Why the MCP server refused the run, or None: the bench key, not the build, failed the run.
 
     The proxy counts the HTTP status of each upstream answer. A 401, 403 or
@@ -594,12 +600,38 @@ def server_refusal(proxy, mcp_calls):
         codes = ", ".join(f"HTTP {code}: {n}" for code, n in refused.items())
         return f"the MCP server refused {sum(refused.values())} requests ({codes}), so the bench key is rate limited or not accepted; the agent made {mcp_calls} MCP calls"
     unreached = proxy.get("connectionErrors", 0), proxy.get("timeouts", 0)
-    if mcp_calls == 0 and any(unreached) and not any(code.startswith("2") for code in statuses):
+    answered = any(code.startswith("2") for code in statuses)
+    if mcp_calls == 0 and any(unreached) and not answered:
         return f"the MCP proxy could not reach the MCP server ({unreached[0]} connection errors, {unreached[1]} timeouts), so the agent made no MCP call"
+    # The hosted server of a vendor (the arm tools-rovo): a run in which it
+    # gave no 2xx answer, whatever the status, had no Jira and no Confluence.
+    # A run in which the proxy saw no request (a crash of the harness) is
+    # not the server's.
+    if vendor and mcp_calls == 0 and statuses and not answered:
+        return f"the hosted MCP server gave no 2xx answer (HTTP {dict(statuses)}), so the agent made no call of it"
     return None
 
 
-def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False):
+def own_service_errors(proxy, twin, calls, mcp_errors, vendor):
+    """The errors of the arm's own service in a run: the 5xx, timeouts and connection errors of the MCP proxy, the 5xx of the source twin (decision 7), and the MCP tool errors of `OWN_SERVICE_CODES`.
+
+    The hosted Atlassian server of the arm tools-rovo (`vendor`) is the
+    vendor's, as a Cloud team gets it: its 5xx, timeouts and tool errors stay
+    in the record (`proxy`, `mcpErrors`), but they are no error of the arm's
+    own service. Its other MCP server, the GitHub twin, is the arm's.
+    """
+    if vendor:
+        proxy_errors = 0
+        codes = [error_code(c["result"]) for c in calls if c["error"] and c["name"].startswith("mcp__") and not c["name"].startswith("mcp__atlassian__")]
+    else:
+        proxy_errors = sum(n for code, n in proxy.get("statuses", {}).items() if code.startswith("5")) + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0)
+        codes = mcp_errors
+    twin_errors = sum(n for code, n in (twin.get("statuses") or {}).items() if code.startswith("5"))
+    return proxy_errors + twin_errors + sum(code in OWN_SERVICE_CODES for code in codes)
+
+
+def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None):
+    """The record of one run. `rovo` is the site of the arm tools-rovo (site.json of rovo_load.py), else None."""
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
     result, tools, mcp_errors, served, calls, init_tools, empty = transcript(trial_dir / "agent" / "claude-code.txt")
@@ -607,7 +639,11 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
     gateway = read_json(out / "gateway" / run_id / "spend.json")
-    proxy = read_json(out / "mcp" / run_id / "calls.json") if mcp else {}
+    # The arm tools-rovo reads the hosted server of a vendor; it and the CTX
+    # arm reach their server through the MCP proxy.
+    vendor = rovo is not None
+    proxied = mcp or vendor
+    proxy = read_json(out / "mcp" / run_id / "calls.json") if proxied else {}
     # The arm tools: the requests that the source twin answered (source_twin.py).
     twin = read_json(out / "sources" / run_id / "calls.json") if sources else {}
     # Each tool call that the server answered has a span, except a call with
@@ -616,16 +652,12 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     server = {}
     if mcp:
         server = server_spans(run_id, env=telemetry_env, started=started, ended=ended, expected_calls=expected_spans)
-    statuses = proxy.get("statuses", {})
     mcp_calls = sum(n for name, n in tools.items() if name.startswith("mcp__"))
-    refusal = server_refusal(proxy, mcp_calls) if mcp else None
-    own_service = (
-        sum(n for code, n in statuses.items() if code.startswith("5"))
-        # A 5xx of the source twin is an error of the arm's own service too (decision 7).
-        + sum(n for code, n in (twin.get("statuses") or {}).items() if code.startswith("5"))
-        + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0)
-        + sum(code in OWN_SERVICE_CODES for code in mcp_errors)
-    )
+    # The proxy of the arm tools-rovo serves only the Atlassian tools: a call
+    # of the GitHub twin is no call of that server.
+    server_calls = sum(n for name, n in tools.items() if name.startswith("mcp__atlassian__")) if vendor else mcp_calls
+    refusal = server_refusal(proxy, server_calls, vendor) if proxied else None
+    own_service = own_service_errors(proxy, twin, calls, mcp_errors, vendor)
     error = exception or (None if result else "no result event") or (None if reward_path.is_file() else "no reward")
     # The arm's own service errors count as failures; model API errors and
     # harness crashes are infrastructure and run again (ADR-075 decision 7).
@@ -652,6 +684,10 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     # An own-service error fails the run whatever the answer says, and a
     # refused run counts in no report, so neither needs a judgment.
     if raw is not None and error_class not in ("own-service", "refused") and facts.get("needsPanel"):
+        if rovo:
+            # The Cloud site gives new page ids: the grader and the judge read
+            # the answer with the Apache forms of each record (rovo_load.py).
+            facts = {**facts, "answer": vendor_citations(facts.get("answer", ""), rovo)}
         panel = panel_judgment(task_dir, facts)
         if panel.get("reward") is None:
             # The judge is no part of the arm: a failed judgment runs again.
@@ -708,6 +744,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "wallSeconds": round(ended - started, 1),
         "stopReason": result.get("subtype"),
         "toolCalls": dict(tools),
+        # The hosted server runs its other tools by name through
+        # `executeRead` (and the write forms): the count of each inner name.
+        **({"innerToolCalls": dict(collections.Counter(c["input"].get("name") for c in calls if c["name"].startswith("mcp__atlassian__execute")))} if vendor else {}),
         "mcpCalls": mcp_calls,
         "mcpErrors": dict(collections.Counter(mcp_errors)),
         "argErrors": sum(code not in OWN_SERVICE_CODES and code != "other" for code in mcp_errors),

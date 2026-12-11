@@ -231,6 +231,11 @@ describe("the token checks of the codesearch routes of a repository", () => {
       workspaceRepositoryIds: linked,
     })
     expect(await resolveRef(workspace(["repo_other"]))).toBe(403)
+    // The read back of a ref read (CTX-2068) has the same rule.
+    const readBack = async (claims: Parameters<typeof token>[0]) =>
+      (await get(`/${id}/resolve-ref?branch=main`, await token(claims))).status
+    expect(await readBack(workspace(["repo_other"]))).toBe(403)
+    expect(await readBack(workspace([id]))).toBe(404)
     // The remote does not exist, so a token that may resolve gets an error
     // of the resolve, not 403.
     expect(await resolveRef(workspace([id]))).not.toBe(403)
@@ -315,6 +320,8 @@ describe("the token checks of the codesearch routes of a repository", () => {
       ),
     ].sort()
     expect(routes).toEqual([
+      "GET /:repoId/index/clone-checkout",
+      "GET /:repoId/index/merge-scip",
       "GET /:repoId/index/scip/:lang",
       "GET /:repoId/index/zoekt",
       "POST /:repoId/index",

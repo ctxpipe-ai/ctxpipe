@@ -51,6 +51,13 @@ import {
 } from "../observability/logger.js"
 import { withRepositoryGitRemote } from "../utils/git.js"
 import {
+  joinRun,
+  markRunStarted,
+  prefersAsync,
+  readRun,
+  runDetached,
+} from "./detachedRuns.js"
+import {
   indexTokenDeniedResponse,
   repositoryNotFoundBody,
   repositoryNotFoundResponse,
@@ -413,6 +420,8 @@ const resolveRefRequestSchema = z
   })
   .openapi("ResolveRefRequest")
 
+const resolvedRefSchema = z.object({ branch: z.string(), hash: z.string() })
+
 const resolveRefRoute = createRoute({
   method: "post",
   path: "/{repoId}/resolve-ref",
@@ -430,19 +439,64 @@ const resolveRefRoute = createRoute({
     200: {
       content: {
         "application/json": {
+          schema: resolvedRefSchema,
+        },
+      },
+      description:
+        "Resolved branch and commit hash (a request with no `Prefer: respond-async`)",
+    },
+    202: {
+      content: {
+        "application/json": {
           schema: z.object({
-            branch: z.string(),
-            hash: z.string(),
+            ok: z.literal(true),
+            status: z.literal("running"),
           }),
         },
       },
-      description: "Resolved branch and commit hash",
+      description:
+        "Ref read accepted (a request with `Prefer: respond-async`); read it back until it settles",
     },
     404: repositoryNotFoundResponse,
     403: { description: "Access denied" },
     500: { description: "Ref resolution failed" },
   },
 })
+
+const resolveRefStatusRoute = createRoute({
+  method: "get",
+  path: "/{repoId}/resolve-ref",
+  request: {
+    params: z.object({ repoId: repoIdParam }),
+    query: z.object({ branch: z.string().min(1).optional() }),
+  },
+  responses: {
+    200: {
+      content: {
+        "application/json": {
+          schema: resolvedRefSchema
+            .partial()
+            .extend({
+              status: z.enum(["running", "succeeded", "failed"]),
+              error: z.string().optional(),
+            })
+            .openapi("ResolveRefStatus"),
+        },
+      },
+      description: "In-flight or settled ref read of the same branch",
+    },
+    404: repositoryNotFoundResponse,
+    403: { description: "Access denied" },
+  },
+})
+
+/**
+ * The run of a ref read. The organization is part of the key, so that no
+ * token of another organization reads it.
+ */
+function refRunKey(orgId: string, repoId: string, branch: string | undefined) {
+  return JSON.stringify([orgId, repoId, "resolve-ref", branch ?? null])
+}
 
 const getFileRoute = createRoute({
   method: "get",
@@ -888,17 +942,57 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
     if (auth.workspaceId && !workspaceLinksRepository(auth, repoId)) {
       return c.json({ error: "Access denied" }, 403)
     }
-    try {
-      const resolved = await withRepositoryGitRemote(
+    // `ls-remote` waits for the git network gate while a SCIP job runs
+    // (ADR-079, decision 7), so a read can take minutes, and Bun closes a
+    // request that gets no answer in 10 s. A caller that asks for 202 reads
+    // the run back; the run stops when no caller reads it (CTX-2068).
+    const read = (signal: AbortSignal) =>
+      withRepositoryGitRemote(
         { gitUrl: repo.gitUrl, githubToken, plainGit },
-        (remote) => resolveRepositoryRef({ remote, branch }),
+        (remote) =>
+          resolveRepositoryRef({ remote: { ...remote, signal }, branch }),
       )
+    if (prefersAsync(c.req.header("prefer"))) {
+      const key = refRunKey(auth.orgId, repoId, branch)
+      if (!joinRun(key)) {
+        markRunStarted(key)
+        void runDetached({
+          key,
+          stopUnreadAs: "the ref read",
+          run: read,
+          error: (error) =>
+            error instanceof Error ? error.message : "Ref resolution failed",
+        })
+      }
+      return c.json({ ok: true as const, status: "running" as const }, 202)
+    }
+    try {
+      // A request with no 202: `ls-remote` stops when the request closes.
+      const resolved = await read(c.req.raw.signal)
       return c.json(resolved, 200)
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Ref resolution failed"
       return c.json({ error: message }, 500)
     }
+  })
+
+  app.openapi(resolveRefStatusRoute, async (c) => {
+    const db = c.get("db")
+    if (!db) return c.json({ error: "Database not configured" }, 503)
+    const auth = c.get("auth")
+    if (!auth) throw new Error("Missing auth context")
+    const { repoId } = c.req.valid("param")
+    const repo = await getAccessibleRepository(db, repoId, auth.orgId)
+    if (!repo) return c.json(repositoryNotFoundBody, 404)
+    if (auth.workspaceId && !workspaceLinksRepository(auth, repoId)) {
+      return c.json({ error: "Access denied" }, 403)
+    }
+    return readRun(
+      c,
+      refRunKey(auth.orgId, repoId, c.req.valid("query").branch),
+      "Ref read",
+    )
   })
 
   app.openapi(getFileRoute, async (c) => {

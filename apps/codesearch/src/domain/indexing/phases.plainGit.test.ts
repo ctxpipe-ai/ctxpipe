@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { existsSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -21,6 +22,7 @@ import {
   bareRepository,
   type GitHttpRequest,
   git,
+  processesWith,
   redirectToDotGit,
   startGitHttpServer,
 } from "../../test/gitHttpServer.js"
@@ -299,6 +301,36 @@ describe("phaseCloneCheckout of a plain git repository", () => {
       restore()
     }
     expect(Date.now() - started).toBeLessThan(20_000)
+  }, 30_000)
+
+  // The caller of a clone of a large repository can go away (CTX-1985).
+  it("stops git and its helper when the caller is gone, and keeps no part of the clone", async () => {
+    const ctx = context("abandoned", {
+      repoGitUrl: "http://plain-git.invalid/team/slow.git",
+      plainGit: checked("/team/slow.git"),
+    })
+    const before = server.requests.length
+    const stop = new AbortController()
+    const started = Date.now()
+    const clone = phaseCloneCheckout(ctx, {}, stop.signal)
+    // git asked for the pack, which never comes.
+    await vi.waitFor(
+      () =>
+        expect(
+          since(before).some(
+            (r) => r.method === "POST" && r.url.startsWith("/team/slow.git/"),
+          ),
+        ).toBe(true),
+      { timeout: 10_000 },
+    )
+    expect(await processesWith("/team/slow.git")).not.toEqual([])
+    stop.abort(new Error("The caller is gone"))
+    await expect(clone).rejects.toThrow("The caller is gone")
+    expect(Date.now() - started).toBeLessThan(20_000)
+    await vi.waitFor(async () =>
+      expect(await processesWith("/team/slow.git")).toEqual([]),
+    )
+    expect(existsSync(ctx.sharedClonePath)).toBe(false)
   }, 30_000)
 
   it("stops a pack that is larger than the size limit", async () => {

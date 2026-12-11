@@ -1,25 +1,16 @@
 import { log } from "../../observability/logger.js"
-import { spawnBroker } from "../../utils/brokerSpawn.js"
-import { brokerGitEnv, type GitRemote } from "../../utils/git.js"
+import { brokerGitEnv, type GitRemote, runGitProcess } from "../../utils/git.js"
 import { withGitNetworkCommand } from "../indexing/indexerProcessSemaphore.js"
 
 async function runCommand(cmd: string[], remote: GitRemote): Promise<string> {
   // A network command: never beside a SCIP job (ADR-079, decision 7).
-  const [stdout, stderr, exitCode] = await withGitNetworkCommand(() => {
-    // A plain git remote has a time limit; Bun kills git after it.
-    const subprocess = spawnBroker(cmd, {
+  const { stdout, stderr, exitCode } = await withGitNetworkCommand(() =>
+    runGitProcess(cmd, {
       env: brokerGitEnv({ remote }),
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: remote.limits?.timeoutMs,
-      killSignal: "SIGKILL",
-    })
-    return Promise.all([
-      new Response(subprocess.stdout).text(),
-      new Response(subprocess.stderr).text(),
-      subprocess.exited,
-    ])
-  })
+      limits: remote.limits,
+      signal: remote.signal,
+    }),
+  )
   if (exitCode !== 0) {
     throw new Error(
       [

@@ -1094,6 +1094,41 @@ describe("search", () => {
     ).toEqual(hitKeys(plain))
   })
 
+  it("neighbors: reads the neighbors of a hub document, more than one query parameter can hold (CTX-2071)", async () => {
+    // ClickHouse refuses a query parameter of more than 128 KiB
+    // (`http_max_field_value_size`): 3,000 neighbors are about 240 KiB.
+    const far = queryVector.map((value, i) => (i < 8 ? -value : value))
+    const url = await clickHouse.freshDatabase()
+    await filler(url)("note", "filler-", 60, "filler", nearQuery(1))
+    const prefix = `linked/${"x".repeat(40)}-`
+    await filler(url)("note", prefix, 3_000, "linked", far)
+    const writer = createKnowledgeStore(url)
+    try {
+      await seed(writer, { orgId: orgA.orgId, workspaceId: workspace }, [
+        document("hub.md", [{ text: "the hub", embedding: queryVector }], {
+          relations: Array.from({ length: 3_000 }, (_, i) => ({
+            dstDoc: `${prefix}${String(i).padStart(5, "0")}.md`,
+          })),
+        }),
+      ])
+    } finally {
+      await writer.close()
+    }
+    const found = await searchIn(url, { neighbors: { from: 5, places: 10 } })
+    expect(found).toHaveLength(50)
+    expect(found[0]?.document.docKey).toBe("hub.md")
+    // The neighbors have one distance: the path decides.
+    expect(hitKeys(found).slice(40)).toEqual(
+      Array.from(
+        { length: 10 },
+        (_, i) => `${prefix}${String(i).padStart(5, "0")}.md`,
+      ),
+    )
+    expect(found[40]?.chunks).toEqual([
+      expect.objectContaining({ ordinal: 0, text: "linked" }),
+    ])
+  })
+
   it("never finds a deleted document", async () => {
     const keys = hitKeys(await search({ terms: ["zebracorn", "deleted"] }))
     expect(keys).not.toContain("deleted.md")
