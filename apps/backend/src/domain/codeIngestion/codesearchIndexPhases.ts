@@ -21,13 +21,16 @@ const renameSchema = z.object({
   to: z.string(),
 })
 
-const cloneCheckoutResponseSchema = z.object({
-  ok: z.literal(true),
+const cloneCheckoutResultSchema = z.object({
   targetHash: z.string(),
   ingestMode: z.enum(["full", "partial"]),
   changedPaths: z.array(z.string()),
   deletedPaths: z.array(z.string()),
   renames: z.array(renameSchema),
+})
+
+const cloneCheckoutResponseSchema = cloneCheckoutResultSchema.extend({
+  ok: z.literal(true),
 })
 
 const detectLanguagesResponseSchema = z.object({
@@ -165,10 +168,29 @@ export async function codesearchIndexCloneCheckout(
   deletedPaths: string[]
   renames: Array<{ from: string; to: string }>
 }> {
+  // The first clone of a large repository takes minutes, and codesearch
+  // (Bun) closes a request that gets no answer in 10 s. So this client asks
+  // for 202 and reads the clone back, as for Zoekt (CTX-1985). An older
+  // codesearch answers 200 when the clone is done.
   const res = await codesearchPhaseFetch("/index/clone-checkout", auth, {
     method: "POST",
+    headers: { Prefer: "respond-async" },
     body: JSON.stringify(body),
   })
+  if (res.status === 202) {
+    await res.body?.cancel()
+    const query = new URLSearchParams()
+    if (body.targetHash) query.set("targetHash", body.targetHash)
+    if (body.fromHash) query.set("fromHash", body.fromHash)
+    const { checkout } = await waitForPhase(
+      auth,
+      `/index/clone-checkout?${query}`,
+      "clone-checkout",
+    )
+    if (!checkout)
+      throw new Error("codesearch index clone-checkout returned no checkout")
+    return checkout
+  }
   const data = await parseOrThrow(
     res,
     cloneCheckoutResponseSchema,
@@ -183,13 +205,25 @@ export async function codesearchIndexCloneCheckout(
   }
 }
 
+/**
+ * Build the Zoekt index. This client asks for 202 (`Prefer: respond-async`,
+ * RFC 7240): codesearch then answers 202 and continues the phase, and this
+ * client reads it back (an index run in a sandbox holds the time of each
+ * SCIP indexer too). An older codesearch answers 200 when the phase is done.
+ */
 export async function codesearchIndexZoekt(
   auth: CodesearchIndexAuth,
 ): Promise<void> {
   const res = await codesearchPhaseFetch("/index/zoekt", auth, {
     method: "POST",
+    headers: { Prefer: "respond-async" },
     body: JSON.stringify({}),
   })
+  if (res.status === 202) {
+    await res.body?.cancel()
+    await waitForPhase(auth, "/index/zoekt", "zoekt")
+    return
+  }
   await parseOrThrow(res, okResponseSchema, "codesearch index zoekt")
 }
 
@@ -221,33 +255,39 @@ export async function codesearchIndexDetectLanguages(
  * Build one language's SCIP shard. `issue` is a public-facing note when the
  * shard was built but is incomplete (some TypeScript projects failed).
  */
-const scipPhaseStatusSchema = z.object({
+const phaseStatusSchema = z.object({
   status: z.enum(["running", "succeeded", "failed"]),
   issue: z.string().optional(),
   error: z.string().optional(),
+  /** The result of a clone. */
+  checkout: cloneCheckoutResultSchema.optional(),
 })
 
-async function waitForScipPhase(
+/** Reads an accepted phase back until it settles. */
+async function waitForPhase(
   auth: CodesearchIndexAuth,
-  language: string,
-): Promise<{ issue?: string }> {
-  const path = `/index/scip/${encodeURIComponent(language)}`
+  path: string,
+  phase: string,
+): Promise<{
+  issue?: string
+  checkout?: z.infer<typeof cloneCheckoutResultSchema>
+}> {
   for (;;) {
     try {
       const res = await authorizedCodesearchFetch(path, auth, { method: "GET" })
       if (res.status === 404) {
-        throw new Error(`codesearch index scip:${language} status was lost`)
+        throw new Error(`codesearch index ${phase} status was lost`)
       }
       if (!res.ok) {
         const failure = await readCodesearchError(res)
         throw new Error(
-          `codesearch index scip:${language} status failed with status ${failure.status}: ${failure.message}`,
+          `codesearch index ${phase} status failed with status ${failure.status}: ${failure.message}`,
         )
       }
-      const parsed = scipPhaseStatusSchema.safeParse(await res.json())
+      const parsed = phaseStatusSchema.safeParse(await res.json())
       if (!parsed.success) {
         throw new Error(
-          `codesearch index scip:${language} returned an unexpected status`,
+          `codesearch index ${phase} returned an unexpected status`,
         )
       }
       if (parsed.data.status === "running") {
@@ -255,9 +295,13 @@ async function waitForScipPhase(
         continue
       }
       if (parsed.data.status === "succeeded") {
-        return parsed.data.issue ? { issue: parsed.data.issue } : {}
+        const { issue, checkout } = parsed.data
+        return {
+          ...(issue ? { issue } : {}),
+          ...(checkout ? { checkout } : {}),
+        }
       }
-      const error = new Error(parsed.data.error ?? "SCIP indexing failed")
+      const error = new Error(parsed.data.error ?? `${phase} indexing failed`)
       if (isMemoryFitFailure(error)) {
         throw new Error(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY, { cause: error })
       }
@@ -283,7 +327,11 @@ export async function codesearchIndexScipLang(
     },
   )
   if (res.status === 202) {
-    return waitForScipPhase(auth, language)
+    return waitForPhase(
+      auth,
+      `/index/scip/${encodeURIComponent(language)}`,
+      `scip:${language}`,
+    )
   }
   const { issue } = await parseOrThrow(
     res,

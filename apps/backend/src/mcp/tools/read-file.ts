@@ -684,6 +684,7 @@ export const readFileTool = defineMcpReadTool({
     "Each read needs workspace when the org has more than one Workspace. Do not use it for the repository that you have open: pass it in excludeRepositories.",
   ].join(" "),
   alwaysLoad: true,
+  workspaceContent: true,
   org: "one",
   inputShape: {
     ...readFileInputShape,

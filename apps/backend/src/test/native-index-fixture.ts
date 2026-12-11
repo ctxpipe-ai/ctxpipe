@@ -55,7 +55,7 @@ async function stop(child: ChildProcess | undefined) {
   }
 }
 
-export async function createNativeIndexFixture(
+async function createNativeIndexFixture(
   extraFiles: Record<string, string | Uint8Array> = {},
 ) {
   const databaseUrl = process.env.DATABASE_URL

@@ -30,6 +30,10 @@ type ConfluencePage = {
 
 type ConfluencePageWithBody = ConfluencePage & {
   bodyStorage: string
+  /** When the page was created in Confluence, or null when not given. */
+  createdAt: string | null
+  /** When the current version was published (the last edit), or null. */
+  updatedAt: string | null
 }
 
 export type ConfluenceAttachment = {
@@ -199,6 +203,8 @@ export async function getConfluencePageWithBody(input: {
     spaceId?: string
     parentId?: string
     body?: { storage?: { value?: string } }
+    createdAt?: string
+    version?: { createdAt?: string }
   }>(
     input.client,
     `/wiki/api/v2/pages/${encodeURIComponent(input.pageId)}?body-format=storage`,
@@ -209,6 +215,10 @@ export async function getConfluencePageWithBody(input: {
     spaceId: data.spaceId ?? "",
     parentId: data.parentId ?? null,
     bodyStorage: data.body?.storage?.value ?? "",
+    // The v2 page answer gives both times by default, so the dates cost no
+    // extra request.
+    createdAt: data.createdAt ?? null,
+    updatedAt: data.version?.createdAt ?? null,
   }
 }
 

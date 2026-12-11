@@ -38,7 +38,7 @@ vi.mock("../observability/logger.js", () => ({
 import { errorFromIndexerExit } from "../domain/indexing/memoryFitError.js"
 import {
   registerIndexPhaseRoutes,
-  resetScipPhaseRunsForTests,
+  resetPhaseRunsForTests,
 } from "./indexPhases.js"
 
 function createTestApp() {
@@ -61,7 +61,7 @@ function createTestApp() {
 describe("POST /{repoId}/index/scip/{lang}", () => {
   afterEach(() => {
     resetIndexPipelineAdmissionForTests()
-    resetScipPhaseRunsForTests()
+    resetPhaseRunsForTests()
   })
 
   beforeEach(() => {

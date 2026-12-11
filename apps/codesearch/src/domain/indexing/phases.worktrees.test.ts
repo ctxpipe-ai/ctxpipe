@@ -46,6 +46,7 @@ import {
 } from "../repositories/checkoutGc.js"
 import { resetDataForLayout } from "../repositories/layoutReset.js"
 import {
+  checkoutFolderName,
   repoCheckoutPath,
   repoCheckoutsDir,
   repoSharedClonePath,
@@ -116,6 +117,70 @@ const worktreeList = (repoId: string) =>
   git(["worktree", "list", "--porcelain"], repoSharedClonePath(ORG, repoId))
 
 describe("checkouts as worktrees of one shared clone", () => {
+  // The tip of a busy repository moves between the ref read and the clone,
+  // so the first clone often has a target below the tip (CTX-1985).
+  it("fetches a target below the tip with no history on the first clone", async () => {
+    const ctx = context("repo_below_tip", rev(shas[2] as string))
+    const result = await phaseCloneCheckout(ctx, { targetHash: shas[2] })
+    expect(result.targetHash).toBe(shas[2])
+    expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("2\n")
+    const objects = await git(
+      ["cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"],
+      repoSharedClonePath(ORG, "repo_below_tip"),
+    )
+    // The tip of the clone and the target: not the commits below them.
+    expect(objects.split("\n").filter((type) => type === "commit")).toEqual([
+      "commit",
+      "commit",
+    ])
+  })
+
+  // The fix above must not make a partial ingest deepen the clone, which can
+  // end in a fetch of the full history.
+  it("fetches only the commits after the base on a partial ingest", async () => {
+    const repos = join(root, "repos")
+    const grown = [
+      await bareRepository(repos, "team/grow.git", { "g.txt": "0\n" }),
+    ]
+    const work = join(root, "grow-work")
+    await git(["clone", "-q", join(repos, "team/grow.git"), work])
+    const who = ["-c", "user.email=t@example.com", "-c", "user.name=t"]
+    const push = async (count: number) => {
+      for (let n = 0; n < count; n++) {
+        await writeFile(join(work, "g.txt"), `${grown.length}\n`)
+        await git([...who, "commit", "-qam", `g${grown.length}`], work)
+        grown.push(await git(["rev-parse", "HEAD"], work))
+      }
+      await git(["push", "-q", "origin", "main"], work)
+    }
+    await push(3)
+    const url = `http://127.0.0.1:${server.port}/team/grow.git`
+    const ctx = {
+      ...context("repo_grow", "default"),
+      repoGitUrl: url,
+      plainGit: { url, http: true },
+      repoUrl: url,
+    }
+    await phaseCloneCheckout(ctx, { targetHash: grown[3] })
+    await push(6)
+
+    const next = await phaseCloneCheckout(ctx, {
+      targetHash: grown[6],
+      fromHash: grown[3],
+    })
+    expect(next.ingestMode).toBe("partial")
+    expect(next.changedPaths).toEqual(["g.txt"])
+    const objects = await git(
+      ["cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"],
+      repoSharedClonePath(ORG, "repo_grow"),
+    )
+    // The base and the three commits after it: not the commits before the
+    // base, and not the commits after the target.
+    expect(
+      objects.split("\n").filter((type) => type === "commit"),
+    ).toHaveLength(4)
+  })
+
   it("creates a worktree at the key path, and reuses it on the next run", async () => {
     const key = rev(shas[5] as string)
     const ctx = context("repo_create", key)
@@ -233,6 +298,9 @@ describe("checkouts as worktrees of one shared clone", () => {
     const ctx = context("repo_remove", key)
     await phaseCloneCheckout(ctx, { targetHash: shas[5] })
     await writeFile(`${ctx.clonePath}.scip`, "scip")
+    // The run folder of an index run in a sandbox (ADR-081).
+    await mkdir(`${ctx.clonePath}.index-run`)
+    await writeFile(`${ctx.clonePath}.index-run/go.scip`, "scip")
     await deleteCheckoutFromDisk({
       orgId: ORG,
       repoId: "repo_remove",
@@ -240,6 +308,7 @@ describe("checkouts as worktrees of one shared clone", () => {
     })
     await expect(stat(ctx.clonePath)).rejects.toThrow()
     await expect(stat(`${ctx.clonePath}.scip`)).rejects.toThrow()
+    await expect(stat(`${ctx.clonePath}.index-run`)).rejects.toThrow()
     expect(await worktreeList("repo_remove")).not.toContain(ctx.clonePath)
     // The shared clone stays for the next run.
     expect(
@@ -271,10 +340,16 @@ describe("sweepRepositoryDisk", () => {
     ] as const)
       await phaseCloneCheckout(context(repoId, key), { targetHash: sha })
     const checkouts = repoCheckoutsDir(ORG, repoId)
+    const at = (key: string, suffix = "") =>
+      join(checkouts, `${checkoutFolderName(key)}${suffix}`)
     const legacyWorkspace = join(checkouts, "ws:ws_old")
     await mkdir(legacyWorkspace, { recursive: true })
-    await writeFile(join(checkouts, `${orphan}.scip`), "x")
-    await writeFile(join(checkouts, `${withRow}.scip.123.tmp`), "x")
+    await writeFile(at(orphan, ".scip"), "x")
+    await writeFile(at(withRow, ".scip.123.tmp"), "x")
+    for (const key of [orphan, withRow]) {
+      await mkdir(at(key, ".index-run"))
+      await writeFile(join(at(key, ".index-run"), "outcome.json"), "{}")
+    }
     await mkdir(zoektDir, { recursive: true })
     for (const path of [
       shard(orphan),
@@ -299,15 +374,17 @@ describe("sweepRepositoryDisk", () => {
     await mkdir(join(zoektDir, ".store"), { recursive: true })
     await writeFile(copy(orphan), "{}")
     await writeFile(copy(withRow), "{}")
-    for (const name of [
-      orphan,
-      published,
-      withRow,
-      `${orphan}.scip`,
-      `${withRow}.scip.123.tmp`,
-      "ws:ws_old",
+    for (const path of [
+      at(orphan),
+      at(published),
+      at(withRow),
+      at(orphan, ".scip"),
+      at(withRow, ".scip.123.tmp"),
+      at(orphan, ".index-run"),
+      at(withRow, ".index-run"),
+      legacyWorkspace,
     ])
-      await utimes(join(checkouts, name), old, old)
+      await utimes(path, old, old)
     for (const path of [
       shard(orphan),
       shard(withRow),
@@ -330,24 +407,26 @@ describe("sweepRepositoryDisk", () => {
         () => true,
         () => false,
       )
-    expect(await exists(join(checkouts, orphan))).toBe(false)
-    expect(await exists(join(checkouts, `${orphan}.scip`))).toBe(false)
+    expect(await exists(at(orphan))).toBe(false)
+    expect(await exists(at(orphan, ".scip"))).toBe(false)
+    expect(await exists(at(orphan, ".index-run"))).toBe(false)
+    expect(await exists(at(withRow, ".index-run"))).toBe(true)
     expect(await exists(legacyWorkspace)).toBe(false)
-    expect(await exists(join(checkouts, `${withRow}.scip.123.tmp`))).toBe(false)
+    expect(await exists(at(withRow, ".scip.123.tmp"))).toBe(false)
     expect(await exists(shard(orphan))).toBe(false)
     expect(await exists(`${shard(withRow)}.456.tmp`)).toBe(false)
-    expect(await exists(join(checkouts, published))).toBe(true)
-    expect(await exists(join(checkouts, withRow))).toBe(true)
-    expect(await exists(join(checkouts, fresh))).toBe(true)
+    expect(await exists(at(published))).toBe(true)
+    expect(await exists(at(withRow))).toBe(true)
+    expect(await exists(at(fresh))).toBe(true)
     expect(await exists(shard(withRow))).toBe(true)
     expect(await exists(shard(published))).toBe(true)
     expect(await exists(other)).toBe(true)
     expect(await exists(copy(orphan))).toBe(false)
     expect(await exists(copy(withRow))).toBe(true)
-    expect(result.deletedEntries).toBe(6)
+    expect(result.deletedEntries).toBe(7)
     expect(result.deletedBytes).toBeGreaterThan(0)
     expect(result.publishedMissing).toBe(false)
-    expect(await worktreeList(repoId)).not.toContain(join(checkouts, orphan))
+    expect(await worktreeList(repoId)).not.toContain(at(orphan))
   })
 
   it("deletes a temporary directory that a stopped swap left, and goes on to the shards", async () => {
@@ -355,7 +434,7 @@ describe("sweepRepositoryDisk", () => {
     const key = rev(shas[5] as string)
     await phaseCloneCheckout(context(id, key), { targetHash: shas[5] })
     const checkouts = repoCheckoutsDir(ORG, id)
-    const leftover = join(checkouts, `${key}.1234.old.tmp`)
+    const leftover = join(checkouts, `${checkoutFolderName(key)}.1234.old.tmp`)
     await git(
       ["worktree", "add", "--force", "--detach", leftover, shas[5] as string],
       repoSharedClonePath(ORG, id),
@@ -379,6 +458,37 @@ describe("sweepRepositoryDisk", () => {
     await expect(stat(leftover)).rejects.toThrow()
     await expect(stat(orphanShard)).rejects.toThrow()
     expect(await worktreeList(id)).not.toContain(leftover)
+  })
+
+  it("deletes the folder of a key from before CTX-1929 (`rev:<sha>`) and asks for the published revision again", async () => {
+    // Before CTX-1929 the folder name was the key. After the deploy, no key
+    // keeps that folder, and the published folder (`rev-<sha>`) is missing
+    // until the backend indexes the published revision again.
+    const id = "repo_sweep_colon"
+    const key = rev(shas[5] as string)
+    await phaseCloneCheckout(context(id, key), { targetHash: shas[5] })
+    const checkouts = repoCheckoutsDir(ORG, id)
+    const before = join(checkouts, key)
+    await git(
+      ["worktree", "add", "--force", "--detach", before, shas[5] as string],
+      repoSharedClonePath(ORG, id),
+    )
+    await writeFile(join(checkouts, `${key}.scip`), "x")
+    await rm(repoCheckoutPath(ORG, id, key), { recursive: true, force: true })
+    for (const path of [before, join(checkouts, `${key}.scip`)])
+      await utimes(path, old, old)
+
+    const result = await sweepRepositoryDisk({
+      orgId: ORG,
+      repoId: id,
+      rowKeys: new Set([key]),
+      publishedCheckoutKey: key,
+      minAgeMs: 3_600_000,
+    })
+
+    expect(await readdir(checkouts)).toEqual([])
+    expect(await worktreeList(id)).not.toContain(before)
+    expect(result).toMatchObject({ deletedEntries: 2, publishedMissing: true })
   })
 
   it("tells that the published checkout is missing after the cache reset", async () => {

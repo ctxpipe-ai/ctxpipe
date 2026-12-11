@@ -107,7 +107,7 @@ export function encodeGithubAppSecretsForDb(
 }
 
 /** Runtime setup phases for Linear sync binding stored on `connections.config`. */
-export const LINEAR_SETUP_PHASES = [
+const LINEAR_SETUP_PHASES = [
   "draft",
   "awaiting_merge",
   "config_failed",
@@ -317,7 +317,7 @@ export function countSourceFailure(input: {
  * cursor of each space, shared by all Workspaces, and the pages and spaces
  * that failed. The legacy `confluence_spaces` scope does not hold it.
  */
-export const forgeSourceSyncSchema = z.object({
+const forgeSourceSyncSchema = z.object({
   spaces: z
     .record(z.string(), z.object({ lastSyncedAt: z.string() }))
     .default({}),
@@ -375,7 +375,7 @@ export const forgeConnectionConfigSchema = z
 export type ForgeConnectionConfig = z.infer<typeof forgeConnectionConfigSchema>
 
 /** Runtime setup phases for Notion sync binding stored on `connections.config`. */
-export const NOTION_SETUP_PHASES = [
+const NOTION_SETUP_PHASES = [
   "draft",
   "awaiting_merge",
   "config_failed",
@@ -391,7 +391,7 @@ export type NotionSetupPhase = (typeof NOTION_SETUP_PHASES)[number]
  * counts the sync cycles in which a selected root failed, so a root that is
  * gone for good stops after a bounded number of tries.
  */
-export const notionSourceSyncSchema = z.object({
+const notionSourceSyncSchema = z.object({
   /** Keyed `page:<id>` or `database:<id>`. */
   failures: sourceSyncFailuresSchema,
 })
@@ -664,7 +664,7 @@ export function encodeSlackBotTokenForDb(botToken: string, env: Env): string {
 }
 
 /** Runtime setup phases for PagerDuty sync binding stored on `connections.config`. */
-export const PAGERDUTY_SETUP_PHASES = [
+const PAGERDUTY_SETUP_PHASES = [
   "draft",
   "awaiting_merge",
   "config_failed",
@@ -675,7 +675,7 @@ export const PAGERDUTY_SETUP_PHASES = [
 
 export type PagerdutySetupPhase = (typeof PAGERDUTY_SETUP_PHASES)[number]
 
-export const PAGERDUTY_REGIONS = ["us", "eu"] as const
+const PAGERDUTY_REGIONS = ["us", "eu"] as const
 export type PagerdutyRegion = (typeof PAGERDUTY_REGIONS)[number]
 
 /**
@@ -683,7 +683,7 @@ export type PagerdutyRegion = (typeof PAGERDUTY_REGIONS)[number]
  * counts the sync cycles in which a selected service failed for good, so a
  * deleted or unreadable service stops after a bounded number of tries.
  */
-export const pagerdutySourceSyncSchema = z.object({
+const pagerdutySourceSyncSchema = z.object({
   /** Keyed `service:<id>`. */
   failures: sourceSyncFailuresSchema,
 })
@@ -841,7 +841,7 @@ export function pagerdutyOauthConfigured(
  * The Workspace sources sync state of a Buildkite connection (ADR-057). It
  * counts the sync cycles in which a selected pipeline failed for good.
  */
-export const buildkiteSourceSyncSchema = z.object({
+const buildkiteSourceSyncSchema = z.object({
   /** Keyed `pipeline:<slug>`. */
   failures: sourceSyncFailuresSchema,
 })
@@ -870,7 +870,7 @@ export type BuildkiteConnectionConfigStored = z.infer<
  * The Workspace sources sync state of a Plain connection (ADR-059). It
  * counts the sync cycles in which a Help Center or a label failed for good.
  */
-export const plainSourceSyncSchema = z.object({
+const plainSourceSyncSchema = z.object({
   /** Keyed `helpCenter:<id>` or `label:<id>`. */
   failures: sourceSyncFailuresSchema,
 })

@@ -43,7 +43,7 @@ export type WriteJsonOperation = {
   content: (existing?: JsonObject) => JsonObject
 }
 
-export type RunOperation = {
+type RunOperation = {
   type: "run"
   command: string[]
   description: string
@@ -51,7 +51,7 @@ export type RunOperation = {
   env?: Record<string, string>
 }
 
-export type ManualOperation = {
+type ManualOperation = {
   type: "manual"
   description: string
   detail: string
@@ -66,13 +66,13 @@ export type WriteTextOperation = {
   content: (existing?: string | null) => string
 }
 
-export type MkdirOperation = {
+type MkdirOperation = {
   type: "mkdir"
   path: string
   description: string
 }
 
-export type RemovePathOperation = {
+type RemovePathOperation = {
   type: "remove-path"
   path: string
   description: string
@@ -81,7 +81,7 @@ export type RemovePathOperation = {
 }
 
 /** A relative symlink at `path` that points to `target`. */
-export type SymlinkOperation = {
+type SymlinkOperation = {
   type: "symlink"
   path: string
   target: string

@@ -1,0 +1,178 @@
+{
+  "task": "gitlab-t5-gitaly-i7512",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/gitlab-org/gitaly/pull/9375",
+      "aliases": ["gh:gitaly#9375"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7475",
+      "aliases": ["jira:GITALY-7475"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7457",
+      "aliases": ["jira:GITALY-7457"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7372",
+      "aliases": ["jira:GITALY-7372"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The master merge only protects against the bug by folding all three stacks and returning ErrOverlap when ours' carried-forward value disagrees with theirs', so the client redrives; this is safe but causes an unnecessary redrive, and the cheap prefix guard was proposed as an interim fix.",
+    "The full fix, ported from poc/scaling-git, folds ours' exclusive tables and checks whether they hold exactly ours' diff against base; if so the existing rebase path runs, otherwise ours' real changes are written into one new reftable at theirs' max update index + 1 and placed on top of theirs, and a compaction alone adds no table.",
+    "It adds reftable.WriteTableAt (one ref block, byte-for-byte compatible with Git under 4 KiB for SHA-1 and SHA-256), makes refDiff treat a base tombstone with no ours record as deleted, and maps a diff too big for one block or a missing record to ErrOverlap so the client redrives instead of getting Internal.",
+    "The bug was reproduced on testgit, where 9 of 10 rounds with two clones pushing different branches lost an update, because compaction, earlier merge-written tables, and no-op symref writes carry values that undo theirs' updates; tests cover this, including a second-retry case and a real-MVCC-Git concurrent branch updates test.",
+    "The work sits under the master/poc reconciliation: converge on master, keep poc frozen, and port poc's write-conflict handling (publish lock, 3-way merge, retry) onto mvcc.Cache while keeping poc's merge file layout and public API, with MVCC default-off behind a feature flag.",
+    "Still open are known follow-ups that cause false conflicts but no data loss: a kept tombstone in ours versus a dropped one in theirs' bottom compaction compares as empty string versus zero OID and conflicts, and an identical write that got stacked can make a later round report a conflict when the next winner didn't compact."
+  ],
+  "reference": "The unsafe case is only contained today by the overlap check returning ErrOverlap and a redrive (linear/teams/GITALY/issues/gitaly-7475--206356049.md describes the silent lost updates). The full fix writes ours' real diff into one new reftable on top of theirs, adds reftable.WriteTableAt, treats dropped tombstones as deletions in refDiff, and returns ErrOverlap for oversized diffs or missing records, with tests for compacted-ours, second-retry and concurrent updates (github/pulls/gitlab-org/gitaly/9375--546868422.md). It was part of porting poc's write-conflict handling (publish lock, 3-way merge, retry) onto mvcc.Cache (linear/teams/GITALY/issues/gitaly-7457--205530442.md), under the master/poc reconciliation strategy of converging on master, keeping poc frozen and preserving poc's file layout and API (linear/teams/GITALY/issues/gitaly-7372--199580258.md). Open follow-ups are false conflicts from tombstone comparison (\"\" vs zero OID) and a stacked identical write causing a later-round conflict (linear/teams/GITALY/issues/gitaly-7475--206356049.md).",
+  "calibration": {
+    "gold": "The unsafe case is only contained today by the overlap check returning ErrOverlap and a redrive (linear/teams/GITALY/issues/gitaly-7475--206356049.md describes the silent lost updates). The full fix writes ours' real diff into one new reftable on top of theirs, adds reftable.WriteTableAt, treats dropped tombstones as deletions in refDiff, and returns ErrOverlap for oversized diffs or missing records, with tests for compacted-ours, second-retry and concurrent updates (github/pulls/gitlab-org/gitaly/9375--546868422.md). It was part of porting poc's write-conflict handling (publish lock, 3-way merge, retry) onto mvcc.Cache (linear/teams/GITALY/issues/gitaly-7457--205530442.md), under the master/poc reconciliation strategy of converging on master, keeping poc frozen and preserving poc's file layout and API (linear/teams/GITALY/issues/gitaly-7372--199580258.md). Open follow-ups are false conflicts from tombstone comparison (\"\" vs zero OID) and a stacked identical write causing a later-round conflict (linear/teams/GITALY/issues/gitaly-7475--206356049.md).\n\n- The master merge only protects against the bug by folding all three stacks and returning ErrOverlap when ours' carried-forward value disagrees with theirs', so the client redrives; this is safe but causes an unnecessary redrive, and the cheap prefix guard was proposed as an interim fix.\n- The full fix, ported from poc/scaling-git, folds ours' exclusive tables and checks whether they hold exactly ours' diff against base; if so the existing rebase path runs, otherwise ours' real changes are written into one new reftable at theirs' max update index + 1 and placed on top of theirs, and a compaction alone adds no table.\n- It adds reftable.WriteTableAt (one ref block, byte-for-byte compatible with Git under 4 KiB for SHA-1 and SHA-256), makes refDiff treat a base tombstone with no ours record as deleted, and maps a diff too big for one block or a missing record to ErrOverlap so the client redrives instead of getting Internal.\n- The bug was reproduced on testgit, where 9 of 10 rounds with two clones pushing different branches lost an update, because compaction, earlier merge-written tables, and no-op symref writes carry values that undo theirs' updates; tests cover this, including a second-retry case and a real-MVCC-Git concurrent branch updates test.\n- The work sits under the master/poc reconciliation: converge on master, keep poc frozen, and port poc's write-conflict handling (publish lock, 3-way merge, retry) onto mvcc.Cache while keeping poc's merge file layout and public API, with MVCC default-off behind a feature flag.\n- Still open are known follow-ups that cause false conflicts but no data loss: a kept tombstone in ours versus a dropped one in theirs' bottom compaction compares as empty string versus zero OID and conflicts, and an identical write that got stacked can make a later round report a conflict when the next winner didn't compact.\n\nSources: https://github.com/gitlab-org/gitaly/pull/9375, https://jira.gitlab-twin.example/browse/GITALY-7475, https://jira.gitlab-twin.example/browse/GITALY-7457, https://jira.gitlab-twin.example/browse/GITALY-7372",
+    "dump": "against alone because behind block bottom branch branches byte-for-byte cache carried-forward carry cause causes causing changes cheap check checks client clones compact compacted-ours compaction compares comparison compatible concurrent conflict conflicts contained converge converging cover default-off deleted deletions describes different diffs disagrees dropped earlier empty erroverlap exactly exclusive existing false feature folding folds follow-ups frozen getting gitaly gitaly-7372--199580258 gitaly-7457--205530442 gitaly-7475--206356049 github gitlab-org guard handling identical including index instead interim internal issues keeping known later later-round layout linear makes master merge merge-written missing no-op otherwise overlap oversized placed ported porting prefix preserving proposed protects public publish pulls pushing real-mvcc-git rebase reconciliation record records redrive redrives refdiff reftable report reproduced retry returning returns round rounds scaling-git second-retry sha-1 sha-256 silent stacked stacks still strategy string symref table tables teams testgit tests theirs three today tombstone tombstones treat treats under unnecessary unsafe update updates value values versus where whether while winner write write-conflict writes writetableat written\n\nhttps://github.com/gitlab-org/gitaly/pull/9375\nhttps://jira.gitlab-twin.example/browse/GITALY-7475\nhttps://jira.gitlab-twin.example/browse/GITALY-7457\nhttps://jira.gitlab-twin.example/browse/GITALY-7372\nhttps://github.com/gitlab-org/gitaly/pull/9375\nhttps://jira.gitlab-twin.example/browse/GITALY-7475\nhttps://github.com/gitlab-org/gitaly/pull/8816\nhttps://jira.gitlab-twin.example/browse/GITALY-7372\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=8950164265\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=5930913129"
+  }
+}

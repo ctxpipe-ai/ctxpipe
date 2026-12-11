@@ -25,6 +25,7 @@ import {
   type MemoryHost,
 } from "./host-memory.js"
 import { instructionSizeCheck } from "./instruction-size.js"
+import { judgeFailures } from "./judge.js"
 import { lessonHeadingsCheck } from "./lesson-headings.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
@@ -92,6 +93,8 @@ type StatusSnapshot = {
   uncommitted: UncommittedMemory | null
   /** Candidates in the inbox that are not promoted or dismissed yet. */
   openCandidates: number
+  /** The failures of the judge that the inbox records, oldest first. */
+  judgeFailures: Array<{ at: string; error: string }>
   /** The agent hosts with a memory capture hook, in the repository or the home directory. */
   captureHosts: Client[]
   /** The hosts of this repository that keep their own memory, and what its committed config sets. */
@@ -125,6 +128,7 @@ function collectStatus(baseUrl: string): StatusSnapshot {
     legacyRecords: legacyRecordCounts(cwd),
     uncommitted: uncommittedMemory(cwd),
     openCandidates: openCandidates(cwd).candidates.length,
+    judgeFailures: judgeFailures(cwd),
     captureHosts: hosts,
     // A host counts when it has a capture hook or its config folder is in the repository.
     hostMemory: (Object.keys(HOST_MEMORY) as MemoryHost[])
@@ -190,9 +194,20 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
       detail:
         status.openCandidates === 0
           ? "no open candidates"
-          : `${status.openCandidates} open — review with \`${runner} memory capture summary\``,
+          : `${status.openCandidates} open — review with \`${runner} memory capture digest\``,
     },
+    judgeCheck(status.judgeFailures),
   ]
+}
+
+function judgeCheck(failures: StatusSnapshot["judgeFailures"]): DoctorCheck {
+  const last = failures.at(-1)
+  if (!last) return { name: "judge", status: "ok", detail: "no judge failures" }
+  return {
+    name: "judge",
+    status: "warn",
+    detail: `${failures.length} judge failure(s); the last at ${last.at}: ${last.error}`,
+  }
 }
 
 function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {

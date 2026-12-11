@@ -189,7 +189,7 @@ describe("POST /.otel/v1/$signal", () => {
                   scope: { name: "llm-sdk" },
                   spans: [
                     {
-                      name: "GET /.auth/reset-password/sekret?next=1",
+                      name: "GET /.auth/reset-password/sekret?next=1 /invite/v1.payload.sig",
                       attributes: [
                         {
                           key: "gen_ai.request.model",
@@ -272,7 +272,7 @@ describe("POST /.otel/v1/$signal", () => {
     }
     const span = body.resourceSpans[0]?.scopeSpans[0]?.spans[0]
     expect(body.resourceSpans[0]?.scopeSpans[0]?.scope?.name).toBe("llm-sdk")
-    expect(span?.name).toBe("GET /.auth/reset-password/{token}")
+    expect(span?.name).toBe("GET /.auth/reset-password/{token} /invite/{token}")
     expect(span?.attributes.map((attribute) => attribute.key)).toEqual([
       "gen_ai.request.model",
       "location.href",
@@ -302,6 +302,78 @@ describe("POST /.otel/v1/$signal", () => {
     ).toBe("see /.auth/api/v1/public/invitations/{invitation} {email}")
     expect(body.resourceLogs[0]?.resource.attributes[0]?.key).toBe(
       "service.name",
+    )
+  })
+
+  it("sends no part of the invite link's email fragment (CTX-2014)", async () => {
+    // The HyperDX SDK puts location.href on each span, and the document load
+    // span has http.url. Before the invite page clears the fragment, both hold
+    // the invited address, url-encoded. A console line can hold it too.
+    const link =
+      "https://app.example/invite/v1.payload.sig?utm=crm#email=jane.doe%2Bctx%40example.com"
+    const response = await postSignal(
+      "traces",
+      sameOriginRequest("https://app.example/.otel/v1/traces", {
+        body: JSON.stringify({
+          resourceSpans: [
+            {
+              scopeSpans: [
+                {
+                  spans: [
+                    {
+                      name: "documentLoad",
+                      attributes: [
+                        { key: "location.href", value: { stringValue: link } },
+                        { key: "http.url", value: { stringValue: link } },
+                      ],
+                    },
+                    {
+                      name: "console.warn",
+                      attributes: [
+                        {
+                          key: "message",
+                          value: {
+                            stringValue:
+                              "hash #email=jane.doe%2Bctx%40example.com path /invite/v1.payload.sig#email=jane.doe%2Bctx%40example.com",
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    const sent = JSON.stringify(captured?.body)
+    expect(sent).not.toContain("jane")
+    expect(sent).not.toContain("example.com")
+    expect(sent).not.toContain("#email")
+    expect(sent).not.toContain("v1.payload.sig")
+    const body = captured?.body as
+      | {
+          resourceSpans: Array<{
+            scopeSpans: Array<{
+              spans: Array<{
+                attributes: Array<{ value: { stringValue: string } }>
+              }>
+            }>
+          }>
+        }
+      | undefined
+    const spans = body?.resourceSpans[0]?.scopeSpans[0]?.spans
+    expect(
+      spans?.[0]?.attributes.map((attribute) => attribute.value.stringValue),
+    ).toEqual([
+      "https://app.example/invite/{token}",
+      "https://app.example/invite/{token}",
+    ])
+    expect(spans?.[1]?.attributes[0]?.value.stringValue).toBe(
+      "hash {email} path /invite/{token}",
     )
   })
 

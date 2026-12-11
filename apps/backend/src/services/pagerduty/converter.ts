@@ -25,7 +25,7 @@ type PagerdutyMirrorFile = {
   encoding?: "utf-8" | "base64"
 }
 
-export type PagerdutyAlertContext = {
+type PagerdutyAlertContext = {
   type: string
   href?: string
   src?: string

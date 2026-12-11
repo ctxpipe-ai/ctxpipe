@@ -57,7 +57,7 @@ export type PurgeScope = { orgId: string; workspaceId: string | null }
 export type PurgeCounts = Record<(typeof KNOWLEDGE_TABLES)[number], number>
 
 /** A part of a knowledge table, by its name in `system.parts`. */
-export type PurgedPart = {
+type PurgedPart = {
   table: (typeof KNOWLEDGE_TABLES)[number]
   part: string
 }
@@ -118,7 +118,7 @@ export type KnowledgeChunk = {
   embeddingKey?: string
 }
 
-export type KnowledgeRelation = {
+type KnowledgeRelation = {
   srcDoc: string
   srcChunk: number
   predicate: string
@@ -142,7 +142,7 @@ export type KnowledgeRelation = {
 export type TreeHead = { branch: string; treeVersion: number }
 
 /** The head that a read uses for one Workspace. */
-export type WorkspaceHead = TreeHead & {
+type WorkspaceHead = TreeHead & {
   workspaceId: string
   /**
    * For a branch that is not the default branch: the head of the default
@@ -204,7 +204,7 @@ export type FileVersionRows = DocumentRows & {
 }
 
 /** The fields of a stored file version that a tree row copies. */
-export type StoredFileVersion = {
+type StoredFileVersion = {
   status: "active" | "failed"
   kind: string
   /**
@@ -340,7 +340,7 @@ type KnowledgeGraph = {
 }
 
 /** The reading of one image by one vision model (`image_texts`). */
-export type ImageTextRow = {
+type ImageTextRow = {
   blobSha: string
   /** The vision model of the request (`MODEL_VISION_NAME`). */
   model: string
@@ -2568,50 +2568,64 @@ async function searchNeighbors(
   if (neighbors.length === 0) return []
   const inNeighbors =
     "(workspace_id, doc_key, version) IN {neighbors:Array(Tuple(String, String, String))}"
-  const params = {
-    neighbors: versions(neighbors),
-    queryVector: input.vector,
-    chunksPerDocument: input.chunksPerDocument,
-  }
+  // A hub document can have thousands of neighbors: they go in the batches
+  // of `parameterBatches` (CTX-2071). The view has one version of a
+  // document, so the chunks of a document come from one batch, and
+  // `LIMIT BY` gives the same chunks as one query.
+  const batches = parameterBatches(versions(neighbors))
   const [chunks, documents] = await Promise.all([
-    selectIn<DocumentRef & ChunkLines & { distance: number }>(
-      client,
-      scope,
-      "search.neighbor_chunks",
-      `SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal, text,
-         start_line AS startLine, end_line AS endLine,
-         cosineDistance(embedding, {queryVector:Array(Float32)}) AS distance
-       FROM chunks WHERE ${inWorkspaces} AND ${inNeighbors}
-       ORDER BY distance, ordinal
-       LIMIT {chunksPerDocument:UInt32} BY workspace_id, doc_key`,
-      params,
-      input.limits,
+    Promise.all(
+      batches.map((batch) =>
+        selectIn<DocumentRef & ChunkLines & { distance: number }>(
+          client,
+          scope,
+          "search.neighbor_chunks",
+          `SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal,
+             text, start_line AS startLine, end_line AS endLine,
+             cosineDistance(embedding, {queryVector:Array(Float32)}) AS distance
+           FROM chunks WHERE ${inWorkspaces} AND ${inNeighbors}
+           ORDER BY distance, ordinal
+           LIMIT {chunksPerDocument:UInt32} BY workspace_id, doc_key`,
+          {
+            neighbors: batch,
+            queryVector: input.vector,
+            chunksPerDocument: input.chunksPerDocument,
+          },
+          input.limits,
+        ),
+      ),
     ),
-    selectIn<
-      DocumentRef &
-        Pick<
-          KnowledgeDocument,
-          "error" | "title" | "sourceType" | "source" | "summary" | "mime"
-        >
-    >(
-      client,
-      scope,
-      "search.neighbor_documents",
-      `SELECT workspace_id AS workspaceId, doc_key AS docKey, error, title,
-         source_type AS sourceType, source, summary, mime
-       FROM documents WHERE ${inWorkspaces} AND ${inNeighbors}`,
-      params,
-      input.limits,
+    Promise.all(
+      batches.map((batch) =>
+        selectIn<
+          DocumentRef &
+            Pick<
+              KnowledgeDocument,
+              "error" | "title" | "sourceType" | "source" | "summary" | "mime"
+            >
+        >(
+          client,
+          scope,
+          "search.neighbor_documents",
+          `SELECT workspace_id AS workspaceId, doc_key AS docKey, error, title,
+             source_type AS sourceType, source, summary, mime
+           FROM documents WHERE ${inWorkspaces} AND ${inNeighbors}`,
+          { neighbors: batch },
+          input.limits,
+        ),
+      ),
     ),
   ])
   const fieldsOf = new Map(
-    documents.map(({ workspaceId, docKey, ...fields }) => [
-      documentId({ workspaceId, docKey }),
-      fields,
-    ]),
+    documents
+      .flat()
+      .map(({ workspaceId, docKey, ...fields }) => [
+        documentId({ workspaceId, docKey }),
+        fields,
+      ]),
   )
   const chunksOf = new Map<string, Evidence["chunks"]>()
-  for (const { workspaceId, docKey, ...chunk } of chunks) {
+  for (const { workspaceId, docKey, ...chunk } of chunks.flat()) {
     const id = documentId({ workspaceId, docKey })
     chunksOf.set(id, [...(chunksOf.get(id) ?? []), chunk])
   }
@@ -2991,13 +3005,44 @@ const missingDocument = (
 })
 
 /**
- * The document of each of `refs` that the view has. The neighbors of a hub
- * document can be thousands of refs, and ClickHouse refuses a query
- * parameter of more than 128 KiB (`http_max_field_value_size`). Thus the
- * refs go in parallel queries of at most 64 KiB of refs each (CTX-1688),
- * by the length of the escaped and URL-encoded text: a key with
- * characters outside ASCII, or with quotes, has more bytes than
- * characters.
+ * `tuples` in batches for parallel queries. The neighbors of a hub document
+ * can be thousands of refs, and ClickHouse refuses a query parameter of more
+ * than 128 KiB (`http_max_field_value_size`). Thus each batch has at most
+ * 64 KiB of tuples (CTX-1688), by the length of the escaped and URL-encoded
+ * text: a key with characters outside ASCII, or with quotes, has more bytes
+ * than characters.
+ */
+function parameterBatches(tuples: TupleParam[]): TupleParam[][] {
+  // The length of a string of a query parameter in the URL: the client
+  // escapes a backslash and a quote, then the URL encodes the text.
+  const urlLength = (value: string) =>
+    new URLSearchParams({ v: value.replace(/[\\']/g, "\\$&") }).toString()
+      .length - 2
+  const batches: TupleParam[][] = []
+  let size = Number.POSITIVE_INFINITY
+  for (const tuple of tuples) {
+    // The text of the tuple in the URL: each string with its escapes and
+    // its two quotes, the commas and the brackets (3 characters each).
+    const length =
+      tuple.values.reduce<number>(
+        (sum, value) => sum + urlLength(String(value)),
+        0,
+      ) +
+      9 * tuple.values.length +
+      6
+    if (size + length > 64 * 1024) {
+      batches.push([])
+      size = 0
+    }
+    batches.at(-1)?.push(tuple)
+    size += length
+  }
+  return batches
+}
+
+/**
+ * The document of each of `refs` that the view has, read in the batches of
+ * {@link parameterBatches}.
  */
 async function readDocuments(
   client: ClickHouseClient,
@@ -3013,26 +3058,8 @@ async function readDocuments(
     requested,
     known ?? (await readHiddenCopies(client, scope, limits)),
   )
-  // The length of a string of a query parameter in the URL: the client
-  // escapes a backslash and a quote, then the URL encodes the text.
-  const urlLength = (value: string) =>
-    new URLSearchParams({ v: value.replace(/[\\']/g, "\\$&") }).toString()
-      .length - 2
-  const batches: DocumentRef[][] = []
-  let size = Number.POSITIVE_INFINITY
-  for (const ref of refs) {
-    // The text of the tuple in the URL: each string with its escapes,
-    // then the quotes, the comma and the brackets (3 characters each).
-    const length = urlLength(ref.workspaceId) + urlLength(ref.docKey) + 24
-    if (size + length > 64 * 1024) {
-      batches.push([])
-      size = 0
-    }
-    batches.at(-1)?.push(ref)
-    size += length
-  }
   const rows = await Promise.all(
-    batches.map((batch) =>
+    parameterBatches(refTuples(refs)).map((batch) =>
       selectIn<DocumentRecord & { workspaceId: string }>(
         client,
         scope,
@@ -3042,7 +3069,7 @@ async function readDocuments(
          FROM ${viewDocumentsFrom(
            "(workspace_id, doc_key) IN {refs:Array(Tuple(String, String))}",
          )}`,
-        { refs: refTuples(batch) },
+        { refs: batch },
         limits,
       ),
     ),

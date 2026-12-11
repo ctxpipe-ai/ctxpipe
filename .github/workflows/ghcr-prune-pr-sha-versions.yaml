@@ -35,7 +35,7 @@ jobs:
       contents: read
       packages: write
     # github-hosted: only API calls; it waits for the rate limit reset for hours (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - name: Delete the PR preview versions whose sha tags are not on main
         env:

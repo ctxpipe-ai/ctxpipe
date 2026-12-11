@@ -4,20 +4,8 @@ import { join } from "node:path"
 
 import { readContainedDirectory } from "../repositories/paths.js"
 
-export type ScipIndexerId =
-  | "go"
-  | "typescript"
-  | "python"
-  | "java"
-  | "rust"
-  | "clang"
-  | "ruby"
-  | "dotnet"
-  | "dart"
-  | "php"
-  | "debian"
-
-const INDEXER_ORDER: readonly ScipIndexerId[] = [
+/** The SCIP indexers, in the order of an index run. */
+export const SCIP_INDEXER_IDS = [
   "go",
   "typescript",
   "python",
@@ -30,6 +18,8 @@ const INDEXER_ORDER: readonly ScipIndexerId[] = [
   "php",
   "debian",
 ] as const
+
+export type ScipIndexerId = (typeof SCIP_INDEXER_IDS)[number]
 
 export const SKIP_DIRS: ReadonlySet<string> = new Set([
   ".git",
@@ -68,7 +58,6 @@ const EXACT_FILE_MARKERS: ReadonlyArray<{
   { name: "Cargo.toml", indexer: "rust" },
   { name: "compile_commands.json", indexer: "clang" },
   { name: "CMakeLists.txt", indexer: "clang" },
-  { name: "Gemfile", indexer: "ruby" },
   { name: "pubspec.yaml", indexer: "dart" },
   { name: "composer.json", indexer: "php" },
 ]
@@ -77,7 +66,10 @@ const EXTENSION_MARKERS: ReadonlyArray<{
   extension: string
   indexer: ScipIndexerId
 }> = [
-  { extension: ".gemspec", indexer: "ruby" },
+  // scip-ruby (Sorbet) reads only .rb and .rbi files. A Gemfile, a gemspec
+  // or a rake file with no such file makes it exit 1.
+  { extension: ".rb", indexer: "ruby" },
+  { extension: ".rbi", indexer: "ruby" },
   { extension: ".csproj", indexer: "dotnet" },
   { extension: ".sln", indexer: "dotnet" },
   { extension: ".vbproj", indexer: "dotnet" },
@@ -171,5 +163,5 @@ export async function detectLanguages(
     }
   }
 
-  return INDEXER_ORDER.filter((id) => found.has(id))
+  return SCIP_INDEXER_IDS.filter((id) => found.has(id))
 }

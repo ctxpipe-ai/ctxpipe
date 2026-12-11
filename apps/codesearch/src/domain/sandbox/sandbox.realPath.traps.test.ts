@@ -320,6 +320,22 @@ console.log("NEXT UID", again.stdout.trim())`,
     expect(result.output).toMatch(/NEXT UID \d+/)
   }, 120_000)
 
+  // codesearch holds the volume lock while it runs jobs; a job that had its
+  // descriptor could unlock the data volume for a second task.
+  it("gives a job no descriptor of the volume lock", async () => {
+    const script = await jobScript(
+      "lockfd",
+      `const result = await job(["ls", "-l", "/proc/self/fd/"])
+console.log("FDS", JSON.stringify(result.stdout), "EXIT", result.exitCode)`,
+    )
+    const result = await runChild(
+      ["bun", script, "org_lockfd", "repo_lockfd"],
+      childEnv(),
+    )
+    expect(result.output, result.output).toMatch(/FDS .* EXIT 0/)
+    expect(result.output).not.toContain(".codesearch-lock")
+  }, 120_000)
+
   it("ends a process that the job leaves stopped", async () => {
     const script = await jobScript(
       "stopped",

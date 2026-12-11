@@ -3,8 +3,9 @@
 # The language SDKs are copied from their official images and release binaries
 # are downloaded in isolated stages. This keeps package-manager build caches
 # separate from application dependencies. The image builds for linux/amd64 and
-# linux/arm64. It has no .NET SDK, scip-dotnet or scip-clang: C# and C/C++
-# give the clean skip sandbox_unsupported until CTX-1928 (ADR-079). Upstream
+# linux/arm64. It has no .NET SDK or scip-dotnet: the MSBuild build host of
+# scip-dotnet needs a UNIX socket, and a job of the checkout sandbox makes no
+# socket, so C# gives the clean skip sandbox_unsupported (ADR-079). Upstream
 # publishes scip-clang and scip-ruby only for x86_64. Thus
 # apps/codesearch/indexers/Dockerfile builds both for each platform, with
 # scip-tsrs (packages/scip-tsrs), and release-assets.txt pins the release of
@@ -68,8 +69,9 @@ RUN cargo build --release --locked \
   && ! ldd /checkout-sandbox 2>/dev/null | grep -q '=>'
 
 # ── Stage 4: Dart SDK and scip_dart ─────────────────────────────────────────
-FROM dart:3.14.0@sha256:c78970229c8944bd6076caf4e5977ef569ba66750d301a2149f63b41a6725cec AS dart-tools
-ARG SCIP_DART_VERSION=1.6.2
+FROM dart:3.14.1@sha256:03af67a8d531455f8389a37a5cc58db468406d85e4cbb14d320aa4dabb030c70 AS dart-tools
+# renovate: datasource=dart depName=scip_dart
+ARG SCIP_DART_VERSION=1.8.1
 ENV PUB_CACHE=/opt/pub-cache
 # pub makes the package folder 0700. The jobs of the checkout sandbox run as
 # job uids (ADR-079), so each of them must read the snapshot.
@@ -100,6 +102,7 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
   && tar -xzf "pyrefly-${TARGETARCH}.tar.gz" -C /out pyrefly \
   && cp scip-java /out/ \
   && gzip -dc "rust-analyzer-${TARGETARCH}.gz" > /out/rust-analyzer \
+  && cp "scip-clang-${TARGETARCH}" /out/scip-clang \
   && cp "scip-ruby-${TARGETARCH}" /out/scip-ruby \
   && cp "scip-tsrs-${TARGETARCH}" /out/scip-tsrs \
   && tar -xzf "versitygw-${TARGETARCH}.tar.gz" -C /test-out --strip-components=1 --wildcards '*/versitygw' \
@@ -111,12 +114,12 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
 FROM maven:3.9.16-eclipse-temurin-17@sha256:1a352420f7aba21f5ad08df31bab55f74c013fb491f1ae8ab1dd7ff9ed698584 AS java-tools
 
 # ── Stage 7: Install application dependencies ────────────────────────────────
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS bun-runtime
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun-runtime
 
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS deps
 WORKDIR /app
 ENV CI=true
-RUN npm install -g pnpm@11.28.13
+RUN npm install -g --allow-scripts=pnpm pnpm@12.25.1
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/codesearch/package.json apps/codesearch/package.json
@@ -176,8 +179,11 @@ COPY --from=checkout-sandbox /checkout-sandbox /usr/local/bin/checkout-sandbox
 # The RUSTUP_* and RUSTC* variables pin the Rust toolchain and the compiler of
 # the indexer to the ones of this image. RUSTUP_TOOLCHAIN is the version of
 # the rust-tools stage: `rustc --version` below fails the build when they
-# differ. CTX-1864 tracks the isolation of indexer processes.
+# differ. The weekly dependency batch moves RUST_VERSION and that stage's
+# image together. CTX-1864 tracks the isolation of indexer processes.
 # GOTOOLCHAIN=local: the indexers use the Go toolchain of the image.
+# renovate: datasource=docker depName=rust
+ARG RUST_VERSION=1.99.1
 ENV CARGO_HOME=/usr/local/cargo \
     COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/opt/composer \
@@ -190,13 +196,14 @@ ENV CARGO_HOME=/usr/local/cargo \
     RUSTC_WRAPPER="" \
     RUSTUP_AUTO_INSTALL=0 \
     RUSTUP_HOME=/usr/local/rustup \
-    RUSTUP_TOOLCHAIN=1.99.1 \
+    RUSTUP_TOOLCHAIN=${RUST_VERSION} \
     GOPATH=/tmp/ctxpipe-go \
     GOMODCACHE=/tmp/ctxpipe-go/pkg/mod \
     GOCACHE=/tmp/ctxpipe-go/cache \
     GOTOOLCHAIN=local \
     PATH="/opt/java/openjdk/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/pub-cache/bin:${PATH}"
 
+# renovate: datasource=packagist depName=davidrjenni/scip-php
 ARG SCIP_PHP_VERSION=0.0.2
 # scip-php reads its own dependencies from `<its package>/vendor`. A global
 # install puts them in the global vendor folder, so a link gives scip-php that
@@ -222,9 +229,9 @@ RUN ln -s /usr/share/maven/bin/mvn /usr/local/bin/mvn \
     go node npm python3 javac mvn rustc cargo clang ruby dart php \
     scip-go scip-typescript pyrefly scip-java \
     scip_dart scip-php debian-lsp rust-analyzer ast-grep scip \
-    scip-ruby scip-tsrs; \
+    scip-clang scip-ruby scip-tsrs; \
     do command -v "${binary}"; done \
-  && scip-ruby --version && pyrefly --version \
+  && scip-clang --version && scip-ruby --version && pyrefly --version \
   && rustc --version \
   && ! command -v src \
   && ! command -v sourcegraph-cli
@@ -251,6 +258,12 @@ ENV NODE_EXTRA_CA_CERTS=/app/apps/backend/certs/rds-global-bundle.pem
 COPY apps/codesearch/start.sh /start.sh
 RUN chmod +x /start.sh
 
+# The user of the runner of an index run in its isolated sandbox (ADR-081,
+# decision 2). The index task definition runs the image as this uid, with
+# no capability: `bun apps/codesearch/src/domain/indexSandbox/main.ts`.
+RUN useradd --system --uid 10001 --user-group --no-create-home \
+    --home-dir /nonexistent --shell /usr/sbin/nologin index-runner
+
 RUN mkdir -p /data/zoekt-index /data/repo-cache
 
 EXPOSE 3001
@@ -263,12 +276,21 @@ FROM runtime AS test
 ENV NODE_ENV=development
 # The S3-compatible server of the shard store tests (src/test/s3Server.ts).
 COPY --from=release-tools /test-out/versitygw /usr/local/bin/versitygw
-RUN npm install -g pnpm@11.28.13
+# The Maven repository of the real Java build test (CTX-1929). The tests run
+# with no network, as the indexers do, so this build step indexes the fixture
+# once with network, and keeps only what its Maven run got. The test copies
+# it into the Maven home of its indexer run.
+COPY apps/codesearch/test/fixtures/scip-java-maven /tmp/maven-seed
+RUN cd /tmp/maven-seed \
+  && JAVA_TOOL_OPTIONS=-Duser.home=/opt/maven-seed scip-java index --output /tmp/maven-seed.scip \
+  && test -d /opt/maven-seed/.m2/repository \
+  && rm -rf /tmp/maven-seed /tmp/maven-seed.scip
+RUN npm install -g --allow-scripts=pnpm pnpm@12.25.1
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/codesearch/package.json apps/codesearch/package.json
-# The runtime stage leaves apps/backend/certs in /app. pnpm 11 refuses a frozen
+# The runtime stage leaves apps/backend/certs in /app. pnpm refuses a frozen
 # install of every importer when apps/backend exists without its package.json,
 # so install only codesearch and the root (the trace code of scripts/checks).
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \

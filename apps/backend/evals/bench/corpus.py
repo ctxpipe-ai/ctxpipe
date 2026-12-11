@@ -28,11 +28,12 @@ def local_bare(source, sha):
     return bare if bare.is_dir() and found.returncode == 0 else None
 
 
-def fetch(source, sha, private=False):
+def fetch(source, sha, private=False, url=None):
     """The tree of one repository at one commit, fetched one time, with no .git.
 
     The private context repo comes from the bare repo of the bench stack when
-    that repo has the commit, as stack.sh reads it; else from GitHub.
+    that repo has the commit, as stack.sh reads it; else from GitHub. `url`:
+    the clone URL of a repository that is not on GitHub.
     """
     dest = CACHE / "trees" / f"{source.replace('/', '__')}@{sha}"
     if dest.is_dir():
@@ -46,7 +47,7 @@ def fetch(source, sha, private=False):
     auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"] if private and not bare else []
     git = ["git", *auth, "-C", str(tmp)]
     subprocess.run(["git", "init", "-q", str(tmp)], check=True)
-    url = f"file://{bare}" if bare else f"https://github.com/{source}.git"
+    url = f"file://{bare}" if bare else url or f"https://github.com/{source}.git"
     subprocess.run([*git, "fetch", "-q", "--depth", "1", url, sha], check=True)
     subprocess.run([*git, "-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"], check=True)
     shutil.rmtree(tmp / ".git")
@@ -97,6 +98,18 @@ def view_of(twin, size=None):
     return CACHE / "views" / f"r{len(content['repositories'])}-{digest}", content
 
 
+def clone_urls(twin):
+    """{owner/name: clone URL} of the repositories of a translated twin that
+    are not on GitHub: its store keeps them (repos.json, field `gitlab`)."""
+    urls = {}
+    repos_json = Path(twin.get("store", "")).expanduser() / "repos.json"
+    if twin.get("store") and repos_json.exists():
+        for repo in json.loads(repos_json.read_text()):
+            if repo.get("gitlab"):
+                urls[repo["fullName"]] = repo["gitlab"]
+    return urls
+
+
 def build(twin, size=None):
     """The corpus folder of the twin at this size; build it when it is missing."""
     view, content = view_of(twin, size)
@@ -108,9 +121,10 @@ def build(twin, size=None):
     names = [r["source"].split("/")[1] for r in repos]
     if len(set(names)) != len(names):
         raise SystemExit("two repositories have the same name")
+    urls = clone_urls(twin)
     for repo, name in zip(repos, names):
         print(f"repo {repo['source']}@{repo['sha'][:8]}", flush=True)
-        link_tree(fetch(repo["source"], repo["sha"]), tmp / "repos" / name)
+        link_tree(fetch(repo["source"], repo["sha"], url=urls.get(repo["source"])), tmp / "repos" / name)
     context = twin["context"]
     tree = fetch(context["repo"], context["sha"], private=True)
     for part in context["paths"]:

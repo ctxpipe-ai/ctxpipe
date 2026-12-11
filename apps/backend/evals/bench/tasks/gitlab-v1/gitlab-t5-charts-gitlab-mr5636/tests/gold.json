@@ -1,0 +1,169 @@
+{
+  "task": "gitlab-t5-charts-gitlab-mr5636",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/CNG-2381",
+      "aliases": ["jira:CNG-2381"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/charts-gitlab/pull/5253",
+      "aliases": ["gh:charts-gitlab#5253"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The ciCatalogBundles chart change was modelled on the earlier agentPlanContent chart change, so the pattern is a values key, per-component configmap entries and secret mounts (migrations, sidekiq, toolbox, webservice), a toolbox bucket environment variable, and documentation.",
+    "The ciCatalogBundles chart change was followed by a separate issue to add ci_catalog_bundles to the object_storage_backends array in the toolbox backup-utility script, so the toolbox pod backs up and restores that bucket.",
+    "agent_plan_content was already in the backup-utility object_storage_backends array as a precedent from a prior change, so ci_catalog_bundles was appended after it.",
+    "That backup follow-up also required a later documentation update in the main GitLab repo (the Helm chart backup task list and the --skip example), because those docs mirror the array.",
+    "The capsule bucket skips this backup path because capsules are kept only 30 days and are only used to resume a session, so no toolbox bucket variable and no backup-utility follow-up are needed."
+  ],
+  "reference": "The agentPlanContent chart MR (github/pulls/gitlab-org/charts-gitlab/5029--482630129.md) set the pattern of values key, configmap entries, secret mounts and docs. The ciCatalogBundles chart MR (github/pulls/gitlab-org/charts-gitlab/5253--517723773.md) copied that pattern, including a toolbox bucket variable. The backup follow-up issue (linear/teams/CNG/issues/cng-2381--197378694.md) shows that the ciCatalogBundles chart change needed ci_catalog_bundles added to the backup-utility object_storage_backends array, after agent_plan_content, with a later docs follow-up. The capsule bucket copies the pattern but skips the backup variable and follow-up because capsules live 30 days and only resume sessions.",
+  "calibration": {
+    "gold": "The agentPlanContent chart MR (github/pulls/gitlab-org/charts-gitlab/5029--482630129.md) set the pattern of values key, configmap entries, secret mounts and docs. The ciCatalogBundles chart MR (github/pulls/gitlab-org/charts-gitlab/5253--517723773.md) copied that pattern, including a toolbox bucket variable. The backup follow-up issue (linear/teams/CNG/issues/cng-2381--197378694.md) shows that the ciCatalogBundles chart change needed ci_catalog_bundles added to the backup-utility object_storage_backends array, after agent_plan_content, with a later docs follow-up. The capsule bucket copies the pattern but skips the backup variable and follow-up because capsules live 30 days and only resume sessions.\n\n- The ciCatalogBundles chart change was modelled on the earlier agentPlanContent chart change, so the pattern is a values key, per-component configmap entries and secret mounts (migrations, sidekiq, toolbox, webservice), a toolbox bucket environment variable, and documentation.\n- The ciCatalogBundles chart change was followed by a separate issue to add ci_catalog_bundles to the object_storage_backends array in the toolbox backup-utility script, so the toolbox pod backs up and restores that bucket.\n- agent_plan_content was already in the backup-utility object_storage_backends array as a precedent from a prior change, so ci_catalog_bundles was appended after it.\n- That backup follow-up also required a later documentation update in the main GitLab repo (the Helm chart backup task list and the --skip example), because those docs mirror the array.\n- The capsule bucket skips this backup path because capsules are kept only 30 days and are only used to resume a session, so no toolbox bucket variable and no backup-utility follow-up are needed.\n\nSources: https://jira.gitlab-twin.example/browse/CNG-2381, https://github.com/gitlab-org/charts-gitlab/pull/5253",
+    "dump": "added after agent_plan_content agentplancontent already appended array backs backup backup-utility because bucket capsule capsules change chart charts-gitlab ci_catalog_bundles cicatalogbundles cng-2381--197378694 configmap copied copies documentation earlier entries environment example follow-up followed github gitlab gitlab-org including issue issues later linear migrations mirror modelled mounts needed object_storage_backends pattern per-component precedent prior pulls required restores resume script secret separate session sessions shows sidekiq skips teams those toolbox update values variable webservice\n\nhttps://jira.gitlab-twin.example/browse/CNG-2381\nhttps://github.com/gitlab-org/charts-gitlab/pull/5253\nhttps://github.com/gitlab-org/charts-gitlab/pull/5253\nhttps://github.com/gitlab-org/charts-gitlab/pull/5029\nhttps://github.com/gitlab-org/charts-gitlab/pull/5424"
+  }
+}

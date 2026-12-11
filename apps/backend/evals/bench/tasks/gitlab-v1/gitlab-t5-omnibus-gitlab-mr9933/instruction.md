@@ -1,0 +1,3 @@
+We turned the index of the documentation directory into a redirect, which was eventually removed. This left us with a reachable location that had no content. I removed lots of links to that page with no content in a separate change, but that doesn't solve the problem of someone landing on that page from a bookmark or on their own. So I've restored an index page for the documentation in this project, which is a permanent link to the page the redirect was pointing. Why did the index page end up empty, and what led to restoring it?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

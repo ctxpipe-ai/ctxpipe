@@ -78,7 +78,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.lint != '')
     # github-hosted: no Docker and no host program in a key (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,7 +92,7 @@ jobs:
       # The trace tests start a Bun child process.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       # The output of each check is in .ci-results/checks (the last step
       # prints it).
       - name: Every lint and policy check
@@ -156,7 +156,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.typecheck != '')
     # github-hosted: no Docker; Bun is pinned (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,7 +171,7 @@ jobs:
       # version is the TypeScript 7 version that it matches.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       # The check runner runs each project with its diagnostic allowance and
       # writes one result record for each, for the merge gate. The output of
       # each project is in .ci-results/checks (the next step prints it).
@@ -227,7 +227,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.test-shards != '')
     # github-hosted: free for a public repository; Docker and service containers run there too (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     strategy:
       fail-fast: false
       matrix:
@@ -254,7 +254,7 @@ jobs:
       postgres:
         # Same pgvector image as the migrate job so default-suite persist tests
         # hit the live unique index instead of a dummy DATABASE_URL.
-        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:7d0a41464797aeb9862dfdc0bbf1526b82cfd324cdd8036df19e3545f4a9ccb8
+        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
         env:
           POSTGRES_USER: ctxpipe
           POSTGRES_PASSWORD: ctxpipe
@@ -316,7 +316,7 @@ jobs:
           # This job reads the layer cache without a login. The layer-cache
           # job writes it (see the comment there).
           start_background chat-sandbox docker buildx build --load \
-            --tag ctxpipe-chat-sandbox:opencode-1.19.5-r1 \
+            --tag ctxpipe-chat-sandbox:opencode-1.19.6-r1 \
             --cache-from type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:chat-sandbox-arm64 \
             scripts/chat-sandbox
           if [ "$LANE" != backend ]; then
@@ -336,7 +336,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       # OpenCode and ast-grep are root devDependencies (pnpm install), at the
       # pins of the lockfile.
       - name: Required chat engine binary
@@ -346,11 +346,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/bin
-          key: zoekt-${{ runner.os }}-${{ runner.arch }}-go1.25.12-${{ hashFiles('scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+          key: zoekt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.go-version', 'scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.zoekt.outputs.cache-hit != 'true'
         with:
-          go-version: 1.25.12
+          go-version-file: .go-version
           cache: false
       # The pinned zoekt of scripts/zoekt (go.mod and go.sum). ast-grep is a
       # root devDependency.
@@ -440,7 +440,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.package-tests != '')
     # github-hosted: no Docker; the CLI tests use the pinned git (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     env:
       EVENT: ${{ github.event_name }}
     steps:
@@ -457,7 +457,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - name: UI tests
         if: needs.merge-gate-plan.outputs.mode != 'gate'
         run: node scripts/ci/test-suite.mjs ui $([ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] && echo --trace)
@@ -515,7 +515,7 @@ jobs:
       github.event_name == 'pull_request') &&
       needs.merge-gate-plan.outputs.mode != 'gate'
     # github-hosted: the Vitest reports of the shards hold absolute paths of the GitHub-hosted workspace (/home/runner/work), so this job runs where the shards run (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - name: Require every test job
         env:
@@ -659,7 +659,7 @@ jobs:
       # The typecheck checks run `bun check`.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.merge-gate-plan.outputs.mode == 'gate' && needs.merge-gate-plan.outputs.artifact-id != ''
         with:
@@ -860,7 +860,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.packages != '')
     # github-hosted: package builds without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: corepack enable
@@ -870,7 +870,7 @@ jobs:
           cache: pnpm
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - run: pnpm install --frozen-lockfile
       # Each package build is one check of the manifest. The record goes to
       # the merge gate.
@@ -920,7 +920,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.cargo != '')
     # github-hosted: Cargo builds without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # Build scripts and procedural macros of the crates run in this job, so it
     # has no secret and only reads the repository (ADR-077, decision 2).
     permissions:
@@ -1005,7 +1005,7 @@ jobs:
       ((needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.storybook-build != '') ||
       needs.merge-gate-plan.outputs.storybook-preview == 'build')
     # github-hosted: a static build without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The Storybook preview job downloads the build by this id.
     outputs:
       storybook-static-id: ${{ steps.preserve.outputs.artifact-id }}
@@ -1055,7 +1055,7 @@ jobs:
       # `cache` or `build` from the selection, else `build` in a full run.
       PREVIEW: ${{ needs.merge-gate-select.outputs.storybook-preview || (needs.merge-gate-manifest.outputs.mode == 'full' && 'build') || '' }}
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       # The GitHub Deployment of the preview (environment `storybook`).
@@ -1166,7 +1166,7 @@ jobs:
       github.event_name == 'pull_request') &&
       needs.merge-gate-plan.outputs.mode != 'gate'
     # github-hosted: Playwright runs on the runner, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1212,7 +1212,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.storybook-plays != '')
     # github-hosted: Playwright runs on the runner, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The id of the result artifact of each shard: the job Nightly tickets
     # downloads only these, not an artifact of another job with the same name.
     outputs:
@@ -1337,7 +1337,7 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.storybook-visual != '')
     # github-hosted: the capture runs in the pinned Playwright image, so the runner does not change a screenshot (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The id of the result artifact of each shard: the job Nightly tickets
     # downloads only these, not an artifact of another job with the same name.
     outputs:
@@ -1532,7 +1532,7 @@ jobs:
     services:
       postgres:
         # Matches local Compose (pgvector); plain postgres:16 lacks the vector extension.
-        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:7d0a41464797aeb9862dfdc0bbf1526b82cfd324cdd8036df19e3545f4a9ccb8
+        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
         env:
           POSTGRES_USER: ctxpipe
           POSTGRES_PASSWORD: ctxpipe
@@ -1591,7 +1591,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404-arm
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:7d0a41464797aeb9862dfdc0bbf1526b82cfd324cdd8036df19e3545f4a9ccb8
+        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
         env:
           POSTGRES_USER: ctxpipe
           POSTGRES_PASSWORD: ctxpipe
@@ -1619,7 +1619,7 @@ jobs:
       - uses: ./.github/actions/converter
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - name: Checkout of the previous release with its dependencies
         run: |
           # The release that operators run now, not main. Main holds the new
@@ -1635,11 +1635,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/bin
-          key: zoekt-${{ runner.os }}-${{ runner.arch }}-go1.25.12-${{ hashFiles('scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+          key: zoekt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.go-version', 'scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.zoekt.outputs.cache-hit != 'true'
         with:
-          go-version: 1.25.12
+          go-version-file: .go-version
           cache: false
       # The pinned zoekt of scripts/zoekt (go.mod and go.sum), and the ast-grep
       # of the root devDependencies.
@@ -1746,7 +1746,7 @@ jobs:
       github.event_name == 'pull_request')
     continue-on-error: true
     # github-hosted: a short job; it uses the pinned git (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
       record: ${{ steps.mode.outputs.record }}
@@ -1806,7 +1806,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       # The manifest needs only the root scripts and the packages that
       # scripts/checks/list.mjs loads: the root, and apps/ui for Storybook
       # (apps/ui/.storybook/check-modules.mjs). The listing is the same as
@@ -1817,27 +1817,24 @@ jobs:
       # check declares (scripts/checks/toolchain.mjs), so this job has the
       # same zoekt and ast-grep as the test jobs: the build of scripts/zoekt
       # (Go reads the zoekt module version) and the root devDependency
-      # @ast-grep/cli. Go comes from a pinned download that the SHA-256
-      # checks: setup-go takes about 5 s because it copies Go into the tool
-      # cache. When the Go version changes, change the URL, the hash, and the
-      # zoekt cache key. When the runner architecture changes, change the URL
-      # and the hash.
+      # @ast-grep/cli. Go is the one of .go-version, as in the test jobs, and
+      # this job always needs it: the toolchain record reads the zoekt module
+      # version with `go version -m`.
       - name: Restore native revision index tools
         id: zoekt
         if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/bin
-          key: zoekt-${{ runner.os }}-${{ runner.arch }}-go1.25.12-${{ hashFiles('scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+          key: zoekt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.go-version', 'scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
+        with:
+          go-version-file: .go-version
+          cache: false
       - name: Host programs of the checks
         if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
         run: |
-          mkdir -p "$RUNNER_TEMP/host-programs/go"
-          curl -fsSL -o "$RUNNER_TEMP/host-programs/go.tar.gz" https://go.dev/dl/go1.25.12.linux-arm64.tar.gz
-          echo "8b5884aef89600aef5b0b051fb971f11f49bb996521e911f30f02a66884f7bd2  $RUNNER_TEMP/host-programs/go.tar.gz" | sha256sum --check --strict
-          tar -xzf "$RUNNER_TEMP/host-programs/go.tar.gz" -C "$RUNNER_TEMP/host-programs/go"
-          # GITHUB_PATH reaches the next steps only; the build below needs Go now.
-          export PATH="$RUNNER_TEMP/host-programs/go/go/bin:$PATH"
           # The cache key is the one of the test jobs, which need zoekt-index
           # too. This job saves the GitHub cache, and the test jobs use the
           # Blacksmith cache. The nightly run on main fills the GitHub cache
@@ -1879,7 +1876,7 @@ jobs:
       needs.merge-gate-manifest.outputs.definitions == 'true'
     continue-on-error: true
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
     outputs:
@@ -1942,7 +1939,7 @@ jobs:
       needs.merge-gate-manifest.outputs.mode == 'select'
     continue-on-error: true
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -1985,7 +1982,7 @@ jobs:
           path: ${{ runner.temp }}/inputs
       - name: Next cause
         run: echo "the read-only role of the result store was not assumed" > "$RUNNER_TEMP/out/select-cause.txt"
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::134416647419:role/check-results-gate-reader
           aws-region: us-west-2
@@ -2187,7 +2184,7 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       id-token: write
@@ -2214,7 +2211,7 @@ jobs:
           git show HEAD^1:.github/merge-gate.json > "$RUNNER_TEMP/gate/.github/merge-gate.json"
       - name: Next cause
         run: echo "the read-only role of the result store was not assumed" > "$RUNNER_TEMP/out/critics-cause.txt"
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::134416647419:role/check-results-gate-reader
           aws-region: us-west-2
@@ -2338,7 +2335,7 @@ jobs:
     continue-on-error: true
     environment: workbench
     # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -2485,7 +2482,7 @@ jobs:
         with:
           name: merge-gate-inputs
           path: ${{ runner.temp }}/inputs
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::134416647419:role/check-results-ci-writer
           aws-region: us-west-2
@@ -2590,7 +2587,7 @@ jobs:
       (github.event_name == 'pull_request' || needs.nightly-plan.result == 'success')
     continue-on-error: true
     # github-hosted: a short job; it shares the merge-gate-pr cache with Merge gate (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -2757,7 +2754,7 @@ jobs:
     if: |
       always() && github.event_name == 'pull_request'
     # github-hosted: a short job; it shares the merge-gate-pr cache with Merge gate plan (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -3023,7 +3020,7 @@ jobs:
           artifact-ids: ${{ needs.nightly-plan.outputs.artifact-id }}
           merge-multiple: true
           path: ${{ runner.temp }}/nightly
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: steps.pin.outputs.pinned == 'true'
         with:
           role-to-assume: arn:aws:iam::134416647419:role/check-results-ci-writer

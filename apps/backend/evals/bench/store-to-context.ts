@@ -63,7 +63,13 @@ type Manifest = {
   snapshotT: string
   sites: { github?: string; jira?: string; confluence?: string; mail?: string }
 }
-type RepoPin = { fullName: string; url: string; commit: string }
+/** `gitlab`: the clone URL of a repository that is on gitlab.com, not on GitHub. */
+type RepoPin = {
+  fullName: string
+  url: string
+  commit: string
+  gitlab?: string
+}
 type StoreUser = { login: string; type: "User" | "Bot" } | null
 type GithubRecord = {
   issue: {
@@ -361,10 +367,20 @@ const FILE_STATUSES = new Set<string>([
   "changed",
 ])
 
+// The git URL of each repository: its clone URL, so that the product indexes
+// and names the repository where its code is (gitlab.com for the GitLab twin).
+const repos = existsSync(join(store, "repos.json"))
+  ? readJson<RepoPin[]>(join(store, "repos.json"))
+  : []
+const gitUrl = (repo: RepoPin) => repo.gitlab ?? repo.url
+const gitUrls = new Map(repos.map((repo) => [repo.fullName, gitUrl(repo)]))
+
 for (const owner of list(join(store, "github")))
   for (const repo of list(join(store, "github", owner))) {
     const repository = `${owner}/${repo}`
-    const source = gitSourcePath(`https://github.com/${repository}`)
+    const source = gitSourcePath(
+      gitUrls.get(repository) ?? `https://github.com/${repository}`,
+    )
     if (!source) throw new Error(`${repository} gives no git source path`)
     for (const name of list(join(store, "github", owner, repo))) {
       const { issue, pull, ...record } = readJson<GithubRecord>(
@@ -692,11 +708,8 @@ for (const listName of mailLists) {
 
 // The frame of the context repository
 
-const repos = existsSync(join(store, "repos.json"))
-  ? readJson<RepoPin[]>(join(store, "repos.json"))
-  : []
 for (const repo of repos) {
-  const path = gitSourcePath(repo.url)
+  const path = gitSourcePath(gitUrl(repo))
   if (!path) continue
   files.push({
     path,
@@ -705,7 +718,7 @@ for (const repo of repos) {
         path,
         provider: "git",
         connectionId: null,
-        scope: { url: repo.url, commit: repo.commit },
+        scope: { url: gitUrl(repo), commit: repo.commit },
       },
       `The public repository ${repo.fullName} at ${repo.commit}, its last commit up to ${manifest.snapshotT}.\n`,
     ),

@@ -1,0 +1,3 @@
+Adds `duoSessionCapsules` object storage configuration to the chart, modelled on `ciCatalogBundles` and `agentPlanContent`. Capsules are kept 30 days and only used to resume a session, so this adds no `DUO_SESSION_CAPSULES_BUCKET_NAME` to the toolbox, and no backup-utility follow-up is planned. Why did the earlier precedent buckets get a toolbox bucket variable and a backup-utility follow-up, and what did the precedents set up that this change copies?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

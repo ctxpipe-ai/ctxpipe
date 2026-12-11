@@ -1,0 +1,177 @@
+{
+  "task": "gitlab-t5-gitaly-mr9443",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/gitlab-org/gitaly/pull/8816",
+      "aliases": ["gh:gitaly#8816"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7341",
+      "aliases": ["jira:GITALY-7341"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7457",
+      "aliases": ["jira:GITALY-7457"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7372",
+      "aliases": ["jira:GITALY-7372"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The earlier conflict-resolution work made a losing writer 3-way merge the base, ours and theirs manifests and retry the CAS when the two writers touched disjoint refs; if the same ref was modified it still aborts, but now classifies the error as overlap vs cas_exhausted so callers can distinguish retriable from terminal failures.",
+    "Concurrent pushes to disjoint refs on the same repository failed with cas_exhausted because the retry budget was only 3 attempts; the failures were always cas_exhausted and never overlap, showing the merges succeeded and only the retry budget was the bottleneck. This is why the two kinds are worth distinguishing.",
+    "The merged object-storage backend on master only detects CAS conflicts (returns ErrManifestPointerConflict, the cas_exhausted case) and expects the caller to redrive; the write-conflict port adds the publish lock, 3-way merge (the source of ErrOverlap), retry and generation-carrying conflict errors on top.",
+    "The master/poc reconciliation decided to keep poc's file layout and public API for conflict.go, merge.go, retry.go and publishlock.go so they collapse cheaply on the later poc rebase, which is why the conflict vocabulary and the ErrOverlap sentinel live together in the conflict file.",
+    "The work stays default-off behind the new_repo_mvcc_backend feature flag, and following review the kind metadata is documented as a way to tell conflicts apart in logs, not as a client-facing contract."
+  ],
+  "reference": "Conflict resolution for MVCC (GitHub PR gitlab-org/gitaly#8816) lets a losing writer 3-way merge disjoint refs and retry the CAS, while overlapping refs still abort, now classified as overlap vs cas_exhausted so retriable and terminal failures can be told apart. GITALY-7341 shows why the distinction matters: concurrent pushes to disjoint refs failed with cas_exhausted only because the retry budget of 3 was exhausted, never with overlap, so the merges worked and the budget was the bottleneck. GITALY-7457 explains the backend context: master's backend only detects CAS conflicts (ErrManifestPointerConflict), and the port adds the publish lock, 3-way merge (the source of ErrOverlap), retry and conflict errors carrying generations. GITALY-7372 explains why the conflict vocabulary and the ErrOverlap sentinel sit in the conflict file: poc's file layout and public API (conflict.go, merge.go, retry.go, publishlock.go) are kept so they collapse on the later poc rebase, with the work default-off behind a feature flag. After review, the metadata is documented as distinguishing conflicts in logs rather than as a client-facing contract.",
+  "calibration": {
+    "gold": "Conflict resolution for MVCC (GitHub PR gitlab-org/gitaly#8816) lets a losing writer 3-way merge disjoint refs and retry the CAS, while overlapping refs still abort, now classified as overlap vs cas_exhausted so retriable and terminal failures can be told apart. GITALY-7341 shows why the distinction matters: concurrent pushes to disjoint refs failed with cas_exhausted only because the retry budget of 3 was exhausted, never with overlap, so the merges worked and the budget was the bottleneck. GITALY-7457 explains the backend context: master's backend only detects CAS conflicts (ErrManifestPointerConflict), and the port adds the publish lock, 3-way merge (the source of ErrOverlap), retry and conflict errors carrying generations. GITALY-7372 explains why the conflict vocabulary and the ErrOverlap sentinel sit in the conflict file: poc's file layout and public API (conflict.go, merge.go, retry.go, publishlock.go) are kept so they collapse on the later poc rebase, with the work default-off behind a feature flag. After review, the metadata is documented as distinguishing conflicts in logs rather than as a client-facing contract.\n\n- The earlier conflict-resolution work made a losing writer 3-way merge the base, ours and theirs manifests and retry the CAS when the two writers touched disjoint refs; if the same ref was modified it still aborts, but now classifies the error as overlap vs cas_exhausted so callers can distinguish retriable from terminal failures.\n- Concurrent pushes to disjoint refs on the same repository failed with cas_exhausted because the retry budget was only 3 attempts; the failures were always cas_exhausted and never overlap, showing the merges succeeded and only the retry budget was the bottleneck. This is why the two kinds are worth distinguishing.\n- The merged object-storage backend on master only detects CAS conflicts (returns ErrManifestPointerConflict, the cas_exhausted case) and expects the caller to redrive; the write-conflict port adds the publish lock, 3-way merge (the source of ErrOverlap), retry and generation-carrying conflict errors on top.\n- The master/poc reconciliation decided to keep poc's file layout and public API for conflict.go, merge.go, retry.go and publishlock.go so they collapse cheaply on the later poc rebase, which is why the conflict vocabulary and the ErrOverlap sentinel live together in the conflict file.\n- The work stays default-off behind the new_repo_mvcc_backend feature flag, and following review the kind metadata is documented as a way to tell conflicts apart in logs, not as a client-facing contract.\n\nSources: https://github.com/gitlab-org/gitaly/pull/8816, https://jira.gitlab-twin.example/browse/GITALY-7341, https://jira.gitlab-twin.example/browse/GITALY-7457, https://jira.gitlab-twin.example/browse/GITALY-7372",
+    "dump": "abort aborts after always apart attempts backend because behind bottleneck budget caller callers carrying cas_exhausted cheaply classified classifies client-facing collapse concurrent conflict conflict-resolution conflicts context contract decided default-off detects disjoint distinction distinguish distinguishing documented earlier errmanifestpointerconflict error errors erroverlap exhausted expects explains failed failures feature following generation-carrying generations gitaly gitaly-7341 gitaly-7372 gitaly-7457 github gitlab-org kinds later layout losing manifests master matters merge merged merges metadata modified never new_repo_mvcc_backend object-storage overlap overlapping public publish publishlock pushes rather rebase reconciliation redrive repository resolution retriable retry returns review sentinel showing shows source stays still succeeded terminal theirs together touched vocabulary which while worked worth write-conflict writer writers\n\nhttps://github.com/gitlab-org/gitaly/pull/8816\nhttps://jira.gitlab-twin.example/browse/GITALY-7341\nhttps://jira.gitlab-twin.example/browse/GITALY-7457\nhttps://jira.gitlab-twin.example/browse/GITALY-7372\nhttps://github.com/gitlab-org/gitaly/pull/9375\nhttps://jira.gitlab-twin.example/browse/GITALY-7242\nhttps://github.com/gitlab-org/gitaly/pull/8816\nhttps://jira.gitlab-twin.example/browse/GITALY-7372"
+  }
+}

@@ -65,7 +65,9 @@ it("starts zoekt-webserver only after the start steps of codesearch have ended",
       "sleep 1",
       'echo start-steps-done >> "$EVENTS"',
       ": > /run/codesearch/started",
-      "sleep 1",
+      // The start steps end only after zoekt-webserver started, so no
+      // load on the host ends start.sh before its event.
+      'until grep -q zoekt-webserver "$EVENTS" 2>/dev/null; do sleep 0.05; done',
     ].join("\n"),
   )
   expect(run).toEqual({

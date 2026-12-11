@@ -42,6 +42,24 @@ export async function bareRepository(
   }
 }
 
+/**
+ * An `answer` of {@link startGitHttpServer} that acts as gitlab.com: a
+ * request below `<path>/` (a repository path with no `.git`) gets a 301 to
+ * the same request below `<path>.git/`, on the same host.
+ */
+export function redirectToDotGit(
+  path: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+): boolean {
+  if (!request.url?.startsWith(`${path}/`)) return false
+  response.writeHead(301, {
+    location: request.url.replace(`${path}/`, `${path}.git/`),
+  })
+  response.end()
+  return true
+}
+
 /** One request that the server got: the method, the path, and the host. */
 export type GitHttpRequest = { method: string; url: string; host: string }
 

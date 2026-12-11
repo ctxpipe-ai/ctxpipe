@@ -84,20 +84,28 @@ twin_place() {
 # The Compose project of the codesearch of a twin of another org
 # (twin_place): the service codesearch-twin of stack.yaml.
 twin_compose() {
-  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
-    ORGBENCH_TWIN_DB="$t_db" ORGBENCH_TWIN_CODESEARCH_PORT="$t_cs_port" ORGBENCH_TWIN_CODESEARCH_IMAGE="$t_cs_image" \
-    docker compose -p "$t_project" --env-file /dev/null -f "$bench/stack.yaml" --profile twin "$@"
+  stack_compose ORGBENCH_TWIN_DB="$t_db" ORGBENCH_TWIN_CODESEARCH_PORT="$t_cs_port" ORGBENCH_TWIN_CODESEARCH_IMAGE="$t_cs_image" \
+    -- -p "$t_project" --profile twin "$@"
 }
 
 # The project name is explicit, and Compose gets no other value of the
 # environment: a COMPOSE_PROJECT_NAME or a value of the root services (for
 # example POSTGRES_PASSWORD of host dev), also from an .env file, must not
 # change the stack.
-compose() {
+compose() { stack_compose -- -p ctxpipe-bench --profile bench "$@"; }
+
+# Runs `docker compose` on stack.yaml with only the values of the stack and
+# the values before `--`: `stack_compose NAME=value... -- ARGS...`.
+stack_compose() {
+  local values=()
+  while [ "$1" != "--" ]; do
+    values+=("$1")
+    shift
+  done
+  shift
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
-    docker compose -p ctxpipe-bench --env-file /dev/null -f "$bench/stack.yaml" --profile bench "$@"
+    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
+    ${values[@]+"${values[@]}"} docker compose --env-file /dev/null -f "$bench/stack.yaml" "$@"
 }
 
 psql_owner() { compose exec -T postgres psql -U ctxpipe -v ON_ERROR_STOP=1 -tA "$@"; }
@@ -111,13 +119,22 @@ model_key() {
   fi
 }
 
-auth_secret() {
-  if [ ! -s "$state/auth-secret" ]; then
+# A random value of the stack in the state file $1, of $2 random bytes as
+# hex: made once with mode 0600, then read again.
+state_secret() {
+  if [ ! -s "$state/$1" ]; then
     mkdir -p "$state"
-    (umask 077 && openssl rand -hex 32 >"$state/auth-secret")
+    (umask 077 && openssl rand -hex "$2" >"$state/$1")
   fi
-  cat "$state/auth-secret"
+  cat "$state/$1"
 }
+
+auth_secret() { state_secret auth-secret 32; }
+
+# The CODESEARCH_DATA_TOKEN of the codesearch services of the stack (ADR-079):
+# one random hex value for each host, made once. A codesearch of the sandbox
+# release refuses to start without it, and a new value empties its data.
+data_token() { state_secret codesearch-data-token 16; }
 
 # Runs a command in the folder $1 with only PATH, HOME and the values before
 # `--`: `backend_env [--pid-file FILE] DIR NAME=value... -- COMMAND...`, and
@@ -168,7 +185,14 @@ volume_id() { volume postgres; }
 # and the checkouts with the SCIP files of codesearch). A new volume needs a
 # new hydrate or a new index.
 hydrate_volumes() { echo "$(volume postgres) $(volume clickhouse)"; }
-index_volumes() { echo "$(volume postgres) $(volume zoekt-index "$t_project") $(volume repo-cache "$t_project")"; }
+# The codesearch of a twin of another org has one data volume (stack.yaml).
+index_volumes() {
+  if [ -n "$t_own" ]; then
+    echo "$(volume postgres) $(volume codesearch-data "$t_project")"
+  else
+    echo "$(volume postgres) $(volume zoekt-index "$t_project") $(volume repo-cache "$t_project")"
+  fi
+}
 
 migrate() {
   local checkout="$1" database="$2"

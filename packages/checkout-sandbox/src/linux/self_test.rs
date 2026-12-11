@@ -133,6 +133,7 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
             base.join("scope-other"),
         ],
         write: vec![job.clone()],
+        scratch: false,
         env: vec![],
     };
     let exe = std::fs::read_link("/proc/self/exe").map_err(|e| e.to_string())?;
@@ -164,6 +165,7 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
             vec!["socket".into(), "unix".into()],
             false,
         ),
+        ("make a memfd", vec!["memfd".into()], false),
         (
             "run as the job uid with no capability",
             vec!["identity".into(), format!("{uid}:{GROUP}")],

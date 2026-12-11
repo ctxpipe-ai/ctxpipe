@@ -1,7 +1,7 @@
 import { apiFetch, readApiJson } from "./api-result"
 import { ssrApiBaseUrl } from "./ssr-api-base"
 
-export type SsrAuthUser = {
+type SsrAuthUser = {
   id: string
   email?: string | null
   name?: string | null

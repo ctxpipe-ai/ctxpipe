@@ -8,8 +8,10 @@
 
 use std::time::{Duration, Instant};
 
+use std::os::unix::fs::MetadataExt;
+
 use super::{check, confine, proc_status_field};
-use crate::grants::{is_job_id, reaper_uid};
+use crate::grants::{SCRATCH_DIR, is_job_id, reaper_uid};
 use crate::{EXIT_REAPER_TIMEOUT, EXIT_UNAVAILABLE};
 
 pub fn main(uid: &str) -> i32 {
@@ -30,13 +32,26 @@ pub fn main(uid: &str) -> i32 {
 /// `reap-all`: the first step of the recovery at a start (ADR-079, decision
 /// 2). A crash of codesearch frees the volume lock, but processes of a job
 /// uid can still run. So before the recovery walks any file, this ends the
-/// processes of each job uid that has one, and then checks that no process
-/// of the job uid range is left. Only then it removes each folder that a
-/// crashed self-test left in /tmp.
+/// processes of each job uid that has one, removes the entries of each job
+/// uid in the scratch folder, and then checks that no process and no scratch
+/// entry of the job uid range is left. Only then it removes each folder that
+/// a crashed self-test left in /tmp. An entry of another owner in the
+/// scratch folder stays, and it stops each scratch job (`check_scratch`): a
+/// `scratch blocked:` line on stderr names each one, and codesearch logs it.
 pub fn main_all() -> i32 {
     let code = end_job_processes();
     if code != 0 {
         return code;
+    }
+    // `end_job_processes` listed the folder just now, so a list error here
+    // is rare; it gives no line, as no entry is known.
+    if let Ok(entries) = scratch_entries() {
+        for (path, owner) in entries {
+            eprintln!(
+                "scratch blocked: {SCRATCH_DIR} holds {} of uid {owner}, so no scratch job starts until it is removed",
+                path.display()
+            );
+        }
     }
     match super::self_test::remove_leftovers() {
         Ok(()) => 0,
@@ -44,17 +59,31 @@ pub fn main_all() -> i32 {
     }
 }
 
-/// Ends the processes of each job uid, and checks that none is left.
+/// Ends the processes of each job uid and removes its scratch entries, and
+/// checks that none is left.
 fn end_job_processes() -> i32 {
     // A job can fork while its uid is reaped, but only as its own uid: a few
-    // rounds end each uid that a scan found.
-    for _ in 0..3 {
-        let uids = match job_uids_with_processes() {
+    // rounds end each uid that a scan found. The last round only checks.
+    for round in 0..4 {
+        let mut uids = match job_uids_with_processes() {
             Ok(uids) => uids,
             Err(e) => return super::unavailable(e),
         };
+        match scratch_owners() {
+            Ok(owners) => uids.extend(owners),
+            Err(e) => {
+                eprintln!("checkout sandbox reaper: {e}");
+                return EXIT_REAPER_TIMEOUT;
+            }
+        }
         if uids.is_empty() {
             return 0;
+        }
+        if round == 3 {
+            eprintln!(
+                "checkout sandbox reaper: processes or scratch entries of the job uids {uids:?} are left"
+            );
+            return EXIT_REAPER_TIMEOUT;
         }
         for uid in uids {
             match reap(uid, super::run::REAP_LIMIT) {
@@ -67,15 +96,63 @@ fn end_job_processes() -> i32 {
             }
         }
     }
-    let left = match job_uids_with_processes() {
-        Ok(left) => left,
-        Err(e) => return super::unavailable(e),
-    };
-    if left.is_empty() {
-        return 0;
-    }
-    eprintln!("checkout sandbox reaper: processes of the job uids {left:?} are left");
     EXIT_REAPER_TIMEOUT
+}
+
+/// The job uids (100000 to 999999) that own an entry in the scratch folder.
+fn scratch_owners() -> Result<std::collections::BTreeSet<u32>, String> {
+    Ok(scratch_entries()?
+        .into_iter()
+        .map(|(_, owner)| owner)
+        .filter(|owner| is_job_id(*owner))
+        .collect())
+}
+
+/// The entries of the scratch folder with their owners. An image with no
+/// scratch folder has none.
+pub(super) fn scratch_entries() -> Result<Vec<(std::path::PathBuf, u32)>, String> {
+    let dir = SCRATCH_DIR;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("list {dir}: {e}")),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("list {dir}: {e}"))?;
+        // Not followed: the owner of the entry itself.
+        match std::fs::symlink_metadata(entry.path()) {
+            Ok(meta) => found.push((entry.path(), meta.uid())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("stat {}: {e}", entry.path().display())),
+        }
+    }
+    Ok(found)
+}
+
+/// Removes each entry of the job uid in the scratch folder (ADR-079,
+/// decision 6). The reaper runs it as the job uid after the last process of
+/// the uid ended, so the sticky bit of the folder lets it remove only the
+/// entries of the job, and no new entry can appear.
+fn clear_scratch(job_uid: u32) -> Result<(), Failure> {
+    for (path, owner) in scratch_entries().map_err(Failure::Left)? {
+        if owner != job_uid {
+            continue;
+        }
+        // The grant makes no folder, so a folder of the job uid is a failure
+        // too.
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(Failure::Left(format!(
+                    "remove the scratch entry {}: {e}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The job uids (100000 to 999999) that are the real, effective or saved
@@ -163,7 +240,7 @@ pub fn reap(job_uid: u32, limit: Duration) -> Result<(), Failure> {
         )))
     } else {
         Err(Failure::Left(format!(
-            "processes of uid {job_uid} are left after {} s",
+            "processes or scratch entries of uid {job_uid} are left after {} s",
             limit.as_secs()
         )))
     }
@@ -179,7 +256,7 @@ fn sweep(job_uid: u32, reaper: u32, limit: Duration) -> Result<(), Failure> {
     loop {
         unsafe { libc::kill(-1, libc::SIGKILL) };
         if live_processes(job_uid, me) == 0 {
-            return Ok(());
+            return clear_scratch(job_uid);
         }
         if Instant::now() > deadline {
             return Err(Failure::Left(format!("uid {job_uid} still has processes")));

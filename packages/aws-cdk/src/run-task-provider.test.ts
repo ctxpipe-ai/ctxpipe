@@ -17,8 +17,11 @@ import { isCompleteSource, onEventSource } from "./internal/run-task-provider"
 import describedExit0 from "./recordings/ecs/describetasks-exit0.json"
 import describedRunning from "./recordings/ecs/describetasks-running.json"
 import listedRunning from "./recordings/ecs/listtasks-running.json"
+import listedStoppingRunning from "./recordings/ecs/listtasks-stopping-running.json"
+import listedStoppingStopped from "./recordings/ecs/listtasks-stopping-stopped.json"
 import ranExit0 from "./recordings/ecs/runtask-exit0.json"
 import ranRunning from "./recordings/ecs/runtask-running.json"
+import stoppingTask from "./recordings/ecs/stoptask-stopping.json"
 import stopped from "./recordings/ecs/stoptask.json"
 
 // The handlers run as Lambda runs them, with the real `@aws-sdk/client-ecs`.
@@ -28,7 +31,9 @@ import stopped from "./recordings/ecs/stoptask.json"
 // the self-host sandbox account (2026-12-02), then sanitized: each id,
 // account, address and name of the account is a placeholder
 // (`src/recordings/ecs/`). The ListTasks and StopTask answers of a rollback
-// are recorded the same way, on a second sandbox cluster. The failure states that a healthy stack cannot
+// are recorded the same way, on a second sandbox cluster. The answers of a
+// task that ECS stops while it still runs (`*-stopping*.json`) are recorded
+// in one session on a third sandbox cluster (2026-12-06). The failure states that a healthy stack cannot
 // show are changed copies of a recorded task, and say so.
 
 const region = "us-west-2"
@@ -231,10 +236,12 @@ describe("the task provider of the CDK", () => {
         StoppedTasks: JSON.stringify([stopTask]),
       },
     })
-    expect(sent).toEqual(["ListTasks", "StopTask"])
+    // Then the list of the tasks that ECS stops: the same task.
+    expect(sent).toEqual(["ListTasks", "StopTask", "ListTasks"])
     expect(bodies[0]).toMatchObject({
       cluster: stopCluster,
       startedBy: stopped.task.startedBy,
+      desiredStatus: "RUNNING",
     })
     expect(bodies[1]).toMatchObject({
       cluster: stopCluster,
@@ -295,6 +302,42 @@ describe("the task provider of the CDK", () => {
     expect(sent).toEqual([])
   })
 
+  it("waits at a delete also for a task that ECS already stops", async () => {
+    // Recorded in one session on the sandbox account: a task of the provider
+    // that ECS stops (desired status STOPPED) and that still runs. The
+    // ListTasks answer for RUNNING names no task, and the answer for STOPPED
+    // names that task.
+    expect(stoppingTask.task).toMatchObject({
+      desiredStatus: "STOPPED",
+      lastStatus: "RUNNING",
+      startedBy: "ctxpipe-codesearch-old-data",
+    })
+    expect(listedStoppingRunning.taskArns).toEqual([])
+    expect(listedStoppingStopped.taskArns).toEqual([stoppingTask.task.taskArn])
+    const stopCluster = stoppingTask.task.clusterArn
+    listPages.push(listedStoppingRunning, listedStoppingStopped)
+    const { exports } = load(onEventSource("codesearch-old-data", stopping))
+    await expect(
+      exports["onEvent"]?.({
+        RequestType: "Delete",
+        PhysicalResourceId: "ctxpipe-codesearch-old-data",
+        ResourceProperties: { ClusterArn: stopCluster },
+      }),
+    ).resolves.toEqual({
+      PhysicalResourceId: "ctxpipe-codesearch-old-data",
+      Data: {
+        ClusterArn: stopCluster,
+        StoppedTasks: JSON.stringify([stoppingTask.task.taskArn]),
+      },
+    })
+    // It lists both desired states, and stops no task again.
+    expect(sent).toEqual(["ListTasks", "ListTasks"])
+    expect(bodies.map((body) => body["desiredStatus"])).toEqual([
+      "RUNNING",
+      "STOPPED",
+    ])
+  })
+
   it("stops the tasks of each ListTasks page at a delete", async () => {
     // By hand: a first page with a next token (a sandbox stack has only one
     // task of the provider, so it cannot show two pages). The second page is
@@ -312,7 +355,13 @@ describe("the task provider of the CDK", () => {
       PhysicalResourceId: "ctxpipe-codesearch-old-data",
       ResourceProperties: { ClusterArn: stopCluster },
     })
-    expect(sent).toEqual(["ListTasks", "ListTasks", "StopTask", "StopTask"])
+    expect(sent).toEqual([
+      "ListTasks",
+      "ListTasks",
+      "StopTask",
+      "StopTask",
+      "ListTasks",
+    ])
     expect(bodies[1]).toMatchObject({ nextToken: "page-2" })
     expect([bodies[2]?.["task"], bodies[3]?.["task"]]).toEqual([
       firstTask,

@@ -11,18 +11,22 @@ import { useAuthEvlogIdentity } from "@/lib/useAuthEvlogIdentity"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
 import type { RouterContext } from "@/router"
 
+import { EARLY_ACCESS_REQUIRED_MESSAGE } from "../../../../shared/early-access.js"
+
 /**
  * better-auth-ui's SignUpForm navigates to sign-in after a successful link-based
  * sign-up (emailVerification.otp is falsy). Detect that specific transition and
  * redirect to our custom "check your email" view instead, keeping the query
  * (redirectTo) so its sign-in link returns to the same destination.
+ * The invite page (/invite/<token>) shows the same sign-up form.
+ * `pathname` is the path of the page that navigates.
  */
-function toEmailVerificationIfSignUp(href: string): string {
+function toEmailVerificationIfSignUp(href: string, pathname: string): string {
   try {
     const url = new URL(href, window.location.origin)
     if (
       url.pathname === "/.auth/sign-in" &&
-      window.location.pathname === "/.auth/sign-up"
+      (pathname === "/.auth/sign-up" || pathname.startsWith("/invite/"))
     ) {
       return `/.auth/email-verification${url.search}`
     }
@@ -35,6 +39,9 @@ function toEmailVerificationIfSignUp(href: string): string {
 // Signing in unverified sends a fresh link (sendOnSignIn), so this is a notice.
 const emailNotVerifiedMessage =
   "Verify your email to sign in. We sent a new link to your inbox."
+
+// The toast after an email sign-up. It does not show: the page after it says it.
+const signUpEmailMessage = "Check your email for the link."
 
 function AuthLinkFallback({
   href,
@@ -53,9 +60,11 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
   const router = useRouter({ warn: false })
   const organizationFetch400CountRef = useRef(0)
 
-  const pathname =
+  // Read at the render, and again at a navigation.
+  const currentPathname = () =>
     router?.state?.location.pathname ??
     (typeof window !== "undefined" ? window.location.pathname : "/")
+  const pathname = currentPathname()
   const pathSegments = pathname.split("/").filter(Boolean)
   const firstSegment = pathSegments[0]
   const orgSlug =
@@ -147,10 +156,26 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
         emailVerification
         social={{ providers: config?.providers ?? [] }}
         navigate={(href) => {
-          window.location.href = toEmailVerificationIfSignUp(href)
+          const target = toEmailVerificationIfSignUp(href, currentPathname())
+          if (target === href || !router) {
+            window.location.href = target
+            return
+          }
+          // The "Check your email" page shows the address of the sign-up.
+          // It goes in the history state only, never in the URL or storage.
+          // The library gives no address, so take it from its email field.
+          const email = document.querySelector<HTMLInputElement>(
+            'form input[name="email"]',
+          )?.value
+          void router.navigate({
+            href: target,
+            state: { verificationEmail: email || undefined },
+          })
         }}
         replace={(href) => {
-          window.location.replace(toEmailVerificationIfSignUp(href))
+          window.location.replace(
+            toEmailVerificationIfSignUp(href, currentPathname()),
+          )
         }}
         persistClient={false}
         credentials={{ forgotPassword: true }}
@@ -158,15 +183,24 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
         // "Sign Up".
         localization={{
           EMAIL_NOT_VERIFIED: emailNotVerifiedMessage,
+          SIGN_UP_EMAIL: signUpEmailMessage,
           SIGN_IN: "Sign in",
           SIGN_IN_ACTION: "Sign in",
           SIGN_IN_DESCRIPTION: "Enter your email and password to sign in.",
           SIGN_UP: "Sign up",
           SIGN_OUT: "Sign out",
         }}
-        // better-auth-ui sends every sign-in failure as an error toast.
+        // better-auth-ui sends every sign-in failure as an error toast. A
+        // sign-up that the early-access gate refused goes to the waitlist
+        // page, as a refused GitHub or Google sign-up does. The toast gets
+        // only the text, so it matches the text that the backend sends from
+        // the same shared constant.
         toast={({ variant = "default", message }) => {
-          if (message === emailNotVerifiedMessage) toast.info(message)
+          if (message === EARLY_ACCESS_REQUIRED_MESSAGE)
+            window.location.assign("/.auth/early-access")
+          // The "Check your email" page already says it.
+          else if (message === signUpEmailMessage) return
+          else if (message === emailNotVerifiedMessage) toast.info(message)
           else if (variant === "default") toast(message)
           else toast[variant](message)
         }}

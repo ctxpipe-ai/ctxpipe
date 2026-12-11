@@ -6,7 +6,7 @@ import questionsFile from "./questions.json" with { type: "json" }
 
 export type CheckStatus = "pass" | "fail" | "needs_person" | "warn" | "skip"
 
-export interface CheckFix {
+interface CheckFix {
   /**
    * The command of the fix. Rule, for each status (`warn` too): the user
    * runs, in a terminal of their own, each command that can ask for a key

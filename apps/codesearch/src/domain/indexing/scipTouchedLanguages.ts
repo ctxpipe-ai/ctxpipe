@@ -29,6 +29,7 @@ const PATH_EXTENSION_INDEXERS: Readonly<
   ".pyi": ["python"],
   ".rake": ["ruby"],
   ".rb": ["ruby"],
+  ".rbi": ["ruby"],
   ".rs": ["rust"],
   ".scala": ["java"],
   ".sln": ["dotnet"],

@@ -1,0 +1,9 @@
+`ReplicateRepository` now removes stale lockfiles in the target repository before synchronizing gitconfig and references. A replica then recovers on its first replication attempt after the grace period instead of waiting for housekeeping.
+
+When Git or Gitaly is killed while holding lockfiles, replication fails until they are removed: a stale `config.lock` blocks `syncGitconfig` (`file already locked`), a stale `HEAD.lock` blocks `SetDefaultBranch` on the `files` backend (`reference is already locked`), and stale reference, `packed-refs`, or `reftable` lockfiles block fetching references (`cannot lock ref ... File exists` / `cannot lock references`). Only housekeeping removes them. On a replica whose replication keeps failing, housekeeping runs once the housekeeping middleware has counted enough failed `ReplicateRepository` calls. That does not always happen: in incident 3 of the issue about orphaned ref lockfiles freezing replication, no housekeeping ran on the replica for 2h47m, until the lockfiles were deleted by hand. The logs of that incident do not show why it did not run.
+
+With this change recovery no longer depends on housekeeping. Lockfiles younger than the grace period stay in place, the same rule housekeeping applies. This implements suggestion 2 of that issue, but runs the cleanup before every replication instead of only after failures.
+
+Why did replication on the replica stay frozen until someone deleted the lockfiles by hand, which earlier changes are behind the housekeeping-on-failure behavior and the lock-leaving incident, and what is still open or not fixed on the Gitaly side?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

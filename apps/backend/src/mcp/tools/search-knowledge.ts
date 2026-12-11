@@ -265,6 +265,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
   description:
     "Search the issues, pull requests, chat threads, docs and decisions of one Workspace. Use it when you need to know why something is the way it is, what was decided or tried before, who owns it, or what a change affects. Write a short question or the key terms in query, under 25 words, with exact identifiers (an error text, a function name, an issue number) as they are. Do not paste the full task. It returns ranked previews, each with a ref and its linked items. A preview is not the source: open the hits that you rely on with read_file before you answer. When the hits do not answer, search again with other words, or open the linked items. A noRelevantMatch line says when no hit is likely to answer.",
   alwaysLoad: true,
+  workspaceContent: true,
   org: "one",
   inputShape: {
     query: z

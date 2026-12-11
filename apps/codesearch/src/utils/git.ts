@@ -67,6 +67,11 @@ export type GitRemote = {
   /** The whole environment of the command: never merge it over `process.env`. */
   env: Record<string, string>
   limits?: PlainGitLimits
+  /**
+   * Aborts when the caller of the command is gone: codesearch then kills git
+   * and its helpers (CTX-1985).
+   */
+  signal?: AbortSignal
 }
 
 /** The limits of one git network command on a plain git remote. */
@@ -143,6 +148,47 @@ export function repositoryGitRemote(input: {
   throw new GitRemoteRefusedError(
     "Codesearch reads a repository only with a GitHub token or with a plain git remote that the backend checked",
   )
+}
+
+/**
+ * Whether a git command failed because the HTTP remote answered with a
+ * redirect, which codesearch never follows: git then fails with "The
+ * requested URL returned error: 301" (or 302, 303, 307, 308).
+ */
+function isGitHttpRedirect(error: unknown): boolean {
+  return /returned error: 30[12378]\b/.test(String(error))
+}
+
+/**
+ * Runs `read` with the remote of a repository ({@link repositoryGitRemote}).
+ * The backend stores a repository URL with no `.git`, and a host such as
+ * gitlab.com answers that path with a redirect to the path with `.git`.
+ * Codesearch follows no redirect, so when a plain git remote whose path has
+ * no `.git` answers with a redirect, `read` runs once more with the same URL
+ * and `.git` (CTX-1984): the same host, the URL check again, and still no
+ * redirect.
+ */
+export async function withRepositoryGitRemote<T>(
+  input: Parameters<typeof repositoryGitRemote>[0],
+  read: (remote: GitRemote) => Promise<T>,
+): Promise<T> {
+  try {
+    return await read(repositoryGitRemote(input))
+  } catch (error) {
+    const plainGit = input.plainGit
+    if (!plainGit || !URL.canParse(plainGit.url)) throw error
+    if (!isGitHttpRedirect(error)) throw error
+    const url = new URL(plainGit.url)
+    const path = url.pathname.replace(/\/+$/, "")
+    if (/\.git$/i.test(path)) throw error
+    url.pathname = `${path}.git`
+    return read(
+      repositoryGitRemote({
+        ...input,
+        plainGit: { ...plainGit, url: url.toString() },
+      }),
+    )
+  }
 }
 
 /**

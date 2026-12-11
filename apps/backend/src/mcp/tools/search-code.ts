@@ -56,6 +56,7 @@ export const searchCodeTool = defineMcpReadTool({
   description:
     "Search the code of the organization's other repositories: exact text (literal), a regex, or a structural pattern. Use it to find how another repository defines or uses something. Do not use it for the repository that you have open: pass that repository in excludeRepositories. Results come per file, with the match count, the language, and the first matches. Open a file with read_file. Send independent calls in parallel, and send cursor for the next page.",
   alwaysLoad: true,
+  workspaceContent: true,
   org: "one",
   inputShape: {
     workspace: workspaceArgument

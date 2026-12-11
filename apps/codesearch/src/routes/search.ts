@@ -10,7 +10,7 @@ import { assertNotInOrgDbContext, withOrgDbContext } from "../db/client.js"
 import { repositories, repositoryCheckouts } from "../db/schema.js"
 import { hasGitSegment } from "../domain/repositories/paths.js"
 import { publishedRepositoryCheckoutKey } from "../domain/repositories/service.js"
-import { pinRepos } from "../domain/zoekt/pinManager.js"
+import { pinRepos, type ZoektRepo } from "../domain/zoekt/pinManager.js"
 import { zoektRepositoryName } from "../domain/zoekt/shardPrefix.js"
 import {
   waitUntilZoektReposLoaded,
@@ -82,12 +82,15 @@ async function zoektClientErrorMessage(res: Response): Promise<string> {
 }
 
 /**
- * A checkout is a git worktree, so its root has a `.git` file that names the
- * shared clone. Zoekt skips a `.git` directory but indexes that file, so the
- * response drops it. Codesearch never reads or searches inside `.git`.
+ * The response keeps only the files of the repositories that the route sent
+ * to Zoekt in `RepoIDs`, and only their keys in the maps of each repository
+ * name. A checkout is a git worktree, so its root has a `.git` file that names
+ * the shared clone. Zoekt skips a `.git` directory but indexes that file, so
+ * the response drops it. Codesearch never reads or searches inside `.git`.
  */
-function withoutWorktreeGitFiles(
+function onlySearchedRepositories(
   record: Record<string, unknown>,
+  searched: ReadonlyArray<ZoektRepo>,
 ): Record<string, unknown> {
   const result =
     record.Result && typeof record.Result === "object"
@@ -96,12 +99,20 @@ function withoutWorktreeGitFiles(
   if (Array.isArray(result.Files))
     result.Files = result.Files.filter(
       (file) =>
-        !(
-          file &&
-          typeof file === "object" &&
-          hasGitSegment(String(file.FileName))
-        ),
+        file &&
+        typeof file === "object" &&
+        searched.some((repo) => repo.zoektRepoId === file.RepositoryID) &&
+        !hasGitSegment(String(file.FileName)),
     )
+  for (const key of ["RepoURLs", "LineFragments"]) {
+    const byName = result[key]
+    if (byName && typeof byName === "object")
+      result[key] = Object.fromEntries(
+        Object.entries(byName).filter(([name]) =>
+          searched.some((repo) => repo.zoektName === name),
+        ),
+      )
+  }
   return record
 }
 
@@ -257,7 +268,7 @@ export function registerSearchRoutes(app: OpenAPIHono<AppEnv>) {
         string,
         unknown
       >
-      return c.json(withoutWorktreeGitFiles(data), 200)
+      return c.json(onlySearchedRepositories(data, toPin), 200)
     } catch {
       return c.json({ error: "Zoekt webserver is unavailable" }, 503)
     }

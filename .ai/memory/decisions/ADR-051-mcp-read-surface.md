@@ -49,7 +49,7 @@ The client agent is the reasoner. ctxpipe returns facts with stable refs. It run
 - A request with no credential gets 401 with `scope="ctxpipe:read"`. A call without the necessary scope gets 403 `insufficient_scope`, which names the full scope set.
 - Legacy grants and API keys count as read. API keys get `permissions`.
 - On consent, write is an unticked box. A write token has a shorter lifetime.
-- Each tool has a `title` and the annotations `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.
+- Each tool has a `title` and the annotations `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`. `annotations.title` repeats the `title`: some clients and the checks of the Claude connector directory read the title only there.
 - Rejected: a second endpoint for write. It needs two connections and duplicate tools.
 
 ### 3. Several orgs: an org set per grant, one org per call

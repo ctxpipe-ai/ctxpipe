@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -21,6 +22,7 @@ import {
   bareRepository,
   type GitHttpRequest,
   git,
+  redirectToDotGit,
   startGitHttpServer,
 } from "../../test/gitHttpServer.js"
 import { usePlainGitLimits } from "../../utils/git.js"
@@ -56,6 +58,15 @@ beforeAll(async () => {
   )
   const elsewherePort = (elsewhere.address() as AddressInfo).port
   server = await startGitHttpServer(repos, (request, response) => {
+    if (redirectToDotGit("/team/app", request, response)) return true
+    // A path with no `.git` that redirects to another address.
+    if (request.url?.startsWith("/team/gone/")) {
+      response.writeHead(302, {
+        location: `http://127.0.0.1:${elsewherePort}${request.url}`,
+      })
+      response.end()
+      return true
+    }
     if (request.url?.startsWith("/team/moved.git/")) {
       response.writeHead(302, {
         location: `http://127.0.0.1:${elsewherePort}${request.url.replace("/team/moved.git/", "/team/app.git/")}`,
@@ -128,6 +139,17 @@ function since(before: number): GitHttpRequest[] {
   return server.requests.slice(before)
 }
 
+/** The processes whose argv holds `text` (git and its HTTP helper). */
+async function processesWith(text: string): Promise<string[]> {
+  const found: string[] = []
+  for (const pid of await readdir("/proc")) {
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue
+    const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")
+    if (argv.includes(text)) found.push(argv.replaceAll("\0", " "))
+  }
+  return found
+}
+
 describe("phaseCloneCheckout of a plain git repository", () => {
   it("clones the checked URL, not the stored URL, with no global config", async () => {
     // A global git config of the codesearch process with a proxy: a plain
@@ -168,6 +190,53 @@ describe("phaseCloneCheckout of a plain git repository", () => {
       ),
     ).rejects.toThrow(/302/)
     expect(elsewhereRequests.slice(before)).toEqual([])
+  })
+
+  it("reads the URL with `.git` once when the URL with no `.git` redirects", async () => {
+    const before = server.requests.length
+    const result = await phaseCloneCheckout(
+      context("no-suffix", {
+        repoGitUrl: "https://plain-git.invalid/team/app",
+        plainGit: checked("/team/app"),
+      }),
+      {},
+    )
+    expect(result.targetHash).toBe(headSha)
+    expect(
+      await git(
+        ["remote", "get-url", "origin"],
+        join(root, "clones", "no-suffix"),
+      ),
+    ).toBe(`http://127.0.0.1:${server.port}/team/app.git`)
+    // One redirect, then only the URL with `.git`.
+    const paths = since(before).map((r) => r.url)
+    expect(paths.filter((url) => url.startsWith("/team/app/"))).toHaveLength(1)
+    expect(
+      paths.every(
+        (url) =>
+          url.startsWith("/team/app/") || url.startsWith("/team/app.git/"),
+      ),
+    ).toBe(true)
+  })
+
+  it("follows no redirect to another address from a URL with no `.git`", async () => {
+    const before = elsewhereRequests.length
+    const requests = server.requests.length
+    await expect(
+      phaseCloneCheckout(
+        context("gone", {
+          repoGitUrl: "https://plain-git.invalid/team/gone",
+          plainGit: checked("/team/gone"),
+        }),
+        {},
+      ),
+    ).rejects.toThrow(/team\/gone\.git\/' not found/)
+    expect(elsewhereRequests.slice(before)).toEqual([])
+    // The URL with no `.git` once, then the same host with `.git` once.
+    expect(since(requests).map((r) => r.url.split("/info/")[0])).toEqual([
+      "/team/gone",
+      "/team/gone.git",
+    ])
   })
 
   it.each([
@@ -242,6 +311,36 @@ describe("phaseCloneCheckout of a plain git repository", () => {
       restore()
     }
     expect(Date.now() - started).toBeLessThan(20_000)
+  }, 30_000)
+
+  // The caller of a clone of a large repository can go away (CTX-1985).
+  it("stops git and its helper when the caller is gone, and keeps no part of the clone", async () => {
+    const ctx = context("abandoned", {
+      repoGitUrl: "http://plain-git.invalid/team/slow.git",
+      plainGit: checked("/team/slow.git"),
+    })
+    const before = server.requests.length
+    const stop = new AbortController()
+    const started = Date.now()
+    const clone = phaseCloneCheckout(ctx, {}, stop.signal)
+    // git asked for the pack, which never comes.
+    await vi.waitFor(
+      () =>
+        expect(
+          since(before).some(
+            (r) => r.method === "POST" && r.url.startsWith("/team/slow.git/"),
+          ),
+        ).toBe(true),
+      { timeout: 10_000 },
+    )
+    expect(await processesWith("/team/slow.git")).not.toEqual([])
+    stop.abort(new Error("The caller is gone"))
+    await expect(clone).rejects.toThrow("The caller is gone")
+    expect(Date.now() - started).toBeLessThan(20_000)
+    await vi.waitFor(async () =>
+      expect(await processesWith("/team/slow.git")).toEqual([]),
+    )
+    expect(existsSync(ctx.sharedClonePath)).toBe(false)
   }, 30_000)
 
   it("stops a pack that is larger than the size limit", async () => {

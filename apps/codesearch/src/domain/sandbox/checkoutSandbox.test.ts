@@ -10,7 +10,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -21,7 +21,7 @@ import {
   type SandboxJob,
   SandboxUnavailableError,
 } from "./checkoutSandbox.js"
-import { createJobUidPool } from "./jobUidPool.js"
+import { createJobUidPool, JOB_UID_PARTS } from "./jobUidPool.js"
 import { CHECKOUT_SANDBOX_BINARY, removeJobTrees } from "./ownership.js"
 import { createVolumeLock } from "./volumeLock.js"
 
@@ -33,6 +33,7 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 // the codesearch image lane (ADR-079, decision 2).
 
 const scopeGid = 2_000_011
+const scipUid = JOB_UID_PARTS.scip.first
 let base = ""
 
 beforeAll(async () => {
@@ -61,15 +62,14 @@ function sandbox(
   const hold = () => {
     let lock = held.get(lockPath)
     if (!lock) {
-      lock = createVolumeLock(lockPath, (reason) => {
-        throw new Error(reason)
-      }).lock()
+      lock = createVolumeLock(lockPath).lock()
       held.set(lockPath, lock)
     }
     return lock
   }
   const pool = createJobUidPool(hold, {
-    scip: { first: 170_000, size: 1 },
+    // The SCIP uid of production: only it gets the scratch grant (`grants.rs`).
+    scip: JOB_UID_PARTS.scip,
     zoekt: { first: 170_010, size: 1 },
     astgrep: { first: 170_100, size: 2, perOrg: 1 },
   })
@@ -117,6 +117,15 @@ function job(
   }
 }
 
+/** The entries of /dev/shm whose name starts with the name of `prefix`. */
+async function shmEntries(prefix: string) {
+  const start = Buffer.from(basename(prefix))
+  const entries = await readdir("/dev/shm", { encoding: "buffer" })
+  return entries.filter((entry) =>
+    entry.subarray(0, start.length).equals(start),
+  )
+}
+
 async function owner(path: string) {
   const stats = await lstat(path)
   return `${stats.uid}:${stats.gid}`
@@ -137,7 +146,7 @@ describe("runInCheckoutSandbox", () => {
 
     expect(result).toMatchObject({
       exitCode: 0,
-      stdout: `170000\n170000 ${scopeGid}\n1\nmain170000\n`,
+      stdout: `${scipUid}\n${scipUid} ${scopeGid}\n1\nmain${scipUid}\n`,
       overMemoryLimit: false,
     })
     expect(await readFile(join(paths.job, "out.txt"), "utf8")).toBe("out\n")
@@ -147,8 +156,8 @@ describe("runInCheckoutSandbox", () => {
       join(paths.job, "out.txt"),
     ])
       expect(await owner(path)).toBe("0:0")
-    expect(await pool.take("scip", "org_b")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await pool.take("scip", "org_b")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   // A walk by full path fails on a tree deeper than PATH_MAX: codesearch
@@ -174,8 +183,8 @@ describe("runInCheckoutSandbox", () => {
       }).stdout.length
     expect(entries()).toBe(1400 + 3)
     expect(entries("(", "!", "-uid", "0", "-o", "!", "-gid", "0", ")")).toBe(0)
-    expect(await pool.take("scip", "org_b")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await pool.take("scip", "org_b")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   it("starts no wrapper when the cwd of the job is a symlink that an earlier job put there", async () => {
@@ -189,8 +198,8 @@ describe("runInCheckoutSandbox", () => {
     ).rejects.toThrow("the cwd of the job is not a real folder in its grants")
     // The uid goes back to the pool, and the files go back to root.
     expect(await owner(paths.checkout)).toBe("0:0")
-    expect(await pool.take("scip", "org_b")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await pool.take("scip", "org_b")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   it("gives a reader only its job folder to write", async () => {
@@ -213,6 +222,43 @@ describe("runInCheckoutSandbox", () => {
       "main",
     )
     expect(await owner(join(paths.job, "y"))).toBe("0:0")
+  })
+
+  it("gives /dev/shm only to a SCIP job that asks for the shared folder, and refuses a reader that asks for it", async () => {
+    const paths = await scope("scratch")
+    const { run } = sandbox()
+    const tryShm = (overrides: Partial<SandboxJob>) =>
+      run(
+        job(
+          paths,
+          [
+            "sh",
+            "-c",
+            'f=/dev/shm/checkout-sandbox-unit-$(id -u); echo x > "$f" && echo made; rm -f "$f"',
+          ],
+          overrides,
+        ),
+      )
+
+    expect((await tryShm({ scratch: true })).stdout).toBe("made\n")
+    expect((await tryShm({})).stdout).toBe("")
+    const reader = await tryShm({
+      kind: "astgrep",
+      read: [paths.checkout],
+      write: [paths.job],
+    })
+    expect(reader.stdout).toBe("")
+    expect(reader.stderr).toContain("/dev/shm")
+    // A reader job with the scratch flag is an error of the caller: one
+    // SCIP job runs at a time, and a reader can run beside it.
+    await expect(
+      tryShm({
+        kind: "astgrep",
+        read: [paths.checkout],
+        write: [paths.job],
+        scratch: true,
+      }),
+    ).rejects.toThrow("only a SCIP job gets the scratch grant")
   })
 
   it("reports the job's own exit code and output", async () => {
@@ -252,6 +298,160 @@ describe("runInCheckoutSandbox", () => {
     expect(result.exitCode).toBe(143)
   })
 
+  // RSS does not count a page in /dev/shm, and no listing shows a file that
+  // the job removed but holds open, or a file with no name. The counts of
+  // the file system hold each of them.
+  it.each([
+    ["a file there", `fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)`],
+    [
+      "a file that the job removed but holds open",
+      `fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600); os.unlink(path)`,
+    ],
+    [
+      "a file with no name",
+      `fd = os.open("/dev/shm", os.O_TMPFILE | os.O_RDWR, 0o600)`,
+    ],
+  ])(
+    "counts %s in /dev/shm against the memory limit of the job, and the reaper removes it",
+    async (_, open) => {
+      const paths = await scope(`shm-memory-${open.length}`)
+      const { run } = sandbox()
+      const result = await run(
+        job(
+          paths,
+          [
+            "python3",
+            "-I",
+            "-c",
+            `import os, time
+path = "/dev/shm/checkout-sandbox-memory-%d" % os.getuid()
+print(path, flush=True)
+${open}
+os.write(fd, b"\\0" * 41943040)
+time.sleep(20)`,
+          ],
+          { rssLimitMb: 20, scratch: true },
+        ),
+      )
+      expect(result.overMemoryLimit, result.stderr).toBe(true)
+      expect(result.peakRssMb).toBeGreaterThan(20)
+      expect(result.exitCode).toBe(143)
+      expect(await shmEntries(result.stdout.trim())).toEqual([])
+    },
+  )
+
+  // The reaper lists /dev/shm as bytes, so a name that is not UTF-8 goes too.
+  it.each([
+    ["ASCII names", ""],
+    ["names that are not UTF-8", "$(printf '\\377')"],
+  ] as const)(
+    "ends a job that makes more files in /dev/shm than an indexer needs, with %s, and the reaper removes them",
+    async (_, suffix) => {
+      const paths = await scope(`shm-entries-${suffix.length}`)
+      const { run } = sandbox()
+      const result = await run(
+        job(
+          paths,
+          [
+            "sh",
+            "-c",
+            `p=/dev/shm/checkout-sandbox-entries-$(id -u)-${suffix}; echo "/dev/shm/checkout-sandbox-entries-$(id -u)"; i=0; while [ $i -lt 5000 ]; do : > "$p-$i"; i=$((i+1)); done; sleep 20`,
+          ],
+          { rssLimitMb: 10_000, scratch: true },
+        ),
+      )
+      expect(result.overMemoryLimit).toBe(true)
+      expect(result.exitCode).toBe(143)
+      expect(await shmEntries(result.stdout.trim())).toEqual([])
+    },
+  )
+
+  // RSS does not count a page of a memfd that no process maps, and the
+  // memfd is on no folder that the watch counts. So no job makes a memfd:
+  // the filter refuses it, as it refuses a socket.
+  it("refuses a memfd to a SCIP job, so that no unmapped memfd holds memory past its limit", async () => {
+    const paths = await scope("memfd")
+    const { run } = sandbox()
+    const result = await run(
+      job(
+        paths,
+        [
+          "python3",
+          "-I",
+          "-c",
+          `import os, time
+try:
+    fd = os.memfd_create("queue")
+except PermissionError:
+    print("memfd refused", flush=True)
+    raise SystemExit(0)
+os.write(fd, b"\\0" * 41943040)
+print("memfd holds 40 MB", flush=True)
+time.sleep(20)`,
+        ],
+        { rssLimitMb: 20 },
+      ),
+    )
+    expect(
+      { stdout: result.stdout, exitCode: result.exitCode },
+      result.stderr,
+    ).toEqual({ stdout: "memfd refused\n", exitCode: 0 })
+  })
+
+  it("ends a SCIP job when a memory poll fails, and the poll error does not escape", async () => {
+    const paths = await scope("poll-fails")
+    const { run } = sandbox()
+    const sleeping = async () => {
+      for (const pid of await readdir("/proc")) {
+        const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(
+          () => "",
+        )
+        if (argv === "sleep\u000020.4321\u0000") return true
+      }
+      return false
+    }
+    // A real fault: while the job runs, /dev/shm loses its sticky bit, so the
+    // count of the memory poll no longer holds and the poll fails. Only a
+    // scratch job uses /dev/shm, and this file holds the data volume lock
+    // from its first job until its end, so no other job sees the mode. The
+    // mode is set back after the job.
+    let mode: number | undefined
+    const started = Date.now()
+    const result = run(
+      job(paths, ["sleep", "20.4321"], {
+        rssLimitMb: 10_000,
+        scratch: true,
+      }),
+    )
+    try {
+      while (!(await sleeping()))
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      mode = (await lstat("/dev/shm")).mode & 0o7777
+      await chmod("/dev/shm", 0o777)
+      await result.catch(() => undefined)
+    } finally {
+      if (mode !== undefined) await chmod("/dev/shm", mode)
+    }
+
+    await expect(result).resolves.toMatchObject({ exitCode: 143 })
+    expect(Date.now() - started).toBeLessThan(15_000)
+  })
+
+  it("ends a job over its wall-clock limit through the wrapper, and frees the uid", async () => {
+    const paths = await scope("timeout")
+    const { run, pool } = sandbox()
+    const started = Date.now()
+    // A child of the job too: the wrapper ends each process of the job.
+    const result = await run(
+      job(paths, ["sh", "-c", "sleep 60 & sleep 60"], { timeoutMs: 500 }),
+    )
+    expect(result.timedOut).toBe(true)
+    expect(result.exitCode).toBe(143)
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(await pool.take("scip", "org_b")).toBe(scipUid)
+    await pool.give(scipUid)
+  })
+
   it("throws a sandbox-unavailable error when the job cannot start, and frees the uid", async () => {
     const paths = await scope("unavailable")
     const { pool, run } = sandbox()
@@ -260,8 +460,8 @@ describe("runInCheckoutSandbox", () => {
     ).rejects.toBeInstanceOf(SandboxUnavailableError)
     await expect(readdir(paths.checkout)).resolves.toEqual(["main.txt"])
     expect(await owner(paths.checkout)).toBe("0:0")
-    expect(await pool.take("scip", "org_a")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await pool.take("scip", "org_a")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   it.each([
@@ -280,8 +480,8 @@ describe("runInCheckoutSandbox", () => {
         run(job(paths, ["true"], overrides as Partial<SandboxJob>)),
       ).rejects.toThrow("control character")
       // The uid was never taken: the next take gets the first uid.
-      expect(await pool.take("scip", "org_a")).toBe(170_000)
-      await pool.give(170_000)
+      expect(await pool.take("scip", "org_a")).toBe(scipUid)
+      await pool.give(scipUid)
     },
   )
 
@@ -296,7 +496,7 @@ describe("runInCheckoutSandbox", () => {
       gone,
       `#!/bin/sh
 if [ "$1" = reap ]; then exec ${CHECKOUT_SANDBOX_BINARY} "$@"; fi
-setpriv --reuid 170000 --regid 170000 --clear-groups setsid sleep 300 3>&- 4>&- &
+setpriv --reuid ${scipUid} --regid ${scipUid} --clear-groups setsid sleep 300 3>&- 4>&- &
 exit 3
 `,
     )
@@ -305,9 +505,9 @@ exit 3
     await expect(run(job(paths, ["true"]))).rejects.toThrow(
       "ended with no result",
     )
-    expect(await processesOf(170_000)).toEqual([])
-    expect(await pool.take("scip", "org_a")).toBe(170_000)
-    await pool.give(170_000)
+    expect(await processesOf(scipUid)).toEqual([])
+    expect(await pool.take("scip", "org_a")).toBe(scipUid)
+    await pool.give(scipUid)
   })
 
   it("keeps the uid, starts no other job, and calls onFatal when the reaper cannot start", async () => {

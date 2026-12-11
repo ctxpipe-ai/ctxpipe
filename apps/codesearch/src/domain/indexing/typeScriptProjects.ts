@@ -1,10 +1,10 @@
-import { existsSync } from "node:fs"
 import { lstat, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { join, posix, relative, resolve, sep } from "node:path"
 
 import {
   ignoreNotFound,
   inCheckoutFolder,
+  isCheckoutFile,
   readCheckoutText,
   readContainedDirectory,
   readContainedFile,
@@ -137,8 +137,8 @@ export async function scanTypeScriptWorkspace(
 
   const rootManifest = await readJson(checkoutPath, "package.json")
   const monorepo =
-    existsSync(join(checkoutPath, "pnpm-workspace.yaml")) ||
-    existsSync(join(checkoutPath, "lerna.json")) ||
+    (await isCheckoutFile(checkoutPath, "pnpm-workspace.yaml")) ||
+    (await isCheckoutFile(checkoutPath, "lerna.json")) ||
     rootManifest?.workspaces !== undefined
   const dirs = [...configs.keys()]
   const depth = (dir: string) => (dir === "" ? 0 : dir.split("/").length)

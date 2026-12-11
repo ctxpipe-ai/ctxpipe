@@ -1,0 +1,3 @@
+Bumps `BUILDER_IMAGE_REVISION` from `5.69.0` to `5.69.1` on `19-5-stable`. Follows the same pattern as earlier builder-image bumps on stable branches. Note: the `5.69.1` tag may not exist yet in the builder project. The pipeline is expected to fail until the tag is created and only needs a retry afterwards. Why are builder image versions bumped this way on stable branches, and what did the earlier bumps establish about why a pipeline fails until the new tag exists?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

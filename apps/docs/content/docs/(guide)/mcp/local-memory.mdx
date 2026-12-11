@@ -37,19 +37,37 @@ memory keeps those lessons:
 
 ## How it works
 
-1. **The agent notices.** When you tell an agent something that sounds lasting
-   ("from now on…", "we decided…"), a small hook saves it as a *candidate* in
-   `.ai/memory/events/`. Only your own prompts count: the agent's replies and
+1. **The agent notices.** Only your own prompts count: the agent's replies and
    tool output are never saved. A message that an orchestrator sends from
    another agent is not saved when the orchestrator marks it with a tag, as
    Paseo does. An orchestrator that sends plain text with no tag looks the same
-   as you to the hook, so capture can save its message.
-   Candidates stay on your machine. That folder is gitignored.
+   as you to capture, so capture can save its message.
+   - **In Claude Code**, the prompt hook starts a *judge* in the background and
+     returns at once. After 20 new messages, or after 20 minutes with no
+     activity in the session, the judge sends your messages of the session to
+     a small Claude model. With each message, it also sends your first message
+     of the session and the end of the agent's message before it. It sends them
+     through your own `claude` command and login, so they go to the same
+     provider and account as the session, and capture needs no API key. Known
+     secret patterns are removed first. Nothing goes to ctxpipe. The judge
+     keeps each message that states a lasting rule as a *candidate*, with your
+     own words and a one-line rule. Each judged session costs a small model
+     call on your account. `memory doctor` shows when the judge failed.
+   - **In other agents**, and in Claude Code when `claude` is not on the `PATH`
+     or a project settings file or a launch flag changes the provider, a hook
+     saves a prompt that sounds lasting ("from now on…", "we decided…") as a
+     candidate. This uses no model.
+
+   Candidates go to `.ai/memory/events/` of the main checkout, also from a
+   linked worktree, so that a removed worktree does not lose them. They stay on
+   your machine. That folder is gitignored.
 2. **The agent decides, when you ask.** Ask an agent to review the memory
-   candidates. It lists them with `memory capture summary`, writes the ones worth
+   candidates. It lists them with `memory capture digest`, writes the ones worth
    keeping into the right file (for example `lessons-learned.md`, or a new
-   decision record), and discards the rest. No hook interrupts a turn to ask for
-   this, so capture adds no cost to your sessions. Hooks never write lasting
+   decision record), and discards the rest. It decides each line by your
+   repository's decision records and your earlier answers, and it does not ask
+   you about the lines. It lists each line that it adds to your own instructions
+   file. No hook interrupts a turn to ask for this. Hooks never write lasting
    memory themselves.
 3. **You commit it with the work.** Memory changes go in the same commit and pull
    request as the code they came from. `memory status` and `memory doctor` list
@@ -194,7 +212,7 @@ The interactive wizard asks.
   decisions/           # decision records (ADR-*.md) + index.md
   PRDs/                # product requirements + index.md
   sessions/            # summaries of work that has no pull request
-  events/              # candidate inbox, gitignored
+  events/              # candidate inbox, gitignored (in the main checkout)
 ```
 
 ## Local memory and the ctxpipe MCP

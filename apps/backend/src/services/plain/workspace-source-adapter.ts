@@ -42,7 +42,7 @@ const RECONNECT_DETAIL =
  * The event of the webhook target: thread activity. Help Center articles
  * have no Plain events, so this sync reads only labels.
  */
-export const plainThreadEventSchema = z.object({ kind: z.literal("threads") })
+const plainThreadEventSchema = z.object({ kind: z.literal("threads") })
 export type PlainThreadEvent = z.infer<typeof plainThreadEventSchema>
 
 type Item = { kind: "helpCenter" | "label"; id: string; root: string }

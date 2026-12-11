@@ -45,7 +45,8 @@ export async function checkStagedShards(
  * The repositories in the metadata of a Zoekt shard: the `repoMetaData`
  * section of its table of contents (zoekt `index/read.go`,
  * `readTOCSections` and `parseMetadata`). Only the tagged table of contents
- * (format 16 and later) is read; an older or a broken shard fails.
+ * (format 16 and later) is read; an older or a broken shard fails, and so
+ * does a table with a tag that occurs more than once.
  */
 async function readShardRepositories(
   path: string,
@@ -66,6 +67,15 @@ async function readShardRepositories(
       if (ranges === 0) throw new Error(`${path}: unknown section kind ${kind}`)
       const first = { off: reader.u32(), sz: reader.u32() }
       if (ranges === 2) reader.skip(8)
+      // Zoekt reads the entries in sequence. It skips an entry whose kind is
+      // not the kind of its section. Thus the broker and Zoekt read the same
+      // section only when each tag occurs once and the two metadata sections
+      // are simple sections, as Zoekt writes them.
+      if (
+        sections.has(tag) ||
+        (kind !== 0 && (tag === "metaData" || tag === "repoMetaData"))
+      )
+        throw new Error(`broken Zoekt shard: the section ${tag}`)
       sections.set(tag, first)
     }
     const json = async (tag: string) => {

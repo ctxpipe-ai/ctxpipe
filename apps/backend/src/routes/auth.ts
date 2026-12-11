@@ -10,6 +10,7 @@ import type { Context, Hono } from "hono"
 import type { AppEnv } from "../app/env.js"
 import { atlassianLinkCallbackFirst } from "../auth/atlassian-link-callback.js"
 import { getAuth } from "../auth/config.js"
+import { checkInvitePage, earlyAccessKeys } from "../auth/early-access.js"
 import {
   githubInstallationProofCallback,
   isGithubInstallationProofState,
@@ -123,6 +124,22 @@ export function registerAuthRoutes(app: Hono<AppEnv>) {
       },
       200,
     )
+  })
+
+  // The invite page (`/invite/<token>`, CTX-1989) checks its token here. A
+  // usable token goes into an HttpOnly cookie that the sign-up reads.
+  app.post("/.auth/api/v1/public/early-access-invite", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      token?: unknown
+    } | null
+    const token = typeof body?.token === "string" ? body.token : ""
+    const { valid, setCookie } = await checkInvitePage(
+      token,
+      earlyAccessKeys(c.var.env),
+      c.var.env.AUTH_BASE_URL.startsWith("https:"),
+    )
+    if (setCookie) c.header("set-cookie", setCookie)
+    return c.json({ valid }, 200, { "cache-control": "no-store" })
   })
 
   // The Better Auth infra plugin reads `X-Request-Id` as its own

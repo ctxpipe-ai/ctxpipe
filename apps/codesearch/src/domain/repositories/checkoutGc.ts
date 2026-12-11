@@ -13,7 +13,12 @@ import {
   parseZoektShardBasename,
   zoektRepositoryName,
 } from "../zoekt/shardPrefix.js"
-import { repoCheckoutsDir, repoSharedClonePath } from "./paths.js"
+import {
+  checkoutFolderName,
+  repoCheckoutPath,
+  repoCheckoutsDir,
+  repoSharedClonePath,
+} from "./paths.js"
 import {
   pruneWorktrees,
   removeCheckoutWorktree,
@@ -31,7 +36,8 @@ export const COLLECTABLE_CHECKOUT_KEY = new RegExp(`^rev:${SHA}$`)
 
 /**
  * Deletes one checkout key of a repository from disk: the clone directory,
- * its `.scip` files, and its Zoekt shards (under the pin lock, so a search
+ * its `.scip` files, the folder of its index run in a sandbox, and its Zoekt
+ * shards (under the pin lock, so a search
  * cannot pin the shards again during the delete). It first deletes the
  * artifacts of the key in the shard store; an S3 error throws. A key that has no files
  * deletes nothing, so a second call is safe.
@@ -44,12 +50,14 @@ export async function deleteCheckoutFromDisk(input: {
   if (!COLLECTABLE_CHECKOUT_KEY.test(input.checkoutKey))
     throw new Error(`Checkout key cannot be collected: ${input.checkoutKey}`)
   const checkoutsDir = repoCheckoutsDir(input.orgId, input.repoId)
+  const folder = checkoutFolderName(input.checkoutKey)
   const names = await readdir(checkoutsDir).catch(() => [] as string[])
   const paths = names
     .filter(
       (name) =>
-        name === input.checkoutKey ||
-        (name.startsWith(`${input.checkoutKey}.`) && name.endsWith(".scip")),
+        name === folder ||
+        name === `${folder}.index-run` ||
+        (name.startsWith(`${folder}.`) && name.endsWith(".scip")),
     )
     .map((name) => join(checkoutsDir, name))
   const zoektName = zoektRepositoryName({
@@ -63,14 +71,15 @@ export async function deleteCheckoutFromDisk(input: {
   const sharedPath = repoSharedClonePath(input.orgId, input.repoId)
   await withSharedClone(sharedPath, async () => {
     for (const path of paths)
-      if (path.endsWith(".scip")) await rm(path, { force: true })
+      if (path.endsWith(".scip") || path.endsWith(".index-run"))
+        await rm(path, { recursive: true, force: true })
       else await removeCheckoutWorktree({ sharedPath, checkoutPath: path })
   })
   await purgeZoektName(zoektName)
 }
 
-/** The checkout key of an entry in `checkouts/`: the name up to its first `.`. */
-function checkoutKeyOfEntry(name: string): string {
+/** The checkout folder name of an entry in `checkouts/`: the name up to its first `.`. */
+function checkoutFolderOfEntry(name: string): string {
   return name.split(".")[0] ?? name
 }
 
@@ -86,8 +95,8 @@ async function entrySize(path: string): Promise<number> {
 
 /**
  * Deletes the files of one repository that no checkout row names, so that
- * no reader can reach them: a checkout directory or `.scip` file of a key
- * with no row, a Zoekt shard of a key with no row, and a temporary file that
+ * no reader can reach them: a checkout directory, `.scip` file or index run
+ * folder of a key with no row, a Zoekt shard of a key with no row, and a temporary file that
  * a stopped index build left, and the shard store artifacts of a key with
  * no row (an S3 error throws). It keeps the published key and each key in
  * `rowKeys`, and each file that changed in the last `minAgeMs`. The caller
@@ -129,6 +138,10 @@ export async function sweepRepositoryDisk(input: {
   }
   const sharedPath = repoSharedClonePath(input.orgId, input.repoId)
   const checkoutsDir = repoCheckoutsDir(input.orgId, input.repoId)
+  // The folder names of the kept keys (`checkoutFolderName`).
+  const keptFolders = new Set(
+    [...input.rowKeys, input.publishedCheckoutKey].map(checkoutFolderName),
+  )
   await withSharedClone(sharedPath, async () => {
     for (const name of await readdir(checkoutsDir).catch(
       () => [] as string[],
@@ -136,14 +149,14 @@ export async function sweepRepositoryDisk(input: {
       const path = join(checkoutsDir, name)
       const temporary = name.endsWith(".tmp")
       if (
-        (!temporary && keep(checkoutKeyOfEntry(name))) ||
+        (!temporary && keptFolders.has(checkoutFolderOfEntry(name))) ||
         !(await oldEnough(path))
       )
         continue
       const size = await entrySize(path)
       // A stopped swap leaves a `.tmp` worktree directory; `pruneWorktrees`
       // below drops its registration.
-      if (name.endsWith(".scip") || temporary)
+      if (name.endsWith(".scip") || name.endsWith(".index-run") || temporary)
         await rm(path, { recursive: true, force: true })
       else await removeCheckoutWorktree({ sharedPath, checkoutPath: path })
       result.deletedEntries += 1
@@ -154,9 +167,9 @@ export async function sweepRepositoryDisk(input: {
     // cannot clone production repositories: it never asks for a rebuild.
     result.publishedMissing =
       !isShardStoreReadOnly() &&
-      !(await lstat(join(checkoutsDir, input.publishedCheckoutKey)).catch(
-        () => null,
-      ))
+      !(await lstat(
+        repoCheckoutPath(input.orgId, input.repoId, input.publishedCheckoutKey),
+      ).catch(() => null))
   })
 
   // Zoekt shards: `<name>_v16.00000.zoekt`, its `.meta`, and a stopped

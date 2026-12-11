@@ -28,6 +28,7 @@ import {
   serverDiscoverResponse,
   serverDiscoverResult,
 } from "./framework/server-discover.js"
+import { recordMcpMilestone } from "./framework/tool-registry.js"
 import { getMcpServerImplementation } from "./mcp-server-info.js"
 import { workspaceFileResourceName } from "./resources/workspace-file.js"
 
@@ -122,13 +123,13 @@ export async function handleMcpTransportRequest(
   const callAttribution = attributionFromCall(messages)
   if (callAttribution) applyAttribution(callAttribution)
 
+  const handshake = rpcMethods.some(
+    (method) => method === "initialize" || method === "server/discover",
+  )
+  // An authenticated handshake is a connected MCP client (CTX-1991).
+  if (handshake) recordMcpMilestone("mcp-connected")
   let instructions: string | undefined
-  if (
-    options.instructions &&
-    rpcMethods.some(
-      (method) => method === "initialize" || method === "server/discover",
-    )
-  ) {
+  if (options.instructions && handshake) {
     try {
       instructions = await options.instructions()
     } catch (error) {

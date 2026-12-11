@@ -54,7 +54,7 @@ jobs:
     name: Plan the image builds
     if: (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main')
     # github-hosted: a short job that reads the GitHub API (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -102,7 +102,7 @@ jobs:
 
       # v2 keeps one layer cache per cache-key: one per Dockerfile, target and architecture.
       - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@06dd9c83a5d541274d2e3ac67625560979275267 # v2.3.0
+        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d # v2.4.0
         with:
           cache-key: ${{ matrix.dockerfile }}-${{ matrix.target || 'default' }}-${{ env.ARCH }}
 
@@ -168,7 +168,7 @@ jobs:
       - build_images_amd64
       - build_images_arm64
     # github-hosted: a short job that only writes manifest lists to GHCR; it starts no container (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # It only reads the digest artifacts of this run and writes manifests.
     permissions:
       packages: write
@@ -246,7 +246,7 @@ jobs:
     needs:
       - publish_images
     # github-hosted: a short job that reads artifacts (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
     outputs:
@@ -301,7 +301,7 @@ jobs:
     needs:
       - ecr_digests
     # github-hosted: a short copy job; the push roles have no runner condition (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # Only this job names the environment, and the environment admits only
     # main. The push roles trust only the OIDC subject of this environment,
     # so no other job of this repo can push to the ECR.
@@ -327,7 +327,7 @@ jobs:
       # previews/base makes the preview role. The crane login keeps the
       # registry token for the later steps, so the next AWS login can
       # replace the session.
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::213102790567:role/ctxpipe/ctxpipe-ecr-push
           aws-region: us-west-2
@@ -335,7 +335,7 @@ jobs:
           set -o pipefail
           aws ecr get-login-password | "$RUNNER_TEMP/crane" auth login "$PRODUCTION_ECR" -u AWS --password-stdin
 
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::573018602187:role/ctxpipe/preview-mirror-push
           aws-region: us-west-2
@@ -402,7 +402,7 @@ jobs:
             [[ ",$targets," != *,preview,* ]] || copy skip "$source" "$PREVIEW_ECR/mirror/$name:$tag"
           done <<'PINS'
           production,preview cloudflared 2026.10.7 docker.io/cloudflare/cloudflared@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
-          production,preview otel-collector-contrib 0.155.0 docker.io/otel/opentelemetry-collector-contrib@sha256:4935caa35e9a4cb387e35732e8fb22b2b5759af8d12e7043357f03837f6e8df5
+          production,preview otel-collector-contrib 0.165.0 docker.io/otel/opentelemetry-collector-contrib@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
           production busybox 1.37.0 docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
           production clickhouse-server 26.8.36.3-alpine docker.io/clickhouse/clickhouse-server@sha256:f5443f9ffa48f0154cdd50cab39fed732201762574a27f04f1f564bbba81832d
           production clickhouse-server 26.10.6.18 docker.io/clickhouse/clickhouse-server@sha256:9c55d8d8a77e03e1fd399d59e4d0a1c7a5e42df70098ff1c5d8bd18eb1a5d106
@@ -414,12 +414,37 @@ jobs:
           preview node 24.22.3-alpine3.24 docker.io/library/node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
           PINS
 
+  # Syncs the Claude plugin (plugins/ctxpipe) to the read-only mirror
+  # ctxpipe-ai/claude-plugin, which the Claude plugin directory tracks: the
+  # directory refuses a repository whose archive is larger than 50 MiB, and
+  # the archive of this repository is larger. PLUGIN_MIRROR_TOKEN is a
+  # fine-grained token that can write only the contents of the mirror, and
+  # only main can read it (workbench-main). The script writes a commit only
+  # when the plugin changed.
+  plugin_mirror:
+    timeout-minutes: 5
+    name: Sync the Claude plugin mirror
+    if: github.event_name == 'push'
+    # github-hosted: a short job of GitHub API calls, without Docker (ADR-065)
+    runs-on: ubuntu-26.04-arm
+    environment: workbench-main
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sync the plugin to the mirror
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_MIRROR_TOKEN }}
+        run: node scripts/ci/sync-plugin-mirror.mjs
+
   release:
     timeout-minutes: 20
     name: Release
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' && github.event_name == 'push' }}
     # github-hosted: a package build and the npm publish, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     needs:
       - publish_images
       - ecr_digests
@@ -461,6 +486,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The package tests of `pnpm release` run the in-repo memory hook entry
+      # with bun, as .agents/hooks/memory-capture.sh does.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
       # changesets/action v2 pushes the version commit through the GitHub API
       # and takes the token only from `github-token`, not from GITHUB_TOKEN.
       - name: Create Release Pull Request or Publish
@@ -501,7 +532,7 @@ jobs:
     needs: release
     if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.version-pr != '' }}
     # github-hosted: a short job of git and GitHub API calls, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       checks: write
       contents: read
@@ -550,7 +581,7 @@ jobs:
     name: Deploy Forge app (production)
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' && (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main') }}
     # github-hosted: an install and the Forge CLI, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     environment: production
     needs: ecr_digests
     # It reads the repository only: dependency code runs next to the token.
@@ -596,7 +627,7 @@ jobs:
     name: Plan the canary
     if: github.event_name == 'push'
     # github-hosted: a short job that reads npm and git (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
     outputs:
@@ -628,7 +659,7 @@ jobs:
       - release
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && !inputs.deploy) || (needs.canary_plan.outputs.publish == 'true' && needs.release.result == 'success')) }}
     # github-hosted: a package build and the npm publish, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       id-token: write
@@ -665,6 +696,12 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # The package tests run the in-repo memory hook entry with bun, as
+      # .agents/hooks/memory-capture.sh does.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
 
       # The canary holds the newest state of @ctxpipe/aws-cdk, also when the
       # version PR consumed its changesets. This changeset is only in this

@@ -27,7 +27,7 @@ import re
 from pathlib import Path
 
 import gitlab_refs
-from mine_gitlab import home_of, login, notes_of, public, widget_of
+from mine_gitlab import home_of, login, notes_of, public, ref_kind, require_confidential_step, widget_of
 from translate_gitlab import BOT
 
 # The words of a text that points at an earlier decision.
@@ -55,6 +55,19 @@ class Twin:
             page = json.loads(path.read_text())
             source = page["ctxpipe"]["source"].split("/handbook/", 1)[1].strip("/")
             self.pages[source] = page
+
+    def partial_refs(self):
+        """The store refs of the pulled items with `partial_discussions`: the
+        pull read only their first 30 discussions. No gold may come from them,
+        because a claim could rest on a discussion that was not read."""
+        refs = set()
+        for path in (self.base / "raw" / "items").glob("*/*/*.json"):
+            item = json.loads(path.read_text())
+            if item.get("partial_discussions"):
+                ref = self.store_ref((ref_kind(path.parent.parent.name), home_of(item), int(item["iid"])))
+                if ref:
+                    refs.add(ref)
+        return refs
 
     def store_ref(self, key):
         """The store ref of a GitLab key, or None when the store does not hold it."""
@@ -133,8 +146,9 @@ def post_t_items(twin):
     """Each public live item of the scope created in (T, END], with its text and its project.
 
     As the freeze does, the miner reads only the items of a namespace that an
-    anonymous reader sees (DIR/visibility.json): a token can pull more."""
+    anonymous reader sees now (DIR/visibility.json)."""
     visibility = json.loads((twin.base / "visibility.json").read_text())
+    require_confidential_step(twin.base)
     for path in sorted((twin.base / "raw" / "items").glob("*/*/*.json")):
         kind = path.parent.parent.name
         item = json.loads(path.read_text())
@@ -166,6 +180,7 @@ def main():
     candidates = []
     stats = collections.Counter()
     impact = collections.defaultdict(set)  # pre-T issue or epic -> {(project, post-T MR url)}
+    partial = twin.partial_refs()
 
     def add(family, key, item, text, refs, gold):
         candidates.append(
@@ -201,7 +216,8 @@ def main():
         # The gold names context paths. A record with no path (a merge request
         # open at T, which the mirror leaves out) leaves the trail, before the trail rule.
         stats["trail records with no context path (left out)"] += sum(ref not in paths for ref in trail)
-        trail = [ref for ref in trail if ref in paths]
+        stats["trail records with partial discussions (left out)"] += sum(ref in partial for ref in trail)
+        trail = [ref for ref in trail if ref in paths and ref not in partial]
         trail = trail[:12]
         systems = {ref.split(":")[0] for ref in trail}
         projects = {twin.project_of(ref) for ref in trail} - {None}
@@ -226,7 +242,7 @@ def main():
 
     for ref, changes in sorted(impact.items()):
         projects = sorted({project for project, _ in changes})
-        if len(projects) < 2 or ref not in paths:
+        if len(projects) < 2 or ref not in paths or ref in partial:
             continue
         stats["T8a groups (one pre-T issue, post-T MRs in 2+ projects)"] += 1
         record = twin.evidence(ref)

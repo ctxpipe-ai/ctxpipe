@@ -15,6 +15,7 @@ import {
   withRepositoryIndexOperation,
   withRepositoryPurgeOperation,
 } from "../domain/indexing/indexConcurrency.js"
+import { userFacingIndexingError } from "../domain/indexing/memoryFitError.js"
 import { cloneAndIndexRepository } from "../domain/indexing/service.js"
 import {
   COLLECTABLE_CHECKOUT_KEY,
@@ -48,7 +49,7 @@ import {
   getLogger,
   withLogger,
 } from "../observability/logger.js"
-import { repositoryGitRemote } from "../utils/git.js"
+import { withRepositoryGitRemote } from "../utils/git.js"
 import {
   indexTokenDeniedResponse,
   repositoryNotFoundBody,
@@ -759,11 +760,17 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
           200,
         )
       } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : "Clone/index execution failed"
-        return c.json({ error: message }, 500)
+        // The error text of the index phases: no path in the data of
+        // codesearch.
+        return c.json(
+          {
+            error: userFacingIndexingError(
+              error,
+              "Clone/index execution failed",
+            ),
+          },
+          500,
+        )
       }
     })
   })
@@ -882,14 +889,10 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
       return c.json({ error: "Access denied" }, 403)
     }
     try {
-      const resolved = await resolveRepositoryRef({
-        remote: repositoryGitRemote({
-          gitUrl: repo.gitUrl,
-          githubToken,
-          plainGit,
-        }),
-        branch,
-      })
+      const resolved = await withRepositoryGitRemote(
+        { gitUrl: repo.gitUrl, githubToken, plainGit },
+        (remote) => resolveRepositoryRef({ remote, branch }),
+      )
       return c.json(resolved, 200)
     } catch (error) {
       const message =

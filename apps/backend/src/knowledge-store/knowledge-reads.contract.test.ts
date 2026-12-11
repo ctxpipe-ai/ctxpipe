@@ -221,6 +221,25 @@ const orgBDocuments: DocumentRows[] = [
 let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
 const rawClient = (url: string) => clickHouse.client(url)
 
+/** The count of the running ClickHouse queries of the org `orgId`. */
+async function runningQueriesOf(
+  client: ClickHouseClient,
+  orgId: string,
+): Promise<number> {
+  const result = await client.query({
+    query: `SELECT count() AS count FROM system.processes
+      WHERE position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
+    query_params: { orgId },
+    format: "JSONEachRow",
+  })
+  const [row] = await result.json<{ count: string }>()
+  return Number(row?.count)
+}
+
+// The org of the slow search of the abort test. On a loaded CI runner,
+// ClickHouse can need some seconds to end a cancelled query.
+const slow = { orgId: "org_read_slow", workspaceId: "ws_slow" }
+
 /** The reader password of the backend user (`ctxpipe_reader`). */
 const readerPassword = "reader-test"
 
@@ -625,7 +644,6 @@ describe("search", () => {
   it("stops each ClickHouse query of the search when its signal aborts, and each query of a search or of its claims read has a time limit and a memory limit (CTX-1909)", async () => {
     // 60000 chunks of another org have each of 32 terms, so the lexical
     // query of the reader runs for some time.
-    const slow = { orgId: "org_read_slow", workspaceId: "ws_slow" }
     const terms = Array.from({ length: 32 }, (_, i) => `slow${i}`)
     await filler(storeUrl, slow)(
       "guide",
@@ -635,16 +653,7 @@ describe("search", () => {
       queryVector,
     )
     const admin = rawClient(storeUrl)
-    const running = async () => {
-      const result = await admin.query({
-        query: `SELECT count() AS count FROM system.processes
-          WHERE position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
-        query_params: slow,
-        format: "JSONEachRow",
-      })
-      const [row] = await result.json<{ count: string }>()
-      return Number(row?.count)
-    }
+    const running = () => runningQueriesOf(admin, slow.orgId)
     const slowScope = {
       orgId: slow.orgId,
       heads: [
@@ -664,7 +673,9 @@ describe("search", () => {
       .toBeGreaterThan(0)
     end.abort()
     await expect(pending).rejects.toThrow()
-    await expect.poll(running, { interval: 20, timeout: 3_000 }).toBe(0)
+    // The query ends after the abort (CTX-1909). The bound is long, because
+    // a CI run of all checks loads the runner.
+    await expect.poll(running, { interval: 20, timeout: 15_000 }).toBe(0)
     // The claims read of the hits of a search (the plane reader gives it a
     // signal).
     await store.readFrontier(
@@ -715,6 +726,15 @@ describe("search", () => {
     // Two threads keep the memory of a query the same on each host. With
     // no limit, the lexical query of 32 terms took 267 MB, the one of 16
     // terms 16 MB, and the count of the terms 81 MB.
+    // The memory limit below is for each user. A query of the slow search of
+    // the abort test that still runs would count against it.
+    const admin = rawClient(storeUrl)
+    await expect
+      .poll(() => runningQueriesOf(admin, slow.orgId), {
+        interval: 20,
+        timeout: 15_000,
+      })
+      .toBe(0)
     const tight = { orgId: "org_read_tight", workspaceId: "ws_tight" }
     const fill = filler(storeUrl, tight)
     const common = Array.from({ length: 300 }, (_, i) => `common${i}`)
@@ -722,7 +742,6 @@ describe("search", () => {
     await fill("guide", "v-near-", 60, "plain words", nearQuery(1))
     await fill("guide", "m-common-", 500, common.join(" "), opposite)
     await fill("guide", "z-rare-", 1, [...common, ...rare].join(" "), opposite)
-    const admin = rawClient(storeUrl)
     await admin.command({
       query: `ALTER USER ctxpipe_reader SETTINGS max_threads = 2,
         max_memory_usage_for_user = 150000000`,
@@ -1073,6 +1092,41 @@ describe("search", () => {
     expect(
       hitKeys(await searchIn(url, { neighbors: { from: 0, places: 10 } })),
     ).toEqual(hitKeys(plain))
+  })
+
+  it("neighbors: reads the neighbors of a hub document, more than one query parameter can hold (CTX-2071)", async () => {
+    // ClickHouse refuses a query parameter of more than 128 KiB
+    // (`http_max_field_value_size`): 3,000 neighbors are about 240 KiB.
+    const far = queryVector.map((value, i) => (i < 8 ? -value : value))
+    const url = await clickHouse.freshDatabase()
+    await filler(url)("note", "filler-", 60, "filler", nearQuery(1))
+    const prefix = `linked/${"x".repeat(40)}-`
+    await filler(url)("note", prefix, 3_000, "linked", far)
+    const writer = createKnowledgeStore(url)
+    try {
+      await seed(writer, { orgId: orgA.orgId, workspaceId: workspace }, [
+        document("hub.md", [{ text: "the hub", embedding: queryVector }], {
+          relations: Array.from({ length: 3_000 }, (_, i) => ({
+            dstDoc: `${prefix}${String(i).padStart(5, "0")}.md`,
+          })),
+        }),
+      ])
+    } finally {
+      await writer.close()
+    }
+    const found = await searchIn(url, { neighbors: { from: 5, places: 10 } })
+    expect(found).toHaveLength(50)
+    expect(found[0]?.document.docKey).toBe("hub.md")
+    // The neighbors have one distance: the path decides.
+    expect(hitKeys(found).slice(40)).toEqual(
+      Array.from(
+        { length: 10 },
+        (_, i) => `${prefix}${String(i).padStart(5, "0")}.md`,
+      ),
+    )
+    expect(found[40]?.chunks).toEqual([
+      expect.objectContaining({ ordinal: 0, text: "linked" }),
+    ])
   })
 
   it("never finds a deleted document", async () => {

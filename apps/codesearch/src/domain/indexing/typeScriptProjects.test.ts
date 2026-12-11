@@ -89,6 +89,24 @@ describe("scanTypeScriptWorkspace", () => {
   })
 })
 
+describe("scanTypeScriptWorkspace with a symlink at the root", () => {
+  it("does not follow a symlink of the repository out of the checkout for the monorepo files", async () => {
+    const outside = checkout({ "lerna.json": "{}", "pnpm-workspace.yaml": "" })
+    const root = checkout({
+      "tsconfig.json": "{}",
+      "package.json": '{"name":"app"}',
+      "packages/a/package.json": '{"name":"a"}',
+    })
+    symlinkSync(join(outside, "lerna.json"), join(root, "lerna.json"))
+    symlinkSync(
+      join(outside, "pnpm-workspace.yaml"),
+      join(root, "pnpm-workspace.yaml"),
+    )
+
+    expect((await scanTypeScriptWorkspace(root)).monorepo).toBe(false)
+  })
+})
+
 describe("prepareTypeScriptWorkspace", () => {
   it("links packages, adds a root package.json and derived configs, then cleans up", async () => {
     const root = checkout({
