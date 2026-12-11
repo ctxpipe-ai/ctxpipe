@@ -3,17 +3,17 @@ name: Main caches
 # Fills the caches of main that the pull request jobs of ci.yaml restore
 # (ADR-065). A push to main runs no install job (ADR-062), so no other job
 # saves the pnpm store on main. A pull request run restores a cache of main,
-# but not a cache of another pull request. Each runner type has its own cache
-# store. Each job uses the keys of the pull request jobs, so a pull request
-# job restores the store and does not save its own copy. setup-node keys the
+# but not a cache of another pull request. The job uses the keys of the pull
+# request jobs, so a pull request job restores the store and does not save
+# its own copy. setup-node keys the
 # pnpm store by the OS, the architecture and the lockfile hash, so a push
 # that changes the lockfile starts this workflow. A push that changes the
-# Node version also starts it, so that both stores hold the key of the PR
+# Node version also starts it, so that the store holds the key of the PR
 # jobs after a toolchain change. The nightly jobs of ci.yaml
 # also save the store when they miss it. When the key is already in the
 # cache, setup-node saves nothing.
 #
-# The GitHub-hosted job also restores or builds the file converter
+# The job also restores or builds the file converter
 # (.github/actions/converter), keyed by the files of the converter. Without
 # it, each pull request run after a converter change builds the converter in
 # each test shard (about 200 s) before its tests start.
@@ -36,12 +36,10 @@ permissions:
   contents: read
 
 jobs:
-  # The GitHub Actions cache, for the jobs on GitHub-hosted runners: the pnpm
-  # store and the file converter.
+  # The GitHub Actions cache of the pnpm store and the file converter.
   github-cache:
     timeout-minutes: 15
     name: GitHub-hosted cache
-    # github-hosted: it fills the cache of the GitHub-hosted jobs (ADR-065)
     runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,19 +52,3 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/converter
-
-  # The Blacksmith cache, for the jobs that stay on Blacksmith: the pnpm store.
-  blacksmith-cache:
-    timeout-minutes: 15
-    name: Blacksmith cache
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: corepack enable
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile

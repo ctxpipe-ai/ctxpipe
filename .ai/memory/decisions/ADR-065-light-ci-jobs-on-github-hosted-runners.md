@@ -1,6 +1,6 @@
-# ADR-065: Light CI jobs, the test shards, the screenshots, the Storybook plays and the light deploy jobs run on GitHub-hosted arm runners; the other Docker jobs stay on Blacksmith
+# ADR-065: All CI jobs run on free GitHub-hosted runners (since 2026-12-11; before, the light jobs, the test shards, the screenshots, the Storybook plays and the light deploy jobs did, and the other Docker jobs stayed on Blacksmith)
 
-**Status:** Accepted (amended: the Terraform jobs and the job that started PR Deploy are gone with the Railway deploy, [CTX-1220](https://linear.app/ctxpipe/issue/CTX-1220); revised 2026-11-22: the test shards, the screenshots, the Storybook plays and the light deploy jobs move, and short Blacksmith jobs use 2 vCPU, [CTX-1505](https://linear.app/ctxpipe/issue/CTX-1505); amended 2026-12-06: the GitHub-hosted label is `ubuntu-26.04-arm`, [CTX-1959](https://linear.app/ctxpipe/issue/CTX-1959)) | **Date:** 2026-11-14 | **Tags:** ci, cost, factory
+**Status:** Accepted (amended: the Terraform jobs and the job that started PR Deploy are gone with the Railway deploy, [CTX-1220](https://linear.app/ctxpipe/issue/CTX-1220); revised 2026-11-22: the test shards, the screenshots, the Storybook plays and the light deploy jobs move, and short Blacksmith jobs use 2 vCPU, [CTX-1505](https://linear.app/ctxpipe/issue/CTX-1505); amended 2026-12-06: the GitHub-hosted label is `ubuntu-26.04-arm`, [CTX-1959](https://linear.app/ctxpipe/issue/CTX-1959); revised 2026-12-11: every job moves to a GitHub-hosted runner, [CTX-2069](https://linear.app/ctxpipe/issue/CTX-2069)) | **Date:** 2026-11-14 | **Tags:** ci, cost, factory
 
 ## Context
 
@@ -112,3 +112,25 @@ B3 of the same cost review ([CTX-1505](https://linear.app/ctxpipe/issue/CTX-1505
 ## Amendment 2026-12-06: Ubuntu 26.04
 
 Each job of this ADR that runs on a GitHub-hosted runner uses `ubuntu-26.04-arm` in place of `ubuntu-24.04-arm` ([CTX-1959](https://linear.app/ctxpipe/issue/CTX-1959)). GitHub made the image generally available on 2026-09-17. The weekly dependency batch reads the label and moves it to the next image (factory `machines/deps/renovate`). The steps do not change: Node, pnpm, Bun, Go and git come from pinned setup actions or builds, and the screenshots run in the pinned Playwright image, so the toolchain record and the baselines stay the same. The image's own curl (8.18) and Docker (29) are newer: two backend tests expect their messages, one test certificate also names `127.0.0.1`, a contract test reads the address from `.NetworkSettings.Networks`, and the ingest telemetry's list of Git error heads has curl's newer `Could not connect to server`. The Blacksmith labels stay on Ubuntu 24.04: no datasource lists them. The other sections keep the label of their date.
+
+## Revision 2026-12-11: every job runs on a GitHub-hosted runner
+
+The CTO (2026-12-11): "we've been moving the actions back and forth several times, why it's not all there already?" Each earlier change moved only a named set of jobs, and no change moved the rest. From 3 to 11 December, the jobs that stayed on Blacksmith cost about $42 for each 30 days ([CTX-2069](https://linear.app/ctxpipe/issue/CTX-2069)).
+
+### Decision of the revision
+
+- **Each job of each workflow runs on `ubuntu-26.04-arm`.** This includes the production builds, the layer cache, codesearch, migrations, the upgrade job, the nightly jobs, the Changeset Guard, the arm64 deploy image builds, the indexer binaries and the ingestion v2 proof. This replaces the rule "heavy jobs and Docker jobs stay on Blacksmith" and the 2 vCPU rule of the second part above.
+- **An amd64 build runs on `ubuntu-24.04` (x64, GitHub-hosted, free for a public repository).** These are the amd64 deploy image builds and the amd64 indexer binaries. A native build is simpler than an arm64 runner with QEMU, and QEMU is too slow for the codesearch toolchain.
+- **The deploy image builds use the standard Docker actions** (`actions/checkout`, `docker/setup-buildx-action`, `docker/build-push-action`). Their layer cache is in the public GHCR package of the CI caches, one tag for each image and architecture (`ghcr.io/ctxpipe-ai/ci-cache:deploy-<image>-<arch>`), as the layer-cache job of `ci.yaml` does. Only the deploy writes these tags, and it runs only on `main`. No job uses a Blacksmith sticky disk.
+- **The retry action of the Buildx builder is gone.** It retried the start of BuildKit on Blacksmith runners. Each job uses `docker/setup-buildx-action`.
+- **One cache store.** `main-caches.yaml` has only its job GitHub-hosted cache. The job Blacksmith cache is gone.
+- **Policy.** [`scripts/ci/check-runners.mjs`](../../../scripts/ci/check-runners.mjs) states and enforces the default: a GitHub-hosted arm64 label `ubuntu-<version>-arm` needs no comment. Each other label (Blacksmith, x64, `ubuntu-latest`, an expression) needs a `# runner: <reason>` comment. The `# github-hosted:` and `# amd64:` comments are gone. The policy test no longer checks the Docker steps of a job: each job runs on the same runner type.
+- **The pinned git stays.** An update of the GitHub image can change its git version, and the pinned git keeps the keys of the git lanes.
+
+### Consequences of the revision
+
+- No ctxpipe job pays Blacksmith. The Blacksmith provider of `cost-telemetry` stays: other repositories can still use Blacksmith.
+- A GitHub-hosted runner has 4 vCPU, 16 GB RAM and about 14 GB of free disk. The indexer binaries (16 vCPU on Blacksmith) and the ingestion v2 proof (8 vCPU) take longer. Their limits (240 and 360 minutes) stay.
+- A deploy image build reads its layer cache from the registry, not from a local disk, and a BuildKit cache mount is not in a registry cache. A build whose install layer misses downloads each package again. The first deploy after the change has a cold cache.
+- A full pull request run uses more GitHub-hosted jobs at a time (the production builds and the codesearch contracts join it). Two full runs at their peak can pass the limit of 60 jobs, and then GitHub queues the later jobs.
+- To revert one job, set its `runs-on` to a Blacksmith label and add a `# runner: <reason>` comment.

@@ -33,84 +33,56 @@ function check(files) {
   }
 }
 
-test("Blacksmith arm64 labels pass", () => {
+test("the GitHub-hosted arm64 label passes without a reason", () => {
   const result = check({
-    "a.yaml": "jobs:\n  a:\n    runs-on: blacksmith-4vcpu-ubuntu-2404-arm\n",
+    "a.yaml": "jobs:\n  a:\n    runs-on: ubuntu-26.04-arm\n",
   })
   assert.equal(result.status, 0, result.stderr)
+  // The weekly dependency batch moves the label to the next image.
+  const next = check({
+    "a.yaml": "jobs:\n  a:\n    runs-on: ubuntu-28.04-arm\n",
+  })
+  assert.equal(next.status, 0, next.stderr)
 })
 
-test("an x64 Blacksmith label needs an amd64 reason", () => {
+test("a Blacksmith label needs a reason", () => {
   const bare = check({
-    "a.yaml": "jobs:\n  a:\n    runs-on: blacksmith-4vcpu-ubuntu-2404\n",
+    "a.yaml": "jobs:\n  a:\n    runs-on: blacksmith-4vcpu-ubuntu-2404-arm\n",
   })
   assert.equal(bare.status, 1)
-  const before = check({
+  assert.match(bare.stderr, /a\.yaml:3/)
+  const reason = check({
     "a.yaml":
-      "jobs:\n  a:\n    # amd64: the tool has no arm64 build\n    runs-on: blacksmith-4vcpu-ubuntu-2404\n",
+      "jobs:\n  a:\n    # runner: it needs 32 GB of memory\n    runs-on: blacksmith-8vcpu-ubuntu-2404-arm\n",
   })
-  assert.equal(before.status, 0, before.stderr)
-  const empty = check({
+  assert.equal(reason.status, 0, reason.stderr)
+})
+
+test("an x64 label needs a reason", () => {
+  const bare = check({
+    "a.yaml": "jobs:\n  a:\n    runs-on: ubuntu-24.04\n",
+  })
+  assert.equal(bare.status, 1)
+  const same = check({
     "a.yaml":
-      "jobs:\n  a:\n    # amd64:\n    runs-on: blacksmith-4vcpu-ubuntu-2404\n",
+      "jobs:\n  a:\n    runs-on: ubuntu-24.04 # runner: it builds the amd64 image\n",
+  })
+  assert.equal(same.status, 0, same.stderr)
+  const empty = check({
+    "a.yaml": "jobs:\n  a:\n    # runner:\n    runs-on: ubuntu-24.04\n",
   })
   assert.equal(empty.status, 1)
 })
 
-test("ubuntu-latest fails", () => {
-  const result = check({
+test("ubuntu-latest and an expression need a reason", () => {
+  const latest = check({
     "a.yaml": "jobs:\n  a:\n    runs-on: ubuntu-latest\n",
   })
-  assert.equal(result.status, 1)
-  assert.match(result.stderr, /a\.yaml:3/)
-})
-
-test("a matrix runs-on expression fails", () => {
-  const result = check({
+  assert.equal(latest.status, 1)
+  const expression = check({
     "a.yml": "jobs:\n  a:\n    runs-on: $" + "{{ matrix.os }}\n",
   })
-  assert.equal(result.status, 1)
-})
-
-test("an expression of arm64 Blacksmith labels passes", () => {
-  const both = check({
-    "a.yaml":
-      "jobs:\n  a:\n    runs-on: $" +
-      "{{ matrix.small && 'blacksmith-2vcpu-ubuntu-2404-arm' || 'blacksmith-4vcpu-ubuntu-2404-arm' }}\n",
-  })
-  assert.equal(both.status, 0, both.stderr)
-  const other = check({
-    "a.yaml":
-      "jobs:\n  a:\n    runs-on: $" +
-      "{{ matrix.small && 'blacksmith-2vcpu-ubuntu-2404-arm' || 'ubuntu-latest' }}\n",
-  })
-  assert.equal(other.status, 1)
-  const macos = check({
-    "a.yaml":
-      "jobs:\n  a:\n    runs-on: $" +
-      "{{ contains(fromJSON('[\"x\"]'), matrix.name) && 'macos-latest' || 'blacksmith-4vcpu-ubuntu-2404-arm' }}\n",
-  })
-  assert.equal(macos.status, 1)
-})
-
-test("a github-hosted comment with a reason allows the label", () => {
-  const same = check({
-    "a.yaml":
-      "jobs:\n  a:\n    runs-on: macos-latest # github-hosted: needs macOS\n",
-  })
-  assert.equal(same.status, 0, same.stderr)
-  const before = check({
-    "a.yaml":
-      "jobs:\n  a:\n    # github-hosted: needs macOS\n    runs-on: macos-latest\n",
-  })
-  assert.equal(before.status, 0, before.stderr)
-})
-
-test("a github-hosted comment without a reason fails", () => {
-  const result = check({
-    "a.yaml": "jobs:\n  a:\n    runs-on: ubuntu-latest # github-hosted:\n",
-  })
-  assert.equal(result.status, 1)
+  assert.equal(expression.status, 1)
 })
 
 test("the repository workflows pass", () => {
@@ -122,20 +94,12 @@ test("the repository workflows pass", () => {
   assert.equal(result.status, 0, result.stderr)
 })
 
-// ADR-065: the light jobs, the test shards, the screenshots, the Storybook
-// plays and the light deploy jobs run on free GitHub-hosted arm runners. The
-// other jobs that use Docker stay on Blacksmith. The tests below check the
-// Docker of the GitHub-hosted jobs, not the choice of each label.
 const ci = parse(
   readFileSync(
     fileURLToPath(new URL("../../.github/workflows/ci.yaml", import.meta.url)),
     "utf8",
   ),
 ).jobs
-
-// A Blacksmith label, or an expression of Blacksmith labels (check-runners.mjs
-// allows only arm64 Blacksmith labels in an expression).
-const onBlacksmith = (job) => /\bblacksmith-/.test(String(job["runs-on"]))
 
 // Each job of each workflow, as [<file>#<job>, job, workflow].
 const directory = fileURLToPath(
@@ -152,42 +116,10 @@ const allJobs = readdirSync(directory)
     ])
   })
 
-test("a GitHub-hosted job uses no Docker, except the listed jobs", () => {
-  // The GitHub-hosted jobs with Docker in their steps: the test shards
-  // (service containers, the chat sandbox image from the registry
-  // cache) and the publish job of the deploy (manifest lists through `docker
-  // buildx imagetools`, no container). The test reads only the steps: the
-  // screenshots job starts the Playwright container from a script
-  // (scripts/ci/visual-capture.mjs).
-  const githubHostedDocker = [
-    "ci.yaml#test-shards",
-    "deploy.yaml#publish_images",
-  ]
-  const jobs = new Map(allJobs)
-  for (const name of githubHostedDocker) {
-    assert.ok(jobs.has(name), name)
-    assert.ok(!onBlacksmith(jobs.get(name)), name)
-  }
-  for (const [name, job] of jobs) {
-    if (onBlacksmith(job)) continue
-    for (const step of job.steps ?? [])
-      assert.doesNotMatch(step.uses ?? "", /useblacksmith/, name)
-    if (githubHostedDocker.includes(name)) continue
-    assert.equal(job.services, undefined, name)
-    assert.equal(job.container, undefined, name)
-    for (const step of job.steps ?? []) {
-      // An image reference on docker.io (the pins of the ECR copy job) is
-      // no Docker command.
-      assert.doesNotMatch(step.run ?? "", /\bdocker\b(?!\.io\/)/, name)
-      assert.doesNotMatch(step.uses ?? "", /docker/, name)
-    }
-  }
-})
-
 test("the toolchain record and the git lanes use the pinned git", () => {
   // The Merge gate manifest job records git (major and minor) for every key.
-  // The Blacksmith and GitHub-hosted images have different git versions, so
-  // the manifest job and each job that runs a lane with git in its key put
+  // An update of the runner image can change its git version, so the
+  // manifest job and each job that runs a lane with git in its key put
   // the pinned git first on PATH.
   for (const job of [
     "merge-gate-manifest",
@@ -218,38 +150,27 @@ const caches = parse(
 const uses = (job, prefix) =>
   job.steps?.find((step) => step.uses?.startsWith(prefix))
 
-test("a lockfile change on main fills the pnpm store of both cache stores", () => {
+test("a lockfile change on main fills the pnpm store of the pull request jobs", () => {
   // setup-node keys the pnpm store by the OS, the architecture and the
-  // lockfile, and each runner type has its own cache store. A later push
-  // must not cancel a fill. Each job of a pull request workflow restores it.
+  // lockfile. A later push must not cancel a fill. Each job of a pull
+  // request workflow restores it.
   assert.deepEqual(caches.on.push.branches, ["main"])
   assert.ok(caches.on.push.paths.includes("pnpm-lock.yaml"))
   assert.ok(caches.on.push.paths.includes(".node-version"))
   assert.notEqual(caches.concurrency["cancel-in-progress"], true)
-  const restorersByCacheJob = { "github-cache": [], "blacksmith-cache": [] }
+  const fill = caches.jobs["github-cache"]
+  assert.equal(fill["runs-on"], "ubuntu-26.04-arm")
+  assert.ok(
+    fill.steps.some((step) => step.run === "pnpm install --frozen-lockfile"),
+  )
+  const restorers = []
   for (const [name, job, workflow] of allJobs) {
     if (!("pull_request" in (workflow.on ?? {}))) continue
     const setup = uses(job, "actions/setup-node@")
     if (setup?.with?.cache !== "pnpm") continue
-    const store = onBlacksmith(job)
-      ? "blacksmith-cache"
-      : "github-cache"
-    assert.deepEqual(
-      setup.with,
-      uses(caches.jobs[store], "actions/setup-node@").with,
-      name,
-    )
-    restorersByCacheJob[store].push(name)
+    assert.equal(job["runs-on"], fill["runs-on"], name)
+    assert.deepEqual(setup.with, uses(fill, "actions/setup-node@").with, name)
+    restorers.push(name)
   }
-  for (const [store, jobs] of Object.entries(restorersByCacheJob)) {
-    assert.ok(jobs.length > 0, store)
-    assert.ok(
-      caches.jobs[store].steps.some(
-        (step) => step.run === "pnpm install --frozen-lockfile",
-      ),
-      store,
-    )
-  }
-  assert.match(caches.jobs["github-cache"]["runs-on"], /^ubuntu-/)
-  assert.match(caches.jobs["blacksmith-cache"]["runs-on"], /^blacksmith-/)
+  assert.ok(restorers.length > 0)
 })

@@ -53,7 +53,6 @@ jobs:
     timeout-minutes: 5
     name: Plan the image builds
     if: (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main')
-    # github-hosted: a short job that reads the GitHub API (ADR-065)
     runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
@@ -78,8 +77,9 @@ jobs:
         run: node scripts/ci/deploy-images.mjs
 
   # Each image that the plan selects builds natively on an amd64 runner and on
-  # an arm64 runner. QEMU is too slow for the codesearch toolchain. Each build
-  # pushes its image by digest only. The publish_images job then joins the two
+  # an arm64 runner (GitHub-hosted, free for a public repository). QEMU is too
+  # slow for the codesearch toolchain. Each build pushes its image by digest
+  # only. The publish_images job then joins the two
   # digests in one manifest list with the tags <sha> and latest. The AWS hosts
   # (Graviton) pull the linux/arm64 image. Self-hosters can run either.
   build_images_amd64:
@@ -87,8 +87,8 @@ jobs:
     name: Build image (${{ matrix.image }}, amd64)
     needs: image_plan
     if: needs.image_plan.outputs.build != '[]'
-    # amd64: it builds the linux/amd64 image of each service natively.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # runner: it builds the linux/amd64 image of each service natively.
+    runs-on: ubuntu-24.04
     environment: production
     env:
       ARCH: amd64
@@ -98,13 +98,11 @@ jobs:
         include: ${{ fromJSON(needs.image_plan.outputs.build) }}
     steps: &build_image_steps
       - name: Checkout repository
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-
-      # v2 keeps one layer cache per cache-key: one per Dockerfile, target and architecture.
-      - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d # v2.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          cache-key: ${{ matrix.dockerfile }}-${{ matrix.target || 'default' }}-${{ env.ARCH }}
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -113,15 +111,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # One layer cache for each image and architecture, in the public GHCR
+      # package of the CI caches (see the layer-cache job of ci.yaml). Only
+      # this workflow writes the `deploy-` tags, and it runs only on main.
       - name: Build and push by digest
         id: build
-        uses: useblacksmith/build-push-action@9b0579bbec7a6cad2f171596c57e7ac1e7658850 # v2.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context || '.' }}
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
           platforms: linux/${{ env.ARCH }}
           outputs: type=image,name=ghcr.io/ctxpipe-ai/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:deploy-${{ matrix.image }}-${{ env.ARCH }}
+          cache-to: type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:deploy-${{ matrix.image }}-${{ env.ARCH }},mode=max,ignore-error=true
 
       - name: Record the digest
         env:
@@ -141,7 +144,7 @@ jobs:
     name: Build image (${{ matrix.image }}, arm64)
     needs: image_plan
     if: needs.image_plan.outputs.build != '[]'
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     environment: production
     env:
       ARCH: arm64
@@ -167,7 +170,6 @@ jobs:
       - image_plan
       - build_images_amd64
       - build_images_arm64
-    # github-hosted: a short job that only writes manifest lists to GHCR; it starts no container (ADR-065)
     runs-on: ubuntu-26.04-arm
     # It only reads the digest artifacts of this run and writes manifests.
     permissions:
@@ -245,7 +247,6 @@ jobs:
     if: ${{ !cancelled() && !failure() && needs.publish_images.result == 'success' }}
     needs:
       - publish_images
-    # github-hosted: a short job that reads artifacts (ADR-065)
     runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
@@ -300,7 +301,6 @@ jobs:
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' }}
     needs:
       - ecr_digests
-    # github-hosted: a short copy job; the push roles have no runner condition (ADR-065)
     runs-on: ubuntu-26.04-arm
     # Only this job names the environment, and the environment admits only
     # main. The push roles trust only the OIDC subject of this environment,
@@ -425,7 +425,6 @@ jobs:
     timeout-minutes: 5
     name: Sync the Claude plugin mirror
     if: github.event_name == 'push'
-    # github-hosted: a short job of GitHub API calls, without Docker (ADR-065)
     runs-on: ubuntu-26.04-arm
     environment: workbench-main
     permissions:
@@ -443,7 +442,6 @@ jobs:
     timeout-minutes: 20
     name: Release
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' && github.event_name == 'push' }}
-    # github-hosted: a package build and the npm publish, without Docker (ADR-065)
     runs-on: ubuntu-26.04-arm
     needs:
       - publish_images
@@ -531,7 +529,6 @@ jobs:
     name: Merge gate of the version PR
     needs: release
     if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.version-pr != '' }}
-    # github-hosted: a short job of git and GitHub API calls, without Docker (ADR-065)
     runs-on: ubuntu-26.04-arm
     permissions:
       checks: write
@@ -580,7 +577,6 @@ jobs:
     timeout-minutes: 20
     name: Deploy Forge app (production)
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' && (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main') }}
-    # github-hosted: an install and the Forge CLI, without Docker (ADR-065)
     runs-on: ubuntu-26.04-arm
     environment: production
     needs: ecr_digests
@@ -626,7 +622,6 @@ jobs:
     timeout-minutes: 5
     name: Plan the canary
     if: github.event_name == 'push'
-    # github-hosted: a short job that reads npm and git (ADR-065)
     runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
@@ -658,7 +653,6 @@ jobs:
       - canary_plan
       - release
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && !inputs.deploy) || (needs.canary_plan.outputs.publish == 'true' && needs.release.result == 'success')) }}
-    # github-hosted: a package build and the npm publish, without Docker (ADR-065)
     runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
