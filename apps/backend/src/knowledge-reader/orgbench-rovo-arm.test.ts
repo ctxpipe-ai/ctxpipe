@@ -692,10 +692,14 @@ describe("the MCP proxy", () => {
 describe("the probe of the hosted server", () => {
   /**
    * A stand-in of the MCP server: a session, two pages of tools (or the same
-   * cursor again with `loop`), a write tool that the scopes refuse (or not,
-   * with `writes`), and a search that finds `hits`.
+   * cursor again with `loop`), a Confluence and a Jira write tool that the
+   * scopes refuse (the Jira one writes with `writes`, and is not in the list
+   * with `noJiraWrite`), and a search that finds `hits`.
    */
-  async function probe(hits: string, { writes = false, loop = false } = {}) {
+  async function probe(
+    hits: string,
+    { writes = false, loop = false, noJiraWrite = false } = {},
+  ) {
     const store = smallStore()
     const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-probe-"))
     write(join(out, "site.json"), {
@@ -733,6 +737,9 @@ describe("the probe of the hosted server", () => {
                   tools: [
                     { name: "getConfluencePage" },
                     { name: "createConfluenceContent" },
+                    ...(noJiraWrite
+                      ? []
+                      : [{ name: "addOrEditJiraIssueComment" }]),
                   ],
                 }
               : {
@@ -751,27 +758,29 @@ describe("the probe of the hosted server", () => {
                   ],
                   nextCursor: "2",
                 },
-          "tools/call":
-            message.params?.name === "createConfluenceContent"
-              ? writes
-                ? { content: [{ type: "text", text: '{"id": "1"}' }] }
-                : {
-                    isError: true,
-                    content: [
-                      {
-                        type: "text",
-                        text: '{"error":true,"message":"Insufficient scopes for \\"createConfluenceContent\\".","statusCode":403}',
-                      },
-                    ],
-                  }
+          "tools/call": [
+            "createConfluenceContent",
+            "addOrEditJiraIssueComment",
+          ].includes(message.params?.name)
+            ? writes && message.params.name === "addOrEditJiraIssueComment"
+              ? { content: [{ type: "text", text: '{"commentId": "1"}' }] }
               : {
+                  isError: true,
                   content: [
                     {
                       type: "text",
-                      text: `${message.params?.arguments?.cloudId} ${message.params?.arguments?.query}: ${hits}`,
+                      text: `{"error":true,"message":"Insufficient scopes for \\"${message.params.name}\\".","statusCode":403}`,
                     },
                   ],
-                },
+                }
+            : {
+                content: [
+                  {
+                    type: "text",
+                    text: `${message.params?.arguments?.cloudId} ${message.params?.arguments?.query}: ${hits}`,
+                  },
+                ],
+              },
         }
         // The server answers in server-sent events, and names the session.
         response.writeHead(200, {
@@ -824,6 +833,7 @@ describe("the probe of the hosted server", () => {
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("search finds issue FLINK-1: yes")
     expect(result.site.tools).toEqual([
+      "addOrEditJiraIssueComment",
       "createConfluenceContent",
       "getConfluencePage",
       "search",
@@ -837,13 +847,22 @@ describe("the probe of the hosted server", () => {
       "tools/call s1 true",
       "tools/call s1 true",
       "tools/call s1 true",
+      "tools/call s1 true",
     ])
   })
 
-  it("fails when the token can write", async () => {
+  it("fails when the token can write in Jira", async () => {
     const result = await probe("page 65602 and FLINK-1", { writes: true })
     expect(result.exitCode).toBe(1)
-    expect(result.stdout).toContain("a write is refused: NO")
+    expect(result.stdout).toContain(
+      "the write addOrEditJiraIssueComment is refused for the scopes: NO",
+    )
+    expect(result.site.writeRefused).toBe(false)
+  })
+
+  it("fails when a write tool of the proof is not in the list", async () => {
+    const result = await probe("page 65602 and FLINK-1", { noJiraWrite: true })
+    expect(result.exitCode).toBe(1)
     expect(result.site.writeRefused).toBe(false)
   })
 

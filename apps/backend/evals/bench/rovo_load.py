@@ -765,11 +765,14 @@ def jira_after(site, store, state):
         problems["comments"] += (site.call("GET", f"/rest/api/3/issue/{key}/comment", query={"maxResults": 1}) or {}).get("total") != len(rows[key]["Comment"])
     lock = threading.Lock()
 
+    def post_link(type_name, inward, outward):
+        site.call("POST", "/rest/api/3/issueLink", {"type": {"name": type_name}, "inwardIssue": {"key": inward}, "outwardIssue": {"key": outward}})
+
     def link(item):
         """One issue link. The issue that holds the outward side in the store is `inward` here (its link names the other issue as `outwardIssue`)."""
         link_id, link_type, inward, outward = item
         pair = (inward, outward) if state.data["linkOrientation"] != "swapped" else (outward, inward)
-        site.call("POST", "/rest/api/3/issueLink", {"type": {"name": state.data["linkTypes"][link_type["name"]]}, "inwardIssue": {"key": pair[0]}, "outwardIssue": {"key": pair[1]}})
+        post_link(state.data["linkTypes"][link_type["name"]], *pair)
         with lock:
             state.data["links"].append(link_id)
 
@@ -779,13 +782,13 @@ def jira_after(site, store, state):
         # is read back once to find the orientation.
         link_id, link_type, inward, outward = todo.pop(0)
         type_name = state.data["linkTypes"][link_type["name"]]
-        site.call("POST", "/rest/api/3/issueLink", {"type": {"name": type_name}, "inwardIssue": {"key": inward}, "outwardIssue": {"key": outward}})
+        post_link(type_name, inward, outward)
         links = site.call("GET", f"/rest/api/3/issue/{inward}", query={"fields": "issuelinks"})["fields"]["issuelinks"]
         orientation = "same" if any((other.get("outwardIssue") or {}).get("key") == outward for other in links) else "swapped"
         if orientation == "swapped":
             wrong = next(other for other in links if (other.get("inwardIssue") or {}).get("key") == outward)
             site.call("DELETE", f"/rest/api/3/issueLink/{wrong['id']}")
-            site.call("POST", "/rest/api/3/issueLink", {"type": {"name": type_name}, "inwardIssue": {"key": outward}, "outwardIssue": {"key": inward}})
+            post_link(type_name, outward, inward)
         state.data["linkOrientation"] = orientation
         state.data["links"].append(link_id)
         state.save()
@@ -873,24 +876,33 @@ def probe(state, store, env, url, page_id, issue_key):
     """The server lists its tools, it refuses a write (the token has read scopes only), and its `search` finds a known page and a known issue (the Rovo index is ready).
 
     The tool list of the server also has its write tools. The proof of the
-    read scopes is a page in a space that does not exist (id 0): the server
-    refuses it for the scopes with a tool error, inside an HTTP 200 answer.
-    A token with a write scope would make no page either. `run.py` runs the
-    arm only after this proof (`writeRefused` in site.json).
+    read scopes is one write of Confluence and one of Jira, each on a record
+    that does not exist (space 0, issue FLINK-0): the server must refuse each
+    for the scopes ("Insufficient scopes", a tool error inside an HTTP 200
+    answer). A token with a write scope would change nothing either. A write
+    tool that is not in the list fails the proof. `run.py` runs the arm only
+    after this proof (`writeRefused` in site.json).
     """
     client = Mcp(url, basic_auth_header(env["ATLASSIAN_EMAIL"], env["ROVO_MCP_API_TOKEN"]))
     info = client.start()
     tools = client.tools()
     state.data["tools"] = sorted(tool["name"] for tool in tools)
     print(f"server {info.get('serverInfo', {}).get('name')}: {len(tools)} tools: {', '.join(state.data['tools'])}")
-    write = {"cloudId": state.data.get("cloudId", ""), "parent": {"spaceId": "0"}, "contentType": "page", "title": "OrgBench scope check", "body": {"representation": "storage", "value": "<p>scope check</p>"}}
-    text, error = client.call("createConfluenceContent", write) if "createConfluenceContent" in state.data["tools"] else ("no write tool", True)
-    state.data["writeRefused"] = error and ("Insufficient scopes" in text or text == "no write tool")
+    cloud_id = state.data.get("cloudId", "")
+    writes = {
+        "createConfluenceContent": {"cloudId": cloud_id, "parent": {"spaceId": "0"}, "contentType": "page", "title": "OrgBench scope check", "body": {"representation": "storage", "value": "<p>scope check</p>"}},
+        "addOrEditJiraIssueComment": {"cloudId": cloud_id, "issueIdOrKey": f"{store.project_key}-0", "commentBody": "OrgBench scope check"},
+    }
+    refused = []
+    for name, arguments in writes.items():
+        text, error = client.call(name, arguments) if name in state.data["tools"] else ("the tool is not in the list", False)
+        refused.append(error and "Insufficient scopes" in text)
+        print(f"the write {name} is refused for the scopes: {'yes' if refused[-1] else 'NO'} ({text[:200]})")
+    state.data["writeRefused"] = all(refused)
     state.save()
-    print(f"a write is refused: {'yes' if state.data['writeRefused'] else 'NO'} ({text[:200]})")
     search = next((tool for tool in tools if tool["name"] == "search"), None)
     if search is None or not state.data["writeRefused"]:
-        print("the server has no tool `search`" if search is None else "the token can write: the arm needs a token with read scopes only")
+        print("the server has no tool `search`" if search is None else "no proof that the token cannot write: the arm needs a token with read scopes only, whose writes the server refuses")
         return 1
     page = store.pages[page_id]
     cloud_page = state.data.get("pages", {}).get(page_id, "")

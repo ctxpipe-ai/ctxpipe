@@ -614,8 +614,10 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
     gateway = read_json(out / "gateway" / run_id / "spend.json")
-    # The CTX arm and the arm tools-rovo reach their server through the MCP proxy.
-    proxied = mcp or rovo is not None
+    # The arm tools-rovo reads the hosted server of a vendor; it and the CTX
+    # arm reach their server through the MCP proxy.
+    vendor = rovo is not None
+    proxied = mcp or vendor
     proxy = read_json(out / "mcp" / run_id / "calls.json") if proxied else {}
     # The arm tools: the requests that the source twin answered (source_twin.py).
     twin = read_json(out / "sources" / run_id / "calls.json") if sources else {}
@@ -629,12 +631,11 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     mcp_calls = sum(n for name, n in tools.items() if name.startswith("mcp__"))
     # The proxy of the arm tools-rovo serves only the Atlassian tools: a call
     # of the GitHub twin is no call of that server.
-    server_calls = sum(n for name, n in tools.items() if name.startswith("mcp__atlassian__")) if rovo is not None else mcp_calls
+    server_calls = sum(n for name, n in tools.items() if name.startswith("mcp__atlassian__")) if vendor else mcp_calls
     refusal = server_refusal(proxy, server_calls) if proxied else None
     # The hosted Atlassian server of the arm tools-rovo is the vendor's, as a
     # Cloud team gets it: its 5xx, timeouts and tool errors stay in the record
     # (`proxy`, `mcpErrors`), but they are no error of the arm's own service.
-    vendor = rovo is not None
     own_codes = [error_code(c["result"]) for c in calls if c["error"] and c["name"].startswith("mcp__") and not c["name"].startswith("mcp__atlassian__")] if vendor else mcp_errors
     own_service = (
         (0 if vendor else sum(n for code, n in statuses.items() if code.startswith("5")) + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0))
