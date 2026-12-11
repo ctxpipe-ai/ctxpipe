@@ -27,6 +27,8 @@ of the two sidecars):
                         A comma-separated list gives each agent at a time its own key, for example the
                         personal keys orgbench-local-user-key-1 to -8 of the stack: more than four agents need it.
   DOCKER_HOST           the Docker of Harbor
+  The arm tools-rovo reads its Atlassian token from --rovo-env (a file, not the
+  environment): only the MCP proxy of the run gets it.
   HYPERDX_ACCESS_KEY, HYPERDX_CF_ACCESS_CLIENT_ID, HYPERDX_CF_ACCESS_CLIENT_SECRET
                         the recorder reads the server spans of the CTX arm from HyperDX;
                         not needed for the bench stack (--telemetry-env local-bench),
@@ -39,6 +41,7 @@ import hashlib
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -47,6 +50,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import corpus
+import rovo_load
 import tiers
 from analyze import KEPT, NO_TOOL_SEARCH, analyze, build_of, write_report
 from record import (
@@ -197,7 +201,19 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         # The store twin with the GitHub and Atlassian MCP servers
         # (store-tools.yaml): the agent reaches no real host of the org.
         environment["extra_docker_compose"].append(str(BENCH / "store-tools.yaml"))
-        hosts += ["github-snapshot", "atlassian-snapshot", "lists-snapshot"]
+        hosts += ["github-snapshot", "lists-snapshot"]
+        atlassian = {"name": "atlassian", "transport": "streamable-http", "url": "http://atlassian-snapshot:8083/mcp"}
+        if arm.get("rovo"):
+            # The arm tools-rovo: Jira and Confluence are the Cloud site of the
+            # twin, through Atlassian's hosted MCP server. The MCP proxy holds
+            # the token and reaches only that server; the twin serves no Jira
+            # or Confluence, and the open-source server does not run
+            # (rovo-tools.yaml). The agent reaches no Atlassian host itself.
+            environment["extra_docker_compose"] += [str(BENCH / "mcp-proxy.yaml"), str(BENCH / "rovo-tools.yaml")]
+            hosts.append("ctxpipe-mcp-proxy")
+            atlassian["url"] = "http://ctxpipe-mcp-proxy/mcp"
+        else:
+            hosts.append("atlassian-snapshot")
         agent["mcp_servers"] = [
             {
                 "name": "github",
@@ -206,7 +222,7 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
                 # The server takes a token of each request; the twin needs none, so this one is not a credential.
                 "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
             },
-            {"name": "atlassian", "transport": "streamable-http", "url": "http://atlassian-snapshot:8083/mcp"},
+            atlassian,
         ]
     elif arm.get("sourceTools"):
         # The GitHub MCP server and the Zulip API of the source twin
@@ -299,7 +315,9 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             ATLASSIAN_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
             STORE_TWIN_SCRIPT=str(BENCH / "store_twin.py"),
             SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
-            STORE_TWIN_STORE=str(Path(twin["store"]).expanduser()),
+            # The arm tools-rovo mounts the view of the store with no Jira and
+            # no Confluence (`store_view`, built once in `main`).
+            STORE_TWIN_STORE=str(args.rovo["view"] if arm.get("rovo") else Path(twin["store"]).expanduser()),
             SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
         )
     elif arm.get("sourceTools"):
@@ -311,16 +329,92 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             SOURCE_TWIN_FRONTMATTER=str(corpus.twin_frontmatter(corpus_dir, build=False)),
             SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
         )
-    if arm["mcp"]:
+    if proxied(arm):
+        # The arm tools-rovo: the hosted server, with the scoped token as
+        # Authorization, and each tool of the server. The CTX arm: the stack
+        # under test, with the bench key as x-api-key, and the tools of
+        # `mcpTools`.
+        rovo = arm.get("rovo")
         env.update(
-            MCP_PROXY_UPSTREAM=endpoint["url"],
-            MCP_PROXY_KEY=key,
+            MCP_PROXY_UPSTREAM=(args.rovo_url or rovo) if rovo else endpoint["url"],
+            MCP_PROXY_KEY=args.rovo["auth"] if rovo else key,
+            MCP_PROXY_AUTH_HEADER="Authorization" if rovo else "x-api-key",
             MCP_PROXY_CONVERSATION_ID=run_id,
-            MCP_PROXY_TOOLS=",".join(arm["mcpTools"]),
+            MCP_PROXY_TOOLS="*" if rovo else ",".join(arm["mcpTools"]),
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
+        if rovo:
+            # The proxy keeps each tool call on the bench site (mcp-proxy.yaml),
+            # a second layer: the token reaches that site alone (rovo_site).
+            env["MCP_PROXY_SITES"] = f"{args.rovo['site']['cloudId']},{args.rovo['site']['site']}"
+            # The write tools of the server, and the tool that names the
+            # account of the token: the agent sees them, and the proxy refuses
+            # each call (the token has read scopes only, too).
+            env["MCP_PROXY_DENY"] = ",".join(arm["rovoDenyTools"])
+            # The people of the site, and the email of the token: no tool
+            # answer gives them to the agent.
+            env["MCP_PROXY_REDACT"] = args.rovo["redact"]
     return env
+
+
+def proxied(arm):
+    """The arm has the MCP proxy of the trial (`mcp-proxy.yaml`): the CTX arm, and the arm tools-rovo."""
+    return bool(arm["mcp"] or arm.get("rovo"))
+
+
+def store_view(store):
+    """The store with only GitHub and the list archive, as hard links: the twin of the arm tools-rovo then serves no Jira and no Confluence.
+
+    The view is built again when the store has a new manifest (a new freeze).
+    """
+    view = store.parent / "store-views" / "github-mail"
+    if not ((view / "manifest.json").is_file() and (view / "manifest.json").samefile(store / "manifest.json")):
+        shutil.rmtree(view, ignore_errors=True)
+        view.mkdir(parents=True)
+        for name in ("github", "mail"):
+            corpus.link_tree(store / name, view / name)
+        # The manifest comes last: a build that stopped before it is built again.
+        os.link(store / "manifest.json", view / "manifest.json")
+    return view
+
+
+def rovo_site(args, twin, url):
+    """The arm tools-rovo: the Basic header of the scoped token (from the env file, never the environment) and the state of the loaded site (rovo_load.py).
+
+    The arm runs only with the token and the server `url` that the probe
+    proved: the server refused their writes (`writeRefused` in site.json).
+    The token must reach that site alone (`tokenSites`), and the MCP proxy
+    keeps each tool call on it as a second layer (`MCP_PROXY_SITES`). The
+    arm runs only
+    when the probe found the known page and issue in the index of the search
+    (`searchReady`), and on a site with other content only
+    when `check` allowed it (`allowOtherContent`): the token reads the whole
+    site. The host reaches a stub server at
+    127.0.0.1, and a container of the trial at host.docker.internal: the
+    proof of one holds for the other.
+    """
+    folder = Path(args.rovo_site or twin.get("rovo") or "").expanduser()
+    if not (folder / "site.json").is_file():
+        raise SystemExit(f"the arm tools-rovo needs a loaded Cloud site: no site.json in {folder} (rovo_load.py)")
+    site = rovo_load.read_json(folder / "site.json")
+    if not site.get("pages") or not site.get("issues"):
+        raise SystemExit(f"the site of {folder} is not loaded: run the steps of rovo_load.py up to jira-after")
+    if site.get("loadProblems") != {}:
+        raise SystemExit(f"the check of the load of {folder} found problems or did not run ({site.get('loadProblems')}): run `rovo_load.py jira-after` again")
+    env = rovo_load.read_env(args.rovo_env)
+    auth = rovo_load.scoped_auth(env)
+    if not site.get("accountId") or site["accountId"] not in (site.get("people") or []):
+        raise SystemExit(f"the site of {folder} has no list of its people (`people` of `rovo_load.py check`), which the proxy keeps from the agent: run `check` again")
+    if site.get("writeRefused") != rovo_load.proof_of(auth, url.replace("//host.docker.internal", "//127.0.0.1")):
+        raise SystemExit(f"no proof that the token of {args.rovo_env} cannot write on {url}: run `rovo_load.py probe` with that token and server (the arm forwards each tool of the server, also its write tools)")
+    if not site.get("cloudId") or not site.get("site") or site.get("tokenSites") != [site["cloudId"]]:
+        raise SystemExit(f"the token of {args.rovo_env} must reach the site of {folder} alone (`tokenSites` of the probe: {len(site.get('tokenSites') or [])} sites)")
+    if site.get("otherContent") and not site.get("allowOtherContent"):
+        raise SystemExit(f"the site of {folder} has other content, which the agent would read: run `rovo_load.py check --allow-other-content` only when the bench may share this site")
+    if site.get("searchReady") is not True:
+        raise SystemExit(f"the search of {url} did not find the known page and issue: run `rovo_load.py probe` again when the index is ready")
+    return {"auth": auth, "site": site, "view": store_view(Path(twin["store"]).expanduser()), "redact": json.dumps(sorted({*site["people"], env["ATLASSIAN_EMAIL"]}))}
 
 
 def cache_key(config, twin, arm_name, model, task_dir, trial, size):
@@ -350,17 +444,23 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
 UNREAD = "BYOK: a generation record of OpenRouter was not read yet"
 
 
-def refusal_stop(streaks, build, run, limit=5):
+def refusal_stop(streaks, build, run, limit=5, hosted=False):
     """The stop message when the MCP server of `build` refused `limit` of its runs in a row, else None.
 
     `streaks` holds the count of each build, and a run that the server did
     not refuse ends the count of its build. A backend that refuses each run
     (for example the rate limit of its key) would spend the cap on runs that
-    measure nothing.
+    measure nothing. With `hosted`, `build` is the arm of a hosted server
+    (tools-rovo): its token, its credits or its rate limit stop the runs.
     """
     streaks[build] = streaks.get(build, 0) + 1 if run["errorClass"] == "refused" else 0
     if streaks[build] < limit:
         return None
+    if hosted:
+        return (
+            f"stop: the hosted MCP server of the arm {build} refused {streaks[build]} runs in a row ({run['invalidReasons'][0]}); "
+            "check the token of the env file, the Rovo credits and the rate limit, and run again: the refused runs run again"
+        )
     return (
         f"stop: the MCP server of build {build} refused {streaks[build]} runs in a row ({run['invalidReasons'][0]}); "
         f"see the log of its backend (stack.sh: ~/.cache/ctxpipe-bench/stack/backend-{build}.log), fix the backend or the key, "
@@ -502,6 +602,9 @@ def main():
     parser.add_argument("--concurrency", type=int, help=f"agents at a time (default: {AGENTS_PER_KEY} in a generation, else 1; at most {MAX_AGENTS}, more than {AGENTS_PER_KEY} with one key for each agent)")
     parser.add_argument("--sentinel", type=int, help="the B1+ sentinel of a generation: B1+ runs again on the first N tasks (default: tiers.json)")
     parser.add_argument("--no-cache", action="store_true", help="run each baseline arm again and refresh its cache record; run the smoke tier again")
+    parser.add_argument("--rovo-env", default=str(rovo_load.ENV), help="the arm tools-rovo: the env file of the Cloud site and its tokens (rovo_load.py)")
+    parser.add_argument("--rovo-site", help="the arm tools-rovo: the folder of site.json (default: `rovo` of the twin; the dry run against a stub server gives the folder of the stub site)")
+    parser.add_argument("--rovo-url", help="the arm tools-rovo: the MCP server (default: `rovo` of the arm; a stub for a dry run)")
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -516,11 +619,22 @@ def main():
     cap_usd = args.cap_usd if args.cap_usd is not None else (tier["capUsd"] if tier else 2.0)
     if tier and cap_usd > tier["capUsd"]:
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
+    rovo_urls = [config["arms"][arm.split(":")[0]]["rovo"] for arm in arms if config["arms"][arm.split(":")[0]].get("rovo")]
+    if rovo_urls and tier and tier["splits"] != ["dev"]:
+        # The agent of the arm sends search queries to an outside server.
+        # Without a tier, or with a dev tier, `tiers.select_tasks` takes no
+        # holdout and no sealed task.
+        raise SystemExit(f"the arm tools-rovo runs only dev tasks, not the tier {args.tier}: its search queries go to Atlassian's hosted server")
+    if rovo_urls and (not twin.get("rovo") or args.tasks_dir.resolve() != (BENCH / "tasks" / args.twin).resolve()):
+        # The Cloud site holds the store of one twin: the Flink twin.
+        raise SystemExit(f"the arm tools-rovo runs only the tasks of the twin whose store is on the Cloud site (`rovo` of the twin in arms.json), from its own task folder: not {args.twin} with {args.tasks_dir}")
     if args.tier == "smoke" and (models != ["haiku"] or arms != ["ctx"] or args.candidate):
         raise SystemExit("the smoke tier runs only the CTX arm with Haiku; --mcp-url names the stack under test")
     concurrency = args.concurrency or (AGENTS_PER_KEY if args.candidate else 1)
     if not 1 <= concurrency <= MAX_AGENTS:
         raise SystemExit(f"--concurrency must be 1 to {MAX_AGENTS}: the bench stack is like production, and more agents overload it")
+    # The view of the store is built once, before the runs: each run of the arm mounts it.
+    args.rovo = rovo_site(args, twin, args.rovo_url or rovo_urls[0]) if rovo_urls else None
     # The free keys of the agent slots: each CTX run takes one for its slot.
     keys = queue.SimpleQueue()
     if any(config["arms"][arm.split(":")[0]]["mcp"] for arm in arms):
@@ -710,8 +824,9 @@ def main():
             snapshot = {}
             if arm.get("sourceTools"):
                 (args.out / "sources" / run_id).mkdir(parents=True)
-            if arm["mcp"]:
+            if proxied(arm):
                 (args.out / "mcp" / run_id).mkdir(parents=True)
+            if arm["mcp"]:
                 snapshot["before"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
             started = time.time()
             print(f"run {run_id}", flush=True)
@@ -730,7 +845,7 @@ def main():
                 out=args.out, run_id=run_id, model=model_name, arm=arm_name, task=task, trial=trial,
                 attempt=attempt, repos=repos, cap_usd=model["runCapUsd"], mcp=arm["mcp"], sources=arm.get("sourceTools", False),
                 started=started, ended=ended, telemetry_env=endpoint["telemetry"] if endpoint else args.telemetry_env,
-                task_dir=task_dir, snapshot=snapshot,
+                task_dir=task_dir, snapshot=snapshot, rovo=args.rovo["site"] if arm.get("rovo") else None,
             )
             # Each Claude generation of the run must use the Anthropic key of
             # the account (BYOK). The judge panel checks its own calls, and
@@ -761,7 +876,8 @@ def main():
                 if not_byok:
                     state["stop"] = f"BYOK check failed: {len(not_byok)} Claude answers of {run_id} did not use Anthropic with the Anthropic key of the account: {json.dumps(not_byok[:5])}. Each Claude call must use that key (the CTO); check the BYOK key in OpenRouter and the route of model-gateway.yaml."
                     state["status"] = 4
-                if arm["mcp"] and (refused := refusal_stop(state["refused"], build_of(arm_name), run)):
+                hosted = bool(arm.get("rovo"))
+                if proxied(arm) and (refused := refusal_stop(state["refused"], arm_name if hosted else build_of(arm_name), run, hosted=hosted)):
                     state["stop"] = state["stop"] or refused
                     state["status"] = state["status"] or 5
                 spent_now = state["spent"]
@@ -815,7 +931,9 @@ def main():
                 base = arm_name.split(":")[0]
                 arm = config["arms"][base]
                 cache_path, cached = None, None
-                if not arm["mcp"]:
+                # A hosted server can change, as production can: the arm
+                # tools-rovo never uses the cache, as the CTX arm.
+                if not proxied(arm):
                     cache_path = CACHE / f"{cache_key(config, twin, base, model, args.tasks_dir / task, trial, args.repos)}.json"
                     cached = json.loads(cache_path.read_text()) if cache_path.is_file() else None
                     # The B1+ sentinel runs again, so that a drift of the cache shows.

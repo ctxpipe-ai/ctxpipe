@@ -18,6 +18,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `store-to-context.ts`, `jira-markup.ts` | The converters of a store into the ctxpipe mirror shapes, with the renderers of the product mirrors: the context repository of the CTX arm. `jira-markup.ts` converts Jira wiki markup to Markdown. |
 | `store_twin.py`, `store-tools.yaml` | The source tools of the arm `tools` for a twin with a store: the store twin (GitHub, Jira, Confluence and the list archive) with the GitHub and Atlassian MCP servers (see [The store twin](#the-store-twin)). |
 | `store_fidelity.py` | The search fidelity of the store twin against the real APIs. |
+| `rovo_load.py`, `rovo_stub.py`, `rovo-tools.yaml` | The arm `tools-rovo`: the loader of the Jira and Confluence of a store into a real Atlassian Cloud site, the stub of the hosted server for the dry run, and the Compose override of the arm (see [The arm tools-rovo](#the-arm-tools-rovo)). |
 | `flink_pull.py`, `flink_freeze.py` | The raw pulls of the Flink twin and their freeze into the store at T (with the Jira scope, see [The freeze rules](#the-freeze-rules)): all issues of Jira FLINK and all pages of the cwiki space FLINK; the human mail of dev@flink.apache.org and the pull requests and issues of 12 repositories from 2025-03-15 (18 months before T); the Jira remote links of the issues made from 2026-03-15; and the repositories at T. |
 | `twin-frontmatter.ts` | The frontmatter of each Markdown file of a corpus view as one JSON file, read with the YAML parser of the mirrors (`yaml`). `corpus.py` writes it once for each view, beside the views (`~/.cache/ctxpipe-bench/corpus/twin/`), and the twin reads it with the `json` module, so the twin has no YAML parser of its own. |
 | `record.py` | The recorder: one record for each run, with the MCP server spans (from HyperDX, or from the span files of the bench stack) and the D5 proof. |
@@ -334,6 +335,81 @@ A translated org (GitLab) writes its records in the shapes above. The readers (t
   | `artifact fetch` | 0.80 | 0.90 | 0.50 | 1.00 |
   | `async state` | 0.70 | 0.20 | 1.00 | 0.20 |
   | Mean | 0.665 | 0.633 | 0.860 | 0.437 |
+
+## The arm tools-rovo
+
+The arm `tools` reads Jira and Confluence through the open-source Atlassian MCP server over the twin. Most teams on Atlassian Cloud use Atlassian's hosted Rovo MCP server instead. It has a semantic `search` over Jira and Confluence, and Teamwork Graph tools that give the linked context of an item. No mock can copy their ranking ([CTX-2075](https://linear.app/ctxpipe/issue/CTX-2075)). The arm `tools-rovo` is the arm `tools` with one change. Jira and Confluence are a real Cloud site with the Jira issues and the Confluence pages of the store. The agent reads them through the hosted server (`rovo` of the arm in `arms.json`). GitHub and the list archive stay on the twin, and the preamble has the same words as the preamble of the arm `tools`.
+
+- **The token stays in the MCP proxy.** The agent gets the MCP server `atlassian` at `http://ctxpipe-mcp-proxy/mcp` (`mcp-proxy.yaml`). The proxy adds the Basic header of a scoped API token with read scopes only, and it forwards only to the hosted server. `run.py` reads the token from the env file (`--rovo-env`, default `~/.config/ctxpipe-bench/rovo.env`, mode 600), never from the environment, and gives it only to the Compose project of the trial. The egress allowlist of the agent holds the proxy, never an Atlassian host.
+- **The tools of a Cloud team.** The proxy allows each tool (`*`), so the agent gets the tool list of the server. That list has the primary tools (26 on 2026-12-11), and `discover` with `executeRead` for the others.
+- **Read scopes only, with a proof.** The tool list also has the write tools. The token has read scopes only, so the server refuses each write. The refusal is a tool error inside an HTTP 200 answer: `isError`, with `statusCode` 403 and "Insufficient scopes" in its text. `rovo_load.py probe` tries one Confluence write and one Jira write, each on a record that does not exist (space 0, issue FLINK-0). `run.py` runs the arm only when the server refused both (`writeRefused` in `site.json`). The proof holds a SHA-256 fingerprint of the token and the URL of the server, so a new token or another server needs a new probe.
+- **The bench site only.** A tool of the server takes the cloud id of a site. The token must reach the bench site alone. The probe records the sites of the token (`tokenSites` in `site.json`). `run.py` runs the arm only when that list holds the bench site and no other site. A scoped token gets the sites that a person grants to it. The proxy keeps each tool call on the bench site as a second layer (`MCP_PROXY_SITES`: its cloud id and host):
+  - Each site host, each cloud id and each UUID in the arguments must name that site, also in a string that holds JSON. The UUID of an account id is not a site. Else the agent gets a tool error, and no call goes out.
+  - A call with no cloud id gets the cloud id of the site, except a tool with no site.
+  - Each answer loses the list items that name another site by a host or by the cloud id of an ARI. An answer that still names another site, in any part, becomes a tool error. `filteredAnswers` in the counts of the proxy counts these answers. An answer that the proxy cannot read gets an error, not the answer.
+  - Only the JSON-RPC methods of tools go to the server: `initialize`, `ping`, `tools/list`, `tools/call` and notifications. The proxy refuses the GET stream of the server. Thus no resource and no prompt of the server passes the site rule.
+- **No person of the site.** The import account wrote each comment and page of the load. The existing pages have their own authors. `check` saves the account id, the name and the visible email of each person of the site (`people` in `site.json`, local only). `run.py` gives them and the email of the env file to the proxy (`MCP_PROXY_REDACT`, never in the job config). It runs the arm only when `people` holds the import account. In each tool answer, the proxy puts "a user of the site" in place of each of them and of each avatar URL (`redactedAnswers`).
+- **No write, and not the account.** The proxy refuses each tool of `rovoDenyTools` of the arm in `arms.json` with a tool error. These are the write tools of the server and `atlassianUserInfo`. `atlassianUserInfo` would give the name and the email of the account of the token to the model. The agent still sees the whole tool list. With `*`, the proxy also refuses each tool that the server did not list before the first tool call. Thus a new write tool cannot pass by its name. The token with read scopes only is the second layer.
+- **A clean load.** `run.py` runs the arm only after a `jira-after` check with no problem (`loadProblems` in `site.json`). For example, an issue that is not in the store would be search noise.
+- **A ready index.** `run.py` runs the arm only when the search of the probe found the known page and the known issue (`searchReady` in `site.json`). Before the index is ready, the arm would score too low.
+- **No Atlassian data of the twin.** The twin of the arm mounts a view of the store with only `github/`, `mail/` and `manifest.json` (hard links, `store-views/github-mail` beside the store), so it answers 404 under `/jira` and `/confluence`. `rovo-tools.yaml` gives the open-source server a profile, so it does not start.
+- **No cache.** The hosted server can change, as production can, so the arm never uses the cache.
+- **Flink dev tasks only.** The agent sends its search queries to an outside server. Thus `run.py` refuses the arm with a tier that is not of the dev split, such as holdout or release. The Cloud site holds the Flink store only. Thus `run.py` also refuses the arm with another twin or another task folder.
+- **Other content of the site.** The token reads the whole site. `run.py` refuses a site with other content, unless `check` ran with `--allow-other-content` (`allowOtherContent` in `site.json`).
+- **The record.** The proxy counts the HTTP status of each answer of the server (`proxy`). `toolCalls` counts the tools by name. `innerToolCalls` counts the tools that the agent ran by name through `executeRead`. A 401, 403 or 429 refuses the run (`refused`, no score), as in the CTX arm. A refused write is a tool error, not an HTTP 403. A run with no 2xx answer of the server and no Atlassian call is refused too. A call of the GitHub twin does not count. A 5xx, a timeout or a tool error of the hosted server is the vendor's, as a Cloud team gets it. The record keeps it, but it is no own-service error.
+- **The citations.** Cloud gives each page a new id. Before the judge, the recorder gives the answer the Apache form of each record of the site (`vendor_citations` of `rovo_load.py`): a Cloud page URL or page ARI becomes the cwiki URL of its page id in the store, and an issue URL or ARI the Apache Jira URL. Thus the grader and the judge read it as an answer of the arm `tools`, and the judge does not see the site.
+
+### The load of the site
+
+`rovo_load.py` loads the site from the store and checks it, step by step. Each step can run again and skips what is done. The state of the load is in `site.json` of the folder `rovo` of the twin (`~/.cache/ctxpipe-bench/flink/rovo`): the site, the Cloud id of each page, the issue ids and the tool names of the server. It names the site, so it stays in the cache, never in git.
+
+```sh
+python3 rovo_load.py plan        # the counts, the sizes and the records after T (no credentials)
+python3 rovo_load.py check       # the account and its time zone; the other content of the site (it stops on other content without --allow-other-content)
+python3 rovo_load.py jira-setup  # the project, with the issue types, the classic workflow, the priorities, the resolutions, the link types, the versions and the components of Apache Jira
+python3 rovo_load.py confluence  # the space and the pages, each parent before its children, with their labels
+python3 rovo_load.py jira-csv    # the CSV files of the admin import, after the pages (no network)
+#   Jira settings > System > External System Import > CSV, for each file in turn (jira-import.md)
+python3 rovo_load.py jira-after  # the check of each issue, the issue links and the remote links
+python3 rovo_load.py probe       # the tools of the server; two writes are refused; its search finds a known page and a known issue
+```
+
+- **The cutoff.** Each Flink task has the snapshot T (2026-09-15), and the store is frozen at T, so one site with the store serves each task. `plan` counts the records after T (0).
+- **The keys.** Only the admin CSV import of Jira keeps the key of an issue and sets its creation and resolution times, and the time of each comment. The REST API cannot. A sub-task names its parent by the row id, so a parent and its sub-tasks are in one file.
+- **The people.** Cloud has no account for a person of the store, and the importer would make one for each name. Thus the text holds the names: `Reporter:` and `Assignee:` start a description, `Author:` starts a comment, and a page starts with its author, its last editor and their times on the Apache wiki.
+- **The links.** A link to a record of the store becomes a link of the site. This applies to a Jira browse URL, a cwiki page URL and a Jira macro. A cwiki page URL gets the Cloud id of its page, so the load puts the pages on the site first. A Jira macro then shows the issue of the site. A real team that moves to Cloud has such links. The Teamwork Graph reads them as edges.
+- **The fidelity gaps.** `plan.json` counts each case.
+  - Cloud has no changelog of an issue (the twin serves it).
+  - The `updated` time of each issue is the time of the load. The CSV file has a "Date Modified" column, but the import of Jira Cloud does not keep it, and each issue link or remote link changes the time again. JQL on `updated` thus finds no old change.
+  - A sub-task whose parent is not in the store becomes a Task. An issue of another type with a parent keeps its type, without the parent: only a sub-task can have a parent in the classic project. The text of each names the parent.
+  - A link to an issue outside the store cannot exist.
+  - A description, an environment or a comment above 30,000 characters goes on in more comments.
+  - The site has no attachment. The store has no attachment file either: an issue lists the names of its files (`attachment`), which the twin serves and the site does not.
+  - Epic Link and Epic Name are not loaded: no issue of the Flink store has a value (`epicFields`).
+  - A page has the creation time of the load.
+  - "Now" of the site is the real date, not T, so a relative date in JQL counts from today.
+  - Other content of the site is search noise (`otherContent` of `site.json`).
+  - A write gets the error text of the proxy ("This bench does not run the tool"), not the "Insufficient scopes" of the server.
+  - The agent cannot read the account of the token (`atlassianUserInfo`), and it sees no person of the site: who wrote a comment or a page on the site is "a user of the site". The agent of a Cloud team sees them. The Apache authors stay, because the load puts them in the text.
+  - 2 loaded records name another company's Atlassian site. The answer filter of the proxy can drop them from a list, or replace a text answer that holds them (`filteredAnswers`).
+
+### The credits
+
+Rovo `search` and the Teamwork Graph tools use Rovo credits of the organization. No API gives the credits of a run: the admin page (admin.atlassian.com > Usage) shows them. Thus a person reads the credits used before and after the smoke run. Scale the credits of the smoke run to the runs of the full run. Stop when the full run would need more than 2,000 credits, and report the estimate. The record keeps the Atlassian tools of each run by name (`toolCalls`, `innerToolCalls`), so the report can show the credits of each tool.
+
+### The dry run
+
+The dry run tests the path of the arm with a stub of the hosted server: the proxy, the egress, the record and the citations. It makes no Atlassian call and needs no token. `rovo_stub.py` writes a stub site (`site.json`, and `stub.env` with a stub token) and serves two pages of the store and the issue FLINK-25421. It refuses the two writes of the probe for the scopes.
+
+```sh
+python3 rovo_stub.py 18975 ~/.cache/ctxpipe-bench/flink/rovo-stub &
+python3 rovo_load.py probe --out ~/.cache/ctxpipe-bench/flink/rovo-stub --env ~/.cache/ctxpipe-bench/flink/rovo-stub/stub.env --url http://127.0.0.1:18975/v2/mcp
+python3 run.py --twin flink-v1 --arms tools-rovo --models sonnet --trials 1 --tasks flink-t5-jira-flink-40708 --cap-usd 2 \
+  --rovo-site ~/.cache/ctxpipe-bench/flink/rovo-stub --rovo-env ~/.cache/ctxpipe-bench/flink/rovo-stub/stub.env \
+  --rovo-url http://host.docker.internal:18975/v2/mcp --out ~/.cache/ctxpipe-bench/runs/rovo-dry
+```
+
+A container of the trial reaches the stub at host.docker.internal, and the host at 127.0.0.1. Thus `run.py` reads the two names as one server when it checks the proof. A good dry run has a valid record with a score, `mcp__atlassian__` calls in `toolCalls`, and a Basic header on each request in `requests.jsonl`.
 
 ## The CTX arm
 
