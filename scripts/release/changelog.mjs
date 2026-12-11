@@ -9,7 +9,13 @@
 // Changes). Then `regroup` (run by `pnpm ci:version` after `changeset version`)
 // reads the tag and the heading of each entry of the newest version of each
 // CHANGELOG.md. It puts the entries in the groups Features, Improvements and
-// Bug fixes, with the breaking entries first, and removes the tags.
+// Bug fixes, with the breaking entries first, and removes the tags. In each
+// group, the entries are sorted by their bold area label (`**MCP:** …`), so
+// the order does not depend on the file order of the runner.
+//
+// The tag `release: ` marks the announcement of a release. Its text opens the
+// version, before the groups, with no heading, no commit and no Breaking
+// prefix.
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -24,7 +30,7 @@ export const groups = [
 // The kind of a changeset summary, or null when the first line has no tag.
 // Changesets gives the summary with no blank line before it.
 export function parseKind(summary) {
-  const kinds = groups.map(([kind]) => kind).join("|")
+  const kinds = [...groups.map(([kind]) => kind), "release"].join("|")
   const match = new RegExp(`^(${kinds})(!?): +(?=\\S)`).exec(summary)
   if (!match) return null
   return { kind: match[1], breaking: match[2] === "!", text: summary.slice(match[0].length) }
@@ -49,7 +55,7 @@ export function regroup(changelog) {
     else if (line.startsWith("- ")) entries.push({ bump, lines: [line] })
     else if (entries.length > 0) entries.at(-1).lines.push(line)
   }
-  const byKind = new Map([...groups, ["other"]].map(([kind]) => [kind, []]))
+  const byKind = new Map([...groups, ["other"], ["release"]].map(([kind]) => [kind, []]))
   for (const item of entries) {
     const text = item.lines.join("\n").trimEnd()
     // The default changelog writes the short commit before the summary.
@@ -59,8 +65,18 @@ export function regroup(changelog) {
       byKind.get("other").push({ breaking: false, text })
       continue
     }
+    if (parsed.kind === "release") {
+      // Changesets indents each line after the first by two spaces.
+      byKind.get("release").push({ text: parsed.text.replace(/^ {2}/gm, "").replace(/^[ \t]+$/gm, "") })
+      continue
+    }
     const breaking = parsed.breaking || item.bump === "Major"
-    byKind.get(parsed.kind).push({ breaking, text: `- ${breaking ? "**Breaking:** " : ""}${commit}${parsed.text}` })
+    const area = /^\*\*([^*]+):\*\*/.exec(parsed.text)?.[1] ?? ""
+    byKind.get(parsed.kind).push({
+      breaking,
+      key: `${area}\n${parsed.text}`,
+      text: `- ${breaking ? "**Breaking:** " : ""}${commit}${parsed.text}`,
+    })
   }
   if (!entries.some((item) => item.bump) || byKind.get("other").length === entries.length) return changelog
 
@@ -68,7 +84,10 @@ export function regroup(changelog) {
     .map(([kind, heading]) => {
       const items = byKind.get(kind)
       if (items.length === 0) return null
-      const ordered = [...items.filter((item) => item.breaking), ...items.filter((item) => !item.breaking)]
+      // Code point order, so that the locale of the runner does not change it.
+      const key = (item) => item.key ?? item.text
+      const sorted = items.toSorted((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0))
+      const ordered = [...sorted.filter((item) => item.breaking), ...sorted.filter((item) => !item.breaking)]
       // A multi-line entry has a blank line after it, as Changesets writes it.
       const body = ordered
         .map((item, index) => (item.text.includes("\n") && index < ordered.length - 1 ? `${item.text}\n` : item.text))
@@ -76,7 +95,7 @@ export function regroup(changelog) {
       return `### ${heading}\n\n${body}`
     })
     .filter(Boolean)
-  const section = [lines[0], ...sections].join("\n\n")
+  const section = [lines[0], ...byKind.get("release").map((item) => item.text), ...sections].join("\n\n")
   return `${changelog.slice(0, start)}${section}\n${end < changelog.length ? `\n${changelog.slice(end)}` : ""}`
 }
 
