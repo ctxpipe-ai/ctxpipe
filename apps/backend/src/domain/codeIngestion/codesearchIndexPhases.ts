@@ -250,10 +250,6 @@ export async function codesearchIndexDetectLanguages(
   }
 }
 
-/**
- * Build one language's SCIP shard. `issue` is a public-facing note when the
- * shard was built but is incomplete (some TypeScript projects failed).
- */
 const runStatusSchema = z.object({
   status: z.enum(["running", "succeeded", "failed"]),
   error: z.string().optional(),
@@ -322,6 +318,10 @@ function waitForPhase<T>(
   )
 }
 
+/**
+ * Build one language's SCIP shard. `issue` is a public-facing note when the
+ * shard was built but is incomplete (some TypeScript projects failed).
+ */
 export async function codesearchIndexScipLang(
   auth: CodesearchIndexAuth,
   language: string,

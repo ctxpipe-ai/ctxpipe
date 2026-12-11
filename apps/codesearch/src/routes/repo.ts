@@ -958,9 +958,8 @@ export function registerRepoRoutes(app: OpenAPIHono<AppEnv>) {
         markRunStarted(key)
         void runDetached({
           key,
-          stopWhenUnread: "the ref read",
+          stopUnreadAs: "the ref read",
           run: read,
-          pick: (resolved) => resolved,
           error: (error) =>
             error instanceof Error ? error.message : "Ref resolution failed",
         })

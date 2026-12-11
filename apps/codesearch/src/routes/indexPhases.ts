@@ -687,7 +687,7 @@ function runDetachedPhase(input: {
 }): Promise<void> {
   return runDetached({
     key: input.key,
-    stopWhenUnread: input.policy?.stopWhenUnread
+    stopUnreadAs: input.policy?.stopWhenUnread
       ? `the ${input.phase}`
       : undefined,
     run: (signal) =>
@@ -705,17 +705,17 @@ function runDetachedPhase(input: {
         if (!repository)
           throw new Error("The repository was deleted before its index phase")
         signal.throwIfAborted()
-        return withLogger(
+        const result = await withLogger(
           createLogger({ repositoryId: input.ctx.repoId, phase: input.phase }),
           () => input.run(signal),
         )
+        // Only the fields of the status read: a SCIP run gives more.
+        return {
+          issue: result?.issue,
+          checkout: result?.checkout,
+          shardCount: result?.shardCount,
+        }
       }),
-    // Only the fields of the status read: a SCIP run gives more.
-    pick: (result?: PhaseResult) => ({
-      issue: result?.issue,
-      checkout: result?.checkout,
-      shardCount: result?.shardCount,
-    }),
     error: (error) => userFacingIndexingError(error, input.failure),
     onEnd: (failed) => {
       releaseIndexPipelineReference(input.repoId)

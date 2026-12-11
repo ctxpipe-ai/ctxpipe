@@ -432,7 +432,10 @@ describe("POST /{repoId}/resolve-ref", () => {
           expect(await processesWith("/team/stalled.git")).toEqual([]),
         { timeout: 5_000 },
       )
-      expect(await read("stalled")).toMatchObject({ status: "failed" })
+      // The stopped read has no caller: it leaves its key.
+      expect(await read("stalled")).toEqual({
+        error: "Ref read has not been started",
+      })
     }, 30_000)
   })
 

@@ -271,10 +271,27 @@ describe("index phase pipeline admission", () => {
       await vi.advanceTimersByTimeAsync(65_000)
 
       expect(clone.signal?.aborted).toBe(true)
-      expect(await readClone(app, "repo_aaaaaa")).toMatchObject({
-        status: "failed",
+      // The stopped clone has no caller: it leaves its key.
+      expect(await readClone(app, "repo_aaaaaa")).toEqual({
+        error: "Clone has not been started",
       })
       expect((await postCloneAsync(app, "repo_bbbbbb")).status).toBe(202)
+    })
+
+    it("starts a new clone for the POST that comes after a stop", async () => {
+      vi.useFakeTimers()
+      const clone = cloneUntilStopped()
+      const app = createTestApp()
+      expect((await postCloneAsync(app, "repo_aaaaaa")).status).toBe(202)
+      await vi.waitFor(() => expect(clone.signal).toBeDefined())
+      await vi.advanceTimersByTimeAsync(65_000)
+      const stopped = clone.signal
+
+      expect((await postCloneAsync(app, "repo_aaaaaa")).status).toBe(202)
+      await vi.waitFor(() => expect(clone.signal).not.toBe(stopped))
+      expect(clone.signal?.aborted).toBe(false)
+      expect(phaseCloneCheckoutMock).toHaveBeenCalledTimes(2)
+      expect(await readClone(app, "repo_aaaaaa")).toEqual({ status: "running" })
     })
 
     it("does not stop a clone that its caller reads, and a POST of the same clone joins it", async () => {

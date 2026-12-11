@@ -65,50 +65,56 @@ export function readRun(
 
 /**
  * Runs `run` for the run of `key` (call {@link markRunStarted} first), and
- * stores its result or its error. `pick` gives the fields of the result that
- * the read gives. With `stopWhenUnread`, the signal of `run` aborts when no
- * caller read the run for {@link RUN_READ_WINDOW_MS}, and the settled run
- * goes after that time: its key is per request. `onEnd` runs last.
+ * stores its result (the fields of the read) or its error. With
+ * `stopUnreadAs` (what the error names: "the clone"), the signal of `run`
+ * aborts when no caller read the run for {@link RUN_READ_WINDOW_MS}. The
+ * stopped run then leaves its key, so that the next POST starts a new run
+ * and no new caller gets the stop. Its key is per request, so the settled
+ * run goes after that time too. `onEnd` runs last.
  */
 export async function runDetached<Result extends object>(input: {
   key: string
-  /** What the stop names: "the clone". */
-  stopWhenUnread?: string
+  stopUnreadAs?: string
   run: (signal: AbortSignal) => Promise<Result>
-  pick: (result: Result) => object
   error: (error: unknown) => string
   onEnd?: (failed: boolean) => void
 }): Promise<void> {
+  const own = runs.get(input.key)
   const stop = new AbortController()
-  const what = input.stopWhenUnread
+  const what = input.stopUnreadAs
   const unread = what
     ? setInterval(() => {
         const run = runs.get(input.key)
         if (
+          run === own &&
           run?.status === "running" &&
           Date.now() - run.readAt >= RUN_READ_WINDOW_MS
-        )
+        ) {
+          runs.delete(input.key)
           stop.abort(
             new Error(
               `No caller read ${what} for ${RUN_READ_WINDOW_MS / 1000} s, so codesearch stopped it`,
             ),
           )
+        }
       }, 5_000)
     : undefined
   let failed = false
+  let settled: DetachedRun<object> | undefined
   try {
-    const result = await input.run(stop.signal)
-    runs.set(input.key, { status: "succeeded", ...input.pick(result) })
+    settled = { status: "succeeded", ...(await input.run(stop.signal)) }
   } catch (error) {
     failed = true
-    runs.set(input.key, { status: "failed", error: input.error(error) })
+    settled = { status: "failed", error: input.error(error) }
   } finally {
     clearInterval(unread)
-    if (what) {
-      const settled = runs.get(input.key)
-      setTimeout(() => {
-        if (runs.get(input.key) === settled) runs.delete(input.key)
-      }, RUN_READ_WINDOW_MS).unref()
+    // A newer run owns a key that this run left.
+    if (settled && runs.get(input.key) === own) {
+      runs.set(input.key, settled)
+      if (what)
+        setTimeout(() => {
+          if (runs.get(input.key) === settled) runs.delete(input.key)
+        }, RUN_READ_WINDOW_MS).unref()
     }
     input.onEnd?.(failed)
   }

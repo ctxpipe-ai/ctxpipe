@@ -12,10 +12,9 @@ import { checkedPlainGitRemote } from "../../services/git/plain-git-remote.js"
 import { plainGitPins } from "../workspace-sources/plain-git-pin.js"
 import { readBackCodesearchRun } from "./codesearchIndexPhases.js"
 
-type ResolveRefResponse = {
-  branch: string
-  hash: string
-}
+const resolvedRefSchema = z.object({ branch: z.string(), hash: z.string() })
+
+type ResolveRefResponse = z.infer<typeof resolvedRefSchema>
 
 export async function resolveRepositoryRef(input: {
   repositoryId: string
@@ -30,8 +29,10 @@ export async function resolveRepositoryRef(input: {
     branch: input.branch,
   })
   const env = parseEnv(process.env as Record<string, string | undefined>)
-  const [token, githubToken, repository] = await Promise.all([
-    signUpstreamJwt({
+  // A token lives 5 minutes, and a ref read can take longer: each request
+  // signs its own token.
+  const authorization = async () =>
+    `Bearer ${await signUpstreamJwt({
       env,
       audience: env.AUTH_TOKEN_AUDIENCE_CODESEARCH ?? "codesearch",
       claims: {
@@ -39,7 +40,8 @@ export async function resolveRepositoryRef(input: {
         orgId: input.orgId,
         principal: "service",
       },
-    }),
+    })}`
+  const [githubToken, repository] = await Promise.all([
     getRepositoryReadCloneToken(input.orgId, env, {
       repositoryId: input.repositoryId,
       githubConnectionId: input.githubConnectionId,
@@ -70,7 +72,7 @@ export async function resolveRepositoryRef(input: {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
+            Authorization: await authorization(),
             // The read can wait minutes for the git network gate of
             // codesearch, and codesearch (Bun) closes a request with no
             // answer in 10 s. So this client asks for 202 and reads the run
@@ -99,12 +101,12 @@ export async function resolveRepositoryRef(input: {
       ? `?${new URLSearchParams({ branch: input.branch })}`
       : ""
     return readBackCodesearchRun(
-      () =>
+      async () =>
         fetch(`${url}${query}`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: await authorization() },
         }),
       "codesearch resolve-ref",
-      z.object({ branch: z.string(), hash: z.string() }),
+      resolvedRefSchema,
     )
   }
   if (!res.ok) {
@@ -114,5 +116,5 @@ export async function resolveRepositoryRef(input: {
       why: await res.text(),
     })
   }
-  return (await res.json()) as ResolveRefResponse
+  return resolvedRefSchema.parse(await res.json())
 }
