@@ -35,13 +35,16 @@ forms before the grader reads it (record.py).
 import argparse
 import base64
 import collections
+import concurrent.futures
 import csv
 import datetime
 import html
+import itertools
 import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -604,22 +607,24 @@ def confluence(site, store, state):
     pages, server_id = state.data["pages"], state.data["jiraServerId"]
     later = state.data.setdefault("pagesWithLaterLinks", [])
     home = store.space.get("homepage", {}).get("id")
-    for page_id in store.page_order():
-        if page_id in pages:
-            continue
+
+    def create(page_id):
+        """One page with its labels: its Cloud id, and whether its links name a page that has no Cloud id yet."""
         page = store.pages[page_id]
-        body, missing = page_body(page, site.host, store, pages, server_id)
+        with lock:
+            known = dict(pages)
+        body, missing = page_body(page, site.host, store, known, server_id)
         content = {"representation": "storage", "value": body}
         if page_id == home and space.get("homepageId"):
             # The homepage of the store is the homepage of the new space.
             current = site.call("GET", f"/wiki/api/v2/pages/{space['homepageId']}")
             site.call("PUT", f"/wiki/api/v2/pages/{space['homepageId']}", {"id": space["homepageId"], "status": "current", "title": page["title"], "body": content, "version": {"number": current["version"]["number"] + 1}})
-            pages[page_id] = str(space["homepageId"])
+            cloud = str(space["homepageId"])
         else:
             parent = store.parent(page_id)
             request = {"spaceId": space["id"], "status": "current", "title": page["title"], "body": content}
             if parent:
-                request["parentId"] = pages[parent]
+                request["parentId"] = known[parent]
             try:
                 created = site.call("POST", "/wiki/api/v2/pages", request, query=None if parent else {"root-level": "true"})
             except SiteError as error:
@@ -628,13 +633,22 @@ def confluence(site, store, state):
                 if found is None:
                     raise error
                 created = found
-            pages[page_id] = str(created["id"])
-        if missing:
-            later.append(page_id)
+            cloud = str(created["id"])
         labels = [{"prefix": "global", "name": label["name"]} for label in ((page.get("metadata") or {}).get("labels") or {}).get("results") or []]
         if labels:
-            site.call("POST", f"/wiki/rest/api/content/{pages[page_id]}/label", labels)
-        state.save()
+            site.call("POST", f"/wiki/rest/api/content/{cloud}/label", labels)
+        return page_id, cloud, bool(missing)
+
+    # The pages of one depth do not need each other: four at a time.
+    lock = threading.Lock()
+    for _, level in itertools.groupby(store.page_order(), key=lambda page_id: len(store.pages[page_id].get("ancestors") or [])):
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            for page_id, cloud, has_missing in pool.map(create, [page_id for page_id in level if page_id not in pages]):
+                with lock:
+                    pages[page_id] = cloud
+                if has_missing:
+                    later.append(page_id)
+                state.save()
     for page_id in list(later):
         body, missing = page_body(store.pages[page_id], site.host, store, pages, server_id)
         cloud = pages[page_id]
