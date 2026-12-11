@@ -2568,50 +2568,68 @@ async function searchNeighbors(
   if (neighbors.length === 0) return []
   const inNeighbors =
     "(workspace_id, doc_key, version) IN {neighbors:Array(Tuple(String, String, String))}"
-  const params = {
-    neighbors: versions(neighbors),
-    queryVector: input.vector,
-    chunksPerDocument: input.chunksPerDocument,
-  }
+  // A hub document can have thousands of neighbors: they go in the batches
+  // of `parameterBatches` (CTX-2071). The view has one version of a
+  // document, so the chunks of a document come from one batch, and
+  // `LIMIT BY` gives the same chunks as one query.
+  const batches = parameterBatches(neighbors, (row) => [
+    row.workspaceId,
+    row.docKey,
+    row.version,
+  ])
   const [chunks, documents] = await Promise.all([
-    selectIn<DocumentRef & ChunkLines & { distance: number }>(
-      client,
-      scope,
-      "search.neighbor_chunks",
-      `SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal, text,
-         start_line AS startLine, end_line AS endLine,
-         cosineDistance(embedding, {queryVector:Array(Float32)}) AS distance
-       FROM chunks WHERE ${inWorkspaces} AND ${inNeighbors}
-       ORDER BY distance, ordinal
-       LIMIT {chunksPerDocument:UInt32} BY workspace_id, doc_key`,
-      params,
-      input.limits,
+    Promise.all(
+      batches.map((batch) =>
+        selectIn<DocumentRef & ChunkLines & { distance: number }>(
+          client,
+          scope,
+          "search.neighbor_chunks",
+          `SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal,
+             text, start_line AS startLine, end_line AS endLine,
+             cosineDistance(embedding, {queryVector:Array(Float32)}) AS distance
+           FROM chunks WHERE ${inWorkspaces} AND ${inNeighbors}
+           ORDER BY distance, ordinal
+           LIMIT {chunksPerDocument:UInt32} BY workspace_id, doc_key`,
+          {
+            neighbors: versions(batch),
+            queryVector: input.vector,
+            chunksPerDocument: input.chunksPerDocument,
+          },
+          input.limits,
+        ),
+      ),
     ),
-    selectIn<
-      DocumentRef &
-        Pick<
-          KnowledgeDocument,
-          "error" | "title" | "sourceType" | "source" | "summary" | "mime"
-        >
-    >(
-      client,
-      scope,
-      "search.neighbor_documents",
-      `SELECT workspace_id AS workspaceId, doc_key AS docKey, error, title,
-         source_type AS sourceType, source, summary, mime
-       FROM documents WHERE ${inWorkspaces} AND ${inNeighbors}`,
-      params,
-      input.limits,
+    Promise.all(
+      batches.map((batch) =>
+        selectIn<
+          DocumentRef &
+            Pick<
+              KnowledgeDocument,
+              "error" | "title" | "sourceType" | "source" | "summary" | "mime"
+            >
+        >(
+          client,
+          scope,
+          "search.neighbor_documents",
+          `SELECT workspace_id AS workspaceId, doc_key AS docKey, error, title,
+             source_type AS sourceType, source, summary, mime
+           FROM documents WHERE ${inWorkspaces} AND ${inNeighbors}`,
+          { neighbors: versions(batch) },
+          input.limits,
+        ),
+      ),
     ),
   ])
   const fieldsOf = new Map(
-    documents.map(({ workspaceId, docKey, ...fields }) => [
-      documentId({ workspaceId, docKey }),
-      fields,
-    ]),
+    documents
+      .flat()
+      .map(({ workspaceId, docKey, ...fields }) => [
+        documentId({ workspaceId, docKey }),
+        fields,
+      ]),
   )
   const chunksOf = new Map<string, Evidence["chunks"]>()
-  for (const { workspaceId, docKey, ...chunk } of chunks) {
+  for (const { workspaceId, docKey, ...chunk } of chunks.flat()) {
     const id = documentId({ workspaceId, docKey })
     chunksOf.set(id, [...(chunksOf.get(id) ?? []), chunk])
   }
@@ -2991,13 +3009,42 @@ const missingDocument = (
 })
 
 /**
- * The document of each of `refs` that the view has. The neighbors of a hub
- * document can be thousands of refs, and ClickHouse refuses a query
- * parameter of more than 128 KiB (`http_max_field_value_size`). Thus the
- * refs go in parallel queries of at most 64 KiB of refs each (CTX-1688),
- * by the length of the escaped and URL-encoded text: a key with
- * characters outside ASCII, or with quotes, has more bytes than
- * characters.
+ * `items` in batches for parallel queries. The neighbors of a hub document
+ * can be thousands of refs, and ClickHouse refuses a query parameter of more
+ * than 128 KiB (`http_max_field_value_size`). Thus each batch has at most
+ * 64 KiB of tuples (CTX-1688), by the length of the escaped and URL-encoded
+ * text: a key with characters outside ASCII, or with quotes, has more bytes
+ * than characters. `tuple` gives the strings of the tuple of an item.
+ */
+function parameterBatches<T>(items: T[], tuple: (item: T) => string[]): T[][] {
+  // The length of a string of a query parameter in the URL: the client
+  // escapes a backslash and a quote, then the URL encodes the text.
+  const urlLength = (value: string) =>
+    new URLSearchParams({ v: value.replace(/[\\']/g, "\\$&") }).toString()
+      .length - 2
+  const batches: T[][] = []
+  let size = Number.POSITIVE_INFINITY
+  for (const item of items) {
+    // The text of the tuple in the URL: each string with its escapes and
+    // its two quotes, the commas and the brackets (3 characters each).
+    const strings = tuple(item)
+    const length =
+      strings.reduce((sum, value) => sum + urlLength(value), 0) +
+      9 * strings.length +
+      6
+    if (size + length > 64 * 1024) {
+      batches.push([])
+      size = 0
+    }
+    batches.at(-1)?.push(item)
+    size += length
+  }
+  return batches
+}
+
+/**
+ * The document of each of `refs` that the view has, read in the batches of
+ * {@link parameterBatches}.
  */
 async function readDocuments(
   client: ClickHouseClient,
@@ -3013,38 +3060,21 @@ async function readDocuments(
     requested,
     known ?? (await readHiddenCopies(client, scope, limits)),
   )
-  // The length of a string of a query parameter in the URL: the client
-  // escapes a backslash and a quote, then the URL encodes the text.
-  const urlLength = (value: string) =>
-    new URLSearchParams({ v: value.replace(/[\\']/g, "\\$&") }).toString()
-      .length - 2
-  const batches: DocumentRef[][] = []
-  let size = Number.POSITIVE_INFINITY
-  for (const ref of refs) {
-    // The text of the tuple in the URL: each string with its escapes,
-    // then the quotes, the comma and the brackets (3 characters each).
-    const length = urlLength(ref.workspaceId) + urlLength(ref.docKey) + 24
-    if (size + length > 64 * 1024) {
-      batches.push([])
-      size = 0
-    }
-    batches.at(-1)?.push(ref)
-    size += length
-  }
   const rows = await Promise.all(
-    batches.map((batch) =>
-      selectIn<DocumentRecord & { workspaceId: string }>(
-        client,
-        scope,
-        "documents",
-        `WITH tree_view AS (${treeView})
+    parameterBatches(refs, (ref) => [ref.workspaceId, ref.docKey]).map(
+      (batch) =>
+        selectIn<DocumentRecord & { workspaceId: string }>(
+          client,
+          scope,
+          "documents",
+          `WITH tree_view AS (${treeView})
          SELECT v.workspace_id AS workspaceId, ${viewDocumentColumns}
          FROM ${viewDocumentsFrom(
            "(workspace_id, doc_key) IN {refs:Array(Tuple(String, String))}",
          )}`,
-        { refs: refTuples(batch) },
-        limits,
-      ),
+          { refs: refTuples(batch) },
+          limits,
+        ),
     ),
   )
   // The order of one query: ORDER BY workspaceId, docKey (UTF-8 bytes).
