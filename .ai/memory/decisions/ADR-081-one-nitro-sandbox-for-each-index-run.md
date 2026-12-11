@@ -244,6 +244,8 @@ This list stays as a record of the rejected option. Nothing builds it.
 
 ### 12. Later: the agent sandboxes
 
+[ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) replaces this decision: the agent sandboxes share the capacity provider and the cluster of the index runs.
+
 The same platform can run the agent sandboxes: one isolated task for each agent session, on its own capacity provider and cluster, with its own subnet, NACL and security group. These points are open for that ADR:
 
 - A warm start of 28 s is too slow for each tool call, so a session keeps its task.
