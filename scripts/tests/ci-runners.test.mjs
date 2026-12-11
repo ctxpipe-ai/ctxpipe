@@ -166,7 +166,7 @@ test("a lockfile change on main fills the pnpm store of the pull request jobs", 
   assert.ok(caches.on.push.paths.includes("pnpm-lock.yaml"))
   assert.ok(caches.on.push.paths.includes(".node-version"))
   assert.notEqual(caches.concurrency["cancel-in-progress"], true)
-  const fill = caches.jobs["github-cache"]
+  const fill = caches.jobs["pnpm-store"]
   assert.equal(fill["runs-on"], "ubuntu-26.04-arm")
   assert.ok(
     fill.steps.some((step) => step.run === "pnpm install --frozen-lockfile"),

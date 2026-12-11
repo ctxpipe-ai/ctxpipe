@@ -36,9 +36,9 @@ permissions:
 
 jobs:
   # The GitHub Actions cache of the pnpm store and the file converter.
-  github-cache:
+  pnpm-store:
     timeout-minutes: 15
-    name: GitHub-hosted cache
+    name: pnpm store and converter
     runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
