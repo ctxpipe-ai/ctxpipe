@@ -9,7 +9,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises"
-import { availableParallelism } from "node:os"
+import { availableParallelism, constants } from "node:os"
 import {
   basename,
   dirname,
@@ -167,6 +167,22 @@ class ScipJobTimeoutError extends Error {
   constructor(indexerId: ScipIndexerId, timeoutMs: number) {
     super(
       `SCIP indexer "${indexerId}" did not finish in ${timeoutMs} ms, so it was stopped`,
+    )
+  }
+}
+
+/**
+ * scip-ruby ended on SIGSEGV or SIGABRT. scip-ruby 0.4.7 crashes on some
+ * valid Ruby code (a bad_alloc while it formats a type error), and a crash
+ * on one file stops the index of the whole checkout. Only scip-ruby gives
+ * this error: a crash of another indexer stays a failure. The message keeps
+ * the end of the stderr (the backtrace of Sorbet), as the error of a failed
+ * exit does.
+ */
+class ScipRubyCrashError extends Error {
+  constructor(exitCode: number, stderr: string) {
+    super(
+      `SCIP indexer "ruby" crashed with exit code ${exitCode}${stderr.trim() ? `: ${stderr.trim().slice(-2000)}` : ""}`,
     )
   }
 }
@@ -414,6 +430,13 @@ async function runIndexerSubprocess(
     })
     throw new Error(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
   }
+  if (
+    input.indexerId === "ruby" &&
+    (exitCode === 128 + constants.signals.SIGSEGV ||
+      exitCode === 128 + constants.signals.SIGABRT)
+  ) {
+    throw new ScipRubyCrashError(exitCode, stderr)
+  }
   // scip-ruby (Sorbet) exits with 100 at the end of a full run that found
   // errors in the code, for example a gemspec version that it cannot read.
   // It still writes the full index (the last argument). A critical error
@@ -525,9 +548,10 @@ export function runScipIndexer(input: {
 }
 
 /**
- * A job past its wall-clock limit is a skip with an empty shard, and its
- * phase gives an `issue` (`GAP_TEXT`). An indexer that runs a job for each
- * root or project skips only that root.
+ * A job past its wall-clock limit, or a crash of scip-ruby, is a skip with
+ * an empty shard, and its phase gives an `issue` (`GAP_TEXT`). An indexer
+ * that runs a job for each root or project skips only that root on a
+ * timeout.
  */
 async function runScipIndexerInCheckout(
   input: Parameters<typeof runScipIndexer>[0],
@@ -535,16 +559,22 @@ async function runScipIndexerInCheckout(
   try {
     return await runScipIndexerOfLanguage(input)
   } catch (error) {
-    if (!(error instanceof ScipJobTimeoutError)) throw error
+    const gap =
+      error instanceof ScipJobTimeoutError
+        ? "timeout"
+        : error instanceof ScipRubyCrashError
+          ? "indexer_crashed"
+          : undefined
+    if (!gap) throw error
     await skipWithEmptyShard(
       input.indexerId,
       resolve(input.shardPath),
-      "timeout",
+      gap,
       error,
     )
     return {
-      issue: recordIssue(input.indexerId, { kind: "missing", gap: "timeout" }),
-      skipped: "timeout",
+      issue: recordIssue(input.indexerId, { kind: "missing", gap }),
+      skipped: gap,
     }
   }
 }
@@ -1064,6 +1094,7 @@ export const SKIP_REASONS = [
   "no_module",
   "symlink_outside_checkout",
   "timeout",
+  "indexer_crashed",
 ] as const
 
 export type SkipReason = (typeof SKIP_REASONS)[number]
@@ -1116,6 +1147,9 @@ const GAP_TEXT: Record<ScipGap, string> = {
   php_parser_conflict:
     "The vendor folder has nikic/php-parser 5, which scip-php cannot run with",
   timeout: "The indexer did not end in its time limit",
+  // Only scip-ruby gives this gap (`ScipRubyCrashError`).
+  indexer_crashed:
+    "scip-ruby stopped with a crash on the code of the repository",
 }
 
 /** The codes of the gaps, for the schema of the run report. */
@@ -1180,6 +1214,7 @@ const ISSUE_LABELS: Partial<
   go: { subject: "Go code intelligence", units: "Go modules" },
   clang: { subject: "C and C++ code intelligence" },
   php: { subject: "PHP code intelligence" },
+  ruby: { subject: "Ruby code intelligence" },
 }
 
 /**

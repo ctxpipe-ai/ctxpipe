@@ -43,7 +43,6 @@ describe("detectLanguages", () => {
     ["rust", "Cargo.toml"],
     ["clang", "compile_commands.json"],
     ["clang", "CMakeLists.txt"],
-    ["ruby", "Gemfile"],
     ["dart", "pubspec.yaml"],
     ["php", "composer.json"],
   ])("detects %s from %s", async (indexer, marker) => {
@@ -82,7 +81,8 @@ describe("detectLanguages", () => {
   })
 
   it.each<[ScipIndexerId, string]>([
-    ["ruby", "project.gemspec"],
+    ["ruby", "app.rb"],
+    ["ruby", "types.rbi"],
     ["dotnet", "project.csproj"],
     ["dotnet", "project.sln"],
     ["dotnet", "project.vbproj"],
@@ -95,6 +95,20 @@ describe("detectLanguages", () => {
     touch(checkoutPath, join("src", marker))
 
     expect(await detectLanguages(checkoutPath)).toEqual([indexer])
+  })
+
+  // scip-ruby (Sorbet) reads only .rb and .rbi files. With none, it exits 1
+  // ("pass either `-e` or at least one folder or ruby file").
+  it("does not select ruby from a Gemfile, a gemspec or rake files with no .rb or .rbi file", async () => {
+    const checkoutPath = createCheckout()
+    touch(checkoutPath, "Gemfile")
+    touch(checkoutPath, "Gemfile.lock")
+    touch(checkoutPath, "Rakefile")
+    touch(checkoutPath, "project.gemspec")
+    touch(checkoutPath, join("tools", "protogem", "Gemfile"))
+    touch(checkoutPath, join("lib", "tasks", "build.rake"))
+
+    expect(await detectLanguages(checkoutPath)).toEqual([])
   })
 
   it("does not select clang from bare C/C++ sources without a compilation database", async () => {
@@ -139,7 +153,7 @@ describe("detectLanguages", () => {
       "pom.xml",
       "pyproject.toml",
       "CMakeLists.txt",
-      "Gemfile",
+      "app.rb",
       "project.csproj",
       "pubspec.yaml",
     ]) {

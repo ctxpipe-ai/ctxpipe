@@ -382,6 +382,20 @@ describe("the run report", () => {
     ).toBe(false)
   })
 
+  it("accepts the skip reason indexer_crashed with its gap", () => {
+    const entry = {
+      indexer: "ruby",
+      outcome: "skipped",
+      skipReason: "indexer_crashed",
+      skips: { indexer_crashed: 1 },
+      issue: { kind: "missing", gap: "indexer_crashed" },
+      durationMs: 8_000,
+    }
+    expect(
+      indexRunReportSchema.safeParse(report({ indexers: [entry] })).success,
+    ).toBe(true)
+  })
+
   it("accepts the skip reason timeout", () => {
     const entry = {
       indexer: "typescript",
