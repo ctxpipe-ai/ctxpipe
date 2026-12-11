@@ -5,9 +5,9 @@ organization's knowledge from every tool into one git repository that you own,
 distills your code into knowledge files, links it all, and serves the exact
 lines to Claude over MCP.
 
-This plugin connects Claude to the hosted ctxpipe MCP server at
-`https://app.ctxpipe.ai/mcp`. Its skill, `ctxpipe-context`, teaches Claude when
-to search that knowledge, open the hits, and follow their links. It works in
+This plugin connects Claude to the hosted ctxpipe MCP server. Its skill,
+`ctxpipe-context`, teaches Claude when to search that knowledge, open the
+hits, and follow their links. It works in
 Claude Code, Cowork, and Claude in Slack.
 
 ## Sign-in and organizations
@@ -44,12 +44,13 @@ hold the names of people, for example the authors of issues, pull requests, and
 chat threads. Membership and the ticked organizations are checked on every
 call.
 
-The plugin sends data only to the ctxpipe MCP server. ctxpipe keeps the traces
+The plugin sends data only to the hosted ctxpipe MCP server. ctxpipe keeps the traces
 and logs of each call for 30 days, and they can hold the query text. The skill
 makes no other requests.
 
 ## Links
 
+- [Set up the plugin](https://docs.ctxpipe.ai/docs/mcp/claude-plugin)
 - [ctxpipe docs](https://docs.ctxpipe.ai)
 - [Connected apps](https://docs.ctxpipe.ai/docs/mcp/connected-apps)
 - [Data and privacy](https://docs.ctxpipe.ai/docs/resources/data-processing)
