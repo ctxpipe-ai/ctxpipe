@@ -1,6 +1,6 @@
 # ADR-081: One Nitro sandbox for each index run
 
-**Status:** Accepted 2026-12-06 (amended 2026-12-06, [CTX-1949](https://linear.app/ctxpipe/issue/CTX-1949): the CTO drops the CloudTrail denies; no bucket policy on hosted; no OTLP from the sandbox, the broker emits the run report; amended 2026-12-07, [CTX-1952](https://linear.app/ctxpipe/issue/CTX-1952): no DescribeTasks deny, the runs share the task subnet, the decode budget of a SCIP file) | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
+**Status:** Accepted 2026-12-06 (amended 2026-12-06, [CTX-1949](https://linear.app/ctxpipe/issue/CTX-1949): the CTO drops the CloudTrail denies; no bucket policy on hosted; no OTLP from the sandbox, the broker emits the run report; amended 2026-12-07, [CTX-1952](https://linear.app/ctxpipe/issue/CTX-1952): no DescribeTasks deny, the runs share the task subnet, the decode budget of a SCIP file; amended 2026-12-11: the CTO rejects the dependency downloads of decision 11, and the indexers stay offline) | **Date:** 2026-12-06 | **Tags:** codesearch, scip, zoekt, security, sandbox, nitro, ecs, self-host
 
 Ticket: [CTX-1937](https://linear.app/ctxpipe/issue/CTX-1937). Epic: [CTX-1858](https://linear.app/ctxpipe/issue/CTX-1858). Evidence (private): [the Nitro probe and the capacity replay](https://linear.app/ctxpipe/document/adr-081-evidence-the-nitro-probe-and-the-capacity-replay-2026-12-06-273df34d779c).
 
@@ -39,7 +39,7 @@ The root cause is the shared container. On 2026-12-06 the CTO dropped the decisi
 When the CTO accepted this ADR (2026-12-06), the CTO decided four more points:
 
 5. The task subnet routes out through the NAT instance that hosted already has, with no NAT gateway and no CloudWatch Logs endpoint. The NACL and the security group allow only S3. A run sends no telemetry of its own: it returns its timings and outcomes in the run report, and the broker emits them (amended 2026-12-06, see decision 3).
-6. Git stays out of the sandbox. The package managers stay offline by default (the CTO's decision of 2026-12-01). Downloads are a separate option for a later decision.
+6. Git stays out of the sandbox. The package managers stay offline (the CTO's decision of 2026-12-01). The CTO rejected dependency downloads on 2026-12-11 (decision 11).
 7. Capacity is one small instance that is always on, plus autoscaled m8g.xlarge instances above it.
 8. In the CDK, the query server stays on Fargate. Only the index runs leave Fargate.
 
@@ -104,13 +104,13 @@ The codesearch query server (the Bun server) and the git broker in it stay trust
   - Each SCIP reader (the merge and the graph load) checks each document and external symbol on the wire before it decodes it (amended 2026-12-07). The check makes an estimate of the heap of the decode: each message, each value and each byte counts. It drops an entry above 128 MiB of estimate, and an entry with a field that must hold one value (for example the path) more than once, so that each reader reads the same value. It keeps the entries of an index that fit in 4 GiB of estimate and in 1 GiB on the wire, in order, and drops the rest, so that a merged index stays readable. The rust-analyzer path prefix uses the same check. The kubernetes index has about 3.0 GB of estimate. A dropped entry is a gap in the graph, which the log records, not a failed run. The codesearch process serves all organizations, so a run cannot use the decode to stop it.
   - The broker reads the run report with a strict schema and a size limit: each skip reason from a closed list, and numbers for the timings. It logs no free text of the report. It decides the result of a run from its own checks of the shards.
 - **No cache between runs.** The sandbox starts empty. The probe numbers include empty Go and Rust caches. A later ADR can add a cache tarball for each repository through the same S3 path.
-- **The indexers stay offline** (ADR-079 decision 5 and the offline Go and Rust env). Downloads are the separate option of decision 11.
+- **The indexers stay offline** (ADR-079 decision 5 and the offline Go and Rust env). The CTO rejected dependency downloads (decision 11).
 
 ### 3. The network of a run (hosted)
 
 - **The task subnet** is a new subnet of the hosted VPC, in the zone of the NAT instance (`Network.natAzId` in `machines/hosted`, factory repo). Its route table sends the S3 prefix list to an S3 gateway endpoint of its own (below), and `0.0.0.0/0` to the NAT instance (a t4g.nano that Agent Vault and AgentCore already use). There is no NAT gateway, no Logs endpoint and no public IPv4.
 - **An S3 gateway endpoint of its own.** The existing S3 gateway endpoint serves the app subnets, and bucket policies can trust it. So the route table of the task subnet gets a second S3 gateway endpoint (free). Its policy allows only `s3:GetObject` and `s3:PutObject` on the bucket of the index runs. Thus a run reaches no app bucket, and no bucket of another account through a presigned URL that the run code brings.
-- **Only S3, through the gates.** The task security group has no inbound rule. Its egress is 443 to the S3 prefix list only. Nothing else passes the security group, except DNS to the VPC resolver (below). The NAT instance does not admit the task subnet. So the route to the NAT instance carries nothing until the downloads option of decision 11 opens both gates.
+- **Only S3, through the gates.** The task security group has no inbound rule. Its egress is 443 to the S3 prefix list only. Nothing else passes the security group, except DNS to the VPC resolver (below). The NAT instance does not admit the task subnet. So the route to the NAT instance carries nothing. The CTO rejected the downloads option of decision 11, which had to open both gates.
 - **Its NACL**, in this order:
   1. It drops all private and shared ranges in both directions: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, and each IPv6 range of the VPC (if any) with fc00::/7. These ranges hold the VPC CIDR, peered VPCs, and a Transit Gateway or VPN route. There is no exception: a run sends no telemetry.
   2. It allows the rest (S3 has public addresses).
@@ -220,9 +220,11 @@ For each runtime, in the release test of that runtime: the traps of the probe (I
 - Each runtime: the broker refuses a returned tarball with a link, an unexpected name or too many bytes, and a run report outside its schema.
 - Each runtime: the index of a run is the same as today on the fixture repositories.
 
-### 11. A separate option, not decided: dependency downloads
+### 11. Rejected: dependency downloads
 
-The default stays offline. This option is for a later decision of the CTO. Nothing builds it now.
+Rejected by the CTO on 2026-12-11: downloads add run time that is not worth it here. The indexers stay offline.
+
+The list below is kept as a record of the rejected option. Nothing builds it.
 
 - **What it is:** the package managers of a run download dependencies through the NAT instance. A stricter form sends them only through the allow-list proxy of Agent Vault. Then a run reaches only the registries (Maven Central, the Gradle plugin portal, Packagist, the Go module proxy, crates.io, npm).
 - **What it fixes:**
@@ -309,7 +311,7 @@ The S3 requests change a total by less than $1 a month.
 - Each run starts in 28 s on a warm instance, instead of at once. With m8g, a whole run is still faster than production today (about 60 s against 104 s p50). 2 to 3% of the runs wait up to about 2 minutes more for a new instance.
 - Go and Rust start with an empty cache in each run.
 - Hosted codesearch costs about $193 a month at the expected use, against $61 today. The always-on instance is most of the difference.
-- A run reaches only the run bucket and the VPC resolver. It sends nothing through the shared NAT instance until the downloads option.
+- A run reaches only the run bucket and the VPC resolver. It sends nothing through the shared NAT instance: the CTO rejected the downloads option (decision 11).
 - Runner telemetry is the parsed run report on every runtime: the broker emits it.
 - ast-grep keeps a small wrapper of its own in the query server.
 - Each runtime has its own runner path: an ECS task on AWS, a container on Compose. The runner and the in and out format are the same.
@@ -332,5 +334,5 @@ The S3 requests change a total by less than $1 a month.
 - **CloudTrail denies, a trail-bucket policy and a break-glass reader role.** Rejected by the CTO on 2026-12-06: in production only the admins can read the `RunTask` record, and they can read the run objects directly.
 - **A bucket policy or a resource control policy on hosted's run bucket.** Rejected by the epic lead's ruling of 2026-12-06. The private bucket, the broker-only rights and the broker role's `aws:SourceVpce` deny are sufficient. Each extra policy is one more place that can open the bucket.
 - **Scale to zero for hosted.** The CTO selected one instance that is always on, so that most runs start warm.
-- **A bridge network for Compose runs.** A Compose run needs no network, and a bridge needs host firewall rules in two chains. It comes back only with the downloads option of decision 11.
+- **A bridge network for Compose runs.** A Compose run needs no network, and a bridge needs host firewall rules in two chains. The CTO also rejected the downloads option of decision 11 that needed it.
 - **ast-grep in an isolated task.** A warm start of 28 s is too slow for a request, and the task would need a copy of the checkout for each request.
