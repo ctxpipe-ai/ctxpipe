@@ -15,7 +15,7 @@ import { checkStagedShards } from "../zoekt/shardMetadata.js"
 import { zoektShardFilePrefix } from "../zoekt/shardPrefix.js"
 import { shardTarballEntry } from "./contract.js"
 import { OutputRefusedError, readShardTarball } from "./runOutputs.js"
-import { SHARD_LOAD_LIMITS, shardsLoad } from "./shardLoadTest.js"
+import { SHARD_LOAD_LIMITS, shardsLoad } from "./shardLoadCheck.js"
 
 /*
  * The load test of the Zoekt shards of an index run, with the real

@@ -18,7 +18,7 @@ import {
   indexRunReportSchema,
   shardTarballEntry,
 } from "./contract.js"
-import { shardsLoad } from "./shardLoadTest.js"
+import { shardsLoad } from "./shardLoadCheck.js"
 
 /**
  * The size limits of a shard tarball. The limit of a file is the limit of a
@@ -224,7 +224,7 @@ export async function readShardTarball(input: {
       throw new OutputRefusedError("zoekt_shard")
     })
     // A shard that crashes its load would stop zoekt-webserver for all
-    // organizations (shardLoadTest.ts).
+    // organizations (shardLoadCheck.ts).
     if (!(await shardsLoad(files.zoektShards, join(input.targetDir, "load"))))
       throw new OutputRefusedError("zoekt_load")
     files.zoektShards.sort()

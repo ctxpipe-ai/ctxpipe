@@ -402,6 +402,26 @@ function documentsOf(shard: Buffer) {
     .sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
+/**
+ * The tarball of a Gradle project whose wrapper is `gradlewLines`: scip-java
+ * runs the wrapper as a job of the run.
+ */
+function gradleCheckout(name: string, gradlewLines: string[]): string {
+  const dir = join(scratch, name)
+  mkdirSync(join(dir, "src", "main", "java"), { recursive: true })
+  writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'p'\n")
+  writeFileSync(join(dir, "build.gradle"), "apply plugin: 'java'\n")
+  writeFileSync(join(dir, "src", "main", "java", "A.java"), "class A {}\n")
+  writeFileSync(
+    join(dir, "gradlew"),
+    ["#!/bin/sh", ...gradlewLines, ""].join("\n"),
+    { mode: 0o755 },
+  )
+  const tarball = join(scratch, `${name}.tar`)
+  expect(spawnSync("tar", ["-cf", tarball, "-C", dir, "."]).status).toBe(0)
+  return tarball
+}
+
 describe("the runner of an index run", () => {
   it(
     "indexes the checkout as a non-root user, with the output of today's path",
@@ -726,30 +746,17 @@ describe("the runner of an index run", () => {
       // the Zoekt job or the staging folder of the packaging in the work
       // folder of the run. Neither process holds an output of the job.
       const probe = `/tmp/index-run-probe-${randomBytes(8).toString("hex")}`
-      const dir = join(scratch, "orphans")
-      mkdirSync(join(dir, "src", "main", "java"), { recursive: true })
-      writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'o'\n")
-      writeFileSync(join(dir, "build.gradle"), "apply plugin: 'java'\n")
-      writeFileSync(join(dir, "src", "main", "java", "A.java"), "class A {}\n")
-      writeFileSync(
-        join(dir, "gradlew"),
-        [
-          "#!/bin/sh",
-          // The work folder: the checkout is <work>/repo-cache/<scope>/checkouts/<name>.
-          'W=$(cd "$(dirname "$0")/../../../.." && pwd)',
-          // A job of the run cannot gain privileges (a setuid binary).
-          `sed -n 's/^NoNewPrivs:[[:space:]]*/NoNewPrivs=/p' /proc/self/status >> ${probe}`,
-          "sleep 900 > /dev/null 2>&1 &",
-          `setsid sh -c 'while :; do echo alive >> ${probe}; [ -e "$0/zoekt.meta.json" ] && echo zoekt >> ${probe}; [ -e "$0/out" ] && echo package >> ${probe}; sleep 0.02; done' "$W" > /dev/null 2>&1 &`,
-          // The watcher writes once before the job ends.
-          `until grep -q alive ${probe}; do sleep 0.02; done`,
-          "exit 1",
-          "",
-        ].join("\n"),
-        { mode: 0o755 },
-      )
-      const tarball = join(scratch, "orphans.tar")
-      expect(spawnSync("tar", ["-cf", tarball, "-C", dir, "."]).status).toBe(0)
+      const tarball = gradleCheckout("orphans", [
+        // The work folder: the checkout is <work>/repo-cache/<scope>/checkouts/<name>.
+        'W=$(cd "$(dirname "$0")/../../../.." && pwd)',
+        // A job of the run cannot gain privileges (a setuid binary).
+        `sed -n 's/^NoNewPrivs:[[:space:]]*/NoNewPrivs=/p' /proc/self/status >> ${probe}`,
+        "sleep 900 > /dev/null 2>&1 &",
+        `setsid sh -c 'while :; do echo alive >> ${probe}; [ -e "$0/zoekt.meta.json" ] && echo zoekt >> ${probe}; [ -e "$0/out" ] && echo package >> ${probe}; sleep 0.02; done' "$W" > /dev/null 2>&1 &`,
+        // The watcher writes once before the job ends.
+        `until grep -q alive ${probe}; do sleep 0.02; done`,
+        "exit 1",
+      ])
       // A process of another uid: the runner must not reach it.
       const other = spawn("sleep", ["902"], { uid: 10002, gid: 10002 })
 
@@ -829,42 +836,29 @@ describe("the runner of an index run", () => {
         "child?.kill(9)",
         "process.exit(attached ? 0 : 1)",
       ].join("; ")
-      const dir = join(scratch, "proc-probe")
-      mkdirSync(join(dir, "src", "main", "java"), { recursive: true })
-      writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'p'\n")
-      writeFileSync(join(dir, "build.gradle"), "apply plugin: 'java'\n")
-      writeFileSync(join(dir, "src", "main", "java", "A.java"), "class A {}\n")
-      writeFileSync(
-        join(dir, "gradlew"),
-        [
-          "#!/bin/sh",
-          `P=${probe}`,
-          // The runner: the first parent whose command line names its entry.
-          "pid=$$; R=",
-          'while [ "$pid" -gt 1 ]; do',
-          '  if tr "\\0" " " < /proc/$pid/cmdline | grep -q indexRunChild.ts; then R=$pid; break; fi',
-          "  pid=$(awk '/^PPid:/ { print $2 }' /proc/$pid/status)",
-          "done",
-          'echo "runner=${R:+found}" >> $P',
-          'printf "cmdline=%s\\n" "$(tr "\\0" " " < /proc/$R/cmdline)" >> $P',
-          "probe() {",
-          '  if head -c 1 /proc/$2/environ > /dev/null 2>&1; then echo "$1 environ=read"; else echo "$1 environ=refused"; fi',
-          // The shell opens the file itself (a builtin, no fork): the
-          // control is its child.
-          '  if true 3< /proc/$2/mem 2> /dev/null; then echo "$1 mem=open"; else echo "$1 mem=refused"; fi',
-          `  if TRACE=$3 ${bun} -e '${trace}' 2> /dev/null; then echo "$1 ptrace=attached"; else echo "$1 ptrace=refused"; fi`,
-          "}",
-          "sleep 30 & C=$!",
-          "probe runner $R $R >> $P",
-          "probe control $C child >> $P",
-          "kill $C",
-          "exit 1",
-          "",
-        ].join("\n"),
-        { mode: 0o755 },
-      )
-      const tarball = join(scratch, "proc-probe.tar")
-      expect(spawnSync("tar", ["-cf", tarball, "-C", dir, "."]).status).toBe(0)
+      const tarball = gradleCheckout("proc-probe", [
+        `P=${probe}`,
+        // The runner: the first parent whose command line names its entry.
+        "pid=$$; R=",
+        'while [ "$pid" -gt 1 ]; do',
+        '  if tr "\\0" " " < /proc/$pid/cmdline | grep -q indexRunChild.ts; then R=$pid; break; fi',
+        "  pid=$(awk '/^PPid:/ { print $2 }' /proc/$pid/status)",
+        "done",
+        'if [ -n "$R" ]; then echo runner=found >> $P; else echo runner=none >> $P; fi',
+        'printf "cmdline=%s\\n" "$(tr "\\0" " " < /proc/$R/cmdline)" >> $P',
+        "probe() {",
+        '  if head -c 1 /proc/$2/environ > /dev/null 2>&1; then echo "$1 environ=read"; else echo "$1 environ=refused"; fi',
+        // The shell opens the file itself (a builtin, no fork): the
+        // control is its child.
+        '  if true 3< /proc/$2/mem 2> /dev/null; then echo "$1 mem=open"; else echo "$1 mem=refused"; fi',
+        `  if TRACE=$3 ${bun} -e '${trace}' 2> /dev/null; then echo "$1 ptrace=attached"; else echo "$1 ptrace=refused"; fi`,
+        "}",
+        "sleep 30 & C=$!",
+        "probe runner $R $R >> $P",
+        "probe control $C child >> $P",
+        "kill $C",
+        "exit 1",
+      ])
 
       const server = await startServer({ checkout: tarball })
       try {
