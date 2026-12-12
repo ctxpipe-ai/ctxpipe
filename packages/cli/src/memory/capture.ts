@@ -10,8 +10,10 @@ import { join } from "node:path"
 
 import {
   isJudgeHost,
-  type JudgeSession,
   judgeRoute,
+  appendPersonal,
+  personalCandidates,
+  type startJudge,
   stopJudge,
 } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
@@ -24,6 +26,7 @@ export type CaptureHost =
   | "codex"
   | "opencode"
   | "vscode"
+  | "devin"
   | "unknown"
 
 type ClassificationKind = "lesson" | "decision" | "glossary" | "personal"
@@ -381,7 +384,7 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
 type ObserveResult = {
   wrote: boolean
   /** The session whose judge the hook starts, instead of the cues. */
-  judge?: JudgeSession & { prompt: string }
+  judge?: Parameters<typeof startJudge>[0]
 }
 
 function isJsonObject(text: string): boolean {
@@ -466,19 +469,13 @@ export function observeCapture(opts: {
     (typeof opts.payload.session_id === "string" && opts.payload.session_id) ||
     "unknown"
   // A host whose CLI can judge the session after the turn gets no cue
-  // candidate: the judge reads this prompt from the transcript (ADR-024).
+  // candidate: the prompt goes to the judge as a capture event (ADR-024).
   if (isJudgeHost(opts.host)) {
     const route = judgeRoute(opts.host, opts.payload, repoRoot)
-    if ("transcript" in route) {
+    if (!("cues" in route)) {
       return {
         wrote: false,
-        judge: {
-          host: opts.host,
-          sessionId,
-          transcript: route.transcript,
-          cwd: repoRoot,
-          prompt,
-        },
+        judge: { host: opts.host, sessionId, cwd: repoRoot, prompt, ...route },
       }
     }
     stopJudge({ sessionId, cwd: repoRoot }, route.cues)
@@ -535,11 +532,14 @@ export function appendCandidate(
     sourceHost: c.host,
     sourceEventType: c.eventType ?? "UserPromptSubmit",
   }
-  appendFileSync(
-    join(eventsDir, "candidates.jsonl"),
-    `${JSON.stringify(candidate)}\n`,
-    "utf8",
-  )
+  // A personal candidate goes only to the private inbox (ADR-024).
+  if (c.kind === "personal") appendPersonal(repoRoot, candidate)
+  else
+    appendFileSync(
+      join(eventsDir, "candidates.jsonl"),
+      `${JSON.stringify(candidate)}\n`,
+      "utf8",
+    )
   return true
 }
 
@@ -571,7 +571,8 @@ function readCandidates(repoRoot: string): {
   parseErrors: number
 } {
   const path = join(resolveEventsRoot(repoRoot), "candidates.jsonl")
-  if (!existsSync(path)) return { candidates: [], parseErrors: 0 }
+  if (!existsSync(path))
+    return { candidates: personalCandidates(repoRoot), parseErrors: 0 }
   let parseErrors = 0
   const candidates = readFileSync(path, "utf8")
     .split("\n")
@@ -585,7 +586,13 @@ function readCandidates(repoRoot: string): {
       }
     })
     .filter((x): x is Record<string, unknown> => x !== null)
-  return { candidates, parseErrors }
+    // A personal line of the repository inbox is not capture's: an agent in
+    // the checkout wrote it. The personal candidates are private (ADR-024).
+    .filter((c) => c.kind !== "personal")
+  return {
+    candidates: [...candidates, ...personalCandidates(repoRoot)],
+    parseErrors,
+  }
 }
 
 /** Terminal states of a candidate. A candidate in neither list is open. */

@@ -502,7 +502,7 @@ MCP auth:
   capture
     .command("judge")
     .description(
-      "Judge the person's messages of one Claude Code or Codex session with a small model of the host, after the turn (started detached by the observe hook; fail-open).",
+      "Judge the capture events of one Claude Code or Codex session with a small model of the host, after the turn (started detached by the observe hook; fail-open).",
     )
     .addOption(
       new Option("--host <host>", "The host of the session")
@@ -510,16 +510,8 @@ MCP auth:
         .makeOptionMandatory(),
     )
     .requiredOption("--session <id>", "The session id of the hook payload")
-    .requiredOption(
-      "--transcript <path>",
-      "The transcript path of the hook payload",
-    )
     .action(async (rawOpts: Record<string, unknown>) => {
-      const opts = rawOpts as {
-        host: string
-        session: string
-        transcript: string
-      }
+      const opts = rawOpts as { host: string; session: string }
       await runMemoryCaptureJudge(opts)
     })
 
