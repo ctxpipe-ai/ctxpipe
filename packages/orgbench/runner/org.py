@@ -1,7 +1,7 @@
 """Run OrgBench on the GitHub org of a user (CTX-2118). YOUR-ORG.md is the guide.
 
   orgbench org assess --org OWNER [--repos a,b] [--t DATE] [--since DATE]   no model call
-  orgbench org freeze --org OWNER                                           no model call
+  orgbench org freeze --org OWNER --confirmed                               no model call
   orgbench org mine --org OWNER [--drafts 100]                              no model call
   orgbench org tasks --org OWNER --cap-usd USD
   orgbench org dry-run --org OWNER --cap-usd USD
@@ -103,7 +103,7 @@ def model_env():
     if not openrouter and "openrouter.ai" in values.get("ANTHROPIC_BASE_URL", ""):
         openrouter = values.get("ANTHROPIC_AUTH_TOKEN")
     if not openrouter:
-        raise SystemExit(f"no OPENROUTER_API_KEY in the environment or in {KEYS}")
+        raise SystemExit(f"OPENROUTER_API_KEY, in the environment or in {KEYS}")
     env = {"OPENROUTER_API_KEY": openrouter, "MODEL_PROVIDER_ALLOWLIST": values.get("MODEL_PROVIDER_ALLOWLIST", "azure,google-vertex")}
     if direct := values.get("ANTHROPIC_API_KEY"):
         return env | {"ANTHROPIC_API_KEY": direct}
@@ -188,7 +188,7 @@ def assess(args):
     if missing := missing_tools():
         say("\nThis host still needs:\n" + "\n".join(f"- {item}" for item in missing))
         return 1
-    say("\nThis host has each tool and key. Next: orgbench org freeze")
+    say(f"\nThis host has each tool and key. Next: ask the user if {owner['login']} is the org to measure, with these repositories. After a yes: orgbench org freeze --confirmed")
     return 0
 
 
@@ -242,6 +242,10 @@ def free_port(root):
 def freeze(args):
     root, org = folder(args), load(folder(args), "org.json", "assess")
     owner, repos, t, since = org["owner"], org["repos"], org["t"], org["since"]
+    say(f"Org {owner}, repositories {', '.join(repos)}, T = {t}, records from {since}")
+    if not args.confirmed:
+        say("Nothing is pulled yet. Ask the user if this is the org to measure. After a yes, add --confirmed.")
+        return 1
     pull_github(root / "raw", owner, repos, since)
     pull_github_extra(root / "raw", t, owner, since)
     shutil.rmtree(root / "store", ignore_errors=True)
@@ -479,6 +483,8 @@ def main():
             command.add_argument("--repos", help="comma-separated repositories (default: the five with the most issues and pull requests)")
             command.add_argument("--t", metavar="DATE", help="the date T (default: 12 weeks ago)")
             command.add_argument("--since", metavar="DATE", help="the first creation date of the records (default: 18 months before T)")
+        if stage is freeze:
+            command.add_argument("--confirmed", action="store_true", help="the user named this org and agreed to its repositories")
         if stage is mine_stage:
             command.add_argument("--drafts", type=int, default=100, help="how many trails the drafter reads (default: 100)")
         if stage in (tasks_stage, dry_run, run_stage):

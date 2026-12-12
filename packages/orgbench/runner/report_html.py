@@ -29,7 +29,7 @@ h1 { font-size: 1.5rem; line-height: 1.3; } h2 { font-size: 1rem; margin: 2.5rem
 p.note, summary, figcaption, .legend { color: var(--muted); font-size: 13px; }
 figure { margin: 1rem 0 0; } svg { display: block; width: 100%; overflow: visible; } svg text { fill: var(--muted); font-size: 12px; } svg text.ink { fill: var(--ink); }
 .row { display: grid; grid-template-columns: 11rem 1fr 11rem; gap: 1rem; align-items: center; font-size: 13px; } .row > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.row > :first-child { overflow-wrap: anywhere; } .row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .legend span { margin-right: 1.25rem; } .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
 table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; } td, th { text-align: left; font-weight: normal; padding: 3px 1rem 3px 0; border-top: 1px solid var(--grid); }
 @media (max-width: 38rem) { .row { grid-template-columns: 1fr auto; } .row svg { grid-column: 1 / -1; grid-row: 2; } }
@@ -163,7 +163,7 @@ def cost_against_score(means, tasks):
         low, high = score_ci or (score, score)
         label = y(low) + 18 if arm == "tools" else y(high) - 9
         marks.append(dot(x(cost), y(score), arm, f"{ARMS[arm]}: {score:.3f}, ${cost:.3f}") + f'<text class="ink" x="{x(cost)}" y="{label}" text-anchor="middle">{ARMS[arm]}</text>')
-    body = f'<div style="margin: 1.5rem 1rem 0 2rem">{svg(height, *marks)}{axis([i * step for i in range(round(edge / step) + 1)], x, lambda t: f"${t:.2f}")}</div>'
+    body = f'<div style="margin: 1.5rem 1rem 0 2rem">{svg(height, *marks)}<div style="height: 6px"></div>{axis([i * step for i in range(round(edge / step) + 1)], x, lambda t: f"${t:.2f}")}</div>'
     return figure("Cost of an answer against its score", "Up is a better answer, and left is a cheaper one. Lines are 95% intervals. The cost is the model spend of one answer, with no judge and no ingest.", body, ["Arm", "Score", "Cost"], [(ARMS[arm], f"{a['score'][0]:.3f}", f"${a['cost'][0]:.3f}") for arm, a in arms.items()], ("ctx", "tools"))
 
 

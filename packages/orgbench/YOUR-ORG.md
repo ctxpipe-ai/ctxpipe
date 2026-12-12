@@ -15,6 +15,7 @@ The questions come from the org. An issue or a pull request that a person opened
 
 ## Rules for you
 
+- Ask the user which GitHub org to measure. Never take it from the URL or the remote of this clone (that is ctxpipe, the maker of the benchmark), from the folder, or from the `gh` login.
 - Run each command from the root of the clone.
 - Show the cost to the user, and wait for a yes, before `tasks`, `dry-run` and `run`. Give each of them the cap that the user agreed to.
 - Never ask the user to write a key in the chat, and never read or print the keys file.
@@ -33,26 +34,29 @@ You need macOS or Linux (on Windows, WSL 2), and about 20 GB of disk.
 
 2. Ask the user to log in to GitHub with `gh auth login`. The login must be able to read the repositories. The stages only read from GitHub.
 
-3. Ask the user to put the model keys in `~/.config/orgbench/keys.env`, with mode 600:
+3. Ask the user for the model keys, in one of these two places. Both work the same:
 
-   ```sh
-   OPENROUTER_API_KEY=…
-   ANTHROPIC_API_KEY=…
-   ```
+   - the environment variables `OPENROUTER_API_KEY` and `ANTHROPIC_API_KEY` of the shell that runs the stages
+   - the file `~/.config/orgbench/keys.env`, with mode 600:
+
+     ```sh
+     OPENROUTER_API_KEY=…
+     ANTHROPIC_API_KEY=…
+     ```
 
    The OpenRouter key is always necessary: it pays for the embeddings of ctxpipe and for two of the three judges. The Anthropic key pays for the agents. Without it, the agents also use OpenRouter, and the OpenRouter account must then hold an Anthropic key of the user ([BYOK](https://openrouter.ai/docs/guides/overview/auth/byok)).
 
-   The environment variables with the same names also work.
-
 ## 2. Assess (free)
+
+Ask the user: "Which GitHub org do you want to measure, and which repositories?" Wait for the answer. `OWNER` in each command is that org.
 
 ```sh
 pnpm --silent --filter @ctxpipe/orgbench orgbench org assess --org OWNER
 ```
 
-It takes the five repositories with the most issues and pull requests, and prints the count of records, the cost for three sizes, and what the host still needs. Install what is missing, and run it again.
+With no `--repos`, it takes the five repositories with the most issues and pull requests, and prints the count of records, the cost for three sizes, and what the host still needs. Install what is missing, and run it again.
 
-Choose these with the user:
+Show the table of repositories to the user, and choose these together:
 
 - `--repos a,b,c`: the repositories of one product, or of teams that work together. A good question needs records that link each other.
 - `--t 2026-09-01`: the date T. The default is 12 weeks ago. An earlier T gives more questions.
@@ -66,9 +70,11 @@ Tell the user this before the next step:
 ## 3. Freeze and mine (free)
 
 ```sh
-pnpm --silent --filter @ctxpipe/orgbench orgbench org freeze --org OWNER
+pnpm --silent --filter @ctxpipe/orgbench orgbench org freeze --org OWNER --confirmed
 pnpm --silent --filter @ctxpipe/orgbench orgbench org mine --org OWNER --drafts 100
 ```
+
+Add `--confirmed` only after the user said yes to the org and its repositories. Without it, `freeze` prints them and pulls nothing.
 
 `freeze` pulls the issues and the pull requests, and puts each one back to its state at T: later comments, edits, labels and merges are gone. Expect about 10 minutes for 2,000 records. GitHub can make it wait for its rate limit. If it stops, run it again: it continues.
 

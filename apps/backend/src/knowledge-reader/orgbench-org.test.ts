@@ -208,7 +208,10 @@ esac
       records: 3,
     }),
   )
-  org("freeze", "--org", "acme")
+  // The agent that runs the stages did not ask the user for the org.
+  expect(() => org("freeze", "--org", "acme")).toThrow()
+  expect(existsSync(join(root, "store"))).toBe(false)
+  org("freeze", "--org", "acme", "--confirmed")
   output = org("mine", "--org", "acme", "--drafts", "5")
 })
 
