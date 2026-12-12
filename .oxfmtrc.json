@@ -15,6 +15,7 @@
     "**/routeTree.gen.ts",
     "apps/backend/src/services/linear/documents.generated.ts",
     "packages/scip-tsrs/tests/snapshots",
+    "packages/orgbench/receipts",
     "**/*.md",
     "**/*.yaml",
     "**/*.yml",

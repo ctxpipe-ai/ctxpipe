@@ -339,7 +339,7 @@ bun --no-env-file evals/knowledge/cli.ts corpus chat --plan PLAN.json --out "$TM
 
 ### The Zulip twin of OrgBench
 
-`fixtures/orgbench-zulip-v1.plan.json` is the first org twin of OrgBench ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), CTX-1661): the public Zulip org at T = 2026-11-01T00:00:00Z.
+[`orgbench-zulip-v1.plan.json`](../../../../packages/orgbench/plans/orgbench-zulip-v1.plan.json) is the first org twin of OrgBench ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), CTX-1661): the public Zulip org at T = 2026-11-01T00:00:00Z.
 
 - **T:** each model that OrgBench tests (Claude Haiku 5.5, Sonnet 5.5 and Opus 5.5) has a training data cutoff of June 2026. The ingest and hydrate models of production are `openai/gpt-6-luna` (the ingest agents), `openai/text-embedding-3-large`, `google/gemini-embedding-2`, `openai/gpt-6.1-terra` (vision), `anthropic/claude-haiku-4-5` (commit subjects) and `xiaomi/mimo-v2.6-pro` (merges). Their cutoffs are not published, but each model was released by 2026-10-26, so each cutoff is before T. The tasks come from the events in (T, the run date]. On 2026-11-25 that window held 211 pull requests and 42 issues in `zulip/zulip` alone.
 - **Repositories:** the 8 core repositories at their last commit up to T. The plan takes the newest 3000 issues and 2000 pull requests of `zulip/zulip`, and all or most of those of the smaller repositories.
@@ -349,7 +349,7 @@ bun --no-env-file evals/knowledge/cli.ts corpus chat --plan PLAN.json --out "$TM
 
 #### The twin v2
 
-`fixtures/orgbench-zulip-v2.plan.json` is the second snapshot of the same twin (CTX-1661, the lead, 2026-11-28): T = 2026-08-01T00:00:00Z, so that the window of the task events, (T, 2026-11-28], is four months long. The v1 set had only 9 tasks.
+[`orgbench-zulip-v2.plan.json`](../../../../packages/orgbench/plans/orgbench-zulip-v2.plan.json) is the second snapshot of the same twin (CTX-1661, the lead, 2026-11-28): T = 2026-08-01T00:00:00Z, so that the window of the task events, (T, 2026-11-28], is four months long. The v1 set had only 9 tasks.
 
 - **T and an accepted risk:** T is after the June 2026 cutoff of the Claude 5.5 models that OrgBench tests. The ingest and hydrate models above were released up to 2026-10-26, after T, so their training data can hold Zulip activity after T. The risk is accepted for v2 ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-11-28).
 - **Repositories:** the same 8 repositories at their last commit up to T, with the same counts of issues and pull requests. The pins of `zulip-mobile`, `python-zulip-api` and `zulip-architecture` did not change.

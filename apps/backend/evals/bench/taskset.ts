@@ -1930,9 +1930,7 @@ export async function orgbenchTasks(argv: string[]): Promise<number> {
     return await run(stepValues, await loadTwin(values.twin ?? DEFAULT_TWIN))
   } catch (error) {
     if (!(error instanceof SetupError)) throw error
-    process.stderr.write(
-      `${error.message} See packages/orgbench/RUNNER.md.\n`,
-    )
+    process.stderr.write(`${error.message} See packages/orgbench/RUNNER.md.\n`)
     return 2
   }
 }

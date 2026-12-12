@@ -27,7 +27,7 @@ We made OrgBench to measure if a context tool helps a coding agent with question
 | --- | --- | --- | --- |
 | `flink-v1` | 2026-09-15 | 7,767 Jira issues, 807 wiki pages, 4,724 mails, 5,254 GitHub issues and pull requests | 39 / 10 |
 | `gitlab-v1` | 2026-10-15 | 1,338 issues and epics, 638 handbook pages, 1,473 merge requests | 32 / 7 |
-| `zulip-v2` | 2026-08-01 | 13,094 GitHub issues and pull requests, and 292 files of chat topics | 28 / 30 |
+| `zulip-v2` | 2026-08-01 | 13,094 GitHub issues and pull requests, and 292 files of chat topics | 27 / 30 |
 
 - **The store** holds the JSON of each vendor API: GitHub, Jira, Confluence and the mailing list archive. The arm `tools` reads it. Zulip has no store: we kept only the Markdown.
 - **The context tree** holds the same records as Markdown. The arms `b1plus` and `oracle` read it, and it is the repository that ctxpipe ingests for the arm `ctx`.
@@ -39,6 +39,8 @@ We made OrgBench to measure if a context tool helps a coding agent with question
 A third split, `sealed`, is private. The files `dataset.json` name each sealed task only by a hash. We use it to find out if the public tasks leaked into a model.
 
 **People.** The Flink and GitLab records hold the public names and logins of people, and the mail addresses that they posted in public. The Zulip records have pseudonyms (`person-0138`) in place of names.
+
+**Masked keys.** 48 public records (66 files) held a value with the shape of a key: an S3 key pair, cloud key ids, API keys, test tokens, and signed links to images that are no longer valid. The archives have a marker, `[REDACTED:…]`, in place of each value, so that this release does not spread a key that a person posted by mistake. No such record is gold of a task. The published results come from runs on the records with no mask.
 
 ## Collection
 
@@ -66,9 +68,11 @@ Do not use the data to make profiles of the people in it, or to contact them.
 
 ## Distribution
 
-The archives are assets of a GitHub release. The text of each record belongs to the person who wrote it, and the terms of its source apply: the Apache Software Foundation, GitHub, GitLab and Zulip. Our own part (the tasks, the claims and the reference answers) has the [MIT license](../../LICENSE).
+The archives are assets of a GitHub release. The text of each record belongs to the person who wrote it, and the terms of its source apply: the Apache Software Foundation, GitHub, GitLab and Zulip. The archives hold no file, diff or patch of the `ee/` folder of GitLab. 12 review comments on files of that folder quote some lines of code.
 
-To ask for the removal of a record, [open an issue](https://github.com/ctxpipe-ai/ctxpipe/issues/new) or write to hello@ctxpipe.ai. We then make a new release with no such record.
+Our own part (the tasks, the claims and the reference answers) has the [MIT license](../../LICENSE).
+
+To ask for the removal of a record, [open an issue](https://github.com/ctxpipe-ai/ctxpipe/issues/new). We then make a new release with no such record.
 
 ## Maintenance
 

@@ -21,6 +21,8 @@ The score of a run is from 0 to 1. Half of it is the share of the needed records
 | 26 | Flink, holdout (10) | 0.793 | 0.581 | +0.212 [+0.135, +0.297] | [step-26](receipts/step-26.json) |
 | 25 + 26 | Both holdouts (17) | 0.763 | 0.621 | +0.142 [+0.069, +0.215] | |
 
+- **Read the holdout rows first.** We used the dev tasks while we worked on ctxpipe. The holdout tasks ran only at the end.
+- **Step 22** compared two builds of ctxpipe. The table shows the candidate build (`ctx:c1` in the receipts). The earlier build (`ctx:kept`) scored 0.666. Each other step ran one build, `ctx:kept`.
 - **Step 21** ([receipts](receipts/step-21.json)) compared two builds of ctxpipe on the Zulip tasks. Step 22 is the same comparison after fixes of the bench.
 - **Step 27** ([receipts](receipts/step-27.json)) ran the Flink dev tasks with the hosted Rovo MCP server of Atlassian in place of the open-source Atlassian server. Its score is 0.581. The difference to the open-source server is −0.013 [−0.055, +0.027].
 - With the checkout and no context tool, the score is about 0.05.
@@ -33,8 +35,8 @@ You need:
 
 - a clone of this repository, with Node 24.2 or newer and `pnpm`
 - [`uv`](https://docs.astral.sh/uv/)
-- Docker, with access to your home folder
-- an [OpenRouter](https://openrouter.ai) key. Its account must hold your own Anthropic key (BYOK): the runner makes a run with another Claude route invalid.
+- Docker with the Compose plugin, with access to your home folder
+- the model keys of one of the two routes below
 
 1. Install the package:
 
@@ -48,15 +50,29 @@ You need:
    pnpm --filter @ctxpipe/orgbench orgbench fetch flink-v1
    ```
 
-3. Set the model values. The judge models other than Claude go only to the providers of the list.
+3. Set the model keys. Use one route, not both.
+
+   **OpenRouter.** This is the route of the published results. The OpenRouter account must hold your own Anthropic key (BYOK). A run with another Claude route is not valid.
 
    ```sh
    export ANTHROPIC_BASE_URL=https://openrouter.ai/api
    export ANTHROPIC_AUTH_TOKEN=…   # your OpenRouter key
+   ```
+
+   **A direct Anthropic key.** The agent and the Claude judge use the API of Anthropic. The other two judges (GPT and Gemini) still need an OpenRouter key.
+
+   ```sh
+   export ANTHROPIC_API_KEY=…      # your Anthropic key
+   export OPENROUTER_API_KEY=…     # for the two other judges
+   ```
+
+   For both routes, name the OpenRouter providers that those two judges can use:
+
+   ```sh
    export MODEL_PROVIDER_ALLOWLIST=azure,google-vertex
    ```
 
-4. Run one task. It costs about $0.20, and the run stops before the cap.
+4. Run one task. It costs about $0.20. A gateway container holds the model key, and it stops the agent at $1.
 
    ```sh
    pnpm --filter @ctxpipe/orgbench orgbench run --twin flink-v1 --arms tools --models sonnet \
