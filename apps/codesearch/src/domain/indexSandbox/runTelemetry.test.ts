@@ -203,7 +203,7 @@ describe("emitRunReport", () => {
 })
 
 describe("recordTaskStart", () => {
-  // The task times of three real starts of the codesearch image on Managed
+  // The task times of two real starts of the codesearch image on Managed
   // Instances (the self-host sandbox account, 2026-12-11), as DescribeTasks
   // gives them.
   const at = (time: string) => new Date(`2026-12-11T${time}+11:00`)
@@ -220,12 +220,6 @@ describe("recordTaskStart", () => {
       pullStoppedAt: at("20:37:52.863"),
       startedAt: at("20:38:40.295"),
     },
-    newInstance: {
-      createdAt: at("20:56:55.342"),
-      pullStartedAt: at("20:57:22.941"),
-      pullStoppedAt: at("20:58:13.017"),
-      startedAt: at("20:59:01.481"),
-    },
   }
 
   /** Records the start of `task` under a run span, as the broker does. */
@@ -238,29 +232,20 @@ describe("recordTaskStart", () => {
     return { start, attributes: exporter.getFinishedSpans()[0]?.attributes }
   }
 
-  it("gives the run span the start time and the pull time, and warm when the image was on the instance", () => {
-    const { start, attributes } = recordUnderRun(starts.warm)
-    expect(start).toEqual({ startMs: 27_037, pullMs: 170, startKind: "warm" })
-    expect(attributes).toEqual({
-      "index.sandbox.start_ms": 27_037,
-      "index.sandbox.pull_ms": 170,
-      "index.sandbox.start_kind": "warm",
-    })
-  })
-
   // ECS names no new instance in DescribeTasks, so "cold" is a pull of 5 s
-  // or more: a new instance, or a new image on an instance that is up.
-  it("gives cold to a new instance and to the first pull of an image", () => {
-    expect(recordUnderRun(starts.newInstance).start).toEqual({
-      startMs: 126_139,
-      pullMs: 50_076,
-      startKind: "cold",
-    })
-    exporter.reset()
-    expect(recordUnderRun(starts.firstPull).start).toEqual({
+  // or more: also the first pull of a new image on an instance that is up.
+  // indexRun.test.ts has the warm start and the new instance.
+  it("gives cold to the first pull of an image on an instance that is up", () => {
+    const { start, attributes } = recordUnderRun(starts.firstPull)
+    expect(start).toEqual({
       startMs: 98_741,
       pullMs: 41_842,
       startKind: "cold",
+    })
+    expect(attributes).toEqual({
+      "index.sandbox.start_ms": 98_741,
+      "index.sandbox.pull_ms": 41_842,
+      "index.sandbox.start_kind": "cold",
     })
   })
 
