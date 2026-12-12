@@ -11,6 +11,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tanstack/ai": "^1.8.0",
+    "@tanstack/ai-anthropic": "^1.2.1",
+    "@tanstack/ai-openrouter": "^1.1.2",
     "yaml": "^2.8.2",
     "zod": "^4.6.7"
   },

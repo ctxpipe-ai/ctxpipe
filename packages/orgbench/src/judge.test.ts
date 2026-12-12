@@ -17,6 +17,7 @@ import {
 import { z } from "zod"
 
 import { judgeClaims } from "./judge.ts"
+import { anthropicAnswer, openRouterAnswer } from "./model-host.fixture.ts"
 import { openRouterJudge } from "./openrouter.ts"
 import { loadTwin } from "./twin.ts"
 
@@ -44,7 +45,11 @@ const BYOK = {
   usage: {
     cost: 0.001,
     is_byok: true,
-    cost_details: { upstream_inference_cost: 0.01 },
+    cost_details: {
+      upstream_inference_cost: 0.01,
+      upstream_inference_prompt_cost: 0.006,
+      upstream_inference_completions_cost: 0.004,
+    },
   },
 }
 
@@ -73,12 +78,12 @@ describe("the claims rubric of the judge panel", () => {
         claim: index + 1,
         support: value,
       }))
-      return HttpResponse.json({
-        choices: [{ message: { content: JSON.stringify({ claims }) } }],
-        ...(body.model.startsWith("anthropic/")
+      return openRouterAnswer(
+        JSON.stringify({ claims }),
+        body.model.startsWith("anthropic/")
           ? claudeRoute
-          : { usage: { cost: 0.001 } }),
-      })
+          : { usage: { cost: 0.001 } },
+      )
     }),
   )
   beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
@@ -265,18 +270,9 @@ describe("the claims rubric of the judge panel", () => {
             key: request.headers.get("x-api-key"),
             body: (await request.json()) as Record<string, unknown>,
           })
-          return HttpResponse.json({
-            content: [
-              { type: "thinking", thinking: "" },
-              {
-                type: "text",
-                text: JSON.stringify({
-                  claims: [{ claim: 1, support: "full" }],
-                }),
-              },
-            ],
-            usage: { input_tokens: 1000, output_tokens: 100 },
-          })
+          return anthropicAnswer(
+            JSON.stringify({ claims: [{ claim: 1, support: "full" }] }),
+          )
         },
       ),
     )
@@ -294,10 +290,12 @@ describe("the claims rubric of the judge panel", () => {
     expect(asked).toHaveLength(1)
     expect(asked[0]?.key).toBe("direct-key")
     expect(asked[0]?.body.model).toBe("claude-sonnet-5-5")
-    // The structured outputs of Anthropic refuse `minimum` and `maximum`.
-    expect(JSON.stringify(asked[0]?.body.output_config)).not.toMatch(
-      /minimum|maximum|\$schema/,
-    )
+    // Structured outputs, and no forced tool: Sonnet 5.5 refuses one. They
+    // also refuse `minimum` and `maximum` as a key of the schema.
+    expect(asked[0]?.body).not.toHaveProperty("tool_choice")
+    const format = JSON.stringify(asked[0]?.body.output_config)
+    expect(format).toContain('{"format":{"type":"json_schema"')
+    expect(format).not.toMatch(/"(minimum|maximum|\$schema)"/)
   })
 
   it("counts no spend for a refused call, and the reserve for an answer with no cost", async () => {

@@ -28,7 +28,7 @@ KEYS = re.compile(
     # A signed link to an image of GitHub, and each other JWT.
     r"|\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"
-    r"|(?<=://)[^\s/:@\"'<>`\\]*:[^\s/@\"'<>`\\]+(?=@)"
+    r"|(?<=://)[^\s/:@\"'<>`\\]*:[^\s/\"'<>`\\]+(?=@)"
     # An S3 key pair (20 and 40 characters), and an API key of Zulip (32).
     r"|(?P<keep>(?i:access|secret)[._-]?(?i:access[._-]?)?(?i:key)[\"'\s:=\\]{1,8}|(?i:api[_ -]?key)[\"'\s:=\\]{1,6})"
     r"(?:[A-Za-z0-9/+]{40}|[A-Za-z0-9]{32}|[A-Za-z0-9]{20})(?![A-Za-z0-9/+])",

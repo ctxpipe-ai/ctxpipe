@@ -14,8 +14,6 @@ import { loadTwin } from "./twin.ts"
  */
 
 const BENCH = new URL("../runner/", import.meta.url).pathname
-/** The committed task sets: v1 (frozen) and v2. */
-const TWINS = ["zulip-v2"]
 type Manifest = {
   tasks: Array<
     | { id: string; family: string; split: "sealed"; sha256: string }
@@ -229,7 +227,8 @@ describe("the verifier of an OrgBench task", () => {
   })
 })
 
-describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
+describe("the committed Zulip task set", () => {
+  const twin = "zulip-v2"
   const TASKS = join(BENCH, "../tasks", twin)
   const manifest = manifestOf(twin)
   const published = publishedOf(twin)
@@ -248,25 +247,21 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
     }
   })
 
-  if (twin === "zulip-v2")
-    it("keeps the dev tasks that the review of 2026-12-01 moved in the holdout", async () => {
-      const splits = new Map(published.map((task) => [task.id, task.split]))
-      const { holdoutMoves } = await loadTwin("zulip-v2")
-      expect(holdoutMoves).toHaveLength(12)
-      for (const id of holdoutMoves) expect(splits.get(id)).toBe("holdout")
-    })
+  it("keeps the dev tasks that the review of 2026-12-01 moved in the holdout", async () => {
+    const splits = new Map(published.map((task) => [task.id, task.split]))
+    const { holdoutMoves } = await loadTwin("zulip-v2")
+    expect(holdoutMoves).toHaveLength(12)
+    for (const id of holdoutMoves) expect(splits.get(id)).toBe("holdout")
+  })
 
   const canonical = readFileSync(join(BENCH, "grade.py"), "utf8")
   it.each(published.map((task) => [task.id, task] as const))(
     "%s",
     (_id, task) => {
       const dir = join(TASKS, task.path)
-      // A frozen set keeps the verifier of its build; the newest set has
-      // the verifier of the checkout.
-      if (twin === TWINS.at(-1))
-        expect(readFileSync(join(dir, "tests", "grade.py"), "utf8")).toBe(
-          canonical,
-        )
+      expect(readFileSync(join(dir, "tests", "grade.py"), "utf8")).toBe(
+        canonical,
+      )
       // The task.toml as run.py reads it (tomllib).
       const toml = JSON.parse(
         execFileSync(
@@ -357,19 +352,23 @@ describe("the image of an OrgBench task", () => {
     const { claudeCodeVersion } = JSON.parse(
       readFileSync(join(bench, "arms.json"), "utf8"),
     )
-    for (const twin of TWINS) {
-      for (const task of readdirSync(join(bench, "../tasks", twin), {
-        withFileTypes: true,
-      })) {
-        if (!task.isDirectory()) continue
-        const dockerfile = readFileSync(
-          join(bench, "../tasks", twin, task.name, "environment", "Dockerfile"),
-          "utf8",
-        )
-        expect(dockerfile).toContain(
-          `bootstrap.sh | bash -s -- ${claudeCodeVersion} `,
-        )
-      }
+    for (const task of readdirSync(join(bench, "../tasks/zulip-v2"), {
+      withFileTypes: true,
+    })) {
+      if (!task.isDirectory()) continue
+      const dockerfile = readFileSync(
+        join(
+          bench,
+          "../tasks/zulip-v2",
+          task.name,
+          "environment",
+          "Dockerfile",
+        ),
+        "utf8",
+      )
+      expect(dockerfile).toContain(
+        `bootstrap.sh | bash -s -- ${claudeCodeVersion} `,
+      )
     }
   })
 })

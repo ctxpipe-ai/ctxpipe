@@ -1,8 +1,9 @@
-import { HttpResponse, http } from "msw"
+import { http } from "msw"
 import { setupServer } from "msw/node"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { judgeClaims } from "./judge.ts"
+import { openRouterAnswer } from "./model-host.fixture.ts"
 import { openRouterJudge } from "./openrouter.ts"
 import { scrub } from "./scrub.ts"
 import { loadTwin } from "./twin.ts"
@@ -52,16 +53,9 @@ describe("a judge call", () => {
       "https://openrouter.ai/api/v1/chat/completions",
       async ({ request }) => {
         bodies.push(await request.text())
-        return HttpResponse.json({
+        return openRouterAnswer('{"claims":[{"claim":1,"support":"full"}]}', {
           provider: "Anthropic",
           usage: { cost: 0.001, is_byok: true },
-          choices: [
-            {
-              message: {
-                content: '{"claims":[{"claim":1,"support":"full"}]}',
-              },
-            },
-          ],
         })
       },
     ),
