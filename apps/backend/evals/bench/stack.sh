@@ -21,7 +21,7 @@
 #   stack.sh spent TWIN               print the spend in USD of each hydrate of TWIN
 #   stack.sh ingested TWIN            print `all` when the stack holds TWIN for the projection of this
 #                                     checkout, else the spend in USD of the attempts on its volumes
-#   stack.sh down                   stop the backend and the stores; the volumes stay
+#   stack.sh down                     stop the backend and the stores; the volumes stay
 #
 # The keys come from the login keychain, or on a host with no keychain (Linux)
 # from files of mode 0600 in ~/.config/orgbench. They go only to the process that

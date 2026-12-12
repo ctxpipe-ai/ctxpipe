@@ -51,7 +51,7 @@ This section runs the published tasks. You need:
 
 - a clone of this repository, with Node 24.2 or newer and `pnpm`
 - [`uv`](https://docs.astral.sh/uv/)
-- Docker with the Compose plugin, with access to your home folder
+- Docker with the Compose and Buildx plugins, with access to your home folder
 - the model keys of one of the two routes below
 
 1. Install the package:
