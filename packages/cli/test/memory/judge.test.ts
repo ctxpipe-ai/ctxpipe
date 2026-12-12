@@ -18,11 +18,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { observeCapture } from "../../src/memory/capture.js"
 import {
+  judgeCueReasons,
   judgeFailures,
-  judgeRoute,
   launchFlagsSetProvider,
   personMessages,
   quoteIsOwn,
+  runCall,
   runJudge,
 } from "../../src/memory/judge.js"
 
@@ -127,14 +128,16 @@ describe("memory/judge quote", () => {
 
 describe("memory/judge launch flags", () => {
   it("finds a --settings flag that can change the provider route", () => {
-    expect(launchFlagsSetProvider('claude --settings {"fastMode":false}')).toBe(
-      false,
-    )
-    expect(launchFlagsSetProvider('claude --settings {"env":{"A":"1"}}')).toBe(
+    expect(
+      launchFlagsSetProvider("claude", 'claude --settings {"fastMode":false}'),
+    ).toBe(false)
+    expect(
+      launchFlagsSetProvider("claude", 'claude --settings {"env":{"A":"1"}}'),
+    ).toBe(true)
+    expect(launchFlagsSetProvider("claude", "claude --settings ./s.json")).toBe(
       true,
     )
-    expect(launchFlagsSetProvider("claude --settings ./s.json")).toBe(true)
-    expect(launchFlagsSetProvider("claude --model opus")).toBe(false)
+    expect(launchFlagsSetProvider("claude", "claude --model opus")).toBe(false)
   })
 })
 
@@ -166,13 +169,45 @@ node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({result:fs.r
 `,
   )
   chmodSync(join(bin, "claude"), 0o755)
-  // A fake Claude Code process: it runs the command after "--" as its child,
-  // and its own flags stand for the launch flags of the host.
-  mkdirSync(join(root, "host"))
+  // The fake Codex CLI: it logs each call with its model file, and writes the
+  // answer file to the file of `--output-last-message`, as `codex exec` does.
   writeFileSync(
-    join(root, "host", "claude"),
-    `while [ "$1" != -- ]; do shift; done\nshift\n"$@"\n`,
+    join(bin, "codex"),
+    `#!/bin/sh
+if [ "$1" = --version ]; then v=$(cat "${root}/codex-version"); [ "$v" = fail ] && exit 1; echo "codex-cli $v"; exit 0; fi
+cat >> "${calls}"
+printf '\n--- %s\n' "$*" >> "${calls}"
+out=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output-last-message) out="$2" ;;
+    model_catalog_json=*) cat "$(printf %s "$1" | cut -d'"' -f2)" >> "${calls}" ;;
+  esac
+  shift
+done
+code=$(cat "${exit}")
+if [ "$code" != 0 ]; then echo boom >&2; exit "$code"; fi
+cat "${answer}" > "$out"
+`,
   )
+  chmodSync(join(bin, "codex"), 0o755)
+  writeFileSync(join(root, "codex-version"), "0.174.0")
+  // A fake host process (Claude Code or Codex): it runs the command after
+  // "--" as its child, and its own flags stand for the launch flags of the host.
+  mkdirSync(join(root, "host"))
+  for (const host of ["claude", "codex"]) {
+    writeFileSync(
+      join(root, "host", host),
+      `while [ "$1" != -- ]; do shift; done\nshift\n"$@"\n`,
+    )
+  }
+  const codexHome = join(root, "codex-home")
+  mkdirSync(codexHome)
+  writeFileSync(
+    join(codexHome, "auth.json"),
+    line({ auth_mode: "chatgpt", tokens: { account_id: "acct-1" } }),
+  )
+  vi.stubEnv("CODEX_HOME", codexHome)
   const config = join(root, "config")
   mkdirSync(config)
   writeFileSync(
@@ -190,7 +225,7 @@ node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({result:fs.r
   vi.stubEnv("ANTHROPIC_API_KEY", "")
   vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "")
   const transcript = join(root, "session.jsonl")
-  return { root, repo, calls, answer, exit, transcript, config }
+  return { root, repo, calls, answer, exit, transcript, config, codexHome }
 }
 
 /** Run the prompt hook of the built CLI under the fake Claude Code process, and return its result. */
@@ -205,13 +240,14 @@ function observeUnderHost(
     ...["memory", "capture", "observe", "--host", "claude"],
     ...["--event", "UserPromptSubmit"],
   ],
+  host: "claude" | "codex" = "claude",
 ): Record<string, unknown> {
   // An idle transcript: a judge that the hook starts ends at once, and no
   // judge process waits after the test.
   if (typeof payload.transcript_path === "string") idle(payload.transcript_path)
   const run = spawnSync(
     "sh",
-    [join(t.root, "host", "claude"), ...hostFlags, "--", ...entry],
+    [join(t.root, "host", host), ...hostFlags, "--", ...entry],
     {
       cwd: t.repo,
       input: line(payload),
@@ -368,12 +404,13 @@ describe("memory/judge run", () => {
       cwd: t.repo,
     }
     const cues = { wrote: true, judge: false }
-    // Another host, Codex included, or no transcript.
-    expect(judgeRoute("codex", payload, t.repo)).toBeNull()
-    expect(judgeRoute("cursor", payload, t.repo)).toBeNull()
+    // memory doctor names the reason of the latest fallback.
+    const reason = () => judgeCueReasons(t.repo).at(-1)?.reason
+    // No transcript.
     expect(
       observeUnderHost(t, { ...payload, transcript_path: undefined }),
     ).toEqual(cues)
+    expect(reason()).toBe("the hook payload names no transcript file")
     // A launch flag that names a settings file, or sets a provider key.
     expect(
       observeUnderHost(
@@ -386,6 +423,9 @@ describe("memory/judge run", () => {
         ["--settings", "./s.json"],
       ),
     ).toEqual(cues)
+    expect(reason()).toBe(
+      "a launch flag of claude can change the provider route",
+    )
     expect(
       observeUnderHost(
         t,
@@ -429,6 +469,9 @@ describe("memory/judge run", () => {
         prompt: "From now on, never use the proxy.",
       }),
     ).toEqual(cues)
+    expect(reason()).toBe(
+      `${join(sub, ".claude", "settings.json")} can set a provider key`,
+    )
     // A project settings file with a provider key.
     mkdirSync(join(t.repo, ".claude"))
     writeFileSync(
@@ -449,9 +492,16 @@ describe("memory/judge run", () => {
         prompt: "From now on, never use the tunnel.",
       }),
     ).toEqual(cues)
+    expect(reason()).toBe(
+      "Claude Code has a login and an ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, so the judge cannot tell which one the session uses",
+    )
     vi.stubEnv("ANTHROPIC_API_KEY", "")
     // A login with no account.
     writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
+    // A prompt that goes to the judge again clears the reason of its session.
+    const count = judgeCueReasons(t.repo).length
+    expect(observeUnderHost(t, payload).judge).toBe(true)
+    expect(judgeCueReasons(t.repo)).toHaveLength(count - 1)
     // Another login token for a resumed prompt stops the judge of the old token.
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
     expect(observeUnderHost(t, { ...payload, session_id: "s-10" }).judge).toBe(
@@ -478,6 +528,9 @@ describe("memory/judge run", () => {
         prompt: "From now on, never use the mirror.",
       }),
     ).toEqual(cues)
+    expect(reason()).toBe(
+      "the Claude Code login has no account that the judge can read",
+    )
   })
 
   it("judges an idle session once, keeps only rules whose quote is the person's own, and records nothing twice", async () => {
@@ -519,6 +572,7 @@ describe("memory/judge run", () => {
       ].join("\n"),
     )
     await runJudge({
+      host: "claude",
       sessionId: "s-1",
       transcript: t.transcript,
       cwd: t.repo,
@@ -557,6 +611,7 @@ describe("memory/judge run", () => {
 
     // The same session again: no new message, so no call.
     await runJudge({
+      host: "claude",
       sessionId: "s-1",
       transcript: t.transcript,
       cwd: t.repo,
@@ -575,6 +630,7 @@ describe("memory/judge run", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "Date"] })
     try {
       const run = runJudge({
+        host: "claude",
         sessionId: "s-2",
         transcript: t.transcript,
         cwd: t.repo,
@@ -602,6 +658,7 @@ describe("memory/judge run", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "Date"] })
     try {
       const run = runJudge({
+        host: "claude",
         sessionId: "s-12",
         transcript: t.transcript,
         cwd: t.repo,
@@ -640,7 +697,12 @@ describe("memory/judge run", () => {
         line({ id: "m3", class: "none", quote: "", rule: "" }),
       ].join("\n"),
     )
-    await runJudge({ sessionId: "s-5", transcript: t.transcript, cwd: t.repo })
+    await runJudge({
+      host: "claude",
+      sessionId: "s-5",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
     expect(candidates(t.repo).map((c) => c.rule)).toEqual([
       "No deploys on Fridays.",
     ])
@@ -657,7 +719,12 @@ describe("memory/judge run", () => {
         line({ id: "m2", class: "none", quote: "", rule: "" }),
       ].join("\n"),
     )
-    await runJudge({ sessionId: "s-5", transcript: t.transcript, cwd: t.repo })
+    await runJudge({
+      host: "claude",
+      sessionId: "s-5",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
     expect(readFileSync(t.calls, "utf8")).toContain(
       '"id":"m2","prevAgent":"","text":"Last one."',
     )
@@ -674,7 +741,12 @@ describe("memory/judge run", () => {
       join(t.root, "bin", "claude"),
       `#!/bin/sh\ncat >/dev/null\necho '{"env":{"FOO":"2"}}' > "${t.config}/settings.json"\necho '{"result":"","total_cost_usd":0}'\n`,
     )
-    await runJudge({ sessionId: "s-7", transcript: t.transcript, cwd: t.repo })
+    await runJudge({
+      host: "claude",
+      sessionId: "s-7",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
     expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
       "the provider route of the host login changed or is missing",
     ])
@@ -692,7 +764,12 @@ describe("memory/judge run", () => {
     mkdirSync(judgeDir, { recursive: true })
     const key = createHash("sha256").update("s-8").digest("hex").slice(0, 16)
     writeFileSync(join(judgeDir, `${key}.route`), "another-route")
-    await runJudge({ sessionId: "s-8", transcript: t.transcript, cwd: t.repo })
+    await runJudge({
+      host: "claude",
+      sessionId: "s-8",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
     expect(existsSync(t.calls)).toBe(false)
     expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
       "the provider route of the host login changed or is missing",
@@ -749,7 +826,12 @@ describe("memory/judge run", () => {
     const key = createHash("sha256").update("s-14").digest("hex").slice(0, 16)
     // The route starts at line 2, after the old task and the old reply.
     writeFileSync(join(dir, `${key}.json`), line({ judged: 1, firstLine: 2 }))
-    await runJudge({ sessionId: "s-14", transcript: t.transcript, cwd: t.repo })
+    await runJudge({
+      host: "claude",
+      sessionId: "s-14",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
     const log = readFileSync(t.calls, "utf8")
     expect(log).toContain('Session task: "Fix the build."')
     expect(log).not.toContain("The old private task.")
@@ -810,6 +892,7 @@ describe("memory/judge run", () => {
     idle(t.transcript)
     writeFileSync(t.exit, "1")
     await runJudge({
+      host: "claude",
       sessionId: "s-3",
       transcript: t.transcript,
       cwd: t.repo,
@@ -826,7 +909,12 @@ describe("memory/judge run", () => {
     const other = join(t.root, "other.jsonl")
     writeFileSync(other, claudeTranscript([user("Fix the docs.")]))
     idle(other)
-    await runJudge({ sessionId: "s-11", transcript: other, cwd: t.repo })
+    await runJudge({
+      host: "claude",
+      sessionId: "s-11",
+      transcript: other,
+      cwd: t.repo,
+    })
     expect(judgeFailures(t.repo)).toHaveLength(1)
   })
 
@@ -865,5 +953,495 @@ describe("memory/judge run", () => {
         },
       ),
     ).toBe("?? .ai/memory/events/.gitkeep\n")
+  })
+})
+
+/** A Codex rollout: the session meta line, then the given items. */
+function codexTranscript(provider: string, items: unknown[]): string {
+  return [
+    { type: "session_meta", payload: { id: "c-1", model_provider: provider } },
+    ...items,
+  ]
+    .map(line)
+    .join("\n")
+}
+const codexItem = (type: "UserMessage" | "AgentMessage", text: string) => ({
+  type: "event_msg",
+  payload: {
+    type: "item_completed",
+    item: {
+      type,
+      content: [{ type: type === "UserMessage" ? "text" : "Text", text }],
+    },
+  },
+})
+const codexEntry = [
+  process.execPath,
+  BIN,
+  ...["memory", "capture", "observe", "--host", "codex"],
+  ...["--event", "UserPromptSubmit"],
+]
+
+/** True when the process `pid` ends in 5 seconds. */
+async function endsSoon(pid: number): Promise<boolean> {
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return true
+    }
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  return false
+}
+
+describe("memory/judge Codex", () => {
+  beforeEach(() => {
+    vi.unstubAllEnvs()
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("takes the person's messages of a Codex rollout, each with the agent's text before it", () => {
+    const raw = codexTranscript("openai", [
+      {
+        type: "response_item",
+        payload: {
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: "# AGENTS.md instructions" }],
+        },
+      },
+      codexItem("UserMessage", "Fix the flaky upload test."),
+      codexItem("AgentMessage", "Should I add a retry with a sleep?"),
+      codexItem("UserMessage", "No. We never use sleep retries here."),
+    ])
+    expect(personMessages(raw)).toEqual([
+      {
+        text: "Fix the flaky upload test.",
+        prevAgent: "",
+        line: 2,
+        replyLine: -1,
+      },
+      {
+        text: "No. We never use sleep retries here.",
+        prevAgent: "Should I add a retry with a sleep?",
+        line: 4,
+        replyLine: 3,
+      },
+    ])
+  })
+
+  it("finds a Codex launch flag that can change the provider route", () => {
+    expect(launchFlagsSetProvider("codex", "codex -p work")).toBe(true)
+    expect(launchFlagsSetProvider("codex", "codex --oss")).toBe(true)
+    expect(
+      launchFlagsSetProvider("codex", "codex -copenai_base_url=https://x"),
+    ).toBe(true)
+    expect(launchFlagsSetProvider("codex", "codex -pwork")).toBe(true)
+    expect(
+      launchFlagsSetProvider("codex", "codex -c model_provider=azure"),
+    ).toBe(true)
+    expect(
+      launchFlagsSetProvider(
+        "codex",
+        "codex --config model_providers.openai.base_url=x",
+      ),
+    ).toBe(true)
+    expect(
+      launchFlagsSetProvider("codex", 'codex -c model_reasoning_effort="high"'),
+    ).toBe(false)
+  })
+
+  it("starts a detached judge from the prompt hook of Codex, with a tool-free call, and the candidate goes to the Codex user instructions", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      codexTranscript("openai", [
+        codexItem("AgentMessage", "Should I ask before each commit?"),
+        codexItem("UserMessage", "You never need to ask me before a commit."),
+      ]),
+    )
+    writeFileSync(
+      t.answer,
+      line({
+        id: "m1",
+        class: "personal",
+        quote: "You never need to ask me before a commit",
+        rule: "Commit without asking.",
+      }),
+    )
+    expect(
+      observeUnderHost(
+        t,
+        {
+          prompt: "You never need to ask me before a commit.",
+          session_id: "c-1",
+          transcript_path: t.transcript,
+          cwd: t.repo,
+        },
+        ["-c", 'model_reasoning_effort="high"'],
+        codexEntry,
+        "codex",
+      ),
+    ).toEqual({ wrote: false, judge: true })
+    for (let i = 0; i < 50 && candidates(t.repo).length === 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    expect(
+      candidates(t.repo).map((c) => [
+        c.kind,
+        c.rule,
+        c.destination,
+        c.sourceHost,
+      ]),
+    ).toEqual([
+      [
+        "personal",
+        "Commit without asking.",
+        `${t.codexHome}/AGENTS.md`,
+        "codex",
+      ],
+    ])
+    const calls = readFileSync(t.calls, "utf8")
+    // The call loads no user config, rules or saved session; its model entry
+    // has no shell and holds the judge prompt; the other tools are off.
+    for (const flag of [
+      "exec --ephemeral --ignore-user-config --ignore-rules",
+      "--sandbox read-only",
+      "--model gpt-6-luna",
+      '-c approval_policy="never"',
+      '-c web_search="disabled"',
+      "-c tools.experimental_request_user_input={enabled=false}",
+      "--disable shell_tool --disable view_image --disable goals --disable multi_agent --disable apps --disable plugins",
+    ]) {
+      expect(calls).toContain(flag)
+    }
+    expect(calls).toContain('"shell_type":"disabled","tool_mode":"direct"')
+    expect(calls).toContain("You review the messages of a person")
+    // The first prompt on a route sends no agent reply from before it.
+    expect(calls).toContain(
+      '"id":"m1","prevAgent":"","text":"You never need to ask me before a commit."',
+    )
+  })
+
+  it("uses the cues when the judge cannot show that a Codex session is on the built-in provider of its login", () => {
+    const t = setup()
+    const cues = { wrote: true, judge: false }
+    let n = 0
+    const observe = (flags: string[] = []) => {
+      n += 1
+      return observeUnderHost(
+        t,
+        {
+          prompt: `From now on, never use the shared runner ${n}.`,
+          session_id: `c-${n}`,
+          transcript_path: t.transcript,
+          cwd: t.repo,
+        },
+        flags,
+        codexEntry,
+        "codex",
+      )
+    }
+    writeFileSync(t.transcript, codexTranscript("openai", []))
+    expect(observe().judge).toBe(true)
+    // A launch flag that selects a profile or sets a provider key.
+    expect(observe(["-p", "work"])).toEqual(cues)
+    expect(observe(["-c", "model_provider=azure"])).toEqual(cues)
+    // A session on another provider: with no table of it in the user config,
+    // with a key that is not a route key, or with a value on more lines.
+    writeFileSync(t.transcript, codexTranscript("azure", []))
+    expect(observe()).toEqual(cues)
+    for (const table of [
+      'base_url = "https://a.example"\nmodel_catalog_url = "https://b.example"',
+      'base_url = "https://a.example"\nenv_http_headers = {\n  A = "B" }',
+      // A value that can hold a secret would go on the command line.
+      'base_url = "https://a.example"\nhttp_headers = { Authorization = "Bearer s" }',
+      'base_url = "https://a.example/v1?api-key=s"',
+      'base_url = "https://a.example/v1\\u003Fapi-key=s"',
+      // A variable name that the route hash could not read.
+      "env_key = 'AZURE_KEY'",
+      'env_http_headers = { X-Team = "TEAM" }',
+    ]) {
+      writeFileSync(
+        join(t.codexHome, "config.toml"),
+        `[model_providers.azure]\n${table}\n`,
+      )
+      expect(observe()).toEqual(cues)
+    }
+    writeFileSync(join(t.codexHome, "config.toml"), "")
+    writeFileSync(t.transcript, codexTranscript("openai", []))
+    // A provider key in the user config, or in the project config. A table
+    // of a profile, or of another provider, applies only when it is selected.
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      'openai_base_url = "https://proxy.example"\n',
+    )
+    expect(observe()).toEqual(cues)
+    // An override of the built-in provider, in each form of TOML.
+    for (const config of [
+      '[model_providers.openai]\nbase_url = "https://proxy.example"\n',
+      '[model_providers]\nopenai = { base_url = "https://proxy.example" }\n',
+      'model_providers = { openai = { base_url = "https://proxy.example" } }\n',
+      '[model_providers."op\\u0065nai"]\nbase_url = "https://proxy.example"\n',
+      // A quoted key, a route key in a profile, and a key after an array.
+      '"openai_base_url" = "https://proxy.example"\n',
+      '[profiles.work]\nopenai_base_url = "https://proxy.example"\n',
+      'notify = [\n["a"],\n]\nprofile = "work"\n',
+    ]) {
+      writeFileSync(join(t.codexHome, "config.toml"), config)
+      expect(observe()).toEqual(cues)
+    }
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      'model = "gpt-6-sol"\n[profiles.fast]\nmodel_provider = "azure"\n[model_providers.azure]\nname = "Azure"\n',
+    )
+    expect(observe().judge).toBe(true)
+    // A Codex version whose call with no tools is not proven: memory doctor
+    // names the version, and that the judge is off until the canary passes.
+    writeFileSync(join(t.root, "codex-version"), "0.180.0")
+    expect(observe()).toEqual(cues)
+    const unproven =
+      "codex 0.180.0 is not a version with a proven call with no tools (0.172, 0.174), so the judge is off for Codex until the live canary passes on it"
+    expect(judgeCueReasons(t.repo).at(-1)?.reason).toBe(unproven)
+    const doctor = JSON.parse(
+      execFileSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+        cwd: t.repo,
+        encoding: "utf8",
+      }),
+    ) as { checks: Array<{ name: string; status: string; detail: string }> }
+    expect(doctor.checks.find((c) => c.name === "judge-route")).toMatchObject({
+      status: "warn",
+      detail: expect.stringContaining(unproven) as string,
+    })
+    // A version probe that fails.
+    writeFileSync(join(t.root, "codex-version"), "fail")
+    expect(observe()).toEqual(cues)
+    expect(judgeCueReasons(t.repo).at(-1)?.reason).toBe(
+      "`codex --version` failed or did not end in 3 seconds",
+    )
+    // A table of the session's provider with only a subtable.
+    writeFileSync(t.transcript, codexTranscript("azure", []))
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      '[model_providers.azure.env_http_headers]\nX = "V"\n',
+    )
+    writeFileSync(join(t.root, "codex-version"), "0.174.0")
+    expect(observe()).toEqual(cues)
+    writeFileSync(join(t.codexHome, "config.toml"), 'model = "gpt-6-sol"\n')
+    writeFileSync(t.transcript, codexTranscript("openai", []))
+    writeFileSync(join(t.root, "codex-version"), "0.174.0")
+    mkdirSync(join(t.repo, ".codex"))
+    writeFileSync(
+      join(t.repo, ".codex", "config.toml"),
+      'model_provider = "proxy"\n',
+    )
+    expect(observe()).toEqual(cues)
+    writeFileSync(
+      join(t.repo, ".codex", "config.toml"),
+      '"op\\u0065nai_base_url" = "https://proxy.example"\n',
+    )
+    expect(observe()).toEqual(cues)
+    writeFileSync(join(t.repo, ".codex", "config.toml"), "")
+    // A login with no account or key.
+    writeFileSync(join(t.codexHome, "auth.json"), "{}")
+    expect(observe()).toEqual(cues)
+  })
+
+  it("judges a session on another provider through its own table and model", async () => {
+    const t = setup()
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      [
+        'model_provider = "azure"',
+        "[model_providers.azure] # the team gateway",
+        'name = "Azure"',
+        'base_url = "https://example.openai.azure.com/openai"',
+        'env_key = "AZURE_OPENAI_API_KEY"',
+        "[model_providers.azure.env_http_headers]",
+        'X-Team = "AZURE_TEAM_HEADER"',
+        "[profiles.fast]",
+        'model = "small"',
+      ].join("\n"),
+    )
+    // No ChatGPT login: the provider has its own key.
+    writeFileSync(join(t.codexHome, "auth.json"), "{}")
+    writeFileSync(
+      t.transcript,
+      codexTranscript("azure", [
+        { type: "turn_context", payload: { model: "my-deployment" } },
+        codexItem("UserMessage", "We deploy only from the release branch."),
+      ]),
+    )
+    writeFileSync(
+      t.answer,
+      line({
+        id: "m1",
+        class: "repo",
+        quote: "We deploy only from the release branch",
+        rule: "Deploy only from the release branch.",
+      }),
+    )
+    expect(
+      observeUnderHost(
+        t,
+        {
+          prompt: "We deploy only from the release branch.",
+          session_id: "c-11",
+          transcript_path: t.transcript,
+          cwd: t.repo,
+        },
+        [],
+        codexEntry,
+        "codex",
+      ),
+    ).toEqual({ wrote: false, judge: true })
+    for (let i = 0; i < 50 && candidates(t.repo).length === 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    expect(candidates(t.repo).map((c) => c.rule)).toEqual([
+      "Deploy only from the release branch.",
+    ])
+    const calls = readFileSync(t.calls, "utf8")
+    for (const flag of [
+      "--model my-deployment",
+      '-c model_provider="azure"',
+      '-c model_providers.azure.name="Azure"',
+      '-c model_providers.azure.base_url="https://example.openai.azure.com/openai"',
+      '-c model_providers.azure.env_key="AZURE_OPENAI_API_KEY"',
+      '-c model_providers.azure.env_http_headers.X-Team="AZURE_TEAM_HEADER"',
+    ]) {
+      expect(calls).toContain(flag)
+    }
+    expect(calls).not.toContain("profiles")
+    expect(calls).toContain('"slug":"my-deployment"')
+    // Another key in the variable that the table names is another route: a
+    // later prompt with it stops a judge of the old key.
+    const key = createHash("sha256").update("c-11").digest("hex").slice(0, 16)
+    const route = join(
+      t.repo,
+      ".ai",
+      "memory",
+      "events",
+      "judge",
+      `${key}.route`,
+    )
+    const first = readFileSync(route, "utf8")
+    vi.stubEnv("AZURE_OPENAI_API_KEY", "another-key")
+    observeUnderHost(
+      t,
+      {
+        prompt: "Next step.",
+        session_id: "c-11",
+        transcript_path: t.transcript,
+        cwd: t.repo,
+      },
+      [],
+      codexEntry,
+      "codex",
+    )
+    expect(readFileSync(route, "utf8")).not.toBe(first)
+  })
+
+  it("makes no call with a Codex version whose call with no tools is not proven", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      codexTranscript("openai", [codexItem("UserMessage", "Fix the build.")]),
+    )
+    idle(t.transcript)
+    // The CLI changed during the session.
+    writeFileSync(join(t.root, "codex-version"), "0.180.0")
+    await runJudge({
+      host: "codex",
+      sessionId: "c-10",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
+    expect(existsSync(t.calls)).toBe(false)
+    expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
+      "codex 0.180.0 is not a version with a proven call with no tools (0.172, 0.174), so the judge is off for Codex until the live canary passes on it",
+    ])
+  })
+
+  it("records a failure of codex for memory doctor and does not throw", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      codexTranscript("openai", [codexItem("UserMessage", "Fix the build.")]),
+    )
+    idle(t.transcript)
+    writeFileSync(t.exit, "3")
+    await runJudge({
+      host: "codex",
+      sessionId: "c-9",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
+    expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
+      "codex exec failed: boom",
+    ])
+    expect(candidates(t.repo)).toEqual([])
+  })
+
+  it("ends the whole process group of the call, so a launcher cannot leave the real codex running", async () => {
+    const t = setup()
+    writeFileSync(
+      t.transcript,
+      codexTranscript("openai", [codexItem("UserMessage", "Fix the build.")]),
+    )
+    idle(t.transcript)
+    writeFileSync(
+      t.answer,
+      line({ id: "m1", class: "task", quote: "", rule: "" }),
+    )
+    // A launcher, as the npm Node wrapper: it starts the real CLI as its
+    // child, and ends. The child ignores the end of its parent and SIGTERM.
+    const pidFile = join(t.root, "child.pid")
+    writeFileSync(
+      join(t.root, "bin", "codex"),
+      `#!/bin/sh
+if [ "$1" = --version ]; then echo "codex-cli 0.174.0"; exit 0; fi
+sh -c 'trap "" TERM HUP; echo $$ > "${pidFile}"; exec sleep 60' </dev/null >/dev/null 2>&1 &
+while [ $# -gt 0 ]; do
+  [ "$1" = --output-last-message ] && cat "${t.answer}" > "$2"
+  shift
+done
+while [ ! -s "${pidFile}" ]; do sleep 0.05; done
+`,
+    )
+    await runJudge({
+      host: "codex",
+      sessionId: "c-11",
+      transcript: t.transcript,
+      cwd: t.repo,
+    })
+    expect(judgeFailures(t.repo)).toEqual([])
+    const pid = Number(readFileSync(pidFile, "utf8"))
+    expect(await endsSoon(pid)).toBe(true)
+  })
+
+  it("ends the whole process group of a call at the time limit, also when a child holds the output pipe", async () => {
+    const root = mkdtempSync(join(tmpdir(), "judge-limit-"))
+    const pidFile = join(root, "child.pid")
+    // A launcher that hangs, and a child that keeps its output pipe and
+    // ignores SIGTERM and the end of its parent.
+    const launcher = join(root, "codex")
+    writeFileSync(
+      launcher,
+      `#!/bin/sh
+sh -c 'trap "" TERM HUP; echo $$ > "${pidFile}"; exec sleep 60' &
+exec sleep 60
+`,
+    )
+    chmodSync(launcher, 0o755)
+    const started = Date.now()
+    const run = runCall(launcher, [], root, "", 1_000)
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(run.error?.message).toContain("ETIMEDOUT")
+    const pid = Number(readFileSync(pidFile, "utf8"))
+    expect(await endsSoon(pid)).toBe(true)
   })
 })
