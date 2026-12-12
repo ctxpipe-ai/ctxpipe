@@ -640,11 +640,11 @@ export async function runIngestShardStep(
   // model, the script has written patch.json with the counts, and the model
   // does not run. A gate that fails starts the model.
   let skipModel = false
-  if (step.run === "model" && step.gate) {
+  if (step.run === "model" && step.gate && step.cursor) {
     const gate = await root(
       ingestAgentCommand({
         env,
-        command: `node ${INGEST_SKILLS_ROOT}/${step.skill}/scripts/${step.gate} ${skillArguments} --gate`,
+        command: `node ${INGEST_SKILLS_ROOT}/${step.skill}/scripts/${step.cursor.finder} ${skillArguments} --gate`,
       }),
       { signal: step.signal },
     )

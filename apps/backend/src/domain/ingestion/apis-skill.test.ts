@@ -118,6 +118,8 @@ type Plan = {
 async function fixture(
   source: Record<string, string>,
   context: Record<string, string> = {},
+  // The context files of each root in the host's root-to-file map.
+  rootFiles: Record<string, string[]> = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "apis-skill-"))
   made.push(root)
@@ -129,12 +131,21 @@ async function fixture(
   mkdirSync(contextDir, { recursive: true })
   git(contextDir, "init", "-q", "-b", "main")
   let base = commit(contextDir, { "README.md": "# Context\n", ...context })
-  // The host's root-to-file map: the repository top is the only root.
+  // The host's root-to-file map: the repository top, and each root of
+  // `rootFiles`.
   const rootsFile = join(root, "roots.json")
   writeFileSync(
     rootsFile,
     JSON.stringify({
-      roots: [{ path: ".", manifests: [], evidence: [], files: [] }],
+      roots: [
+        { path: ".", manifests: [], evidence: [], files: [] },
+        ...Object.entries(rootFiles).map(([path, files]) => ({
+          path,
+          manifests: [],
+          evidence: [],
+          files,
+        })),
+      ],
     }),
   )
   const reset = async () => {
@@ -154,7 +165,7 @@ async function fixture(
   }
   await reset()
 
-  const find = (codeRoot: string, ...extra: string[]) => {
+  const run = (codeRoot: string, ...extra: string[]): unknown => {
     const result = spawnSync(
       process.execPath,
       [
@@ -175,8 +186,13 @@ async function fixture(
       { encoding: "utf8", env: GIT_ENV, timeout: 120_000, cwd: root },
     )
     expect(result.status, `${result.stdout}${result.stderr}`).toBe(0)
-    return JSON.parse(result.stdout) as Found
+    return JSON.parse(result.stdout)
   }
+  const find = (codeRoot: string, ...extra: string[]) =>
+    run(codeRoot, ...extra) as Found
+  /** `find-apis.mjs --gate`, which the host runs before the model (CTX-1801). */
+  const gate = (codeRoot: string) =>
+    run(codeRoot, "--gate") as { needsModel: boolean }
   const write = (plan: Plan, ...extra: string[]) => {
     const planFile = join(root, "plan.json")
     writeFileSync(planFile, JSON.stringify(plan))
@@ -227,31 +243,6 @@ async function fixture(
   const advance = async (tree: string) => {
     base = git(contextDir, "commit-tree", tree, "-p", base, "-m", "page")
     await reset()
-  }
-  /** `find-apis.mjs --gate`, which the host runs before the model (CTX-1801). */
-  const gate = (codeRoot: string) => {
-    const result = spawnSync(
-      process.execPath,
-      [
-        FIND,
-        "--root",
-        root,
-        "--source",
-        sourceDir,
-        "--source-url",
-        SOURCE_URL,
-        "--source-path",
-        SOURCE_PATH,
-        "--roots",
-        rootsFile,
-        "--path",
-        codeRoot,
-        "--gate",
-      ],
-      { encoding: "utf8", env: GIT_ENV, timeout: 120_000, cwd: root },
-    )
-    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0)
-    return JSON.parse(result.stdout) as { needsModel: boolean }
   }
   /** The `stats` of the step's patch.json, when the step wrote one. */
   const stats = () => {
@@ -717,6 +708,70 @@ describe("the apis gate (CTX-1801)", () => {
     // The next run of the root: no operation waits, so no model starts.
     expect(s.gate("apps/billing")).toEqual({ needsModel: false })
     expect(s.stats()).toEqual({ "gate.no_operations": 1 })
+  })
+
+  it("starts the model while the Service file of the root does not link an API file (the end of the cursor)", async () => {
+    const service = "knowledge/services/billing.md"
+    const s = await fixture(
+      BILLING_SOURCE,
+      { [service]: SERVICE },
+      { "apps/billing": [service] },
+    )
+    const operations = [
+      { method: "GET", path: "/invoices" },
+      { method: "POST", path: "/invoices" },
+      { method: "GET", path: "/invoices/:id" },
+      { method: "GET", path: "/internal/ping" },
+    ]
+    // A page that ended after the API files and before the Service file.
+    s.write({
+      root: "apps/billing",
+      service: null,
+      apis: [{ name: "Billing API", operations }],
+    })
+    const first = await s.validate()
+    expect(first.rejections).toEqual([])
+    await s.advance(first.tree)
+    expect(s.find("apps/billing")).toMatchObject({ waiting: 0 })
+    expect(s.gate("apps/billing")).toEqual({ needsModel: true })
+    s.write({
+      root: "apps/billing",
+      service,
+      apis: [{ name: "Billing API", operations }],
+    })
+    const second = await s.validate()
+    expect(second.rejections).toEqual([])
+    await s.advance(second.tree)
+    expect(s.gate("apps/billing")).toEqual({ needsModel: false })
+  })
+
+  it("starts the model for a root with an operation that only the model found", async () => {
+    const s = await fixture(BILLING_SOURCE)
+    s.write({
+      root: "apps/billing",
+      apis: [
+        {
+          name: "Billing API",
+          operations: [
+            { method: "GET", path: "/invoices" },
+            { method: "POST", path: "/invoices" },
+            { method: "GET", path: "/invoices/:id" },
+            { method: "GET", path: "/internal/ping" },
+            // A controller route that no script rule reads.
+            {
+              method: "POST",
+              path: "/refunds",
+              evidence: "apps/billing/src/routes.ts",
+            },
+          ],
+        },
+      ],
+    })
+    const result = await s.validate()
+    expect(result.rejections).toEqual([])
+    await s.advance(result.tree)
+    expect(s.find("apps/billing")).toMatchObject({ waiting: 0 })
+    expect(s.gate("apps/billing")).toEqual({ needsModel: true })
   })
 
   it("starts the model for a root where the scripts find no operation: only the model finds the routes of some frameworks", async () => {

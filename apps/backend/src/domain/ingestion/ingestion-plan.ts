@@ -75,13 +75,16 @@ export type IngestSkillPlan = {
    */
   cursor?: { finder: string }
   /**
-   * The script that decides if a model step starts its model (CTX-1083,
-   * CTX-1801). Before the model, the host runs
-   * `<skill>/scripts/<gate> <arguments> --gate`. When its last line is
+   * The finder of the cursor also decides if a model step starts its model
+   * (CTX-1083, CTX-1801). Before the model, the host runs
+   * `<skill>/scripts/<finder> <arguments> --gate`. When its last line is
    * `{"needsModel": false}`, the step makes no model call: the script has
    * written its counts to `patch.json`. A gate that fails starts the model.
+   * `always`: no input can give the model work (no candidate). `push`: each
+   * input is done already; a full run (`full` of the shard) runs the model,
+   * so that it checks the done inputs again.
    */
-  gate?: string
+  gate?: "always" | "push"
 }
 
 /**
@@ -115,7 +118,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "find-apis.mjs" },
-    gate: "find-apis.mjs",
+    gate: "push",
   },
   {
     name: "dependencies",
@@ -123,7 +126,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "scan.mjs" },
-    gate: "scan.mjs",
+    gate: "always",
   },
   // `libraries` writes shared files, so it runs on the assembled ref.
   {
@@ -150,7 +153,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "scan.mjs" },
-    gate: "scan.mjs",
+    gate: "always",
   },
   {
     name: "datasources-infra",
@@ -174,6 +177,14 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     cursor: { finder: "documents.mjs" },
   },
 ]
+
+/**
+ * True when a step of `skill` runs the gate of its finder before the model:
+ * a gate of `always`, and a gate of `push` in a run that is not full.
+ */
+export function runsGate(skill: IngestSkillPlan, full: boolean): boolean {
+  return skill.gate === "always" || (skill.gate === "push" && !full)
+}
 
 const DISCOVER_ROOTS_SKILL = "discover-roots"
 

@@ -839,8 +839,10 @@ export const apiLine = (repository, codeRoot) =>
 
 /**
  * The candidate operations that are done, at the step base or in the staged
- * tree: `{ done, apiFiles }`, with the keys of the done candidates and the
- * API files of the root (path and text) that link an Operation file. A
+ * tree: `{ done, apiFiles, modelOperations }`, with the keys of the done
+ * candidates, the API files of the root (path and text) that link an
+ * Operation file, and the count of the linked Operation files that match no
+ * candidate (the model found them where the scripts do not read). A
  * candidate is done when an API file of the root (it has the `apiLine` of
  * the root) has a HAS_OPERATION claim to an Operation
  * file that matches the candidate. An Operation file matches when it has
@@ -894,21 +896,31 @@ export function doneOperations(step, { repository, codeRoot, candidates }) {
   }
   // Each method and path suffix of the linked Operation files:
   // `GET /v1/users/{id}` gives `GET /users/{id}` and `ANY /{id}`, for
-  // example.
+  // example. An Operation file that covers no candidate is a model
+  // operation: the model found it where the scripts do not read.
   const covered = new Set()
+  let modelOperations = 0
   for (const text of stepTexts(step, [...linked]).values()) {
     const yaml = frontMatter(text) ?? ""
     const name = /^([A-Z]+) (\/\S*)$/.exec(frontValue(yaml, "name") ?? "")
     if (frontValue(yaml, "kind") !== "Operation" || !name) continue
     const segments = name[2].split("/").slice(1)
+    let script = false
     for (let i = 0; i < segments.length; i++) {
       const suffix = `/${segments.slice(i).join("/")}`
-      covered.add(operationKey(name[1], suffix))
-      covered.add(operationKey("ANY", suffix))
+      for (const key of [
+        operationKey(name[1], suffix),
+        operationKey("ANY", suffix),
+      ]) {
+        covered.add(key)
+        if (candidates.has(key)) script = true
+      }
     }
+    if (!script) modelOperations++
   }
   return {
     done: new Set([...candidates.keys()].filter((key) => covered.has(key))),
     apiFiles,
+    modelOperations,
   }
 }

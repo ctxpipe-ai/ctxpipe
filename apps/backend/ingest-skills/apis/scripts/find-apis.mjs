@@ -16,12 +16,15 @@
 // the specifications and the routes, one for each method and path), and
 // writes nothing. write-apis.mjs counts the same candidates that are done.
 //
-// With --gate, the host runs it before the model (CTX-1801), as the scan gate
-// of the dependencies skill. It prints `needsModel`: false when the scripts
-// found operations and each one is done. Then it writes the count
-// `gate.no_operations` to patch.json, and the host runs no model. A root
-// where the scripts find no operation starts the model: the model can find
-// the routes of a framework that joins paths at run time (SKILL.md step 5).
+// With --gate, the host runs it before the model of a push run (CTX-1801), as
+// the scan gate of the dependencies skill. It prints `needsModel`: false when
+// the scripts found operations, each one is done, and the Service file of the
+// root links each API file of the root (the end of the cursor of
+// write-apis.mjs). Then it writes the count `gate.no_operations` to
+// patch.json, and the host runs no model. The model starts for a root where
+// the scripts find no operation, and for a root with an operation that only
+// the model found: only the model finds the routes of a framework that joins
+// paths at run time (SKILL.md step 5).
 //
 // Else it lists only the operations that wait: an operation that is done at
 // the step base or in the staged tree (`doneOperations`) is not in the list.
@@ -31,11 +34,17 @@
 
 import { readFileSync } from "node:fs"
 
-import { stepArgs } from "../../bin/knowledge-lib.mjs"
+import {
+  fileClaims,
+  relativeTo,
+  scriptStep,
+  stepArgs,
+} from "../../bin/knowledge-lib.mjs"
 import {
   currentStep,
   fail,
   outputBudget,
+  stepTexts,
   writePatch,
 } from "../../bin/stage-lib.mjs"
 import {
@@ -55,9 +64,30 @@ const candidates = candidateOperations(found)
 if (process.argv.includes("--count")) {
   process.stdout.write(`${JSON.stringify({ count: candidates.size })}\n`)
 } else if (process.argv.includes("--gate")) {
-  const step = currentStep(root)
-  const { done } = doneOperations(step, { repository, codeRoot, candidates })
-  const needsModel = candidates.size === 0 || done.size < candidates.size
+  const { step, roots } = scriptStep()
+  const { done, apiFiles, modelOperations } = doneOperations(step, {
+    repository,
+    codeRoot,
+    candidates,
+  })
+  const services = (roots.find((r) => r.path === codeRoot)?.files ?? [])
+    .filter((f) => f.kind === "Service")
+    .map((f) => f.path)
+  const claims =
+    services.length === 1
+      ? (fileClaims(stepTexts(step, services).get(services[0]) ?? "") ??
+        new Set())
+      : null
+  const linked =
+    !claims ||
+    apiFiles.every((file) =>
+      claims.has(`${relativeTo(services[0], file.path)} EXPOSES_API`),
+    )
+  const needsModel =
+    candidates.size === 0 ||
+    done.size < candidates.size ||
+    modelOperations > 0 ||
+    !linked
   if (!needsModel) writePatch(step, { stats: { "gate.no_operations": 1 } })
   process.stdout.write(`${JSON.stringify({ needsModel })}\n`)
 } else {

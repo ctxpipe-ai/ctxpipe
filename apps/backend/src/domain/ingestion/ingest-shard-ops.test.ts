@@ -8,6 +8,7 @@ import {
   runIngestFetch,
   runIngestShardStep,
 } from "./ingest-shard-ops.js"
+import { plannedIngestSkills, runsGate } from "./ingestion-plan.js"
 
 /*
  * The gate of a model step (CTX-1083, CTX-1801). The host runs the gate
@@ -16,14 +17,18 @@ import {
  * records what the host runs and answers the gate with a chosen result.
  */
 
-function sandbox(scan: { exitCode: number; stdout: string }) {
+function sandbox(gate: { exitCode: number; stdout: string }) {
   const commands: string[] = []
   const root: RootExec = async (script) => {
     commands.push(script)
-    const isScan = script.includes(" --gate")
+    const isGate = script.includes(" --gate")
     return {
-      exitCode: isScan ? scan.exitCode : 0,
-      stdout: isScan ? scan.stdout : "",
+      exitCode: isGate ? gate.exitCode : 0,
+      stdout: isGate
+        ? gate.stdout
+        : script.includes(" --count")
+          ? '{"count":1}\n'
+          : "",
       stderr: "",
     }
   }
@@ -42,16 +47,21 @@ const step = (skill: string) => ({
   rootMap: { roots: [] },
   signal: AbortSignal.timeout(30_000),
 })
-// The gate scripts of the plan (`IngestSkillPlan.gate`).
-const gates: Record<string, string> = {
-  dependencies: "scan.mjs",
-  apis: "find-apis.mjs",
+/** A step of `skill` as the plan gives it to a push run (`runsGate`). */
+function plannedStep(skill: string) {
+  const plan = [
+    ...plannedIngestSkills([skill], "root"),
+    ...plannedIngestSkills([skill], "repository"),
+  ][0]
+  if (!plan) throw new Error(`The plan has no skill ${skill}`)
+  return {
+    ...step(skill),
+    ...(plan.cursor ? { cursor: { ...plan.cursor, at: 0 } } : {}),
+    ...(runsGate(plan, false) ? { gate: true as const } : {}),
+  }
 }
 const input = (skill: string) => ({
-  step: {
-    ...step(skill),
-    ...(gates[skill] ? { gate: gates[skill] } : {}),
-  },
+  step: plannedStep(skill),
   agentEnv: {},
   remote: "/remote.git",
   sourceUrl: "https://github.com/example-org/shop",
@@ -66,7 +76,10 @@ describe("the gate of a model step", () => {
     expect(s.ran("--gate")).toBe(true)
     expect(s.ran("opencode")).toBe(false)
     expect(s.ran("ctxpipe-finish")).toBe(true)
-    expect(result).toEqual({ usage: { inputTokens: 0, outputTokens: 0 } })
+    expect(result).toEqual({
+      usage: { inputTokens: 0, outputTokens: 0 },
+      inputs: 1,
+    })
   })
 
   it("runs the model when the scan finds work", async () => {
@@ -87,13 +100,31 @@ describe("the gate of a model step", () => {
     }
   })
 
-  it("runs the gate that the plan names: the apis finder (CTX-1801)", async () => {
+  it("runs the finder of the plan with --gate: the apis finder in a push run (CTX-1801)", async () => {
     const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
     const result = await runIngestShardStep(s.root, input("apis"))
-    expect(s.ran("apis/scripts/find-apis.mjs")).toBe(true)
+    expect(s.ran("apis/scripts/find-apis.mjs") && s.ran("--gate")).toBe(true)
     expect(s.ran("scan.mjs")).toBe(false)
     expect(s.ran("opencode")).toBe(false)
-    expect(result).toEqual({ usage: { inputTokens: 0, outputTokens: 0 } })
+    expect(result).toEqual({
+      usage: { inputTokens: 0, outputTokens: 0 },
+      inputs: 1,
+    })
+  })
+
+  it("runs the model with no gate in a full run, for a gate that skips the inputs that are done", async () => {
+    const [apis] = plannedIngestSkills(["apis"], "root")
+    const [dependencies] = plannedIngestSkills(["dependencies"], "root")
+    if (!apis || !dependencies) throw new Error("The plan has no apis")
+    expect(runsGate(apis, true)).toBe(false)
+    expect(runsGate(apis, false)).toBe(true)
+    // With no candidate, the dependencies model has no work in any run.
+    expect(runsGate(dependencies, true)).toBe(true)
+    const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
+    const { gate: _gate, ...full } = plannedStep("apis")
+    await runIngestShardStep(s.root, { ...input("apis"), step: full })
+    expect(s.ran("--gate")).toBe(false)
+    expect(s.ran("opencode")).toBe(true)
   })
 
   it("runs no gate for a skill whose plan names none", async () => {

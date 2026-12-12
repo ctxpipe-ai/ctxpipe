@@ -48,6 +48,7 @@ import {
   ingestRootMap,
   ingestRunSkills,
   plannedShardMaxRoots,
+  runsGate,
   skillStepName,
 } from "../../domain/ingestion/ingestion-plan.js"
 import {
@@ -150,6 +151,11 @@ export const ingestionShardInputSchema = z.object({
   skills: z.array(z.string()).optional(),
   /** A GitHub or a plain git source (CTX-815), at the run's SHA. */
   source: ingestSourceWith({ sha, repositoryId: z.string().nullable() }),
+  /**
+   * A full run (the manual re-index, a re-ingestion): a gate that skips the
+   * inputs that are done does not run (`IngestSkillPlan.gate`, CTX-1801).
+   */
+  full: z.literal(true).optional(),
   authorTime: z.string().datetime(),
   destinations: z.array(ingestionDestinationSchema).min(1),
   /**
@@ -422,7 +428,7 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
 /** The run fields that a skill step reads. */
 type SkillRun = Pick<
   IngestionShardInput,
-  "orgId" | "runId" | "bundle" | "source" | "authorTime" | "roots"
+  "orgId" | "runId" | "bundle" | "source" | "authorTime" | "roots" | "full"
 > & {
   /** The shard number, for telemetry; the parent's steps run in shard 0. */
   shard?: number
@@ -926,7 +932,10 @@ async function attemptSkillStep(
         ...(ctx.skill.cursor
           ? { cursor: { ...ctx.skill.cursor, at: ctx.cursorAt } }
           : {}),
-        ...(ctx.skill.gate ? { gate: ctx.skill.gate } : {}),
+        // A full run checks the done inputs again (CTX-1801).
+        ...(runsGate(ctx.skill, ctx.run.full === true)
+          ? { gate: true as const }
+          : {}),
         ...(fetchRef ? { fetchRef } : {}),
         rootMap,
         signal,
