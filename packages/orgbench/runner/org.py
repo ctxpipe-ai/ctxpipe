@@ -88,12 +88,12 @@ def run_usd(tasks):
     return round(tasks * 7 * 0.13, 2)
 
 
-def estimate(records, drafts):
+def estimate(drafts):
     """The expected spend of each paid stage, from the mean costs of the published runs (receipts/), with the judges."""
     # Half of the drafts became tasks, and 90% of those passed the headroom check (3 runs of each).
     tasks = round(drafts * 0.5)
     kept = round(tasks * 0.9)
-    return {"tasks": kept, "tasksUsd": round(drafts * 0.10 + tasks * 3 * 0.10, 2), "ingestUsd": round(records * 0.0002, 2), "runUsd": run_usd(kept)}
+    return {"tasks": kept, "tasksUsd": round(drafts * 0.10 + tasks * 3 * 0.10, 2), "runUsd": run_usd(kept)}
 
 
 def ingest_left(root):
@@ -103,15 +103,12 @@ def ingest_left(root):
     records: one bot can post a long table on each pull request. Two orgs cost
     $0.04 and $0.05 for each MB.
     """
-    sha = load(root, "twin.json", "freeze")["workspaceSha"]
-    targets = {path.parent: path.read_text() for path in STACK_STATE.glob("hydrate/*/target")}
-    attempts = [attempt for attempt, target in targets.items() if target.startswith(f"{root.name} ") and sha in target]
-    if any((attempt / "targets.json").is_file() for attempt in attempts):
-        return 0.0
     # An attempt that the cap stopped leaves what it ingested.
-    paid = sum(read_json(attempt / "hydrate.json")["spentUsd"] for attempt in attempts if (attempt / "hydrate.json").is_file())
+    paid = stack({}, "ingested", root.name)
+    if paid == "all":
+        return 0.0
     size = sum(path.stat().st_size for path in (root / "context").rglob("*.md"))
-    return max(0.0, round(size * 0.05 / 1e6 - paid, 2))
+    return max(0.0, round(size * 0.05 / 1e6 - float(paid), 2))
 
 
 # Assess
@@ -222,8 +219,8 @@ def assess(args):
     say("\nThe expected cost, from the means of the published runs:\n")
     say("| Drafts | Tasks | Make the tasks | Ingest | Run | Total |\n| --- | --- | --- | --- | --- | --- |")
     for drafts in (20, 50, 100):
-        e = estimate(records, drafts)
-        say(f"| {drafts} | {e['tasks']} | ${e['tasksUsd']:.2f} | ${e['ingestUsd']:.2f} | ${e['runUsd']:.2f} | ${e['tasksUsd'] + e['ingestUsd'] + e['runUsd']:.2f} |")
+        e, ingest = estimate(drafts), records * 0.0002
+        say(f"| {drafts} | {e['tasks']} | ${e['tasksUsd']:.2f} | ${ingest:.2f} | ${e['runUsd']:.2f} | ${e['tasksUsd'] + ingest + e['runUsd']:.2f} |")
     say("\nThe cost of the ingest depends on the size of the records. Long comments of bots can make it many times higher. `mine` gives it from the real size, before a paid stage.")
     root = folder(args)
     config = {"owner": owner["login"], "repos": names, "private": any(known[name]["isPrivate"] for name in names), "t": f"{t}T00:00:00Z", "since": str(since), "records": records, "atlassian": atlassian}
@@ -274,7 +271,9 @@ def commit_context(context, bare, t):
     git("commit", "-q", "-m", f"The records at {t}")
     shutil.rmtree(bare, ignore_errors=True)
     bare.parent.mkdir(parents=True, exist_ok=True)
-    git("clone", "-q", "--bare", ".", str(bare))
+    # For each read, ctxpipe fetches the trees and then only the blob of the file, and a read must end in 8 s. So the server
+    # needs one pack and the filter, as GitHub has them. Without them it sends all records, each from a file of its own.
+    git("clone", "-q", "--bare", "--no-local", "-c", "uploadpack.allowFilter=true", ".", str(bare))
     return git("rev-parse", "HEAD")
 
 
@@ -445,7 +444,7 @@ def mine_stage(args):
     write(root / "twin.json", twin)
     start_set(root, hashlib.sha256(f"{args.drafts} {twin['workspaceSha']}".encode() + (root / "candidates.json").read_bytes()).hexdigest())
     drafts = min(args.drafts, counts["candidates"])
-    e = estimate(org["records"], drafts)
+    e = estimate(drafts)
     say(f"{counts['events']} issues and pull requests of people after T{' (GitHub and Jira)' if atlassian['jira'] else ''}; {counts['withLink']} link a record from before T; {counts['candidates']} have a decision trail.")
     if counts["older"]:
         say(f"{counts['older']} link only records that the store does not hold: from before {org['since']}, or open at T. An earlier start (assess --since) can give more trails.")
@@ -579,10 +578,12 @@ def stack(env, *command):
 
 
 def build_codesearch(image):
-    """Build the code index image in a builder of its own, and remove that builder with its cache.
+    """Build the code index image in a builder of its own.
 
     The builder of the Docker daemon can finish an image and never end the
     build (CTX-1467). Then each later build on the same base images waits too.
+    docker-build-image.sh of codesearch keeps its builder for the next build.
+    A user needs one build, so this one leaves no builder and no cache.
     """
     builder = "orgbench"
     # The builder exists already when an earlier build was killed.
@@ -603,6 +604,9 @@ def main_batch(root, trials, cap_usd, *more):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise SystemExit("another `dry-run` or `run` is in progress on this host, and one org runs at a time: wait until it ends") from None
+    # A margin for the ingest, and then a run starts only when $1 of the cap is free.
+    if (left := ingest_left(root)) and cap_usd < (needed := left * 1.2 + 1.5):
+        raise SystemExit(f"the cap is too small, and this call spent nothing: the ingest of the records needs about ${left:.2f} before the runs start. Ask the user for a cap of ${needed:.2f}.")
     env = {"MODEL_PROVIDER_API_KEY": model_env()["OPENROUTER_API_KEY"]}
     twin = load(root, "twin.json", "freeze")
     if subprocess.run(["docker", "image", "inspect", twin["codesearchImage"]], capture_output=True, check=False).returncode != 0:
@@ -634,9 +638,6 @@ def dry_run(args):
     task = next((task for task in ids if not complete(runs, MAIN_ARMS, 1, [task])), None)
     if not task:
         raise SystemExit("no task is left for a dry run: in each one, an agent did not call its tools. Read runs/main/report.md.")
-    # A run starts only when $1 of the cap is free.
-    if (left := ingest_left(root)) and args.cap_usd < left + 1:
-        raise SystemExit(f"the cap is too small, and this call spent nothing: the ingest of the records needs about ${left:.2f}, and the runs about $1. Ask the user for a cap of ${left * 1.2 + 1.5:.2f}.")
     before = spent(root / "runs" / "main")
     ingest = main_batch(root, 1, args.cap_usd, "--tasks", task)
     gate(root, "main", MAIN_ARMS, 1, [task])

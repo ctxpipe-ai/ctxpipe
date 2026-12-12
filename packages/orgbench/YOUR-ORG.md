@@ -125,6 +125,8 @@ It starts ctxpipe on this host in Docker, ingests the records and indexes the co
 
 The ingest costs about $0.05 for each MB of text, and `mine` prints it from the real size of the records. When the cap is too small for the ingest, the stage stops before it spends money, and names the cap that it needs.
 
+Keep the clone as it is until `run` is done. Another version of ctxpipe, or a clone with more or less of the Git history, can ingest all the records again.
+
 A cap is for one call of a stage. After a stop, the next call can spend its own cap in full: tell the user the total so far, and get a new yes.
 
 It fails when a run had an infrastructure error or an agent did not call its tools. Find the cause, and run it again. `run` does not start before a dry run passed. It prints a new estimate for the full run, from the cost of this task.

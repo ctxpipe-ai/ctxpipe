@@ -19,7 +19,9 @@
 #                                     of a generation, run.py --candidate)
 #   stack.sh key TWIN                 print the org key of TWIN (CTXPIPE_API_KEY of run.py)
 #   stack.sh spent TWIN               print the spend in USD of each hydrate of TWIN
-#   stack.sh down                     stop the backend and the stores; the volumes stay
+#   stack.sh ingested TWIN            print `all` when the stack holds TWIN for the projection of this
+#                                     checkout, else the spend in USD of the attempts on its volumes
+#   stack.sh down                   stop the backend and the stores; the volumes stay
 #
 # The keys come from the login keychain, or on a host with no keychain (Linux)
 # from files of mode 0600 in ~/.config/orgbench. They go only to the process that
@@ -247,6 +249,25 @@ hydrate_spent() {
 # twin $2, and the volumes.
 hydrate_target() {
   echo "$1 $(twin_value "$2" t.context.repo) $(twin_value "$2" t.workspaceSha) $(hydrate_volumes)"
+}
+
+# What the stack holds of the twin $1 for the projection of this checkout:
+# `all`, else the spend of the attempts that did not end. `up` hydrates the
+# twin, and `backend start` hydrates the plane of another projection.
+ingested() {
+  local twin="$1" label="$1" key plane
+  twin_place "$twin"
+  key="hydrated$t_sfx"
+  if [ "$(state_get "$key")" = "$(hydrate_target "$twin" "$twin")" ]; then
+    plane="$(plane_id "$repo")"
+    [ "$plane" = "$(base_plane)" ] || label="$twin@$plane" key="$t_plane$plane"
+  fi
+  if [ "$(state_get "$key")" = "$(hydrate_target "$label" "$twin")" ]; then
+    echo all
+  else
+    # A new volume holds nothing of the earlier attempts.
+    hydrate_spent "$label $(twin_value "$twin" t.context.repo) $(twin_value "$twin" t.workspaceSha) $(volume postgres)"
+  fi
 }
 
 # Hydrate the twin $3 into the Postgres database $5 and the ClickHouse
@@ -792,6 +813,7 @@ case "${1:-}" in
     keychain "$t_keyitem" "$USER" || fail "no key $t_keyitem; run: apps/backend/evals/bench/stack.sh up $2"
     ;;
   spent) hydrate_spent "${2:?stack.sh spent TWIN}" ;;
+  ingested) ingested "${2:?stack.sh ingested TWIN}" ;;
   plane) plane_id "${2:?stack.sh plane CHECKOUT [VERSION]}" "${3:-}" ;;
   down)
     # Each backend: the one of the smoke check and each build of a generation.
@@ -806,5 +828,5 @@ case "${1:-}" in
     done
     compose down >&2
     ;;
-  *) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] [--cap-usd=USD] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | key TWIN | spent TWIN | down" ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] [--cap-usd=USD] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | key TWIN | spent TWIN | ingested TWIN | down" ;;
 esac

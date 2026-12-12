@@ -129,6 +129,9 @@ esac
 `,
   )
   chmodSync(join(home, "bin/gh"), 0o755)
+  // The creation time of each volume of the bench stack.
+  writeFileSync(join(home, "bin/docker"), "#!/bin/sh\necho day\n")
+  chmodSync(join(home, "bin/docker"), 0o755)
 
   pages("server", "issues", [
     item(
@@ -236,6 +239,24 @@ describe("orgbench org freeze", () => {
       "github:acme/server#1",
       "github:acme/server#2",
     ])
+  })
+
+  it("serves the context repository from one pack, and its trees without the blobs", () => {
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { encoding: "utf8", stdio: "pipe" })
+    const served = join(
+      home,
+      ".cache/ctxpipe-bench/stack/git/orgbench-acme-context.git",
+    )
+    const counts = git("-C", served, "count-objects", "-v").split("\n")
+    expect(counts).toContain("count: 0")
+    expect(counts).toContain("packs: 1")
+    const trees = join(home, "trees.git")
+    git("clone", "--bare", "--filter=blob:none", `file://${served}`, trees)
+    // `?` is the mark of an object that the clone does not have.
+    expect(
+      git("-C", trees, "rev-list", "--objects", "--missing=print", "HEAD"),
+    ).toMatch(/^\?/m)
   })
 
   it("writes a twin that the steps of the task set read, with each task in dev", async () => {
@@ -354,21 +375,36 @@ describe("the stages after mine", () => {
       "$5.00 to ingest",
     )
     const { workspaceSha } = JSON.parse(read("twin.json"))
-    const attempt = join(home, ".cache/ctxpipe-bench/stack/hydrate/acme-1")
+    const state = join(home, ".cache/ctxpipe-bench/stack")
+    const attempt = join(state, "hydrate/acme-1")
+    const target = `acme local/orgbench-acme-context ${workspaceSha} day day`
     mkdirSync(attempt, { recursive: true })
-    writeFileSync(
-      join(attempt, "target"),
-      `acme local/context ${workspaceSha} v`,
-    )
+    writeFileSync(join(attempt, "target"), target)
     writeFileSync(join(attempt, "hydrate.json"), '{"spentUsd":2}')
     const stopped = fails("dry-run", "--org", "acme", "--cap-usd", "3")
     expect(stopped).toContain("this call spent nothing")
     expect(stopped).toContain("needs about $3.00")
     expect(stopped).toContain("a cap of $5.10")
-    // The ingest ended.
-    writeFileSync(join(attempt, "targets.json"), "{}")
+    // The ingest ended, with the projection of this checkout.
+    const checkout = join(RUNNER, "../../..")
+    const plane = execFileSync(
+      join(checkout, "apps/backend/evals/bench/stack.sh"),
+      ["plane", checkout],
+      { encoding: "utf8" },
+    )
+    const ended = (plane: string) =>
+      writeFileSync(
+        join(state, "state"),
+        `hydrated_orgbench-acme=${target}\nplane_orgbench-acme=${plane}\n`,
+      )
+    ended(plane.trim())
     expect(org("mine", "--org", "acme", "--drafts", "50")).toContain(
       "$0.00 to ingest",
+    )
+    // Another projection ingests all the records again.
+    ended("1_another")
+    expect(org("mine", "--org", "acme", "--drafts", "50")).toContain(
+      "$5.00 to ingest",
     )
   })
 
