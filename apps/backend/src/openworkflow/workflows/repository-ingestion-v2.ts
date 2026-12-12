@@ -529,12 +529,11 @@ export function defineRepositoryIngestionV2Workflow(
           runId: run.id,
           shard,
           mode,
-          // A repository-wide step that failed in the base run reads each
-          // root again (CTX-2109).
+          // `find-stores.mjs` reads the `unchanged` marks. When
+          // `datasources-infra` failed in the base run, it reads each root
+          // again (CTX-2109).
           roots:
-            mode === "repository" &&
-            !("full" in since) &&
-            since.repositorySkillFailed
+            mode === "repository" && !("full" in since) && since.storesFailed
               ? roots.map(({ unchanged: _, ...root }) => root)
               : roots,
           shardMaxRoots,
@@ -610,7 +609,7 @@ export function defineRepositoryIngestionV2Workflow(
               unchanged.has(r.path) ? [i] : [],
             ),
             instructionsChanged: changes.instructionsChanged,
-            repositorySkillFailed: base.partialSkills.size > 0,
+            storesFailed: base.partialSkills.has("datasources-infra"),
           }
         })
         if ("full" in since) {
