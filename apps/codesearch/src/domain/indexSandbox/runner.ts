@@ -12,7 +12,8 @@
  *    `zoekt-index` alone. It puts them through their single-use PUT URL
  *    (`If-None-Match: *`): a later PUT gives 412. When `zoekt-index` gives
  *    no shards, it puts an empty tarball, which uses up the URL too. When
- *    the PUT fails, the run fails, and no job runs.
+ *    the PUT fails, the run fails, and no job runs. When the object is
+ *    already there (412), it exits with `startMarkerTaken`.
  * 3. It detects the languages and runs each SCIP indexer with today's
  *    offline settings and limits. The jobs end before the deadline of the
  *    run, so that the uploads fit.
@@ -252,11 +253,26 @@ async function runIndexRun(input: {
     zoektTarball,
   )
   // A failed PUT throws, and the run ends with no job.
-  await request("zoekt PUT", config.outputs.zoekt.putUrl, {
-    method: "PUT",
-    headers: { "If-None-Match": "*" },
-    body: await openAsBlob(zoektTarball),
-  })
+  const zoektPut = await request(
+    "zoekt PUT",
+    config.outputs.zoekt.putUrl,
+    {
+      method: "PUT",
+      headers: { "If-None-Match": "*" },
+      body: await openAsBlob(zoektTarball),
+    },
+    [412],
+  )
+  await zoektPut.body?.cancel()
+  // Another party wrote the Zoekt object first, so it read the config: the
+  // broker raises the alarm of a taken start marker.
+  if (zoektPut.status === 412) {
+    log.error({
+      step: "codesearch.index_run.zoekt_object_taken",
+      message: "The Zoekt object was there: no job runs",
+    })
+    return INDEX_SANDBOX_EXIT_CODE.startMarkerTaken
+  }
   // The runner needs the URL no more; a later PUT gives 412 in any case.
   config.outputs.zoekt.putUrl = ""
 

@@ -819,7 +819,7 @@ describe("the runner of an index run", () => {
   )
 
   it(
-    "puts the shards of zoekt-index before any job starts, and a failed PUT of them ends the run with no job",
+    "puts the shards of zoekt-index before any job starts, and a failed or taken PUT of them ends the run with no job",
     { timeout: 300_000 },
     async () => {
       // The Gradle wrapper, which scip-java runs, marks the start of the job.
@@ -850,16 +850,21 @@ describe("the runner of an index run", () => {
         }
         spawnSync("rm", ["-f", probe], { uid: RUNNER_UID, gid: RUNNER_UID })
 
-        // A failed PUT, and a Zoekt object that is already there (412): the
-        // run fails, and no job and no other upload follows.
-        for (const status of [500, 412]) {
+        // A failed PUT ends the run with exit code 1. A Zoekt object that is
+        // already there (412) means that another party read the config: the
+        // exit code of a taken start marker, so the broker raises the alarm.
+        // No job and no other upload follows.
+        for (const [status, code] of [
+          [500, 1],
+          [412, INDEX_SANDBOX_EXIT_CODE.startMarkerTaken],
+        ] as const) {
           const failed = await startServer({
             checkout: tarball,
             zoektPut: async () => status,
           })
           try {
             const run = await runEntry({ configUrl: failed.configUrl })
-            expect(run.code, run.output).toBe(1)
+            expect(run.code, run.output).toBe(code)
             expect(existsSync(probe), String(status)).toBe(false)
             expect(
               failed.requests

@@ -835,11 +835,12 @@ describe("presignRunUrls", () => {
     expect(
       Number(new URL(urls.configGetUrl).searchParams.get("X-Amz-Expires")),
     ).toBe(300)
-    expect(
-      new URL(config.startMarker.putUrl).searchParams.get(
-        "X-Amz-SignedHeaders",
-      ),
-    ).toContain("if-none-match")
+    // The two single-use PUTs: the start marker and the Zoekt shards.
+    for (const url of [config.startMarker.putUrl, config.outputs.zoekt.putUrl])
+      expect(
+        new URL(url).searchParams.get("X-Amz-SignedHeaders"),
+        new URL(url).pathname,
+      ).toContain("if-none-match")
   })
 
   it("refuses a client that signs a checksum into a PUT URL", async () => {
