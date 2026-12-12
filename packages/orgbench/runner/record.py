@@ -17,6 +17,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -36,12 +37,12 @@ SERVED = re.compile(r'served"?\s*:\s*\{?\s*"?branch"?\s*:\s*"?([^\s",}]+)"?\s*,?
 OWN_SERVICE_CODES = {"internal", "too_many_requests", "judge_unavailable", "workspace_not_ready"}
 
 # The graders whose reward needs the claims rubric of the judge panel (T3,
-# T4), and the spend cap of one judgment (`taskset.ts judge`): run.py
+# T4), and the spend cap of one judgment (`src/judge-cli.ts`): run.py
 # reserves it before the run. The judge reserves $0.25 for each of its
 # three calls before it sends it.
 PANEL_GRADERS = {"claims", "citations-and-claims"}
 PANEL_CAP_USD = 0.8
-BACKEND = Path(__file__).resolve().parents[2]
+JUDGE = Path(__file__).resolve().parents[1] / "src" / "judge-cli.ts"
 # The span and log files of the bench stack (stack.yaml, the service otel):
 # the recorder reads the runs of the environment local-bench (the backend of
 # the smoke check) and local-bench-NAME (a build of a generation) from them,
@@ -65,7 +66,7 @@ def panel_problem():
 
 
 def panel_judgment(task_dir, facts):
-    """The claims rubric of a run: `taskset.ts judge` on the host, with the
+    """The claims rubric of a run: `src/judge-cli.ts` on the host, with the
     answer that the verifier kept (`facts`, from `facts.json`). The judge
     normalizes the citations to source URLs and blinds the arm before the
     panel sees the answer (ADR-075 decision 8). It gets the model key of the
@@ -80,17 +81,19 @@ def panel_judgment(task_dir, facts):
         answer.write_text(facts.get("answer", ""))
         env = {k: os.environ[k] for k in ("PATH", "HOME", "MODEL_PROVIDER_ALLOWLIST") if k in os.environ}
         env.update(
-            MODEL_PROVIDER="openrouter",
             MODEL_PROVIDER_URL="https://openrouter.ai/api/v1",
             MODEL_PROVIDER_API_KEY=os.environ["ANTHROPIC_AUTH_TOKEN"],
+            # The secret scrub of each judge call (src/scrub.ts): a package of
+            # requirements.txt puts the binary beside the Python of the runner.
+            ORGBENCH_SCRUBBER=str(Path(sys.executable).parent / "kingfisher"),
         )
-        command = ["bun", "--no-env-file", "evals/knowledge/cli.ts", "orgbench", "judge"]
+        command = ["node", str(JUDGE)]
         command += ["--task", str(Path(task_dir).resolve()), "--answer", str(answer), "--out", str(out)]
         command += ["--cap-usd", str(PANEL_CAP_USD)]
-        done = subprocess.run(command, cwd=BACKEND, env=env, capture_output=True, text=True, check=False)
+        done = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
         if done.returncode == 0:
             return read_json(out)
-        # Exit code 4: a Claude answer of the panel did not use the BYOK key (`taskset.ts`).
+        # Exit code 4: a Claude answer of the panel did not use the BYOK key (`src/judge-cli.ts`).
         return {"spentUsd": PANEL_CAP_USD, "error": done.stderr[-500:], "notByok": done.returncode == 4}
 
 

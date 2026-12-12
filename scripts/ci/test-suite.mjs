@@ -26,6 +26,7 @@ const packages = {
   cli: "packages/cli",
   "aws-cdk": "packages/aws-cdk",
   "visual-review": "packages/visual-review",
+  orgbench: "packages/orgbench",
 }
 try {
   const [name, ...extra] = process.argv.slice(2)
@@ -53,7 +54,7 @@ try {
     (listOnly && trace)
   )
     throw new Error(
-      "Usage: test-suite.mjs backend|contracts|ui|cli|aws-cdk|visual-review [--list | --trace]\n" +
+      "Usage: test-suite.mjs backend|contracts|ui|cli|aws-cdk|visual-review|orgbench [--list | --trace]\n" +
         "       test-suite.mjs backend|contracts [--shard=i/N] [--list | --trace] | --merge",
     )
   const cwd = join(root, packages[name])

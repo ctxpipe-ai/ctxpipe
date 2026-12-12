@@ -144,7 +144,7 @@ def twin_frontmatter(view, build=True):
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".tmp")
-    subprocess.run(["bun", "--no-env-file", str(BENCH / "twin-frontmatter.ts"), str(view), str(tmp)], check=True)
+    subprocess.run(["node", str(BENCH / "twin-frontmatter.ts"), str(view), str(tmp)], check=True)
     tmp.rename(out)
     return out
 

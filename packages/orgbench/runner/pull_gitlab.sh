@@ -2,7 +2,7 @@
 # The GitLab pull of OrgBench (CTX-1912): pull, closure, labels, visibility and
 # confidential, then the freeze. Run it from apps/backend:
 #
-#   sh evals/bench/pull_gitlab.sh SCOPE DIR PIDFILE
+#   sh packages/orgbench/runner/pull_gitlab.sh SCOPE DIR PIDFILE
 #
 # Without a token, gitlab.com allows 60 requests an hour for each IP, in a
 # window that ends on the hour. Each run makes at most BUDGET requests; a step

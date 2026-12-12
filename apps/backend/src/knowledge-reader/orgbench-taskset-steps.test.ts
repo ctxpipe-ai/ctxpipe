@@ -12,6 +12,7 @@ import { join } from "node:path"
 import { HttpResponse, http } from "msw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { RUNNER } from "../../../../packages/orgbench/src/twin.ts"
 import { orgbenchTasks } from "../../evals/bench/taskset.js"
 import { openRouterRoute, useMswServer } from "../../test/msw.js"
 
@@ -716,7 +717,7 @@ describe("the decision trail of the miner (T5)", () => {
     ].join("\n")
     const out = JSON.parse(
       execFileSync("python3", ["-c", script, join(dir, "trail")], {
-        cwd: new URL("../../evals/bench/", import.meta.url).pathname,
+        cwd: RUNNER,
         encoding: "utf8",
       }),
     ) as { trail: string[]; kinds: string[] }
@@ -763,7 +764,7 @@ describe("the impact groups of the miner (T8a)", () => {
     ].join("\n")
     const groups = JSON.parse(
       execFileSync("python3", ["-c", script], {
-        cwd: new URL("../../evals/bench/", import.meta.url).pathname,
+        cwd: RUNNER,
         encoding: "utf8",
       }),
     ) as [string, number][][]

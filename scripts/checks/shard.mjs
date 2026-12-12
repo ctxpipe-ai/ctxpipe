@@ -49,6 +49,7 @@ const runsIn = {
   "vitest:cli": { job: "package-tests", profile: "node" },
   "vitest:aws-cdk": { job: "package-tests", profile: "node" },
   "vitest:visual-review": { job: "package-tests", profile: "node" },
+  "vitest:orgbench": { job: "package-tests", profile: "node" },
   "vitest:upgrade": {
     job: "upgrade-from-previous-release",
     profile: "upgrade",
@@ -64,9 +65,7 @@ const runsIn = {
       "docs",
       "chat-sandbox",
       "cost-telemetry",
-    ].map(
-      (name) => [`build:image-${name}`, { job: "production-builds" }],
-    ),
+    ].map((name) => [`build:image-${name}`, { job: "production-builds" }]),
     ...["backend", "codesearch", "aws-cdk", "cli"].map((name) => [
       `build:package-${name}`,
       { job: "packages" },

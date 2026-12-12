@@ -2,7 +2,7 @@
 
 The candidates come from what people did after T, in (T, END]: the issues,
 pull requests, reviews and comments of the 8 repositories of the twin, and the
-public chat after T (`corpus chat` of `../knowledge`, which gives each person
+public chat after T (`corpus chat` of apps/backend/evals/knowledge, which gives each person
 a pseudonym). Each candidate holds the text of its post-T event, the gold that
 code can find (files, repositories, rules, records), and the pre-T evidence of
 that gold, with its text. `taskset.ts draft` then writes the task from it, and
@@ -13,7 +13,7 @@ request, so a second run makes no request. The script writes no task: its
 output stays local, because it holds the raw text of the events.
 
 Usage (from apps/backend):
-  python3 evals/bench/mine_zulip.py --context CLONE --chat CHAT_DIR \
+  python3 packages/orgbench/runner/mine_zulip.py --context CLONE --chat CHAT_DIR \
     --cache DIR --out candidates.json [--families T5,...]
 """
 
@@ -33,7 +33,7 @@ from grade import GENERATED
 BENCH = Path(__file__).resolve().parent
 # The twin of the task set (v2: T = 2026-08-01). The v1 set (T = 2026-11-01)
 # came from this script at the commit of PR #1184.
-PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-zulip-v2.plan.json").read_text())
+PLAN = json.loads((BENCH.parent / "plans" / "orgbench-zulip-v2.plan.json").read_text())
 T = PLAN["cutoff"]
 # The end of the window of the post-T events: the day of the mining run.
 END = "2026-11-28T00:00:00Z"

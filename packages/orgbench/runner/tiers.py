@@ -24,7 +24,7 @@ from pathlib import Path
 from record import PANEL_GRADERS, task_config, tree_hash
 
 BENCH = Path(__file__).resolve().parent
-REPO = BENCH.parents[3]
+REPO = BENCH.parents[2]
 SMOKE_CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "smoke"
 SPLITS = ("dev", "holdout", "sealed")
 PRODUCTION_MCP = "https://app.ctxpipe.ai/mcp"
@@ -115,7 +115,7 @@ class Smoke:
         name = self.surface["hash"]
         # The smoke check reads only the verdict of the smoke list of tiers.json;
         # a run of other tasks (--tasks, --tasks-dir) keeps its own verdict.
-        if args.tasks or args.tasks_dir.resolve() != (BENCH / "tasks" / args.twin).resolve():
+        if args.tasks or args.tasks_dir.resolve() != (BENCH.parent / "tasks" / args.twin).resolve():
             tasks = {t: tree_hash(args.tasks_dir / t) for t in task_ids}
             name += "-" + hashlib.sha256(json.dumps(tasks, sort_keys=True).encode()).hexdigest()[:12]
         self.path = SMOKE_CACHE / f"{name}.json"

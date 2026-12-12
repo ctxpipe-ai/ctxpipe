@@ -3,7 +3,7 @@
   "twins": {
     "zulip-v1": {
       "about": "the Zulip open-source project (a team chat application)",
-      "plan": "../knowledge/fixtures/orgbench-zulip-v1.plan.json",
+      "plan": "../plans/orgbench-zulip-v1.plan.json",
       "context": {
         "repo": "ctxpipe-ai/orgbench-zulip-context",
         "sha": "cd17b29fa2d6358c4abfe722dd6ed9ce0afbf6bd",
@@ -15,7 +15,7 @@
     },
     "zulip-v2": {
       "about": "the Zulip open-source project (a team chat application)",
-      "plan": "../knowledge/fixtures/orgbench-zulip-v2.plan.json",
+      "plan": "../plans/orgbench-zulip-v2.plan.json",
       "context": {
         "repo": "ctxpipe-ai/orgbench-zulip-context",
         "sha": "18730e9806c0d0645d6dab63413144bc9f1fce68",
@@ -71,7 +71,7 @@
     },
     "flink-v1": {
       "about": "the Apache Flink open-source project (a stream processing framework)",
-      "plan": "../knowledge/fixtures/orgbench-flink-v1.plan.json",
+      "plan": "../plans/orgbench-flink-v1.plan.json",
       "context": {
         "repo": "ctxpipe-ai/orgbench-flink-context",
         "sha": "b8c6ebb7b3fdd0578fdc34168a08644915ab1445",
@@ -171,7 +171,7 @@
     },
     "gitlab-v1": {
       "about": "GitLab, the DevOps platform: its delivery, Gitaly, Runner and registry projects",
-      "plan": "../knowledge/fixtures/orgbench-gitlab-v1.plan.json",
+      "plan": "../plans/orgbench-gitlab-v1.plan.json",
       "context": {
         "repo": "ctxpipe-ai/orgbench-gitlab-context",
         "sha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",

@@ -6,12 +6,12 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 /*
- * The recorder of OrgBench (`evals/bench/record.py`), run with python3. The
+ * The recorder of OrgBench (`runner/record.py`), run with python3. The
  * agent container can write the verifier folder of its trial, so the host
  * reads a JSON file of that folder never through a link.
  */
 
-const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+const BENCH = new URL("../runner/", import.meta.url).pathname
 
 const readTrialJson = (path: string) =>
   JSON.parse(

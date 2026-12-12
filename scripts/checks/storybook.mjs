@@ -84,9 +84,7 @@ export const storybookArtifact = {
 // file, so a file id stays a prefix of the ids of its stories.
 export function storyCheck(story) {
   const file = `apps/ui/${story.importPath.replace(/^\.\//, "")}`
-  const lane = (story.tags ?? []).includes("required")
-    ? "required"
-    : "plays"
+  const lane = (story.tags ?? []).includes("required") ? "required" : "plays"
   return { id: `storybook:${lane}:${file}#${story.id}`, lane, file }
 }
 

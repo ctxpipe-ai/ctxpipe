@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url"
 // `selectBy: "inputs"`: a selector selects it only when a file of the tool
 // surface changes (its `inputs`), by no other rule and no model step. As a
 // stochastic check, it has no key and stores no pass. The smoke tier of
-// `apps/backend/evals/bench/run.py` keeps one verdict for each hash of the
+// `packages/orgbench/runner/run.py` keeps one verdict for each hash of the
 // tool surface. The check reads the verdict of the tool surface of the
 // checkout. When there is no verdict, the check runs the smoke tier on the
 // host, which writes it; CI never runs the tier.
@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url"
 //   evals.mjs surface [<ref>]   prints the files and the hash of the tool surface
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
-const tiers = "apps/backend/evals/bench/tiers.json"
+const tiers = "packages/orgbench/runner/tiers.json"
 
 // The tool surface that the CTX arm sees: each MCP tool with its name,
 // description and input schema, the tool registry and framework, and the
@@ -79,7 +79,7 @@ export function listEvals() {
       id: `eval:bench:${tiers}#smoke`,
       family: "eval",
       lane: "bench",
-      root: "apps/backend/evals/bench",
+      root: "packages/orgbench/runner",
       file: tiers,
       // Each code file, and the guidance folder: a deleted tool or framework
       // module changes an importer of it, which is an input, but a deleted
@@ -141,7 +141,7 @@ export function prepareSmoke() {
       "--python",
       benchPython(),
       "--require-hashes",
-      join(root, "apps/backend/evals/bench/requirements.txt"),
+      join(root, "packages/orgbench/runner/requirements.txt"),
     ],
   ]
   for (const args of steps) {
@@ -265,7 +265,7 @@ function runSmokeTier(hash) {
     return quietly(
       benchPython(),
       [
-        "evals/bench/run.py",
+        "packages/orgbench/runner/run.py",
         "--tier",
         "smoke",
         "--out",
@@ -276,7 +276,7 @@ function runSmokeTier(hash) {
         target.telemetryEnv,
       ],
       {
-        cwd: join(root, "apps/backend"),
+        cwd: root,
         timeout: 3_600_000,
         env: {
           ...process.env,

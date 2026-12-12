@@ -24,6 +24,10 @@
     "project": "packages/visual-review/tsconfig.json"
   },
   {
+    "name": "orgbench",
+    "project": "packages/orgbench/tsconfig.json"
+  },
+  {
     "name": "self-host",
     "project": "examples/aws-cdk-self-host/tsconfig.json"
   },

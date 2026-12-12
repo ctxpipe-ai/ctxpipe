@@ -71,7 +71,12 @@ export const pull = (args, fix) => {
         `docker pull failed. Try ${tries + 1} of ${waits.length + 1} starts in ${waits[tries - 1]} ms.\n`,
       )
       // A synchronous wait: the prerequisites that pull are synchronous.
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waits[tries - 1])
+      Atomics.wait(
+        new Int32Array(new SharedArrayBuffer(4)),
+        0,
+        0,
+        waits[tries - 1],
+      )
     }
 }
 export const quiet = (command, args, fix, env = process.env) => {

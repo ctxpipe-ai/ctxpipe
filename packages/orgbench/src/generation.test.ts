@@ -9,13 +9,13 @@ import { promisify } from "node:util"
 import { describe, expect, it } from "vitest"
 
 /*
- * A generation of OrgBench (`evals/bench/run.py`, `record.py`,
+ * A generation of OrgBench (`runner/run.py`, `record.py`,
  * `analyze.py`), run with python3: the BYOK check of each Claude generation
  * against a stand-in of the OpenRouter generation API, the order of the arms
  * of each task, and the row of each candidate build in the report.
  */
 
-const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+const BENCH = new URL("../runner/", import.meta.url).pathname
 
 /** The generation records of the stand-in, by id; an id that is not here is 404. */
 type Generation = { provider_name: string; is_byok: boolean }

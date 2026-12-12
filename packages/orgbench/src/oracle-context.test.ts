@@ -6,13 +6,13 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 /*
- * The gold context of the ORACLE arm (`evals/bench/run.py`, `gold_context`),
+ * The gold context of the ORACLE arm (`runner/run.py`, `gold_context`),
  * run with python3 on real files. Harbor gives the instruction to the agent
  * as one environment value, and Linux refuses a value above 128 KiB: the
  * ORACLE runs of the v2 set failed on each task with large gold files.
  */
 
-const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+const BENCH = new URL("../runner/", import.meta.url).pathname
 
 /** The gold context of a task whose gold files are `files` (path to text). */
 function goldContext(files: Record<string, string>): string {

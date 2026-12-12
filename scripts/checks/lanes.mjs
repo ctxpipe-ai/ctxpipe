@@ -187,13 +187,7 @@ const lanes = {
     inputs: [...backendInputs, "apps/backend/vitest.upgrade.config.ts"],
     traceInputs: backendTraceInputs,
     env: [...backendEnv, { name: "RELEASE_TREE", mode: "presence" }],
-    prerequisites: [
-      "postgres",
-      "bun",
-      "zoekt",
-      "ast-grep",
-      "previous-release",
-    ],
+    prerequisites: ["postgres", "bun", "zoekt", "ast-grep", "previous-release"],
     portable: true,
     programs: ["git", "zoekt", "ast-grep"],
     ciOnly: true,
@@ -258,6 +252,21 @@ const lanes = {
     ],
     portable: true,
   },
+  orgbench: {
+    directory: "packages/orgbench",
+    runtime: "node",
+    inputs: [
+      ...shared,
+      // Its tests start the Python files and read the tasks and the plans by
+      // path, so imports do not show them.
+      "packages/orgbench/*.{json,ts}",
+      "packages/orgbench/{plans,runner,src,tasks}/**",
+      // The global setup installs the secret scrubber of the judge.
+      ...prerequisiteInputs(["kingfisher"]),
+    ],
+    portable: true,
+    programs: ["git"],
+  },
   // Both lanes run in the Docker test image (zoekt and the SCIP indexers), on a
   // laptop as in CI (runCodesearchImage).
   // Both codesearch lanes run in the test image, so they are portable with
@@ -320,6 +329,7 @@ export async function listVitest() {
     "cli",
     "aws-cdk",
     "visual-review",
+    "orgbench",
   ]
   const [codesearch, latency, upgrade, ...inventories] = await Promise.all([
     json("apps/codesearch/scripts/run-vitest-contracts.mjs", ["--list"]),
@@ -607,7 +617,8 @@ async function shardDatabase(laneConfig, index, log) {
 }
 
 // Why a child process did not pass: its error, its signal or its exit code.
-const exitCause = (run) => run.error?.message ?? run.signal ?? `exit ${run.status}`
+const exitCause = (run) =>
+  run.error?.message ?? run.signal ?? `exit ${run.status}`
 
 const codesearchLanes = ["codesearch", "codesearch-bun"]
 

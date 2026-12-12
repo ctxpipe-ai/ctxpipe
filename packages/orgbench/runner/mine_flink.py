@@ -53,7 +53,7 @@ from flink_freeze import JIRA_KEY
 from flink_pull import github_nodes, is_automatic
 
 BENCH = Path(__file__).resolve().parent
-PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-flink-v1.plan.json").read_text())
+PLAN = json.loads((BENCH.parent / "plans" / "orgbench-flink-v1.plan.json").read_text())
 # The URL forms of the twin, which taskset.ts reads too: a context path
 # pattern and its vendor URL, and the thread URL of a mail message id.
 TASKSET = json.loads((BENCH / "arms.json").read_text())["twins"]["flink-v1"]["taskset"]

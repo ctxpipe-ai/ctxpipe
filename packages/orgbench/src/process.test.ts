@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 /*
- * The process metrics of an OrgBench generation (`evals/bench/analyze.py`,
+ * The process metrics of an OrgBench generation (`runner/analyze.py`,
  * `record.py`), run with python3: for each arm, the gold sources listed and
  * opened, the search hits opened, the linked items opened, the tool-search
  * round trips, the input errors, the failed tool calls, the empty results,
@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest"
  * each against the kept build, paired by task, with a bootstrap interval.
  */
 
-const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+const BENCH = new URL("../runner/", import.meta.url).pathname
 
 const python = (code: string, ...args: string[]) =>
   execFileSync(

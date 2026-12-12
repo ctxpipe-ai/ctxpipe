@@ -68,6 +68,8 @@ from record import (
 )
 
 BENCH = Path(__file__).resolve().parent
+# The bench stack imports the backend, so it stays there (its README.md).
+STACK = BENCH.parents[2] / "apps/backend/evals/bench/stack.sh"
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
 # The agents of one invocation at a time: the bench stack is like
 # production, and more agents overload it. More than AGENTS_PER_KEY agents
@@ -547,7 +549,7 @@ def interleaved(arms, index):
 
 def stack(*args):
     """Run stack.sh (the bench stack, README.md) and return its last output line."""
-    done = subprocess.run([str(BENCH / "stack.sh"), *args], check=False, stdout=subprocess.PIPE, text=True)
+    done = subprocess.run([str(STACK), *args], check=False, stdout=subprocess.PIPE, text=True)
     if done.returncode != 0:
         raise SystemExit(f"stack.sh {' '.join(args)} failed (exit {done.returncode})")
     return done.stdout.strip().splitlines()[-1]
@@ -629,7 +631,7 @@ def main():
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
-    args.tasks_dir = args.tasks_dir or BENCH / "tasks" / args.twin
+    args.tasks_dir = args.tasks_dir or BENCH.parent / "tasks" / args.twin
     config = json.loads((BENCH / "arms.json").read_text())
     tier_config = tiers.load()
     tier = tier_config["tiers"][args.tier] if args.tier else None
@@ -646,7 +648,7 @@ def main():
         # Without a tier, or with a dev tier, `tiers.select_tasks` takes no
         # holdout and no sealed task.
         raise SystemExit(f"the arm tools-rovo runs only dev tasks, not the tier {args.tier}: its search queries go to Atlassian's hosted server")
-    if rovo_urls and (not twin.get("rovo") or args.tasks_dir.resolve() != (BENCH / "tasks" / args.twin).resolve()):
+    if rovo_urls and (not twin.get("rovo") or args.tasks_dir.resolve() != (BENCH.parent / "tasks" / args.twin).resolve()):
         # The Cloud site holds the store of one twin: the Flink twin.
         raise SystemExit(f"the arm tools-rovo runs only the tasks of the twin whose store is on the Cloud site (`rovo` of the twin in arms.json), from its own task folder: not {args.twin} with {args.tasks_dir}")
     if args.tier == "smoke" and (models != ["haiku"] or arms != ["ctx"] or args.candidate):
@@ -874,7 +876,7 @@ def main():
             )
             # Each Claude generation of the run must use the Anthropic key of
             # the account (BYOK). The judge panel checks its own calls, and
-            # its judgment fails with exit code 4 when one did not (`taskset.ts judge`).
+            # its judgment fails with exit code 4 when one did not (`src/judge-cli.ts`).
             run["byok"] = byok_check(run["generations"], model["id"], unidentified=run["unidentifiedAnswers"])
             if (run.get("panel") or {}).get("notByok") and run["byok"] is not None:
                 run["byok"]["notByok"].append({"reason": "the judge panel got a Claude answer that did not use the BYOK key"})
@@ -1010,7 +1012,7 @@ def main():
         return state["status"]
     finally:
         for name in started_backends:
-            subprocess.run([str(BENCH / "stack.sh"), "backend", "stop", "--name", name], check=False)
+            subprocess.run([str(STACK), "backend", "stop", "--name", name], check=False)
         if runs:
             print(write_report(args.out))
         if state["generations"]:

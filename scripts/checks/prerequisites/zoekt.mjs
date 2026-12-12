@@ -36,7 +36,10 @@ const runs = (binaries, env) =>
 // reads the zoekt version for the keys of the checks from there.
 export function ensureZoekt({
   bin = join(root, ".tools/bin"),
-  cache = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "ctxpipe"),
+  cache = join(
+    process.env.XDG_CACHE_HOME || join(homedir(), ".cache"),
+    "ctxpipe",
+  ),
   env = process.env,
   wait = 1_000,
 } = {}) {

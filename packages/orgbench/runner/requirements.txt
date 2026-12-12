@@ -1129,6 +1129,14 @@ jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
     --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
     # via jsonschema
+kingfisher-bin==2.20.0 \
+    --hash=sha256:2a748e6154ca6df9b37b1e5dab9a799b161c421adcc40b399a8213ce9935d570 \
+    --hash=sha256:3f11b283edd1bde1de0e742c8f24a8721ed77af6c648de8d8241a5d945f143bb \
+    --hash=sha256:c3c071dbae6012d52cc531d5634a8b987ef66f8aac3f5f9b15b77882925b6d60 \
+    --hash=sha256:d3f9041014f24e4bdef2f2b06233ca36621dcbde7962dcdc69846e274397dc80 \
+    --hash=sha256:e5c98fd46fac8f56df05932c8cf1082d017d19b59a10624e9c916243c01a1671 \
+    --hash=sha256:fb6918a82ce83e7d829f8291b70a2cb8d863d625bcbd432725f5e2e1286c3e4e
+    # via -r requirements.in
 litellm==1.111.0 \
     --hash=sha256:1c741e162ce1df830ca45e1cd740ec5d6dc82cb7b6c17ee9f2cf5ed6d2234c38 \
     --hash=sha256:222489ee8f70c862912dbf9b66d95af22aaa8ba39711ca3a1801f2abb305fd09 \

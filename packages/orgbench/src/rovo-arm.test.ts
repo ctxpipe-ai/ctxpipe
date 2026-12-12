@@ -20,14 +20,14 @@ import { parse } from "yaml"
 /*
  * The arm `tools-rovo` of OrgBench (CTX-2075): the Jira and Confluence of a
  * store on a real Atlassian Cloud site, read through Atlassian's hosted Rovo
- * MCP server. The loader (`evals/bench/rovo_load.py`), the runner
+ * MCP server. The loader (`runner/rovo_load.py`), the runner
  * (`run.py`), the recorder (`record.py`) and the MCP proxy
  * (`mcp-proxy.yaml`), run with python3 on a small store. The site and the
  * MCP server are node:http stand-ins: the clients are python3 child
  * processes, which msw cannot see.
  */
 
-const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+const BENCH = new URL("../runner/", import.meta.url).pathname
 const SITE = "bench-test.atlassian.net"
 
 const python = (code: string, ...args: string[]) =>
@@ -374,7 +374,12 @@ print(json.dumps({"order": store.page_order(), "parent": store.parent("9002"), "
 
 describe("an answer of the arm tools-rovo", () => {
   it("names each record of the site in its Apache form, so the grader scores it as an answer of the arm tools", () => {
-    const task = join(BENCH, "tasks", "flink-v1", "flink-t5-jira-flink-40708")
+    const task = join(
+      BENCH,
+      "../tasks",
+      "flink-v1",
+      "flink-t5-jira-flink-40708",
+    )
     const answer = [
       `The PTF design is in https://${SITE}/wiki/spaces/FLINK/pages/65601/FLIP-440+User-defined+SQL+operators and the follow-up in ari:cloud:confluence:c1d2:page/65602.`,
       `The event is https://${SITE}/browse/FLINK-40708; see also ari:cloud:jira:c1d2:issue/10042 and pageId=777.`,
@@ -431,7 +436,7 @@ twin = dict(config["twins"]["flink-v1"], store=sys.argv[2])
 arm = config["arms"]["tools-rovo"]
 args = SimpleNamespace(out=Path(sys.argv[3]), rovo={"auth": "Basic c2NvcGVkLXRva2Vu", "site": {"site": "${SITE}", "cloudId": "c1d2"}, "view": run.store_view(Path(sys.argv[2])), "redact": json.dumps(["acc-1", "Ada Lovelace", "ada@example.com"])}, rovo_url=None)
 model = config["models"]["sonnet"]
-task = run.BENCH / "tasks" / "flink-v1" / "flink-t5-jira-flink-40708"
+task = run.BENCH.parent / "tasks" / "flink-v1" / "flink-t5-jira-flink-40708"
 job = run.job_config(args, config, twin, "tools-rovo", arm, model, task, "r1", Path("/corpus/view"))
 os.environ.update(ANTHROPIC_BASE_URL="https://example.invalid", ANTHROPIC_AUTH_TOKEN="model-key")
 env = run.harbor_env(args, config, twin, arm, model, "r1", None, Path("/corpus/view"))
@@ -537,7 +542,7 @@ print(json.dumps(outcomes))`,
       python(
         `import run
 outcomes = []
-for extra in (["--tier", "holdout"], ["--tier", "release"], ["--twin", "zulip-v2"], ["--tasks-dir", str(run.BENCH / "tasks" / "zulip-v2")]):
+for extra in (["--tier", "holdout"], ["--tier", "release"], ["--twin", "zulip-v2"], ["--tasks-dir", str(run.BENCH.parent / "tasks" / "zulip-v2")]):
     sys.argv = ["run.py", "--twin", "flink-v1", "--arms", "tools-rovo", "--out", sys.argv[2], *extra]
     try:
         run.main()
@@ -695,14 +700,14 @@ function rovoTrial(
 }
 
 /**
- * Records the trial of `out`. The judge panel calls models through `bun`
- * (`record.panel_judgment`): a stand-in `bun` on the PATH keeps the answer
+ * Records the trial of `out`. The judge panel calls models through `node`
+ * (`record.panel_judgment`): a stand-in `node` on the PATH keeps the answer
  * that the judge gets and gives a panel.
  */
 function recordRovoRun(out: string) {
   const bin = join(out, "bin")
   write(
-    join(bin, "bun"),
+    join(bin, "node"),
     `#!/bin/sh
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -713,7 +718,7 @@ while [ $# -gt 0 ]; do
 done
 `,
   )
-  chmodSync(join(bin, "bun"), 0o755)
+  chmodSync(join(bin, "node"), 0o755)
   return JSON.parse(
     python(
       `import os, record
@@ -723,7 +728,7 @@ run = record.record_run(out=Path(sys.argv[2]), run_id="r1", model="sonnet", arm=
 judged = Path(sys.argv[2]) / "judged.md"
 print(json.dumps({"run": {k: run[k] for k in ("score", "errorClass", "ownServiceErrors", "mcpErrors", "valid", "invalidReasons", "proxy", "innerToolCalls")}, "seen": [judged.read_text()] if judged.is_file() else []}))`,
       out,
-      join(BENCH, "tasks", "flink-v1", "flink-t5-jira-flink-40708"),
+      join(BENCH, "../tasks", "flink-v1", "flink-t5-jira-flink-40708"),
       bin,
     ),
   )

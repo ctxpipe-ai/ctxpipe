@@ -9,14 +9,14 @@ import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
 /*
- * The model gateway of an OrgBench run (`evals/bench/model-gateway.yaml`),
+ * The model gateway of an OrgBench run (`runner/model-gateway.yaml`),
  * run with python3 against a node:http stand-in of the model host. The
  * script runs as Compose gives it, with three changes for the host: a free
  * port for port 80, a temporary folder for /out, and plain HTTP to the
  * stand-in.
  */
 
-const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+const BENCH = new URL("../runner/", import.meta.url).pathname
 const SONNET = { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 }
 
 type Usage = Record<string, number>

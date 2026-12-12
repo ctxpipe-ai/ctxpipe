@@ -24,7 +24,9 @@ await serve(import.meta.url, () => {
     )
     const install = `Run: rustup toolchain install ${channel} --component rustfmt,clippy`
     if (!installed.split("\n").some((line) => line.startsWith(`${channel}-`)))
-      throw new Error(`Rust ${channel} (${directory}) is not installed. ${install}`)
+      throw new Error(
+        `Rust ${channel} (${directory}) is not installed. ${install}`,
+      )
     const components = quiet(
       "rustup",
       ["component", "list", "--installed", "--toolchain", channel],

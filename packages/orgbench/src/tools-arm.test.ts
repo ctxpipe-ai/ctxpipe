@@ -7,20 +7,17 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
-import {
-  frontmatterOf,
-  twinFrontmatter,
-} from "../../evals/bench/twin-frontmatter.js"
+import { frontmatterOf, twinFrontmatter } from "../runner/twin-frontmatter.ts"
 
 /*
  * The arm `tools` of OrgBench (ADR-075, revision 2026-12-01): the source
- * twin (`evals/bench/source_twin.py`), run with python3 on a small corpus of
+ * twin (`runner/source_twin.py`), run with python3 on a small corpus of
  * the context repo, as the GitHub MCP server and curl call it; and the
  * runner (`run.py`), the recorder (`record.py`) and the analyzer
  * (`analyze.py`) for the arm.
  */
 
-const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+const BENCH = new URL("../runner/", import.meta.url).pathname
 
 const ISSUE = `---
 source: github
@@ -591,7 +588,7 @@ twin = config["twins"]["zulip-v2"]
 args = SimpleNamespace(out=Path("/runs/x"))
 model = config["models"]["haiku"]
 corpus = Path("/corpus/view")
-task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+task = run.BENCH.parent / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
 job = run.job_config(args, config, twin, "tools", config["arms"]["tools"], model, task, "r1", corpus)
 import os
 os.environ.update(ANTHROPIC_BASE_URL="https://example.invalid", ANTHROPIC_AUTH_TOKEN="model-key")
@@ -682,7 +679,7 @@ config = json.load(open(run.BENCH / "arms.json"))
 twin = config["twins"]["zulip-v2"]
 args = SimpleNamespace(out=Path("/runs/x"))
 model = config["models"]["haiku"]
-task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+task = run.BENCH.parent / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
 print(json.dumps({arm: {
   "mounts": run.job_config(args, config, twin, arm, config["arms"][arm], model, task, "r1", Path("/corpus/view"))["environment"]["mounts"],
   "preamble": run.preamble(config, twin, config["arms"][arm], arm, run.task_repos(task)),
@@ -840,7 +837,7 @@ from pathlib import Path
 from types import SimpleNamespace
 config = json.load(open(run.BENCH / "arms.json"))
 twin = config["twins"]["zulip-v2"]
-task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+task = run.BENCH.parent / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
 model = config["models"]["haiku"]
 print(json.dumps({arm: [Path(f).name for f in run.job_config(SimpleNamespace(out=Path("/runs/x")), config, twin, arm, config["arms"][arm], model, task, "r1", Path("/corpus/view"))["environment"]["extra_docker_compose"]] for arm in config["arms"] if not config["arms"][arm]["goldContext"]}))`,
       ),
@@ -858,7 +855,7 @@ print(json.dumps({arm: [Path(f).name for f in run.job_config(SimpleNamespace(out
 from pathlib import Path
 config = json.load(open(run.BENCH / "arms.json"))
 twin = config["twins"]["zulip-v2"]
-task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+task = run.BENCH.parent / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
 model = config["models"]["haiku"]
 run.version = lambda name: "1.0"
 key = lambda: run.cache_key(config, twin, "checkout", model, task, 1, None)
