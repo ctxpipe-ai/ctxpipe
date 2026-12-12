@@ -69,8 +69,9 @@ export function legacyRecordCounts(cwd: string): Record<string, number> {
 
 /**
  * The operations that move the 0.2.0 lesson and decision records into the
- * ADR-024 layout. Each moved record gets a marker comment with its old path.
- * A record whose marker is already in the target is not written again, so a
+ * ADR-024 layout. Each moved record gets a visible "Moved from" line with its
+ * old path (an older CLI wrote an HTML comment, which counts too). A record
+ * whose line is already in the target is not written again, so a
  * run that stopped before it removed the old files does not add a record
  * twice. The old file goes after the write. A record that does not fit stays
  * where it is and is in `kept`. Throws when a target path goes through a

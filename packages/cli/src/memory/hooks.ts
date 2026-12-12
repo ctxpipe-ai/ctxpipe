@@ -124,14 +124,7 @@ export default {
 
 /** The heading of the section that memory init owns in an instruction file. */
 const MEMORY_SECTION_HEADING = "## Local memory (ctxpipe)"
-// CLI 0.3.0 to 0.5.x fenced the section with these HTML comments. Init only
-// finds them to replace them with the section: no new file gets them.
-const LEGACY_FENCE_START = "<!-- BEGIN ctxpipe-memory-capture -->"
-const LEGACY_FENCE_END = "<!-- END ctxpipe-memory-capture -->"
-const POINTER_FIRST_LINE = memoryRulePointerText("").split("\n")[0]
-// The last line of the pointer, also of the first plain pointer (0.5.x).
-const POINTER_LAST_LINE =
-  /It holds the memory instructions( of this repository)?\.$/
+const POINTER_LINES = memoryRulePointerText("").trim().split("\n")
 
 /** The memory instructions that the files of `scope` point to. */
 function memoryRulePath(scope: "repo" | "user"): string {
@@ -154,24 +147,36 @@ function memorySection(scope: "repo" | "user"): string {
  * is a section of the heading line only, so a person's text stays.
  */
 function memorySectionRanges(lines: string[]): Array<[number, number]> {
+  // CLI 0.3.0 to 0.5.x fenced the section with these HTML comments. Init
+  // only finds them to replace them: no new file gets them.
+  const fenceStart = "<!-- BEGIN ctxpipe-memory-capture -->"
+  const fenceEnd = "<!-- END ctxpipe-memory-capture -->"
   const ranges: Array<[number, number]> = []
   let i = 0
   while (i < lines.length) {
     const line = lines[i]?.trim() ?? ""
-    if (line === LEGACY_FENCE_START) {
-      const end = lines.findIndex(
-        (l, j) => j > i && l.trim() === LEGACY_FENCE_END,
-      )
-      if (end > i) {
-        ranges.push([i, end + 1])
-        i = end + 1
-        continue
+    if (line === fenceStart || line === fenceEnd) {
+      // The block ends at its END line. A lone BEGIN or END line (a person
+      // removed the other one) goes away by itself.
+      let end = i + 1
+      if (line === fenceStart) {
+        while (
+          end < lines.length &&
+          lines[end]?.trim() !== fenceEnd &&
+          lines[end]?.trim() !== fenceStart
+        ) {
+          end++
+        }
       }
+      const paired = line === fenceStart && lines[end]?.trim() === fenceEnd
+      ranges.push([i, paired ? end + 1 : i + 1])
+      i = paired ? end + 1 : i + 1
+      continue
     }
     if (line === MEMORY_SECTION_HEADING) {
       let next = i + 1
       while (next < lines.length && lines[next]?.trim() === "") next++
-      if (lines[next]?.trimEnd() !== POINTER_FIRST_LINE) {
+      if (lines[next]?.trimEnd() !== POINTER_LINES[0]) {
         ranges.push([i, i + 1])
         i += 1
         continue
@@ -182,7 +187,7 @@ function memorySectionRanges(lines: string[]): Array<[number, number]> {
         !lines[next]?.startsWith("#")
       ) {
         next++
-        if (POINTER_LAST_LINE.test(lines[next - 1]?.trimEnd() ?? "")) break
+        if (lines[next - 1]?.trimEnd() === POINTER_LINES.at(-1)) break
       }
       ranges.push([i, next])
       i = next

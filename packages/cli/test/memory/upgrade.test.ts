@@ -237,6 +237,29 @@ describe("the upgrade keeps what a person changed", () => {
     expect(readFileSync(agentsMd, "utf8")).toBe(`# Our repo\n\n${current}`)
   })
 
+  it("removes a lone old comment line, and keeps the text around it", () => {
+    const repo = freshRoots("lone-marker")
+    const agentsMd = join(repo.cwd, "AGENTS.md")
+    const fenced = layoutOf("0.5.1-repo").files["repo/AGENTS.md"] ?? ""
+    const withoutEnd = fenced.replace(
+      "<!-- END ctxpipe-memory-capture -->\n",
+      "",
+    )
+    writeFileSync(
+      agentsMd,
+      `# Our repo\n\n${withoutEnd}\n## Ours\n\nOur text.\n`,
+    )
+
+    init(repo.cwd, repo.home, "repo")
+
+    const text = readFileSync(agentsMd, "utf8")
+    expect(text).not.toContain("<!--")
+    expect(text.startsWith("# Our repo\n\n## Local memory (ctxpipe)\n")).toBe(
+      true,
+    )
+    expect(text.endsWith("\n## Ours\n\nOur text.\n")).toBe(true)
+  })
+
   it("keeps a person's text under the heading when the pointer is gone", () => {
     const repo = freshRoots("no-pointer")
     const agentsMd = join(repo.cwd, "AGENTS.md")
