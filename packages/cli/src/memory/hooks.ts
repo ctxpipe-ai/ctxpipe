@@ -66,32 +66,58 @@ function vscodeHooks(script: string | null) {
 }
 
 /**
- * OpenCode: observe each user prompt. Observe is not awaited so CLI start-up
- * never delays a prompt. Nothing runs at the end of a turn (ADR-024). The
- * command runs from the repository root (`worktree`), where a capture script
- * path resolves; `directory` is where the session started.
+ * OpenCode: observe each prompt of the person. One default export serves
+ * both plugin APIs: OpenCode 2.x calls `setup` and its `prompt` hook, and
+ * OpenCode 1.x calls `server` and its `chat.message` hook (ADR-024). Capture
+ * starts as a detached process that gets the prompt on stdin, so it never
+ * delays a prompt. Nothing runs at the end of a turn. The command runs from
+ * the project root, where a capture script path resolves; the payload names
+ * the folder of the session.
  */
 export const OPENCODE_PLUGIN = `// ctxpipe local memory capture. Managed by \`ctxpipe memory init\`; edits are overwritten.
-export const CtxpipeMemory = async ({ $, directory, worktree }) => {
-  const observe = (payload) => {
-    const input = new Response(JSON.stringify({ cwd: directory, ...payload }))
-    return $\`npx -y ctxpipe memory capture observe --host opencode --event UserPromptSubmit < \${input}\`
-      .cwd(worktree || directory)
-      .quiet()
-      .nothrow()
-      .text()
-  }
+import { spawn } from "node:child_process"
 
-  return {
-    "chat.message": async (input, output) => {
-      const prompt = output.parts
-        .filter((part) => part.type === "text" && typeof part.text === "string")
-        .map((part) => part.text)
-        .join("\\n")
-      if (!prompt.trim()) return
-      observe({ prompt, session_id: input.sessionID }).catch(() => {})
-    },
+const observe = (root, cwd, prompt, sessionID) => {
+  if (!prompt.trim()) return
+  try {
+    const child = spawn(
+      "sh",
+      ["-c", "npx -y ctxpipe memory capture observe --host opencode --event UserPromptSubmit"],
+      { cwd: root, detached: true, stdio: ["pipe", "ignore", "ignore"] },
+    )
+    child.on("error", () => {})
+    child.stdin.on("error", () => {})
+    child.stdin.end(JSON.stringify({ cwd, prompt, session_id: sessionID }))
+    child.unref()
+  } catch {
+    // fail-open: never break the session
   }
+}
+
+export default {
+  id: "ctxpipe-memory",
+  // OpenCode 2.x
+  async setup(ctx) {
+    const cwd = ctx.location.directory
+    const root = ctx.location.project?.directory || cwd
+    await ctx.session.hook("prompt", (event) => {
+      observe(root, cwd, event.prompt?.text ?? "", event.sessionID)
+    })
+  },
+  // OpenCode 1.x
+  async server(input = {}) {
+    const cwd = input.directory || process.cwd()
+    const root = input.worktree || cwd
+    return {
+      "chat.message": async (message, output) => {
+        const prompt = output.parts
+          .filter((part) => part.type === "text" && typeof part.text === "string")
+          .map((part) => part.text)
+          .join("\\n")
+        observe(root, cwd, prompt, message.sessionID)
+      },
+    }
+  },
 }
 `
 
