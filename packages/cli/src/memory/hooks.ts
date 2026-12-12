@@ -80,10 +80,10 @@ import { spawn } from "node:child_process"
 const observe = (root, cwd, prompt, sessionID) => {
   if (!prompt.trim()) return
   try {
+    // The shell of the platform: also cmd.exe on Windows.
     const child = spawn(
-      "sh",
-      ["-c", "npx -y ctxpipe memory capture observe --host opencode --event UserPromptSubmit"],
-      { cwd: root, detached: true, stdio: ["pipe", "ignore", "ignore"] },
+      "npx -y ctxpipe memory capture observe --host opencode --event UserPromptSubmit",
+      { shell: true, windowsHide: true, cwd: root, detached: true, stdio: ["pipe", "ignore", "ignore"] },
     )
     child.on("error", () => {})
     child.stdin.on("error", () => {})
