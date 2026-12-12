@@ -14,6 +14,7 @@ import {
 } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
 import { repositories } from "../../db/schema/repositories.js"
+import { listLiveShas } from "../../domain/codesearchCheckoutGc.js"
 import { generateObjectId } from "../../lib/id.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
 import { repositoryIndex } from "./repository-index.js"
@@ -35,10 +36,14 @@ describe("repository-ingestion with a Java build that cannot build in the sandbo
   const orgId = generateObjectId("org")
   const repositoryId = generateObjectId("repo")
   const namespace = `ingest_scip_gap_${suffix}`
+  // The live SHAs at each resolve-ref call of the run: the first call is
+  // before the index, and the second is the tip check after it.
+  const liveAtResolveRef: string[][] = []
   const server = setupServer(
-    http.post(`${CODESEARCH}/:repositoryId/resolve-ref`, () =>
-      HttpResponse.json({ branch: "main", hash: SHA }),
-    ),
+    http.post(`${CODESEARCH}/:repositoryId/resolve-ref`, async () => {
+      liveAtResolveRef.push(await listLiveShas())
+      return HttpResponse.json({ branch: "main", hash: SHA })
+    }),
     http.post(`${CODESEARCH}/:repositoryId/index/clone-checkout`, () =>
       HttpResponse.json({
         ok: true,
@@ -81,6 +86,7 @@ describe("repository-ingestion with a Java build that cannot build in the sandbo
     // plain git URL (CTX-815). The test has its own DNS answer.
     usePlainGitNetwork({ lookup: async () => [{ address: "140.82.112.3" }] })
     vi.stubEnv("CODESEARCH_URL", CODESEARCH)
+    vi.stubEnv("OPENWORKFLOW_NAMESPACE_ID", namespace)
     server.listen({ onUnhandledFrame: "error" })
     initDb(databaseUrl)
     await getSystemDb()
@@ -156,6 +162,10 @@ describe("repository-ingestion with a Java build that cannot build in the sandbo
         indexingError: ISSUE,
         lastIngestedHash: SHA,
       })
+      // The index child ended before the tip check, so only the step output
+      // of the unfinished ingestion run holds the SHA. The checkout
+      // collection must still see it.
+      expect(liveAtResolveRef).toEqual([[], [SHA]])
     },
   )
 })

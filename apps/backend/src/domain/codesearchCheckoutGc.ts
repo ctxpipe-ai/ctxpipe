@@ -33,54 +33,77 @@ const MAX_BATCHES = 50
 const SHA = "[0-9a-f]{40}(?:[0-9a-f]{24})?"
 
 /**
- * The SHAs of the unfinished workflow runs that can read a checkout: the
- * input and the latest output of each step of an ingestion, index, or
- * hydrate run. A child run of one of these is of one of these workflows too.
+ * The SHAs of the unfinished workflow runs that can read a checkout. The
+ * query reads only the fields that hold such a SHA: the other step outputs
+ * of these runs can be large, and a read of all of them made Aurora scale up
+ * after each push (CTX-2128).
  */
 function liveShasQuery(exceptRunId?: string): SQL {
   const ns = openWorkflowNamespaceId()
-  const workflows = [
-    "repository-ingestion",
-    "repository-ingestion-orchestrator",
-    INGESTION_V2_WORKFLOW_NAME,
-    INGESTION_SHARD_WORKFLOW_NAME,
-    "repository-index",
-    "workspace-index",
-    "workspace-hydrate",
+  // A path in the run input, or in the latest output of the step `step`.
+  // When a workflow reads a checkout at a SHA from a new step or field, add
+  // it here: a SHA that is not here does not keep its checkout.
+  const fields: Array<{ workflow: string; step?: string; path: string }> = [
+    { workflow: "repository-index", path: "{targetHash}" },
+    { workflow: "repository-index", path: "{fromHash}" },
+    { workflow: INGESTION_V2_WORKFLOW_NAME, path: "{sha}" },
+    { workflow: INGESTION_SHARD_WORKFLOW_NAME, path: "{source,sha}" },
+    {
+      workflow: "repository-ingestion",
+      step: "get-repository",
+      path: "{lastIngestedHash}",
+    },
+    { workflow: "repository-ingestion", step: "resolve-ref", path: "{hash}" },
+    {
+      workflow: "repository-ingestion-orchestrator",
+      step: "repository-ingestion-child",
+      path: "{targetHash}",
+    },
+    { workflow: "workspace-index", path: "{revision,sha}" },
+    { workflow: "workspace-index", path: "{linked,sha}" },
+    { workflow: "workspace-hydrate", path: "{revision,sha}" },
+    // The output is the SHA itself.
+    {
+      workflow: "workspace-hydrate",
+      step: "capture-hydrate-target",
+      path: "{}",
+    },
   ]
   return sql`
-    with live as (
-      select id, input from openworkflow.workflow_runs
-      where namespace_id = ${ns}
-        and status in ('pending', 'running', 'sleeping')
-        ${exceptRunId ? sql`and id <> ${exceptRunId}` : sql``}
-        and workflow_name in (${sql.join(
-          workflows.map((name) => sql`${name}`),
-          sql`, `,
-        )})
-    ),
-    live_text(body) as (
-      select input::text from live where input is not null
-      union all
-      -- In parentheses, so that the order applies to this branch only.
-      (
-        select distinct on (sa.workflow_run_id, sa.step_name) sa.output::text
-        from openworkflow.step_attempts sa
-        join live on live.id = sa.workflow_run_id
-        where sa.namespace_id = ${ns} and sa.output is not null
-        order by sa.workflow_run_id, sa.step_name, sa.created_at desc
-      )
-    )
-    select distinct m[1] as sha from live_text
-    cross join lateral regexp_matches(live_text.body, ${`(${SHA})`}, 'g') as m
+    select distinct sha from (
+      select case
+        when field.step is null then run.input #>> field.path
+        else (
+          select sa.output #>> field.path
+          from openworkflow.step_attempts sa
+          where sa.namespace_id = ${ns}
+            and sa.workflow_run_id = run.id
+            and sa.step_name = field.step
+            and sa.output is not null
+          order by sa.created_at desc
+          limit 1
+        )
+      end as sha
+      from (values ${sql.join(
+        fields.map(
+          ({ workflow, step, path }) =>
+            sql`(${workflow}::text, ${step ?? null}::text, ${path}::text[])`,
+        ),
+        sql`, `,
+      )}) as field (workflow, step, path)
+      join openworkflow.workflow_runs run on run.workflow_name = field.workflow
+      where run.namespace_id = ${ns}
+        and run.status in ('pending', 'running', 'sleeping')
+        ${exceptRunId ? sql`and run.id <> ${exceptRunId}` : sql``}
+    ) live
+    -- A null in the list would make each "not any" test null.
+    where sha is not null
   `
 }
 
 /** The SHAs that unfinished runs can still read (see `liveShasQuery`). */
-export async function listLiveShas(exceptRunId?: string): Promise<string[]> {
-  const result = await getSystemDb().execute<{ sha: string }>(
-    liveShasQuery(exceptRunId),
-  )
+export async function listLiveShas(): Promise<string[]> {
+  const result = await getSystemDb().execute<{ sha: string }>(liveShasQuery())
   return result.rows.map((row) => row.sha)
 }
 
@@ -339,7 +362,9 @@ export async function releaseRunCheckout(input: {
     ).rows
     if (!clock) throw new Error("The database gave no time")
     const endedAt = clock.ended_at
-    const liveShas = await listLiveShas(input.runId)
+    // Codesearch deletes the files before the rows go, so this statement
+    // must already leave out the SHAs of the other unfinished runs. Postgres
+    // reads them only for a checkout that is not the published one.
     const candidates = await withOrgDbContext(input.orgId, (db) =>
       db.execute<{ repository_id: string }>(sql`
         select c.repository_id
@@ -347,7 +372,7 @@ export async function releaseRunCheckout(input: {
         join repositories r on r.id = c.repository_id
         where c.checkout_key = ${key}
           and c.updated_at <= ${endedAt}::timestamptz
-          and ${collectable(textArray(liveShas), false)}
+          and ${collectable(sql`array(${liveShasQuery(input.runId)})`, false)}
       `),
     )
     for (const { repository_id: repositoryId } of candidates.rows) {
