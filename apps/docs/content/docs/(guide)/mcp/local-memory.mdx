@@ -239,7 +239,9 @@ agent in your organization.
 
 Before a non-trivial task, agents list the rules of your team with
 `grep '^### ' .ai/memory/lessons-learned.md` and read each rule whose heading
-fits the task. So each heading states its rule, with the words of the task, for
+fits the task. The instructions tell them to read the whole list and not to cut
+it with `head` or `tail`, because an agent that reads only the first lines does
+not see the rules after them. So each heading states its rule, with the words of the task, for
 example "No environment variable for a feature toggle; use a per-organization
 setting". The `capture-lesson` skill writes headings this way. A rule for one
 component goes into a doc of that component that its `AGENTS.md` links, not into

@@ -702,10 +702,14 @@ describe("memory init keeps one copy of the memory instructions", () => {
       "--non-interactive",
     ])
 
+    // An agent cut the heading list with `head -80` and missed each rule after
+    // it (CTX-1943), so each copy says to read the whole list.
+    const wholeList = "do not cut it with `head` or `tail`"
     const text = readFileSync(join(cwd, canonical), "utf8")
     expect(text).toContain("## Read order")
     expect(text).toContain("## Write / promote")
     expect(text).toContain("## User reply")
+    expect(text).toContain(wholeList)
     for (const file of [
       join(".claude", "rules", "ai-memory.md"),
       join(".cursor", "rules", "ai-memory.mdc"),
@@ -715,6 +719,7 @@ describe("memory init keeps one copy of the memory instructions", () => {
     ]) {
       const pointer = readFileSync(join(cwd, file), "utf8")
       expect(pointer, file).toContain("`.agents/rules/ai-memory.md`")
+      expect(pointer, file).toContain(wholeList)
       expect(pointer, file).not.toContain("## Read order")
       expect(pointer, file).not.toContain("memory capture promote")
       expect(pointer.length, file).toBeLessThan(700)

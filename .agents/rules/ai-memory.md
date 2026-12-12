@@ -4,7 +4,7 @@
 
 1. `.ai/memory/README.md`
 2. `.ai/memory/index.md`
-3. `.ai/memory/lessons-learned.md`: list the headings (`grep '^### '`), then read each rule that fits the task
+3. `.ai/memory/lessons-learned.md`: list the headings (`grep '^### '`) and read the whole list (do not cut it with `head` or `tail`), then read each rule that fits the task
 4. `.ai/memory/decisions/index.md` — then **one** ADR if needed
 5. `.ai/memory/product-context.md` selectively
 
