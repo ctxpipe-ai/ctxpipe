@@ -36,12 +36,17 @@ import { assertCaptureScriptStaysInRepository } from "./memory/capture-runner.js
 import { planClaudeInstructionFiles } from "./memory/claude-instruction-files.js"
 import {
   buildMemoryHookOperations,
-  codexHookApprovalOperations,
+  hookApprovalOperations,
 } from "./memory/hooks.js"
 import { planHostMemory } from "./memory/host-memory.js"
 import { buildMemoryUpgradeOperations } from "./memory/upgrade.js"
 import { promptConfirm, promptInitWizard, promptMcpWizard } from "./prompts.js"
-import { commandAnswers, PROBE_TIMEOUT_MS, probeCommand } from "./system.js"
+import {
+  commandAnswers,
+  extensionInstalled,
+  PROBE_TIMEOUT_MS,
+  probeCommand,
+} from "./system.js"
 import {
   brandName,
   describeAppliedItem,
@@ -198,7 +203,7 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
           homeDir: context.homeDir,
         })
       : []),
-    ...codexHookApprovalOperations(hookOps),
+    ...hookApprovalOperations(hookOps),
   ]
 
   assertCaptureScriptStaysInRepository(operations, context)
@@ -343,7 +348,10 @@ export function runDoctor(opts: { json: boolean }): void {
     cwd: process.cwd(),
     package: "ctxpipe",
     detectedClients: Object.fromEntries(
-      probes.map(([client, probe]) => [client, probe !== "missing"]),
+      probes.map(([client, probe]) => [
+        client,
+        probe !== "missing" || extensionInstalled(client),
+      ]),
     ) as Record<Client, boolean>,
     ...(Object.keys(clientNotes).length > 0 ? { clientNotes } : {}),
   }

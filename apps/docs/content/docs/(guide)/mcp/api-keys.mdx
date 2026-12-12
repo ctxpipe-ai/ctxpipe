@@ -58,9 +58,11 @@ and add the header entry for your client:
 | OpenCode | `opencode.json` or `~/.config/opencode/opencode.json` | `"headers": { "x-api-key": "{env:CTXPIPE_API_KEY}" }`, and `"oauth": false` |
 | VS Code / Copilot | `.vscode/mcp.json` | `"headers": { "x-api-key": "${env:CTXPIPE_API_KEY}" }` |
 | Gemini CLI | `.gemini/settings.json` or `~/.gemini/settings.json` | `"headers": { "x-api-key": "${CTXPIPE_API_KEY}" }` |
+| Cline | The MCP settings of Cline (**MCP Servers** > **Configure** > **Configure MCP Servers**) | `"headers": { "x-api-key": "<your key>" }` |
 
 Each client uses its own syntax for the variable. Codex needs the name of the
-variable, not `$VAR` and not the secret. In OpenCode, `"oauth": false` stops
+variable, not `$VAR` and not the secret. The docs of Cline name no syntax for
+a variable, so put the key itself in the Cline settings. In OpenCode, `"oauth": false` stops
 the client from opening the browser after a `401`.
 
 For example, a Claude Code `.mcp.json` with an API key:

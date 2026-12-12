@@ -234,4 +234,42 @@ describe("memory/review line", () => {
       },
     })
   })
+
+  it("makes a cue candidate of a Cline prompt from its task payload and adds the review line as Cline context", () => {
+    const repo = setup()
+    const payload = (event: string, extra: Record<string, unknown> = {}) => ({
+      clineVersion: "4.1.28",
+      hookName: event,
+      taskId: "t-1",
+      workspaceRoots: [repo],
+      ...extra,
+    })
+    // Cline takes an empty answer as no change.
+    expect(
+      start(
+        repo,
+        "cline",
+        "UserPromptSubmit",
+        payload("UserPromptSubmit", {
+          userPromptSubmit: {
+            prompt: "From now on, keep each test file under 300 lines.",
+            attachments: [],
+          },
+        }),
+      ),
+    ).toBe("")
+    expect(candidateHosts(repo)).toEqual(["cline"])
+    expect(judgeRouteAfterInit(repo, "cline")).toContain(
+      "Cline uses the cues: it has no proven runner",
+    )
+    // The TaskStart and TaskResume hooks both run the review line.
+    for (const hook of ["TaskStart", "TaskResume"]) {
+      expect(
+        JSON.parse(start(repo, "cline", "SessionStart", payload(hook))),
+      ).toEqual({
+        contextModification:
+          "1 memory candidate waits. Review them only when the person asks for it.",
+      })
+    }
+  })
 })

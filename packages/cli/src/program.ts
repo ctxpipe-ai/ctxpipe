@@ -11,6 +11,7 @@ import {
   runMcpDoctor,
 } from "./commands.js"
 import {
+  CLIENTS,
   DEFAULT_BASE_URL,
   MCP_API_KEY_MINT_HINT,
   MCP_AUTH_MODES,
@@ -109,7 +110,7 @@ Examples (non-interactive):
         )
         .option(
           "--agents <names>",
-          "Comma-separated client ids (cursor, claude, codex, opencode, vscode, gemini). Repeatable; merged with --agent and --client.",
+          `Comma-separated client ids (${CLIENTS.join(", ")}). Repeatable; merged with --agent and --client.`,
           collectList,
           [] as string[],
         )
@@ -489,10 +490,7 @@ MCP auth:
     .description(
       "Classify stdin JSON from a host hook and append candidates under .ai/memory/events/ (fail-open).",
     )
-    .requiredOption(
-      "--host <name>",
-      "Host id: cursor | claude | codex | opencode | vscode | gemini",
-    )
+    .requiredOption("--host <name>", `Host id: ${CLIENTS.join(" | ")}`)
     .option("--event <type>", "Host event type", "unknown")
     .action(async (rawOpts: Record<string, unknown>) => {
       const opts = rawOpts as { host: string; event: string }

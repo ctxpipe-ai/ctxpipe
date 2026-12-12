@@ -48,6 +48,9 @@ export async function runMemoryCaptureObserve(opts: {
   host: string
   event: string
 }): Promise<void> {
+  // Gemini CLI parses the stdout of each hook as JSON, so its hooks answer
+  // with an object, also when capture fails.
+  const answersJson = opts.host === "gemini"
   try {
     const payload = await readStdinJson()
     const host = hostFor(opts.host, payload)
@@ -55,11 +58,11 @@ export async function runMemoryCaptureObserve(opts: {
       const line = host ? reviewLine(host, payload) : ""
       // Cursor reads `additional_context` of a JSON object, the Copilot CLI
       // `additionalContext` and VS Code its `hookSpecificOutput`, Devin
-      // (through the Claude Code hook) and Gemini CLI a `hookSpecificOutput`;
-      // Claude Code and Codex read plain text on stdout as context. Gemini CLI
-      // reads a JSON answer from each hook.
+      // (through the Claude Code hook) and Gemini CLI a `hookSpecificOutput`,
+      // Cline `contextModification`; Claude Code and Codex read plain text on
+      // stdout as context.
       if (!line) {
-        if (host === "gemini") await writeStdoutJson({})
+        if (answersJson) await writeStdoutJson({})
         return
       }
       if (host === "cursor") await writeStdoutJson({ additional_context: line })
@@ -71,6 +74,8 @@ export async function runMemoryCaptureObserve(opts: {
             additionalContext: line,
           },
         })
+      else if (host === "cline")
+        await writeStdoutJson({ contextModification: line })
       else process.stdout.write(`${line}\n`)
       return
     }
@@ -97,8 +102,7 @@ export async function runMemoryCaptureObserve(opts: {
       hookHost: parseHost(opts.host),
     })
     const judge = result.judge ? startJudge(result.judge) : false
-    // A Gemini CLI hook answers with a JSON object.
-    if (host === "gemini") await writeStdoutJson({})
+    if (answersJson) await writeStdoutJson({})
     if (process.env.CTXPIPE_MEMORY_CAPTURE_DEBUG === "1") {
       // No prompt text: the debug line says only what capture did.
       process.stderr.write(
@@ -107,6 +111,7 @@ export async function runMemoryCaptureObserve(opts: {
     }
   } catch {
     // fail-open: never break the host agent session
+    if (answersJson) await writeStdoutJson({}).catch(() => undefined)
   }
   process.exitCode = 0
 }

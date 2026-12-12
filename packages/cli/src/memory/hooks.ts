@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
@@ -27,9 +28,9 @@ import {
 // Capture observes the prompts of a person. Claude Code and Codex also get a
 // reply hook (`Stop`), which only records the agent's last reply for the
 // capture event of the next prompt. Claude Code, Codex, Cursor, GitHub
-// Copilot and Gemini CLI get a session-start hook, which adds one line of
-// context when candidates wait (ADR-024). Init strips our hooks of other events, which older versions
-// installed.
+// Copilot and Gemini CLI get a session-start hook, and Cline a task-start
+// hook, which adds one line of context when candidates wait (ADR-024). Init
+// strips our hooks of other events, which older versions installed.
 const observe = (script: string | null, host: Client, event: string) =>
   `${captureRunner(script, host)} memory capture observe --host ${host} --event ${event}`
 
@@ -50,6 +51,24 @@ function hookGroups(script: string | null, host: Client, events: string[]) {
       event,
       [{ hooks: [{ type: "command", command: observe(script, host, event) }] }],
     ]),
+  )
+}
+
+/**
+ * A Cline hook: a program named after its event, in `.clinerules/hooks/`
+ * (or `~/Documents/Cline/Hooks/`). It gets the payload on stdin.
+ */
+function clineHook(script: string | null, event: string): string {
+  return `#!/bin/sh
+# ctxpipe memory capture: \`memory init\` writes this Cline hook.
+exec ${observe(script, "cline", event)}
+`
+}
+
+/** A Cline hook that `memory init` wrote, of any version: only such a file is ours. */
+function isOurClineHook(text: string): boolean {
+  return /^#!\/bin\/sh\n# ctxpipe memory capture: `memory init` writes this Cline hook\.\nexec [^\n]+ memory capture observe --host cline --event \w+\n$/.test(
+    text,
   )
 }
 
@@ -709,22 +728,30 @@ function buildOpenCodeConfigOperation({
  * Codex runs project hooks only after the user approves them in `/hooks`, so
  * init names that step when it writes Codex hooks. The 0.2.0 repair does not.
  */
-export function codexHookApprovalOperations(hookOps: Operation[]): Operation[] {
-  const writesCodexHooks = hookOps.some(
-    (op) =>
-      op.type === "write-text" &&
-      op.path.endsWith(join(".codex", "config.toml")) &&
-      operationChanges(op),
-  )
-  if (!writesCodexHooks) return []
-  return [
-    {
+export function hookApprovalOperations(hookOps: Operation[]): Operation[] {
+  const writes = (path: RegExp) =>
+    hookOps.some(
+      (op) =>
+        op.type === "write-text" && path.test(op.path) && operationChanges(op),
+    )
+  const ops: Operation[] = []
+  if (writes(/[\\/]\.codex[\\/]config\.toml$/)) {
+    ops.push({
       type: "manual",
       description: "approve the memory hooks in Codex with /hooks",
       detail:
         "Codex: trust the project, then approve the memory hooks in /hooks. Codex skips the hooks until you approve them.",
-    },
-  ]
+    })
+  }
+  if (writes(/[\\/](\.clinerules[\\/]hooks|Cline[\\/]Hooks)[\\/]/)) {
+    ops.push({
+      type: "manual",
+      description: "turn on the memory hooks in Cline",
+      detail:
+        "Cline: keep Enable Hooks on in the Cline feature settings, and trust the workspace. Cline runs no hook of a workspace that is not trusted, and it runs these hooks only on macOS and Linux.",
+    })
+  }
+  return ops
 }
 
 /**
@@ -751,6 +778,64 @@ export function buildMemoryHookOperations({
 }): Operation[] {
   const ops: Operation[] = []
   const scopes = scopesFor(scope)
+
+  if (clients.includes("cline")) {
+    for (const s of scopes) {
+      const ctx = scopeContext(context, s)
+      const root =
+        s === "repo"
+          ? join(ctx.cwd, ".clinerules")
+          : join(ctx.homeDir, "Documents", "Cline")
+      // Cline also reads one legacy `.clinerules` file, but the kit needs the
+      // folder of that name.
+      if (existsSync(root) && !statSync(root).isDirectory()) {
+        ops.push({
+          type: "manual",
+          description: `move the Cline rules file ${relativePath(root, ctx.cwd)} into a folder`,
+          detail: `Cline: ${relativePath(root, ctx.cwd)} is a file, but Cline keeps its hooks and rules in a folder of that name. Move the file into such a folder (for example as .clinerules/rules.md), then run memory init again.`,
+        })
+        continue
+      }
+      // The prompt hook, and the review line when a task starts or resumes.
+      // Cline has no runner, so no reply hook (ADR-024).
+      const hooks = {
+        UserPromptSubmit: "UserPromptSubmit",
+        TaskStart: "SessionStart",
+        TaskResume: "SessionStart",
+      }
+      for (const [name, event] of Object.entries(hooks)) {
+        const path = join(root, s === "repo" ? "hooks" : "Hooks", name)
+        const command = observe(ctx.captureScript, "cline", event)
+        const own = existsSync(path) ? readFileSync(path, "utf8") : undefined
+        if (own !== undefined && !isOurClineHook(own)) {
+          // A hook of the person with the same name stays as it is. One that
+          // already runs capture needs no step.
+          if (!own.includes("memory capture"))
+            ops.push({
+              type: "manual",
+              description: `keep your Cline hook ${relativePath(path, ctx.cwd)}`,
+              detail: `Cline: ${relativePath(path, ctx.cwd)} is your own hook, so init did not change it. For memory capture, add this command to it: ${command}`,
+            })
+          continue
+        }
+        ops.push({
+          type: "write-text",
+          path,
+          executable: true,
+          description: `install the Cline ${name} capture hook at ${relativePath(path, ctx.cwd)}`,
+          content: () => clineHook(ctx.captureScript, event),
+        })
+      }
+      ops.push(
+        buildInstructionFileOperation({
+          path: join(root, s === "repo" ? "" : "Rules", "ctxpipe-memory.md"),
+          context: ctx,
+          label: s === "repo" ? "Cline" : "Cline user",
+          scope: s,
+        }),
+      )
+    }
+  }
 
   if (clients.includes("gemini")) {
     for (const s of scopes) {

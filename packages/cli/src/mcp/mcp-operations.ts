@@ -63,6 +63,8 @@ export type WriteTextOperation = {
   description: string
   /** If true, never overwrite an existing file. */
   skipIfExists?: boolean
+  /** A new file is a program that the host runs (a Cline hook). */
+  executable?: boolean
   content: (existing?: string | null) => string
 }
 
@@ -413,6 +415,7 @@ function interpolateApiKeyEnv(client: Client): string {
     case "opencode":
       return `{env:${API_KEY_ENV}}`
     case "codex":
+    case "cline":
       return API_KEY_ENV
     case "cursor":
     case "vscode":
@@ -476,6 +479,25 @@ export function buildClientOperations({
   const url = mcpUrl({ baseUrl })
   const headerValue = mcpHeaderValue(client, auth)
   switch (client) {
+    case "cline":
+      // Cline keeps its MCP servers in the storage of its host, not in a
+      // file of the repository or the home directory.
+      return [
+        {
+          type: "manual",
+          description: "show the Cline MCP steps",
+          // The Remote Servers form has no field for a header.
+          detail: headerValue
+            ? [
+                "In Cline, open MCP Servers > Configure > Configure MCP Servers, and add to mcpServers:",
+                `"ctxpipe": { "type": "streamableHttp", "url": "${url}", "headers": { "x-api-key": "<the value of ${headerValue}>" } }`,
+              ].join("\n")
+            : [
+                "In Cline, open MCP Servers > Remote Servers, and add:",
+                `Server Name: ctxpipe; Server URL: ${url}; Transport Type: Streamable HTTP`,
+              ].join("\n"),
+        },
+      ]
     case "gemini":
       return [
         writeMcpServersOperation({

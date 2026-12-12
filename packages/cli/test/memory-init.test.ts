@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  statSync,
   readFileSync,
   readdirSync,
   readlinkSync,
@@ -33,6 +34,68 @@ function runMemoryInit(cwd: string, args: string[], home?: string): string {
 }
 
 describe("memory init (end-to-end)", () => {
+  it("installs the Cline hook programs and rule, and keeps a Cline hook of the person", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-"))
+    execFileSync("git", ["init", "-q", cwd])
+    const hooks = join(cwd, ".clinerules", "hooks")
+    mkdirSync(hooks, { recursive: true })
+    // A hook of the person that runs capture its own way, beside other steps.
+    const own = "#!/bin/sh\n./lint.sh\nexec ./wrap.sh memory capture observe\n"
+    writeFileSync(join(hooks, "TaskStart"), own)
+    // A hook of the person with no capture.
+    writeFileSync(join(hooks, "TaskResume"), "#!/bin/sh\necho resumed\n")
+    const home = mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-home-"))
+    const output = runMemoryInit(
+      cwd,
+      ["--agents", "cline", "--non-interactive"],
+      home,
+    )
+    const prompt = join(hooks, "UserPromptSubmit")
+    expect(readFileSync(prompt, "utf8")).toMatch(
+      /^#!\/bin\/sh\n[\s\S]*exec npx -y ctxpipe memory capture observe --host cline --event UserPromptSubmit\n$/,
+    )
+    // Cline runs the file as a program; no one else can change it.
+    expect(statSync(prompt).mode & 0o777).toBe(0o755)
+    expect(readFileSync(join(hooks, "TaskStart"), "utf8")).toBe(own)
+    expect(readFileSync(join(hooks, "TaskResume"), "utf8")).toBe(
+      "#!/bin/sh\necho resumed\n",
+    )
+    // Init names the command to add only to the kept hook with no capture,
+    // and it names the Cline setting.
+    expect(output).toContain(
+      "Cline: .clinerules/hooks/TaskResume is your own hook, so init did not change it. For memory capture, add this command to it: npx -y ctxpipe memory capture observe --host cline --event SessionStart",
+    )
+    expect(output).not.toContain(".clinerules/hooks/TaskStart is your own hook")
+    expect(output).toContain(
+      "keep Enable Hooks on in the Cline feature settings",
+    )
+    // A second init changes no file of ours.
+    const before = readFileSync(prompt, "utf8")
+    runMemoryInit(cwd, ["--agents", "cline", "--non-interactive"], home)
+    expect(readFileSync(prompt, "utf8")).toBe(before)
+    expect(readFileSync(join(hooks, "TaskStart"), "utf8")).toBe(own)
+    // No reply hook: Cline has no runner (ADR-024).
+    expect(existsSync(join(hooks, "TaskComplete"))).toBe(false)
+    expect(
+      readFileSync(join(cwd, ".clinerules", "ctxpipe-memory.md"), "utf8"),
+    ).toContain("`.agents/rules/ai-memory.md`")
+  })
+
+  it("keeps a single legacy .clinerules file, and names the step to move it", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-file-"))
+    execFileSync("git", ["init", "-q", cwd])
+    writeFileSync(join(cwd, ".clinerules"), "- Use pnpm.\n")
+    const output = runMemoryInit(
+      cwd,
+      ["--agents", "cline", "--non-interactive"],
+      mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-home-")),
+    )
+    expect(readFileSync(join(cwd, ".clinerules"), "utf8")).toBe("- Use pnpm.\n")
+    expect(output).toContain(
+      "Cline: .clinerules is a file, but Cline keeps its hooks and rules in a folder of that name.",
+    )
+  })
+
   it("installs the Gemini CLI capture hooks and GEMINI.md, and keeps the other settings", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-gemini-"))
     execFileSync("git", ["init", "-q", cwd])

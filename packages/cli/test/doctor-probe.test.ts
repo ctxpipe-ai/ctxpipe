@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -77,6 +77,46 @@ describe("an agent CLI that does not answer --version", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
       rmSync(home, { recursive: true, force: true })
+    }
+  }, 40_000)
+})
+
+describe("an agent that is only an editor extension", () => {
+  it("doctor lists Cline and GitHub Copilot from their extension folders, with no command on the PATH", () => {
+    const home = mkdtempSync(join(tmpdir(), "ctxpipe-ext-home-"))
+    const empty = mkdtempSync(join(tmpdir(), "ctxpipe-no-agents-"))
+    try {
+      // Cline in Cursor, and Copilot Chat in VS Code, as the editors name the
+      // folders: `<publisher>.<name>-<version>`, in lower case.
+      mkdirSync(
+        join(home, ".cursor", "extensions", "saoudrizwan.claude-dev-3.40.1"),
+        {
+          recursive: true,
+        },
+      )
+      mkdirSync(
+        join(home, ".vscode", "extensions", "github.copilot-chat-0.31.0"),
+        {
+          recursive: true,
+        },
+      )
+      const env: NodeJS.ProcessEnv = { ...process.env, PATH: empty, HOME: home }
+      delete env.VSCODE_EXTENSIONS
+      const out = execFileSync(process.execPath, [bin, "doctor", "--json"], {
+        encoding: "utf8",
+        cwd: pkgRoot,
+        env,
+        timeout: 30_000,
+      })
+      const { detectedClients } = JSON.parse(out) as {
+        detectedClients: Record<string, boolean>
+      }
+      expect(detectedClients.cline).toBe(true)
+      expect(detectedClients.vscode).toBe(true)
+      expect(detectedClients.cursor).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(empty, { recursive: true, force: true })
     }
   }, 40_000)
 })

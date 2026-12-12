@@ -9,6 +9,7 @@ export const CLIENTS = [
   "opencode",
   "vscode",
   "gemini",
+  "cline",
 ] as const
 
 export type Client = (typeof CLIENTS)[number]
@@ -28,6 +29,31 @@ export const CLIENT_LABELS: Record<Client, string> = {
   opencode: "OpenCode",
   vscode: "VS Code / Copilot",
   gemini: "Gemini CLI",
+  cline: "Cline",
+}
+
+/**
+ * The editor extension of an agent that can run with no command on the PATH,
+ * and the editors (their folder in the home directory) that can hold it.
+ */
+export const CLIENT_EXTENSIONS: Partial<
+  Record<Client, { id: string; editors: string[] }>
+> = {
+  // GitHub Copilot Chat gives agent mode in VS Code.
+  vscode: {
+    id: "GitHub.copilot-chat",
+    editors: [".vscode", ".vscode-insiders"],
+  },
+  cline: {
+    id: "saoudrizwan.claude-dev",
+    editors: [
+      ".vscode",
+      ".vscode-insiders",
+      ".cursor",
+      ".windsurf",
+      ".vscode-oss",
+    ],
+  },
 }
 
 export const CLIENT_COMMANDS: Record<Client, string> = {
@@ -37,4 +63,5 @@ export const CLIENT_COMMANDS: Record<Client, string> = {
   opencode: "opencode",
   vscode: "code",
   gemini: "gemini",
+  cline: "cline",
 }

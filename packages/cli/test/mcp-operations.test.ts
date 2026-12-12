@@ -104,6 +104,36 @@ describe("MCP operation builders", () => {
     })
   })
 
+  it("shows the Cline MCP steps: Cline keeps its servers in the storage of its host", () => {
+    const [operation] = buildClientOperations({
+      client: "cline",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "repo",
+      context,
+    })
+    expect(operation).toEqual({
+      type: "manual",
+      description: "show the Cline MCP steps",
+      detail:
+        "In Cline, open MCP Servers > Remote Servers, and add:\nServer Name: ctxpipe; Server URL: https://app.ctxpipe.ai/mcp; Transport Type: Streamable HTTP",
+    })
+    // The Remote Servers form has no field for a header: an API key goes into
+    // the MCP settings JSON.
+    const [withKey] = buildClientOperations({
+      client: "cline",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "repo",
+      auth: "api-key",
+      context,
+    })
+    expect(withKey).toMatchObject({
+      type: "manual",
+      detail: expect.stringContaining(
+        '"ctxpipe": { "type": "streamableHttp", "url": "https://app.ctxpipe.ai/mcp", "headers": { "x-api-key": "<the value of CTXPIPE_API_KEY>" } }',
+      ),
+    })
+  })
+
   it("uses Claude user scope when the Claude CLI is available", () => {
     const [operation] = buildClientOperations({
       client: "claude",
