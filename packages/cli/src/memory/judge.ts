@@ -488,15 +488,18 @@ function providerRoute(host: JudgeHost): Route | Cues {
   const login = Object.keys(userEnv).find(
     (name) =>
       userEnv[name] &&
-      /^(ANTHROPIC_\w+|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/.test(name),
+      /^(ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
+        name,
+      ),
   )
   if (login)
     return {
       cues: `the Claude Code user settings set ${login}, which the judge's call does not load, so the judge can reach another account`,
     }
   // The login variables of the session process are part of the route too,
-  // such as CLAUDE_CODE_OAUTH_TOKEN. Other CLAUDE_CODE_* variables can change
-  // from one session to the next, and they do not change the account.
+  // such as CLAUDE_CODE_OAUTH_TOKEN, and each CLAUDE_CODE_* variable that can
+  // hold a credential or an account. The others (a port, the entry point) can
+  // change from one session to the next, and they do not change the account.
   const vars = Object.entries(process.env)
     .filter(([name]) =>
       /^(ANTHROPIC_\w+|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/.test(name),
@@ -590,7 +593,8 @@ export function judgeRoute(
   repoRoot: string,
   /**
    * At the start of a session, the rollout can be empty still. Then the
-   * checks of the config and the launch flags show the provider.
+   * user config of Codex must set no provider, provider table or profile,
+   * so that the session is on the built-in `openai` provider.
    */
   start = false,
 ): Route | Cues {
@@ -611,6 +615,11 @@ export function judgeRoute(
     if (provider && provider !== "openai")
       return {
         cues: `the Codex session is on the provider ${provider}, not on the ChatGPT login, so the judge would bill tokens`,
+      }
+    const userConfig = join(codexHome(), "config.toml")
+    if (!provider && codexProjectConfigSetsProvider(readText(userConfig)))
+      return {
+        cues: `the Codex rollout names no provider yet, and ${userConfig} can set one`,
       }
   }
   const cli = onPath(host)

@@ -255,9 +255,9 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
     - This uses the model of the session, and the host needs no runner.
 11. **The review line.** When candidates wait, the session-start hook of a host adds one line of context: "N memory candidates wait: run `memory capture digest --host <host> --route <route>`". This hook never blocks a session and never continues a turn.
     - The line counts only the candidates that came through the same host and the same route (login and provider) as the session. Its command names that host and route, so that its digest shows only these candidates. A review of these candidates sends a quote only to the vendor and the account that received it. The route is a hash of the login, the login variables and the provider settings, so that it stays the same from one session of a login to the next.
-    - A session with no route (no runner, or on the cues) matches no candidate. Its line gives only the count of the open candidates, and says to review them only when the person asks. A Claude Code hook that runs in another host is such a session.
+    - A session with no route (no runner, or on the cues) matches no candidate. Its line gives only the count of the open candidates, with no command, and says to review them only when the person asks. A Claude Code hook that runs in another host is such a session. At the start of a Codex session, the rollout can be empty still: then the session has a route only when the Codex user config sets no provider, provider table or profile.
     - A candidate of another route waits for a review that the person asks for. That review runs `memory capture digest` with no host, and it shows each open candidate.
-    - On a host with no session-start hook, the memory rules tell the agent to review the candidates when the person asks.
+    - On a host with no session-start hook, the memory rules tell the agent to review the candidates when the person asks. This replaces, on purpose, a line in `AGENTS.md` that starts a review: such a session has no route, so capture cannot show that a review reaches the vendor and the account that got the quotes.
     - The kit installs no scheduler. The digest schedule of this repository in Paseo is our own setup only.
 12. **OpenCode 2.x.** The OpenCode adapter uses the plugin API of OpenCode 2.x.
 

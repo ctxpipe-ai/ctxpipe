@@ -151,7 +151,7 @@ rg -i "keyword" .ai/memory --glob '*.md' --glob '!events/**'
 
 - Host hooks append **candidates** under \`.ai/memory/events/\` (gitignored). In Claude Code and Codex, they also keep the prompts for the judge, and each personal candidate, in a private folder under \`~/.cache/ctxpipe/capture/\`.
 - ${FLOOR_TEXT}
-- Review the candidates only when the user asks (run \`npx -y ctxpipe memory capture digest\`), or when the session starts with the line "N memory candidates wait" (run the command of that line). The digest prints each open candidate as one ready line.
+- Review the candidates when the user asks: run \`npx -y ctxpipe memory capture digest\`. When the session starts with a line that names \`memory capture digest --host … --route …\`, run that command without a request: it shows only the candidates of this agent and login. A line that gives only the count waits for the user's request. The digest prints each open candidate as one ready line.
 - Review each line yourself, and never ask the person about it. Promote a line only when its quote states a lasting rule by the repository's ADRs and the person's earlier answers; otherwise dismiss it. Write the promoted text from the quote, not from the rule.
 - A personal line goes as one short line to the user instructions file that it names, never to \`.ai/memory\`. In your report, list each line that you added to that file.
 - Promote a **lesson** only if it is a **lasting, cross-session convention** the user (or a clear product decision) would still want months later.

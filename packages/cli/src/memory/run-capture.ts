@@ -159,7 +159,7 @@ function reviewLine(
     count === 1 ? "1 memory candidate waits" : `${count} memory candidates wait`
   return route
     ? `${wait}: run \`${runner} memory capture digest --host ${host} --route ${route}\``
-    : `${wait}. Review them only when the person asks for it: \`${runner} memory capture digest\``
+    : `${wait}. Review them only when the person asks for it.`
 }
 
 /**

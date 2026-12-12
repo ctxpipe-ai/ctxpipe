@@ -677,7 +677,7 @@ describe("memory/judge capture events", () => {
       JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-fake" } }),
     )
     expect(start()).toBe(
-      "4 memory candidates wait. Review them only when the person asks for it: `npx -y ctxpipe memory capture digest`\n",
+      "4 memory candidates wait. Review them only when the person asks for it.\n",
     )
   })
 
@@ -719,11 +719,17 @@ describe("memory/judge capture events", () => {
     expect(start(join(t.root, "new-rollout.jsonl"))).toBe(
       `1 memory candidate waits: run \`npx -y ctxpipe memory capture digest --host codex --route ${own}\`\n`,
     )
-    // A session on another provider gets only the count.
+    // A session on another provider gets only the count, also before its
+    // rollout names the provider when the user config can set one.
+    const count =
+      "1 memory candidate waits. Review them only when the person asks for it.\n"
     writeFileSync(t.transcript, codexTranscript("azure"))
-    expect(start(t.transcript)).toBe(
-      "1 memory candidate waits. Review them only when the person asks for it: `npx -y ctxpipe memory capture digest`\n",
+    expect(start(t.transcript)).toBe(count)
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      'model_provider = "azure"\n',
     )
+    expect(start(join(t.root, "new-rollout.jsonl"))).toBe(count)
   })
 
   it("stops a running judge when a later prompt of the session goes to the cues", () => {
