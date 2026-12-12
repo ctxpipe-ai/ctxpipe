@@ -203,23 +203,23 @@ describe("the upgrade keeps what a person changed", () => {
     },
   )
 
-  it("finds our Codex entry by its command, keeps the person's entries, and a second run changes nothing", () => {
+  it("finds our Codex entry by its command, rewrites only that line, and a second run changes nothing", () => {
     const repo = freshRoots("codex-rerun")
     const config = join(repo.cwd, ".codex", "config.toml")
     mkdirSync(dirname(config), { recursive: true })
     const own =
       '[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "our-own-hook"\n'
-    // A pinned version of our command and a retired Stop entry of ours.
+    // A pinned version of our command, with a key that the person added.
     writeFileSync(
       config,
-      `${own}\n[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe@0.5.1 memory capture observe --host codex --event UserPromptSubmit"\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture finalize --host codex --event Stop"\n`,
+      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe@0.5.1 memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n`,
     )
     init(repo.cwd, repo.home, "repo")
     const once = readFileSync(config, "utf8")
     init(repo.cwd, repo.home, "repo")
 
     expect(once).toBe(
-      `${own}\n[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\n${HOST_MEMORY_OFF}`,
+      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n${HOST_MEMORY_OFF}`,
     )
     expect(readFileSync(config, "utf8")).toBe(once)
   })

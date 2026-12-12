@@ -266,7 +266,7 @@ export function replaceMemorySection(
   return spliceRanges(lines, ranges, replacement ? [replacement] : [])
 }
 
-/** Our Codex hook entry: four lines that init finds again by their command. */
+/** Our Codex hook entry. Init finds it again by its `command` line. */
 function codexHooksToml(script: string | null): string[] {
   return [
     "[[hooks.UserPromptSubmit]]",
@@ -397,59 +397,6 @@ function mergeClaudeHooks(
   }
 }
 
-/**
- * The line ranges (start, end) of our hook entries in a Codex config: the
- * block between the `# BEGIN/END ctxpipe-memory-capture` comments of an older
- * CLI (also a lone comment line), and each entry of four lines that the kit
- * writes (`[[hooks.<event>]]`, `[[hooks.<event>.hooks]]`, `type = "command"`,
- * and a `command` that is our capture command), with no other key after it.
- */
-function codexHookRanges(
-  lines: string[],
-  script: string | null,
-): Array<[number, number]> {
-  const ranges: Array<[number, number]> = []
-  let i = 0
-  while (i < lines.length) {
-    const fenceEnd = legacyFenceEnd(
-      lines,
-      i,
-      (word) => `# ${word} ctxpipe-memory-capture`,
-    )
-    if (fenceEnd !== null) {
-      ranges.push([i, fenceEnd])
-      i = fenceEnd
-      continue
-    }
-    const line = lines[i]?.trim() ?? ""
-    const event = /^\[\[hooks\.([A-Za-z]+)\]\]$/.exec(line)?.[1]
-    const command = /^command\s*=\s*(".*")$/.exec(lines[i + 3]?.trim() ?? "")
-    const after = lines[i + 4]?.trim() ?? ""
-    if (
-      event &&
-      lines[i + 1]?.trim() === `[[hooks.${event}.hooks]]` &&
-      lines[i + 2]?.trim() === 'type = "command"' &&
-      command?.[1] &&
-      commandIsCtxpipeCapture(parseJsonString(command[1]), script) &&
-      (after === "" || after.startsWith("[") || after.startsWith("#"))
-    ) {
-      ranges.push([i, i + 4])
-      i += 4
-      continue
-    }
-    i++
-  }
-  return ranges
-}
-
-function parseJsonString(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return null
-  }
-}
-
 function upsertInstructionMarkdown(
   existing: string | null | undefined,
   scope: "repo" | "user",
@@ -481,16 +428,44 @@ function upsertCodexConfigToml(
   if (commands.some((cmd) => isForeignCaptureCommand(cmd, script))) {
     return existing ?? ""
   }
-  const prev = existing ?? ""
   const block = codexHooksToml(script)
-  const lines = prev.split("\n")
-  const ranges = codexHookRanges(lines, script)
-  if (ranges.length === 0) {
-    if (!prev.trim()) return `${block.join("\n")}\n`
-    return `${prev.trimEnd()}\n\n${block.join("\n")}\n`
+  const lines = (existing ?? "").split("\n")
+  // Remove the fenced block of an older CLI (also a lone comment line), and
+  // put our entry where it was.
+  const fences: Array<[number, number]> = []
+  for (let i = 0; i < lines.length;) {
+    const end = legacyFenceEnd(
+      lines,
+      i,
+      (word) => `# ${word} ctxpipe-memory-capture`,
+    )
+    if (end === null) i++
+    else {
+      fences.push([i, end])
+      i = end
+    }
   }
-  // Our entry goes where the first old one was; the others go.
-  return spliceRanges(lines, ranges, block)
+  if (fences.length > 0) return spliceRanges(lines, fences, block)
+  // Our entry is the `command =` line of a UserPromptSubmit hook that runs
+  // our capture command. Rewrite only that line, so a key that a person added
+  // stays.
+  let table = ""
+  const ours = lines.findIndex((line) => {
+    const header = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line)
+    if (header?.[1]) table = header[1]
+    return (
+      table === "hooks.UserPromptSubmit.hooks" &&
+      /^\s*command\s*=/.test(line) &&
+      commandIsCtxpipeCapture(line, script)
+    )
+  })
+  if (ours >= 0) {
+    lines[ours] = block.at(-1) ?? ""
+    return lines.join("\n")
+  }
+  const prev = lines.join("\n")
+  if (!prev.trim()) return `${block.join("\n")}\n`
+  return `${prev.trimEnd()}\n\n${block.join("\n")}\n`
 }
 
 function mergeOpenCodeInstructions(
