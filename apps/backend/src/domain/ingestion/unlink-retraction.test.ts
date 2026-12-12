@@ -201,14 +201,14 @@ describe("planUnlinkRetraction", () => {
       `- \`${UNLINKED_PATH}\`: Billing runs tests in CI.\n- \`${OTHER_PATH}\`: Ledger runs tests locally.\n`,
     )
     const pack = await workspace({
-      "knowledge/instructions/unit-testing.md": `${doc(
+      "knowledge/instructions/unit-testing.md": doc(
         {
           kind: "InstructionUnit",
           name: "Unit testing",
           ...host([UNLINKED_PATH, OTHER_PATH]),
         },
         before,
-      )}`,
+      ),
     })
     const result = await plan(pack)
     expect(result.deletePaths).toEqual([])

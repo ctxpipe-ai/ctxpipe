@@ -470,6 +470,15 @@ for (const raw of proposed) {
     }
     mergeInto(target.file, area)
   } else {
+    // A second file next to a file that the script cannot read would split
+    // the area, so the area waits until a person fixes that file.
+    if (files.some((f) => f.error)) {
+      skip(
+        null,
+        `The area ${slug} gets no new file, because a file of the area has a form that the script does not read`,
+      )
+      continue
+    }
     if (standing.length < MIN_NEW_AREA_RULES || !summary) {
       skip(
         null,

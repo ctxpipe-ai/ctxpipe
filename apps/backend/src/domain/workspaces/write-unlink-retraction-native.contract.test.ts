@@ -147,14 +147,14 @@ const published = [
   },
   {
     path: "knowledge/instructions/unit-testing.md",
-    body: `${doc(
+    body: doc(
       {
         kind: "InstructionUnit",
         name: "Unit testing",
         ...host([UNLINKED_SOURCE, OTHER_SOURCE]),
       },
       areaBody,
-    )}`,
+    ),
   },
   // The pull request and issue mirrors of both repositories (CTX-1698). A
   // mirror from before 2026-10-20 has the mixed-case folder of GitHub.

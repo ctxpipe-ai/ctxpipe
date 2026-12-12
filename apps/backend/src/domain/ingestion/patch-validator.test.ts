@@ -2158,7 +2158,10 @@ describe("findSuspectedSecret", () => {
 describe("validatePatchStep after the ownership migration", () => {
   it("accepts a v2 edit that keeps the front matter of a migrated old file", async () => {
     const path = "knowledge/services/migrated.md"
-    const human = "A human note.\n"
+    // An old file can hold the markers of the old human sections (removed
+    // by CTX-2103). An edit that keeps them passes.
+    const human =
+      "<!-- ctxpipe:human -->\nA human note.\n<!-- /ctxpipe:human -->\n"
     const [migrated] = ownershipMigrationFiles({
       workspaceRepositoryUrl: "https://github.com/example-org/context",
       sourcePaths: new Map([[SOURCE_URL, SOURCE_PATH]]),

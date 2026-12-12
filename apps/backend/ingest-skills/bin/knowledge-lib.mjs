@@ -708,8 +708,8 @@ function rewritten(before, next) {
  * continues in the parts of its list when its file is full (`listPlans`).
  * `summary` replaces the summary of the file (see `mergeFile`). With
  * `rewrite`, an existing file is written again from `create`, as a new file,
- * when its summary, body, or claims differ; only a file that `ownsWholeFile`
- * allows can take that.
+ * when its summary, body, or claims differ; only a file that this source
+ * owns alone (`ownSummary`) can take that.
  *
  * The writer adds to the file of the step (CTX-1528): the staged file when
  * an earlier run of the page staged it, else the file at the step base. So
@@ -1215,14 +1215,6 @@ export function ownSummary(step, path, sourcePath) {
   const sources = frontList(yaml, "sources")
   if (!sources.length || sources.some((s) => s !== sourcePath)) return undefined
   return frontValue(yaml, "summary") ?? ""
-}
-
-/**
- * True when this source owns the base file at `path` alone, so a script can
- * write the whole file again (a plan with `rewrite`).
- */
-export function ownsWholeFile(step, path, sourcePath) {
-  return ownSummary(step, path, sourcePath) !== undefined
 }
 
 /** Relative link from one context file to another. */

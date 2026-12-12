@@ -70,7 +70,7 @@ const SOURCE =
 const NOTE = /^- `([^`\s]{1,300})`: (\S.{0,299})$/
 const RULE = /^- (\S.{0,299})$/
 
-/** The area file body (after the front matter, human blocks removed) as data, or a reason. */
+/** The area file body (after the front matter) as data, or a reason. */
 export function parseAreaBody(body: string): AreaFile | { error: string } {
   if (body.includes("\r")) return { error: "The body has a carriage return" }
   const lines = body.split("\n")
@@ -200,7 +200,7 @@ export function parseAreaBody(body: string): AreaFile | { error: string } {
 }
 
 /**
- * The area body (no human blocks) without the evidence lines and notes of
+ * The area body without the evidence lines and notes of
  * `source`. A rule that has no other source line goes too. Each other line
  * stays as it is. `source` is a trimmed source path.
  */

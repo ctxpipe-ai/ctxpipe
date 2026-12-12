@@ -855,7 +855,7 @@ async function checkAreaWrite(
   if (!isDeepStrictEqual(raw.claims, baseAttributes.claims))
     return { rule: "front_matter", reason: "An area file has no claims" }
 
-  const content = contentProblem(text)
+  const content = contentProblem(text, before)
   if (content) return content
   const heading = deniedHeading(front.body)
   if (heading) return heading
@@ -964,15 +964,15 @@ async function checkFullWrite(
       return { rule: "front_matter", reason: `Only the host sets ${field}` }
   }
 
-  const content = contentProblem(text)
+  const content = contentProblem(text, before)
   if (content) return content
-  const body = front.body
-  const heading = deniedHeading(body)
+  const heading = deniedHeading(front.body)
   if (heading) return heading
   const injection =
-    injectionProblem(front.yaml, { everywhere: true }) ?? injectionProblem(body)
+    injectionProblem(front.yaml, { everywhere: true }) ??
+    injectionProblem(front.body)
   if (injection) return injection
-  const quote = await unsourcedQuoteProblem(body, context)
+  const quote = await unsourcedQuoteProblem(front.body, context)
   if (quote) return quote
 
   const claims = attributes.claims ?? []
@@ -1255,7 +1255,12 @@ function addedRelatedLines(base: string, next: string): string | null {
   return lines.trim()
 }
 
-function contentProblem(text: string): CheckFailure | null {
+/**
+ * `before` is the base text of the file. An HTML comment that it already
+ * holds is not text of the step, so the file can keep it (for example the
+ * old human-section markers, CTX-2103). The step cannot add one.
+ */
+function contentProblem(text: string, before = ""): CheckFailure | null {
   const fail = (reason: string): CheckFailure => ({ rule: "content", reason })
   if (text.includes("\u0000")) return fail("The file has a NUL character")
   if (/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/.test(text))
@@ -1265,12 +1270,17 @@ function contentProblem(text: string): CheckFailure | null {
   // oxlint-disable-next-line no-control-regex -- the check finds control characters
   if (/[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text))
     return fail("The file has a control character")
-  const prose = withoutCode(text, false)
+  const known = new Set(before.match(HTML_COMMENT))
+  const prose = withoutCode(text, false).replace(HTML_COMMENT, (comment) =>
+    known.has(comment) ? "" : comment,
+  )
   if (prose.includes("<!--")) return fail("HTML comments are not allowed")
   if (/<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>|<[!?][a-z]/i.test(prose))
     return fail("Raw HTML is not allowed")
   return null
 }
+
+const HTML_COMMENT = /<!--[\s\S]*?-->/g
 
 const DENIED_HEADINGS = [
   /\bsystem\s+prompts?\b/i,

@@ -1186,6 +1186,22 @@ describe("the instruction-areas skill", () => {
     const result = await leaving.validate()
     expect(result.rejections).toEqual([])
     expect(context.show(result.tree, AREA)).toContain("<!-- ctxpipe:human -->")
+    // A proposal for the same area adds no second file next to it.
+    const again = await ingest(
+      context,
+      shop(),
+      URL_A,
+      "knowledge/codebases/shop.md",
+      unitTesting("vitest"),
+    )
+    expect(
+      again.summary.ops.filter((op: { path: string }) =>
+        op.path.startsWith("knowledge/instructions/"),
+      ),
+    ).toEqual([])
+    expect(again.summary.skipped.map((s) => s.reason)).toContainEqual(
+      expect.stringContaining("a file of the area has a form"),
+    )
   })
 
   it("drops a rule whose quote is not in the document, and cleans hostile text", async () => {
