@@ -151,9 +151,11 @@ function activeHookCommands(path: string): string[] {
   }
   if (!isObject(parsed) || parsed.disableAllHooks === true) return []
   // An Antigravity hooks.json holds named groups of hooks at the top.
-  return hookCommands(
-    path.endsWith("hooks.json") && !("hooks" in parsed) ? parsed : parsed.hooks,
-  )
+  const antigravity = [
+    join(".agents", "hooks.json"),
+    join(".gemini", "config", "hooks.json"),
+  ].some((file) => path.endsWith(file))
+  return hookCommands(antigravity ? parsed : parsed.hooks)
 }
 
 export function hasCaptureHook(path: string): boolean {

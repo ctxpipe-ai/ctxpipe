@@ -18,12 +18,7 @@ import {
   sep,
 } from "node:path"
 
-import {
-  CLIENT_COMMANDS,
-  CLIENT_EXTENSIONS,
-  CLIENT_FOLDERS,
-  type Client,
-} from "./constants.js"
+import { CLIENT_COMMANDS, CLIENT_EXTENSIONS, type Client } from "./constants.js"
 
 /** How long an agent CLI may take to answer `--version`. */
 export const PROBE_TIMEOUT_MS = 5_000
@@ -92,13 +87,15 @@ function extensionInstalled(client: Client): boolean {
 
 /**
  * True when an agent is installed with no command on the PATH: its editor
- * extension or its data folder.
+ * extension, or the data folder of the Antigravity app, CLI or IDE. The CLI
+ * installer puts `agy` in ~/.local/bin, which is often not on the PATH.
  */
 export function installedWithoutCommand(client: Client): boolean {
+  if (extensionInstalled(client)) return true
   return (
-    extensionInstalled(client) ||
-    (CLIENT_FOLDERS[client] ?? []).some((folder) =>
-      existsSync(join(homedir(), folder)),
+    client === "antigravity" &&
+    ["antigravity", "antigravity-cli", "antigravity-ide"].some((folder) =>
+      existsSync(join(homedir(), ".gemini", folder)),
     )
   )
 }

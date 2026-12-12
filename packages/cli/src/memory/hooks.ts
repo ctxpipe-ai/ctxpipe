@@ -830,6 +830,8 @@ export function buildMemoryHookOperations({
           context: ctx,
         }),
         buildInstructionFileOperation({
+          // The Antigravity rules docs name `~/.gemini/AGENTS.md` as a global
+          // rules file, beside `~/.gemini/GEMINI.md` of Gemini CLI.
           path:
             s === "repo"
               ? join(ctx.cwd, "AGENTS.md")

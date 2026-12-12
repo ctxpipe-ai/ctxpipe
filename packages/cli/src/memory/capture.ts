@@ -291,6 +291,8 @@ export function extractWorkspaceCwd(
     "workspaceRoots",
     "workspaceRoot",
     "workspace_root",
+    // Antigravity; its `cwd` is empty when the conversation has no workspace.
+    "workspacePaths",
     "cwd",
     "project_dir",
     "projectDir",

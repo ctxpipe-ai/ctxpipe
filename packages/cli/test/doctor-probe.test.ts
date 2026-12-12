@@ -124,3 +124,32 @@ describe("an agent with no command on the PATH", () => {
     }
   }, 40_000)
 })
+
+describe("the Antigravity extension for VS Code", () => {
+  it("doctor lists Antigravity from its extension folder alone", () => {
+    const home = mkdtempSync(join(tmpdir(), "ctxpipe-ext-home-"))
+    const empty = mkdtempSync(join(tmpdir(), "ctxpipe-no-agents-"))
+    try {
+      mkdirSync(
+        join(home, ".vscode", "extensions", "google.google-antigravity-1.2.0"),
+        { recursive: true },
+      )
+      const env: NodeJS.ProcessEnv = { ...process.env, PATH: empty, HOME: home }
+      delete env.VSCODE_EXTENSIONS
+      const out = execFileSync(process.execPath, [bin, "doctor", "--json"], {
+        encoding: "utf8",
+        cwd: pkgRoot,
+        env,
+        timeout: 30_000,
+      })
+      const { detectedClients } = JSON.parse(out) as {
+        detectedClients: Record<string, boolean>
+      }
+      expect(detectedClients.antigravity).toBe(true)
+      expect(detectedClients.vscode).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(empty, { recursive: true, force: true })
+    }
+  }, 40_000)
+})

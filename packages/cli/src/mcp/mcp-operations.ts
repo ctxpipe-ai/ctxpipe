@@ -486,14 +486,15 @@ export function buildClientOperations({
           ? join(context.homeDir, ".gemini", "config", "mcp_config.json")
           : join(context.cwd, ".agents", "mcp_config.json")
       // The docs of Antigravity name no syntax for a variable in a header, so
-      // the key itself goes into the file, by hand.
+      // the key itself goes, by hand, into the user file: never into a file
+      // of the repository.
       if (headerValue) {
         return [
           {
             type: "manual",
             description: "show the Antigravity MCP steps",
             detail: [
-              `In Antigravity, add to mcpServers in ${relativePath(path, context.cwd)}:`,
+              "In Antigravity, add to mcpServers in ~/.gemini/config/mcp_config.json (not in a file of the repository):",
               `"ctxpipe": { "serverUrl": "${url}", "headers": { "x-api-key": "<the value of ${headerValue}>" } }`,
             ].join("\n"),
           },

@@ -138,7 +138,7 @@ describe("MCP operation builders", () => {
       type: "manual",
       description: "show the Antigravity MCP steps",
       detail:
-        'In Antigravity, add to mcpServers in .agents/mcp_config.json:\n"ctxpipe": { "serverUrl": "https://app.ctxpipe.ai/mcp", "headers": { "x-api-key": "<the value of CTXPIPE_API_KEY>" } }',
+        'In Antigravity, add to mcpServers in ~/.gemini/config/mcp_config.json (not in a file of the repository):\n"ctxpipe": { "serverUrl": "https://app.ctxpipe.ai/mcp", "headers": { "x-api-key": "<the value of CTXPIPE_API_KEY>" } }',
     })
   })
 

@@ -25,13 +25,14 @@ function setup() {
   return repo
 }
 
-/** The session-start hook of a host, with its payload: its stdout. */
+/** A hook of a host, with its payload, started in `cwd`: its stdout. */
 function start(
   repo: string,
   host: string,
   event: string,
   payload: Record<string, unknown>,
   env: Record<string, string> = {},
+  cwd = repo,
 ): string {
   return spawnSync(
     process.execPath,
@@ -40,7 +41,7 @@ function start(
       ...["memory", "capture", "observe", "--host", host, "--event", event],
     ],
     {
-      cwd: repo,
+      cwd,
       encoding: "utf8",
       input: JSON.stringify(payload),
       env: { ...process.env, ...env },
@@ -278,7 +279,9 @@ describe("memory/review line", () => {
     const payload = (event: string, extra: Record<string, unknown> = {}) => ({
       conversationId: "a-1",
       workspacePaths: [repo],
-      cwd: repo,
+      // Empty when the conversation has no workspace: capture finds the
+      // repository from `workspacePaths`.
+      cwd: "",
       hookEventName: event,
       ...extra,
     })
@@ -294,6 +297,8 @@ describe("memory/review line", () => {
             "antigravity",
             "PreInvocation",
             payload("PreInvocation", { ...turn, invocationNum: call }),
+            {},
+            tmpdir(),
           ),
         ),
       ).toEqual({})
