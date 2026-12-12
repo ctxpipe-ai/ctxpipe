@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import { openRouterModelId } from "@ctxpipe/visual-review"
 import { z } from "zod"
 
+import { OutOfSchemaError } from "../../../../packages/orgbench/src/openrouter.ts"
 import { gatewayRoutingError } from "../../src/observability/gatewayError.js"
 import {
   allowlistSettingsProblem,
@@ -53,11 +54,7 @@ const isClaude = (model: string) =>
 /** A Claude call of the eval tools did not use the Anthropic key of the account (BYOK). */
 export class NotByokError extends Error {}
 
-/**
- * The model answered, but not in the schema. A caller can drop that one
- * draft; each other error of a call stops the command.
- */
-export class OutOfSchemaError extends Error {}
+export { OutOfSchemaError }
 
 /**
  * What OpenRouter said about a call that a moderation check refused (HTTP

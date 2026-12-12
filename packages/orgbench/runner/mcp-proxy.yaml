@@ -20,9 +20,6 @@ services:
     # An explicit network: Harbor then does not put the proxy behind the
     # egress sidecar, and the proxy can reach the MCP server.
     networks: [default]
-    # The MCP server of the bench stack is on the host. Docker Desktop knows
-    # this name; a Linux Docker engine needs the entry.
-    extra_hosts: ["host.docker.internal:host-gateway"]
     command: ["python", "-u", "/proxy.py"]
     environment:
       PROXY_UPSTREAM: ${MCP_PROXY_UPSTREAM:?}
@@ -86,10 +83,22 @@ configs:
       import json
       import os
       import re
+      import socket
       import threading
       from urllib.parse import quote, urlsplit
 
       UPSTREAM = urlsplit(os.environ["PROXY_UPSTREAM"])
+      # On a Linux Docker engine, the way to a backend on the host (host_relay.py).
+      HOST_SOCKET = "/out/host.sock"
+
+
+      class HostConnection(http.client.HTTPConnection):
+          def connect(self):
+              self.sock = socket.socket(socket.AF_UNIX)
+              self.sock.settimeout(self.timeout)
+              self.sock.connect(HOST_SOCKET)
+
+
       KEY = os.environ["PROXY_KEY"]
       AUTH_HEADER = os.environ["PROXY_AUTH_HEADER"]
       CONVERSATION = os.environ["PROXY_CONVERSATION_ID"]
@@ -356,7 +365,7 @@ configs:
               headers["Host"] = UPSTREAM.netloc
               headers[AUTH_HEADER] = KEY
               headers["x-ctxpipe-conversation-id"] = CONVERSATION
-              connection = http.client.HTTPSConnection if UPSTREAM.scheme == "https" else http.client.HTTPConnection
+              connection = HostConnection if os.path.exists(HOST_SOCKET) else http.client.HTTPSConnection if UPSTREAM.scheme == "https" else http.client.HTTPConnection
               # The read timeout of a call: readTimeout of the egress sidecar
               # (egress-sidecar.yaml) has the same value.
               upstream = connection(UPSTREAM.hostname, UPSTREAM.port, timeout=300)

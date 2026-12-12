@@ -78,9 +78,9 @@ Add `--confirmed` only after the user said yes to the org and its repositories. 
 
 `freeze` pulls the issues and the pull requests, and puts each one back to its state at T: later comments, edits, labels and merges are gone. Expect about 10 minutes for 2,000 records. GitHub can make it wait for its rate limit. If it stops, run it again: it continues.
 
-`mine` finds the issues and pull requests after T with a decision trail: three or more linked records from before T, of two kinds or of two repositories. It prints how many it found, and the expected cost.
+`mine` finds the issues and pull requests after T with a decision trail: three or more linked records from before T, with an issue and a pull request. It prints how many it found, and the expected cost.
 
-If it finds too few trails, run `assess` again with an earlier `--t`, an earlier `--since` or more repositories, then `freeze` and `mine`. The pull continues from what is on disk.
+If it finds too few trails, run `assess` again with an earlier `--t`, an earlier `--since` or more repositories, then `freeze` and `mine`. The pull continues from what is on disk. A new set of candidates starts with no tasks: `mine` moves the tasks and the runs of the earlier set to `earlier/`.
 
 Read some questions in `~/.cache/ctxpipe-bench/orgs/NAME/candidates.json`. If they are not about the work of the org, tell the user before you spend money.
 
@@ -105,7 +105,7 @@ pnpm --silent --filter @ctxpipe/orgbench orgbench org dry-run --org OWNER --cap-
 
 It starts ctxpipe on this host in Docker, ingests the records and indexes the code. The first time takes from 15 minutes to some hours, as the size of the code needs. Then it runs one task in each arm.
 
-It fails when an arm did not call its tools or a run had an infrastructure error. Do not start the full run before the dry run passes. It prints a new estimate for the full run, from the cost of this task.
+It fails when a run had an infrastructure error or an agent did not call its tools. Find the cause, and run it again. `run` does not start before a dry run passed. It prints a new estimate for the full run, from the cost of this task.
 
 ## 6. Run and report (paid)
 
@@ -146,6 +146,5 @@ The volumes hold the ingested records and the code index. Show the list to the u
 - ctxpipe keeps no open pull request, but the GitHub server of `tools` has the pull requests that were open at T. They are never part of the right answer.
 - The questions come from links that people wrote. A team that writes few links gives few questions.
 - The model can know a public org from its training. The probe removes the questions that it answers from memory, not all that it knows.
-- On Linux, the firewall must let the Docker containers reach the host on the address of the Docker bridge.
 
 [RUNNER.md](RUNNER.md#the-org-of-a-user) explains the parts.

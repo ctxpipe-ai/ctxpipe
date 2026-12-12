@@ -46,8 +46,8 @@ import {
   scoreAnswer,
 } from "../../../../packages/orgbench/src/judge.ts"
 import {
-  OutOfSchemaError as DirectOutOfSchemaError,
   openRouterJudge,
+  RESERVE_USD,
 } from "../../../../packages/orgbench/src/openrouter.ts"
 import {
   escapeRegExp,
@@ -873,14 +873,11 @@ function pickCandidates(
 /** The model client of a step, with the spend of its calls. */
 type Calls = JudgeModel & { spentUsd: () => number; stopped: () => boolean }
 
-/** The spend cap of the step has no room for one more call. */
-class StepCapError extends Error {}
-
 /**
  * Run `work` with the model client of the step: the client of the eval tools,
  * with the recorder of the spend cap in front of `fetch`. With a direct
- * Anthropic key (ANTHROPIC_API_KEY, the org of a user), the client of the
- * package sends each Claude call to Anthropic. The cap is over both.
+ * Anthropic key (ANTHROPIC_API_KEY, the org of a user), it is the client of
+ * the package, which sends each Claude call to Anthropic.
  */
 async function withCalls<T>(
   capUsd: number,
@@ -889,29 +886,23 @@ async function withCalls<T>(
   const problem = allowlistProblem() ?? modelProviderProblem(process.env)
   if (problem) throw new SetupError(problem)
   buildConverter()
+  if (process.env.ANTHROPIC_API_KEY) {
+    const { model, spentUsd } = openRouterJudge(process.env, capUsd)
+    const stopped = () => spentUsd() + RESERVE_USD > capUsd
+    return work({ ...model, spentUsd, stopped })
+  }
   const calls = new ModelCalls(
     process.env.MODEL_PROVIDER_URL || DEFAULT_OPENROUTER_BASE,
     capUsd,
     undefined,
     { keepRecords: false },
   )
-  const direct = process.env.ANTHROPIC_API_KEY
-    ? openRouterJudge(process.env, capUsd)
-    : undefined
-  const spentUsd = () => calls.spentUsd + (direct?.spentUsd() ?? 0)
   const restore = calls.install()
   try {
     return await work({
-      askJson: async (input) => {
-        // The reserve of one call in both clients.
-        if (spentUsd() + 0.25 > capUsd)
-          throw new StepCapError(`The step stopped at its cap of $${capUsd}.`)
-        return direct && input.model.startsWith("anthropic/")
-          ? direct.model.askJson(input)
-          : askJson({ ...input, env: process.env })
-      },
+      askJson: (input) => askJson({ ...input, env: process.env }),
       scrub: scrubForModel,
-      spentUsd,
+      spentUsd: () => calls.spentUsd,
       stopped: () => calls.stopped,
     })
   } finally {
@@ -921,9 +912,7 @@ async function withCalls<T>(
 
 /** True for the errors after which no later call can go out. */
 const stops = (error: unknown, calls: Calls) =>
-  calls.stopped() ||
-  error instanceof StepCapError ||
-  error instanceof BudgetExceededError
+  calls.stopped() || error instanceof BudgetExceededError
 
 async function draftStep(values: Values, twin: Twin): Promise<number> {
   if (!values.candidates || !values.context)
@@ -1044,11 +1033,7 @@ async function draftStep(values: Values, twin: Twin): Promise<number> {
             stopped = true
             break
           }
-          if (
-            !(error instanceof OutOfSchemaError) &&
-            !(error instanceof DirectOutOfSchemaError)
-          )
-            throw error
+          if (!(error instanceof OutOfSchemaError)) throw error
           out.dropped.push({
             id: candidate.id,
             filter: "draft",

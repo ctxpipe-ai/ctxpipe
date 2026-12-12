@@ -17,8 +17,8 @@
 #                                     stop that backend
 #   stack.sh checkout REF             print a checkout of the commit REF with its packages (a build
 #                                     of a generation, run.py --candidate)
-#   stack.sh keys TWIN                print the keys of the agents of TWIN, comma-separated
-#                                     (CTXPIPE_API_KEY of run.py)
+#   stack.sh key TWIN                 print the org key of TWIN (CTXPIPE_API_KEY of run.py)
+#   stack.sh spent TWIN               print the spend in USD of each hydrate of TWIN
 #   stack.sh down                     stop the backend and the stores; the volumes stay
 #
 # The keys come from the login keychain, or on a host with no keychain (Linux)
@@ -31,26 +31,23 @@ repo="$(cd "$bench/../../../.." && pwd)"
 runner="$repo/packages/orgbench/runner"
 state="$HOME/.cache/ctxpipe-bench/stack"
 port=3660
-# The address of the stack on this host. With Docker Desktop, a container
-# reaches 127.0.0.1 of the host as host.docker.internal. With a Linux Docker
-# engine it does not: org.py then gives the address of the Docker bridge, which
-# only this host and its containers reach.
-host="${ORGBENCH_HOST:-127.0.0.1}"
 # The default twin of run.py (--twin), whose tasks the smoke tier runs.
 default_twin=zulip-v2
 # The environment of the spans of the backend: record.py reads that
 # environment from the span files of the stack ($state/otel, stack.yaml, the
 # service otel). A named backend adds its name (`slot`).
 telemetry_env=local-bench
-codesearch=http://$host:7660
+codesearch=http://127.0.0.1:7660
 # The provider allowlist of production (factory, hosted:app.modelProviderAllowlist):
 # each model call of the stack goes only to these providers, as in `factory eval`.
 allowlist=azure,amazon-bedrock,google-vertex,typesafe
 # The spend cap of the hydrate of one twin, over all its attempts.
-hydrate_cap_usd="${ORGBENCH_HYDRATE_CAP_USD:-6}"
-db_owner=postgresql://ctxpipe:ctxpipe@$host:5660
-db_app=postgresql://ctxpipe_app:ctxpipe@$host:5660
-clickhouse_server=http://ctxpipe:ctxpipe@$host:8660
+hydrate_cap_usd=6
+# The cap of the hydrate of this call only (--cap-usd), in place of the cap over all attempts.
+call_cap_usd=""
+db_owner=postgresql://ctxpipe:ctxpipe@127.0.0.1:5660
+db_app=postgresql://ctxpipe_app:ctxpipe@127.0.0.1:5660
+clickhouse_server=http://ctxpipe:ctxpipe@127.0.0.1:8660
 clickhouse="$clickhouse_server/ctxpipe"
 
 fail() {
@@ -104,7 +101,7 @@ twin_place() {
     t_own=1 t_db="twin_$slug" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org" t_userkey="orgbench-local-user-key-$org-" t_plane="plane_${slug}_"
     t_project="ctxpipe-bench-$slug" t_cs_port="$(twin_value "$1" t.codesearchPort)"
     t_cs_image="$(twin_value "$1" "t.codesearchImage || 'ctxpipe-bench-codesearch'")"
-    t_codesearch="http://$host:$t_cs_port"
+    t_codesearch="http://127.0.0.1:$t_cs_port"
   fi
   t_ch="$clickhouse_server/$t_db"
 }
@@ -132,7 +129,7 @@ stack_compose() {
   done
   shift
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-    ORGBENCH_HOST="$host" ORGBENCH_USER="$(id -u):$(id -g)" ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
+    ORGBENCH_USER="$(id -u):$(id -g)" ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
     ${values[@]+"${values[@]}"} docker compose --env-file /dev/null -f "$bench/stack.yaml" "$@"
 }
 
@@ -239,7 +236,7 @@ hydrate_spent() {
   local total=0 dir
   for dir in "$state"/hydrate/*/; do
     # The twin, its context repo and SHA: a new volume does not reset the cap.
-    case "$(cat "$dir/target" 2>/dev/null)" in "$1 "*) ;; *) continue ;; esac
+    case "$(cat "$dir/target" 2>/dev/null)" in "$1 "* | "$1@"*) ;; *) continue ;; esac
     total="$(node -p "const f = require('fs'); $total + (f.existsSync('$dir/hydrate.json') ? JSON.parse(f.readFileSync('$dir/hydrate.json', 'utf8')).spentUsd : Number(f.readFileSync('$dir/cap', 'utf8')))")"
   done
   echo "$total"
@@ -266,7 +263,7 @@ hydrate() {
   name="${source##*/}.git"
   target="$(hydrate_target "$label" "$twin")"
   # Each plane has its own cap: the label is in the target of each attempt.
-  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$label $source $sha")) * 100) / 100")"
+  cap="${call_cap_usd:-$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$label $source $sha")) * 100) / 100")}"
   node -e "process.exit($cap > 0 ? 0 : 1)" ||
     fail "the earlier attempts of this hydrate spent the cap of \$$hydrate_cap_usd (attempts in $state/hydrate, with target \"$target\"; an attempt with no hydrate.json counts as its cap). Check the spend of the model key before you remove an attempt."
   # A new folder for each attempt (mktemp), so that no attempt writes over
@@ -286,7 +283,7 @@ hydrate() {
     AUTH_SECRET="$(auth_secret)" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" -- \
     bun --no-env-file "$script" --org "$org" --workspace "$workspace" \
-    --url "http://$host:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
+    --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
     >"$out/hydrate.log" 2>&1 || status=$?
   [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
   state_set "$key" "$target"
@@ -448,7 +445,8 @@ up() {
   for arg in "$@"; do
     case "$arg" in
       --reindex) reindex=--reindex ;;
-      -*) fail "usage: stack.sh up [TWIN] [--reindex]" ;;
+      --cap-usd=*) call_cap_usd="${arg#*=}" ;;
+      -*) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD]" ;;
       *) twin="$arg" ;;
     esac
   done
@@ -605,6 +603,10 @@ slot() {
   local twin="$default_twin"
   while [ $# -gt 0 ]; do
     case "$1" in
+      --cap-usd=*)
+        call_cap_usd="${1#*=}"
+        shift
+        ;;
       --name | --port | --twin)
         [ $# -ge 2 ] || fail "$1 needs a value"
         case "$1" in --name) b_name="$2" ;; --port) b_port="$2" ;; *) twin="$2" ;; esac
@@ -687,7 +689,7 @@ backend_start() {
   fi
   trap 'rm -f "$b_pid_file"' EXIT
   # A server that this script did not start must not answer for the checkout.
-  ! curl -s -o /dev/null "http://$host:$b_port/.status" ||
+  ! curl -s -o /dev/null "http://127.0.0.1:$b_port/.status" ||
     fail "a server that this script did not start listens on port $b_port; stop it first"
   # Each backend reads a fresh copy of the database of its plane, with the
   # migrations of its checkout: a migration of a branch never reaches the
@@ -709,13 +711,13 @@ backend_start() {
   : >"$b_log"
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
   # and no other host reaches a backend that holds the model key.
-  backend_env --pid-file "$b_pid_file" "$checkout/apps/backend" PORT="$b_port" LISTEN_HOST="$host" \
+  backend_env --pid-file "$b_pid_file" "$checkout/apps/backend" PORT="$b_port" LISTEN_HOST=127.0.0.1 \
     DATABASE_URL="$db_app/$b_db" CLICKHOUSE_URL="$b_clickhouse" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
     AUTH_BASE_URL="http://host.docker.internal:$b_port" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
     OTEL_SERVICE_NAME=backend OTEL_RESOURCE_ATTRIBUTES="deployment.environment=$b_env" \
-    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://$host:4360/v1/traces" \
-    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT="http://$host:4360/v1/logs" -- \
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4360/v1/traces \
+    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4360/v1/logs -- \
     nohup bun --no-env-file src/server.ts >>"$b_log" 2>&1 &
   # backend_env replaces the id of this script in the pid file with the id of
   # the server.
@@ -730,7 +732,7 @@ backend_start() {
   state_set "backend$b_suffix" "$checkout"
   for _ in $(seq 1 90); do
     kill -0 "$pid" 2>/dev/null || break
-    if curl -s -o /dev/null "http://$host:$b_port/.status"; then
+    if curl -s -o /dev/null "http://127.0.0.1:$b_port/.status"; then
       echo "stack.sh: the backend of $checkout serves $b_mcp on the knowledge plane $b_plane (spans: $b_env); log $b_log" >&2
       # For a caller (scripts/checks/evals.mjs, run.py): the MCP, the environment of its spans and its plane.
       printf '{"mcpUrl":"%s","telemetryEnv":"%s","plane":"%s"}\n' "$b_mcp" "$b_env" "$b_plane"
@@ -783,12 +785,11 @@ case "${1:-}" in
     esac
     ;;
   checkout) checkout "${2:-}" ;;
-  keys)
-    twin_place "${2:?stack.sh keys TWIN}"
-    for item in $(seq -f "$t_userkey%g" 1 "$(sed -n 's/^MAX_AGENTS = \([0-9]*\)$/\1/p' "$runner/run.py")"); do
-      keychain "$item" "$USER" || fail "no key $item; run: apps/backend/evals/bench/stack.sh up $2"
-    done | paste -sd, -
+  key)
+    twin_place "${2:?stack.sh key TWIN}"
+    keychain "$t_keyitem" "$USER" || fail "no key $t_keyitem; run: apps/backend/evals/bench/stack.sh up $2"
     ;;
+  spent) hydrate_spent "${2:?stack.sh spent TWIN}" ;;
   plane) plane_id "${2:?stack.sh plane CHECKOUT [VERSION]}" "${3:-}" ;;
   down)
     # Each backend: the one of the smoke check and each build of a generation.
@@ -797,11 +798,11 @@ case "${1:-}" in
       b_pid_file="$file"
       backend_stop
     done
-    compose down >&2
-    # The codesearch of each twin of another org.
+    # First the codesearch of each twin of another org: it uses the network of the stores.
     for project in $(docker compose ls --all --quiet --filter name=ctxpipe-bench-); do
       docker compose -p "$project" down >&2
     done
+    compose down >&2
     ;;
-  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | keys TWIN | down" ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] [--cap-usd=USD] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | key TWIN | spent TWIN | down" ;;
 esac

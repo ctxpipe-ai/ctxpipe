@@ -25,6 +25,7 @@ ANTHROPIC_API_KEY, from the environment or from ~/.config/orgbench/keys.env
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -35,12 +36,12 @@ import sys
 from pathlib import Path
 
 import store_check
-from analyze import analyze
+from analyze import analyze, source_calls
 from corpus import ORGS
 from flink_freeze import Freeze, write
 from flink_pull import gh_token, graphql, pull_github, pull_github_extra
 from mine_github import mine
-from record import read_json, run_cost
+from record import read_json, run_cost, run_key
 from report_html import write_html
 from rovo_load import read_env
 from run import STACK, check_compose
@@ -50,12 +51,7 @@ REPO = RUNNER.parents[2]
 BACKEND = REPO / "apps" / "backend"
 KEYS = Path.home() / ".config" / "orgbench" / "keys.env"
 STACK_STATE = Path.home() / ".cache" / "ctxpipe-bench" / "stack"
-# The mean costs of the published runs (receipts/), with the judges: a drafted
-# candidate with its label, probe and build, a run of the headroom check and
-# of the main batch, and the embeddings of a record.
-USD = {"draft": 0.10, "headroomRun": 0.10, "mainRun": 0.13, "record": 0.0002}
-# The shares of the drafts that became tasks, and of those that passed the headroom check.
-KEPT, HEADROOM_KEPT = 0.5, 0.9
+MAIN_ARMS = "checkout,tools,ctx,oracle"
 # A task stays when the gold records beat the checkout alone by this much (ADR-075).
 HEADROOM = 0.2
 
@@ -78,17 +74,17 @@ def load(root, name, stage):
     return read_json(path)
 
 
+def run_usd(tasks):
+    """The expected spend of the main batch. Each task has 7 new runs: two checkout runs and the run with the gold records come from the headroom check."""
+    return round(tasks * 7 * 0.13, 2)
+
+
 def estimate(records, drafts):
-    """The expected spend of each paid stage."""
-    tasks = round(drafts * KEPT)
-    kept = round(tasks * HEADROOM_KEPT)
-    return {
-        "tasks": kept,
-        "tasksUsd": round(drafts * USD["draft"] + tasks * 3 * USD["headroomRun"], 2),
-        "ingestUsd": round(records * USD["record"], 2),
-        # Two checkout runs and the run with the gold records come from the headroom check.
-        "runUsd": round(kept * 7 * USD["mainRun"], 2),
-    }
+    """The expected spend of each paid stage, from the mean costs of the published runs (receipts/), with the judges."""
+    # Half of the drafts became tasks, and 90% of those passed the headroom check (3 runs of each).
+    tasks = round(drafts * 0.5)
+    kept = round(tasks * 0.9)
+    return {"tasks": kept, "tasksUsd": round(drafts * 0.10 + tasks * 3 * 0.10, 2), "ingestUsd": round(records * 0.0002, 2), "runUsd": run_usd(kept)}
 
 
 # Assess
@@ -100,11 +96,9 @@ def model_env():
         raise SystemExit(f"{KEYS} must have mode 600: chmod 600 {KEYS}")
     values = {**(read_env(KEYS) if KEYS.is_file() else {}), **os.environ}
     openrouter = values.get("OPENROUTER_API_KEY")
-    if not openrouter and "openrouter.ai" in values.get("ANTHROPIC_BASE_URL", ""):
-        openrouter = values.get("ANTHROPIC_AUTH_TOKEN")
     if not openrouter:
         raise SystemExit(f"OPENROUTER_API_KEY, in the environment or in {KEYS}")
-    env = {"OPENROUTER_API_KEY": openrouter, "MODEL_PROVIDER_ALLOWLIST": values.get("MODEL_PROVIDER_ALLOWLIST", "azure,google-vertex")}
+    env = {"OPENROUTER_API_KEY": openrouter, "MODEL_PROVIDER_ALLOWLIST": "azure,google-vertex"}
     if direct := values.get("ANTHROPIC_API_KEY"):
         return env | {"ANTHROPIC_API_KEY": direct}
     return env | {"ANTHROPIC_BASE_URL": "https://openrouter.ai/api", "ANTHROPIC_AUTH_TOKEN": openrouter}
@@ -292,10 +286,27 @@ def freeze(args):
             "oneSplit": True,
         },
     })
+    # The candidates of an earlier freeze can hold records that this one left out.
+    (root / "candidates.json").unlink(missing_ok=True)
     say(f"\n{counts['github']} records at {t}; {sum(frozen.drops.values())} parts from after T left out (store/freeze.json). Next: orgbench org mine")
 
 
 # Tasks
+
+
+def start_set(root, key):
+    """The tasks and the runs belong to one set of candidates. A new set moves the old ones to earlier/: they cost money, so nothing removes them."""
+    file = root / "set.txt"
+    if file.is_file() and file.read_text() == key:
+        return
+    old = [root / name for name in ("steps", "tasks", "tasks.part", "dropped", "runs") if (root / name).exists()]
+    if old:
+        target = root / "earlier" / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        target.mkdir(parents=True)
+        for path in old:
+            path.rename(target / path.name)
+        say(f"The tasks and the runs of the earlier set are now in {target}.")
+    file.write_text(key)
 
 
 def mine_stage(args):
@@ -305,6 +316,7 @@ def mine_stage(args):
     write(root / "candidates.json", mined)
     twin["taskset"]["drafts"] = {"T5": args.drafts}
     write(root / "twin.json", twin)
+    start_set(root, hashlib.sha256(f"{args.drafts} {twin['workspaceSha']}".encode() + (root / "candidates.json").read_bytes()).hexdigest())
     drafts = min(args.drafts, counts["candidates"])
     e = estimate(org["records"], drafts)
     say(f"{counts['events']} issues and pull requests of people after T; {counts['withLink']} link a record from before T; {counts['candidates']} have a decision trail.")
@@ -329,15 +341,38 @@ def bench(root, name, arms, trials, cap_usd, *more, env=None):
     out = root / "runs" / name
     command = [sys.executable, str(RUNNER / "run.py"), "--twin", root.name, "--out", str(out), "--models", "sonnet", "--arms", arms, "--trials", str(trials), "--concurrency", "4", "--cap-usd", f"{spent(out) + cap_usd:.2f}", *more]
     host = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "OPENROUTER_", "MODEL_PROVIDER_", "CTXPIPE_"))}
-    return subprocess.run(command, env={**host, **model_env(), **(env or {})}, check=False).returncode
+    code = subprocess.run(command, env={**host, **model_env(), **(env or {})}, check=False).returncode
+    # Exit code 1 also names an infrastructure error whose retry was good: `gate` reads the records.
+    if code not in (0, 1):
+        raise SystemExit(f"run.py stopped (exit code {code}{', the spend cap' if code == 3 else ''}): read its last lines, and run the stage again. It continues.")
 
 
-def gate(root, name):
-    """The report of a run folder; stop when a run has no valid result."""
-    report = analyze(root / "runs" / name, 1.0)
-    if bad := report["invalidRuns"] + report["unresolvedInfraRuns"]:
-        raise SystemExit(f"{len(bad)} runs have no valid result, so there is no report. Read runs/{name}/report.md, fix the cause, and run the stage again: it repeats only these runs.\n" + "\n".join(json.dumps(run) for run in bad[:10]))
-    return report
+def latest_runs(run_folder):
+    path = run_folder / "runs.jsonl"
+    return {run_key(run): run for run in map(json.loads, path.read_text().splitlines())} if path.is_file() else {}
+
+
+def complete(runs, arms, trials, tasks):
+    """True when each arm has a valid run of each task and trial."""
+    config = read_json(RUNNER / "arms.json")["arms"]
+    valid = {(run["arm"], run["task"], run["trial"]) for run in runs.values() if run["valid"] and run["errorClass"] != "infra"}
+    return all((arm, task, trial) in valid for arm in arms.split(",") for task in tasks for trial in range(1, config[arm].get("trials", trials) + 1))
+
+
+def gate(root, name, arms, trials, tasks):
+    """Stop when a run of the stage has no valid result."""
+    runs = latest_runs(root / "runs" / name)
+    if complete(runs, arms, trials, tasks):
+        return
+    bad = [f"{run['runId']}: {run['error'] or '; '.join(run['invalidReasons'])}" for run in runs.values() if run["task"] in tasks and not (run["valid"] and run["errorClass"] != "infra")]
+    raise SystemExit("some runs are missing or have no valid result. Fix the cause, and run the stage again: it repeats only these runs.\n" + "\n".join(bad[:10]))
+
+
+def task_ids(root):
+    ids = sorted(path.parent.name for path in (root / "tasks").glob("*/task.toml"))
+    if not ids:
+        raise SystemExit("no tasks: run `orgbench org tasks` first")
+    return ids
 
 
 def tasks_stage(args):
@@ -363,20 +398,23 @@ def tasks_stage(args):
         if out.exists():
             continue
         say(f"{step} …")
+        # A draft that stopped continues, and its cap and its spend are over all its attempts (taskset.ts).
+        earlier = read_json(part)["spentUsd"]["draft"] if step == "draft" and part.is_file() else 0
         if step == "build":
             shutil.rmtree(part, ignore_errors=True)
             part.mkdir()
-        code = subprocess.run(["bun", "--no-env-file", "evals/knowledge/cli.ts", "orgbench", step, "--twin", root.name, *inputs, "--out", str(part), "--cap-usd", f"{left:.2f}"], cwd=BACKEND, env=env, check=False).returncode
+        code = subprocess.run(["bun", "--no-env-file", "evals/knowledge/cli.ts", "orgbench", step, "--twin", root.name, *inputs, "--out", str(part), "--cap-usd", f"{earlier + left:.2f}"], cwd=BACKEND, env=env, check=False).returncode
         if code != 0:
             raise SystemExit("the spend cap stopped the step: run the stage again with a new cap" if code == 3 else f"the step {step} failed (exit code {code})")
         done = read_json(part / "dataset.json" if step == "build" else part)
-        left -= done["spentUsd"][step]
+        left -= done["spentUsd"][step] - earlier
         part.rename(out)
         say(f"{step}: {len(done['tasks'])} tasks stay, ${done['spentUsd'][step]:.2f}")
     # The headroom check: the gold records must beat the checkout alone.
-    if code := bench(root, "headroom", "checkout,oracle", 2, left):
-        raise SystemExit(f"the headroom check stopped (exit code {code}): read the last lines, and run the stage again")
-    delta = gate(root, "headroom")["groups"][0]["pairedCheckout"]["oracle"]["perTask"]
+    ids = task_ids(root)
+    bench(root, "headroom", "checkout,oracle", 2, left)
+    gate(root, "headroom", "checkout,oracle", 2, ids)
+    delta = analyze(root / "runs" / "headroom", 1.0)["groups"][0]["pairedCheckout"]["oracle"]["perTask"]
     for task, value in delta.items():
         if value < HEADROOM and (root / "tasks" / task).is_dir():
             (root / "dropped").mkdir(exist_ok=True)
@@ -385,19 +423,11 @@ def tasks_stage(args):
     say(f"\n{kept} of {len(delta)} tasks stay: the gold records beat the code alone by {HEADROOM} or more. Spent ${start - left + spent(root / 'runs' / 'headroom') - before:.2f}.")
     if not kept:
         return 1
-    say(f"Expected for the rest: ${estimate(load(root, 'org.json', 'assess')['records'], 0)['ingestUsd'] + kept * 7 * USD['mainRun']:.2f}. Next: orgbench org dry-run")
+    say(f"Expected for the rest: ${estimate(load(root, 'org.json', 'assess')['records'], 0)['ingestUsd'] + run_usd(kept):.2f}. Next: orgbench org dry-run")
     return 0
 
 
 # Run
-
-
-def host_address():
-    """The address of this host that its containers reach: loopback with Docker Desktop, else the Docker bridge (stack.sh)."""
-    docker = lambda *command: subprocess.run(["docker", *command], capture_output=True, text=True, check=True).stdout.strip()
-    if sys.platform != "linux" or docker("info", "--format", "{{.OperatingSystem}}") == "Docker Desktop":
-        return "127.0.0.1"
-    return docker("network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}")
 
 
 def stack(env, *command):
@@ -409,58 +439,58 @@ def stack(env, *command):
     return (done.stdout.strip().splitlines() or [""])[-1]
 
 
-def ingest_spent(root):
-    """The spend of each ingest of the org. An attempt that stopped with no record counts as its cap (stack.sh)."""
-    attempts = [path.parent for path in (STACK_STATE / "hydrate").glob("*/target") if path.read_text().split(" ")[0].split("@")[0] == root.name]
-    return sum(read_json(a / "hydrate.json")["spentUsd"] if (a / "hydrate.json").is_file() else float((a / "cap").read_text()) for a in attempts)
-
-
-def main_batch(root, trials, cap_usd, *more, up=False):
-    """The arms of the main batch on the bench stack, with the backend of this checkout. The cap is over the ingest and the runs."""
-    before = ingest_spent(root)
-    left = lambda: cap_usd - (ingest_spent(root) - before)
-    env = {"MODEL_PROVIDER_API_KEY": model_env()["OPENROUTER_API_KEY"], "ORGBENCH_HOST": host_address()}
-    if up:
-        twin = load(root, "twin.json", "freeze")
-        if subprocess.run(["docker", "image", "inspect", twin["codesearchImage"]], capture_output=True, check=False).returncode != 0:
-            say("Build the code index image (some minutes) …")
-            subprocess.run(["docker", "build", "-f", "apps/codesearch/Dockerfile", "-t", twin["codesearchImage"], "."], cwd=REPO, check=True)
-        token = {"ORGBENCH_GITHUB_TOKEN": gh_token()} if load(root, "org.json", "assess")["private"] else {}
-        say("Ingest the records and index the code …")
-        stack(env | token | {"ORGBENCH_HYDRATE_CAP_USD": f"{left():.2f}"}, "up", root.name)
+def main_batch(root, trials, cap_usd, *more):
+    """The arms of the main batch on the bench stack, with the backend of this checkout. The cap is over the ingest and the runs. Returns the spend of the ingest."""
+    env = {"MODEL_PROVIDER_API_KEY": model_env()["OPENROUTER_API_KEY"]}
+    twin = load(root, "twin.json", "freeze")
+    if subprocess.run(["docker", "image", "inspect", twin["codesearchImage"]], capture_output=True, check=False).returncode != 0:
+        say("Build the code index image (some minutes) …")
+        subprocess.run(["docker", "build", "-f", "apps/codesearch/Dockerfile", "-t", twin["codesearchImage"], "."], cwd=REPO, check=True)
+    token = {"ORGBENCH_GITHUB_TOKEN": gh_token()} if load(root, "org.json", "assess")["private"] else {}
+    before = float(stack(env, "spent", root.name))
+    ingest = lambda: float(stack(env, "spent", root.name)) - before
+    cap = lambda: f"--cap-usd={cap_usd - ingest():.2f}"
+    say("Ingest the records and index the code, when the stack does not hold them …")
+    stack(env | token, "up", root.name, cap())
     # A newer clone can make another projection of the records, with embeddings of its own.
-    backend = json.loads(stack(env | {"ORGBENCH_HYDRATE_CAP_USD": f"{left():.2f}"}, "backend", "start", str(REPO), "--name", "org", "--port", "3690", "--twin", root.name))
+    backend = json.loads(stack(env, "backend", "start", str(REPO), "--name", "org", "--port", "3690", "--twin", root.name, cap()))
     try:
-        keys = {"CTXPIPE_API_KEY": stack(env, "keys", root.name), "ORGBENCH_HOST": env["ORGBENCH_HOST"]}
-        return bench(root, "main", "checkout,tools,ctx,oracle", trials, left(), "--mcp-url", backend["mcpUrl"], "--telemetry-env", backend["telemetryEnv"], *more, env=keys)
+        bench(root, "main", MAIN_ARMS, trials, cap_usd - ingest(), "--mcp-url", backend["mcpUrl"], "--telemetry-env", backend["telemetryEnv"], *more, env={"CTXPIPE_API_KEY": stack(env, "key", root.name)})
+        return ingest()
     finally:
         stack(env, "backend", "stop", "--name", "org")
 
 
 def dry_run(args):
     root = folder(args)
-    if not (root / "tasks").is_dir():
-        raise SystemExit("no tasks: run `orgbench org tasks` first")
-    ids = sorted(path.parent.name for path in (root / "tasks").glob("*/task.toml"))
-    before, ingest = spent(root / "runs" / "main"), ingest_spent(root)
-    if code := main_batch(root, 1, args.cap_usd, "--tasks", ids[0], up=True):
-        raise SystemExit(f"the dry run stopped (exit code {code}): fix the cause before the full run")
-    arms = gate(root, "main")["groups"][0]["arms"]
-    if arms["ctx"]["mcp"]["tasksWithZeroMcpCalls"] or arms["tools"]["sources"]["tasksWithZeroSourceCalls"]:
-        raise SystemExit("an arm did not call its tools: read runs/main/report.md and the logs before the full run")
-    per_task = sum(arms[arm]["usdPerTask"] * runs for arm, runs in (("checkout", 1), ("tools", 3), ("ctx", 3)))
-    say(f"\nEach arm ran and called its tools. The ingest cost ${ingest_spent(root) - ingest:.2f}, and this task ${spent(root / 'runs' / 'main') - before:.2f}. The full run has {len(ids)} tasks with 3 trials, about ${per_task * len(ids):.2f}.")
-    say("Next, with the yes of the user for the cost: orgbench org run")
+    ids = task_ids(root)
+    runs, passed = latest_runs(root / "runs" / "main"), root / "runs" / "main" / "dry-run.json"
+    if passed.is_file():
+        say("The dry run passed already. Next, with the yes of the user for the cost: orgbench org run")
+        return 0
+    # A dry run that stopped continues with its task. An agent that did not call its tools gives the same run again, so then the next task takes its place.
+    task = next((task for task in ids if not complete(runs, MAIN_ARMS, 1, [task])), None)
+    if not task:
+        raise SystemExit("no task is left for a dry run: in each one, an agent did not call its tools. Read runs/main/report.md.")
+    before = spent(root / "runs" / "main")
+    ingest = main_batch(root, 1, args.cap_usd, "--tasks", task)
+    gate(root, "main", MAIN_ARMS, 1, [task])
+    runs = {run["arm"]: run for run in latest_runs(root / "runs" / "main").values() if run["task"] == task and run["trial"] == 1}
+    if idle := [arm for arm in ("ctx", "tools") if source_calls(runs[arm]) == 0]:
+        raise SystemExit(f"the agent of {' and '.join(idle)} did not call its tools on {task}. Read its transcript in runs/main. The next dry run takes another task.")
+    cost = spent(root / "runs" / "main") - before
+    say(f"\nEach arm ran and called its tools. The ingest cost ${ingest:.2f}, and this task ${cost:.2f}.")
+    say(f"The full run has {len(ids)} tasks with 3 trials, about ${run_usd(len(ids)):.2f}. Next, with the yes of the user for the cost: orgbench org run")
+    write(passed, {"task": task})
     return 0
 
 
 def run_stage(args):
     root = folder(args)
-    if not (root / "runs" / "main" / "runs.jsonl").is_file():
-        raise SystemExit("no dry run: run `orgbench org dry-run` first")
-    if code := main_batch(root, 3, args.cap_usd):
-        raise SystemExit(f"the run stopped (exit code {code}): run the stage again, it continues")
-    gate(root, "main")
+    if not (root / "runs" / "main" / "dry-run.json").is_file():
+        raise SystemExit("no dry run passed: run `orgbench org dry-run` first")
+    main_batch(root, 3, args.cap_usd)
+    gate(root, "main", MAIN_ARMS, 3, task_ids(root))
     say(f"\nThe report: {write_html(root / 'runs' / 'main')}")
     return 0
 

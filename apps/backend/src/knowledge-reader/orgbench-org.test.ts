@@ -1,9 +1,10 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -107,7 +108,7 @@ const org = (stage: string, ...more: string[]) =>
       https_proxy: "http://127.0.0.1:9",
     },
     encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: "pipe",
   })
 
 const read = (...path: string[]) => readFileSync(join(root, ...path), "utf8")
@@ -294,5 +295,71 @@ describe("orgbench org mine", () => {
     expect(candidate?.text).toContain("See also client#3.")
     expect(candidate?.text).not.toMatch(/ann@|like #1/)
     expect(output).toContain("1 have a decision trail")
+  })
+})
+
+describe("the stages after mine", () => {
+  const fails = (...args: [string, ...string[]]) => {
+    try {
+      org(...args)
+    } catch (error) {
+      return String((error as { stderr: string }).stderr)
+    }
+    throw new Error(`${args[0]} did not fail`)
+  }
+
+  it("keeps the tasks and the runs of the same candidates, and moves them away for a new set", () => {
+    mkdirSync(join(root, "tasks/a-task"), { recursive: true })
+    mkdirSync(join(root, "runs/main"), { recursive: true })
+    org("mine", "--org", "acme", "--drafts", "5")
+    expect(existsSync(join(root, "tasks/a-task"))).toBe(true)
+    // A larger set: the old tasks would hide its new drafts.
+    org("mine", "--org", "acme", "--drafts", "50")
+    expect(existsSync(join(root, "tasks"))).toBe(false)
+    expect(existsSync(join(root, "runs"))).toBe(false)
+    const [moved = ""] = readdirSync(join(root, "earlier"))
+    expect(readdirSync(join(root, "earlier", moved)).sort()).toEqual([
+      "runs",
+      "tasks",
+    ])
+  })
+
+  it("starts no full run before a dry run passed, also when a dry run left records", () => {
+    mkdirSync(join(root, "runs/main"), { recursive: true })
+    writeFileSync(join(root, "runs/main/runs.jsonl"), "")
+    expect(fails("run", "--org", "acme", "--cap-usd", "5")).toContain(
+      "no dry run passed",
+    )
+  })
+
+  it("counts a stage as complete only with a valid run of each arm, task and trial", () => {
+    const script = `import json, org
+run = lambda arm, trial, **more: {"arm": arm, "task": "t", "trial": trial, "valid": True, "errorClass": None, **more}
+full = [run("ctx", 1), run("ctx", 2), run("oracle", 1)]
+check = lambda runs: org.complete(dict(enumerate(runs)), "ctx,oracle", 2, ["t"])
+print(json.dumps([check(full), check(full[:2]), check([*full[:1], run("ctx", 2, valid=False), full[2]]), check([*full[:1], run("ctx", 2, errorClass="infra"), full[2]])]))`
+    const out = execFileSync("python3", ["-c", script], {
+      cwd: RUNNER,
+      env: { PATH: process.env.PATH, HOME: home },
+      encoding: "utf8",
+    })
+    // The arm oracle has one trial in arms.json.
+    expect(JSON.parse(out)).toEqual([true, false, false, false])
+  })
+
+  it("stops a pull whose list does not end", () => {
+    const script = `import flink_pull
+page = {"nodes": [{"createdAt": "2026-01-01T00:00:00Z"}], "pageInfo": {"hasNextPage": True, "endCursor": "same"}}
+flink_pull.gh_token = lambda: "no-token"
+flink_pull.graphql = lambda token, query, variables: {"repository": {"pullRequests": page, "issues": page}}
+from pathlib import Path
+flink_pull.pull_github(Path("${join(home, "loop")}"), "acme", ["server"], "2025-01-01")`
+    const result = spawnSync("python3", ["-c", script], {
+      cwd: RUNNER,
+      env: { PATH: process.env.PATH, HOME: home },
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    expect(result.stderr).toContain("the list does not end (cursor same")
   })
 })

@@ -12,7 +12,10 @@ import { join } from "node:path"
 import { HttpResponse, http } from "msw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { anthropicAnswer } from "../../../../packages/orgbench/src/model-host.fixture.ts"
+import {
+  anthropicAnswer,
+  openRouterAnswer,
+} from "../../../../packages/orgbench/src/model-host.fixture.ts"
 import { RUNNER } from "../../../../packages/orgbench/src/twin.ts"
 import { orgbenchTasks } from "../../evals/bench/taskset.js"
 import { openRouterRoute, useMswServer } from "../../test/msw.js"
@@ -29,16 +32,12 @@ const probeAnswers = new Map<string, string>()
 /** The gold records of a T5 task that the fake panel calls idle, by the task text. */
 const idleRecords = new Map<string, string[]>()
 
-/** The OpenRouter models that a step called. */
-const asked: string[] = []
-
 const server = useMswServer(
   http.post(`${BASE}/chat/completions`, async ({ request }) => {
     const body = (await request.json()) as {
       model: string
       messages: { content: string }[]
     }
-    asked.push(body.model)
     const content = body.messages[0]?.content ?? ""
     // The claims rubric: the answer supports the claim when it states the
     // reference of the fake task.
@@ -125,7 +124,6 @@ afterEach(() => {
   vi.unstubAllEnvs()
   probeAnswers.clear()
   idleRecords.clear()
-  asked.length = 0
 })
 
 /** A drafted task of `family`, from a post-T event of zulip/zulip. */
@@ -238,17 +236,24 @@ describe("a step with a direct Anthropic key (the org of a user, CTX-2118)", () 
     writeFileSync(scrubber, "#!/bin/sh\ncat >/dev/null\n", { mode: 0o755 })
     vi.stubEnv("ORGBENCH_SCRUBBER", scrubber)
     const keys: (string | null)[] = []
+    const models: string[] = []
+    const vote = JSON.stringify({
+      goldSupported: true,
+      answerableAtT: true,
+      leakFree: true,
+      noPerson: true,
+    })
     server.use(
+      http.post(
+        "https://openrouter.ai/api/v1/chat/completions",
+        async ({ request }) => {
+          models.push(((await request.json()) as { model: string }).model)
+          return openRouterAnswer(vote, { usage: { cost: 0.001 } })
+        },
+      ),
       http.post("https://api.anthropic.com/v1/messages", ({ request }) => {
         keys.push(request.headers.get("x-api-key"))
-        return anthropicAnswer(
-          JSON.stringify({
-            goldSupported: true,
-            answerableAtT: true,
-            leakFree: true,
-            noPerson: true,
-          }),
-        )
+        return anthropicAnswer(vote)
       }),
     )
     const draft = join(dir, "draft.json")
@@ -274,8 +279,7 @@ describe("a step with a direct Anthropic key (the org of a user, CTX-2118)", () 
       ])
     await expect(label("1")).resolves.toBe(0)
     expect(keys).toEqual(["direct-key"])
-    expect(asked).toHaveLength(2)
-    expect(asked.join()).not.toContain("anthropic/")
+    expect(models).toEqual(["openai/gpt-6.1-terra", "google/gemini-3.8-flash"])
     const { tasks, spentUsd } = JSON.parse(
       readFileSync(join(dir, "labeled.json"), "utf8"),
     ) as { tasks: unknown[]; spentUsd: { label: number } }

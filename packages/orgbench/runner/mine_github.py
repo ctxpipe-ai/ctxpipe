@@ -4,7 +4,8 @@ A candidate is an issue or a pull request that a person opened after T, whose
 text links records from before T. Its trail is each record that the text
 links, and one more link hop from those records, as the T5 family of the
 other twins (mine_flink.py). A candidate is kept when its trail has three
-records or more, of two kinds (issue, pull request) or of two repositories.
+records or more, with an issue and a pull request (the draft step wants two
+kinds of source).
 
 The links that the miner follows: the URL of an issue or a pull request,
 `owner/repo#N`, `repo#N` for a repository of the org, and `#N` for the
@@ -19,8 +20,8 @@ import json
 import re
 
 from flink_pull import github_nodes
+from mine_flink import EMAIL
 
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # A backport repeats the trail of its first pull request.
 BACKPORT = re.compile(r"^\s*\[(?:BP|backport|v?\d+(?:\.(?:\d+|x))*)\b|\bbackport(?:ed|s)?\b", re.I)
 # A template comment and a code block hold numbers that are no links.
@@ -88,7 +89,7 @@ def mine(root, twin_name, owner, repos, since, t):
         for ref in direct:
             trail += [hop for hop in links(text_of(ref), ref[0], owner, repos) if hop in paths and hop not in trail]
         kinds = {paths[ref].split("/")[1] for ref in trail}
-        if len(trail) < 3 or (len(kinds) < 2 and len({name for name, _ in trail}) < 2):
+        if len(trail) < 3 or len(kinds) < 2:
             continue
         candidates[key] = {
             "named": named,

@@ -54,6 +54,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import corpus
+import host_relay
 import rovo_load
 import tiers
 from analyze import KEPT, NO_TOOL_SEARCH, analyze, build_of, write_report
@@ -757,8 +758,10 @@ def main():
         runs_path.write_text("".join(json.dumps(r) + "\n" for r in runs))
     # An infrastructure error (a model API error, a harness crash) runs
     # again, and so does a run that the MCP server refused (at the next
-    # invocation). Each other result counts, also an error of the own service.
-    done = {run_key(r) for r in runs if r["errorClass"] not in ("infra", "refused")}
+    # invocation), and a run that no report counts (for example with a missing
+    # span). A run that only waits for its BYOK record does not run again.
+    # Each other result counts, also an error of the own service.
+    done = {run_key(r) for r in runs if r["errorClass"] not in ("infra", "refused") and (r["valid"] or (r.get("byok") or {}).get("unread"))}
     recorded = {r["runId"] for r in runs}
     spent = sum(run_cost(r) for r in runs if not r.get("cached")) + sum(
         stopped_cost(path.parent, config, run_cap) for path in (args.out / "gateway").glob("*/reserve.txt") if path.parent.name not in recorded
@@ -898,10 +901,11 @@ def main():
             print(f"run {run_id}", flush=True)
             # Agents at a time write their Harbor output to a log of each run.
             (args.out / "logs").mkdir(exist_ok=True)
-            with (args.out / "logs" / f"{run_id}.log").open("w") as log:
+            env = harbor_env(args, config, twin, arm, model, run_id, endpoint, files, key)
+            with (args.out / "logs" / f"{run_id}.log").open("w") as log, host_relay.relay(env.get("MCP_PROXY_UPSTREAM"), args.out / "mcp" / run_id):
                 subprocess.run(
                     [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes", "--no-delete"],
-                    check=False, env=harbor_env(args, config, twin, arm, model, run_id, endpoint, files, key),
+                    check=False, env=env,
                     stdout=log if concurrency > 1 else None, stderr=subprocess.STDOUT if concurrency > 1 else None,
                 )
             ended = time.time()

@@ -12,7 +12,10 @@ import { SetupError } from "./twin.ts"
 /** A Claude call did not use the Anthropic key of the account (BYOK). */
 export class NotByokError extends Error {}
 
-/** A model answered, but not in the schema. */
+/**
+ * The model answered, but not in the schema. A caller can drop that one
+ * draft; each other error of a call stops the command.
+ */
 export class OutOfSchemaError extends Error {}
 
 /** What the judge reads of the raw answer: the adapter gives no upstream provider. */
@@ -30,7 +33,7 @@ const replySchema = z.object({
 })
 
 /** The reserve of one call, and its cost when the answer gives none. */
-const RESERVE_USD = 0.25
+export const RESERVE_USD = 0.25
 
 /**
  * The model client of the judge: one chat call for each model of the panel,

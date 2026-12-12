@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -40,7 +40,6 @@ const run = (
 
 function report(ctx: readonly number[], tools: readonly number[]) {
   const dir = mkdtempSync(join(tmpdir(), "orgbench-org-report-"))
-  mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, "invocation.json"), JSON.stringify({ twin: "acme" }))
   writeFileSync(
     join(dir, "runs.jsonl"),
