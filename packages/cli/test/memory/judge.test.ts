@@ -721,6 +721,10 @@ describe("memory/judge capture events", () => {
     expect(start(join(t.root, "new-rollout.jsonl"))).toBe(
       `1 memory candidate waits: run \`npx -y ctxpipe memory capture digest --host codex --route ${own}\`\n`,
     )
+    // A variable that can hold a credential gives another route.
+    vi.stubEnv("CODEX_ACCESS_TOKEN", "t-2")
+    expect(start(join(t.root, "new-rollout.jsonl"))).toBe("")
+    vi.stubEnv("CODEX_ACCESS_TOKEN", "")
     // A session on another provider gets only the count, also before its
     // rollout names the provider when the user config can set one.
     const count =

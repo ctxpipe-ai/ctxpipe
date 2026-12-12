@@ -547,7 +547,11 @@ function codexRoute(): Route | Cues {
   if (typeof tokens.account_id !== "string" || !tokens.account_id)
     return { cues: "the Codex auth file has no ChatGPT login" }
   const env = Object.entries(process.env)
-    .filter(([name]) => /^(OPENAI_|CODEX_HOME$)/.test(name))
+    .filter(([name]) =>
+      /^(OPENAI_\w+|CODEX_HOME|CODEX_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
+        name,
+      ),
+    )
     .sort(([a], [b]) => a.localeCompare(b))
   const hash = createHash("sha256")
     .update(`${tokens.account_id}\n${JSON.stringify(env)}`)
