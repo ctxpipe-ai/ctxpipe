@@ -257,8 +257,8 @@ describe("a newer push of the same source (CTX-1040)", () => {
       })
 
     const running = await ingestion({})
-    const older = await ingestion({})
     const reindex = await ingestion({ fullReingest: true })
+    const older = await ingestion({})
     const reingest = await ingestion({ destinations: [workspaceId] })
     expect(await turn(older)).toHaveProperty("wait")
 
@@ -287,6 +287,7 @@ describe("a newer push of the same source (CTX-1040)", () => {
     await runner.cancelWorkflowRun(newer)
     expect(await turn(older)).toHaveProperty("wait")
     await runner.cancelWorkflowRun(running)
+    await runner.cancelWorkflowRun(reindex)
     expect(await turn(older)).toEqual({ turn: true })
   })
 })

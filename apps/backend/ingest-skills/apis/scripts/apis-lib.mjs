@@ -839,6 +839,21 @@ export const apiLine = (repository, codeRoot) =>
   `- \`${repository}\` exposes it from \`${codeRoot}\``
 
 /**
+ * True when the Service file `service` (a path, or null for none) has the
+ * EXPOSES_API claim to each file of `apiFiles` (`doneOperations`): the end
+ * of the cursor of write-apis.mjs. The gate of find-apis.mjs also uses it
+ * (CTX-1487, CTX-1801).
+ */
+export function serviceLinksApis(step, service, apiFiles) {
+  if (!service) return true
+  const claims =
+    fileClaims(stepTexts(step, [service]).get(service) ?? "") ?? new Set()
+  return apiFiles.every((file) =>
+    claims.has(`${relativeTo(service, file.path)} EXPOSES_API`),
+  )
+}
+
+/**
  * The candidate operations that are done, at the step base or in the staged
  * tree: `{ done, apiFiles, modelOperations }`, with the keys of the done
  * candidates, the API files of the root (path and text) that link an
@@ -851,21 +866,6 @@ export const apiLine = (repository, codeRoot) =>
  * path is the candidate path or ends with it: a router under a mount prefix
  * gives an operation with the full path.
  */
-/**
- * True when the Service file `service` (a path, or null for none) has the
- * EXPOSES_API claim to each file of `apiFiles` (`doneOperations`): the end
- * of the cursor of write-apis.mjs, which also the gate of find-apis.mjs
- * reads (CTX-1487, CTX-1801).
- */
-export function serviceLinksApis(step, service, apiFiles) {
-  if (!service) return true
-  const claims =
-    fileClaims(stepTexts(step, [service]).get(service) ?? "") ?? new Set()
-  return apiFiles.every((file) =>
-    claims.has(`${relativeTo(service, file.path)} EXPOSES_API`),
-  )
-}
-
 export function doneOperations(step, { repository, codeRoot, candidates }) {
   const line = apiLine(repository, codeRoot)
   // The API files of this root at the step base. git grep exits with 1
