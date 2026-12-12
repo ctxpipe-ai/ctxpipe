@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -114,6 +115,9 @@ export const wideName = `acme/wide-monorepo-${suffix}`
  * through (30 for each step, 300 for each Workspace in a run, CTX-1482).
  */
 export const floodName = `acme/flood-monorepo-${suffix}`
+/** A monorepo of two packages, for the skip of a push run (CTX-2110). */
+export const sinceName = `acme/since-monorepo-${suffix}`
+export let sinceSha: string
 export const FLOOD_FILES = 310
 /**
  * Sources that publish to one Workspace at the same time, as the
@@ -129,6 +133,12 @@ const MERGE_MODEL_URL = "https://merge-model.test/v1"
 
 /** The stand-in agent's reply to a model step. */
 export function modelReply(body: IngestModelStep) {
+  // These fixture skills write nothing (the push test, CTX-2110, CTX-1101).
+  if (
+    body.step.includes(":instruction-areas") ||
+    body.step.includes(":dependencies")
+  )
+    return { more: false, files: [] }
   const parallel = parallelNames.find((name) =>
     body.args?.includes(`https://github.com/${name}`),
   )
@@ -410,7 +420,7 @@ export async function publishBase(authorTime: string) {
 }
 
 /** Each pin moves to the default tip, as the hydrate of a publish does. */
-async function movePinsToTips() {
+export async function movePinsToTips() {
   for (const [i, name] of contexts.entries())
     await withOrgDbContext(orgId, (db) =>
       db
@@ -431,12 +441,17 @@ export function refsOf(name: string, runId: string): string[] {
     .filter(Boolean)
 }
 
-/** `destinations` names the Workspaces of a re-ingestion run. */
+/**
+ * `destinations` names the Workspaces of a re-ingestion run. A run is a full
+ * run (`fullReingest`) unless `push` is true: then it skips the steps whose
+ * input did not change since its base (CTX-2110).
+ */
 export function startRun(
   authorTime: string,
   source = sourceName,
   sha = sourceSha,
   destinations?: string[],
+  push = false,
 ) {
   return runner.runWorkflow(parent.spec, {
     orgId,
@@ -449,7 +464,25 @@ export function startRun(
     sha,
     authorTime,
     ...(destinations ? { destinations } : {}),
+    ...(push ? {} : { fullReingest: true }),
   })
+}
+
+/** A commit on the default branch of the source `name`; returns its SHA. */
+export function commitSource(
+  name: string,
+  files: Record<string, string>,
+): string {
+  const work = mkdtempSync(join(folder, "source-"))
+  git(work, "clone", "-q", join(remotes, name), ".")
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(work, path)), { recursive: true })
+    writeFileSync(join(work, path), content)
+  }
+  git(work, "add", "-A")
+  git(work, "commit", "-q", "-m", "change")
+  git(work, "push", "-q", "origin", "main")
+  return git(work, "rev-parse", "HEAD")
 }
 
 /** The semantic merge model is the msw handler at `MERGE_MODEL_URL`. */
@@ -498,7 +531,10 @@ beforeAll(async () => {
   initDb(databaseUrl)
   stubGithubApp()
   server.listen({ onUnhandledFrame: "bypass" })
-  folder = mkdtempSync(join(tmpdir(), "ingestion-v2-publish-"))
+  // The real path: on macOS the temporary folder is a symlink, and a
+  // script that runs its main only for its own path (documents.mjs) would
+  // see another path.
+  folder = realpathSync(mkdtempSync(join(tmpdir(), "ingestion-v2-publish-")))
   remotes = join(folder, "remotes")
   const gitConfig = join(folder, "gitconfig")
   writeFileSync(
@@ -522,6 +558,7 @@ beforeAll(async () => {
         [sourceFileOf(sourceName)]: sourceFileText(sourceName),
         [sourceFileOf(wideName)]: sourceFileText(wideName),
         [sourceFileOf(floodName)]: sourceFileText(floodName),
+        [sourceFileOf(sinceName)]: sourceFileText(sinceName),
         ...Object.fromEntries(
           parallelNames.map((name) => [
             sourceFileOf(name),
@@ -532,6 +569,14 @@ beforeAll(async () => {
     )
   for (const name of parallelNames)
     parallelShas.push(remote(name, { "package.json": '{ "name": "tool" }\n' }))
+  sinceSha = remote(sinceName, {
+    "pnpm-workspace.yaml": 'packages:\n  - "packages/*"\n',
+    "packages/orders/package.json": '{ "name": "orders" }\n',
+    "packages/orders/src/index.ts": "export const orders = 1\n",
+    "packages/billing/package.json": '{ "name": "billing" }\n',
+    "packages/billing/src/index.ts": "export const billing = 1\n",
+    "AGENTS.md": "# Agents\n\nRun the tests before a commit.\n",
+  })
   floodSha = remote(floodName, {
     "package.json": '{ "name": "flood-monorepo" }\n',
   })
@@ -600,7 +645,7 @@ beforeAll(async () => {
       revision: pinned[i] ?? "",
       // One GitHub source file for each repository (ADR-050 revision
       // 2026-10-16).
-      rows: [sourceName, wideName, floodName, ...parallelNames].map(
+      rows: [sourceName, wideName, floodName, sinceName, ...parallelNames].map(
         (repository) => ({
           sourceKey: sourceFileOf(repository),
           provider: "github" as const,

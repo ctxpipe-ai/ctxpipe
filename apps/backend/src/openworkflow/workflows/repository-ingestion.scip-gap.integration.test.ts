@@ -14,6 +14,7 @@ import {
 } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
 import { repositories } from "../../db/schema/repositories.js"
+import { listLiveShas } from "../../domain/codesearchCheckoutGc.js"
 import { generateObjectId } from "../../lib/id.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
 import { repositoryIndex } from "./repository-index.js"
@@ -35,10 +36,14 @@ describe("repository-ingestion with a Java build that cannot build in the sandbo
   const orgId = generateObjectId("org")
   const repositoryId = generateObjectId("repo")
   const namespace = `ingest_scip_gap_${suffix}`
+  // The live SHAs at each resolve-ref call. The last call of a run is the
+  // tip check, after the index.
+  const liveAtResolveRef: string[][] = []
   const server = setupServer(
-    http.post(`${CODESEARCH}/:repositoryId/resolve-ref`, () =>
-      HttpResponse.json({ branch: "main", hash: SHA }),
-    ),
+    http.post(`${CODESEARCH}/:repositoryId/resolve-ref`, async () => {
+      liveAtResolveRef.push(await listLiveShas())
+      return HttpResponse.json({ branch: "main", hash: SHA })
+    }),
     http.post(`${CODESEARCH}/:repositoryId/index/clone-checkout`, () =>
       HttpResponse.json({
         ok: true,
@@ -81,6 +86,7 @@ describe("repository-ingestion with a Java build that cannot build in the sandbo
     // plain git URL (CTX-815). The test has its own DNS answer.
     usePlainGitNetwork({ lookup: async () => [{ address: "140.82.112.3" }] })
     vi.stubEnv("CODESEARCH_URL", CODESEARCH)
+    vi.stubEnv("OPENWORKFLOW_NAMESPACE_ID", namespace)
     server.listen({ onUnhandledFrame: "error" })
     initDb(databaseUrl)
     await getSystemDb()
@@ -156,6 +162,23 @@ describe("repository-ingestion with a Java build that cannot build in the sandbo
         indexingError: ISSUE,
         lastIngestedHash: SHA,
       })
+    },
+  )
+
+  // The checkout collection reads the output of the resolve-ref step by name
+  // (`listLiveShas`). At the tip check, the index child has ended, so only
+  // that output holds the SHA of the unfinished run.
+  it(
+    "keeps the SHA of the run live after its index child ends",
+    { timeout: 60_000 },
+    async () => {
+      if (!runner) throw new Error("OpenWorkflow runner missing")
+      const handle = await runner.runWorkflow(repositoryIngestion.spec, {
+        orgId,
+        repositoryId,
+      })
+      await handle.result({ timeoutMs: 45_000 })
+      expect(liveAtResolveRef.at(-1)).toEqual([SHA])
     },
   )
 })
