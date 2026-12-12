@@ -174,7 +174,8 @@ Servers** > **Configure** > **Configure MCP Servers**, and add the entry to
   "mcpServers": {
     "ctxpipe": {
       "type": "streamableHttp",
-      "url": "https://app.ctxpipe.ai/mcp"
+      "url": "https://app.ctxpipe.ai/mcp",
+      "headers": { "x-api-key": "<your key>" }
     }
   }
 }

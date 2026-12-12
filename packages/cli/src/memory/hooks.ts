@@ -806,13 +806,16 @@ export function buildMemoryHookOperations({
       for (const [name, event] of Object.entries(hooks)) {
         const path = join(root, s === "repo" ? "hooks" : "Hooks", name)
         const command = observe(ctx.captureScript, "cline", event)
-        if (existsSync(path) && !isOurClineHook(readFileSync(path, "utf8"))) {
-          // A hook of the person with the same name stays as it is.
-          ops.push({
-            type: "manual",
-            description: `keep your Cline ${name} hook`,
-            detail: `Cline: ${relativePath(path, ctx.cwd)} is your own hook, so init did not change it. For memory capture, add this command to it: ${command}`,
-          })
+        const own = existsSync(path) ? readFileSync(path, "utf8") : undefined
+        if (own !== undefined && !isOurClineHook(own)) {
+          // A hook of the person with the same name stays as it is. One that
+          // already runs capture needs no step.
+          if (!own.includes("memory capture"))
+            ops.push({
+              type: "manual",
+              description: `keep your Cline hook ${relativePath(path, ctx.cwd)}`,
+              detail: `Cline: ${relativePath(path, ctx.cwd)} is your own hook, so init did not change it. For memory capture, add this command to it: ${command}`,
+            })
           continue
         }
         ops.push({

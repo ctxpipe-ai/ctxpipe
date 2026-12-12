@@ -42,6 +42,8 @@ describe("memory init (end-to-end)", () => {
     // A hook of the person that runs capture its own way, beside other steps.
     const own = "#!/bin/sh\n./lint.sh\nexec ./wrap.sh memory capture observe\n"
     writeFileSync(join(hooks, "TaskStart"), own)
+    // A hook of the person with no capture.
+    writeFileSync(join(hooks, "TaskResume"), "#!/bin/sh\necho resumed\n")
     const home = mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-home-"))
     const output = runMemoryInit(
       cwd,
@@ -54,14 +56,16 @@ describe("memory init (end-to-end)", () => {
     )
     // Cline runs the file as a program; no one else can change it.
     expect(statSync(prompt).mode & 0o777).toBe(0o755)
-    expect(readFileSync(join(hooks, "TaskResume"), "utf8")).toContain(
-      "memory capture observe --host cline --event SessionStart\n",
-    )
     expect(readFileSync(join(hooks, "TaskStart"), "utf8")).toBe(own)
-    // Init names the kept hook and the command to add, and the Cline setting.
-    expect(output).toContain(
-      "is your own hook, so init did not change it. For memory capture, add this command to it: npx -y ctxpipe memory capture observe --host cline --event SessionStart",
+    expect(readFileSync(join(hooks, "TaskResume"), "utf8")).toBe(
+      "#!/bin/sh\necho resumed\n",
     )
+    // Init names the command to add only to the kept hook with no capture,
+    // and it names the Cline setting.
+    expect(output).toContain(
+      "Cline: .clinerules/hooks/TaskResume is your own hook, so init did not change it. For memory capture, add this command to it: npx -y ctxpipe memory capture observe --host cline --event SessionStart",
+    )
+    expect(output).not.toContain(".clinerules/hooks/TaskStart is your own hook")
     expect(output).toContain(
       "keep Enable Hooks on in the Cline feature settings",
     )
