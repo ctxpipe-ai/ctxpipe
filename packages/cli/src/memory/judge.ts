@@ -238,7 +238,7 @@ function codexProjectConfigSetsProvider(text: string): boolean {
  * tools (the canary of ADR-024, 2026-12-11). Another version can ignore a
  * switch of the call, or add a tool, so its sessions keep the cues.
  */
-const PROVEN_CODEX = ["0.177"]
+const PROVEN_CODEX = ["0.172", "0.174", "0.177"]
 
 /**
  * Why the `codex` CLI at `cli` cannot judge: it fails, it does not answer in

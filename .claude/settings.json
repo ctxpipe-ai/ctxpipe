@@ -21,6 +21,16 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.agents/hooks/memory-capture.sh memory capture observe --host claude --event Stop"
+          }
+        ]
+      }
     ]
   }
 }

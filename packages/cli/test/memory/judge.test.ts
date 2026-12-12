@@ -1218,7 +1218,7 @@ describe("memory/judge Codex", () => {
     writeFileSync(join(t.root, "codex-version"), "0.180.0")
     expect(observe()).toEqual(cues)
     const unproven =
-      "codex 0.180.0 is not a version with a proven call with no tools (0.177), so the judge is off for Codex until the live canary passes on it"
+      "codex 0.180.0 is not a version with a proven call with no tools (0.172, 0.174, 0.177), so the judge is off for Codex until the live canary passes on it"
     expect(judgeCueReasons(t.repo).at(-1)?.reason).toBe(unproven)
     const doctor = JSON.parse(
       execFileSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
@@ -1286,7 +1286,7 @@ describe("memory/judge Codex", () => {
     await runJudge({ host: "codex", sessionId: "c-10", cwd: t.repo })
     expect(existsSync(t.calls)).toBe(false)
     expect(judgeFailures(t.repo).map((f) => f.error)).toEqual([
-      "codex 0.180.0 is not a version with a proven call with no tools (0.177), so the judge is off for Codex until the live canary passes on it",
+      "codex 0.180.0 is not a version with a proven call with no tools (0.172, 0.174, 0.177), so the judge is off for Codex until the live canary passes on it",
     ])
   })
 
