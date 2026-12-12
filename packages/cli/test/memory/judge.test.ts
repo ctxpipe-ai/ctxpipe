@@ -20,6 +20,7 @@ import { observeCapture } from "../../src/memory/capture.js"
 import {
   judgeCueReasons,
   judgeFailures,
+  judgeRoute,
   launchFlagsSetProvider,
   personMessages,
   quoteIsOwn,
@@ -138,6 +139,19 @@ describe("memory/judge launch flags", () => {
       true,
     )
     expect(launchFlagsSetProvider("claude", "claude --model opus")).toBe(false)
+    // A --setting-sources flag without the user settings; with them, the judge runs.
+    expect(
+      launchFlagsSetProvider(
+        "claude",
+        "claude --setting-sources=project,local",
+      ),
+    ).toBe(true)
+    expect(
+      launchFlagsSetProvider(
+        "claude",
+        "claude --setting-sources=user,project,local",
+      ),
+    ).toBe(false)
   })
 })
 
@@ -394,7 +408,48 @@ describe("memory/judge run", () => {
     })
   })
 
-  it("uses the cues when the judge cannot show the provider route of the session", () => {
+  // The route check runs in this process: a case that changes only a file,
+  // the environment or the payload needs no host process. A cue that a
+  // launch flag or the hook's records give goes through the host below.
+  it("uses the cues when the settings, the login or the payload of a session can change its provider route", () => {
+    const t = setup()
+    writeFileSync(t.transcript, claudeTranscript([user("Fix the build.")]))
+    const payload = { transcript_path: t.transcript, cwd: t.repo }
+    const route = (p: Record<string, unknown> = payload) =>
+      judgeRoute("claude", p, t.repo)
+    expect(route({ ...payload, transcript_path: undefined })).toEqual({
+      cues: "the hook payload names no transcript file",
+    })
+    // A settings file with a provider key in the folder where the session started.
+    const sub = join(t.repo, "apps", "web")
+    mkdirSync(join(sub, ".claude"), { recursive: true })
+    writeFileSync(
+      join(sub, ".claude", "settings.json"),
+      line({ env: { B: "1" } }),
+    )
+    expect(route({ ...payload, cwd: sub })).toEqual({
+      cues: `${join(sub, ".claude", "settings.json")} can set a provider key`,
+    })
+    // A project settings file with a provider key.
+    mkdirSync(join(t.repo, ".claude"))
+    const local = join(t.repo, ".claude", "settings.local.json")
+    writeFileSync(local, line({ apiKeyHelper: "./key.sh" }))
+    expect(route()).toEqual({ cues: `${local} can set a provider key` })
+    writeFileSync(local, "{}")
+    // A login and an API key: the judge cannot tell which one the session uses.
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-test")
+    expect(route()).toEqual({
+      cues: "Claude Code has a login and an ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, so the judge cannot tell which one the session uses",
+    })
+    vi.stubEnv("ANTHROPIC_API_KEY", "")
+    // A login with no account.
+    writeFileSync(join(t.config, ".claude.json"), "{}")
+    expect(route()).toEqual({
+      cues: "the Claude Code login has no account that the judge can read",
+    })
+  })
+
+  it("uses the cues for a launch flag that can change the provider route, and a prompt on the judge again clears the reason of its session", () => {
     const t = setup()
     writeFileSync(t.transcript, claudeTranscript([user("Fix the build.")]))
     const payload = {
@@ -403,110 +458,34 @@ describe("memory/judge run", () => {
       transcript_path: t.transcript,
       cwd: t.repo,
     }
-    const cues = { wrote: true, judge: false }
-    // memory doctor names the reason of the latest fallback.
-    const reason = () => judgeCueReasons(t.repo).at(-1)?.reason
-    // No transcript.
-    expect(
-      observeUnderHost(t, { ...payload, transcript_path: undefined }),
-    ).toEqual(cues)
-    expect(reason()).toBe("the hook payload names no transcript file")
-    // A launch flag that names a settings file, or sets a provider key.
-    expect(
-      observeUnderHost(
-        t,
-        {
-          ...payload,
-          session_id: "s-2",
-          prompt: "From now on, never use the cache.",
-        },
-        ["--settings", "./s.json"],
-      ),
-    ).toEqual(cues)
-    expect(reason()).toBe(
+    // A launch flag that names a settings file. The other forms of the flags
+    // are in "finds a --settings flag that can change the provider route".
+    expect(observeUnderHost(t, payload, ["--settings", "./s.json"])).toEqual({
+      wrote: true,
+      judge: false,
+    })
+    expect(judgeCueReasons(t.repo).at(-1)?.reason).toBe(
       "a launch flag of claude can change the provider route",
     )
-    expect(
-      observeUnderHost(
-        t,
-        {
-          ...payload,
-          session_id: "s-3",
-          prompt: "From now on, never use the queue.",
-        },
-        ["--settings", '{"env":{"A":"1"}}'],
-      ),
-    ).toEqual(cues)
-    // A --setting-sources flag without the user settings; with them, the judge runs.
-    expect(
-      observeUnderHost(
-        t,
-        {
-          ...payload,
-          session_id: "s-4",
-          prompt: "From now on, never use the disk.",
-        },
-        ["--setting-sources=project,local"],
-      ),
-    ).toEqual(cues)
-    expect(
-      observeUnderHost(t, { ...payload, session_id: "s-5" }, [
-        "--setting-sources=user,project,local",
-      ]).judge,
-    ).toBe(true)
-    // A settings file with a provider key in the folder where the session started.
-    const sub = join(t.repo, "apps", "web")
-    mkdirSync(join(sub, ".claude"), { recursive: true })
-    writeFileSync(
-      join(sub, ".claude", "settings.json"),
-      line({ env: { B: "1" } }),
-    )
-    expect(
-      observeUnderHost(t, {
-        ...payload,
-        session_id: "s-6",
-        cwd: sub,
-        prompt: "From now on, never use the proxy.",
-      }),
-    ).toEqual(cues)
-    expect(reason()).toBe(
-      `${join(sub, ".claude", "settings.json")} can set a provider key`,
-    )
-    // A project settings file with a provider key.
-    mkdirSync(join(t.repo, ".claude"))
-    writeFileSync(
-      join(t.repo, ".claude", "settings.local.json"),
-      line({ apiKeyHelper: "./key.sh" }),
-    )
-    expect(
-      observeUnderHost(t, {
-        ...payload,
-        prompt: "From now on, never use the bucket.",
-      }),
-    ).toEqual(cues)
-    // A login and an API key: the judge cannot tell which one the session uses.
-    vi.stubEnv("ANTHROPIC_API_KEY", "sk-test")
-    expect(
-      observeUnderHost(t, {
-        ...payload,
-        prompt: "From now on, never use the tunnel.",
-      }),
-    ).toEqual(cues)
-    expect(reason()).toBe(
-      "Claude Code has a login and an ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, so the judge cannot tell which one the session uses",
-    )
-    vi.stubEnv("ANTHROPIC_API_KEY", "")
-    // A login with no account.
-    writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
-    // A prompt that goes to the judge again clears the reason of its session.
     const count = judgeCueReasons(t.repo).length
-    expect(observeUnderHost(t, payload).judge).toBe(true)
+    expect(
+      observeUnderHost(t, payload, ["--setting-sources=user,project,local"])
+        .judge,
+    ).toBe(true)
     expect(judgeCueReasons(t.repo)).toHaveLength(count - 1)
-    // Another login token for a resumed prompt stops the judge of the old token.
+  })
+
+  it("stops the judge of the old login token when a resumed prompt has another token", () => {
+    const t = setup()
+    writeFileSync(t.transcript, claudeTranscript([user("Fix the build.")]))
+    const payload = {
+      prompt: "From now on, never use the shared runner.",
+      session_id: "s-10",
+      transcript_path: t.transcript,
+      cwd: t.repo,
+    }
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
-    expect(observeUnderHost(t, { ...payload, session_id: "s-10" }).judge).toBe(
-      true,
-    )
+    expect(observeUnderHost(t, payload).judge).toBe(true)
     const key = createHash("sha256").update("s-10").digest("hex").slice(0, 16)
     const route = join(
       t.repo,
@@ -518,19 +497,8 @@ describe("memory/judge run", () => {
     )
     const first = readFileSync(route, "utf8")
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-2")
-    observeUnderHost(t, { ...payload, session_id: "s-10" })
+    observeUnderHost(t, payload)
     expect(readFileSync(route, "utf8")).not.toBe(first)
-    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "")
-    writeFileSync(join(t.config, ".claude.json"), "{}")
-    expect(
-      observeUnderHost(t, {
-        ...payload,
-        prompt: "From now on, never use the mirror.",
-      }),
-    ).toEqual(cues)
-    expect(reason()).toBe(
-      "the Claude Code login has no account that the judge can read",
-    )
   })
 
   it("judges an idle session once, keeps only rules whose quote is the person's own, and records nothing twice", async () => {
@@ -860,7 +828,11 @@ describe("memory/judge run", () => {
       transcript_path: t.transcript,
       cwd: t.repo,
     })
-    for (let i = 0; i < 50 && !existsSync(t.calls); i += 1) {
+    // The fake CLI creates the log before it writes the prompt to it. Its
+    // line "--- <arguments>" comes after the whole prompt.
+    const called = () =>
+      existsSync(t.calls) && readFileSync(t.calls, "utf8").includes("\n--- ")
+    for (let i = 0; i < 50 && !called(); i += 1) {
       await new Promise((r) => setTimeout(r, 100))
     }
     const log = readFileSync(t.calls, "utf8")
@@ -1126,8 +1098,20 @@ describe("memory/judge Codex", () => {
     )
   })
 
+  // The route check runs in this process for each config case that gives a
+  // cue: it needs no host process. A launch flag, the record for memory
+  // doctor, and a passing route go through the fake Codex process.
   it("uses the cues when the judge cannot show that a Codex session is on the built-in provider of its login", () => {
     const t = setup()
+    const cue = () => {
+      const route = judgeRoute(
+        "codex",
+        { transcript_path: t.transcript, cwd: t.repo },
+        t.repo,
+      )
+      return "cues" in route ? route.cues : undefined
+    }
+    const config = join(t.codexHome, "config.toml")
     const cues = { wrote: true, judge: false }
     let n = 0
     const observe = (flags: string[] = []) => {
@@ -1147,13 +1131,15 @@ describe("memory/judge Codex", () => {
     }
     writeFileSync(t.transcript, codexTranscript("openai", []))
     expect(observe().judge).toBe(true)
-    // A launch flag that selects a profile or sets a provider key.
+    // A launch flag that selects a profile. The other flags are in "finds a
+    // Codex launch flag that can change the provider route".
     expect(observe(["-p", "work"])).toEqual(cues)
-    expect(observe(["-c", "model_provider=azure"])).toEqual(cues)
     // A session on another provider: with no table of it in the user config,
     // with a key that is not a route key, or with a value on more lines.
     writeFileSync(t.transcript, codexTranscript("azure", []))
-    expect(observe()).toEqual(cues)
+    const noTable =
+      "the Codex user config has no plain [model_providers.azure] table that the judge's call can take"
+    expect(cue()).toBe(noTable)
     for (const table of [
       'base_url = "https://a.example"\nmodel_catalog_url = "https://b.example"',
       'base_url = "https://a.example"\nenv_http_headers = {\n  A = "B" }',
@@ -1165,23 +1151,18 @@ describe("memory/judge Codex", () => {
       "env_key = 'AZURE_KEY'",
       'env_http_headers = { X-Team = "TEAM" }',
     ]) {
-      writeFileSync(
-        join(t.codexHome, "config.toml"),
-        `[model_providers.azure]\n${table}\n`,
-      )
-      expect(observe()).toEqual(cues)
+      writeFileSync(config, `[model_providers.azure]\n${table}\n`)
+      expect(cue()).toBe(noTable)
     }
-    writeFileSync(join(t.codexHome, "config.toml"), "")
+    // A table with only a subtable.
+    writeFileSync(config, '[model_providers.azure.env_http_headers]\nX = "V"\n')
+    expect(cue()).toBe(noTable)
     writeFileSync(t.transcript, codexTranscript("openai", []))
-    // A provider key in the user config, or in the project config. A table
-    // of a profile, or of another provider, applies only when it is selected.
-    writeFileSync(
-      join(t.codexHome, "config.toml"),
+    // A provider key in the user config. A table of a profile, or of another
+    // provider, applies only when it is selected.
+    for (const text of [
       'openai_base_url = "https://proxy.example"\n',
-    )
-    expect(observe()).toEqual(cues)
-    // An override of the built-in provider, in each form of TOML.
-    for (const config of [
+      // An override of the built-in provider, in each form of TOML.
       '[model_providers.openai]\nbase_url = "https://proxy.example"\n',
       '[model_providers]\nopenai = { base_url = "https://proxy.example" }\n',
       'model_providers = { openai = { base_url = "https://proxy.example" } }\n',
@@ -1191,14 +1172,29 @@ describe("memory/judge Codex", () => {
       '[profiles.work]\nopenai_base_url = "https://proxy.example"\n',
       'notify = [\n["a"],\n]\nprofile = "work"\n',
     ]) {
-      writeFileSync(join(t.codexHome, "config.toml"), config)
-      expect(observe()).toEqual(cues)
+      writeFileSync(config, text)
+      expect(cue()).toBe(`${config} can change the provider route`)
     }
     writeFileSync(
-      join(t.codexHome, "config.toml"),
+      config,
       'model = "gpt-6-sol"\n[profiles.fast]\nmodel_provider = "azure"\n[model_providers.azure]\nname = "Azure"\n',
     )
     expect(observe().judge).toBe(true)
+    // A provider key in the project config.
+    writeFileSync(config, 'model = "gpt-6-sol"\n')
+    const project = join(t.repo, ".codex", "config.toml")
+    mkdirSync(dirname(project))
+    for (const text of [
+      'model_provider = "proxy"\n',
+      '"op\\u0065nai_base_url" = "https://proxy.example"\n',
+    ]) {
+      writeFileSync(project, text)
+      expect(cue()).toBe(`${project} can set a provider key`)
+    }
+    writeFileSync(project, "")
+    // A version probe that fails.
+    writeFileSync(join(t.root, "codex-version"), "fail")
+    expect(cue()).toBe("`codex --version` failed or did not end in 3 seconds")
     // A Codex version whose call with no tools is not proven: memory doctor
     // names the version, and that the judge is off until the canary passes.
     writeFileSync(join(t.root, "codex-version"), "0.180.0")
@@ -1216,38 +1212,10 @@ describe("memory/judge Codex", () => {
       status: "warn",
       detail: expect.stringContaining(unproven) as string,
     })
-    // A version probe that fails.
-    writeFileSync(join(t.root, "codex-version"), "fail")
-    expect(observe()).toEqual(cues)
-    expect(judgeCueReasons(t.repo).at(-1)?.reason).toBe(
-      "`codex --version` failed or did not end in 3 seconds",
-    )
-    // A table of the session's provider with only a subtable.
-    writeFileSync(t.transcript, codexTranscript("azure", []))
-    writeFileSync(
-      join(t.codexHome, "config.toml"),
-      '[model_providers.azure.env_http_headers]\nX = "V"\n',
-    )
     writeFileSync(join(t.root, "codex-version"), "0.174.0")
-    expect(observe()).toEqual(cues)
-    writeFileSync(join(t.codexHome, "config.toml"), 'model = "gpt-6-sol"\n')
-    writeFileSync(t.transcript, codexTranscript("openai", []))
-    writeFileSync(join(t.root, "codex-version"), "0.174.0")
-    mkdirSync(join(t.repo, ".codex"))
-    writeFileSync(
-      join(t.repo, ".codex", "config.toml"),
-      'model_provider = "proxy"\n',
-    )
-    expect(observe()).toEqual(cues)
-    writeFileSync(
-      join(t.repo, ".codex", "config.toml"),
-      '"op\\u0065nai_base_url" = "https://proxy.example"\n',
-    )
-    expect(observe()).toEqual(cues)
-    writeFileSync(join(t.repo, ".codex", "config.toml"), "")
     // A login with no account or key.
     writeFileSync(join(t.codexHome, "auth.json"), "{}")
-    expect(observe()).toEqual(cues)
+    expect(cue()).toBe("the Codex auth file has no ChatGPT account or API key")
   })
 
   it("judges a session on another provider through its own table and model", async () => {
