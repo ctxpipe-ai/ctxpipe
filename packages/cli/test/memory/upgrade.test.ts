@@ -184,7 +184,7 @@ const HOST_MEMORY_OFF = "\n[features]\nmemories = false\n"
 
 describe("the upgrade keeps what a person changed", () => {
   it.each(["0.3.0-repo", "0.5.1-repo"])(
-    "%s: replaces the fenced Codex hook block with our plain entry, and keeps each other line",
+    "%s: replaces the fenced Codex hook block with our plain entries, and keeps each other line",
     (name) => {
       const old = setUp(`codex-fence-${name}`, layoutOf(name))
       const config = join(old.cwd, ".codex", "config.toml")
@@ -198,12 +198,12 @@ describe("the upgrade keeps what a person changed", () => {
       init(old.cwd, old.home, "repo")
 
       expect(readFileSync(config, "utf8")).toBe(
-        `${before}[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"${after}${HOST_MEMORY_OFF}`,
+        `${before}[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"${after}${HOST_MEMORY_OFF}`,
       )
     },
   )
 
-  it("finds our Codex entry by its command, rewrites only that line, and a second run changes nothing", () => {
+  it("finds our Codex entry by its command, rewrites only that line, adds the missing reply hook, and a second run changes nothing", () => {
     const repo = freshRoots("codex-rerun")
     const config = join(repo.cwd, ".codex", "config.toml")
     mkdirSync(dirname(config), { recursive: true })
@@ -219,7 +219,7 @@ describe("the upgrade keeps what a person changed", () => {
     init(repo.cwd, repo.home, "repo")
 
     expect(once).toBe(
-      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n${HOST_MEMORY_OFF}`,
+      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"\n${HOST_MEMORY_OFF}`,
     )
     expect(readFileSync(config, "utf8")).toBe(once)
   })
