@@ -108,7 +108,7 @@ function writeFileAtomic(
     mode: existsSync(target)
       ? statSync(target).mode
       : executable
-        ? 0o777
+        ? 0o755
         : 0o666,
   })
   try {

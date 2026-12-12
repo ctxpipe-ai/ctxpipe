@@ -415,12 +415,11 @@ function interpolateApiKeyEnv(client: Client): string {
     case "opencode":
       return `{env:${API_KEY_ENV}}`
     case "codex":
+    case "cline":
       return API_KEY_ENV
     case "cursor":
     case "vscode":
       return `\${env:${API_KEY_ENV}}`
-    case "cline":
-      return API_KEY_ENV
   }
 }
 
@@ -487,13 +486,16 @@ export function buildClientOperations({
         {
           type: "manual",
           description: "show the Cline MCP steps",
-          detail: [
-            "In Cline, open MCP Servers > Remote Servers, and add:",
-            `Server name: ctxpipe; Server URL: ${url}`,
-            ...(headerValue
-              ? [`Header: x-api-key = the value of ${headerValue}`]
-              : []),
-          ].join("\n"),
+          // The Remote Servers form has no field for a header.
+          detail: headerValue
+            ? [
+                "In Cline, open MCP Servers > Configure > Configure MCP Servers, and add to mcpServers:",
+                `"ctxpipe": { "type": "streamableHttp", "url": "${url}", "headers": { "x-api-key": "<the value of ${headerValue}>" } }`,
+              ].join("\n")
+            : [
+                "In Cline, open MCP Servers > Remote Servers, and add:",
+                `Server Name: ctxpipe; Server URL: ${url}; Transport Type: Streamable HTTP`,
+              ].join("\n"),
         },
       ]
     case "gemini":

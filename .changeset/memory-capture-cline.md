@@ -2,4 +2,4 @@
 "ctxpipe": minor
 ---
 
-feature: `memory init --agents cline` installs memory capture for Cline: the `UserPromptSubmit` hook and the `TaskStart` count line as hook programs in `.clinerules/hooks/`, and the memory rule in `.clinerules/`. A Cline hook of the person with the same name stays. `init` prints the steps to add the ctxpipe MCP server in Cline. Cline has no judge: it uses the cues.
+feature: `memory init --agents cline` installs memory capture for Cline. It writes hook programs to `.clinerules/hooks/`: `UserPromptSubmit` for capture, and `TaskStart` and `TaskResume` for the count line. The memory rule goes to `.clinerules/`. Init keeps a Cline hook that the person wrote, and it names the command to add to it. It also says that Cline runs the hooks only with Enable Hooks on, in a trusted workspace. `init` prints the steps to add the ctxpipe MCP server in Cline. Cline has no judge: it uses the cues.

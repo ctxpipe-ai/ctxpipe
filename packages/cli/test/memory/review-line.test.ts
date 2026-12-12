@@ -244,30 +244,32 @@ describe("memory/review line", () => {
       workspaceRoots: [repo],
       ...extra,
     })
+    // Cline takes an empty answer as no change.
     expect(
-      JSON.parse(
-        start(
-          repo,
-          "cline",
-          "UserPromptSubmit",
-          payload("UserPromptSubmit", {
-            userPromptSubmit: {
-              prompt: "From now on, keep each test file under 300 lines.",
-              attachments: [],
-            },
-          }),
-        ),
+      start(
+        repo,
+        "cline",
+        "UserPromptSubmit",
+        payload("UserPromptSubmit", {
+          userPromptSubmit: {
+            prompt: "From now on, keep each test file under 300 lines.",
+            attachments: [],
+          },
+        }),
       ),
-    ).toEqual({})
+    ).toBe("")
     expect(candidateHosts(repo)).toEqual(["cline"])
     expect(judgeRouteAfterInit(repo, "cline")).toContain(
       "Cline uses the cues: it has no proven runner",
     )
-    expect(
-      JSON.parse(start(repo, "cline", "TaskStart", payload("TaskStart"))),
-    ).toEqual({
-      contextModification:
-        "1 memory candidate waits. Review them only when the person asks for it.",
-    })
+    // The TaskStart and TaskResume hooks both run the review line.
+    for (const hook of ["TaskStart", "TaskResume"]) {
+      expect(
+        JSON.parse(start(repo, "cline", "SessionStart", payload(hook))),
+      ).toEqual({
+        contextModification:
+          "1 memory candidate waits. Review them only when the person asks for it.",
+      })
+    }
   })
 })

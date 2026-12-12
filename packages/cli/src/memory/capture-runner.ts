@@ -35,13 +35,12 @@ export function validateCaptureScript(repoRoot: string, script: string): void {
 /**
  * How a hook of a host, or an agent (no host), runs the CLI: `npx -y ctxpipe`,
  * or the capture script of the repository, which can pin the CLI version.
- * Claude Code and Codex can start a hook outside the repository root, so their
- * hooks find the script from the root.
+ * Claude Code, Codex and Cline can start a hook outside the repository root,
+ * so their hooks find the script from the root.
  */
 export function captureRunner(script: string | null, host?: Client): string {
   if (!script) return "npx -y ctxpipe"
   if (host === "claude") return `bash "$CLAUDE_PROJECT_DIR"/${script}`
-  // Codex and Cline do not set the folder of the repository for a hook.
   if (host === "codex" || host === "cline") {
     return `bash "$(git rev-parse --show-toplevel)/${script}"`
   }

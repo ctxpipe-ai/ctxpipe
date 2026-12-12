@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
@@ -62,6 +63,13 @@ function clineHook(script: string | null, event: string): string {
 # ctxpipe memory capture: \`memory init\` writes this Cline hook.
 exec ${observe(script, "cline", event)}
 `
+}
+
+/** A Cline hook that `memory init` wrote, of any version: only such a file is ours. */
+function isOurClineHook(text: string): boolean {
+  return /^#!\/bin\/sh\n# ctxpipe memory capture: `memory init` writes this Cline hook\.\nexec [^\n]+ memory capture observe --host cline --event \w+\n$/.test(
+    text,
+  )
 }
 
 /** VS Code agent hooks (`.github/hooks/*.json`, `~/.copilot/hooks/`); Claude-compatible shape. */
@@ -720,22 +728,30 @@ function buildOpenCodeConfigOperation({
  * Codex runs project hooks only after the user approves them in `/hooks`, so
  * init names that step when it writes Codex hooks. The 0.2.0 repair does not.
  */
-export function codexHookApprovalOperations(hookOps: Operation[]): Operation[] {
-  const writesCodexHooks = hookOps.some(
-    (op) =>
-      op.type === "write-text" &&
-      op.path.endsWith(join(".codex", "config.toml")) &&
-      operationChanges(op),
-  )
-  if (!writesCodexHooks) return []
-  return [
-    {
+export function hookApprovalOperations(hookOps: Operation[]): Operation[] {
+  const writes = (path: RegExp) =>
+    hookOps.some(
+      (op) =>
+        op.type === "write-text" && path.test(op.path) && operationChanges(op),
+    )
+  const ops: Operation[] = []
+  if (writes(/[\\/]\.codex[\\/]config\.toml$/)) {
+    ops.push({
       type: "manual",
       description: "approve the memory hooks in Codex with /hooks",
       detail:
         "Codex: trust the project, then approve the memory hooks in /hooks. Codex skips the hooks until you approve them.",
-    },
-  ]
+    })
+  }
+  if (writes(/[\\/](\.clinerules[\\/]hooks|Cline[\\/]Hooks)[\\/]/)) {
+    ops.push({
+      type: "manual",
+      description: "turn on the memory hooks in Cline",
+      detail:
+        "Cline: keep Enable Hooks on in the Cline feature settings, and trust the workspace. Cline runs no hook of a workspace that is not trusted, and it runs these hooks only on macOS and Linux.",
+    })
+  }
+  return ops
 }
 
 /**
@@ -770,20 +786,41 @@ export function buildMemoryHookOperations({
         s === "repo"
           ? join(ctx.cwd, ".clinerules")
           : join(ctx.homeDir, "Documents", "Cline")
-      // The prompt hook, and the review line when a task starts. Cline has
-      // no runner, so no reply hook (ADR-024).
-      for (const event of ["UserPromptSubmit", "TaskStart"]) {
-        const path = join(root, s === "repo" ? "hooks" : "Hooks", event)
+      // Cline also reads one legacy `.clinerules` file, but the kit needs the
+      // folder of that name.
+      if (existsSync(root) && !statSync(root).isDirectory()) {
+        ops.push({
+          type: "manual",
+          description: `move the Cline rules file ${relativePath(root, ctx.cwd)} into a folder`,
+          detail: `Cline: ${relativePath(root, ctx.cwd)} is a file, but Cline keeps its hooks and rules in a folder of that name. Move the file into such a folder (for example as .clinerules/rules.md), then run memory init again.`,
+        })
+        continue
+      }
+      // The prompt hook, and the review line when a task starts or resumes.
+      // Cline has no runner, so no reply hook (ADR-024).
+      const hooks = {
+        UserPromptSubmit: "UserPromptSubmit",
+        TaskStart: "SessionStart",
+        TaskResume: "SessionStart",
+      }
+      for (const [name, event] of Object.entries(hooks)) {
+        const path = join(root, s === "repo" ? "hooks" : "Hooks", name)
+        const command = observe(ctx.captureScript, "cline", event)
+        if (existsSync(path) && !isOurClineHook(readFileSync(path, "utf8"))) {
+          // A hook of the person with the same name stays as it is.
+          ops.push({
+            type: "manual",
+            description: `keep your Cline ${name} hook`,
+            detail: `Cline: ${relativePath(path, ctx.cwd)} is your own hook, so init did not change it. For memory capture, add this command to it: ${command}`,
+          })
+          continue
+        }
         ops.push({
           type: "write-text",
           path,
           executable: true,
-          description: `install the Cline ${event} capture hook at ${relativePath(path, ctx.cwd)}`,
-          // A hook of the person with the same name stays as it is.
-          content: (existing) =>
-            existing && !existing.includes("memory capture")
-              ? existing
-              : clineHook(ctx.captureScript, event),
+          description: `install the Cline ${name} capture hook at ${relativePath(path, ctx.cwd)}`,
+          content: () => clineHook(ctx.captureScript, event),
         })
       }
       ops.push(

@@ -36,7 +36,7 @@ import { assertCaptureScriptStaysInRepository } from "./memory/capture-runner.js
 import { planClaudeInstructionFiles } from "./memory/claude-instruction-files.js"
 import {
   buildMemoryHookOperations,
-  codexHookApprovalOperations,
+  hookApprovalOperations,
 } from "./memory/hooks.js"
 import { planHostMemory } from "./memory/host-memory.js"
 import { buildMemoryUpgradeOperations } from "./memory/upgrade.js"
@@ -198,7 +198,7 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
           homeDir: context.homeDir,
         })
       : []),
-    ...codexHookApprovalOperations(hookOps),
+    ...hookApprovalOperations(hookOps),
   ]
 
   assertCaptureScriptStaysInRepository(operations, context)

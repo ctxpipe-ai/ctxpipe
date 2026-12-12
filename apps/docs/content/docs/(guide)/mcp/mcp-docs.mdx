@@ -1,6 +1,6 @@
 ---
 title: Connect your agent
-description: Install the ctxpipe MCP in Claude, Claude Code, Cursor, Codex, OpenCode, VS Code, or Gemini CLI, from the Claude directory, with the CLI, or by hand.
+description: Install the ctxpipe MCP in Claude, Claude Code, Cursor, Codex, OpenCode, VS Code, Gemini CLI, or Cline, from the Claude directory, with the CLI, or by hand.
 ---
 
 ctxpipe has one remote MCP server for every organization:
@@ -155,6 +155,26 @@ codex mcp add ctxpipe --url "https://app.ctxpipe.ai/mcp"
   "mcpServers": {
     "ctxpipe": {
       "httpUrl": "https://app.ctxpipe.ai/mcp"
+    }
+  }
+}
+```
+
+### Cline
+
+Cline keeps its MCP servers in its own settings. In Cline, open **MCP
+Servers** > **Remote Servers**. Set **Server Name** to `ctxpipe`, **Server
+URL** to `https://app.ctxpipe.ai/mcp`, and **Transport Type** to **Streamable
+HTTP**. That form has no field for a header. For an API key, open **MCP
+Servers** > **Configure** > **Configure MCP Servers**, and add the entry to
+`mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "ctxpipe": {
+      "type": "streamableHttp",
+      "url": "https://app.ctxpipe.ai/mcp"
     }
   }
 }

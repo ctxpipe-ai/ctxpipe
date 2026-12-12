@@ -271,6 +271,10 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
       hosts.includes("codex")
         ? " (Codex runs its hooks only after you approve them in /hooks)"
         : ""
+    }${
+      hosts.includes("cline")
+        ? " (Cline runs its hooks only with Enable Hooks on, in a trusted workspace, on macOS and Linux)"
+        : ""
     }`,
   }
 }
