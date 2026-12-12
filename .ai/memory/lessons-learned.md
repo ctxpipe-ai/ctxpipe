@@ -571,7 +571,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Source:** CTO correction during the README update for PR 280
 
 ### A critic fix must not give up a requirement the owner chose
-- **Rule:** Sometimes a fix for a review finding would give up a requirement that the owner chose, for example continuous deployment, speed, or a simple workflow. Do not make that trade alone. Find a fix that keeps the requirement. If no such fix exists, state the trade-off and ask the owner. Example: a broad token that starts any workflow was first "fixed" with a cron job for deploys. The fix that kept continuous deployment was an ECR push event. It starts the workflow through an EventBridge API destination, and AWS holds the token as a guard.
+- **Rule:** Sometimes a fix for a review finding would give up a requirement that the owner chose, for example continuous deployment, speed, or a simple workflow. Do not make that trade alone. Find a fix that keeps the requirement. If no such fix exists, state the trade-off and ask the owner. Code with no caller is not such a requirement: remove it (see "Remove code that has no caller, also when a brief names it"). Example: a broad token that starts any workflow was first "fixed" with a cron job for deploys. The fix that kept continuous deployment was an ECR push event. It starts the workflow through an EventBridge API destination, and AWS holds the token as a guard.
 - **Category:** workflow
 - **Date:** 2026-11-10
 - **Source:** CTO correction during the ADR-061 review rounds
@@ -744,3 +744,9 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** convention
 - **Date:** 2026-12-12
 - **Source:** CTO, 2026-12-12: markers such as `<!-- ctxpipe-memory: repo -->` are ugly and fragile; "We don't want to ever use comments like this" (CTX-1849)
+
+### Remove code that has no caller, also when a brief names it; do not escalate a finding about it
+- **Rule:** Code that no caller uses is not needed. Remove it, also when a brief names it. When a review finding asks you to remove code that has no caller, remove it. Do not escalate the finding to the CTO. Code with no caller is not a requirement of the owner, so the lesson "A critic fix must not give up a requirement the owner chose" does not apply to it.
+- **Category:** workflow
+- **Date:** 2026-12-12
+- **Source:** CTX-2075: the probe of the OrgBench arm `tools-rovo` read a second answer shape that only its brief named. The dispute "the brief requires both shapes" escalated, and the CTO decided: "if we don't call it we don't need it." The lead added: "going forward: code with no caller is removed even if a brief names it; do not escalate those."
