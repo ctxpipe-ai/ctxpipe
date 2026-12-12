@@ -1,7 +1,6 @@
 import { z } from "zod"
 
 import {
-  type ModelParams,
   type ReasoningEffort,
   restrictModelParamsForProvider,
   withCallEffort,
@@ -125,14 +124,6 @@ function uniqueModelChain(ids: string[]): string[] {
   return out
 }
 
-function buildModelParamsForSpec(
-  spec: string,
-  effort?: ReasoningEffort,
-): ModelParams | undefined {
-  const params = withCallEffort(modelParamsFromSpec(spec), effort)
-  return params && Object.keys(params).length > 0 ? params : undefined
-}
-
 /** Resolve the shared deployment settings for host and legacy calls. */
 export function modelCallSettings(tier: ModelTier, options?: GetModelOptions) {
   const env = modelEnvSchema.parse(process.env)
@@ -150,7 +141,7 @@ export function modelCallSettings(tier: ModelTier, options?: GetModelOptions) {
   const models = uniqueModelChain(rawModels)
 
   const modelParams = restrictModelParamsForProvider(
-    buildModelParamsForSpec(primarySpec, options?.effort),
+    withCallEffort(modelParamsFromSpec(primarySpec), options?.effort),
     env.MODEL_PROVIDER,
   )
 
