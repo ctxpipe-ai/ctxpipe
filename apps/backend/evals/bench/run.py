@@ -468,21 +468,25 @@ def refusal_stop(streaks, build, run, limit=5, hosted=False):
     )
 
 
-def credit_stop(arm_name, arm, runs):
+def credit_stop(arm_name, arm, out):
     """The stop message when the runs of the arm tools-rovo called the tools that use Rovo credits more than `rovoCreditCalls` times, else None.
 
     The tools are `rovoCreditTools` of the arm (search and the Teamwork
-    Graph tools), also through executeRead. A call can cost up to 10
-    credits, so 200 calls are at most 2,000 credits. Each record of the run
-    folder counts, also a run of an earlier invocation.
+    Graph tools). The proxy of each run counts the tools that it forwarded
+    by name, also the inner tool of executeRead (`toolNames` of its
+    calls.json). So a call from Bash, a run that still runs and a run with
+    no record count too, and each run of the folder, also of an earlier
+    invocation. A call can cost up to 10 credits, so 200 calls are at most
+    2,000 credits.
     """
     if not arm.get("rovo"):
         return None
-    tools = arm["rovoCreditTools"]
-    calls = sum((r.get("toolCalls") or {}).get(f"mcp__atlassian__{name}", 0) + (r.get("innerToolCalls") or {}).get(name, 0) for r in runs if r["arm"] == arm_name for name in tools)
-    if calls <= arm["rovoCreditCalls"]:
+    tools, limit = arm["rovoCreditTools"], arm["rovoCreditCalls"]
+    tag = f"-{arm_name.replace(':', '-')}-"
+    calls = sum(sum(read_json(path).get("toolNames", {}).get(name, 0) for name in tools) for path in (out / "mcp").glob("*/calls.json") if tag in path.parent.name)
+    if calls <= limit:
         return None
-    return f"stop: the runs of the arm {arm_name} called search and the Teamwork Graph tools {calls} times, more than {arm['rovoCreditCalls']} (up to 10 Rovo credits a call); read the Rovo credits on the admin page before more runs"
+    return f"stop: the runs of the arm {arm_name} called the tools that use Rovo credits ({', '.join(tools)}) {calls} times, more than {limit} (up to 10 Rovo credits a call); read the Rovo credits on the admin page before more runs"
 
 
 def reread(runs, **check):
@@ -723,8 +727,9 @@ def main():
     if failed := [r["runId"] for r in runs if (r.get("byok") or {}).get("notByok")]:
         raise SystemExit(f"{len(failed)} runs of {args.out} did not use the Anthropic BYOK key (for example {failed[0]}): start a new run folder after the fix")
     # The Rovo credits of the earlier runs of the folder count too.
-    if credits := next(filter(None, (credit_stop(name, config["arms"][name.split(":")[0]], runs) for name in arms)), None):
-        raise SystemExit(credits)
+    if credits := next(filter(None, (credit_stop(name, config["arms"][name.split(":")[0]], args.out) for name in arms)), None):
+        print(credits, file=sys.stderr)
+        raise SystemExit(6)
     endpoints = {"kept": {"url": args.mcp_url, "telemetry": args.telemetry_env}}
     lock = threading.Condition()
     state = {"spent": spent, "reserved": 0.0, "running": 0, "renewing": 0, "stop": None, "status": 0, "corpus": None, "generations": 0, "checked": 0, "refused": {}}
@@ -900,7 +905,7 @@ def main():
                 if proxied(arm) and (refused := refusal_stop(state["refused"], arm_name if hosted else build_of(arm_name), run, hosted=hosted)):
                     state["stop"] = state["stop"] or refused
                     state["status"] = state["status"] or 5
-                if credits := credit_stop(arm_name, arm, runs):
+                if credits := credit_stop(arm_name, arm, args.out):
                     state["stop"] = state["stop"] or credits
                     state["status"] = state["status"] or 6
                 spent_now = state["spent"]

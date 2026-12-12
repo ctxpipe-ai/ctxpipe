@@ -500,30 +500,35 @@ print(json.dumps({
     expect(override.services["ctxpipe-atlassian-mcp"].profiles).toHaveLength(1)
   })
 
-  it("stops the arm when its runs called search and the Teamwork Graph tools more than 200 times", () => {
+  it("stops the arm when its runs called search and the Teamwork Graph tools more than 200 times, by the counts of its proxies", () => {
     const outcomes = JSON.parse(
       python(
-        `import run
+        `import pathlib, run
 config = json.load(open(run.BENCH / "arms.json"))
 rovo = config["arms"]["tools-rovo"]
-def record(arm, search, graph, inner):
-    return {"arm": arm, "toolCalls": {"mcp__atlassian__search": search, "mcp__atlassian__getGraphContext": graph, "mcp__atlassian__searchJiraIssuesUsingJql": 500, "Bash": 50}, "innerToolCalls": {"getWorkActivity": inner}}
-earlier = [record("tools-rovo", 100, 50, 0), record("tools", 999, 0, 0)]
-print(json.dumps([
-    run.credit_stop("tools-rovo", rovo, earlier + [record("tools-rovo", 0, 0, 50)]),
-    run.credit_stop("tools-rovo", rovo, earlier + [record("tools-rovo", 0, 0, 51)]),
-    run.credit_stop("tools", config["arms"]["tools"], earlier),
-]))`,
+out = pathlib.Path(sys.argv[2])
+def proxy(run_id, names):
+    (out / "mcp" / run_id).mkdir(parents=True)
+    (out / "mcp" / run_id / "calls.json").write_text(json.dumps({"toolCalls": sum(names.values()), "toolNames": names}))
+# Search, a Teamwork Graph tool, and one through executeRead (also from
+# Bash, or in a run with no record); JQL and the runs of another arm do
+# not count.
+proxy("bench-m-tools-rovo-t1-t1-1", {"search": 100, "getGraphContext": 50, "searchJiraIssuesUsingJql": 500})
+proxy("bench-m-tools-t1-t1-2", {"search": 999})
+proxy("bench-m-tools-rovo-t2-t1-3", {"executeRead": 50, "getWorkActivity": 50})
+outcomes = [run.credit_stop("tools-rovo", rovo, out), run.credit_stop("tools", config["arms"]["tools"], out)]
+proxy("bench-m-tools-rovo-t3-t1-4", {"search": 1})
+outcomes.append(run.credit_stop("tools-rovo", rovo, out))
+print(json.dumps(outcomes))`,
+        mkdtempSync(join(tmpdir(), "orgbench-rovo-credits-")),
       ),
     )
     expect(outcomes).toEqual([
-      // 200 calls: search, a Teamwork Graph tool, and one through
-      // executeRead; JQL and the runs of another arm do not count.
+      null,
       null,
       expect.stringMatching(
-        /^stop: the runs of the arm tools-rovo called search and the Teamwork Graph tools 201 times, more than 200/,
+        /^stop: the runs of the arm tools-rovo called the tools that use Rovo credits \(search, getGraphContext, .*\) 201 times, more than 200/,
       ),
-      null,
     ])
   })
 
@@ -1026,7 +1031,21 @@ describe("the MCP proxy", () => {
         await post(
           call("search", { cloudId: `https://${SITE}/`, query: "PTF" }),
         )
-        expect(seen).toHaveLength(3)
+        // Also by a URL with a path, by the bare site name, or by its cloud
+        // id in capitals with spaces.
+        await post(
+          call("search", {
+            cloudId: `https://${SITE}/wiki/spaces/X`,
+            query: "PTF",
+          }),
+        )
+        await post(
+          call("search", { cloudId: SITE.split(".")[0], query: "PTF" }),
+        )
+        await post(
+          call("search", { cloudId: ` ${bench.toUpperCase()} `, query: "PTF" }),
+        )
+        expect(seen).toHaveLength(6)
         // Another site, by its cloud id, a URL or an ARI, does not.
         await refused(
           call("search", { cloudId: other, query: "PTF" }),
@@ -1082,7 +1101,7 @@ describe("the MCP proxy", () => {
         expect(
           (await fetch(new URL("/mcp", read.url), { method: "GET" })).status,
         ).toBe(405)
-        expect(seen).toHaveLength(3)
+        expect(seen).toHaveLength(6)
         // An account id is not a site.
         await post(
           call("lookupJiraAccountId", {
@@ -1090,19 +1109,19 @@ describe("the MCP proxy", () => {
             accountId: `712020:${other}`,
           }),
         )
-        expect(seen[3]?.body.params?.name).toBe("lookupJiraAccountId")
+        expect(seen[6]?.body.params?.name).toBe("lookupJiraAccountId")
         // A call with no cloud id goes to the server as the agent sent it,
         // and the agent gets the schema error of the server.
         const bare = await post(
           call("searchConfluence", { cql: "type = page" }),
         )
-        expect(seen[4]?.body.params?.arguments).toEqual({ cql: "type = page" })
+        expect(seen[7]?.body.params?.arguments).toEqual({ cql: "type = page" })
         expect(JSON.parse(bare.text).error.message).toMatch(
           /Required at cloudId/,
         )
         // The sites of the token: the bench site only.
         const { text } = await post(call("getAccessibleAtlassianResources"))
-        expect(seen[5]?.body.params?.arguments).toEqual({})
+        expect(seen[8]?.body.params?.arguments).toEqual({})
         const data = text.split("\n").find((line) => line.startsWith("data:"))
         const event = JSON.parse((data ?? "").slice(5))
         // The answer of the hosted server, with the bench site only: a site
@@ -1119,8 +1138,26 @@ describe("the MCP proxy", () => {
             ],
           },
         })
+        await post(
+          call("executeRead", {
+            cloudId: bench,
+            name: "getWorkActivity",
+            inputs: {},
+          }),
+        )
         const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
         expect(counts).toMatchObject({ refusedSites: 8, refusedMethods: 1 })
+        // Each forwarded tool by name, also the inner tool of executeRead
+        // (run.py counts the tools that use Rovo credits); a refused call
+        // does not count.
+        expect(counts.toolNames).toEqual({
+          search: 5,
+          lookupJiraAccountId: 1,
+          searchConfluence: 1,
+          getAccessibleAtlassianResources: 1,
+          executeRead: 1,
+          getWorkActivity: 1,
+        })
       },
       (message) =>
         message.params?.name === "getAccessibleAtlassianResources"

@@ -56,8 +56,9 @@ configs:
       #   a site host or the cloud id of an ARI in the arguments must name it
       #   (else a tool error with the text of the server, which does not name
       #   the bench site, and no call goes out); a call with no cloud id
-      #   goes to the server as the agent sent it; an answer loses each list item that names another site (a site host,
-      #   or the cloud id of an ARI), an answer that still names one becomes
+      #   goes to the server as the agent sent it; an answer loses each list
+      #   item that names another site (a site host, or the cloud id of an
+      #   ARI), an answer that still names one becomes
       #   a tool error (filteredAnswers counts both), and the answer of
       #   getAccessibleAtlassianResources lists that site only; only the
       #   JSON-RPC methods of tools go out (METHODS), and no GET stream of
@@ -71,8 +72,9 @@ configs:
       #   the people of the bench site), each tool answer has "a user of the
       #   site" in place of each of them and of each avatar URL
       #   (redactedAnswers), also in a JSON escape or a URL.
-      # /out/calls.json counts the forwarded tool calls and the HTTP status of
-      # each upstream response. In the CTX arm, a 5xx, a timeout or a
+      # /out/calls.json counts the forwarded tool calls (also by name, with
+      # the inner tool of executeRead) and the HTTP status of each upstream
+      # response. In the CTX arm, a 5xx, a timeout or a
       # connection error of the server is an error of the arm's own service
       # (ADR-075 decision 7); in the arm tools-rovo, it is the vendor's. A 401,
       # 403 or 429 refuses the key: the run is invalid (record.py).
@@ -107,7 +109,7 @@ configs:
       lock = threading.Lock()
       # toolCallsAnswered: the forwarded tool calls with a 2xx answer (each
       # has a server span, except a call with bad arguments).
-      calls = {"toolCalls": 0, "toolCallsAnswered": 0, "statuses": {}, "timeouts": 0, "connectionErrors": 0, "refusedTools": 0, "refusedCap": 0, "refusedSites": 0, "deniedTools": 0, "refusedMethods": 0, "filteredAnswers": 0, "redactedAnswers": 0}
+      calls = {"toolCalls": 0, "toolCallsAnswered": 0, "statuses": {}, "timeouts": 0, "connectionErrors": 0, "refusedTools": 0, "refusedCap": 0, "refusedSites": 0, "deniedTools": 0, "refusedMethods": 0, "filteredAnswers": 0, "redactedAnswers": 0, "toolNames": {}}
 
 
       def save():
@@ -148,18 +150,23 @@ configs:
               except ValueError:
                   pass
           text = value.lower()
-          found = [value] if key.lower() == "cloudid" and text.removeprefix("https://").removeprefix("http://").rstrip("/") not in (SITE_ID, SITE_HOST) else []
+          found = [value] if key.lower() == "cloudid" and site_name(value) not in (SITE_ID, SITE_HOST) else []
           found += [h for h in HOST.findall(text) if h != SITE_HOST]
           found += [m.group(2) for m in UUID.finditer(text) if not m.group(1) and m.group(2) != SITE_ID]
           return found
 
 
+      def site_name(value):
+          """The site that a cloud id names: a UUID, or the host of a URL (with or without a path) or of a bare site name."""
+          text = value.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
+          return text if UUID.fullmatch(text) or "." in text else text + ".atlassian.net"
+
+
       def wrong_site(value):
           """The error text of the hosted server for a site that the token does not reach: it never names the bench site."""
-          text = value.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
-          if UUID.fullmatch(text):
+          if UUID.fullmatch(name := site_name(value)):
               return f"Cloud id: {value.strip()[:100]} isn't explicitly granted by the user."
-          return f"No cloud ID found for hostname: {(text if '.' in text else text + '.atlassian.net')[:200]}"
+          return f"No cloud ID found for hostname: {name[:200]}"
 
 
       def names_other_site(text):
@@ -295,8 +302,8 @@ configs:
                   if "*" in TOOLS and name not in listed:
                       count("refusedTools")
                       return self.tool_error(message.get("id"), f"The server did not list the tool {name[:100]}.")
+                  arguments = (message.get("params") or {}).get("arguments") or {}
                   if SITE_ID:
-                      arguments = (message.get("params") or {}).get("arguments") or {}
                       if other := other_sites(arguments):
                           count("refusedSites")
                           return self.tool_error(message.get("id"), json.dumps({"error": True, "message": wrong_site(other[0])}, separators=(",", ":")))
@@ -306,6 +313,11 @@ configs:
                           save()
                           return self.send_error(429, "the run used its tool calls")
                       calls["toolCalls"] += 1
+                      # Each forwarded tool by name, and the inner tool of
+                      # executeRead: run.py counts the tools that use Rovo
+                      # credits, also in a call from Bash.
+                      for tool in [name] + ([str(arguments.get("name"))] if name.startswith("execute") and isinstance(arguments, dict) else []):
+                          calls["toolNames"][tool] = calls["toolNames"].get(tool, 0) + 1
                       save()
                   site_list = name == "getAccessibleAtlassianResources"
                   return self.forward(body, tool_call=True, rewrite=(lambda data: bench_answer(data, site_list)) if SITE_ID else None)
