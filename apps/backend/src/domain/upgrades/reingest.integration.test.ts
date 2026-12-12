@@ -221,7 +221,7 @@ describe("a push during a re-ingestion", () => {
 })
 
 describe("a newer push of the same source (CTX-1040)", () => {
-  it("replaces a waiting push run, and keeps a re-ingestion run and the newest push run", async () => {
+  it("replaces a waiting push run, and keeps a re-ingestion run, a full run, and the newest push run", async () => {
     const orgId = generateObjectId("org")
     const workspaceId = generateObjectId("ws")
     const url = "https://github.com/acme/ky"
@@ -258,6 +258,7 @@ describe("a newer push of the same source (CTX-1040)", () => {
 
     const running = await ingestion({})
     const older = await ingestion({})
+    const reindex = await ingestion({ fullReingest: true })
     const reingest = await ingestion({ destinations: [workspaceId] })
     expect(await turn(older)).toHaveProperty("wait")
 
@@ -276,6 +277,8 @@ describe("a newer push of the same source (CTX-1040)", () => {
     // A newer push run of the source replaces it before its turn.
     const newer = await ingestion({})
     expect(await turn(older)).toEqual({ superseded: newer })
+    // A newer push run does not replace a full run (CTX-1801).
+    expect(await turn(reindex)).toHaveProperty("wait")
     // A re-ingestion run and the newest push run wait for their turn.
     expect(await turn(reingest, [workspaceId])).toHaveProperty("wait")
     expect(await turn(newer)).toHaveProperty("wait")

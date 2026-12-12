@@ -34,17 +34,11 @@
 
 import { readFileSync } from "node:fs"
 
-import {
-  fileClaims,
-  relativeTo,
-  scriptStep,
-  stepArgs,
-} from "../../bin/knowledge-lib.mjs"
+import { scriptStep, stepArgs } from "../../bin/knowledge-lib.mjs"
 import {
   currentStep,
   fail,
   outputBudget,
-  stepTexts,
   writePatch,
 } from "../../bin/stage-lib.mjs"
 import {
@@ -52,6 +46,7 @@ import {
   discoverApis,
   doneOperations,
   operationKey,
+  serviceLinksApis,
 } from "./apis-lib.mjs"
 
 const { root, source, rootsFile, rootPath, repository } = stepArgs()
@@ -73,16 +68,11 @@ if (process.argv.includes("--count")) {
   const services = (roots.find((r) => r.path === codeRoot)?.files ?? [])
     .filter((f) => f.kind === "Service")
     .map((f) => f.path)
-  const claims =
-    services.length === 1
-      ? (fileClaims(stepTexts(step, services).get(services[0]) ?? "") ??
-        new Set())
-      : null
-  const linked =
-    !claims ||
-    apiFiles.every((file) =>
-      claims.has(`${relativeTo(services[0], file.path)} EXPOSES_API`),
-    )
+  const linked = serviceLinksApis(
+    step,
+    services.length === 1 ? services[0] : null,
+    apiFiles,
+  )
   const needsModel =
     candidates.size === 0 ||
     done.size < candidates.size ||
