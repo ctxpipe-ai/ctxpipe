@@ -40,6 +40,8 @@ let honest: Buffer
 let hostile: Buffer
 /** The shards of a large honest repository, largest first. */
 let large: string[]
+/** The shard of an honest repository of many small files. */
+let many: string
 
 /** Many files, so that the section of their rune ends has many bytes. */
 const files = (marker: string) =>
@@ -59,17 +61,25 @@ beforeAll(async () => {
     await zoektShard(join(root, "b"), orgB, files("betamarker")),
     "fileEndRunes",
   )
-  large = await largeRepositoryShards(join(root, "large"))
+  large = await generatedShards(join(root, "large"), 2200, 100_000)
+  ;[many] = await generatedShards(join(root, "many"), 200_000, 400)
 }, 600_000)
 
 /**
- * The shards of a repository of about 220 MB of text: two shards at the
- * size limit of `zoekt-index` (about 100 MB of text each) and a smaller one,
- * as kubernetes, the largest real repository that we measured. The words
- * come from a fixed set of syllables, so that each file has the trigram
- * count of source text (zoekt skips a file with too many).
+ * The shards of a generated repository, largest first. The words come from a
+ * fixed set of syllables, so that each file has the trigram count of source
+ * text (zoekt skips a file with too many). 2200 files of 100 KB give about
+ * 220 MB of text: two shards at the size limit of `zoekt-index` (about 100
+ * MB of text each) and a smaller one, as kubernetes, the largest real
+ * repository that we measured, and as the largest run in production (3
+ * shards). 200,000 files of 400 bytes give one shard with the most memory
+ * for each file that we measured.
  */
-async function largeRepositoryShards(folder: string): Promise<string[]> {
+async function generatedShards(
+  folder: string,
+  fileCount: number,
+  fileBytes: number,
+): Promise<string[]> {
   const source = join(folder, "source")
   const index = join(folder, "index")
   await mkdir(source, { recursive: true })
@@ -87,9 +97,9 @@ async function largeRepositoryShards(folder: string): Promise<string[]> {
       { length: 2 + (next() % 3) },
       () => syllables[next() % syllables.length],
     ).join("")
-  for (let file = 0; file < 2200; file++) {
+  for (let file = 0; file < fileCount; file++) {
     const lines: string[] = []
-    for (let size = 0; size < 100_000;) {
+    for (let size = 0; size < fileBytes;) {
       const line = `func ${word()}(${word()} ${word()}) ${word()} { return ${word()}.${word()} }`
       lines.push(line)
       size += line.length + 1
@@ -254,10 +264,14 @@ describe("the load test of the shards of a run", () => {
     "refuses a run whose shards take more memory together than the cap of a run",
     { timeout: 300_000 },
     async () => {
-      // Each shard alone passes. A load counts at least 130 MiB, so 16 loads
-      // (at least 2 GiB) pass the cap of a run (1.5 GiB).
-      const shard = join(root, "many.zoekt")
-      await writeFile(shard, honest)
+      // A shard that takes 32 MiB more added 30 to 71 MiB: each one passes
+      // the cap of a shard (128 MiB), and 16 of them (at least 480 MiB) pass
+      // the cap of a run (384 MiB).
+      const shard = join(root, "plus-32-mib.zoekt")
+      await writeFile(
+        shard,
+        withInflatedCount(honest, "fileEndRunes", 8 * 1024 ** 2),
+      )
       expect(await shardsLoad([shard], join(root, "load-one"))).toBe("ok")
       expect(
         await shardsLoad(Array(16).fill(shard), join(root, "load-many")),
@@ -273,6 +287,7 @@ describe("the load test of the shards of a run", () => {
       expect(
         await shardsLoad(large.slice(0, 1), join(root, "load-largest")),
       ).toBe("ok")
+      expect(await shardsLoad([many], join(root, "load-many-files"))).toBe("ok")
       expect(await shardsLoad(large, join(root, "load-large-run"))).toBe("ok")
     },
   )
