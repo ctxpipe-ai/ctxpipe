@@ -339,12 +339,14 @@ def spent(run_folder):
 def bench(root, name, arms, trials, cap_usd, *more, env=None):
     """One run.py of the org in the folder runs/NAME, with `cap_usd` more to spend."""
     out = root / "runs" / name
-    command = [sys.executable, str(RUNNER / "run.py"), "--twin", root.name, "--out", str(out), "--models", "sonnet", "--arms", arms, "--trials", str(trials), "--concurrency", "4", "--cap-usd", f"{spent(out) + cap_usd:.2f}", *more]
+    # The reserve of a run: of 1,161 published Sonnet runs (receipts/), the dearest cost $0.48 with its judges. The caps of
+    # its parts are $1.80: a small cap would stop with most of its money left.
+    command = [sys.executable, str(RUNNER / "run.py"), "--twin", root.name, "--out", str(out), "--models", "sonnet", "--arms", arms, "--trials", str(trials), "--concurrency", "4", "--run-reserve-usd", "0.6", "--cap-usd", f"{spent(out) + cap_usd:.2f}", *more]
     host = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "OPENROUTER_", "MODEL_PROVIDER_", "CTXPIPE_"))}
     code = subprocess.run(command, env={**host, **model_env(), **(env or {})}, check=False).returncode
     # Exit code 1 also names an infrastructure error whose retry was good: `gate` reads the records.
     if code not in (0, 1):
-        raise SystemExit(f"run.py stopped (exit code {code}{', the spend cap' if code == 3 else ''}): read its last lines, and run the stage again. It continues.")
+        raise SystemExit("the spend cap stopped the runs: run the stage again with a new cap. It continues." if code == 3 else f"run.py stopped (exit code {code}): read its last lines, fix the cause, and run the stage again. It continues.")
 
 
 def latest_runs(run_folder):

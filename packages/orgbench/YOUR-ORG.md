@@ -114,7 +114,7 @@ It fails when a run had an infrastructure error or an agent did not call its too
 pnpm --silent --filter @ctxpipe/orgbench orgbench org run --org OWNER --cap-usd USD
 ```
 
-Each task runs three times in each arm, at most four at a time. 45 tasks take some hours. At the cap, the run stops: run the stage again with more, and it continues.
+Each task runs three times in each arm, at most four at a time. A stage starts a run only when $0.60 of its cap is left, so give it about $1 more than the expected cost. A run costs about $0.15. If one costs more than $0.60, the spend can pass the cap by the rest. 45 tasks take some hours. At the cap, the run stops: run the stage again with more, and it continues.
 
 Open `~/.cache/ctxpipe-bench/orgs/NAME/runs/main/report.html` for the user. Tell them:
 

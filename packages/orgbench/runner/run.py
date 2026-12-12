@@ -557,6 +557,17 @@ def reread(runs, **check):
     return changed
 
 
+def run_reserve(full, floor, runs):
+    """What the cap of the invocation holds for a run: `full`, the sum of the caps of its parts.
+
+    With `floor` (--run-reserve-usd), it is `floor`, or the cost of the
+    dearest run of the folder when that is more. The caps of the parts stay.
+    """
+    if floor is None:
+        return full
+    return min(full, max([floor, *(run_cost(run) for run in runs if not run.get("cached"))]))
+
+
 def stopped_cost(gateway_dir, config, run_cap):
     """The cost of a run with no record: an invocation stopped during the run.
 
@@ -652,6 +663,7 @@ def main():
     parser.add_argument("--repos", type=int, help="scale sweep, B1+ only: the count of repositories of the corpus (5, 50, 200)")
     parser.add_argument("--cap-usd", type=float, help="the spend cap of the invocation (default: the cap of the tier, else 2; never above the cap of the tier)")
     parser.add_argument("--run-cap-usd", type=float, help="the cap of each run in the model gateway (default: the tier, else the model; never above it)")
+    parser.add_argument("--run-reserve-usd", type=float, help="hold this much of --cap-usd for each run, or the cost of the dearest run so far, in place of the caps of its parts: more runs fit in a small cap, and a run that costs more can pass it")
     parser.add_argument("--server-reserve-usd", type=float, help="the reserve of the server calls of each CTX run (default: the tier, else the arm; never above it)")
     parser.add_argument("--models", help="comma-separated models of arms.json (default: the tier, else haiku)")
     parser.add_argument("--arms", help="comma-separated arms (default: the tier, else tools,b1plus,ctx,oracle)")
@@ -784,6 +796,16 @@ def main():
             with runs_path.open("a") as f:
                 f.write(json.dumps(run) + "\n")
 
+    def full_reserve(model, arm, task):
+        """The caps of the parts of a run: the agent (the model gateway stops it there), the server calls and the judge panel.
+
+        The server calls of a CTX run (a query embedding and Jev for each
+        search) have no dollar cap: the MCP proxy limits only their count.
+        Thus the arm reserves an estimate of their cost (RUNNER.md).
+        """
+        server = server_reserve if arm["mcp"] and server_reserve is not None else arm["serverReserveUsd"]
+        return model["runCapUsd"] + server + (PANEL_CAP_USD if task in panel_tasks else 0)
+
     def stop_at_cap(reserve):
         state["stop"] = f"stop: ${state['spent']:.3f} spent, the next run can cost ${reserve:.2f}, cap ${cap_usd}"
         state["status"] = state["status"] or 3
@@ -887,7 +909,7 @@ def main():
             config_path.parent.mkdir(exist_ok=True)
             config_path.write_text(json.dumps(job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, files), indent=2))
             (args.out / "gateway" / run_id).mkdir(parents=True)
-            (args.out / "gateway" / run_id / "reserve.txt").write_text(str(reserve))
+            (args.out / "gateway" / run_id / "reserve.txt").write_text(str(full_reserve(model, arm, task)))
             # The cap of the run in the gateway: the cost of a stopped run reads it, not the cap of a later invocation.
             (args.out / "gateway" / run_id / "cap.txt").write_text(str(model["runCapUsd"]))
             snapshot = {}
@@ -1018,16 +1040,8 @@ def main():
                     if args.candidate and not fresh:
                         print(f"skip {model_name} {arm_name} {task} trial {trial}: not in the cache, and a generation takes its baselines from the cache", flush=True)
                         continue
-                # The model gateway stops the agent at the cap of the run. The
-                # server calls of a CTX run (a query embedding and Jev for each
-                # search) have no dollar cap: the MCP proxy limits only their
-                # count. Thus the arm also reserves an estimate of their cost
-                # (RUNNER.md).
-                reserve = (
-                    model["runCapUsd"]
-                    + (server_reserve if arm["mcp"] and server_reserve is not None else arm["serverReserveUsd"])
-                    + (PANEL_CAP_USD if task in panel_tasks else 0)
-                )
+                with lock:
+                    reserve = run_reserve(full_reserve(model, arm, task), args.run_reserve_usd, runs)
                 if not admit(reserve):
                     break
                 futures.append(pool.submit(run_job, (model_name, model, arm_name, task, trial, cached, cache_path), reserve))

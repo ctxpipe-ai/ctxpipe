@@ -314,6 +314,31 @@ describe("a generation", () => {
     ).toBe(1.92)
   })
 
+  it("holds the caps of the parts of a run, or with --run-reserve-usd the floor, then the cost of the dearest run", () => {
+    const run = (usd: number, extra: object = {}) => ({
+      gatewayCostUsd: usd,
+      claudeCodeCostUsd: null,
+      runCapUsd: 1,
+      server: {},
+      panelCostUsd: 0.05,
+      ...extra,
+    })
+    const reserve = (floor: number | null, ...runs: object[]) =>
+      Number(
+        python(
+          "import run; print(run.run_reserve(1.8, *json.loads(sys.argv[2])))",
+          JSON.stringify([floor, runs]),
+        ),
+      )
+    expect(reserve(null, run(0.1))).toBe(1.8)
+    expect(reserve(0.6)).toBe(0.6)
+    expect(reserve(0.6, run(0.1))).toBe(0.6)
+    // A run from the cache cost nothing in this folder.
+    expect(reserve(0.6, run(0.9, { cached: true }))).toBe(0.6)
+    expect(reserve(0.6, run(0.1), run(0.9))).toBeCloseTo(0.95)
+    expect(reserve(0.6, run(2))).toBe(1.8)
+  })
+
   it("gives each CTX arm its turn to run first, task by task", () => {
     const arms = ["b1plus", "ctx:kept", "ctx:c1", "ctx:c2"]
     const order = JSON.parse(
