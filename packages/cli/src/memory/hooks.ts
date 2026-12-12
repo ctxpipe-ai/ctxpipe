@@ -38,6 +38,8 @@ function cursorHooks(script: string | null) {
     beforeSubmitPrompt: [
       { command: observe(script, "cursor", "beforeSubmitPrompt") },
     ],
+    // The review line (ADR-024). Cursor has no runner, so no reply hook.
+    sessionStart: [{ command: observe(script, "cursor", "sessionStart") }],
   }
 }
 

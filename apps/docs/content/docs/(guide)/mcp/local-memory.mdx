@@ -88,8 +88,9 @@ memory keeps those lessons:
      wait: run `memory capture digest --host … --route …`". The command of the
      line shows only those candidates. Thus that review sends your words only to
      the provider and the account that already had them. A session that is not
-     on the judge gets only the count, and the agent reviews the candidates
-     only when you ask. The hook never blocks the session.
+     on the judge gets only the count, and the agent reviews the candidates only
+     when you ask. In Cursor, which has no judge, the hook gives only the count.
+     The hook never blocks the session.
    - **A candidate of another agent or login waits until you ask for a
      review.** Then the agent runs `memory capture digest`, which shows each
      open candidate.

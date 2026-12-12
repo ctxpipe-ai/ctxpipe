@@ -85,6 +85,11 @@ describe("memory init (end-to-end)", () => {
     expect(hooks.hooks?.beforeSubmitPrompt?.[0]?.command).toMatch(
       /memory capture observe --host cursor/,
     )
+    // The review line; no reply hook, as Cursor has no runner (ADR-024).
+    expect(hooks.hooks?.sessionStart?.[0]?.command).toMatch(
+      /memory capture observe --host cursor --event sessionStart/,
+    )
+    expect(hooks.hooks?.afterAgentResponse).toBeUndefined()
     expect(hooks.hooks?.stop).toBeUndefined()
     expect(hooks.hooks?.afterFileEdit).toBeUndefined()
     expect(hooks.hooks?.postToolUse).toBeUndefined()
@@ -770,6 +775,9 @@ describe("generated memory hooks run the newest CLI", () => {
         {
           command: `${unpinned} observe --host cursor --event beforeSubmitPrompt`,
         },
+      ],
+      sessionStart: [
+        { command: `${unpinned} observe --host cursor --event sessionStart` },
       ],
     })
   })
