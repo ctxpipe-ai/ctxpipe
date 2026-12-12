@@ -17,9 +17,12 @@
 #                                     stop that backend
 #   stack.sh checkout REF             print a checkout of the commit REF with its packages (a build
 #                                     of a generation, run.py --candidate)
+#   stack.sh keys TWIN                print the keys of the agents of TWIN, comma-separated
+#                                     (CTXPIPE_API_KEY of run.py)
 #   stack.sh down                     stop the backend and the stores; the volumes stay
 #
-# The keys come from the login keychain, and go only to the process that
+# The keys come from the login keychain, or on a host with no keychain (Linux)
+# from files of mode 0600 in ~/.config/orgbench. They go only to the process that
 # needs them: never into an argument, a log or a file of the repository.
 set -euo pipefail
 
@@ -28,21 +31,26 @@ repo="$(cd "$bench/../../../.." && pwd)"
 runner="$repo/packages/orgbench/runner"
 state="$HOME/.cache/ctxpipe-bench/stack"
 port=3660
+# The address of the stack on this host. With Docker Desktop, a container
+# reaches 127.0.0.1 of the host as host.docker.internal. With a Linux Docker
+# engine it does not: org.py then gives the address of the Docker bridge, which
+# only this host and its containers reach.
+host="${ORGBENCH_HOST:-127.0.0.1}"
 # The default twin of run.py (--twin), whose tasks the smoke tier runs.
 default_twin=zulip-v2
 # The environment of the spans of the backend: record.py reads that
 # environment from the span files of the stack ($state/otel, stack.yaml, the
 # service otel). A named backend adds its name (`slot`).
 telemetry_env=local-bench
-codesearch=http://127.0.0.1:7660
+codesearch=http://$host:7660
 # The provider allowlist of production (factory, hosted:app.modelProviderAllowlist):
 # each model call of the stack goes only to these providers, as in `factory eval`.
 allowlist=azure,amazon-bedrock,google-vertex,typesafe
 # The spend cap of the hydrate of one twin, over all its attempts.
-hydrate_cap_usd=6
-db_owner=postgresql://ctxpipe:ctxpipe@127.0.0.1:5660
-db_app=postgresql://ctxpipe_app:ctxpipe@127.0.0.1:5660
-clickhouse_server=http://ctxpipe:ctxpipe@127.0.0.1:8660
+hydrate_cap_usd="${ORGBENCH_HYDRATE_CAP_USD:-6}"
+db_owner=postgresql://ctxpipe:ctxpipe@$host:5660
+db_app=postgresql://ctxpipe_app:ctxpipe@$host:5660
+clickhouse_server=http://ctxpipe:ctxpipe@$host:8660
 clickhouse="$clickhouse_server/ctxpipe"
 
 fail() {
@@ -50,12 +58,31 @@ fail() {
   exit 1
 }
 
-# A value of arms.json for the twin $1: `node -p` of the expression $2 over `t`.
+# A value of the twin $1: `node -p` of the expression $2 over `t`. The twin is
+# of arms.json, else of the folder of a user org (org.py).
 twin_value() {
-  node -p "const t = require('$runner/arms.json').twins['$1']; if (!t) throw new Error('no twin $1 in arms.json'); $2"
+  node -p "const t = require('$runner/arms.json').twins['$1'] ?? require('$HOME/.cache/ctxpipe-bench/orgs/$1/twin.json'); $2"
 }
 
-keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
+# The key files of a host with no keychain.
+key_files="$HOME/.config/orgbench"
+keychain() {
+  if command -v security >/dev/null; then
+    security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null
+  else
+    cat "$key_files/$1" 2>/dev/null
+  fi
+}
+# Keep the key of the file $2 as the item $1, and remove the file.
+keep_key() {
+  if command -v security >/dev/null; then
+    printf 'add-generic-password -U -s %s -a %s -w %s\n' "$1" "$USER" "$(cat "$2")" | security -i
+    rm -f "$2"
+  else
+    (umask 077 && mkdir -p "$key_files")
+    mv "$2" "$key_files/$1"
+  fi
+}
 
 # Where the twin $1 lives on the stack. The org of the default twin keeps the
 # databases `ctxpipe`, the codesearch, the state keys and the keychain item
@@ -77,7 +104,7 @@ twin_place() {
     t_own=1 t_db="twin_$slug" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org" t_userkey="orgbench-local-user-key-$org-" t_plane="plane_${slug}_"
     t_project="ctxpipe-bench-$slug" t_cs_port="$(twin_value "$1" t.codesearchPort)"
     t_cs_image="$(twin_value "$1" "t.codesearchImage || 'ctxpipe-bench-codesearch'")"
-    t_codesearch="http://127.0.0.1:$t_cs_port"
+    t_codesearch="http://$host:$t_cs_port"
   fi
   t_ch="$clickhouse_server/$t_db"
 }
@@ -105,7 +132,7 @@ stack_compose() {
   done
   shift
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
+    ORGBENCH_HOST="$host" ORGBENCH_USER="$(id -u):$(id -g)" ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
     ${values[@]+"${values[@]}"} docker compose --env-file /dev/null -f "$bench/stack.yaml" "$@"
 }
 
@@ -259,7 +286,7 @@ hydrate() {
     AUTH_SECRET="$(auth_secret)" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" -- \
     bun --no-env-file "$script" --org "$org" --workspace "$workspace" \
-    --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
+    --url "http://$host:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
     >"$out/hydrate.log" 2>&1 || status=$?
   [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
   state_set "$key" "$target"
@@ -409,6 +436,7 @@ index_repos() {
   echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
   local started=$SECONDS status=0
   backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
+    ${ORGBENCH_GITHUB_TOKEN:+ORGBENCH_GITHUB_TOKEN="$ORGBENCH_GITHUB_TOKEN"} \
     OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
     bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $mode >"$log" 2>&1 || status=$?
   [ "$status" = 0 ] || fail "the index failed (exit $status): $log"
@@ -445,8 +473,10 @@ up() {
   # of other checkouts. A new pin of an image needs `down`, then `up`.
   compose up --detach --no-recreate --build --wait postgres clickhouse git otel >&2
   # Codesearch is built from this checkout only when its image is missing:
-  # its indexes stay valid for each checkout.
-  compose up --detach --no-recreate --wait codesearch >&2
+  # its indexes stay valid for each checkout. A twin of another org has its
+  # own (serve_twin).
+  twin_place "$twin"
+  [ -n "$t_own" ] || compose up --detach --no-recreate --wait codesearch >&2
 
   serve_twin "$twin" "$reindex"
   status "$twin"
@@ -504,8 +534,7 @@ serve_twin() {
     rm -f "$file"
     backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
       bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" >&2
-    printf 'add-generic-password -U -s %s -a %s -w %s\n' "$t_keyitem" "$USER" "$(cat "$file")" | security -i
-    rm -f "$file"
+    keep_key "$t_keyitem" "$file"
     state_set "key$t_sfx" "$org $(volume_id)"
   fi
   # One personal key for each agent slot of run.py (its MAX_AGENTS), in the
@@ -526,8 +555,7 @@ serve_twin() {
       rm -f "$file"
       backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
         bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" --personal >&2
-      printf 'add-generic-password -U -s %s%s -a %s -w %s\n' "$t_userkey" "$i" "$USER" "$(cat "$file")" | security -i
-      rm -f "$file"
+      keep_key "$t_userkey$i" "$file"
     done
     state_set "userkeys$t_sfx" "$org $(volume_id) $agent_slots"
   fi
@@ -542,7 +570,10 @@ status() {
   local fix="run: apps/backend/evals/bench/stack.sh up $twin"
   twin_place "$twin"
   running="$(compose ps --status running --services 2>/dev/null | sort | tr '\n' ' ')"
-  [ "$running" = "clickhouse codesearch git otel postgres " ] || fail "the bench stack is not up (running: ${running:-none}); $fix"
+  local service
+  for service in clickhouse git otel postgres $([ -n "$t_own" ] || echo codesearch); do
+    case " $running" in *" $service "*) ;; *) fail "the bench stack is not up (running: ${running:-none}); $fix" ;; esac
+  done
   [ "$(state_get "hydrated$t_sfx")" = "$twin $source $sha $(hydrate_volumes)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
   served="$(psql_owner -d "$t_db" -c "select last_sha from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
@@ -656,7 +687,7 @@ backend_start() {
   fi
   trap 'rm -f "$b_pid_file"' EXIT
   # A server that this script did not start must not answer for the checkout.
-  ! curl -s -o /dev/null "http://127.0.0.1:$b_port/.status" ||
+  ! curl -s -o /dev/null "http://$host:$b_port/.status" ||
     fail "a server that this script did not start listens on port $b_port; stop it first"
   # Each backend reads a fresh copy of the database of its plane, with the
   # migrations of its checkout: a migration of a branch never reaches the
@@ -678,13 +709,13 @@ backend_start() {
   : >"$b_log"
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
   # and no other host reaches a backend that holds the model key.
-  backend_env --pid-file "$b_pid_file" "$checkout/apps/backend" PORT="$b_port" LISTEN_HOST=127.0.0.1 \
+  backend_env --pid-file "$b_pid_file" "$checkout/apps/backend" PORT="$b_port" LISTEN_HOST="$host" \
     DATABASE_URL="$db_app/$b_db" CLICKHOUSE_URL="$b_clickhouse" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
     AUTH_BASE_URL="http://host.docker.internal:$b_port" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
     OTEL_SERVICE_NAME=backend OTEL_RESOURCE_ATTRIBUTES="deployment.environment=$b_env" \
-    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4360/v1/traces \
-    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4360/v1/logs -- \
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://$host:4360/v1/traces" \
+    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT="http://$host:4360/v1/logs" -- \
     nohup bun --no-env-file src/server.ts >>"$b_log" 2>&1 &
   # backend_env replaces the id of this script in the pid file with the id of
   # the server.
@@ -699,7 +730,7 @@ backend_start() {
   state_set "backend$b_suffix" "$checkout"
   for _ in $(seq 1 90); do
     kill -0 "$pid" 2>/dev/null || break
-    if curl -s -o /dev/null "http://127.0.0.1:$b_port/.status"; then
+    if curl -s -o /dev/null "http://$host:$b_port/.status"; then
       echo "stack.sh: the backend of $checkout serves $b_mcp on the knowledge plane $b_plane (spans: $b_env); log $b_log" >&2
       # For a caller (scripts/checks/evals.mjs, run.py): the MCP, the environment of its spans and its plane.
       printf '{"mcpUrl":"%s","telemetryEnv":"%s","plane":"%s"}\n' "$b_mcp" "$b_env" "$b_plane"
@@ -752,6 +783,12 @@ case "${1:-}" in
     esac
     ;;
   checkout) checkout "${2:-}" ;;
+  keys)
+    twin_place "${2:?stack.sh keys TWIN}"
+    for item in $(seq -f "$t_userkey%g" 1 "$(sed -n 's/^MAX_AGENTS = \([0-9]*\)$/\1/p' "$runner/run.py")"); do
+      keychain "$item" "$USER" || fail "no key $item; run: apps/backend/evals/bench/stack.sh up $2"
+    done | paste -sd, -
+    ;;
   plane) plane_id "${2:?stack.sh plane CHECKOUT [VERSION]}" "${3:-}" ;;
   down)
     # Each backend: the one of the smoke check and each build of a generation.
@@ -766,5 +803,5 @@ case "${1:-}" in
       docker compose -p "$project" down >&2
     done
     ;;
-  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | down" ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | keys TWIN | down" ;;
 esac

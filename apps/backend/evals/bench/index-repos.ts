@@ -63,6 +63,29 @@ const workspaceId = `${org.id.replace(/^org_/, "ws_")}_${values.workspace}`
 // One progress line for each repository, for the log of stack.sh.
 const report = (line: string) => process.stdout.write(`${line}\n`)
 
+// A bench org has no GitHub connection. For a private repository of a user
+// org, the clone request gets the token of the user (org.py), as it gets the
+// token of a connection in production.
+const token = process.env.ORGBENCH_GITHUB_TOKEN
+if (token) {
+  const send = globalThis.fetch
+  const withToken: typeof send = Object.assign(
+    (...[url, init]: Parameters<typeof send>) =>
+      init?.method === "POST" && String(url).endsWith("/index/clone-checkout")
+        ? send(url, {
+            ...init,
+            body: JSON.stringify({
+              ...JSON.parse(String(init.body)),
+              plainGit: undefined,
+              githubToken: token,
+            }),
+          })
+        : send(url, init),
+    send,
+  )
+  globalThis.fetch = withToken
+}
+
 initEvlog()
 initDb(databaseUrl)
 const namespace = openWorkflowNamespaceId()

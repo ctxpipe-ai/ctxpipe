@@ -19,6 +19,19 @@ from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "corpus"
+# The twins of the orgs of users (org.py): one folder for each, out of the repository.
+ORGS = Path.home() / ".cache" / "ctxpipe-bench" / "orgs"
+
+
+def load_twin(name):
+    """The config of a twin: of arms.json, else of the folder of a user org (`twin.json`, which org.py writes)."""
+    twins = json.loads((BENCH / "arms.json").read_text())["twins"]
+    if name in twins:
+        return twins[name]
+    path = ORGS / name / "twin.json"
+    if not path.is_file():
+        raise SystemExit(f"no twin {name}: arms.json has none, and there is no {path}")
+    return json.loads(path.read_text())
 
 
 def local_bare(source, sha):
@@ -28,10 +41,10 @@ def local_bare(source, sha):
     return bare if bare.is_dir() and found.returncode == 0 else None
 
 
-def fetch(source, sha, private=False, url=None):
+def fetch(source, sha, context=False, url=None):
     """The tree of one repository at one commit, fetched one time, with no .git.
 
-    The private context repo comes from the bare repo of the bench stack when
+    The context repo (`context`) comes from the bare repo of the bench stack when
     that repo has the commit, as stack.sh reads it; else from GitHub. `url`:
     the clone URL of a repository that is not on GitHub.
     """
@@ -41,11 +54,10 @@ def fetch(source, sha, private=False, url=None):
     tmp = dest.with_name(dest.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
-    # The private context repo reads through the gh login; the public
-    # repositories need no credential.
-    bare = local_bare(source, sha) if private else None
-    auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"] if private and not bare else []
-    git = ["git", *auth, "-C", str(tmp)]
+    # Git asks the gh login only when GitHub wants a credential: for a private
+    # context repo, and for a private repository of a user org.
+    bare = local_bare(source, sha) if context else None
+    git = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "-C", str(tmp)]
     subprocess.run(["git", "init", "-q", str(tmp)], check=True)
     url = f"file://{bare}" if bare else url or f"https://github.com/{source}.git"
     subprocess.run([*git, "fetch", "-q", "--depth", "1", url, sha], check=True)
@@ -126,7 +138,7 @@ def build(twin, size=None):
         print(f"repo {repo['source']}@{repo['sha'][:8]}", flush=True)
         link_tree(fetch(repo["source"], repo["sha"], url=urls.get(repo["source"])), tmp / "repos" / name)
     context = twin["context"]
-    tree = fetch(context["repo"], context["sha"], private=True)
+    tree = fetch(context["repo"], context["sha"], context=True)
     for part in context["paths"]:
         link_tree(tree / part, tmp / part)
     tmp.rename(view)
@@ -154,4 +166,4 @@ if __name__ == "__main__":
     parser.add_argument("--twin", default="zulip-v2")
     parser.add_argument("--repos", type=int, help="the count of repositories (default: the repositories of the plan)")
     args = parser.parse_args()
-    print(build(json.loads((BENCH / "arms.json").read_text())["twins"][args.twin], args.repos))
+    print(build(load_twin(args.twin), args.repos))

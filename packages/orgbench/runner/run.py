@@ -209,6 +209,13 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         # (store-tools.yaml): the agent reaches no real host of the org.
         environment["extra_docker_compose"].append(str(BENCH / "store-tools.yaml"))
         hosts += ["github-snapshot", "lists-snapshot"]
+        github = {
+            "name": "github",
+            "transport": "streamable-http",
+            "url": "http://github-snapshot:8082/",
+            # The server takes a token of each request; the twin needs none, so this one is not a credential.
+            "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
+        }
         atlassian = {"name": "atlassian", "transport": "streamable-http", "url": "http://atlassian-snapshot:8083/mcp"}
         if arm.get("rovo"):
             # The arm tools-rovo: Jira and Confluence are the Cloud site of the
@@ -219,18 +226,13 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
             environment["extra_docker_compose"] += [str(BENCH / "mcp-proxy.yaml"), str(BENCH / "rovo-tools.yaml")]
             hosts.append("ctxpipe-mcp-proxy")
             atlassian["url"] = "http://ctxpipe-mcp-proxy/mcp"
-        else:
+        elif has_atlassian(twin):
             hosts.append("atlassian-snapshot")
-        agent["mcp_servers"] = [
-            {
-                "name": "github",
-                "transport": "streamable-http",
-                "url": "http://github-snapshot:8082/",
-                # The server takes a token of each request; the twin needs none, so this one is not a credential.
-                "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
-            },
-            atlassian,
-        ]
+        else:
+            # An org with GitHub only: a server with no data would be noise for the baseline.
+            environment["extra_docker_compose"].append(str(BENCH / "rovo-tools.yaml"))
+            atlassian = None
+        agent["mcp_servers"] = [github, *([atlassian] if atlassian else [])]
     elif arm.get("sourceTools"):
         # The GitHub MCP server and the Zulip API of the source twin
         # (source-tools.yaml): the twin serves the snapshot, so the agent
@@ -257,6 +259,12 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         "tasks": [{"path": str(task_dir)}],
         "extra_instructions": instructions,
     }
+
+
+def has_atlassian(twin):
+    """The store of the twin has Jira issues or Confluence pages."""
+    store = Path(twin["store"]).expanduser()
+    return (store / "jira").is_dir() or (store / "confluence").is_dir()
 
 
 # The token that the GitHub MCP server needs in each request, and that the
@@ -661,11 +669,11 @@ def main():
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
-    args.tasks_dir = args.tasks_dir or BENCH.parent / "tasks" / args.twin
     config = json.loads((BENCH / "arms.json").read_text())
+    args.tasks_dir = args.tasks_dir or (BENCH.parent / "tasks" / args.twin if args.twin in config["twins"] else corpus.ORGS / args.twin / "tasks")
     tier_config = tiers.load()
     tier = tier_config["tiers"][args.tier] if args.tier else None
-    twin = config["twins"][args.twin]
+    twin = corpus.load_twin(args.twin)
     models = (args.models or ",".join(tier["models"] if tier else ["haiku"])).split(",")
     arms = (args.arms or ",".join(tier["arms"] if tier else ["tools", "b1plus", "ctx", "oracle"])).split(",")
     trials = args.trials or (tier["trials"] if tier else 1)

@@ -1,0 +1,473 @@
+"""Run OrgBench on the GitHub org of a user (CTX-2118). YOUR-ORG.md is the guide.
+
+  orgbench org assess --org OWNER [--repos a,b] [--t DATE] [--since DATE]   no model call
+  orgbench org freeze --org OWNER                                           no model call
+  orgbench org mine --org OWNER [--drafts 100]                              no model call
+  orgbench org tasks --org OWNER --cap-usd USD
+  orgbench org dry-run --org OWNER --cap-usd USD
+  orgbench org run --org OWNER --cap-usd USD
+
+Each stage reads the output of the stage before it, and can run again. All
+data of the org stays in ~/.cache/ctxpipe-bench/orgs/NAME/, out of the
+repository:
+
+  org.json              the owner, the repositories, T and the start of the window
+  raw/, store/          the GitHub pulls, and the records as they were at T (flink_pull.py, flink_freeze.py)
+  context/, refs.json   the same records in the ctxpipe shape, the git repository that the arm ctx reads
+  plan.json, twin.json  the twin of the org, for run.py, taskset.ts and stack.sh
+  candidates.json, steps/, tasks/   the mined trails, the steps of taskset.ts and the tasks
+  runs/headroom, runs/main          the run folders; runs/main/report.html is the report
+
+Keys: OPENROUTER_API_KEY, and for a direct Anthropic key also
+ANTHROPIC_API_KEY, from the environment or from ~/.config/orgbench/keys.env
+(mode 600). No stage prints a key.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import store_check
+from analyze import analyze
+from corpus import ORGS
+from flink_freeze import Freeze, write
+from flink_pull import gh_token, graphql, pull_github, pull_github_extra
+from mine_github import mine
+from record import read_json, run_cost
+from report_html import write_html
+from rovo_load import read_env
+from run import STACK, check_compose
+
+RUNNER = Path(__file__).resolve().parent
+REPO = RUNNER.parents[2]
+BACKEND = REPO / "apps" / "backend"
+KEYS = Path.home() / ".config" / "orgbench" / "keys.env"
+STACK_GIT = Path.home() / ".cache" / "ctxpipe-bench" / "stack" / "git"
+# The mean costs of the published runs (receipts/), with the judges: a drafted
+# candidate with its label, probe and build, a run of the headroom check and
+# of the main batch, and the embeddings of a record.
+USD = {"draft": 0.10, "headroomRun": 0.10, "mainRun": 0.13, "record": 0.0002}
+# The shares of the drafts that became tasks, and of those that passed the headroom check.
+KEPT, HEADROOM_KEPT = 0.5, 0.9
+# A task stays when the gold records beat the checkout alone by this much (ADR-075).
+HEADROOM = 0.2
+
+
+def say(text=""):
+    print(text, flush=True)
+
+
+# The files of an org
+
+
+def folder(args):
+    return ORGS / re.sub(r"[^a-z0-9]+", "-", args.org.lower()).strip("-")
+
+
+def load(root, name, stage):
+    path = root / name
+    if not path.is_file():
+        raise SystemExit(f"no {path}: run `orgbench org {stage}` first")
+    return read_json(path)
+
+
+def estimate(records, drafts):
+    """The expected spend of each paid stage."""
+    tasks = round(drafts * KEPT)
+    kept = round(tasks * HEADROOM_KEPT)
+    return {
+        "tasks": kept,
+        "tasksUsd": round(drafts * USD["draft"] + tasks * 3 * USD["headroomRun"], 2),
+        "ingestUsd": round(records * USD["record"], 2),
+        # Two checkout runs and the run with the gold records come from the headroom check.
+        "runUsd": round(kept * 7 * USD["mainRun"], 2),
+    }
+
+
+# Assess
+
+
+def model_env():
+    """The model keys for each stage: one route, from the environment or from KEYS."""
+    if KEYS.is_file() and KEYS.stat().st_mode & 0o077:
+        raise SystemExit(f"{KEYS} must have mode 600: chmod 600 {KEYS}")
+    values = {**(read_env(KEYS) if KEYS.is_file() else {}), **os.environ}
+    openrouter = values.get("OPENROUTER_API_KEY")
+    if not openrouter and "openrouter.ai" in values.get("ANTHROPIC_BASE_URL", ""):
+        openrouter = values.get("ANTHROPIC_AUTH_TOKEN")
+    if not openrouter:
+        raise SystemExit(f"no OPENROUTER_API_KEY in the environment or in {KEYS}")
+    env = {"OPENROUTER_API_KEY": openrouter, "MODEL_PROVIDER_ALLOWLIST": values.get("MODEL_PROVIDER_ALLOWLIST", "azure,google-vertex")}
+    if direct := values.get("ANTHROPIC_API_KEY"):
+        return env | {"ANTHROPIC_API_KEY": direct}
+    return env | {"ANTHROPIC_BASE_URL": "https://openrouter.ai/api", "ANTHROPIC_AUTH_TOKEN": openrouter}
+
+
+def missing_tools():
+    """What this host needs before the first paid stage, each with its fix."""
+    missing = []
+    if sys.platform not in ("darwin", "linux"):
+        missing.append("macOS or Linux (on Windows, use WSL 2)")
+    for tool, fix in {
+        "docker": "https://docs.docker.com/get-docker/", "git": "https://git-scm.com", "gh": "https://cli.github.com, then `gh auth login`",
+        "pnpm": "`corepack enable`", "bun": "https://bun.sh", "cargo": "https://rustup.rs", "curl": "your package manager", "openssl": "your package manager",
+    }.items():
+        if not shutil.which(tool):
+            missing.append(f"{tool}: {fix}")
+    if shutil.which("docker"):
+        info = subprocess.run(["docker", "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True, check=False)
+        if info.returncode != 0:
+            missing.append("a running Docker")
+        elif int(info.stdout) < 11 * 2**30:
+            missing.append(f"12 GB of memory for Docker (it has {int(info.stdout) / 2**30:.0f} GB): the code index needs 8 GB")
+        try:
+            check_compose()
+        except SystemExit as problem:
+            missing.append(str(problem))
+    if not (BACKEND / "node_modules").is_dir():
+        missing.append(f"the packages of the repository: `pnpm install` in {REPO}")
+    try:
+        model_env()
+    except SystemExit as problem:
+        missing.append(str(problem))
+    return missing
+
+
+REPOSITORIES = """
+query($owner: String!) { repositoryOwner(login: $owner) { login repositories(first: 100, orderBy: {field: PUSHED_AT, direction: DESC}, ownerAffiliations: OWNER, isFork: false) {
+  nodes { name isPrivate isArchived isEmpty issues { totalCount } pullRequests { totalCount } } } } }
+"""
+
+
+def assess(args):
+    token = gh_token()
+    owner = graphql(token, REPOSITORIES, {"owner": args.org})["repositoryOwner"]
+    if not owner:
+        raise SystemExit(f"GitHub has no org {args.org}, or your `gh` login cannot see it")
+    known = {r["name"]: r for r in owner["repositories"]["nodes"] if not r["isArchived"] and not r["isEmpty"]}
+    if args.repos:
+        names = args.repos.split(",")
+        if absent := [name for name in names if name not in known]:
+            raise SystemExit(f"{args.org} has no active repository {', '.join(absent)} in the 100 that changed last")
+    else:
+        names = sorted(known, key=lambda name: -(known[name]["issues"]["totalCount"] + known[name]["pullRequests"]["totalCount"]))[:5]
+    t = datetime.date.fromisoformat(args.t) if args.t else datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(weeks=6)
+    since = datetime.date.fromisoformat(args.since) if args.since else t - datetime.timedelta(days=548)
+    # The records of each repository before and after T.
+    spans = {"before": f"{since}..{t - datetime.timedelta(days=1)}", "after": f">={t}"}
+    query = "{" + " ".join(f'{span}{i}: search(type: ISSUE, query: "repo:{owner["login"]}/{name} created:{dates}") {{ issueCount }}' for i, name in enumerate(names) for span, dates in spans.items()) + "}"
+    counts = graphql(token, query, {})
+    say(f"Org {owner['login']}, T = {t}, records from {since}\n")
+    say("| Repository | Records before T | Records after T |\n| --- | --- | --- |")
+    for i, name in enumerate(names):
+        say(f"| {name}{' (private)' if known[name]['isPrivate'] else ''} | {counts[f'before{i}']['issueCount']} | {counts[f'after{i}']['issueCount']} |")
+    records = sum(counts[f"before{i}"]["issueCount"] for i in range(len(names)))
+    say("\nThe expected cost, from the means of the published runs:\n")
+    say("| Drafts | Tasks | Make the tasks | Ingest | Run | Total |\n| --- | --- | --- | --- | --- | --- |")
+    for drafts in (20, 50, 100):
+        e = estimate(records, drafts)
+        say(f"| {drafts} | {e['tasks']} | ${e['tasksUsd']:.2f} | ${e['ingestUsd']:.2f} | ${e['runUsd']:.2f} | ${e['tasksUsd'] + e['ingestUsd'] + e['runUsd']:.2f} |")
+    root = folder(args)
+    config = {"owner": owner["login"], "repos": names, "private": any(known[name]["isPrivate"] for name in names), "t": f"{t}T00:00:00Z", "since": str(since), "records": records}
+    if (root / "raw").exists() and {**config, "records": 0} != {**load(root, "org.json", "assess"), "records": 0}:
+        raise SystemExit(f"\n{root} holds the pull of another choice of repositories or dates. Remove that folder to start again.")
+    write(root / "org.json", config)
+    if missing := missing_tools():
+        say("\nThis host still needs:\n" + "\n".join(f"- {item}" for item in missing))
+        return 1
+    say("\nThis host has each tool and key. Next: orgbench org freeze")
+    return 0
+
+
+# Freeze
+
+
+def pins(org):
+    """The last commit of the default branch of each repository at T, as repos.json of the store."""
+    out = []
+    for name in org["repos"]:
+        full = f"{org['owner']}/{name}"
+        api = lambda path: json.loads(subprocess.run(["gh", "api", path], capture_output=True, text=True, check=True).stdout)
+        branch = api(f"repos/{full}")["default_branch"]
+        commits = api(f"repos/{full}/commits?sha={branch}&until={org['t']}&per_page=1")
+        if not commits:
+            raise SystemExit(f"{full} has no commit before {org['t']}: leave it out (--repos), or take a later T")
+        out.append({"fullName": full, "url": f"https://github.com/{full}", "commit": commits[0]["sha"], "defaultBranch": branch})
+    return out
+
+
+def commit_context(context, bare, t):
+    """Commit the context tree, dated at T, and put it in the git folder of the bench stack. A file with no time of its own takes the time of its commit."""
+    env = {**os.environ, "GIT_AUTHOR_DATE": t, "GIT_COMMITTER_DATE": t, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def git(*command):
+        return subprocess.run(["git", "-C", str(context), "-c", "user.name=OrgBench", "-c", "user.email=orgbench@localhost", *command], env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    shutil.rmtree(context / ".git", ignore_errors=True)
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-q", "-m", f"The records at {t}")
+    shutil.rmtree(bare, ignore_errors=True)
+    bare.parent.mkdir(parents=True, exist_ok=True)
+    git("clone", "-q", "--bare", ".", str(bare))
+    return git("rev-parse", "HEAD")
+
+
+def free_port(root):
+    """The port of the codesearch of the org: the one that it has, else the first free port that no other org has."""
+    if (root / "twin.json").is_file():
+        return read_json(root / "twin.json")["codesearchPort"]
+    taken = {read_json(path)["codesearchPort"] for path in ORGS.glob("*/twin.json")}
+    for port in range(7710, 7800):
+        with socket.socket() as probe:
+            if port not in taken and probe.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    raise SystemExit("no free port from 7710 to 7799 for the code index")
+
+
+def freeze(args):
+    root, org = folder(args), load(folder(args), "org.json", "assess")
+    owner, repos, t, since = org["owner"], org["repos"], org["t"], org["since"]
+    pull_github(root / "raw", owner, repos, since)
+    pull_github_extra(root / "raw", t, owner, since)
+    shutil.rmtree(root / "store", ignore_errors=True)
+    frozen = Freeze(root, t, owner=owner, since=since)
+    counts = {"github": frozen.github()}
+    repositories = pins(org)
+    about = f"the software of the GitHub organization {owner}"
+    write(root / "store" / "repos.json", repositories)
+    write(root / "store" / "manifest.json", {"org": root.name, "about": about, "snapshotT": t, "sites": {"github": "https://github.com"}, "counts": counts})
+    write(root / "store" / "freeze.json", {"counts": counts, "drops": dict(sorted(frozen.drops.items()))})
+    if problems := store_check.Check(root / "store").run().problems:
+        raise SystemExit("the store has records that break its rules:\n" + "\n".join(problems[:20]))
+    context = root / "context"
+    subprocess.run(["bun", "--no-env-file", "evals/bench/store-to-context.ts", "--store", str(root / "store"), "--out", str(context), "--refs", str(root / "refs.json")], cwd=BACKEND, check=True)
+    ctx_org = f"orgbench-{root.name}"
+    sha = commit_context(context, STACK_GIT / f"{ctx_org}-context.git", t)
+    write(root / "plan.json", {"version": f"orgbench-{root.name}", "cutoff": t, "corpora": [{"id": root.name, "repositories": [{"source": r["fullName"], "sha": r["commit"]} for r in repositories]}]})
+    # The code index is built from this checkout: a new version of codesearch is a new image.
+    codesearch = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=12", "HEAD:apps/codesearch"], check=True, capture_output=True, text=True).stdout.strip()
+    write(root / "twin.json", {
+        "about": about,
+        "plan": str(root / "plan.json"),
+        "context": {"repo": f"local/{ctx_org}-context", "sha": sha, "paths": ["github"]},
+        "store": str(root / "store"),
+        "ctxOrg": ctx_org,
+        "ctxWorkspace": root.name,
+        "workspaceSha": sha,
+        "codesearchPort": free_port(root),
+        "codesearchImage": f"ctxpipe-bench-codesearch:{codesearch}",
+        "where": {
+            "tools": f"{{checkout}} The issues and pull requests of the organization are on GitHub (owner {owner}): use the GitHub MCP tools.",
+            "ctx": "{checkout} The issues, the pull requests and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace}).",
+        },
+        "taskset": {
+            "org": owner,
+            "product": root.name,
+            "sources": "repositories, issues and pull requests",
+            "records": "issue, pull request",
+            "urls": [],
+            "leak": r"#\d{2,}|https?://|github\.com",
+            # The GitHub forms of a citation come from the owner.
+            "citations": [],
+            "publicLogins": True,
+            "oneSplit": True,
+        },
+    })
+    say(f"\n{counts['github']} records at {t}; {sum(frozen.drops.values())} parts from after T left out (store/freeze.json). Next: orgbench org mine")
+
+
+# Tasks
+
+
+def mine_stage(args):
+    root, org = folder(args), load(folder(args), "org.json", "assess")
+    twin = load(root, "twin.json", "freeze")
+    mined, counts = mine(root, root.name, org["owner"], org["repos"], org["since"], org["t"])
+    write(root / "candidates.json", mined)
+    twin["taskset"]["drafts"] = {"T5": args.drafts}
+    write(root / "twin.json", twin)
+    drafts = min(args.drafts, counts["candidates"])
+    e = estimate(org["records"], drafts)
+    say(f"{counts['events']} issues and pull requests of people after T; {counts['withLink']} link a record from before T; {counts['candidates']} have a decision trail.")
+    say(f"{drafts} drafts give about {e['tasks']} tasks. Expected: ${e['tasksUsd']:.2f} to make the tasks, ${e['ingestUsd']:.2f} to ingest, ${e['runUsd']:.2f} to run.")
+    if not counts["candidates"]:
+        say("No decision trail: take more repositories, an earlier T (--t) or an earlier start (--since).")
+        return 1
+    say("Next, with the yes of the user for the cost: orgbench org tasks")
+    return 0
+
+
+def spent(run_folder):
+    """The spend of a run folder."""
+    path = run_folder / "runs.jsonl"
+    return sum(run_cost(run) for run in map(json.loads, path.read_text().splitlines()) if not run.get("cached")) if path.is_file() else 0.0
+
+
+def bench(root, name, arms, trials, cap_usd, *more, env=None):
+    """One run.py of the org in the folder runs/NAME, with `cap_usd` more to spend. Returns its exit code."""
+    out = root / "runs" / name
+    command = [sys.executable, str(RUNNER / "run.py"), "--twin", root.name, "--out", str(out), "--models", "sonnet", "--arms", arms, "--trials", str(trials), "--concurrency", "4", "--cap-usd", f"{spent(out) + cap_usd:.2f}", *more]
+    host = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "OPENROUTER_", "MODEL_PROVIDER_", "CTXPIPE_"))}
+    return subprocess.run(command, env={**host, **model_env(), **(env or {})}, check=False).returncode
+
+
+def gate(root, name):
+    """The report of a run folder; stop when a run has no valid result."""
+    report = analyze(root / "runs" / name, 1.0)
+    if bad := report["invalidRuns"] + report["unresolvedInfraRuns"]:
+        raise SystemExit(f"{len(bad)} runs have no valid result, so there is no report. Read runs/{name}/report.md, fix the cause, and run the stage again: it repeats only these runs.\n" + "\n".join(json.dumps(run) for run in bad[:10]))
+    return report
+
+
+def tasks_stage(args):
+    root = folder(args)
+    load(root, "candidates.json", "mine")
+    steps, start, before = root / "steps", args.cap_usd, spent(root / "runs" / "headroom")
+    steps.mkdir(exist_ok=True)
+    keys = model_env()
+    env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ} | {
+        "MODEL_PROVIDER": "openrouter", "MODEL_PROVIDER_API_KEY": keys["OPENROUTER_API_KEY"], "MODEL_PROVIDER_ALLOWLIST": keys["MODEL_PROVIDER_ALLOWLIST"],
+        "ORGBENCH_SCRUBBER": str(Path(sys.executable).parent / "kingfisher"), **({"ANTHROPIC_API_KEY": keys["ANTHROPIC_API_KEY"]} if "ANTHROPIC_API_KEY" in keys else {}),
+    }
+    context = ("--context", str(root / "context"))
+    left = start
+    for step, inputs in {
+        "draft": ("--candidates", str(root / "candidates.json"), *context),
+        "label": ("--draft", str(steps / "draft.json"), *context),
+        "probe": ("--labeled", str(steps / "label.json")),
+        "build": ("--probed", str(steps / "probe.json"), *context, "--sealed", str(steps / "build")),
+    }.items():
+        # A step that stopped leaves only its part.
+        out, part = (root / "tasks", root / "tasks.part") if step == "build" else (steps / f"{step}.json", steps / f"{step}.part.json")
+        if out.exists():
+            continue
+        say(f"{step} …")
+        if step == "build":
+            shutil.rmtree(part, ignore_errors=True)
+            part.mkdir()
+        code = subprocess.run(["bun", "--no-env-file", "evals/knowledge/cli.ts", "orgbench", step, "--twin", root.name, *inputs, "--out", str(part), "--cap-usd", f"{left:.2f}"], cwd=BACKEND, env=env, check=False).returncode
+        if code != 0:
+            raise SystemExit("the spend cap stopped the step: run the stage again with a new cap" if code == 3 else f"the step {step} failed (exit code {code})")
+        done = read_json(part / "dataset.json" if step == "build" else part)
+        left -= done["spentUsd"][step]
+        part.rename(out)
+        say(f"{step}: {len(done['tasks'])} tasks stay, ${done['spentUsd'][step]:.2f}")
+    # The headroom check: the gold records must beat the checkout alone.
+    if code := bench(root, "headroom", "checkout,oracle", 2, left):
+        raise SystemExit(f"the headroom check stopped (exit code {code}): read the last lines, and run the stage again")
+    delta = gate(root, "headroom")["groups"][0]["pairedCheckout"]["oracle"]["perTask"]
+    for task, value in delta.items():
+        if value < HEADROOM and (root / "tasks" / task).is_dir():
+            (root / "dropped").mkdir(exist_ok=True)
+            (root / "tasks" / task).rename(root / "dropped" / task)
+    kept = sum(value >= HEADROOM for value in delta.values())
+    say(f"\n{kept} of {len(delta)} tasks stay: the gold records beat the code alone by {HEADROOM} or more. Spent ${start - left + spent(root / 'runs' / 'headroom') - before:.2f}.")
+    if not kept:
+        return 1
+    say(f"Expected for the rest: ${estimate(load(root, 'org.json', 'assess')['records'], 0)['ingestUsd'] + kept * 7 * USD['mainRun']:.2f}. Next: orgbench org dry-run")
+    return 0
+
+
+# Run
+
+
+def host_address():
+    """The address of this host that its containers reach: loopback with Docker Desktop, else the Docker bridge (stack.sh)."""
+    docker = lambda *command: subprocess.run(["docker", *command], capture_output=True, text=True, check=True).stdout.strip()
+    if sys.platform != "linux" or docker("info", "--format", "{{.OperatingSystem}}") == "Docker Desktop":
+        return "127.0.0.1"
+    return docker("network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}")
+
+
+def stack(env, *command):
+    """Run stack.sh, and return its last output line."""
+    host = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG") if k in os.environ}
+    done = subprocess.run([str(STACK), *command], env=host | env, stdout=subprocess.PIPE, text=True, check=False)
+    if done.returncode != 0:
+        raise SystemExit(f"stack.sh {' '.join(command)} failed (exit code {done.returncode})")
+    return (done.stdout.strip().splitlines() or [""])[-1]
+
+
+def main_batch(root, trials, cap_usd, *more, up=False):
+    """The arms of the main batch on the bench stack, with the backend of this checkout."""
+    env = {"MODEL_PROVIDER_API_KEY": model_env()["OPENROUTER_API_KEY"], "ORGBENCH_HOST": host_address()}
+    if up:
+        twin = load(root, "twin.json", "freeze")
+        if subprocess.run(["docker", "image", "inspect", twin["codesearchImage"]], capture_output=True, check=False).returncode != 0:
+            say("Build the code index image (some minutes) …")
+            subprocess.run(["docker", "build", "-f", "apps/codesearch/Dockerfile", "-t", twin["codesearchImage"], "."], cwd=REPO, check=True)
+        token = {"ORGBENCH_GITHUB_TOKEN": gh_token()} if load(root, "org.json", "assess")["private"] else {}
+        say("Ingest the records and index the code …")
+        stack(env | token | {"ORGBENCH_HYDRATE_CAP_USD": f"{cap_usd:.2f}"}, "up", root.name)
+    backend = json.loads(stack(env, "backend", "start", str(REPO), "--name", "org", "--port", "3690", "--twin", root.name))
+    try:
+        keys = {"CTXPIPE_API_KEY": stack(env, "keys", root.name), "ORGBENCH_HOST": env["ORGBENCH_HOST"]}
+        return bench(root, "main", "checkout,tools,ctx,oracle", trials, cap_usd, "--mcp-url", backend["mcpUrl"], "--telemetry-env", backend["telemetryEnv"], *more, env=keys)
+    finally:
+        stack(env, "backend", "stop", "--name", "org")
+
+
+def dry_run(args):
+    root = folder(args)
+    if not (root / "tasks").is_dir():
+        raise SystemExit("no tasks: run `orgbench org tasks` first")
+    ids = sorted(path.parent.name for path in (root / "tasks").glob("*/task.toml"))
+    before = spent(root / "runs" / "main")
+    if code := main_batch(root, 1, args.cap_usd, "--tasks", ids[0], up=True):
+        raise SystemExit(f"the dry run stopped (exit code {code}): fix the cause before the full run")
+    arms = gate(root, "main")["groups"][0]["arms"]
+    if arms["ctx"]["mcp"]["tasksWithZeroMcpCalls"] or arms["tools"]["sources"]["tasksWithZeroSourceCalls"]:
+        raise SystemExit("an arm did not call its tools: read runs/main/report.md and the logs before the full run")
+    per_task = sum(arms[arm]["usdPerTask"] * runs for arm, runs in (("checkout", 1), ("tools", 3), ("ctx", 3)))
+    say(f"\nEach arm ran and called its tools. This task cost ${spent(root / 'runs' / 'main') - before:.2f}. The full run has {len(ids)} tasks with 3 trials, about ${per_task * len(ids):.2f}.")
+    say("Next, with the yes of the user for the cost: orgbench org run")
+    return 0
+
+
+def run_stage(args):
+    root = folder(args)
+    if not (root / "runs" / "main" / "runs.jsonl").is_file():
+        raise SystemExit("no dry run: run `orgbench org dry-run` first")
+    if code := main_batch(root, 3, args.cap_usd):
+        raise SystemExit(f"the run stopped (exit code {code}): run the stage again, it continues")
+    gate(root, "main")
+    say(f"\nThe report: {write_html(root / 'runs' / 'main')}")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="orgbench org", description="Run OrgBench on your GitHub org. Read packages/orgbench/YOUR-ORG.md first.")
+    stages = parser.add_subparsers(dest="stage", required=True)
+    for name, (stage, text) in {
+        "assess": (assess, "check this host, choose the repositories and show the cost"),
+        "freeze": (freeze, "pull the issues and pull requests, and keep them as they were at T"),
+        "mine": (mine_stage, "find the questions in the records from after T"),
+        "tasks": (tasks_stage, "make the tasks (paid)"),
+        "dry-run": (dry_run, "ingest the records and run one task (paid)"),
+        "run": (run_stage, "run each task and write the report (paid)"),
+    }.items():
+        command = stages.add_parser(name, help=text, description=text)
+        command.add_argument("--org", required=True, help="the GitHub org (or user)")
+        command.set_defaults(stage=stage)
+        if stage is assess:
+            command.add_argument("--repos", help="comma-separated repositories (default: the five with the most issues and pull requests)")
+            command.add_argument("--t", metavar="DATE", help="the date T (default: six weeks ago)")
+            command.add_argument("--since", metavar="DATE", help="the first creation date of the records (default: 18 months before T)")
+        if stage is mine_stage:
+            command.add_argument("--drafts", type=int, default=100, help="how many trails the drafter reads (default: 100)")
+        if stage in (tasks_stage, dry_run, run_stage):
+            command.add_argument("--cap-usd", type=float, required=True, help="the most that this call can spend")
+    args = parser.parse_args()
+    return args.stage(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

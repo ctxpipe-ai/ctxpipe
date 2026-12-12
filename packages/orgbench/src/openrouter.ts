@@ -12,6 +12,9 @@ import { SetupError } from "./twin.ts"
 /** A Claude call did not use the Anthropic key of the account (BYOK). */
 export class NotByokError extends Error {}
 
+/** A model answered, but not in the schema. */
+export class OutOfSchemaError extends Error {}
+
 /** What the judge reads of the raw answer: the adapter gives no upstream provider. */
 const replySchema = z.object({
   provider: z.string().nullish(),
@@ -88,10 +91,12 @@ export function openRouterJudge(
                   }
                 : { dataCollection: "deny", zdr: true, only: providers },
             },
-        wrapFetch: (next) => async (url, init) => {
-          response = await send(() => next(url, init))
-          return response.clone()
-        },
+        // The fetch type of Bun (the backend) has more than the call.
+        wrapFetch: (next) =>
+          (async (...request: Parameters<typeof fetch>) => {
+            response = await send(() => next(...request))
+            return response.clone()
+          }) as typeof fetch,
         middleware: [
           {
             name: "judge-cost",
@@ -129,10 +134,10 @@ export function openRouterJudge(
     }
     spentUsd += costUsd ?? RESERVE_USD
     // The error of a call can echo the input, so the message leaves it out.
-    if (failed)
-      throw new Error(
-        `${direct ? "Anthropic" : "OpenRouter"} gave no judgment for ${input.model} (${response ? `status ${response.status}` : "no answer"}).`,
-      )
+    if (failed) {
+      const message = `${direct ? "Anthropic" : "OpenRouter"} gave no judgment for ${input.model} (${response ? `status ${response.status}` : "no answer"}).`
+      throw response?.ok ? new OutOfSchemaError(message) : new Error(message)
+    }
     return input.schema.parse(value)
   }
   return {

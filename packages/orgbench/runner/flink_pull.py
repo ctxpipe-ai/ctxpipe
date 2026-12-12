@@ -3,7 +3,8 @@
 Each source goes to `<root>/raw/<source>/` in its own vendor shape, current
 state, with no freeze. Only the freeze step (`flink_freeze.py`) and the task
 miner read `raw/`. Each step resumes: a page or a message that is on disk is
-not fetched again.
+not fetched again. The GitHub steps take any owner: `org.py` pulls the org of
+a user with them.
 
   python flink_pull.py --root ~/.cache/ctxpipe-bench/flink STEP
 
@@ -30,6 +31,7 @@ from pathlib import Path
 USER_AGENT = "ctxpipe-orgbench-mirror/0.1 (benchmark research; public data)"
 SINCE = "2025-03-15"
 JIRA = "https://issues.apache.org/jira"
+OWNER = "apache"
 CONFLUENCE = "https://cwiki.apache.org/confluence"
 PONY = "https://lists.apache.org"
 REPOS = [
@@ -298,12 +300,16 @@ def graphql(token, query, variables):
     return result["data"]
 
 
-def pull_github(raw):
-    """The pull requests (and the GitHub issues, where a repository has them) created since SINCE, as GraphQL pages."""
-    token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
-    for name in REPOS:
+def gh_token():
+    return subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def pull_github(raw, owner=OWNER, repos=REPOS, since=SINCE):
+    """The pull requests (and the GitHub issues, where a repository has them) created since `since`, as GraphQL pages."""
+    token = gh_token()
+    for name in repos:
         for kind, query in (("pulls", PR_QUERY), ("issues", ISSUE_QUERY)):
-            out = raw / "github" / "apache" / name / kind
+            out = raw / "github" / owner / name / kind
             done = out / "done.json"
             if done.exists():
                 continue
@@ -313,11 +319,11 @@ def pull_github(raw):
                 if page_file.exists():
                     page = json.loads(page_file.read_text())
                 else:
-                    page = graphql(token, query, {"owner": "apache", "name": name, "after": after})["repository"][("pullRequests" if kind == "pulls" else "issues")]
+                    page = graphql(token, query, {"owner": owner, "name": name, "after": after})["repository"][("pullRequests" if kind == "pulls" else "issues")]
                     write(page_file, page)
                 nodes = page["nodes"]
                 print(f"github {name} {kind} page {index}: {len(nodes)} (oldest {nodes[-1]['createdAt'] if nodes else '-'})", file=sys.stderr)
-                if not page["pageInfo"]["hasNextPage"] or not nodes or nodes[-1]["createdAt"][:10] < SINCE:
+                if not page["pageInfo"]["hasNextPage"] or not nodes or nodes[-1]["createdAt"][:10] < since:
                     break
                 after, index = page["pageInfo"]["endCursor"], index + 1
             write(done, {"pages": index + 1})
@@ -344,14 +350,14 @@ EVENT_FIELDS = ISSUE_EVENT_FIELDS + """
 """
 
 
-def github_nodes(raw):
+def github_nodes(raw, owner=OWNER, since=SINCE):
     """Each pull request and issue of the GraphQL pages that was created since
-    SINCE. The last page of a list also holds older items: they are left out."""
-    for folder in sorted((raw / "github" / "apache").glob("*")):
+    `since`. The last page of a list also holds older items: they are left out."""
+    for folder in sorted((raw / "github" / owner).glob("*")):
         for kind in ("pulls", "issues"):
             for page in sorted((folder / kind).glob("[0-9]*.json")):
                 for node in json.loads(page.read_text())["nodes"]:
-                    if node["createdAt"][:10] >= SINCE:
+                    if node["createdAt"][:10] >= since:
                         yield folder.name, kind, node
 
 
@@ -379,20 +385,20 @@ def rest_list(token, path):
         page += 1
 
 
-def pull_github_extra(raw, snapshot_t):
+def pull_github_extra(raw, snapshot_t, owner=OWNER, since=SINCE):
     """For each item made before T: the full REST lists when GraphQL cut one, and the timeline events after T when it changed after T."""
-    token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
+    token = gh_token()
     changed = []
-    for repo, kind, node in github_nodes(raw):
+    for repo, kind, node in github_nodes(raw, owner, since):
         if node["createdAt"] > snapshot_t:
             continue
-        base = raw / "github" / "apache" / repo
+        base = raw / "github" / owner / repo
         if truncated(node) and not (base / "extra" / f"{node['number']}.json").exists():
-            extra = {"comments": rest_list(token, f"/repos/apache/{repo}/issues/{node['number']}/comments")}
+            extra = {"comments": rest_list(token, f"/repos/{owner}/{repo}/issues/{node['number']}/comments")}
             if kind == "pulls":
-                extra["reviews"] = rest_list(token, f"/repos/apache/{repo}/pulls/{node['number']}/reviews")
-                extra["review_comments"] = rest_list(token, f"/repos/apache/{repo}/pulls/{node['number']}/comments")
-                extra["files"] = rest_list(token, f"/repos/apache/{repo}/pulls/{node['number']}/files")
+                extra["reviews"] = rest_list(token, f"/repos/{owner}/{repo}/pulls/{node['number']}/reviews")
+                extra["review_comments"] = rest_list(token, f"/repos/{owner}/{repo}/pulls/{node['number']}/comments")
+                extra["files"] = rest_list(token, f"/repos/{owner}/{repo}/pulls/{node['number']}/files")
             write(base / "extra" / f"{node['number']}.json", extra)
             print(f"github extra {repo}#{node['number']}", file=sys.stderr)
         if node["updatedAt"] > snapshot_t and not (base / "timeline" / f"{node['number']}.json").exists():
@@ -408,7 +414,7 @@ def pull_github_extra(raw, snapshot_t):
                 after = graphql(token, more, {"id": node["id"], "after": timeline["after"]["pageInfo"]["endCursor"]})["node"]["after"]
                 timeline["after"]["nodes"].extend(after["nodes"])
                 timeline["after"]["pageInfo"] = after["pageInfo"]
-            write(raw / "github" / "apache" / repo / "timeline" / f"{node['number']}.json", timeline)
+            write(raw / "github" / owner / repo / "timeline" / f"{node['number']}.json", timeline)
         print(f"github timeline {start + len(batch)}/{len(changed)}", file=sys.stderr)
 
 

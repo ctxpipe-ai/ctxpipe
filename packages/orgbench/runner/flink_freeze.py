@@ -34,7 +34,7 @@ import re
 import shutil
 from pathlib import Path
 
-from flink_pull import github_nodes, is_automatic
+from flink_pull import OWNER, SINCE, github_nodes, is_automatic
 from store_check import when
 
 SITES = {
@@ -62,7 +62,8 @@ def write(path, value):
 
 
 class Freeze:
-    def __init__(self, root, snapshot_t, jira_since):
+    def __init__(self, root, snapshot_t, jira_since=None, owner=OWNER, since=SINCE):
+        self.owner, self.since = owner, since
         self.raw = root / "raw"
         self.store = root / "store"
         self.t_text = snapshot_t
@@ -286,7 +287,7 @@ class Freeze:
         reviewers = [r["requestedReviewer"]["login"] for r in (node.get("reviewRequests") or {}).get("nodes", []) if (r.get("requestedReviewer") or {}).get("login")]
         if timeline is None and not self.before(node["updatedAt"]):
             # The state at T of an item that changed after T needs its timeline.
-            raise SystemExit(f"{node['url']} changed after T and has no timeline: run `flink_pull.py github-extra` first.")
+            raise SystemExit(f"{node['url']} changed after T and has no timeline: pull its timeline first (the step github-extra).")
         nodes = ((timeline or {}).get("after") or {}).get("nodes", [])
         events = sorted(
             (e for e in nodes if e.get("createdAt") and not self.before(e["createdAt"])),
@@ -354,14 +355,14 @@ class Freeze:
     def github(self):
         count = 0
         # Each item made at or before T is in the store, so these are its URLs.
-        self.github_kept = {node["url"] for _, _, node in github_nodes(self.raw) if self.before(node["createdAt"])}
+        self.github_kept = {node["url"] for _, _, node in github_nodes(self.raw, self.owner, self.since) if self.before(node["createdAt"])}
         status_names = {"ADDED": "added", "DELETED": "removed", "RENAMED": "renamed", "COPIED": "copied", "CHANGED": "changed"}
-        for repo, kind, node in github_nodes(self.raw):
+        for repo, kind, node in github_nodes(self.raw, self.owner, self.since):
             if not self.before(node["createdAt"]):
                 self.drops["github: item after T"] += 1
                 continue
             pull = kind == "pulls"
-            base = self.raw / "github" / "apache" / repo
+            base = self.raw / "github" / self.owner / repo
             extra_file, timeline_file = base / "extra" / f"{node['number']}.json", base / "timeline" / f"{node['number']}.json"
             extra = json.loads(extra_file.read_text()) if extra_file.exists() else None
             timeline = json.loads(timeline_file.read_text()) if timeline_file.exists() else None
@@ -453,7 +454,7 @@ class Freeze:
                 record["review_comments"] = review_comments
             elif state["closed"]:
                 record["ctxpipe"]["closedBy"] = [n["url"] for n in node["closedByPullRequestsReferences"]["nodes"] if n["url"] in self.github_kept]
-            write(self.store / "github" / "apache" / repo / f"{node['number']}.json", record)
+            write(self.store / "github" / self.owner / repo / f"{node['number']}.json", record)
             self.github_jira_keys.update(JIRA_KEY.findall(json.dumps(record, ensure_ascii=False)))
             count += 1
         return count

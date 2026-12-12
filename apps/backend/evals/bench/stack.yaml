@@ -1,7 +1,8 @@
 # The bench stack of OrgBench (CTX-1665): the stores of the CTX arm on this
 # host, for the backend of a checkout (`stack.sh`). It is a Compose project of
 # its own (`ctxpipe-bench`), with its own ports, beside `pnpm dev:infra` and
-# the stacks of other agents. Each port listens on 127.0.0.1 only. The data
+# the stacks of other agents. Each port listens only on ORGBENCH_HOST
+# (127.0.0.1, or the Docker bridge of a Linux Docker engine). The data
 # stays in named volumes, so the hydrated twin stays for the next run.
 #
 # Each service is in the profile bench (or hydrate), which stack.sh starts.
@@ -14,11 +15,11 @@ name: ctxpipe-bench
 
 services:
   # The stores of the root Compose file, with their pins: here with ports on
-  # 127.0.0.1 and volumes of their own.
+  # ORGBENCH_HOST and volumes of their own.
   postgres:
     extends: { file: ../../../../docker-compose.yml, service: postgres }
     profiles: [bench]
-    ports: !override ["127.0.0.1:5660:5432"]
+    ports: !override ["${ORGBENCH_HOST:-127.0.0.1}:5660:5432"]
     volumes:
       - postgres:/var/lib/postgresql/data
 
@@ -27,7 +28,7 @@ services:
     profiles: [bench]
     # No password file: the admin password is the ctxpipe of host dev.
     depends_on: !reset {}
-    ports: !override ["127.0.0.1:8660:8123"]
+    ports: !override ["${ORGBENCH_HOST:-127.0.0.1}:8660:8123"]
     volumes: !override
       - clickhouse:/var/lib/clickhouse
       - ../../src/knowledge-store/clickhouse-storage.xml:/etc/clickhouse-server/config.d/storage.xml:ro
@@ -50,7 +51,7 @@ services:
       GIT_CONFIG_VALUE_0: "true"
       GIT_CONFIG_KEY_1: safe.directory
       GIT_CONFIG_VALUE_1: "*"
-    ports: ["127.0.0.1:9660:80"]
+    ports: ["${ORGBENCH_HOST:-127.0.0.1}:9660:80"]
     volumes:
       - ${ORGBENCH_STACK_GIT:?}:/git:ro
     configs:
@@ -63,7 +64,9 @@ services:
   otel:
     extends: { file: ../../../../docker-compose.yml, service: otel-collector }
     profiles: [bench]
-    ports: !override ["127.0.0.1:4360:4318"]
+    # The files belong to the user of the host, who reads them (record.py).
+    user: ${ORGBENCH_USER:?}
+    ports: !override ["${ORGBENCH_HOST:-127.0.0.1}:4360:4318"]
     volumes: !override
       - ${ORGBENCH_STACK_OTEL:?}:/otel
     configs:
@@ -89,7 +92,7 @@ services:
       OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local-bench
     depends_on: !override
       postgres: { condition: service_healthy }
-    ports: !override ["127.0.0.1:7660:3001"]
+    ports: !override ["${ORGBENCH_HOST:-127.0.0.1}:7660:3001"]
     volumes: !override
       - zoekt-index:/data/zoekt-index
       - repo-cache:/data/repo-cache
@@ -118,7 +121,7 @@ services:
       OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://host.docker.internal:4360/v1/logs
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on: !reset {}
-    ports: !override ["127.0.0.1:${ORGBENCH_TWIN_CODESEARCH_PORT:-0}:3001"]
+    ports: !override ["${ORGBENCH_HOST:-127.0.0.1}:${ORGBENCH_TWIN_CODESEARCH_PORT:-0}:3001"]
     # One data volume on /data, as in production and the root
     # docker-compose.yml: the checkout sandbox of ADR-079 removes and makes
     # the folders below /data, and it cannot remove a mount point.

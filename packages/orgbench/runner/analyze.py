@@ -36,6 +36,7 @@ import random
 import statistics
 from pathlib import Path
 
+import corpus
 from record import process_facts, run_cost, run_key, task_config, transcript
 
 BASELINE = "b1plus"
@@ -86,6 +87,11 @@ def bootstrap_ci(values, rounds=10000, seed=0):
     rng = random.Random(seed)
     means = sorted(statistics.fmean(rng.choices(values, k=len(values))) for _ in range(rounds))
     return [round(means[int(0.025 * rounds)], 4), round(means[int(0.975 * rounds) - 1], 4)]
+
+
+def smallest_effect(values):
+    """The smallest true difference that a set of paired differences finds with 80% power, at the 5% level of a two-sided test."""
+    return round(2.8 * statistics.stdev(values) / len(values) ** 0.5, 4) if len(values) > 1 else None
 
 
 def mean(values):
@@ -372,7 +378,7 @@ def paired(runs_by_arm, arm, tasks_meta, baseline=BASELINE):
             groups[str(tasks_meta[t].get(key))].append(d)
         strata[name] = {g: {"tasks": len(v), "delta": mean(v)} for g, v in sorted(groups.items())}
     values = list(deltas.values())
-    return {"tasks": len(values), "delta": mean(values), "ci95": bootstrap_ci(values), "perTask": deltas, "strata": strata}
+    return {"tasks": len(values), "delta": mean(values), "ci95": bootstrap_ci(values), "smallestEffect": smallest_effect(values), "perTask": deltas, "strata": strata}
 
 
 def group(runs, *keys):
@@ -421,7 +427,7 @@ def analyze(folder, pass_at, l0_wins=()):
         "mcpUrl": invocation["mcpUrl"],
         "builds": invocation.get("builds"),
         # The snapshot of the baseline arms; each CTX run names the snapshot it read (`served`).
-        "contextSha": config["twins"][invocation["twin"]]["context"]["sha"],
+        "contextSha": corpus.load_twin(invocation["twin"])["context"]["sha"],
         "passAt": pass_at,
         "spendUsd": round(sum(run_cost(r) for r in records if not r.get("cached")), 4),
         "infraRetries": sum(r["errorClass"] == "infra" for r in records),
@@ -511,7 +517,7 @@ def markdown(report):
         lines.append("")
         for baseline, pairs in ((TOOLS, g.get("pairedTools", {})), (CHECKOUT, g.get("pairedCheckout", {})), (BASELINE, g["paired"])):
             for arm, p in pairs.items():
-                lines.append(f"**{arm} − {baseline}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}.")
+                lines.append(f"**{arm} − {baseline}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}. Smallest difference that this count of tasks finds (80% power): {p['smallestEffect']}.")
                 for name, strata in p.get("strata", {}).items():
                     lines.append(f"- {name}: " + ", ".join(f"{k} {v['delta']} (n={v['tasks']})" for k, v in strata.items()))
                 lines.append("")

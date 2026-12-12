@@ -20,6 +20,9 @@ services:
     # An explicit network: Harbor then does not put the proxy behind the
     # egress sidecar, and the proxy can reach the MCP server.
     networks: [default]
+    # The MCP server of the bench stack is on the host. Docker Desktop knows
+    # this name; a Linux Docker engine needs the entry.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     command: ["python", "-u", "/proxy.py"]
     environment:
       PROXY_UPSTREAM: ${MCP_PROXY_UPSTREAM:?}
