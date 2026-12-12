@@ -43,7 +43,7 @@ The agent follows [YOUR-ORG.md](YOUR-ORG.md). It takes the issues and pull reque
 
 - It runs on your host, in Docker, on macOS or Linux. You need no ctxpipe account. Your model keys pay for it: about $15 for a trial with 9 tasks, and about $65 for 45 tasks.
 - The records and parts of the code go to the model providers. [YOUR-ORG.md](YOUR-ORG.md#2-assess-free) names them. Nothing goes to us.
-- The sources are the code, the issues and the pull requests of one GitHub org, and optionally Jira projects and Confluence spaces of one Atlassian Cloud site. Support for Jira and Confluence Cloud is new: it has passed the free stages only, on a public org. No paid stage has used it yet.
+- The sources are the code, the issues and the pull requests of one GitHub org, and optionally Jira projects and Confluence spaces of one Atlassian Cloud site. Support for Jira and Confluence Cloud is new: a dry run passed on a public org, and its agent read Jira. No run has read Confluence yet, and there is no full run yet.
 
 ## Run it
 

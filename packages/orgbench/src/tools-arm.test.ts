@@ -765,7 +765,13 @@ print(json.dumps({arm: {
       [
         record("tools", "task-0", 0.2, {
           mcpCalls: 4,
-          sources: { github: { "search/issues": 2 }, zulip: { messages: 3 } },
+          sources: {
+            github: { "search/issues": 2 },
+            zulip: { messages: 3 },
+            jira: { "rest/api/{n}/issue": 2, "rest/api/{n}/search": 1 },
+            confluence: {},
+            statuses: { 200: 8 },
+          },
         }),
         record("tools", "task-1", 0.4, {
           sources: { github: {}, zulip: { messages: 1 } },
@@ -785,11 +791,13 @@ print(json.dumps({arm: {
     expect(group.pairedTools.b1plus).toMatchObject({ tasks: 3, delta: 0.3 })
     expect(group.paired.tools).toMatchObject({ tasks: 3, delta: -0.3 })
     expect(group.arms.tools.sources).toEqual({
-      githubMcpCalls: 4,
-      zulipRequests: 4,
+      mcpCalls: 4,
       tasksWithZeroSourceCalls: 1,
-      githubRoutes: { "search/issues": 2 },
-      zulipRoutes: { messages: 4 },
+      requests: {
+        github: { "search/issues": 2 },
+        jira: { "rest/api/{n}/issue": 2, "rest/api/{n}/search": 1 },
+        zulip: { messages: 4 },
+      },
     })
     expect(group.arms.tools.failureClasses).toMatchObject({
       "tool not used": 1,
@@ -798,6 +806,7 @@ print(json.dumps({arm: {
     expect(markdown).toContain(
       "**b1plus − tools:** mean delta 0.3 over 3 tasks",
     )
+    expect(markdown).toContain("; jira 3 {")
   })
 })
 

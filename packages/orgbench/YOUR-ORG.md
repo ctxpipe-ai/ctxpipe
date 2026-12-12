@@ -78,7 +78,7 @@ Show the table of repositories to the user, and choose these together:
 - `--repos a,b,c`: the repositories of one product, or of teams that work together. A good question needs records that link each other.
 - `--t 2026-09-01`: the date T. The default is 12 weeks ago. An earlier T gives more questions.
 - `--since 2025-05-01`: the first date of the records. The default is 18 months before T.
-- `--atlassian https://NAME.atlassian.net --jira KEY,KEY --confluence SPACE,SPACE`: the Jira projects and the Confluence spaces of the same teams, by their keys. You can leave out `--jira` or `--confluence`. Take them when the team works with them: without them, the `tools` arm has less than the team has. This support is new: it has passed the free stages only (`assess`, `freeze` and `mine`), on a public org, and no paid stage has used it yet. Tell the user this before they choose it.
+- `--atlassian https://NAME.atlassian.net --jira KEY,KEY --confluence SPACE,SPACE`: the Jira projects and the Confluence spaces of the same teams, by their keys. You can leave out `--jira` or `--confluence`. Take them when the team works with them: without them, the `tools` arm has less than the team has. This support is new: `tasks` and a dry run passed on a public org, and the agent of `tools` read Jira. No run has read Confluence yet, and there is no full run yet. Tell the user this before they choose it.
 
 Tell the user this before the next step:
 
