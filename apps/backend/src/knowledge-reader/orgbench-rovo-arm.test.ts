@@ -305,6 +305,19 @@ print(json.dumps([rovo_load.visible("\\x08Parquet file system format support fil
     expect(result).toEqual([true, false])
   })
 
+  it("knows the hour that the CSV import moves at the end of daylight saving", () => {
+    // Melbourne, 7 April 2024: 02:44 comes twice. The import reads the
+    // first one (15:44 UTC, daylight saving) as the second one (16:44 UTC).
+    const shifts = JSON.parse(
+      python(
+        `import rovo_load, zoneinfo
+zone = zoneinfo.ZoneInfo("Australia/Melbourne")
+print(json.dumps([rovo_load.import_shift(t, zone) for t in ("2024-04-06T15:44:54.000+0000", "2024-04-06T16:44:54.000+0000", "2024-05-06T15:44:54.000+0000", "2024-10-05T16:30:00.000+0000")]))`,
+      ),
+    )
+    expect(shifts).toEqual([3600, 0, 0, 0])
+  })
+
   it("puts each page under its parent, with its authors and times as text, and its links and Jira macros on the site", () => {
     const store = smallStore()
     const result = JSON.parse(

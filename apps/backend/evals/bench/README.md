@@ -388,6 +388,7 @@ python3 rovo_load.py probe       # the tools of the server; two writes are refus
   - Epic Link and Epic Name are not loaded: no issue of the Flink store has a value (`epicFields`).
   - A page has the creation time of the load.
   - "Now" of the site is the real date, not T, so a relative date in JQL counts from today.
+  - The CSV file gives local times with no offset. At the end of daylight saving, one hour comes twice, and the import reads a time in it as the second one. Thus the import moves such a time by one hour: 1 creation time and 1 comment time of the Flink store. `jira-after` allows that shift and counts the issues (`repeatedHourIssues` in `site.json`).
   - Other content of the site is search noise (`otherContent` of `site.json`).
   - A write gets the error text of the proxy ("This bench does not run the tool"), not the "Insufficient scopes" of the server.
   - The agent cannot read the account of the token (`atlassianUserInfo`), and it sees no person of the site: who wrote a comment or a page on the site is "a user of the site". The agent of a Cloud team sees them. The Apache authors stay, because the load puts them in the text.
