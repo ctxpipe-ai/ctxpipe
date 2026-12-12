@@ -425,6 +425,7 @@ function captureQuality(args) {
       ]),
     )
     // A personal candidate is only in the private inbox (ADR-024).
+    // The path follows `privateInbox` in packages/cli/src/memory/judge.ts.
     const inbox = join(
       homedir(),
       ".cache/ctxpipe/capture",

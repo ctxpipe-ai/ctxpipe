@@ -484,9 +484,9 @@ describe("memory/judge capture events", () => {
     expect(
       observeUnderHost(t, { ...payload, prompt: "Fix the build." }).judge,
     ).toBe(true)
-    // The prompt on the cues has an event too.
+    // The prompt on the cues has no event.
     expect(JSON.parse(readFileSync(files.state, "utf8"))).toMatchObject({
-      judged: 2,
+      judged: 1,
       task: "Fix the build.",
     })
     writeFileSync(
@@ -544,12 +544,13 @@ describe("memory/judge capture events", () => {
     )
     expect(existsSync(old.events)).toBe(false)
     expect(existsSync(gone.events)).toBe(false)
+    // The prompt on the cues writes no event of its own.
     expect(
       existsSync(sessionFiles({ sessionId: "s-21", cwd: t.repo }).events),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it("writes a marker for a skipped prompt and the event of a prompt that goes to the cues", () => {
+  it("writes no event for a skipped prompt or a prompt that goes to the cues", () => {
     const t = setup()
     const payload = { session_id: "s-22", cwd: t.repo }
     observeUnderHost(t, { ...payload, prompt: '{"build":"failed"}' })
@@ -561,40 +562,33 @@ describe("memory/judge capture events", () => {
       undefined,
       "other-agent",
     )
-    expect(events(t, "s-22")).toEqual([
-      { session: "s-22", host: "claude", skipped: true },
-      { session: "s-22", host: "claude", skipped: true },
-      {
-        session: "s-22",
-        host: "claude",
-        text: "We never deploy on Fridays.",
-        reply: "",
-        task: "We never deploy on Fridays.",
-      },
-    ])
+    expect(
+      existsSync(sessionFiles({ sessionId: "s-22", cwd: t.repo }).events),
+    ).toBe(false)
   })
 
   it("records a prompt once when two copies of the hook run for it", () => {
     const t = setup()
     const payload = { session_id: "s-24", cwd: t.repo }
-    const first = { ...payload, prompt: "Fix the build.", prompt_id: "p-1" }
+    const first = { ...payload, prompt: "Fix the build.", turn_id: "p-1" }
     expect(observeUnderHost(t, first).judge).toBe(true)
     // The copy of the user config: no second event and no second judge.
     expect(observeUnderHost(t, first).judge).toBe(false)
+    // A message that steers the running turn has the same turn id.
+    const steer = { ...first, prompt: "No, never touch the lockfile." }
+    expect(observeUnderHost(t, steer).judge).toBe(true)
     // A payload with no prompt id: the same text within a minute.
-    const other = {
-      ...payload,
-      prompt: "We never deploy on Fridays.",
-    }
-    for (let i = 0; i < 2; i += 1)
-      observeUnderHost(t, other, [], undefined, "other-agent")
+    const other = { ...payload, prompt: "We never deploy on Fridays." }
+    expect(observeUnderHost(t, other).judge).toBe(true)
+    expect(observeUnderHost(t, other).judge).toBe(false)
     expect(events(t, "s-24").map((e) => e.text)).toEqual([
       "Fix the build.",
+      "No, never touch the lockfile.",
       "We never deploy on Fridays.",
     ])
     // The next prompt with the same text is a new prompt.
-    observeUnderHost(t, { ...first, prompt_id: "p-2" })
-    expect(events(t, "s-24")).toHaveLength(3)
+    observeUnderHost(t, { ...first, turn_id: "p-2" })
+    expect(events(t, "s-24")).toHaveLength(4)
   })
 
   it("stops a running judge when a later prompt of the session goes to the cues", () => {
@@ -765,7 +759,7 @@ describe("memory/judge capture events", () => {
       "the Claude Code session sets apiKeyHelper, so it can bill tokens, not the subscription",
     )
     writeFileSync(join(t.config, "settings.json"), line({ env: { FOO: "1" } }))
-    // A login with no account.
+    // Clear the project settings file.
     writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
     // A prompt that goes to the judge again clears the reason of its session.
     const count = judgeCueReasons(t.repo).length
@@ -904,7 +898,7 @@ describe("memory/judge run", () => {
     expect(judgeFailures(t.repo)).toEqual([])
   })
 
-  it("sends no marker and no line that is not an event to the model, and counts them as judged", async () => {
+  it("sends no line that is not an event to the model, and counts it as judged", async () => {
     const t = setup()
     const files = writeEvents(t, "s-23", ["Fix the build.", "Merge it."])
     const [first, second] = readFileSync(files.events, "utf8")
@@ -913,7 +907,7 @@ describe("memory/judge run", () => {
     writeFileSync(
       files.events,
       [
-        line({ session: "s-23", host: "claude", skipped: true }),
+        line({ session: "s-23", host: "claude" }),
         first,
         line({ session: "s-23", host: "claude", text: 7 }),
         second,

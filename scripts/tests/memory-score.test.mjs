@@ -246,6 +246,7 @@ test("takes the personal candidates only from the private inbox of the person", 
       { candidateId: "f1", kind: "personal", excerpt: "B", createdAt: at(4) },
     ]),
   )
+  // The path follows `privateInbox` in packages/cli/src/memory/judge.ts.
   const inbox = join(
     home,
     ".cache/ctxpipe/capture",
