@@ -14,12 +14,14 @@
  *    broker raises an alarm. On exit code 4 the runner got no config. Then a
  *    start marker that is there is one that the run did not put: the run
  *    fails, and the broker raises the same alarm. It reads the output only
- *    on exit code 0, with the strict readers.
+ *    on exit code 0: the Zoekt shards only from their own object, which the
+ *    runner puts before any job with a single-use URL, and the SCIP indexes
+ *    and the report with the strict readers.
  * 6. It deletes each object of the run.
  */
 import { randomBytes } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Readable } from "node:stream"
@@ -87,6 +89,7 @@ function runKeys(runId: string) {
     config: `${runId}/config.json`,
     tarball: `${runId}/checkout.tar`,
     startMarker: `${runId}/start`,
+    zoekt: `${runId}/zoekt.tar`,
     shards: `${runId}/shards.tar`,
     report: `${runId}/report.json`,
   }
@@ -96,8 +99,9 @@ function runKeys(runId: string) {
  * The presigned URLs of a run, from `s3Client()` (no checksum in a PUT URL:
  * the checksum would be the one of an empty body). Each URL is for one
  * object of the run, and each URL in the config object ends at the run
- * deadline. The PUT of the start marker signs `If-None-Match: *`, so S3
- * refuses it without that header, and the second PUT gives 412. The GET URL
+ * deadline. The PUTs of the start marker and of the Zoekt shards sign
+ * `If-None-Match: *`, so S3 refuses each without that header, and the second
+ * PUT gives 412. The GET URL
  * of the config object ends after 5 minutes (a cold start takes about
  * 129 s), or at the deadline when that is earlier.
  */
@@ -148,6 +152,17 @@ export async function presignRunUrls(input: {
         ),
       },
       outputs: {
+        zoekt: {
+          putUrl: await sign(
+            new PutObjectCommand({
+              Bucket,
+              Key: keys.zoekt,
+              IfNoneMatch: "*",
+            }),
+            expiresIn,
+            new Set(["if-none-match"]),
+          ),
+        },
         shards: {
           putUrl: await sign(
             new PutObjectCommand({ Bucket, Key: keys.shards }),
@@ -326,11 +341,38 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
       await objectBody(s3, Bucket, keys.report),
       runId,
     )
-    const files = await readShardTarball({
-      source: await objectBody(s3, Bucket, keys.shards),
-      targetDir: input.outputDir,
-      zoekt: input.zoekt,
-    })
+    // The broker installs shards only from the Zoekt object: zoekt-index ran
+    // before any job of the run, and the object takes one PUT (ADR-081). The
+    // run puts it only when zoekt-index gave shards; on another outcome the
+    // Zoekt phase fails on the report.
+    const zoektIndexed = report.indexers.some(
+      (entry) => entry.indexer === "zoekt" && entry.outcome === "indexed",
+    )
+    await mkdir(input.outputDir, { mode: 0o700 })
+    let files: ShardTarballFiles
+    try {
+      const zoektFiles = zoektIndexed
+        ? await readShardTarball({
+            kind: "zoekt",
+            source: await objectBody(s3, Bucket, keys.zoekt),
+            targetDir: join(input.outputDir, "zoekt"),
+            zoekt: input.zoekt,
+          })
+        : undefined
+      const scipFiles = await readShardTarball({
+        kind: "scip",
+        source: await objectBody(s3, Bucket, keys.shards),
+        targetDir: join(input.outputDir, "scip"),
+        zoekt: input.zoekt,
+      })
+      files = {
+        zoektShards: zoektFiles?.zoektShards ?? [],
+        scip: scipFiles.scip,
+      }
+    } catch (error) {
+      await rm(input.outputDir, { recursive: true, force: true })
+      throw error
+    }
     emitRunReport(report, endedAt.getTime(), taskStart)
     return { status: "done", runId, report, files }
   } finally {

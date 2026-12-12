@@ -18,17 +18,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import {
   tar,
   withBrokenSection,
-  withCutPostings,
-  withDocumentLists,
   withInflatedCount,
-  withInflatedListCounts,
-  withSection,
   zoektShard,
 } from "../../test/indexSandboxFixtures.js"
-import {
-  checkDocumentLists,
-  checkStagedShards,
-} from "../zoekt/shardMetadata.js"
+import { checkStagedShards } from "../zoekt/shardMetadata.js"
 import { zoektShardFilePrefix } from "../zoekt/shardPrefix.js"
 import { shardTarballEntry } from "./contract.js"
 import { OutputRefusedError, readShardTarball } from "./runOutputs.js"
@@ -169,21 +162,12 @@ async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean) {
   }
 }
 
-/**
- * The real zoekt-webserver, as start.sh starts it, on one index folder. An
- * address-space limit makes an allocation that is too large fail at once.
- */
-async function webserver(index: string, addressSpaceKib = "unlimited") {
+/** The real zoekt-webserver, as start.sh starts it, on one index folder. */
+async function webserver(index: string) {
   const port = await freePort()
   const child: ChildProcess = spawn(
-    "sh",
-    [
-      "-c",
-      'ulimit -v "$0" && exec zoekt-webserver -index "$1" -rpc -listen "$2"',
-      addressSpaceKib,
-      index,
-      `127.0.0.1:${port}`,
-    ],
+    "zoekt-webserver",
+    ["-index", index, "-rpc", "-listen", `127.0.0.1:${port}`],
     { stdio: "ignore" },
   )
   const exited = new Promise<number | null>((resolve) =>
@@ -198,6 +182,7 @@ const shardName = (repo: typeof orgA, n = 0) =>
 /** The code with which the broker refuses a run that returns `shards`. */
 async function refusal(name: string, shards: Buffer[]): Promise<unknown> {
   const error = await readShardTarball({
+    kind: "zoekt",
     source: (async function* () {
       yield tar(
         shards.map((data, n) => ({ name: shardTarballEntry.zoekt(n), data })),
@@ -241,6 +226,7 @@ describe("the load test of the shards of a run", () => {
         // The broker refuses the run of organization B: nothing goes into
         // the served folder.
         const error = await readShardTarball({
+          kind: "zoekt",
           source: (async function* () {
             yield tar([{ name: shardTarballEntry.zoekt(0), data: hostile }])
           })(),
@@ -335,170 +321,6 @@ describe("the load test of the shards of a run", () => {
       ).toBe("ok")
       expect(await shardsLoad(many, join(root, "load-many-files"))).toBe("ok")
       expect(await shardsLoad(large, join(root, "load-large-run"))).toBe("ok")
-      // The strict read of the lists of each document passes them too.
-      for (const shard of [...large, ...many])
-        await expect(checkDocumentLists(shard)).resolves.toBeUndefined()
-    },
-  )
-
-  it(
-    "refuses a shard whose document lists zoekt decodes only at query time, which zoekt-webserver does not survive, and the search of another organization still answers",
-    { timeout: 180_000 },
-    async () => {
-      // Each newline list states 2^31 values: the load does not read them.
-      const inflated = withInflatedListCounts(honestB, "newlines", 2 ** 31)
-      const staged = join(root, "staged-lists")
-      await mkdir(staged)
-      await writeFile(join(staged, shardName(orgB)), inflated)
-      await expect(checkStagedShards(staged, orgB)).resolves.toBeUndefined()
-      expect(
-        await shardsLoad(
-          [join(staged, shardName(orgB))],
-          join(root, "load-lists"),
-        ),
-      ).toBe("ok")
-
-      const served = join(root, "served-lists")
-      await mkdir(served)
-      await writeFile(join(served, shardName(orgA)), honest)
-      // 4 GiB of address space: an allocation of 8 GiB fails at once.
-      const server = await webserver(served, String(4 * 1024 * 1024))
-      try {
-        await until(
-          () => search(server.port, "alphamarker"),
-          (found) => found.length === 40,
-        )
-        // The broker refuses the run: nothing goes into the served folder.
-        expect(await refusal("run-lists", [inflated])).toBe("zoekt_load")
-        expect(await search(server.port, "alphamarker")).toHaveLength(40)
-
-        // The control: the shard in the served folder loads, and a query
-        // that matches its documents stops zoekt-webserver.
-        await copyFile(
-          join(staged, shardName(orgB)),
-          join(served, shardName(orgB)),
-        )
-        // Until zoekt-webserver loads the shard, the query finds nothing.
-        const end = Date.now() + 60_000
-        let code: number | null | "alive" = "alive"
-        server.exited.then((exit) => {
-          code = exit
-        })
-        while (code === "alive" && Date.now() < end) {
-          await search(server.port, "betamarker").catch(() => undefined)
-          await new Promise((resolve) => setTimeout(resolve, 200))
-        }
-        expect(code).not.toBe("alive")
-        expect(code).not.toBe(0)
-      } finally {
-        server.child.kill("SIGKILL")
-      }
-    },
-  )
-
-  it(
-    "refuses a document list with a varint that does not end, and one whose count is not its length",
-    { timeout: 60_000 },
-    async () => {
-      for (const tag of ["newlines", "fileSections"] as const)
-        for (const [name, shard] of [
-          [
-            "cut",
-            withDocumentLists(honestB, tag, (list) =>
-              Buffer.concat([list, Buffer.from([0x80])]),
-            ),
-          ],
-          ["count", withInflatedListCounts(honestB, tag, 1000)],
-        ] as const) {
-          const file = join(root, `lists-${tag}-${name}.zoekt`)
-          await writeFile(file, shard)
-          await expect(
-            checkDocumentLists(file),
-            `${tag} ${name}`,
-          ).rejects.toThrow()
-        }
-      const file = join(root, "lists-honest.zoekt")
-      await writeFile(file, honestB)
-      await expect(checkDocumentLists(file)).resolves.toBeUndefined()
-    },
-  )
-
-  it(
-    "refuses a document above the file limit of zoekt-index and a name above the path limit of Linux, and passes a document at the limit",
-    { timeout: 120_000 },
-    async () => {
-      // 2 MiB, the default file limit of zoekt-index, which the runner keeps.
-      const atLimit = await zoektShard(join(root, "at-limit"), orgB, {
-        "big.txt": "a\n".repeat(1024 ** 2),
-      })
-      const atLimitFile = join(root, "at-limit.zoekt")
-      await writeFile(atLimitFile, atLimit)
-      await expect(checkDocumentLists(atLimitFile)).resolves.toBeUndefined()
-
-      // A tenant with root in the VM can raise the limit of zoekt-index.
-      const source = join(root, "above-limit")
-      await mkdir(join(source, "source"), { recursive: true })
-      await mkdir(join(source, "index"))
-      await writeFile(
-        join(source, "source", "big.txt"),
-        "a".repeat(3 * 1024 ** 2),
-      )
-      await writeFile(
-        join(source, "meta.json"),
-        JSON.stringify({ ID: orgB.zoektRepoId, Name: orgB.zoektName, URL: "" }),
-      )
-      execFileSync("zoekt-index", [
-        "-index",
-        join(source, "index"),
-        "-file_limit",
-        String(8 * 1024 ** 2),
-        "-meta",
-        join(source, "meta.json"),
-        join(source, "source"),
-      ])
-      const [name] = await readdir(join(source, "index"))
-      const aboveLimit = await readFile(join(source, "index", name ?? ""))
-      const aboveLimitFile = join(root, "above-limit.zoekt")
-      await writeFile(aboveLimitFile, aboveLimit)
-      await expect(checkDocumentLists(aboveLimitFile)).rejects.toThrow(
-        /an item index/,
-      )
-      expect(await refusal("run-above-limit", [aboveLimit])).toBe("zoekt_load")
-
-      const longName = join(root, "long-name.zoekt")
-      await writeFile(
-        longName,
-        withDocumentLists(honestB, "fileNames", () => Buffer.alloc(4097, 0x61)),
-      )
-      await expect(checkDocumentLists(longName)).rejects.toThrow()
-    },
-  )
-
-  it(
-    "refuses a symbol string, which the image does not write, and metadata above its limit",
-    { timeout: 60_000 },
-    async () => {
-      for (const [name, shard] of [
-        [
-          "symbol parent",
-          withSection(honestB, "symbolMap", 2, () => [Buffer.from("parent")]),
-        ],
-        [
-          "symbol kind",
-          withSection(honestB, "symbolKindMap", 1, () => [Buffer.from("kind")]),
-        ],
-        [
-          "metadata",
-          withSection(honestB, "repoMetaData", 0, (data) => [
-            data,
-            Buffer.alloc(16 * 1024, 0x20),
-          ]),
-        ],
-      ] as const) {
-        const file = join(root, `strings-${name.replace(" ", "-")}.zoekt`)
-        await writeFile(file, shard)
-        await expect(checkDocumentLists(file), name).rejects.toThrow()
-      }
     },
   )
 
@@ -523,73 +345,6 @@ describe("the load test of the shards of a run", () => {
       vi.unstubAllEnvs()
     }
     expect((await readFile(seen, "utf8")).trim()).toBe("1000")
-  })
-
-  it(
-    "serves on when a posting list ends in a varint that does not end, because zoekt-webserver recovers the panic of the query",
-    { timeout: 120_000 },
-    async () => {
-      // zoekt reads the posting lists only at query time. Its iterator panics
-      // on a varint that does not end (index/hititer.go,
-      // validatePostingVarint), and the search of each shard recovers a
-      // panic (search/shards.go, searchOneShard): no endless loop.
-      const served = join(root, "served-postings")
-      await mkdir(served)
-      await writeFile(join(served, shardName(orgA)), honest)
-      await writeFile(
-        join(served, shardName(orgB)),
-        withCutPostings(honestB, "postings"),
-      )
-      const server = await webserver(served)
-      try {
-        await until(
-          () => search(server.port, "alphamarker"),
-          (found) => found.length === 40,
-        )
-        // The shard of organization B is loaded when its query crashes.
-        const crashes = async () => {
-          const response = await fetch(
-            `http://127.0.0.1:${server.port}/api/search`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ Q: "betamarker" }),
-              signal: AbortSignal.timeout(10_000),
-            },
-          )
-          // The API gives the statistics in the result itself.
-          const body = (await response.json()) as {
-            Result: { Crashes: number }
-          }
-          return body.Result.Crashes
-        }
-        await until(crashes, (count) => count > 0)
-        for (let time = 0; time < 5; time++) expect(await crashes()).toBe(1)
-        expect(await search(server.port, "alphamarker")).toHaveLength(40)
-        expect(server.child.exitCode).toBeNull()
-      } finally {
-        server.child.kill("SIGKILL")
-      }
-    },
-  )
-
-  it("runs the zoekt commit that the shard checks were checked against", async () => {
-    // The Go build information in each binary names its module version.
-    for (const binary of ["zoekt", "zoekt-index", "zoekt-webserver"]) {
-      const path = execFileSync("sh", ["-c", 'command -v "$0"', binary], {
-        encoding: "utf8",
-      }).trim()
-      const version = (await readFile(path))
-        .toString("latin1")
-        .match(/\tgithub\.com\/sourcegraph\/zoekt\t(v[^\t\n]+)/)?.[1]
-      expect(
-        version,
-        `The zoekt pin of ${binary} changed. Before you change the expected ` +
-          "version, re-check the sections that zoekt decodes at query time " +
-          "(checkDocumentLists, zoekt/shardMetadata.ts) and the load test " +
-          "(shardLoadCheck.ts) against the new zoekt source.",
-      ).toBe("v0.0.0-20260907153830-596c362fcf13")
-    }
   })
 
   it(

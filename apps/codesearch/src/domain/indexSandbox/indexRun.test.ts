@@ -186,6 +186,20 @@ const putMarker = (config: IndexRunConfig) =>
     body: "",
   })
 
+/** The PUT of the Zoekt object, as the runner sends it: the shard `data`. */
+const putZoekt = (config: IndexRunConfig, data: Buffer) =>
+  fetch(config.outputs.zoekt.putUrl, {
+    method: "PUT",
+    headers: { "If-None-Match": "*" },
+    body: new Blob([
+      new Uint8Array(tar([{ name: shardTarballEntry.zoekt(0), data }])),
+    ]),
+  }).then((response) => {
+    if (!response.ok && response.status !== 412)
+      throw new Error(`zoekt PUT gave ${response.status}`)
+    return response.status
+  })
+
 /** The runner of the contract: marker, checkout, outputs, exit 0. */
 async function honestRunner(configUrl: string, task: Task): Promise<void> {
   task.state = "running"
@@ -205,14 +219,15 @@ async function honestRunner(configUrl: string, task: Task): Promise<void> {
     .trim()
     .split("\n")
   if (!files.includes("main.go")) throw new Error("no main.go in the tarball")
-  const shards = tar([
-    { name: shardTarballEntry.scip("go"), data: Buffer.from("scip of go") },
-    { name: shardTarballEntry.zoekt(0), data: shard },
-  ])
-  const put = async (url: string, body: BodyInit) => {
-    const response = await fetch(url, { method: "PUT", body })
+  const put = async (url: string, body: BodyInit, headers = {}) => {
+    const response = await fetch(url, { method: "PUT", body, headers })
     if (!response.ok) throw new Error(`PUT gave ${response.status}`)
   }
+  // The shards of zoekt-index first, through their single-use URL.
+  await putZoekt(config, shard)
+  const shards = tar([
+    { name: shardTarballEntry.scip("go"), data: Buffer.from("scip of go") },
+  ])
   await put(config.outputs.shards.putUrl, new Blob([new Uint8Array(shards)]))
   await put(config.outputs.report.putUrl, JSON.stringify(report(config.runId)))
   task.state = "exit0"
@@ -499,11 +514,12 @@ describe("runIndexSandbox", () => {
     const urls = [
       config.tarball.getUrl,
       config.startMarker.putUrl,
+      config.outputs.zoekt.putUrl,
       config.outputs.shards.putUrl,
       config.outputs.report.putUrl,
     ]
     const paths = urls.map((url) => new URL(url).pathname)
-    expect(new Set(paths).size).toBe(4)
+    expect(new Set(paths).size).toBe(5)
     for (const path of paths)
       expect(path).toMatch(
         new RegExp(`^/${s3Server.bucket}/${result.runId}/[a-z.]+$`),
@@ -543,6 +559,29 @@ describe("runIndexSandbox", () => {
     await expect(run()).rejects.toBeInstanceOf(IndexRunFailedError)
     expect(withoutHeader).toBe(403)
     expect(second).toBe(412)
+  })
+
+  it("installs the shards of the first PUT of the Zoekt object: a second PUT with the runner's URL gives 412", async () => {
+    let withoutHeader: number | undefined
+    let second: number | undefined
+    const other = await zoektShard(join(root, "shard-later"), zoekt, {
+      "later.go": "package later\n",
+    })
+    runner = async (configUrl, task) => {
+      const config = await getConfig(configUrl)
+      withoutHeader = (
+        await fetch(config.outputs.zoekt.putUrl, { method: "PUT", body: "" })
+      ).status
+      await honestRunner(configUrl, task)
+      // A job with root in the VM holds the URL after the runner's PUT.
+      second = await putZoekt(config, other)
+    }
+    const result = await run()
+    expect(withoutHeader).toBe(403)
+    expect(second).toBe(412)
+    if (result.status !== "done") throw new Error("the run did not end")
+    expect(result.files.zoektShards).toHaveLength(1)
+    expect(await readFile(result.files.zoektShards[0] ?? "")).toEqual(shard)
   })
 
   it("on a taken start marker, fails the run, raises the alarm, and reads no output", async () => {
@@ -640,6 +679,7 @@ describe("runIndexSandbox", () => {
     runner = async (configUrl, task) => {
       const config = await getConfig(configUrl)
       await putMarker(config)
+      await putZoekt(config, shard)
       await fetch(config.outputs.shards.putUrl, {
         method: "PUT",
         body: new Blob([

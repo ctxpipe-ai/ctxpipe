@@ -67,24 +67,54 @@ const zoekt0 = () => ({ name: "zoekt/0.zoekt", data: ownShard })
 
 describe("readShardTarball", () => {
   it("writes the checked shards under their real names", async () => {
-    const targetDir = newTarget()
-    const result = await readShardTarball({
+    const zoektDir = newTarget()
+    const zoektFiles = await readShardTarball({
+      kind: "zoekt",
       source: chunks(
-        tar([goScip, zoekt0(), { name: "zoekt/1.zoekt", data: ownShard }]),
+        tar([zoekt0(), { name: "zoekt/1.zoekt", data: ownShard }]),
       ),
-      targetDir,
+      targetDir: zoektDir,
       zoekt: own,
     })
     const prefix = zoektShardFilePrefix(own.zoektName)
-    expect(result.zoektShards).toEqual([
-      join(targetDir, "zoekt", `${prefix}v16.00000.zoekt`),
-      join(targetDir, "zoekt", `${prefix}v16.00001.zoekt`),
-    ])
-    expect(result.scip).toEqual({ go: join(targetDir, "scip", "go.scip") })
-    expect(await readFile(join(targetDir, "scip", "go.scip"), "utf8")).toBe(
-      "go index",
-    )
-    expect((await stat(targetDir)).mode & 0o777).toBe(0o700)
+    expect(zoektFiles).toEqual({
+      zoektShards: [
+        join(zoektDir, `${prefix}v16.00000.zoekt`),
+        join(zoektDir, `${prefix}v16.00001.zoekt`),
+      ],
+      scip: {},
+    })
+    const scipDir = newTarget()
+    const scipFiles = await readShardTarball({
+      kind: "scip",
+      source: chunks(tar([goScip])),
+      targetDir: scipDir,
+      zoekt: own,
+    })
+    expect(scipFiles).toEqual({
+      zoektShards: [],
+      scip: { go: join(scipDir, "go.scip") },
+    })
+    expect(await readFile(join(scipDir, "go.scip"), "utf8")).toBe("go index")
+    expect((await stat(scipDir)).mode & 0o777).toBe(0o700)
+  })
+
+  it("refuses a Zoekt shard in the SCIP tarball and a SCIP index in the Zoekt tarball", async () => {
+    for (const [kind, entries] of [
+      ["scip", [goScip, zoekt0()]],
+      ["zoekt", [zoekt0(), goScip]],
+    ] as const) {
+      const targetDir = newTarget()
+      await expect(
+        readShardTarball({
+          kind,
+          source: chunks(tar([...entries])),
+          targetDir,
+          zoekt: own,
+        }),
+      ).rejects.toMatchObject({ code: "entry_name" })
+      await expect(stat(targetDir)).rejects.toMatchObject({ code: "ENOENT" })
+    }
   })
 
   it("reads an archive of the system tar in ustar format, as the runner writes it", async () => {
@@ -94,30 +124,31 @@ describe("readShardTarball", () => {
     await writeFile(join(source, "scip", "go.scip"), "go index")
     await writeFile(join(source, "zoekt", "0.zoekt"), ownShard)
     // The members are named one by one: no directory entry.
-    const archive = execFileSync(
-      "tar",
-      [
-        "--format=ustar",
-        "-cf",
-        "-",
-        "-C",
-        source,
-        "scip/go.scip",
-        "zoekt/0.zoekt",
-      ],
-      { env: { PATH: process.env.PATH, COPYFILE_DISABLE: "1" } },
-    )
-    const result = await readShardTarball({
-      source: chunks(archive),
+    const archive = (member: string) =>
+      execFileSync(
+        "tar",
+        ["--format=ustar", "-cf", "-", "-C", source, member],
+        { env: { PATH: process.env.PATH, COPYFILE_DISABLE: "1" } },
+      )
+    const scip = await readShardTarball({
+      kind: "scip",
+      source: chunks(archive("scip/go.scip")),
       targetDir: newTarget(),
       zoekt: own,
     })
-    expect(Object.keys(result.scip)).toEqual(["go"])
-    expect(result.zoektShards).toHaveLength(1)
+    expect(Object.keys(scip.scip)).toEqual(["go"])
+    const zoekt = await readShardTarball({
+      kind: "zoekt",
+      source: chunks(archive("zoekt/0.zoekt")),
+      targetDir: newTarget(),
+      zoekt: own,
+    })
+    expect(zoekt.zoektShards).toHaveLength(1)
   })
 
   it("accepts an archive with no member, padded to the tar record size", async () => {
     const result = await readShardTarball({
+      kind: "scip",
       source: chunks(Buffer.alloc(10_240)),
       targetDir: newTarget(),
       zoekt: own,
@@ -127,6 +158,7 @@ describe("readShardTarball", () => {
 
   it("accepts an empty tarball", async () => {
     const result = await readShardTarball({
+      kind: "zoekt",
       source: chunks(tar([])),
       targetDir: newTarget(),
       zoekt: own,
@@ -224,24 +256,29 @@ describe("readShardTarball", () => {
   ]
 
   it.each(refused)(
-    "refuses %s, and writes nothing",
+    "refuses %s as each kind of tarball, and writes nothing",
     async (_, bytes, limits) => {
-      const targetDir = newTarget()
-      await expect(
-        readShardTarball({
-          source: chunks(bytes),
-          targetDir,
-          zoekt: own,
-          limits,
-        }),
-      ).rejects.toBeInstanceOf(OutputRefusedError)
-      await expect(stat(targetDir)).rejects.toMatchObject({ code: "ENOENT" })
+      for (const kind of ["zoekt", "scip"] as const) {
+        const targetDir = newTarget()
+        await expect(
+          readShardTarball({
+            kind,
+            source: chunks(bytes),
+            targetDir,
+            zoekt: own,
+            limits,
+          }),
+          kind,
+        ).rejects.toBeInstanceOf(OutputRefusedError)
+        await expect(stat(targetDir)).rejects.toMatchObject({ code: "ENOENT" })
+      }
     },
   )
 
   it("refuses a SCIP file above 1 GiB, which the merge reads whole, from its header", async () => {
     const read = (size: number) =>
       readShardTarball({
+        kind: "scip",
         source: chunks(tar([{ name: "scip/go.scip", size }])),
         targetDir: newTarget(),
         zoekt: own,
@@ -266,6 +303,7 @@ describe("readShardTarball", () => {
     const shard = Buffer.from(ownShard)
     hostile.copy(shard, at)
     const error = await readShardTarball({
+      kind: "zoekt",
       source: chunks(tar([{ name: "zoekt/0.zoekt", data: shard }])),
       targetDir: newTarget(),
       zoekt: own,
@@ -280,6 +318,7 @@ describe("readShardTarball", () => {
     await mkdir(targetDir)
     await expect(
       readShardTarball({
+        kind: "scip",
         source: chunks(tar([goScip])),
         targetDir,
         zoekt: own,

@@ -86,160 +86,60 @@ export function withBrokenSection(shard: Buffer, tag: string): Buffer {
   throw new Error(`the shard has no simple section ${tag}`)
 }
 
-/** A uvarint of a Zoekt shard at `start`: its value and the next position. */
-function varintAt(bytes: Buffer, start: number): [number, number] {
-  let value = 0
-  for (let at = start, shift = 0; ; shift += 7) {
-    const byte = bytes[at++] as number
-    value += (byte & 0x7f) * 2 ** shift
-    if (byte < 0x80) return [value, at]
-  }
-}
-
-/** `value` as a uvarint. */
-function uvarint(value: number): Buffer {
-  const encoded: number[] = []
-  for (let rest = value; ; rest = Math.floor(rest / 128)) {
-    if (rest < 0x80) {
-      encoded.push(rest)
-      return Buffer.from(encoded)
-    }
-    encoded.push((rest % 128) | 0x80)
-  }
-}
-
-/**
- * A copy of a v16 Zoekt shard in which `change` gives the new bytes of the
- * section `tag` of `kind` (0 simple, 1 compound, 2 lazy compound): its data,
- * and for a compound section also the absolute offset of each item. The new
- * bytes go before the table of contents, and the table points to them.
- */
-export function withSection(
-  shard: Buffer,
-  tag: string,
-  kind: 0 | 1 | 2,
-  change: (data: Buffer, offsets: number[]) => Buffer[],
-): Buffer {
-  const tocOff = shard.readUInt32BE(shard.length - 8)
-  const tocSz = shard.readUInt32BE(shard.length - 4)
-  if (tocOff + tocSz + 8 !== shard.length) throw new Error("not a v16 shard")
-  const toc = Buffer.from(shard.subarray(tocOff, tocOff + tocSz))
-  let at = 4
-  while (at < toc.length) {
-    const [length, nameAt] = varintAt(toc, at)
-    const name = toc.toString("utf8", nameAt, nameAt + length)
-    const [found, fieldAt] = varintAt(toc, nameAt + length)
-    at = fieldAt + (found === 0 ? 8 : 16)
-    if (name !== tag || found !== kind) continue
-    const off = toc.readUInt32BE(fieldAt)
-    const data = shard.subarray(off, off + toc.readUInt32BE(fieldAt + 4))
-    const offsets =
-      kind === 0
-        ? []
-        : Array.from({ length: toc.readUInt32BE(fieldAt + 12) / 4 }, (_, n) =>
-            shard.readUInt32BE(toc.readUInt32BE(fieldAt + 8) + 4 * n),
-          )
-    const items = change(data, offsets)
-    const newData = Buffer.concat(items)
-    const parts = [shard.subarray(0, tocOff), newData]
-    toc.writeUInt32BE(tocOff, fieldAt)
-    toc.writeUInt32BE(newData.length, fieldAt + 4)
-    if (kind !== 0) {
-      const index = Buffer.alloc(4 * items.length)
-      let position = tocOff
-      items.forEach((item, n) => {
-        index.writeUInt32BE(position, 4 * n)
-        position += item.length
-      })
-      toc.writeUInt32BE(tocOff + newData.length, fieldAt + 8)
-      toc.writeUInt32BE(index.length, fieldAt + 12)
-      parts.push(index)
-    }
-    const end = parts.reduce((sum, part) => sum + part.length, 0)
-    const trailer = Buffer.alloc(8)
-    trailer.writeUInt32BE(end, 0)
-    trailer.writeUInt32BE(tocSz, 4)
-    return Buffer.concat([...parts, toc, trailer])
-  }
-  throw new Error(`the shard has no section ${tag} of kind ${kind}`)
-}
-
 /**
  * A copy of a Zoekt shard whose simple section `tag`, a list that starts
  * with its count (zoekt `index/bits.go`, `fromSizedDeltas`), states `count`
  * values but holds the same values. Zoekt makes a slice of that capacity at
  * load, so the load takes about 4 bytes of memory for each counted value,
- * and the shard still loads.
+ * and the shard still loads. The new section goes before the table of
+ * contents, and the table points to it.
  */
 export function withInflatedCount(
   shard: Buffer,
   tag: string,
   count: number,
 ): Buffer {
-  return withSection(shard, tag, 0, (data) => [
-    uvarint(count),
-    data.subarray(varintAt(data, 0)[1]),
-  ])
-}
-
-/**
- * A copy of a Zoekt shard in which `change` gives the new bytes of the item
- * of each document in the compound section `tag` (`newlines`,
- * `fileSections` or `fileNames`, which zoekt reads only at query time).
- */
-export function withDocumentLists(
-  shard: Buffer,
-  tag: "newlines" | "fileSections" | "fileNames",
-  change: (list: Buffer) => Buffer,
-): Buffer {
-  return withSection(shard, tag, 1, (data, offsets) => {
-    const start = offsets[0] ?? 0
-    return offsets.map((off, n) =>
-      change(
-        data.subarray(
-          off - start,
-          (offsets[n + 1] ?? start + data.length) - start,
-        ),
-      ),
-    )
-  })
-}
-
-/**
- * A copy of a Zoekt shard in which the list of each document in `tag`
- * states `count` values but holds the same values. Zoekt makes a slice of
- * that capacity when a query matches the document.
- */
-export function withInflatedListCounts(
-  shard: Buffer,
-  tag: "newlines" | "fileSections",
-  count: number,
-): Buffer {
-  return withDocumentLists(shard, tag, (list) =>
-    Buffer.concat([uvarint(count), list.subarray(varintAt(list, 0)[1])]),
-  )
-}
-
-/**
- * A copy of a Zoekt shard in which each posting list of the compound section
- * `tag` (`postings` or `namePostings`) ends in a varint that does not end.
- */
-export function withCutPostings(
-  shard: Buffer,
-  tag: "postings" | "namePostings",
-): Buffer {
-  return withSection(shard, tag, 1, (data, offsets) => {
-    const start = offsets[0] ?? 0
-    return offsets.map((off, n) =>
-      Buffer.concat([
-        data.subarray(
-          off - start,
-          (offsets[n + 1] ?? start + data.length) - start,
-        ),
-        Buffer.from([0x80]),
-      ]),
-    )
-  })
+  const tocOff = shard.readUInt32BE(shard.length - 8)
+  const tocSz = shard.readUInt32BE(shard.length - 4)
+  if (tocOff + tocSz + 8 !== shard.length) throw new Error("not a v16 shard")
+  const toc = Buffer.from(shard.subarray(tocOff, tocOff + tocSz))
+  const varintAt = (bytes: Buffer, start: number): [number, number] => {
+    let value = 0
+    for (let at = start, shift = 0; ; shift += 7) {
+      const byte = bytes[at++] as number
+      value += (byte & 0x7f) * 2 ** shift
+      if (byte < 0x80) return [value, at]
+    }
+  }
+  const encoded: number[] = []
+  for (let rest = count; ; rest = Math.floor(rest / 128)) {
+    if (rest < 0x80) {
+      encoded.push(rest)
+      break
+    }
+    encoded.push((rest % 128) | 0x80)
+  }
+  let at = 4
+  while (at < toc.length) {
+    const [length, nameAt] = varintAt(toc, at)
+    const name = toc.toString("utf8", nameAt, nameAt + length)
+    const [kind, fieldAt] = varintAt(toc, nameAt + length)
+    at = fieldAt + (kind === 0 ? 8 : 16)
+    if (name !== tag || kind !== 0) continue
+    const off = toc.readUInt32BE(fieldAt)
+    const old = shard.subarray(off, off + toc.readUInt32BE(fieldAt + 4))
+    const section = Buffer.concat([
+      Buffer.from(encoded),
+      old.subarray(varintAt(old, 0)[1]),
+    ])
+    toc.writeUInt32BE(tocOff, fieldAt)
+    toc.writeUInt32BE(section.length, fieldAt + 4)
+    const trailer = Buffer.alloc(8)
+    trailer.writeUInt32BE(tocOff + section.length, 0)
+    trailer.writeUInt32BE(tocSz, 4)
+    return Buffer.concat([shard.subarray(0, tocOff), section, toc, trailer])
+  }
+  throw new Error(`the shard has no simple section ${tag}`)
 }
 
 /** One tar entry, as a run can write it (also a hostile one). */

@@ -133,6 +133,14 @@ export function indexRunConfigSchemaWith(options: {
      */
     startMarker: z.strictObject({ putUrl: url }),
     outputs: z.strictObject({
+      /**
+       * The shards of `zoekt-index`, which runs before any job of the run:
+       * a PUT with `If-None-Match: *`, which the broker signs into the URL.
+       * So a second PUT gives 412, and the broker installs shards only from
+       * this object.
+       */
+      zoekt: z.strictObject({ putUrl: url }),
+      /** The SCIP indexes of the jobs. */
       shards: z.strictObject({ putUrl: url }),
       report: z.strictObject({ putUrl: url }),
     }),

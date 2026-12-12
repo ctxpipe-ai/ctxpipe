@@ -11,10 +11,7 @@ import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
 import { SCIP_LIMITS } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "../indexing/detectLanguages.js"
 import type { ZoektRepo } from "../zoekt/pinManager.js"
-import {
-  checkDocumentLists,
-  checkStagedShards,
-} from "../zoekt/shardMetadata.js"
+import { checkStagedShards } from "../zoekt/shardMetadata.js"
 import { zoektShardFilePrefix } from "../zoekt/shardPrefix.js"
 import {
   INDEX_RUN_REPORT_MAX_BYTES,
@@ -22,7 +19,7 @@ import {
   indexRunReportSchema,
   shardTarballEntry,
 } from "./contract.js"
-import { type ShardLoadResult, shardsLoad } from "./shardLoadCheck.js"
+import { shardsLoad } from "./shardLoadCheck.js"
 
 /**
  * The size limits of a shard tarball. The limit of a file is the limit of a
@@ -160,46 +157,44 @@ export type ShardTarballFiles = {
 }
 
 /**
- * Reads the shard tarball of a run into `targetDir`, which this function
- * makes (mode 0700; it must not exist). It accepts only POSIX ustar
- * regular-file entries with the names of the contract
- * (`shardTarballEntry`), each name once, with a size limit for each file
- * and for the whole tarball, and only zero bytes after the two end blocks.
- * It writes each Zoekt shard under its real name and checks the repository
- * id and the name in its metadata against `zoekt` (never against a value of
- * the run), and then that each shard loads within its memory and time
- * limits (`shardsLoad`). When a check fails, it removes `targetDir`, so
- * nothing stays.
+ * Reads one tarball of a run into `targetDir`, which this function makes
+ * (mode 0700; it must not exist): the Zoekt tarball (`kind` `zoekt`) or the
+ * SCIP tarball (`scip`). It accepts only POSIX ustar regular-file entries
+ * with the names of the contract for that kind (`shardTarballEntry`), each
+ * name once, with a size limit for each file and for the whole tarball, and
+ * only zero bytes after the two end blocks. It writes each Zoekt shard under
+ * its real name and checks the repository id and the name in its metadata
+ * against `zoekt` (never against a value of the run), and then that each
+ * shard loads within its memory and time limits (`shardsLoad`). When a check
+ * fails, it removes `targetDir`, so nothing stays.
  */
 export async function readShardTarball(input: {
+  kind: "zoekt" | "scip"
   source: AsyncIterable<Uint8Array>
   targetDir: string
   zoekt: ZoektRepo
   limits?: Partial<typeof SHARD_TARBALL_LIMITS>
 }): Promise<ShardTarballFiles> {
   const limits = { ...SHARD_TARBALL_LIMITS, ...input.limits }
-  const zoektDir = join(input.targetDir, "zoekt")
-  const scipDir = join(input.targetDir, "scip")
   await mkdir(input.targetDir, { mode: 0o700 })
   const reader = new ByteReader(input.source, limits.totalBytes)
   try {
-    await mkdir(zoektDir, { mode: 0o700 })
-    await mkdir(scipDir, { mode: 0o700 })
     const files: ShardTarballFiles = { zoektShards: [], scip: {} }
     for (;;) {
       const header = await reader.exact(BLOCK)
       if (header.every((byte) => byte === 0)) break
       const { name, size } = regularFileHeader(header)
       const entry = shardTarballEntry.parse(name)
-      if (!entry) throw new OutputRefusedError("entry_name")
+      // The broker installs shards only from the Zoekt tarball.
+      if (entry?.kind !== input.kind) throw new OutputRefusedError("entry_name")
       if (size > limits.fileBytes) throw new OutputRefusedError("entry_size")
       let path: string
       if (entry.kind === "zoekt") {
         const shardName = `${zoektShardFilePrefix(input.zoekt.zoektName)}v16.${String(entry.n).padStart(5, "0")}.zoekt`
-        path = join(zoektDir, shardName)
+        path = join(input.targetDir, shardName)
         files.zoektShards.push(path)
       } else {
-        path = join(scipDir, `${entry.indexer}.scip`)
+        path = join(input.targetDir, `${entry.indexer}.scip`)
         files.scip[entry.indexer] = path
       }
       // O_EXCL: a duplicate name fails.
@@ -227,14 +222,18 @@ export async function readShardTarball(input: {
       if (rest.some((byte) => byte !== 0))
         throw new OutputRefusedError("trailing_data")
     }
+    if (input.kind === "scip") return files
     // The error of the shard check can quote the metadata of a shard.
-    await checkStagedShards(zoektDir, input.zoekt).catch(() => {
+    await checkStagedShards(input.targetDir, input.zoekt).catch(() => {
       throw new OutputRefusedError("zoekt_shard")
     })
-    // A shard that crashes its load or a query, or that takes much memory,
-    // would harm zoekt-webserver for all organizations (shardLoadCheck.ts).
+    // A shard that crashes its load, or that takes much memory, would harm
+    // zoekt-webserver for all organizations (shardLoadCheck.ts).
     const startMs = Date.now()
-    const load = await checkShardLoad(files.zoektShards, input.targetDir)
+    const load = await shardsLoad(
+      files.zoektShards,
+      join(input.targetDir, "load"),
+    )
     // The finer cause of a refusal, for triage: the code below is coarser.
     tryEmitIndexEvent("codesearch.index.sandbox.shard_load", {
       result: load,
@@ -302,20 +301,4 @@ export async function readRunReport(
   if (!result.success || result.data.runId !== runId)
     throw new OutputRefusedError("report_format")
   return result.data
-}
-
-/** The strict read of the lists that zoekt decodes at query time, then the load test. */
-async function checkShardLoad(
-  shards: readonly string[],
-  targetDir: string,
-): Promise<ShardLoadResult | "document_lists"> {
-  for (const shard of shards)
-    if (
-      !(await checkDocumentLists(shard).then(
-        () => true,
-        () => false,
-      ))
-    )
-      return "document_lists"
-  return shardsLoad(shards, join(targetDir, "load"))
 }
