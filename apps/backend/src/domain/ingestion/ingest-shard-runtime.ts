@@ -93,6 +93,11 @@ export type IngestRootMap = {
     manifests: string[]
     evidence: string[]
     files: string[]
+    /**
+     * The files of the root did not change since the base of a push run
+     * (CTX-2110): `find-stores.mjs` does not wait for its pairs (CTX-2109).
+     */
+    unchanged?: true
   }>
 }
 

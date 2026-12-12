@@ -529,7 +529,13 @@ export function defineRepositoryIngestionV2Workflow(
           runId: run.id,
           shard,
           mode,
-          roots,
+          // `find-stores.mjs` reads the `unchanged` marks. When
+          // `datasources-infra` failed in the base run, it reads each root
+          // again (CTX-2109).
+          roots:
+            mode === "repository" && !("full" in since) && since.storesFailed
+              ? roots.map((root) => ({ ...root, unchanged: undefined }))
+              : roots,
           shardMaxRoots,
           bundle: scope.bundle,
           skills: scope.skills,
@@ -603,6 +609,7 @@ export function defineRepositoryIngestionV2Workflow(
               unchanged.has(r.path) ? [i] : [],
             ),
             instructionsChanged: changes.instructionsChanged,
+            storesFailed: base.partialSkills.has("datasources-infra"),
           }
         })
         if ("full" in since) {

@@ -82,7 +82,7 @@ export type IngestSkillPlan = {
    * written its counts to `patch.json`. A gate that fails starts the model.
    * `always`: no input can give the model work (no candidate). `push`: each
    * input is done already; a full run (`full` of the shard) runs the model,
-   * so that it checks the done inputs again.
+   * so that it checks the done inputs again (`runsGate`).
    */
   gate?: "always" | "push"
   /**
@@ -171,6 +171,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "find-stores.mjs" },
+    gate: "push",
   },
   {
     name: "decisions",
@@ -191,10 +192,19 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
 
 /**
  * True when a step of `skill` runs the gate of its finder before the model:
- * a gate of `always`, and a gate of `push` in a run that is not full.
+ * a gate of `always` on each page, and a gate of `push` on the first page of
+ * a run that is not full. A later page goes on with the work that the page
+ * before it said `more` for: for example the claims of the roots that use
+ * a store of a shared library (CTX-2109).
  */
-export function runsGate(skill: IngestSkillPlan, full: boolean): boolean {
-  return skill.gate === "always" || (skill.gate === "push" && !full)
+export function runsGate(
+  skill: IngestSkillPlan,
+  step: { full: boolean; page: number },
+): boolean {
+  return (
+    skill.gate === "always" ||
+    (skill.gate === "push" && !step.full && step.page === 1)
+  )
 }
 
 const DISCOVER_ROOTS_SKILL = "discover-roots"
@@ -293,7 +303,7 @@ export function parseSkillStepName(
  * (`withExistingRootFiles`).
  */
 export function ingestRootMap(
-  roots: readonly DiscoveredRoot[],
+  roots: ReadonlyArray<DiscoveredRoot & { unchanged?: true }>,
   stepFiles: ReadonlyArray<{ step: string; paths: string[] }>,
 ): IngestRootMap {
   const files = new Map(
@@ -310,6 +320,7 @@ export function ingestRootMap(
       manifests: r.manifests,
       evidence: r.evidence,
       files: [...(files.get(skillStepRootKey(r.path)) ?? [])].sort(),
+      ...(r.unchanged ? { unchanged: true as const } : {}),
     })),
   }
 }

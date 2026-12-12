@@ -57,7 +57,9 @@ function plannedStep(skill: string) {
   return {
     ...step(skill),
     ...(plan.cursor ? { cursor: { ...plan.cursor, at: 0 } } : {}),
-    ...(runsGate(plan, false) ? { gate: true as const } : {}),
+    ...(runsGate(plan, { full: false, page: 1 })
+      ? { gate: true as const }
+      : {}),
   }
 }
 const input = (skill: string) => ({
@@ -116,15 +118,26 @@ describe("the gate of a model step", () => {
     const [apis] = plannedIngestSkills(["apis"], "root")
     const [dependencies] = plannedIngestSkills(["dependencies"], "root")
     if (!apis || !dependencies) throw new Error("The plan has no apis")
-    expect(runsGate(apis, true)).toBe(false)
-    expect(runsGate(apis, false)).toBe(true)
+    expect(runsGate(apis, { full: true, page: 1 })).toBe(false)
+    expect(runsGate(apis, { full: false, page: 1 })).toBe(true)
+    // A later page goes on with the work of the page before it (CTX-2109).
+    expect(runsGate(apis, { full: false, page: 2 })).toBe(false)
     // With no candidate, the dependencies model has no work in any run.
-    expect(runsGate(dependencies, true)).toBe(true)
+    expect(runsGate(dependencies, { full: true, page: 2 })).toBe(true)
     const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
     const { gate: _gate, ...full } = plannedStep("apis")
     await runIngestShardStep(s.root, { ...input("apis"), step: full })
     expect(s.ran("--gate")).toBe(false)
     expect(s.ran("opencode")).toBe(true)
+  })
+
+  it("runs the find-stores gate before the model of a push run (CTX-2109)", async () => {
+    const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
+    await runIngestShardStep(s.root, input("datasources-infra"))
+    expect(
+      s.ran("datasources-infra/scripts/find-stores.mjs") && s.ran("--gate"),
+    ).toBe(true)
+    expect(s.ran("opencode")).toBe(false)
   })
 
   it("runs no gate for a skill whose plan names none", async () => {
