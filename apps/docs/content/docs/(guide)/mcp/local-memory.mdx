@@ -97,7 +97,7 @@ home directory.
 | --- | --- | --- |
 | Cursor | Hooks in `.cursor/hooks.json` | `.cursor/rules/ai-memory.mdc` and skills in `.cursor/skills/` (a link to `.agents/skills/`) |
 | Claude Code | Hooks in `.claude/settings.json` | `.claude/rules/ai-memory.md` and skills in `.claude/skills/` (a link to `.agents/skills/`) |
-| Codex | Hooks in `.codex/config.toml` | A block in `AGENTS.md` and skills in `.agents/skills/` |
+| Codex | Hooks in `.codex/config.toml` | A `## Local memory (ctxpipe)` section in `AGENTS.md` and skills in `.agents/skills/` |
 | VS Code (Copilot) | Hooks in `.github/hooks/ctxpipe-memory.json` | `.github/copilot-instructions.md` and `.github/instructions/ctxpipe-memory.instructions.md` |
 | OpenCode | Plugin in `.opencode/plugins/ctxpipe-memory.js` (OpenCode 1.x and 2.x) | `.opencode/memory-capture.md`, `AGENTS.md`, and an `instructions` entry in `opencode.json` |
 
@@ -105,10 +105,13 @@ home directory.
 each choice of agents.
 
 - **One copy of the instructions.** The memory instructions are in
-  `.agents/rules/ai-memory.md`. In the repository, each file in the
-  Instructions column is a short pointer to that file, so the copies cannot
-  drift. At user scope, each file holds the full instructions, because no
-  repository file is near.
+  `.agents/rules/ai-memory.md`, and at user scope in
+  `~/.agents/rules/ai-memory.md`. Each file in the Instructions column is a
+  short pointer to that file, so the copies cannot drift. In a file that you
+  also edit (for example `AGENTS.md`), the pointer is a `## Local memory
+  (ctxpipe)` heading and one paragraph. `memory init` finds that heading and
+  rewrites only the heading and the paragraph after it. Keep a blank line
+  between that paragraph and your own text.
 
 - **Shared skills folder.** In the repository, the skills go into
   `.agents/skills/` once. Codex reads skills from that folder. If
@@ -303,6 +306,10 @@ The installed `memory-search` skill describes the full procedure.
     end of each turn, and the Codex `PostToolUse` capture hook.
   - Each host rule becomes a pointer to `.agents/rules/ai-memory.md`, so the
     instructions are no longer copied into each rule.
+  - It replaces the block between the `<!-- BEGIN ctxpipe-memory-capture -->`
+    and `<!-- END ctxpipe-memory-capture -->` comments of an older CLI with the
+    `## Local memory (ctxpipe)` section. Each other line of the file stays as
+    it was.
   - It removes retired pieces: the `ctxpipe-memory` MCP entry (and a config
     file that held only that entry), old memory skills, and an
     AgentMemory-era `README.md`. It moves `patterns.md` into

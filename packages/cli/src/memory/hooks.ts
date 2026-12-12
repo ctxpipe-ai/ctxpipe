@@ -19,8 +19,9 @@ import { captureRunner, withCaptureRunner } from "./capture-runner.js"
 import { activeTomlCommands, hookCommands } from "./harness.js"
 import {
   AI_MEMORY_RULE_BODY,
-  MEMORY_RULE_POINTER,
-  MEMORY_RULE_POINTER_TEXT,
+  MEMORY_RULE_PATH,
+  memoryRulePointer,
+  memoryRulePointerText,
 } from "./seed.js"
 
 // Capture observes only the prompts of a person (ADR-024). Init strips our
@@ -121,21 +122,119 @@ export default {
 }
 `
 
-export const MEMORY_INSTRUCTION_MARKER_START =
-  "<!-- BEGIN ctxpipe-memory-capture -->"
-export const MEMORY_INSTRUCTION_MARKER_END =
-  "<!-- END ctxpipe-memory-capture -->"
+/** The heading of the section that memory init owns in an instruction file. */
+const MEMORY_SECTION_HEADING = "## Local memory (ctxpipe)"
+const POINTER_LINES = memoryRulePointerText("").trim().split("\n")
+
+/** The memory instructions that the files of `scope` point to. */
+function memoryRulePath(scope: "repo" | "user"): string {
+  return scope === "repo" ? MEMORY_RULE_PATH : `~/${MEMORY_RULE_PATH}`
+}
 
 /**
- * The AGENTS.md block (and the other instruction files): in a repository a
- * pointer to the memory instructions, at user scope the instructions.
+ * The section in AGENTS.md and the other instruction files: a heading and one
+ * paragraph that points to the memory instructions of the scope.
  */
-function memoryInstructionBody(scope: "repo" | "user"): string {
-  const body =
-    scope === "repo"
-      ? `## Local memory (ctxpipe)\n\n${MEMORY_RULE_POINTER_TEXT}`
-      : AI_MEMORY_RULE_BODY
-  return `${MEMORY_INSTRUCTION_MARKER_START}\n${body.trim()}\n${MEMORY_INSTRUCTION_MARKER_END}\n`
+function memorySection(scope: "repo" | "user"): string {
+  return `${MEMORY_SECTION_HEADING}\n\n${memoryRulePointerText(memoryRulePath(scope)).trim()}`
+}
+
+/**
+ * The line ranges (start, end) of each memory section: the fenced block of
+ * an older CLI, or the heading with the pointer paragraph after it. The
+ * pointer starts with its known first line and ends at a blank line, a
+ * heading, or after its known last line. A heading with no pointer after it
+ * is a section of the heading line only, so a person's text stays.
+ */
+function memorySectionRanges(lines: string[]): Array<[number, number]> {
+  // CLI 0.3.0 to 0.5.x fenced the section with these HTML comments. Init
+  // only finds them to replace them: no new file gets them.
+  const fenceStart = "<!-- BEGIN ctxpipe-memory-capture -->"
+  const fenceEnd = "<!-- END ctxpipe-memory-capture -->"
+  const ranges: Array<[number, number]> = []
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]?.trim() ?? ""
+    if (line === fenceStart || line === fenceEnd) {
+      // The block ends at its END line. A lone BEGIN or END line (a person
+      // removed the other one) goes away by itself.
+      let end = i + 1
+      if (line === fenceStart) {
+        while (
+          end < lines.length &&
+          lines[end]?.trim() !== fenceEnd &&
+          lines[end]?.trim() !== fenceStart
+        ) {
+          end++
+        }
+      }
+      const paired = line === fenceStart && lines[end]?.trim() === fenceEnd
+      ranges.push([i, paired ? end + 1 : i + 1])
+      i = paired ? end + 1 : i + 1
+      continue
+    }
+    if (line === MEMORY_SECTION_HEADING) {
+      let next = i + 1
+      while (next < lines.length && lines[next]?.trim() === "") next++
+      if (lines[next]?.trimEnd() !== POINTER_LINES[0]) {
+        ranges.push([i, i + 1])
+        i += 1
+        continue
+      }
+      while (
+        next < lines.length &&
+        lines[next]?.trim() !== "" &&
+        !lines[next]?.startsWith("#")
+      ) {
+        next++
+        if (lines[next - 1]?.trimEnd() === POINTER_LINES.at(-1)) break
+      }
+      ranges.push([i, next])
+      i = next
+      continue
+    }
+    i++
+  }
+  return ranges
+}
+
+/**
+ * Puts `replacement` in place of the first memory section of `text`, and
+ * removes each other one (a teammate's older CLI can add a fenced block next
+ * to the plain section). An empty `replacement` removes each section. Each
+ * other line stays as it was, except a blank line that keeps the next text
+ * apart from the section, or a doubled blank line where a section was. Null
+ * when the text has no memory section.
+ */
+export function replaceMemorySection(
+  text: string,
+  replacement: string,
+): string | null {
+  const lines = text.split("\n")
+  const ranges = memorySectionRanges(lines)
+  if (ranges.length === 0) return null
+  const out: string[] = []
+  let at = 0
+  ranges.forEach(([start, end], index) => {
+    out.push(...lines.slice(at, start))
+    let skip = end
+    const nextLine = lines[end]
+    if (index === 0 && replacement) {
+      out.push(replacement)
+      if (nextLine !== undefined && nextLine.trim() !== "") out.push("")
+    } else if (
+      (out.length === 0 || out.at(-1)?.trim() === "") &&
+      nextLine?.trim() === ""
+    ) {
+      // Keep one blank line where the section was, and no blank line at
+      // the end of the file.
+      if (end < lines.length - 1) skip += 1
+      else while (out.at(-1)?.trim() === "") out.pop()
+    }
+    at = skip
+  })
+  out.push(...lines.slice(at))
+  return out.join("\n")
 }
 
 export const CODEX_HOOKS_MARKER_START = "# BEGIN ctxpipe-memory-capture"
@@ -295,12 +394,12 @@ function upsertInstructionMarkdown(
   existing: string | null | undefined,
   scope: "repo" | "user",
 ): string {
-  return upsertMarkedText(
-    existing,
-    memoryInstructionBody(scope),
-    MEMORY_INSTRUCTION_MARKER_START,
-    MEMORY_INSTRUCTION_MARKER_END,
-  )
+  const prev = existing ?? ""
+  const section = memorySection(scope)
+  const replaced = replaceMemorySection(prev, section)
+  if (replaced !== null) return replaced
+  if (!prev.trim()) return `${section}\n`
+  return `${prev.trimEnd()}\n\n${section}\n`
 }
 
 /** Modular Copilot `*.instructions.md` with applyTo so the host auto-attaches. */
@@ -443,7 +542,7 @@ function buildInstructionFileOperation({
   path: string
   context: OperationContext
   label: string
-  /** A repository file points to the memory instructions; a user file holds them. */
+  /** Picks the memory instructions that the section points to: the repository's or the user's. */
   scope: "repo" | "user"
   /** When true, wrap with applyTo frontmatter for auto-attach. */
   copilotInstructionsMd?: boolean
@@ -567,8 +666,7 @@ export function buildMemoryHookOperations({
           type: "write-text",
           path: rulePath,
           description: `install Claude Code memory rule at ${relativePath(rulePath, ctx.cwd)}`,
-          content: () =>
-            s === "repo" ? MEMORY_RULE_POINTER : AI_MEMORY_RULE_BODY,
+          content: () => memoryRulePointer(memoryRulePath(s)),
         },
         ...(s === "repo"
           ? buildHostSkillOperations(join(claudeRoot, "skills"), ctx)
@@ -687,6 +785,19 @@ export function buildMemoryHookOperations({
         )
       }
     }
+  }
+
+  // The user-scope rules and instruction files point to one copy of the
+  // instructions in the home directory, as the repository files do to
+  // MEMORY_RULE_PATH.
+  if (scopes.includes("user") && clients.some((c) => c !== "cursor")) {
+    const rulePath = join(context.homeDir, MEMORY_RULE_PATH)
+    ops.push({
+      type: "write-text",
+      path: rulePath,
+      description: `install the memory instructions at ${relativePath(rulePath, context.cwd)}`,
+      content: () => AI_MEMORY_RULE_BODY,
+    })
   }
 
   if (clients.includes("vscode")) {

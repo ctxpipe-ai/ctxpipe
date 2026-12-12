@@ -8,10 +8,7 @@ import type { Operation } from "../mcp/mcp-operations.js"
 import { relativePath, scopesFor } from "../mcp/paths.js"
 import { promptConfirm } from "../prompts.js"
 import { installedHosts } from "./harness.js"
-import {
-  MEMORY_INSTRUCTION_MARKER_END,
-  MEMORY_INSTRUCTION_MARKER_START,
-} from "./hooks.js"
+import { replaceMemorySection } from "./hooks.js"
 
 /**
  * Claude Code reads AGENTS.md through its built-in plugin. By default it
@@ -106,8 +103,8 @@ export async function planClaudeInstructionFiles({
 }
 
 /**
- * Whether the AGENTS.md of the repository holds text outside the block of
- * `memory init`. Claude Code gets that block from `.claude/rules/ai-memory.md`
+ * Whether the AGENTS.md of the repository holds text outside the section of
+ * `memory init`. Claude Code gets that pointer from `.claude/rules/ai-memory.md`
  * too, so only other text depends on the setting.
  */
 function reliesOnAgentsMd(repoRoot: string): boolean {
@@ -117,13 +114,7 @@ function reliesOnAgentsMd(repoRoot: string): boolean {
   } catch {
     return false
   }
-  const start = text.indexOf(MEMORY_INSTRUCTION_MARKER_START)
-  const end = text.indexOf(MEMORY_INSTRUCTION_MARKER_END)
-  const outside =
-    start >= 0 && end > start
-      ? text.slice(0, start) +
-        text.slice(end + MEMORY_INSTRUCTION_MARKER_END.length)
-      : text
+  const outside = replaceMemorySection(text, "") ?? text
   return outside.trim().length > 0
 }
 
