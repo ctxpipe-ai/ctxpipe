@@ -57,11 +57,22 @@ import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
  *   1000 shards).
  */
 export const SHARD_LOAD_LIMITS = {
+  // Measured 2026-12-12 (Melbourne), one-file shard: 130 to 155 MiB. Below
+  // each try, so the margin goes to the shard: each try counts as more.
   baselineDataKib: 128 * 1024,
+  // Measured 2026-12-12 (Melbourne): at most 39 MiB added by an honest shard
+  // (200,000 small files). Margin 3.3 times.
   shardDataKib: 128 * 1024,
+  // Production 2026-11-28 to 2026-12-12 (Melbourne): at most 3 shards in one
+  // run. Margin: 3 shards at the cap of a shard; 6 times kubernetes (64 MiB).
   runDataKib: 384 * 1024,
+  // Measured 2026-12-12 (Melbourne): 1.9 GiB for the 289 MB shard. Margin 2.1
+  // times; it also holds a shard at the 1 GiB file limit of the tarball.
   addressSpaceKib: 4 * 1024 * 1024,
+  // Measured 2026-12-12 (Melbourne): 41 ms for the 289 MB shard. Margin: a
+  // slow host; the run limit bounds the sum.
   loadMs: 30_000,
+  // A run can return up to 1000 shards; production had at most 3.
   runMs: 5 * 60_000,
 }
 

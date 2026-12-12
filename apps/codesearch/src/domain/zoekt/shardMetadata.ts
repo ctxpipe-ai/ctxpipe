@@ -42,45 +42,155 @@ export async function checkStagedShards(
 }
 
 /**
+ * Checks the two lists of each document that zoekt 596c362f decodes only at
+ * query time, and that neither the load nor the load test reads: the newline
+ * offsets (`newlines`) and the symbol sections (`fileSections`; zoekt
+ * `index/read.go`, `readNewlines` and `readDocSections`). Each list starts
+ * with a count that zoekt uses as the capacity of a slice, and a varint that
+ * does not end makes its decode loop run without end, in the zoekt-webserver
+ * of all organizations. So each list must be whole varints, and its count
+ * must be the number of values after it, as zoekt writes it
+ * (`toSizedDeltas`). Each other section that zoekt reads at query time is a
+ * view of the file that zoekt checks against its size, is decoded at load
+ * (the load test sees it), or fails with a panic that zoekt-webserver
+ * recovers for each shard. Re-check this when the zoekt pin changes.
+ */
+export async function checkDocumentLists(path: string): Promise<void> {
+  const handle = await openJobOutputFile(path)
+  try {
+    const sections = await readToc(handle, path)
+    for (const tag of ["newlines", "fileSections"]) {
+      const section = sections.get(tag)
+      if (section?.kind !== 1 || !section.index || section.index.sz % 4 !== 0)
+        throw new Error(`broken Zoekt shard: the section ${tag}`)
+      await checkLists(handle, section, section.index)
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Checks each list of a compound section. Zoekt finds list `i` at
+ * `offsets[i] - offsets[0]` in the data, and the last one ends at the end of
+ * the data (`relativeIndex`). Zoekt writes the lists one after the other, so
+ * the first offset is the start of the data and the offsets do not go down.
+ */
+async function checkLists(
+  handle: FileHandle,
+  data: { off: number; sz: number },
+  index: { off: number; sz: number },
+): Promise<void> {
+  const offsets = await readAt(handle, index.off, index.sz)
+  const end = data.off + data.sz
+  if (offsets.length > 0 && offsets.readUInt32BE(0) !== data.off)
+    throw new Error("broken Zoekt shard: a list index")
+  // A part of the data, read in steps of at least 4 MiB.
+  let chunk: Buffer = Buffer.alloc(0)
+  let chunkOff = data.off
+  for (let at = 0; at < offsets.length; at += 4) {
+    const start = offsets.readUInt32BE(at)
+    const stop = at + 4 < offsets.length ? offsets.readUInt32BE(at + 4) : end
+    if (stop < start || stop > end)
+      throw new Error("broken Zoekt shard: a list index")
+    if (stop > chunkOff + chunk.length) {
+      chunkOff = start
+      // A list of more than 16 MiB fails in readAt: the list of a file at
+      // the 2 MiB file limit of zoekt-index is about as large as the file.
+      chunk = await readAt(
+        handle,
+        start,
+        Math.min(Math.max(stop - start, 4 * 1024 * 1024), end - start),
+      )
+    }
+    checkList(chunk.subarray(start - chunkOff, stop - chunkOff))
+  }
+}
+
+/**
+ * A list as zoekt reads it with `binary.Uvarint`: a varint has at most 10
+ * bytes, and its tenth byte is 0 or 1. An empty list decodes to no values.
+ */
+function checkList(list: Buffer): void {
+  let at = 0
+  let count = -1
+  let values = 0
+  while (at < list.length) {
+    let value = 0
+    for (let length = 0; ; length++) {
+      const byte = list[at++]
+      if (byte === undefined || length === 10)
+        throw new Error("broken Zoekt shard: a varint")
+      value += (byte & 0x7f) * 2 ** (7 * length)
+      if (byte < 0x80) {
+        if (length === 9 && byte > 1)
+          throw new Error("broken Zoekt shard: a varint")
+        break
+      }
+    }
+    if (count < 0) count = value
+    else values++
+  }
+  if (count >= 0 && count !== values)
+    throw new Error("broken Zoekt shard: the count of a list")
+}
+
+/** A section of the table of contents; a compound one also has an index. */
+type TocSection = {
+  kind: number
+  off: number
+  sz: number
+  index?: { off: number; sz: number }
+}
+
+/**
+ * The tagged table of contents of a Zoekt shard (format 16 and later; zoekt
+ * `index/read.go`, `readTOCSections`). An older or a broken shard fails, and
+ * so does a table with a tag that occurs more than once.
+ */
+async function readToc(
+  handle: FileHandle,
+  path: string,
+): Promise<Map<string, TocSection>> {
+  const { size } = await handle.stat()
+  const toc = await readSection(handle, size, size - 8)
+  const reader = new SectionReader(await readAt(handle, toc.off, toc.sz))
+  if (reader.u32() !== 0)
+    throw new Error(`${path} has no tagged table of contents`)
+  const sections = new Map<string, TocSection>()
+  while (!reader.done()) {
+    const tag = reader.str()
+    const kind = reader.varint()
+    // A simple section is one range; a compound one is two (data, index).
+    if (kind > 2) throw new Error(`${path}: unknown section kind ${kind}`)
+    const section: TocSection = { kind, off: reader.u32(), sz: reader.u32() }
+    if (kind !== 0) section.index = { off: reader.u32(), sz: reader.u32() }
+    // Zoekt reads the entries in sequence, and it skips an entry whose kind
+    // is not the kind of its section. Thus the broker and Zoekt read the
+    // same section only when each tag occurs once.
+    if (sections.has(tag))
+      throw new Error(`broken Zoekt shard: the section ${tag}`)
+    sections.set(tag, section)
+  }
+  return sections
+}
+
+/**
  * The repositories in the metadata of a Zoekt shard: the `repoMetaData`
  * section of its table of contents (zoekt `index/read.go`,
- * `readTOCSections` and `parseMetadata`). Only the tagged table of contents
- * (format 16 and later) is read; an older or a broken shard fails, and so
- * does a table with a tag that occurs more than once.
+ * `parseMetadata`).
  */
 async function readShardRepositories(
   path: string,
 ): Promise<Array<Record<string, unknown>>> {
   const handle = await openJobOutputFile(path)
   try {
-    const { size } = await handle.stat()
-    const toc = await readSection(handle, size, size - 8)
-    const reader = new SectionReader(await readAt(handle, toc.off, toc.sz))
-    if (reader.u32() !== 0)
-      throw new Error(`${path} has no tagged table of contents`)
-    const sections = new Map<string, { off: number; sz: number }>()
-    while (!reader.done()) {
-      const tag = reader.str()
-      const kind = reader.varint()
-      // A simple section is one range; a compound one is two (data, index).
-      const ranges = kind === 0 ? 1 : kind === 1 || kind === 2 ? 2 : 0
-      if (ranges === 0) throw new Error(`${path}: unknown section kind ${kind}`)
-      const first = { off: reader.u32(), sz: reader.u32() }
-      if (ranges === 2) reader.skip(8)
-      // Zoekt reads the entries in sequence. It skips an entry whose kind is
-      // not the kind of its section. Thus the broker and Zoekt read the same
-      // section only when each tag occurs once and the two metadata sections
-      // are simple sections, as Zoekt writes them.
-      if (
-        sections.has(tag) ||
-        (kind !== 0 && (tag === "metaData" || tag === "repoMetaData"))
-      )
-        throw new Error(`broken Zoekt shard: the section ${tag}`)
-      sections.set(tag, first)
-    }
+    const sections = await readToc(handle, path)
     const json = async (tag: string) => {
       const section = sections.get(tag)
-      if (!section) throw new Error(`${path} has no ${tag} section`)
+      // Zoekt writes both metadata sections as simple sections.
+      if (section?.kind !== 0)
+        throw new Error(`broken Zoekt shard: the section ${tag}`)
       const bytes = await readAt(handle, section.off, section.sz)
       return JSON.parse(bytes.toString("utf8")) as unknown
     }

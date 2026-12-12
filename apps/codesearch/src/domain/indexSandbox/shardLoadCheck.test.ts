@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   rm,
   stat,
   writeFile,
@@ -17,10 +18,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   tar,
   withBrokenSection,
+  withDocumentLists,
   withInflatedCount,
+  withInflatedListCounts,
   zoektShard,
 } from "../../test/indexSandboxFixtures.js"
-import { checkStagedShards } from "../zoekt/shardMetadata.js"
+import {
+  checkDocumentLists,
+  checkStagedShards,
+} from "../zoekt/shardMetadata.js"
 import { zoektShardFilePrefix } from "../zoekt/shardPrefix.js"
 import { shardTarballEntry } from "./contract.js"
 import { OutputRefusedError, readShardTarball } from "./runOutputs.js"
@@ -38,10 +44,12 @@ const orgB = { zoektRepoId: 22, zoektName: "ctxpipe:v1:org:org_b:repo:repo_b" }
 let root: string
 let honest: Buffer
 let hostile: Buffer
+/** An honest shard of organization B, the organization of the refused runs. */
+let honestB: Buffer
 /** The shards of a large honest repository, largest first. */
 let large: string[]
-/** The shard of an honest repository of many small files. */
-let many: string
+/** The shards of an honest repository of many small files. */
+let many: string[]
 
 /** Many files, so that the section of their rune ends has many bytes. */
 const files = (marker: string) =>
@@ -57,12 +65,10 @@ beforeAll(async () => {
   honest = await zoektShard(join(root, "a"), orgA, files("alphamarker"))
   // Valid metadata, and a section that zoekt's load decodes with no bound
   // check: its varint length is negative, and the slice panics.
-  hostile = withBrokenSection(
-    await zoektShard(join(root, "b"), orgB, files("betamarker")),
-    "fileEndRunes",
-  )
+  honestB = await zoektShard(join(root, "b"), orgB, files("betamarker"))
+  hostile = withBrokenSection(honestB, "fileEndRunes")
   large = await generatedShards(join(root, "large"), 2200, 100_000)
-  ;[many] = await generatedShards(join(root, "many"), 200_000, 400)
+  many = await generatedShards(join(root, "many"), 200_000, 400)
 }, 600_000)
 
 /**
@@ -161,12 +167,21 @@ async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean) {
   }
 }
 
-/** The real zoekt-webserver, as start.sh starts it, on one index folder. */
-async function webserver(index: string) {
+/**
+ * The real zoekt-webserver, as start.sh starts it, on one index folder. An
+ * address-space limit makes an allocation that is too large fail at once.
+ */
+async function webserver(index: string, addressSpaceKib = "unlimited") {
   const port = await freePort()
   const child: ChildProcess = spawn(
-    "zoekt-webserver",
-    ["-index", index, "-rpc", "-listen", `127.0.0.1:${port}`],
+    "sh",
+    [
+      "-c",
+      'ulimit -v "$0" && exec zoekt-webserver -index "$1" -rpc -listen "$2"',
+      addressSpaceKib,
+      index,
+      `127.0.0.1:${port}`,
+    ],
     { stdio: "ignore" },
   )
   const exited = new Promise<number | null>((resolve) =>
@@ -177,6 +192,21 @@ async function webserver(index: string) {
 
 const shardName = (repo: typeof orgA, n = 0) =>
   `${zoektShardFilePrefix(repo.zoektName)}v16.${String(n).padStart(5, "0")}.zoekt`
+
+/** The code with which the broker refuses a run that returns `shards`. */
+async function refusal(name: string, shards: Buffer[]): Promise<unknown> {
+  const error = await readShardTarball({
+    source: (async function* () {
+      yield tar(
+        shards.map((data, n) => ({ name: shardTarballEntry.zoekt(n), data })),
+      )
+    })(),
+    targetDir: join(root, name),
+    zoekt: orgB,
+  }).catch((caught: unknown) => caught)
+  expect(error).toBeInstanceOf(OutputRefusedError)
+  return (error as OutputRefusedError).code
+}
 
 describe("the load test of the shards of a run", () => {
   it("loads a shard that zoekt-index wrote", { timeout: 60_000 }, async () => {
@@ -256,6 +286,12 @@ describe("the load test of the shards of a run", () => {
             await shardsLoad([shard], join(root, `load-${name}-${time}`)),
             `${name}, try ${time}`,
           ).toBe("shard_memory")
+        // Its own closed code, so that the coverage dashboard shows it.
+        expect(
+          await refusal(`run-${name}`, [
+            withInflatedCount(honestB, "fileEndRunes", count),
+          ]),
+        ).toBe("zoekt_shard_memory")
       }
     },
   )
@@ -276,6 +312,14 @@ describe("the load test of the shards of a run", () => {
       expect(
         await shardsLoad(Array(16).fill(shard), join(root, "load-many")),
       ).toBe("run_memory")
+      expect(
+        await refusal(
+          "run-many",
+          Array(16).fill(
+            withInflatedCount(honestB, "fileEndRunes", 8 * 1024 ** 2),
+          ),
+        ),
+      ).toBe("zoekt_run_memory")
     },
   )
 
@@ -287,10 +331,114 @@ describe("the load test of the shards of a run", () => {
       expect(
         await shardsLoad(large.slice(0, 1), join(root, "load-largest")),
       ).toBe("ok")
-      expect(await shardsLoad([many], join(root, "load-many-files"))).toBe("ok")
+      expect(await shardsLoad(many, join(root, "load-many-files"))).toBe("ok")
       expect(await shardsLoad(large, join(root, "load-large-run"))).toBe("ok")
+      // The strict read of the lists of each document passes them too.
+      for (const shard of [...large, ...many])
+        await expect(checkDocumentLists(shard)).resolves.toBeUndefined()
     },
   )
+
+  it(
+    "refuses a shard whose document lists zoekt decodes only at query time, which zoekt-webserver does not survive, and the search of another organization still answers",
+    { timeout: 180_000 },
+    async () => {
+      // Each newline list states 2^31 values: the load does not read them.
+      const inflated = withInflatedListCounts(honestB, "newlines", 2 ** 31)
+      const staged = join(root, "staged-lists")
+      await mkdir(staged)
+      await writeFile(join(staged, shardName(orgB)), inflated)
+      await expect(checkStagedShards(staged, orgB)).resolves.toBeUndefined()
+      expect(
+        await shardsLoad(
+          [join(staged, shardName(orgB))],
+          join(root, "load-lists"),
+        ),
+      ).toBe("ok")
+
+      const served = join(root, "served-lists")
+      await mkdir(served)
+      await writeFile(join(served, shardName(orgA)), honest)
+      // 4 GiB of address space: an allocation of 8 GiB fails at once.
+      const server = await webserver(served, String(4 * 1024 * 1024))
+      try {
+        await until(
+          () => search(server.port, "alphamarker"),
+          (found) => found.length === 40,
+        )
+        // The broker refuses the run: nothing goes into the served folder.
+        expect(await refusal("run-lists", [inflated])).toBe("zoekt_load")
+        expect(await search(server.port, "alphamarker")).toHaveLength(40)
+
+        // The control: the shard in the served folder loads, and a query
+        // that matches its documents stops zoekt-webserver.
+        await copyFile(
+          join(staged, shardName(orgB)),
+          join(served, shardName(orgB)),
+        )
+        // Until zoekt-webserver loads the shard, the query finds nothing.
+        const end = Date.now() + 60_000
+        let code: number | null | "alive" = "alive"
+        server.exited.then((exit) => {
+          code = exit
+        })
+        while (code === "alive" && Date.now() < end) {
+          await search(server.port, "betamarker").catch(() => undefined)
+          await new Promise((resolve) => setTimeout(resolve, 200))
+        }
+        expect(code).not.toBe("alive")
+        expect(code).not.toBe(0)
+      } finally {
+        server.child.kill("SIGKILL")
+      }
+    },
+  )
+
+  it(
+    "refuses a document list with a varint that does not end, and one whose count is not its length",
+    { timeout: 60_000 },
+    async () => {
+      for (const tag of ["newlines", "fileSections"] as const)
+        for (const [name, shard] of [
+          [
+            "cut",
+            withDocumentLists(honestB, tag, (list) =>
+              Buffer.concat([list, Buffer.from([0x80])]),
+            ),
+          ],
+          ["count", withInflatedListCounts(honestB, tag, 1000)],
+        ] as const) {
+          const file = join(root, `lists-${tag}-${name}.zoekt`)
+          await writeFile(file, shard)
+          await expect(
+            checkDocumentLists(file),
+            `${tag} ${name}`,
+          ).rejects.toThrow()
+        }
+      const file = join(root, "lists-honest.zoekt")
+      await writeFile(file, honestB)
+      await expect(checkDocumentLists(file)).resolves.toBeUndefined()
+    },
+  )
+
+  it("runs the zoekt commit that the shard checks were checked against", async () => {
+    // The Go build information in each binary names its module version.
+    for (const binary of ["zoekt", "zoekt-index", "zoekt-webserver"]) {
+      const path = execFileSync("sh", ["-c", 'command -v "$0"', binary], {
+        encoding: "utf8",
+      }).trim()
+      const version = (await readFile(path))
+        .toString("latin1")
+        .match(/\tgithub\.com\/sourcegraph\/zoekt\t(v[^\t\n]+)/)?.[1]
+      expect(
+        version,
+        `The zoekt pin of ${binary} changed. Before you change the expected ` +
+          "version, re-check the sections that zoekt decodes at query time " +
+          "(checkDocumentLists, zoekt/shardMetadata.ts) and the load test " +
+          "(shardLoadCheck.ts) against the new zoekt source.",
+      ).toBe("v0.0.0-20260907153830-596c362fcf13")
+    }
+  })
 
   it(
     "refuses a load past its address-space backstop, its time limit or the time limit of the run",

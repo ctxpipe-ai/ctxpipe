@@ -7,10 +7,14 @@ import { constants } from "node:fs"
 import { type FileHandle, mkdir, open, rm } from "node:fs/promises"
 import { join } from "node:path"
 
+import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
 import { SCIP_LIMITS } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "../indexing/detectLanguages.js"
 import type { ZoektRepo } from "../zoekt/pinManager.js"
-import { checkStagedShards } from "../zoekt/shardMetadata.js"
+import {
+  checkDocumentLists,
+  checkStagedShards,
+} from "../zoekt/shardMetadata.js"
 import { zoektShardFilePrefix } from "../zoekt/shardPrefix.js"
 import {
   INDEX_RUN_REPORT_MAX_BYTES,
@@ -18,7 +22,7 @@ import {
   indexRunReportSchema,
   shardTarballEntry,
 } from "./contract.js"
-import { shardsLoad } from "./shardLoadCheck.js"
+import { type ShardLoadResult, shardsLoad } from "./shardLoadCheck.js"
 
 /**
  * The size limits of a shard tarball. The limit of a file is the limit of a
@@ -49,7 +53,8 @@ export class OutputRefusedError extends Error {
       | "trailing_data"
       | "zoekt_shard"
       | "zoekt_load"
-      | "zoekt_memory"
+      | "zoekt_shard_memory"
+      | "zoekt_run_memory"
       | "report_format"
       | "read_failed",
   ) {
@@ -226,14 +231,19 @@ export async function readShardTarball(input: {
     await checkStagedShards(zoektDir, input.zoekt).catch(() => {
       throw new OutputRefusedError("zoekt_shard")
     })
-    // A shard that crashes its load, or that takes much memory, would harm
-    // zoekt-webserver for all organizations (shardLoadCheck.ts).
-    const load = await shardsLoad(
-      files.zoektShards,
-      join(input.targetDir, "load"),
-    )
-    if (load === "shard_memory" || load === "run_memory")
-      throw new OutputRefusedError("zoekt_memory")
+    // A shard that crashes its load or a query, or that takes much memory,
+    // would harm zoekt-webserver for all organizations (shardLoadCheck.ts).
+    const startMs = Date.now()
+    const load = await checkShardLoad(files.zoektShards, input.targetDir)
+    // The finer cause of a refusal, for triage: the code below is coarser.
+    tryEmitIndexEvent("codesearch.index.sandbox.shard_load", {
+      result: load,
+      shards: files.zoektShards.length,
+      durationMs: Date.now() - startMs,
+    })
+    if (load === "shard_memory")
+      throw new OutputRefusedError("zoekt_shard_memory")
+    if (load === "run_memory") throw new OutputRefusedError("zoekt_run_memory")
     if (load !== "ok") throw new OutputRefusedError("zoekt_load")
     files.zoektShards.sort()
     return files
@@ -292,4 +302,20 @@ export async function readRunReport(
   if (!result.success || result.data.runId !== runId)
     throw new OutputRefusedError("report_format")
   return result.data
+}
+
+/** The strict read of the lists that zoekt decodes at query time, then the load test. */
+async function checkShardLoad(
+  shards: readonly string[],
+  targetDir: string,
+): Promise<ShardLoadResult | "document_lists"> {
+  for (const shard of shards)
+    if (
+      !(await checkDocumentLists(shard).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return "document_lists"
+  return shardsLoad(shards, join(targetDir, "load"))
 }
