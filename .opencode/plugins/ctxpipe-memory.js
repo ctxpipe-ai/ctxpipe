@@ -1,22 +1,45 @@
 // ctxpipe local memory capture. Managed by `ctxpipe memory init`; edits are overwritten.
-export const CtxpipeMemory = async ({ $, directory, worktree }) => {
-  const observe = (payload) => {
-    const input = new Response(JSON.stringify({ cwd: directory, ...payload }))
-    return $`bash .agents/hooks/memory-capture.sh memory capture observe --host opencode --event UserPromptSubmit < ${input}`
-      .cwd(worktree || directory)
-      .quiet()
-      .nothrow()
-      .text()
-  }
+import { spawn } from "node:child_process"
 
-  return {
-    "chat.message": async (input, output) => {
-      const prompt = output.parts
-        .filter((part) => part.type === "text" && typeof part.text === "string")
-        .map((part) => part.text)
-        .join("\n")
-      if (!prompt.trim()) return
-      observe({ prompt, session_id: input.sessionID }).catch(() => {})
-    },
+const observe = (root, cwd, prompt, sessionID) => {
+  if (!prompt.trim()) return
+  try {
+    const child = spawn(
+      "sh",
+      ["-c", "bash .agents/hooks/memory-capture.sh memory capture observe --host opencode --event UserPromptSubmit"],
+      { cwd: root, detached: true, stdio: ["pipe", "ignore", "ignore"] },
+    )
+    child.on("error", () => {})
+    child.stdin.on("error", () => {})
+    child.stdin.end(JSON.stringify({ cwd, prompt, session_id: sessionID }))
+    child.unref()
+  } catch {
+    // fail-open: never break the session
   }
+}
+
+export default {
+  id: "ctxpipe-memory",
+  // OpenCode 2.x
+  async setup(ctx) {
+    const cwd = ctx.location.directory
+    const root = ctx.location.project?.directory || cwd
+    await ctx.session.hook("prompt", (event) => {
+      observe(root, cwd, event.prompt?.text ?? "", event.sessionID)
+    })
+  },
+  // OpenCode 1.x
+  async server({ directory, worktree }) {
+    const cwd = directory
+    const root = worktree || directory
+    return {
+      "chat.message": async (message, output) => {
+        const prompt = output.parts
+          .filter((part) => part.type === "text" && typeof part.text === "string")
+          .map((part) => part.text)
+          .join("\n")
+        observe(root, cwd, prompt, message.sessionID)
+      },
+    }
+  },
 }

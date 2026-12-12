@@ -105,9 +105,9 @@ export default {
     })
   },
   // OpenCode 1.x
-  async server(input = {}) {
-    const cwd = input.directory || process.cwd()
-    const root = input.worktree || cwd
+  async server({ directory, worktree }) {
+    const cwd = directory
+    const root = worktree || directory
     return {
       "chat.message": async (message, output) => {
         const prompt = output.parts

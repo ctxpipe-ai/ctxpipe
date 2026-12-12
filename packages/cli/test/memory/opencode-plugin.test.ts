@@ -16,20 +16,24 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { OPENCODE_PLUGIN } from "../../src/memory/hooks.js"
 
 type PromptEvent = { sessionID: string; prompt: { text: string } }
+/** The parts of the OpenCode 2.x plugin context that the plugin reads. */
+type SetupContext = {
+  location: { directory: string; project: { directory: string } }
+  session: {
+    hook: (name: string, fn: (event: PromptEvent) => void) => Promise<void>
+  }
+}
+type ChatMessage = (
+  input: { sessionID: string },
+  output: { parts: Array<{ type: string; text?: string }> },
+) => Promise<void>
 type Plugin = {
   id: string
-  setup: (ctx: unknown) => Promise<void>
-  server: (
-    input?: unknown,
-  ) => Promise<
-    Record<
-      string,
-      (
-        input: { sessionID: string },
-        output: { parts: Array<{ type: string; text?: string }> },
-      ) => Promise<void>
-    >
-  >
+  setup: (ctx: SetupContext) => Promise<void>
+  server: (input: {
+    directory: string
+    worktree: string
+  }) => Promise<Record<string, ChatMessage>>
 }
 
 /**
@@ -58,9 +62,11 @@ async function loadPlugin() {
 
 /** The run of the fake `npx`: its folder, its arguments and its stdin. */
 async function npxRun(log: string) {
+  // The plugin starts a real process, so the test waits for its log.
   for (let i = 0; i < 100 && !existsSync(log); i += 1) {
     await new Promise((r) => setTimeout(r, 50))
   }
+  if (!existsSync(log)) throw new Error("the fake npx did not run")
   const [cwd, args, ...stdin] = readFileSync(log, "utf8").split("\n")
   return { cwd, args, input: JSON.parse(stdin.join("\n")) as unknown }
 }
