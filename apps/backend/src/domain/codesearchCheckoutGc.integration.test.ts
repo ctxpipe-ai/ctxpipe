@@ -379,16 +379,10 @@ describeWithDatabase("codesearch checkout collection (Postgres)", () => {
     // and the output of the steps that return a commit.
     const held = {
       indexTarget: sha(),
-      indexBase: sha(),
       ingestionV2: sha(),
       shard: sha(),
-      ingestionBase: sha(),
       ingestionRef: sha(),
       orchestrated: sha(),
-      workspaceIndex: sha(),
-      linkedIndex: sha(),
-      hydrate: sha(),
-      hydrateTarget: sha(),
     }
     // A commit that a run only names: no checkout is read at it.
     const named = sha()
@@ -422,11 +416,7 @@ describeWithDatabase("codesearch checkout collection (Postgres)", () => {
     beforeAll(async () => {
       await unfinishedRun(
         "repository-index",
-        {
-          repositoryId,
-          targetHash: held.indexTarget,
-          fromHash: held.indexBase,
-        },
+        { repositoryId, targetHash: held.indexTarget },
         [
           [
             "clone-checkout",
@@ -443,22 +433,12 @@ describeWithDatabase("codesearch checkout collection (Postgres)", () => {
       await unfinishedRun("repository-ingestion-v2", { sha: held.ingestionV2 })
       await unfinishedRun("ingestion-shard", { source: { sha: held.shard } })
       await unfinishedRun("repository-ingestion", { repositoryId }, [
-        ["get-repository", { lastIngestedHash: held.ingestionBase }],
         ["resolve-ref", { branch: "main", hash: held.ingestionRef }],
       ])
       await unfinishedRun(
         "repository-ingestion-orchestrator",
         { repositoryId },
         [["repository-ingestion-child", { targetHash: held.orchestrated }]],
-      )
-      await unfinishedRun("workspace-index", {
-        revision: { sha: held.workspaceIndex },
-        linked: { sha: held.linkedIndex },
-      })
-      await unfinishedRun(
-        "workspace-hydrate",
-        { revision: { sha: held.hydrate } },
-        [["capture-hydrate-target", held.hydrateTarget]],
       )
     })
 
@@ -470,12 +450,6 @@ describeWithDatabase("codesearch checkout collection (Postgres)", () => {
         )})`,
       ),
     )
-
-    it("gives the SHA of each of them", async () => {
-      expect(await listLiveShas()).toEqual(
-        expect.arrayContaining(Object.values(held)),
-      )
-    })
 
     it("gives no SHA that a run only names, such as one in a changed path", async () => {
       expect(await listLiveShas()).not.toContain(named)

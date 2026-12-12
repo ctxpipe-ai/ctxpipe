@@ -30,13 +30,13 @@ const BATCH = 10
 /** Calls per repository in one collection, so one run stays bounded. */
 const MAX_BATCHES = 50
 
-const SHA = "[0-9a-f]{40}(?:[0-9a-f]{24})?"
-
 /**
- * The SHAs of the unfinished workflow runs that can read a checkout. The
- * query reads only the fields that hold such a SHA: the other step outputs
- * of these runs can be large, and a read of all of them made Aurora scale up
- * after each push (CTX-2128).
+ * The SHAs of the unfinished workflow runs that read a `rev:<sha>` checkout,
+ * or that start a run which reads it. The query reads only the fields that
+ * hold such a SHA: the other step outputs of these runs can be large.
+ * A Workspace run is not here: it reads the published checkout (ADR-046).
+ * The base commit of a partial index is not here: codesearch reads it from
+ * the shared clone, not from a checkout.
  */
 function liveShasQuery(exceptRunId?: string): SQL {
   const ns = openWorkflowNamespaceId()
@@ -45,28 +45,13 @@ function liveShasQuery(exceptRunId?: string): SQL {
   // it here: a SHA that is not here does not keep its checkout.
   const fields: Array<{ workflow: string; step?: string; path: string }> = [
     { workflow: "repository-index", path: "{targetHash}" },
-    { workflow: "repository-index", path: "{fromHash}" },
     { workflow: INGESTION_V2_WORKFLOW_NAME, path: "{sha}" },
     { workflow: INGESTION_SHARD_WORKFLOW_NAME, path: "{source,sha}" },
-    {
-      workflow: "repository-ingestion",
-      step: "get-repository",
-      path: "{lastIngestedHash}",
-    },
     { workflow: "repository-ingestion", step: "resolve-ref", path: "{hash}" },
     {
       workflow: "repository-ingestion-orchestrator",
       step: "repository-ingestion-child",
       path: "{targetHash}",
-    },
-    { workflow: "workspace-index", path: "{revision,sha}" },
-    { workflow: "workspace-index", path: "{linked,sha}" },
-    { workflow: "workspace-hydrate", path: "{revision,sha}" },
-    // The output is the SHA itself.
-    {
-      workflow: "workspace-hydrate",
-      step: "capture-hydrate-target",
-      path: "{}",
     },
   ]
   return sql`
@@ -120,7 +105,7 @@ export async function listLiveShas(): Promise<string[]> {
  */
 function collectable(liveShas: SQL, windowed = true): SQL {
   return sql`
-    c.checkout_key ~ ${`^rev:${SHA}$`}
+    c.checkout_key ~ ${"^rev:[0-9a-f]{40}(?:[0-9a-f]{24})?$"}
     ${windowed ? sql`and greatest(c.created_at, c.updated_at) < now() - interval '1 hour'` : sql``}
     and c.checkout_key <> ('rev:' || coalesce(r.last_ingested_hash, ''))
     and not (regexp_replace(c.checkout_key, '^.*:', '') = any(${liveShas}))
@@ -363,8 +348,7 @@ export async function releaseRunCheckout(input: {
     if (!clock) throw new Error("The database gave no time")
     const endedAt = clock.ended_at
     // Codesearch deletes the files before the rows go, so this statement
-    // must already leave out the SHAs of the other unfinished runs. Postgres
-    // reads them only for a checkout that is not the published one.
+    // must already leave out the SHAs of the other unfinished runs.
     const candidates = await withOrgDbContext(input.orgId, (db) =>
       db.execute<{ repository_id: string }>(sql`
         select c.repository_id

@@ -36,8 +36,8 @@ describe("repository-ingestion with a Java build that cannot build in the sandbo
   const orgId = generateObjectId("org")
   const repositoryId = generateObjectId("repo")
   const namespace = `ingest_scip_gap_${suffix}`
-  // The live SHAs at each resolve-ref call of the run: the first call is
-  // before the index, and the second is the tip check after it.
+  // The live SHAs at each resolve-ref call. The last call of a run is the
+  // tip check, after the index.
   const liveAtResolveRef: string[][] = []
   const server = setupServer(
     http.post(`${CODESEARCH}/:repositoryId/resolve-ref`, async () => {
@@ -162,10 +162,23 @@ describe("repository-ingestion with a Java build that cannot build in the sandbo
         indexingError: ISSUE,
         lastIngestedHash: SHA,
       })
-      // The index child ended before the tip check, so only the step output
-      // of the unfinished ingestion run holds the SHA. The checkout
-      // collection must still see it.
-      expect(liveAtResolveRef).toEqual([[], [SHA]])
+    },
+  )
+
+  // The checkout collection reads the output of the resolve-ref step by name
+  // (`listLiveShas`). At the tip check, the index child has ended, so only
+  // that output holds the SHA of the unfinished run.
+  it(
+    "keeps the SHA of the run live after its index child ends",
+    { timeout: 60_000 },
+    async () => {
+      if (!runner) throw new Error("OpenWorkflow runner missing")
+      const handle = await runner.runWorkflow(repositoryIngestion.spec, {
+        orgId,
+        repositoryId,
+      })
+      await handle.result({ timeoutMs: 45_000 })
+      expect(liveAtResolveRef.at(-1)).toEqual([SHA])
     },
   )
 })
