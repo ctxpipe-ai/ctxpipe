@@ -216,11 +216,15 @@ def issue_row(issue, store, site, pages, account_id, zone):
     # In the classic project of the site, only a sub-task can have a parent,
     # and only a parent in the same import. A sub-task whose parent is not in
     # the store becomes a Task; an issue of another type keeps its type. The
-    # text of each names the parent.
+    # text of each names the parent. The import refuses a sub-task with no
+    # parent, so it becomes a Task too.
     if parent and (issue_type != "Sub-task" or parent not in store.issues):
         where = "" if parent in store.issues else " (not on this site)"
         lines.append(f"Sub-task of {parent}{where}." if issue_type == "Sub-task" else f"Parent: {parent}{where}.")
         issue_type, parent = ("Task" if issue_type == "Sub-task" else issue_type), None
+    elif issue_type == "Sub-task" and not parent:
+        lines.append("Sub-task with no parent.")
+        issue_type = "Task"
     if people := people_line(fields):
         lines.append(people)
     description, _ = rewrite_links(fields.get("description") or "", site, store, pages)
@@ -486,7 +490,7 @@ def plan(store, out):
     comments = [c for issue in store.issues.values() for c in issue["fields"]["comment"]["comments"]]
     long_texts = sum(len(issue["fields"].get(name) or "") > PART for issue in store.issues.values() for name in ("description", "environment")) + sum(len(c.get("body") or "") > PART for c in comments)
     parents = {k: (i["fields"].get("parent") or {}).get("key") for k, i in store.issues.items()}
-    orphans = sorted(k for k, parent in parents.items() if parent and parent not in store.issues and store.issues[k]["fields"]["issuetype"]["name"] == "Sub-task")
+    orphans = sorted(k for k, parent in parents.items() if parent not in store.issues and store.issues[k]["fields"]["issuetype"]["name"] == "Sub-task")
     other_children = sorted(k for k, parent in parents.items() if parent and store.issues[k]["fields"]["issuetype"]["name"] != "Sub-task")
     after_t = [k for k, i in store.issues.items() if parse_store_time(i["fields"]["created"]) > store.t]
     after_t += [p for p, page in store.pages.items() if parse_store_time(page["version"]["when"]) > store.t]
@@ -506,7 +510,7 @@ def plan(store, out):
             "linkSidesOutsideStore": sum(1 for i in store.issues.values() for link in i["fields"].get("issuelinks") or [] if (link.get("outwardIssue") or link.get("inwardIssue"))["key"] not in store.issues),
             "linkSides": all_links,
             "remoteLinks": sum(len(i.get("remotelinks") or []) for i in store.issues.values()),
-            "subtasksWithParentOutsideStore": len(orphans),
+            "subtasksWithNoParentInStore": len(orphans),
             "otherTypesWithParent": len(other_children),
             "epicFields": sum(1 for i in store.issues.values() for name, value in i["fields"].items() if name.startswith("customfield_") and value),
             "attachments": sum(len(i["fields"].get("attachment") or []) for i in store.issues.values()),

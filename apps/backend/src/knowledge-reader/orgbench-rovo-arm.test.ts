@@ -293,6 +293,24 @@ print(json.dumps({"rows": rows, "files": files, "header": header, "read": read, 
     expect(links).toEqual([["501", LINK_TYPE, "FLINK-1", "FLINK-3"]])
   })
 
+  it("writes a sub-task with no parent as a Task, which the import accepts", () => {
+    const store = smallStore()
+    const row = JSON.parse(
+      python(
+        `import zoneinfo, rovo_load
+store = rovo_load.Store(sys.argv[2])
+issue = json.loads(json.dumps(store.issues["FLINK-2"]))
+issue["fields"].pop("parent")
+row = rovo_load.issue_row(issue, store, "${SITE}", {}, "acc-1", zoneinfo.ZoneInfo("Australia/Melbourne"))
+print(json.dumps({k: row[k] for k in ("Issue Type", "Parent Id", "Description")}))`,
+        store,
+      ),
+    )
+    expect(row["Issue Type"]).toBe("Task")
+    expect(row["Parent Id"]).toBe("")
+    expect(row.Description).toMatch(/^Sub-task with no parent\./)
+  })
+
   it("compares a summary of the site with the store as the Cloud import keeps it, with no control character", () => {
     // Two summaries of the Flink store start with a backspace, which the
     // Cloud import drops: jira-after must not count them as problems.
@@ -1582,7 +1600,7 @@ describe("the plan of the load", () => {
         issues: 4,
         linksInStore: 1,
         linkSidesOutsideStore: 1,
-        subtasksWithParentOutsideStore: 1,
+        subtasksWithNoParentInStore: 1,
         otherTypesWithParent: 1,
         epicFields: 0,
         attachments: 0,
