@@ -29,7 +29,6 @@ import { basename, delimiter, dirname, join, relative } from "node:path"
 import { isObject, parseJsonObject } from "../mcp/json.js"
 import {
   appendCandidate,
-  type CaptureHost,
   personalDestination,
   redactText,
   replaceQuotedStrings,
@@ -63,11 +62,13 @@ export type JudgeStart = JudgeSession & {
  * The capture event of one message of the person (ADR-024): the redacted
  * message, the redacted end of the agent's reply before it (empty when the
  * reply came on another route, or the host gave none), and the session task.
- * The adapter writes it; it is the only input of the judge.
+ * The adapter writes it; it is the only input of the judge. The session id
+ * and the host stay in each event on purpose: they are the shared contract
+ * of the event for each adapter (ADR-024 item 1).
  */
 type CaptureEvent = {
   session: string
-  host: CaptureHost
+  host: JudgeHost
   text: string
   reply: string
   task: string
@@ -83,9 +84,6 @@ function eventOf(line: string): CaptureEvent | null {
     ? (row as CaptureEvent)
     : null
 }
-
-/** The session of a capture event: a session of any host with a prompt hook. */
-type EventSession = { host: CaptureHost; sessionId: string; cwd: string }
 
 type JudgeClass = "repo" | "personal" | "task" | "none"
 
@@ -564,10 +562,9 @@ function codexSessionProvider(transcript: string): string | undefined {
 
 /**
  * The route of the judge's call when the judge can take this prompt's
- * session, else the reason why
- * capture uses the cues: a Codex session is not on the built-in `openai`
- * provider, the Codex CLI is not a proven version, the host CLI is not on
- * the PATH, or capture cannot show that the judge's call reaches the login
+ * session, else the reason why capture uses the cues: a Codex session is not
+ * on the built-in `openai` provider, the Codex CLI is not a proven version,
+ * the host CLI is not on the PATH, or capture cannot show that the judge's call reaches the login
  * of the session (ADR-024). The judge's call loads no user config and no
  * user settings: the Codex call uses the built-in `openai` provider, and the
  * Claude call the Claude login. Thus no config file or launch flag may
@@ -640,34 +637,32 @@ export function judgeRoute(
 
 /**
  * The adapter's half of a prompt on the judge (ADR-024): write the capture
- * event of the prompt to the private log of the session. The route is the
- * provider route of the judge's call. Returns the files of the session, or
- * null when another copy of the hook recorded the prompt.
+ * event of the prompt to the private log of the session. Returns the files
+ * of the session, or null when another copy of the hook recorded the prompt.
  */
 function recordEvent(
-  session: EventSession & { promptId?: string },
-  prompt: { text: string; route: string },
+  session: JudgeStart,
 ): ReturnType<typeof sessionPaths> | null {
   const files = sessionFiles(session)
-  const seen = firstCopy(files, session.promptId, prompt.text)
+  const seen = firstCopy(files, session.promptId, session.prompt)
   if (!seen) return null
   // The reply came before this prompt, so a later event leaves it out.
   const before = existsSync(files.reply) ? readText(files.reply) : ""
   rmSync(files.reply, { force: true })
   const state: Record<string, unknown> = { ...readJson(files.state), seen }
-  const { route } = prompt
+  const { route } = session
   const same =
     (existsSync(files.route) ? readFileSync(files.route, "utf8") : null) ===
     route
   // The agent's reply before this prompt, from the reply hook. It went
   // through the route of the previous prompt: on another route it is left out.
   const reply = same ? before : ""
-  const text = redactText(prompt.text, Infinity).text
+  const text = redactText(session.prompt, Infinity).text
   // The task is the first message of the session on this route.
   const task =
     same && typeof state.task === "string"
       ? state.task
-      : redactText(prompt.text, 600).text
+      : redactText(session.prompt, 600).text
   // On a new route, the earlier events count as judged, so that the judge
   // never sends them to a route that did not get them.
   const judged = same
@@ -728,16 +723,12 @@ function firstCopy(
 }
 
 /**
- * The adapter's half of a prompt on the judge (ADR-024): write the capture
- * event of the prompt, then start the judge of the session as a detached
- * process, and return at once. The judge runs the same entry as this process
+ * Record the capture event of the prompt, then start the judge of the
+ * session as a detached process, and return at once. The judge runs the same entry as this process
  * (the CLI, or the in-repo hook entry) with `memory capture judge`.
  */
 export function startJudge(session: JudgeStart): boolean {
-  const files = recordEvent(session, {
-    text: session.prompt,
-    route: session.route,
-  })
+  const files = recordEvent(session)
   // Another copy of the hook recorded the prompt and started the judge.
   if (!files) return false
   // The session is on the judge again.
