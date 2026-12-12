@@ -27,6 +27,7 @@ function start(
   host: string,
   event: string,
   payload: Record<string, unknown>,
+  env: Record<string, string> = {},
 ): string {
   return spawnSync(
     process.execPath,
@@ -34,7 +35,12 @@ function start(
       BIN,
       ...["memory", "capture", "observe", "--host", host, "--event", event],
     ],
-    { cwd: repo, encoding: "utf8", input: JSON.stringify(payload) },
+    {
+      cwd: repo,
+      encoding: "utf8",
+      input: JSON.stringify(payload),
+      env: { ...process.env, ...env },
+    },
   ).stdout
 }
 
@@ -123,5 +129,27 @@ describe("memory/review line", () => {
     expect(judgeRouteAfterInit(repo, "vscode")).toContain(
       "GitHub Copilot uses the cues: its hooks give no reply text",
     )
+  })
+
+  it("adds the review line to a Devin session that runs the Claude Code hook, as Devin context", () => {
+    const repo = setup()
+    const payload = {
+      hook_event_name: "SessionStart",
+      session_id: "d-1",
+      source: "startup",
+    }
+    // Devin sets DEVIN_PROJECT_DIR for each hook; Claude Code does not.
+    const env = { DEVIN_PROJECT_DIR: repo }
+    expect(start(repo, "claude", "SessionStart", payload, env)).toBe("")
+    candidate(repo, "devin", "Run the smoke test before each deploy.")
+    expect(
+      JSON.parse(start(repo, "claude", "SessionStart", payload, env)),
+    ).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext:
+          "1 memory candidate waits. Review them only when the person asks for it.",
+      },
+    })
   })
 })
