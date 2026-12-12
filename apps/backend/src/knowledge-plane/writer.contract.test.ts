@@ -2330,6 +2330,37 @@ describe("vector reuse (CTX-1428)", () => {
       await remote.remove()
     }
   })
+
+  it("a new section in a document embeds only the new chunk: the key holds no chunk count or position (CTX-2111)", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          "long.md": "# Long\n\n## One\n\nFirst.\n\n## Three\n\nThird.\n",
+        }),
+      )
+      embeddings.inputs = []
+      spans.reset()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          "long.md":
+            "# Long\n\n## One\n\nFirst.\n\n## Two\n\nSecond.\n\n## Three\n\nThird.\n",
+        }),
+      )
+      expect(sentTexts()).toEqual([expect.stringContaining("Second.")])
+      expect(embeddingOf()).toMatchObject({
+        "ctxpipe.knowledge.embedding_hits": 2,
+        "ctxpipe.knowledge.embedding_misses": 1,
+      })
+    } finally {
+      await remote.remove()
+    }
+  })
 })
 
 describe("branches (ADR-071)", () => {

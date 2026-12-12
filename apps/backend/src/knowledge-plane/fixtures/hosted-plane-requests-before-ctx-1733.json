@@ -194,8 +194,8 @@
     "body": {
       "model": "openai/text-embedding-3-large",
       "input": [
-        "Deploy keys (part 1 of 2)\n\nRotate the key in the console.",
-        "Deploy keys (part 2 of 2)\n\nThen restart the worker."
+        "Deploy keys\n\nRotate the key in the console.",
+        "Deploy keys\n\nThen restart the worker."
       ],
       "dimensions": 1024,
       "encoding_format": "float",

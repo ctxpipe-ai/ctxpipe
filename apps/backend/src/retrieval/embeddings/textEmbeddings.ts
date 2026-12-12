@@ -134,9 +134,6 @@ export type EmbeddingInput = {
   text: string
   /** The title of the document of the chunk. */
   documentTitle: string
-  /** The 0-based position of the chunk in its document. */
-  chunkIndex: number
-  chunkCount: number
 }
 
 /**
@@ -368,13 +365,14 @@ function embeddingErrorOf(
 }
 
 /**
- * The text of one chunk: one line of context, the document title and the
- * chunk position (ADR-068 decision 5), up to `maxInputBytes`.
+ * The text of one chunk: one line of context, the document title (ADR-068
+ * decision 5), up to `maxInputBytes`. The line holds no chunk position or
+ * chunk count: a new chunk must not change the key of the other chunks of
+ * its document (CTX-2111).
  */
 function chunkText(input: EmbeddingInput, config: TextEmbeddingConfig): string {
   const title = input.documentTitle.replace(/\s+/g, " ").trim()
-  const context = `${title} (part ${input.chunkIndex + 1} of ${input.chunkCount})`
-  return fitInput(`${context}\n\n${input.text}`, config.maxInputBytes)
+  return fitInput(`${title}\n\n${input.text}`, config.maxInputBytes)
 }
 
 /** The start of `text` with at most `maxBytes` bytes of UTF-8, at a code point. */
