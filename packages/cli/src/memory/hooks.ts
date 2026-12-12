@@ -20,9 +20,8 @@ import { activeTomlCommands, hookCommands } from "./harness.js"
 import {
   AI_MEMORY_RULE_BODY,
   MEMORY_RULE_PATH,
-  MEMORY_RULE_POINTER,
+  memoryRulePointer,
   memoryRulePointerText,
-  USER_MEMORY_RULE_PATH,
 } from "./seed.js"
 
 // Capture observes only the prompts of a person (ADR-024). Init strips our
@@ -129,53 +128,108 @@ const MEMORY_SECTION_HEADING = "## Local memory (ctxpipe)"
 // finds them to replace them with the section: no new file gets them.
 const LEGACY_FENCE_START = "<!-- BEGIN ctxpipe-memory-capture -->"
 const LEGACY_FENCE_END = "<!-- END ctxpipe-memory-capture -->"
+const POINTER_FIRST_LINE = memoryRulePointerText("").split("\n")[0]
+// The last line of the pointer, also of the first plain pointer (0.5.x).
+const POINTER_LAST_LINE =
+  /It holds the memory instructions( of this repository)?\.$/
+
+/** The memory instructions that the files of `scope` point to. */
+function memoryRulePath(scope: "repo" | "user"): string {
+  return scope === "repo" ? MEMORY_RULE_PATH : `~/${MEMORY_RULE_PATH}`
+}
 
 /**
  * The section in AGENTS.md and the other instruction files: a heading and one
  * paragraph that points to the memory instructions of the scope.
  */
 function memorySection(scope: "repo" | "user"): string {
-  const rulePath = scope === "repo" ? MEMORY_RULE_PATH : USER_MEMORY_RULE_PATH
-  return `${MEMORY_SECTION_HEADING}\n\n${memoryRulePointerText(rulePath).trim()}`
+  return `${MEMORY_SECTION_HEADING}\n\n${memoryRulePointerText(memoryRulePath(scope)).trim()}`
 }
 
 /**
- * Replaces the memory section of `text` with `replacement`, and keeps each
- * other line as it was. The section is the fenced block of an older CLI, or
- * the heading line, the blank lines after it, and the one paragraph after
- * them. A line right after an old fence gets a blank line before it. Null
+ * The line ranges (start, end) of each memory section: the fenced block of
+ * an older CLI, or the heading with the pointer paragraph after it. The
+ * pointer starts with its known first line and ends at a blank line, a
+ * heading, or after its known last line. A heading with no pointer after it
+ * is a section of the heading line only, so a person's text stays.
+ */
+function memorySectionRanges(lines: string[]): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]?.trim() ?? ""
+    if (line === LEGACY_FENCE_START) {
+      const end = lines.findIndex(
+        (l, j) => j > i && l.trim() === LEGACY_FENCE_END,
+      )
+      if (end > i) {
+        ranges.push([i, end + 1])
+        i = end + 1
+        continue
+      }
+    }
+    if (line === MEMORY_SECTION_HEADING) {
+      let next = i + 1
+      while (next < lines.length && lines[next]?.trim() === "") next++
+      if (lines[next]?.trimEnd() !== POINTER_FIRST_LINE) {
+        ranges.push([i, i + 1])
+        i += 1
+        continue
+      }
+      while (
+        next < lines.length &&
+        lines[next]?.trim() !== "" &&
+        !lines[next]?.startsWith("#")
+      ) {
+        next++
+        if (POINTER_LAST_LINE.test(lines[next - 1]?.trimEnd() ?? "")) break
+      }
+      ranges.push([i, next])
+      i = next
+      continue
+    }
+    i++
+  }
+  return ranges
+}
+
+/**
+ * Puts `replacement` in place of the first memory section of `text`, and
+ * removes each other one (a teammate's older CLI can add a fenced block next
+ * to the plain section). An empty `replacement` removes each section. Each
+ * other line stays as it was, except a blank line that keeps the next text
+ * apart from the section, or a doubled blank line where a section was. Null
  * when the text has no memory section.
  */
 export function replaceMemorySection(
   text: string,
   replacement: string,
 ): string | null {
-  const start = text.indexOf(LEGACY_FENCE_START)
-  const end = text.indexOf(LEGACY_FENCE_END)
-  if (start >= 0 && end > start) {
-    const rest = text.slice(end + LEGACY_FENCE_END.length)
-    // A line right after the fence would join the paragraph of the section:
-    // a blank line keeps it apart.
-    const gap = /^\r?\n[ \t]*\S/.test(rest) ? "\n" : ""
-    return text.slice(0, start) + replacement + gap + rest
-  }
   const lines = text.split("\n")
-  const heading = lines.findIndex(
-    (line) => line.trimEnd() === MEMORY_SECTION_HEADING,
-  )
-  if (heading < 0) return null
-  let next = heading + 1
-  while (next < lines.length && lines[next]?.trim() === "") next++
-  while (
-    next < lines.length &&
-    lines[next]?.trim() !== "" &&
-    !lines[next]?.startsWith("#")
-  ) {
-    next++
-  }
-  return [...lines.slice(0, heading), replacement, ...lines.slice(next)].join(
-    "\n",
-  )
+  const ranges = memorySectionRanges(lines)
+  if (ranges.length === 0) return null
+  const out: string[] = []
+  let at = 0
+  ranges.forEach(([start, end], index) => {
+    out.push(...lines.slice(at, start))
+    let skip = end
+    const nextLine = lines[end]
+    if (index === 0 && replacement) {
+      out.push(replacement)
+      if (nextLine !== undefined && nextLine.trim() !== "") out.push("")
+    } else if (
+      (out.length === 0 || out.at(-1)?.trim() === "") &&
+      nextLine?.trim() === ""
+    ) {
+      // Keep one blank line where the section was, and no blank line at
+      // the end of the file.
+      if (end < lines.length - 1) skip += 1
+      else while (out.at(-1)?.trim() === "") out.pop()
+    }
+    at = skip
+  })
+  out.push(...lines.slice(at))
+  return out.join("\n")
 }
 
 export const CODEX_HOOKS_MARKER_START = "# BEGIN ctxpipe-memory-capture"
@@ -483,7 +537,7 @@ function buildInstructionFileOperation({
   path: string
   context: OperationContext
   label: string
-  /** A repository file points to the memory instructions; a user file holds them. */
+  /** Picks the memory instructions that the section points to: the repository's or the user's. */
   scope: "repo" | "user"
   /** When true, wrap with applyTo frontmatter for auto-attach. */
   copilotInstructionsMd?: boolean
@@ -607,8 +661,7 @@ export function buildMemoryHookOperations({
           type: "write-text",
           path: rulePath,
           description: `install Claude Code memory rule at ${relativePath(rulePath, ctx.cwd)}`,
-          content: () =>
-            s === "repo" ? MEMORY_RULE_POINTER : AI_MEMORY_RULE_BODY,
+          content: () => memoryRulePointer(memoryRulePath(s)),
         },
         ...(s === "repo"
           ? buildHostSkillOperations(join(claudeRoot, "skills"), ctx)
@@ -729,13 +782,11 @@ export function buildMemoryHookOperations({
     }
   }
 
-  // The user-scope instruction files point to one copy of the instructions
-  // in the home directory, as the repository files do to MEMORY_RULE_PATH.
-  if (
-    scopes.includes("user") &&
-    clients.some((c) => c === "codex" || c === "opencode" || c === "vscode")
-  ) {
-    const rulePath = join(context.homeDir, ".agents", "rules", "ai-memory.md")
+  // The user-scope rules and instruction files point to one copy of the
+  // instructions in the home directory, as the repository files do to
+  // MEMORY_RULE_PATH.
+  if (scopes.includes("user") && clients.some((c) => c !== "cursor")) {
+    const rulePath = join(context.homeDir, MEMORY_RULE_PATH)
     ops.push({
       type: "write-text",
       path: rulePath,

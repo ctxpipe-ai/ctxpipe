@@ -158,7 +158,7 @@ function expectCurrentLayout(memory: string): void {
   expect(lessons).toContain(
     [
       "### No env toggles",
-      "<!-- ctxpipe: moved from .ai/memory/lesson/no-env-toggles.md -->",
+      "- **Moved from:** .ai/memory/lesson/no-env-toggles.md",
       "- **Date:** 2026-05-26",
       "- **Source:** CLI 0.2.0 record `no-env-toggles`",
       "- **Files:** apps/backend/src/env.ts",
@@ -169,7 +169,7 @@ function expectCurrentLayout(memory: string): void {
   expect(lessons).toContain(
     [
       "### Prefer pnpm",
-      "<!-- ctxpipe: moved from .ai/memory/lesson/prefer-pnpm.md -->",
+      "- **Moved from:** .ai/memory/lesson/prefer-pnpm.md",
       "- **Date:** 2026-05-26",
       "- **Source:** CLI 0.2.0 record `prefer-pnpm`",
       "- **Concepts:** tooling, pnpm",
@@ -182,7 +182,7 @@ function expectCurrentLayout(memory: string): void {
       "The lockfile is pnpm.",
     ].join("\n"),
   )
-  expect(lessons.match(/moved from/g)).toHaveLength(2)
+  expect(lessons.match(/Moved from/g)).toHaveLength(2)
 
   expect(readFileSync(join(memory, "decisions", "index.md"), "utf8")).toContain(
     "| [ADR-001](ADR-001-use-hono.md) | Use Hono \\| not Express | Accepted |\n",
@@ -195,7 +195,7 @@ function expectCurrentLayout(memory: string): void {
       "",
       "**Status:** Accepted | **Date:** 2026-05-26 | **Tags:** api",
       "",
-      "<!-- ctxpipe: moved from .ai/memory/decision/use-hono.md (CLI 0.2.0 record `use-hono`) -->",
+      "**Moved from:** .ai/memory/decision/use-hono.md (CLI 0.2.0 record `use-hono`)",
       "",
       "We use Hono for the API.",
       "",
@@ -394,6 +394,44 @@ describe("a 0.2.0 repository moves its lesson and decision records into the curr
     ).toHaveLength(2)
     expect(existsSync(join(memory, "lesson"))).toBe(false)
     expect(existsSync(join(memory, "decision"))).toBe(false)
+  })
+
+  it("does not move a record again that an older CLI moved with an HTML comment", () => {
+    const { cwd, home, memory } = legacyRepo()
+    runHook(cwd, home)
+    // CLI 0.5.x and older named the record in an HTML comment.
+    const toLegacy = (path: string) =>
+      writeFileSync(
+        path,
+        readFileSync(path, "utf8")
+          .replace(
+            /^- \*\*Moved from:\*\* (\S+)$/gm,
+            "<!-- ctxpipe: moved from $1 -->",
+          )
+          .replace(
+            /^\*\*Moved from:\*\* (\S+) (.*)$/gm,
+            "<!-- ctxpipe: moved from $1 $2 -->",
+          ),
+      )
+    toLegacy(join(memory, "lessons-learned.md"))
+    toLegacy(join(memory, "decisions", "ADR-001-use-hono.md"))
+    const lessons = readFileSync(join(memory, "lessons-learned.md"), "utf8")
+    expect(lessons).toContain("<!-- ctxpipe: moved from")
+    const { memory: fresh } = legacyRepo()
+    for (const rel of ["lesson/prefer-pnpm.md", "decision/use-hono.md"]) {
+      mkdirSync(dirname(join(memory, rel)), { recursive: true })
+      writeFileSync(join(memory, rel), readFileSync(join(fresh, rel)))
+    }
+
+    runHook(cwd, home)
+
+    expect(readFileSync(join(memory, "lessons-learned.md"), "utf8")).toBe(
+      lessons,
+    )
+    expect(readdirSync(join(memory, "decisions")).sort()).toEqual([
+      "ADR-001-use-hono.md",
+      "index.md",
+    ])
   })
 
   it("numbers a moved decision after the ADRs that exist", () => {

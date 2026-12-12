@@ -522,6 +522,10 @@ function alwaysLoaded(repo) {
     ? readFileSync(join(repo, "AGENTS.md"), "utf8")
     : ""
   const section =
+    // CLI 0.5.x and older fenced the section with HTML comments.
+    agents.match(
+      /<!-- BEGIN ctxpipe-memory-capture -->[\s\S]*?<!-- END ctxpipe-memory-capture -->/,
+    )?.[0] ??
     agents.match(/^## Local memory \(ctxpipe\)\n+(?:[^\n#][^\n]*\n?)*/m)?.[0] ??
     agents.match(/## Local agent memory[\s\S]*?(?=\n## |$)/)?.[0] ??
     ""

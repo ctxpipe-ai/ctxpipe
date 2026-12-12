@@ -212,16 +212,42 @@ describe("the upgrade keeps what a person changed", () => {
     const agentsMd = join(repo.cwd, "AGENTS.md")
     writeFileSync(
       agentsMd,
-      "# Our repo\n\n## Local memory (ctxpipe)\n\nAn edited pointer\nof two lines.\n\nOur own paragraph.\n",
+      "# Our repo\n\n## Local memory (ctxpipe)\n\nBefore a non-trivial task, list the rules of this repository with\nan old second line.\n\nOur own paragraph.\n",
     )
     init(repo.cwd, repo.home, "repo")
     const once = readFileSync(agentsMd, "utf8")
     init(repo.cwd, repo.home, "repo")
 
     expect(once).toMatch(
-      /^# Our repo\n\n## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions of this repository\.\n\nOur own paragraph\.\n$/,
+      /^# Our repo\n\n## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions\.\n\nOur own paragraph\.\n$/,
     )
     expect(readFileSync(agentsMd, "utf8")).toBe(once)
+  })
+
+  it("keeps one section when an older CLI added a fenced block next to the plain one", () => {
+    const repo = freshRoots("two-sections")
+    init(repo.cwd, repo.home, "repo")
+    const agentsMd = join(repo.cwd, "AGENTS.md")
+    const current = readFileSync(agentsMd, "utf8")
+    const fenced = layoutOf("0.5.1-repo").files["repo/AGENTS.md"]
+    writeFileSync(agentsMd, `# Our repo\n\n${current}\n${fenced}`)
+
+    init(repo.cwd, repo.home, "repo")
+
+    expect(readFileSync(agentsMd, "utf8")).toBe(`# Our repo\n\n${current}`)
+  })
+
+  it("keeps a person's text under the heading when the pointer is gone", () => {
+    const repo = freshRoots("no-pointer")
+    const agentsMd = join(repo.cwd, "AGENTS.md")
+    writeFileSync(agentsMd, "## Local memory (ctxpipe)\n\nOur own note.\n")
+
+    init(repo.cwd, repo.home, "repo")
+
+    const text = readFileSync(agentsMd, "utf8")
+    expect(text).toMatch(
+      /^## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions\.\n\nOur own note\.\n$/,
+    )
   })
 
   it("writes no HTML comment into an instruction file, at repo or user scope", () => {

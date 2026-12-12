@@ -737,15 +737,17 @@ describe("memory init keeps one copy of the memory instructions", () => {
       "--non-interactive",
     ])
 
+    expect(
+      readFileSync(join(home, ".agents", "rules", "ai-memory.md"), "utf8"),
+    ).toContain("## Read order")
     for (const file of [
       join(home, ".claude", "rules", "ai-memory.md"),
-      join(home, ".agents", "rules", "ai-memory.md"),
+      join(home, ".codex", "AGENTS.md"),
     ]) {
-      expect(readFileSync(file, "utf8"), file).toContain("## Read order")
+      const text = readFileSync(file, "utf8")
+      expect(text, file).toContain("Read `~/.agents/rules/ai-memory.md`")
+      expect(text, file).not.toContain("## Read order")
     }
-    const codex = readFileSync(join(home, ".codex", "AGENTS.md"), "utf8")
-    expect(codex).toContain("Read `~/.agents/rules/ai-memory.md`")
-    expect(codex).not.toContain("## Read order")
   })
 })
 
