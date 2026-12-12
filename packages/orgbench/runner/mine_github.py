@@ -67,7 +67,7 @@ def mine(root, twin_name, owner, repos, since, t):
         (repo, node["number"]): (kind, node) for repo, kind, node in nodes
         if (node["author"] or {}).get("__typename") != "Bot" and not BACKPORT.search(node["title"])
     }
-    counts = {"events": len(events), "withLink": 0, "older": 0, "sameAsIssue": 0, "sameTrail": 0}
+    counts = {"events": len(events), "withLink": 0, "older": 0}
     texts = {}
 
     def text_of(ref):
@@ -109,14 +109,12 @@ def mine(root, twin_name, owner, repos, since, t):
     issues = {key for key in candidates if events[key][0] == "issues"}
     for key, candidate in list(candidates.items()):
         if key not in issues and issues & set(candidate["named"]):
-            counts["sameAsIssue"] += 1
             del candidates[key]
     # Two questions on the same records are not two independent tasks: the first one stays, an issue before a pull request.
     trails = set()
     for key in sorted(candidates, key=lambda key: key not in issues):
         trail = frozenset(candidates[key]["gold"]["records"])
         if trail in trails:
-            counts["sameTrail"] += 1
             del candidates[key]
         trails.add(trail)
     for candidate in candidates.values():

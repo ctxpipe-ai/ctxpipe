@@ -337,7 +337,7 @@ def spent(run_folder):
 
 
 def bench(root, name, arms, trials, cap_usd, *more, env=None):
-    """One run.py of the org in the folder runs/NAME, with `cap_usd` more to spend. Returns its exit code."""
+    """One run.py of the org in the folder runs/NAME, with `cap_usd` more to spend."""
     out = root / "runs" / name
     command = [sys.executable, str(RUNNER / "run.py"), "--twin", root.name, "--out", str(out), "--models", "sonnet", "--arms", arms, "--trials", str(trials), "--concurrency", "4", "--cap-usd", f"{spent(out) + cap_usd:.2f}", *more]
     host = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "OPENROUTER_", "MODEL_PROVIDER_", "CTXPIPE_"))}
@@ -352,10 +352,15 @@ def latest_runs(run_folder):
     return {run_key(run): run for run in map(json.loads, path.read_text().splitlines())} if path.is_file() else {}
 
 
+def is_counted(run):
+    """A report counts the run (analyze.py)."""
+    return run["valid"] and run["errorClass"] != "infra"
+
+
 def complete(runs, arms, trials, tasks):
     """True when each arm has a valid run of each task and trial."""
     config = read_json(RUNNER / "arms.json")["arms"]
-    valid = {(run["arm"], run["task"], run["trial"]) for run in runs.values() if run["valid"] and run["errorClass"] != "infra"}
+    valid = {(run["arm"], run["task"], run["trial"]) for run in runs.values() if is_counted(run)}
     return all((arm, task, trial) in valid for arm in arms.split(",") for task in tasks for trial in range(1, config[arm].get("trials", trials) + 1))
 
 
@@ -364,7 +369,7 @@ def gate(root, name, arms, trials, tasks):
     runs = latest_runs(root / "runs" / name)
     if complete(runs, arms, trials, tasks):
         return
-    bad = [f"{run['runId']}: {run['error'] or '; '.join(run['invalidReasons'])}" for run in runs.values() if run["task"] in tasks and not (run["valid"] and run["errorClass"] != "infra")]
+    bad = [f"{run['runId']}: {run['error'] or '; '.join(run['invalidReasons'])}" for run in runs.values() if run["task"] in tasks and not is_counted(run)]
     raise SystemExit("some runs are missing or have no valid result. Fix the cause, and run the stage again: it repeats only these runs.\n" + "\n".join(bad[:10]))
 
 

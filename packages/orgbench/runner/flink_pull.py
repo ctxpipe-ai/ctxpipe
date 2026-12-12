@@ -398,7 +398,8 @@ def rest_list(token, path):
         if len(batch) < 100:
             return items
         # A page that comes again has the same last item.
-        pages.next(batch[-1]["url"] if "url" in batch[-1] else batch[-1]["filename"])
+        # Each comment and review has an id; a file of a pull request has a name.
+        pages.next(batch[-1].get("id") or batch[-1]["filename"])
         page += 1
 
 

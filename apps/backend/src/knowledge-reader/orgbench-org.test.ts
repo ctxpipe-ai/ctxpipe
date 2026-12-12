@@ -347,6 +347,19 @@ print(json.dumps([check(full), check(full[:2]), check([*full[:1], run("ctx", 2, 
     expect(JSON.parse(out)).toEqual([true, false, false, false])
   })
 
+  it("reads each page of a REST list of reviews, which have an id and no url", () => {
+    const script = `import json, flink_pull
+pages = [[{"id": n, "html_url": "x"} for n in range(100)], [{"id": 100, "html_url": "x"}]]
+flink_pull.get_json = lambda url, **more: pages[int(url.rsplit("=", 1)[1]) - 1]
+print(len(flink_pull.rest_list("no-token", "/repos/acme/server/pulls/2/reviews")))`
+    const out = execFileSync("python3", ["-c", script], {
+      cwd: RUNNER,
+      env: { PATH: process.env.PATH, HOME: home },
+      encoding: "utf8",
+    })
+    expect(out.trim()).toBe("101")
+  })
+
   it("stops a pull whose list does not end", () => {
     const script = `import flink_pull
 page = {"nodes": [{"createdAt": "2026-01-01T00:00:00Z"}], "pageInfo": {"hasNextPage": True, "endCursor": "same"}}
