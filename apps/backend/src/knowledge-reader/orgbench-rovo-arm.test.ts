@@ -1472,8 +1472,8 @@ describe("the probe of the hosted server", () => {
    * scopes refuse (the Jira one writes with `writes`, and is not in the list
    * with `noJiraWrite`), and a search that finds `hits` (by default the
    * known page and a link to the known issue). The sites of the token come
-   * in the shape of the hosted server, as a list of `{id}` (the REST API)
-   * with `shape: "list"`, or in another shape with `shape: "other"`.
+   * in the shape of the hosted server, or in another shape with
+   * `shape: "other"`.
    */
   async function probe({
     hits = `page 65602 and https://${SITE}/browse/FLINK-1`,
@@ -1481,7 +1481,7 @@ describe("the probe of the hosted server", () => {
     loop = false,
     noJiraWrite = false,
     sites = ["c1d2"],
-    shape = "hosted" as "hosted" | "list" | "other",
+    shape = "hosted" as "hosted" | "other",
     refusalStatus = 403,
   } = {}) {
     const store = smallStore()
@@ -1559,7 +1559,6 @@ describe("the probe of the hosted server", () => {
                               resources: sites.map((cloudId) => ({ cloudId })),
                             },
                           },
-                          list: sites.map((id) => ({ id })),
                           other: {
                             resources: sites.map((cloudId) => ({ cloudId })),
                           },
@@ -1734,12 +1733,6 @@ describe("the probe of the hosted server", () => {
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain("search finds issue FLINK-1: no")
     expect(result.site.searchReady).toBe(false)
-  })
-
-  it("reads the sites of the token in the shape of the REST API too", async () => {
-    const result = await probe({ shape: "list" })
-    expect(result.exitCode).toBe(0)
-    expect(result.site.tokenSites).toEqual(["c1d2"])
   })
 
   it("finds no site in an answer of another shape, so the check fails closed", async () => {

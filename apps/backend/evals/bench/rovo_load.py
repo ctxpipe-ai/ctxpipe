@@ -928,14 +928,10 @@ def site_ids(text):
     """The cloud ids of the sites in the answer of getAccessibleAtlassianResources, or none.
 
     The hosted server answers `{"data": {"resources": [{"cloudId": ...}]}}`.
-    The REST API of the same name answers a list of `{"id": ...}`. Another
-    shape gives no site, so the check of the probe fails closed.
+    Another shape gives no site, so the check of the probe fails closed.
     """
     try:
-        answer = json.loads(text)
-        if isinstance(answer, list):
-            return sorted(str(resource["id"]) for resource in answer)
-        return sorted(str(resource["cloudId"]) for resource in answer["data"]["resources"])
+        return sorted(str(resource["cloudId"]) for resource in json.loads(text)["data"]["resources"])
     except (ValueError, TypeError, KeyError):
         return []
 
