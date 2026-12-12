@@ -1,4 +1,4 @@
-"""A stub of Atlassian's hosted Rovo MCP server, for the dry run of the arm `tools-rovo` (README.md, "The dry run").
+"""A stub of Atlassian's hosted Rovo MCP server, for the dry run of the arm `tools-rovo` (RUNNER.md, "The dry run").
 
 The dry run tests the path of the arm (the MCP proxy, the egress, the record
 and the citations) with no Atlassian call and no token. The stub writes a

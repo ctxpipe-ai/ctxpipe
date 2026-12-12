@@ -1,6 +1,6 @@
 """The receipts: one public record for each run behind a published result (README.md, "The receipts").
 
-  python receipts.py --keys FILE [--runs DIR] [--site SITE_JSON] --out DIR
+  python receipts.py [--runs DIR] [--site SITE_JSON] --out DIR
 
 It reads the run folders of each step (`receipts.json`), and writes
 `step-NN.json`. A receipt holds the answer, the score, the verdict of the
@@ -9,30 +9,25 @@ the tool calls. It holds no transcript (the CTO, 2026-12-12). A task that is
 not in `tasks/` with the split of the step (a sealed task, or a task that a
 check dropped) gives no receipt.
 
-The publish gate, for each text (ADR-075 decision 14):
+The publish gate, for each text:
 1. An answer of the arm tools-rovo gets the Apache URL of each record of the
    private Cloud site. The other names of that site become a marker.
-2. The exact value of each credential in FILE (a line `NAME=VALUE` for each
-   key of the runs: the model key, each bench key and the Atlassian token)
-   becomes a marker.
-3. The secret scrub of ADR-072 runs on the rest, with the converter of the
-   backend (`pnpm checks:prepare converter`).
-It writes nothing when a value of FILE or a name of the site is still there.
+2. The secret scan (publish.py) puts a marker in place of each key value.
+It writes nothing when a name of the site is still there.
 """
 
 import argparse
 import json
 import re
-import subprocess
 from pathlib import Path
 
+from publish import mask_keys, scrub
 from record import read_json, read_trial_json
 from rovo_load import vendor_citations
 from tiers import split_of
 
 BENCH = Path(__file__).resolve().parent
 TASKS = BENCH.parent / "tasks"
-CONVERTER = BENCH.parents[2] / "apps/backend/converter/target/release/ctxpipe-convert"
 # The fields of a run record that a receipt keeps as they are.
 FIELDS = ("model", "task", "trial", "attempt", "score", "valid", "errorClass", "stopReason", "turns", "agentSeconds", "tokens", "toolCalls", "innerToolCalls", "mcpCalls", "argErrors", "ownServiceErrors", "goldListed", "goldOpened", "goldCount")
 
@@ -121,60 +116,33 @@ def replaced(value, change):
     return value
 
 
-def scrub(texts):
-    """The secret scrub of ADR-072 on each text: the `--scrub` mode of the converter."""
-    if not CONVERTER.is_file():
-        raise SystemExit("the receipts need the converter: run `pnpm checks:prepare converter`")
-    done = subprocess.run([str(CONVERTER), "--scrub", "--max-memory-mb", "1024"], input=json.dumps({"id": 0, "texts": texts}) + "\n", env={}, capture_output=True, text=True, check=False)
-    answer = json.loads(done.stdout.splitlines()[0]) if done.stdout else {}
-    if len(answer.get("texts", [])) != len(texts):
-        raise SystemExit(f"the secret scrub failed: {answer.get('error') or done.stderr[-300:]}")
-    return answer["texts"]
-
-
-def gate(value, keys):
-    """The publish gate on one document. `keys`: {value: marker}."""
+def gate(value, site):
+    """The publish gate on one document. `site`: each name of the private Cloud site."""
 
     def mark(text):
-        # The longest first: a key can hold another one.
-        for key in sorted(keys, key=len, reverse=True):
-            text = text.replace(key, f"[{keys[key]}]")
-        return text
+        # The longest first: a name can hold another one.
+        for name in sorted(site, key=len, reverse=True):
+            text = text.replace(name, "[ATLASSIAN_SITE]")
+        return mask_keys(text)
 
-    value = replaced(value, mark)
     texts = sorted(set(strings(value)))
-    clean = dict(zip(texts, scrub(texts)))
+    clean = dict(zip(texts, scrub([mark(text) for text in texts])))
     changed = sum(clean[text] != text for text in texts)
     value = replaced(value, clean.__getitem__)
-    written = json.dumps(value, ensure_ascii=False)
-    left = [marker for key, marker in keys.items() if key in written or json.dumps(key, ensure_ascii=False)[1:-1] in written]
-    if left:
-        raise SystemExit(f"stop: the value of {', '.join(left)} is still in the receipts")
+    if any(name in text for text in strings(value) for name in site):
+        raise SystemExit("stop: a name of the private Cloud site is still in the receipts")
     return value, changed
-
-
-def read_keys(path):
-    pairs = [line.split("=", 1) for line in path.read_text().splitlines() if line.strip()]
-    if not pairs or any(len(pair) != 2 or len(pair[1].strip()) < 8 for pair in pairs):
-        raise SystemExit(f"{path}: give a line NAME=VALUE for each key of the runs")
-    return {value.strip(): name.strip() for name, value in pairs}
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--keys", type=Path, required=True, help="the file with each credential of the runs (NAME=VALUE); it stays private")
     parser.add_argument("--runs", type=Path, default=Path.home() / ".cache/ctxpipe-bench/runs", help="the folder of the run folders")
     parser.add_argument("--site", type=Path, default=Path.home() / ".cache/ctxpipe-bench/flink/rovo/site.json", help="site.json of the Cloud site of the arm tools-rovo")
     parser.add_argument("--steps", type=Path, default=BENCH / "receipts.json", help="the title, the twin, the split and the run folders of each step")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    keys = read_keys(args.keys)
     site = read_json(args.site)
-    for name in ("site", "cloudId", "accountId", "jiraServerId"):
-        if site.get(name):
-            keys[site[name]] = "ATLASSIAN_SITE"
-    for person in site.get("people") or []:
-        keys[person] = "ATLASSIAN_SITE"
+    names = {*filter(None, (site.get(name) for name in ("site", "cloudId", "accountId", "jiraServerId"))), *(site.get("people") or [])}
     documents = {}
     for step, entry in json.loads(args.steps.read_text()).items():
         public = {p.name for p in (TASKS / entry["twin"]).iterdir() if (p / "task.toml").is_file() and split_of(p) == entry["split"]}
@@ -189,7 +157,7 @@ def main():
                 elif run["errorClass"] not in ("infra", "refused"):
                     runs.setdefault(key, receipt(run, folder, site))
         document = {"step": step, "title": entry["title"], "twin": entry["twin"], "split": entry["split"], "configs": configs, "runs": [runs[key] for key in sorted(runs)]}
-        documents[step], changed = gate(document, keys)
+        documents[step], changed = gate(document, names)
         print(f"{step}: {len(runs)} runs, {skipped} runs of other tasks left out, {changed} texts scrubbed, {sum(r['answer'] is None for r in runs.values())} with no answer text")
     # Nothing is written before each step passed the gate.
     args.out.mkdir(parents=True, exist_ok=True)

@@ -2,7 +2,7 @@
 # The model key stays in this container: Claude Code gets only the URL of the
 # gateway and a dummy token, and the egress allowlist of the agent phase never
 # holds the model host. The gateway stops the run at its dollar budget, also
-# for a model request from Bash (README.md).
+# for a model request from Bash (RUNNER.md).
 services:
   ctxpipe-model-gateway:
     image: public.ecr.aws/docker/library/python:3.12.11-alpine3.22@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757
@@ -13,6 +13,7 @@ services:
     environment:
       GATEWAY_UPSTREAM: ${MODEL_GATEWAY_UPSTREAM:?}
       GATEWAY_KEY: ${MODEL_GATEWAY_KEY:?}
+      GATEWAY_AUTH_HEADER: ${MODEL_GATEWAY_AUTH_HEADER:?}
       GATEWAY_MODEL: ${MODEL_GATEWAY_MODEL:?}
       GATEWAY_PRICES: ${MODEL_GATEWAY_PRICES:?}
       GATEWAY_BUDGET_USD: ${MODEL_GATEWAY_BUDGET_USD:?}
@@ -51,7 +52,8 @@ configs:
       # the BYOK check of run.py), and the count of answers with no id.
       # A Claude request goes only to Anthropic, where OpenRouter uses the
       # Anthropic key of the account (BYOK): with no provider preference,
-      # OpenRouter spreads Claude over Anthropic, Bedrock and Vertex.
+      # OpenRouter spreads Claude over Anthropic, Bedrock and Vertex. With a
+      # direct Anthropic key, the model id has no provider and there is no route.
       import http.client
       import http.server
       import json
@@ -61,6 +63,8 @@ configs:
 
       UPSTREAM = urlsplit(os.environ["GATEWAY_UPSTREAM"])
       KEY = os.environ["GATEWAY_KEY"]
+      # `Authorization` for OpenRouter, `x-api-key` for a direct Anthropic key.
+      AUTH_HEADER = os.environ["GATEWAY_AUTH_HEADER"]
       MODEL = os.environ["GATEWAY_MODEL"]
       PRICES = json.loads(os.environ["GATEWAY_PRICES"])
       BUDGET = float(os.environ["GATEWAY_BUDGET_USD"])
@@ -219,7 +223,7 @@ configs:
               model host bills the full response.
               """
               headers = {k: v for k, v in self.headers.items() if k.lower() not in DROP}
-              headers["Authorization"] = f"Bearer {KEY}"
+              headers[AUTH_HEADER] = KEY if AUTH_HEADER == "x-api-key" else f"Bearer {KEY}"
               headers["Accept-Encoding"] = "identity"
               betas = [b.strip() for b in self.headers.get("anthropic-beta", "").split(",") if b.strip() in BETAS]
               if betas:

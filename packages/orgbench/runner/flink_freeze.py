@@ -1,7 +1,7 @@
 """Freeze the raw pulls of the Flink twin into its store at T (CTX-1911).
 
 Reads `<root>/raw/` (flink_pull.py) and writes `<root>/store/` in the shapes
-of the store (README.md, "The vendor-JSON store"), with the freeze rules of
+of the store (RUNNER.md, "The vendor-JSON store"), with the freeze rules of
 ADR-075 (revision 2026-12-02):
 
 - An item, a comment, a review or a message after T is left out.

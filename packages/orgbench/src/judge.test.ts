@@ -88,6 +88,7 @@ describe("the claims rubric of the judge panel", () => {
   const judge = (
     input: Omit<Parameters<typeof judgeClaims>[0], "model">,
     capUsd = 0.8,
+    env: Record<string, string> = {},
   ) =>
     judgeClaims({
       ...input,
@@ -96,6 +97,7 @@ describe("the claims rubric of the judge panel", () => {
           MODEL_PROVIDER_URL: BASE,
           MODEL_PROVIDER_API_KEY: "fixture-only",
           MODEL_PROVIDER_ALLOWLIST: "azure,google-vertex",
+          ...env,
         },
         capUsd,
       ).model,
@@ -251,6 +253,51 @@ describe("the claims rubric of the judge panel", () => {
     } finally {
       claudeRoute = BYOK
     }
+  })
+
+  it("sends the Claude judge to the API of Anthropic with a direct key, and the other judges to OpenRouter", async () => {
+    const asked: { key: string | null; body: Record<string, unknown> }[] = []
+    server.use(
+      http.post(
+        "https://api.anthropic.com/v1/messages",
+        async ({ request }) => {
+          asked.push({
+            key: request.headers.get("x-api-key"),
+            body: (await request.json()) as Record<string, unknown>,
+          })
+          return HttpResponse.json({
+            content: [
+              { type: "thinking", thinking: "" },
+              {
+                type: "text",
+                text: JSON.stringify({
+                  claims: [{ claim: 1, support: "full" }],
+                }),
+              },
+            ],
+            usage: { input_tokens: 1000, output_tokens: 100 },
+          })
+        },
+      ),
+    )
+    providers.length = 0
+    const result = await judge(
+      { twin: zulip, question: "Why?", claims: ["A fact."], answer: "So." },
+      0.8,
+      { ANTHROPIC_API_KEY: "direct-key" },
+    )
+    expect(result.perClaim).toEqual([1])
+    expect(providers.map((p) => p.model)).toEqual([
+      "openai/gpt-6.1-terra",
+      "google/gemini-3.8-flash",
+    ])
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.key).toBe("direct-key")
+    expect(asked[0]?.body.model).toBe("claude-sonnet-5-5")
+    // The structured outputs of Anthropic refuse `minimum` and `maximum`.
+    expect(JSON.stringify(asked[0]?.body.output_config)).not.toMatch(
+      /minimum|maximum|\$schema/,
+    )
   })
 
   it("stops before a call that could pass the spend cap", async () => {

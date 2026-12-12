@@ -14,19 +14,23 @@ candidate) runs a generation: each candidate build and the kept build, each a
 backend of the bench stack, interleaved on the same tasks, with a B1+
 sentinel, four agents at a time by default. After each run, it checks that each
 Claude generation of the run used Anthropic with the Anthropic key of the
-account (BYOK), and stops the batch when one did not. Then `analyze.py`
-writes report.{json,md}, with the keep rule of each candidate. See README.md.
+account (BYOK), and stops the batch when one did not. With a direct Anthropic
+key (ANTHROPIC_API_KEY) there is no such record to check. Then `analyze.py`
+writes report.{json,md}, with the keep rule of each candidate. See RUNNER.md.
 
-Environment (run.py gives Harbor only PATH, HOME, DOCKER_HOST and the values
-of the two sidecars):
-  ANTHROPIC_AUTH_TOKEN  the model key of `factory eval`. Only the model gateway gets it.
+Environment (run.py gives Harbor only PATH, HOME, the DOCKER_* values below
+and the values of the two sidecars):
+  ANTHROPIC_AUTH_TOKEN  the model key of `factory eval`: an OpenRouter key. Only the model gateway and the judge get it.
   ANTHROPIC_BASE_URL    the Anthropic-compatible endpoint of that key
+  ANTHROPIC_API_KEY     in place of those two: a direct Anthropic key. Only the model gateway and the Claude judge get it.
+  OPENROUTER_API_KEY    with ANTHROPIC_API_KEY: the key of the two judges that are not Claude
   CTXPIPE_API_KEY       the read-scope key of the bench org (CTX arm), or with --candidate or --kept the org
                         key of the bench stack (the keychain item orgbench-local-api-key, or orgbench-local-api-key-<ctxOrg> for a twin
                         of another org). Only the MCP proxy gets it.
                         A comma-separated list gives each agent at a time its own key, for example the
                         personal keys orgbench-local-user-key-1 to -8 of the stack: more than four agents need it.
-  DOCKER_HOST           the Docker of Harbor
+  DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG
+                        the Docker of Harbor, and the folder that holds its Compose plugin
   The arm tools-rovo reads its Atlassian token from --rovo-env (a file, not the
   environment): only the MCP proxy of the run gets it.
   HYPERDX_ACCESS_KEY, HYPERDX_CF_ACCESS_CLIENT_ID, HYPERDX_CF_ACCESS_CLIENT_SECRET
@@ -57,6 +61,7 @@ from record import (
     PANEL_CAP_USD,
     PANEL_GRADERS,
     byok_check,
+    direct_key,
     panel_problem,
     read_json,
     record_run,
@@ -68,7 +73,7 @@ from record import (
 )
 
 BENCH = Path(__file__).resolve().parent
-# The bench stack imports the backend, so it stays there (its README.md).
+# The bench stack imports the backend, so it stays there (its RUNNER.md).
 STACK = BENCH.parents[2] / "apps/backend/evals/bench/stack.sh"
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
 # The agents of one invocation at a time: the bench stack is like
@@ -132,7 +137,7 @@ def gold_context(task_dir, corpus_dir):
 
 
 def check_task(task_dir):
-    """A task must give the agent and the verifier no egress: run.py adds only the sidecars to the agent (README.md)."""
+    """A task must give the agent and the verifier no egress: run.py adds only the sidecars to the agent (RUNNER.md)."""
     config = task_config(task_dir)
     agent, verifier = config.get("agent", {}), config.get("verifier", {})
     if agent.get("network_mode") != "allowlist" or agent.get("allowed_hosts") or verifier.get("network_mode") != "no-network":
@@ -290,6 +295,25 @@ def agent_keys(value, concurrency):
     return keys * concurrency
 
 
+def host_env():
+    """The values of the host that Harbor and its Docker get."""
+    return {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG") if k in os.environ}
+
+
+def check_compose():
+    """Stop when Harbor could not start a container: `docker compose` must work in the environment of Harbor."""
+    try:
+        done = subprocess.run(["docker", "compose", "version"], check=False, env=host_env(), capture_output=True, text=True)
+        problem = None if done.returncode == 0 else (done.stderr or done.stdout).strip().split("\n")[0]
+    except OSError as error:
+        problem = str(error)
+    if problem is not None:
+        raise SystemExit(
+            f"`docker compose version` does not work ({problem}). Install Docker with the Compose plugin. "
+            "When the plugin is in the .docker folder of another home, set DOCKER_CONFIG to that folder."
+        )
+
+
 def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None, key=None):
     """The environment of Harbor: a small allowlist, not a copy of the host environment.
 
@@ -297,16 +321,19 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
     the MCP proxy (Compose gives each value to its own service). Claude Code
     gets a dummy token.
     """
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST") if k in os.environ}
+    direct = direct_key()
+    env = host_env()
     env.update(
         HARBOR_TELEMETRY="0",
         # litellm (a dependency of Harbor) loads the first .env above the
         # working folder at import; this keeps that file out of Harbor too.
         PYTHON_DOTENV_DISABLED="1",
         ANTHROPIC_AUTH_TOKEN="model-gateway",
-        MODEL_GATEWAY_UPSTREAM=os.environ["ANTHROPIC_BASE_URL"],
-        MODEL_GATEWAY_KEY=os.environ["ANTHROPIC_AUTH_TOKEN"],
-        MODEL_GATEWAY_MODEL=model["id"],
+        MODEL_GATEWAY_UPSTREAM="https://api.anthropic.com" if direct else os.environ["ANTHROPIC_BASE_URL"],
+        MODEL_GATEWAY_KEY=direct or os.environ["ANTHROPIC_AUTH_TOKEN"],
+        MODEL_GATEWAY_AUTH_HEADER="x-api-key" if direct else "Authorization",
+        # Only OpenRouter has the provider in the model id.
+        MODEL_GATEWAY_MODEL=model["id"].removeprefix("anthropic/") if direct else model["id"],
         MODEL_GATEWAY_PRICES=json.dumps(model["pricesUsdPerMTok"]),
         MODEL_GATEWAY_BUDGET_USD=str(model["runCapUsd"]),
         MODEL_GATEWAY_OUT=str(args.out / "gateway" / run_id),
@@ -440,6 +467,9 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
     if arm.get("sourceTools"):
         # A change of the twin or of the pinned MCP server is a new key.
         key["sourceTools"] = source_tools_hash(twin)
+    if direct_key():
+        # A run with no BYOK check never becomes a baseline of the runs that have it.
+        key["modelHost"] = "anthropic"
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
@@ -514,7 +544,7 @@ def reread(runs, **check):
             reasons.append(f"BYOK: {len(byok['notByok'])} Claude answers did not use the Anthropic key of the account")
         elif byok["unread"]:
             reasons.append(UNREAD)
-        run["invalidReasons"], run["valid"], changed = reasons, not reasons, True
+        run["invalidReasons"], run["valid"], changed = reasons, not reasons and run.get("errorClass") != "infra", True
     return changed
 
 
@@ -548,7 +578,7 @@ def interleaved(arms, index):
 
 
 def stack(*args):
-    """Run stack.sh (the bench stack, README.md) and return its last output line."""
+    """Run stack.sh (the bench stack, RUNNER.md) and return its last output line."""
     done = subprocess.run([str(STACK), *args], check=False, stdout=subprocess.PIPE, text=True)
     if done.returncode != 0:
         raise SystemExit(f"stack.sh {' '.join(args)} failed (exit {done.returncode})")
@@ -677,7 +707,7 @@ def main():
     if args.candidate or args.kept:
         # Production cannot serve unmerged code (D4): each build of a
         # generation, the kept one too, is a backend of the bench stack on the
-        # same hydrated store (README.md, "Generations").
+        # same hydrated store (RUNNER.md, "Generations").
         if "ctx" not in arms:
             raise SystemExit("--candidate and --kept need the arm ctx")
         builds = {build_of(KEPT): args.kept or "origin/main"} | {f"c{i}": ref for i, ref in enumerate(args.candidate, 1)}
@@ -715,7 +745,7 @@ def main():
     aggregate_only = bool(tier and tier.get("aggregateOnly"))
     runs_path = args.out / "runs.jsonl"
     runs = [json.loads(line) for line in runs_path.read_text().splitlines()] if runs_path.exists() else []
-    if reread(runs):
+    if not direct_key() and reread(runs):
         runs_path.write_text("".join(json.dumps(r) + "\n" for r in runs))
     # An infrastructure error (a model API error, a harness crash) runs
     # again, and so does a run that the MCP server refused (at the next
@@ -732,6 +762,7 @@ def main():
     if credits := next(filter(None, (credit_stop(name, config["arms"][name.split(":")[0]], args.out) for name in arms)), None):
         print(credits, file=sys.stderr)
         raise SystemExit(6)
+    check_compose()
     endpoints = {"kept": {"url": args.mcp_url, "telemetry": args.telemetry_env}}
     lock = threading.Condition()
     state = {"spent": spent, "reserved": 0.0, "running": 0, "renewing": 0, "stop": None, "status": 0, "corpus": None, "generations": 0, "checked": 0, "refused": {}}
@@ -979,7 +1010,7 @@ def main():
                 # server calls of a CTX run (a query embedding and Jev for each
                 # search) have no dollar cap: the MCP proxy limits only their
                 # count. Thus the arm also reserves an estimate of their cost
-                # (README.md).
+                # (RUNNER.md).
                 reserve = (
                     model["runCapUsd"]
                     + (server_reserve if arm["mcp"] and server_reserve is not None else arm["serverReserveUsd"])

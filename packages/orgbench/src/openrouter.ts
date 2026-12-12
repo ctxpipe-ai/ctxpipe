@@ -34,6 +34,9 @@ const RESERVE_USD = 0.25
  * account (BYOK, ADR-075, revision of 2026-11-29). Each other model goes
  * only to the providers of MODEL_PROVIDER_ALLOWLIST that keep no data
  * (ADR-070). Each text is scrubbed before it goes out (ADR-072).
+ *
+ * With ANTHROPIC_API_KEY (a user with a direct Anthropic key), the Claude
+ * call goes to the API of Anthropic, with no BYOK check.
  */
 export function openRouterJudge(
   env: Record<string, string | undefined>,
@@ -52,7 +55,18 @@ export function openRouterJudge(
     if (spentUsd + RESERVE_USD > capUsd)
       throw new Error(`The judge stopped at its spend cap of $${capUsd}.`)
     const claude = input.model.startsWith("anthropic/")
-    const response = await send(`${base}/chat/completions`, key, {
+    if (claude && env.ANTHROPIC_API_KEY) {
+      const { value, usd } = await askAnthropic(
+        env.ANTHROPIC_API_KEY,
+        input.model,
+        scrub(input.content),
+        input.schema,
+      )
+      spentUsd += usd
+      return input.schema.parse(JSON.parse(value))
+    }
+    const headers = { authorization: `Bearer ${key}` }
+    const response = await send(`${base}/chat/completions`, headers, {
       model: input.model,
       messages: [{ role: "user", content: scrub(input.content) }],
       response_format: {
@@ -98,21 +112,65 @@ export function openRouterJudge(
   }
 }
 
+/** One call to the Messages API of Anthropic: its JSON text, and its cost. */
+async function askAnthropic(
+  key: string,
+  model: string,
+  content: string,
+  schema: z.ZodType,
+) {
+  const jsonSchema = z.toJSONSchema(schema, {
+    // The structured outputs of Anthropic refuse a range of a number.
+    override: ({ jsonSchema: node }) => {
+      delete node.minimum
+      delete node.maximum
+    },
+  })
+  delete jsonSchema.$schema
+  const response = await send(
+    "https://api.anthropic.com/v1/messages",
+    { "x-api-key": key, "anthropic-version": "2023-06-01" },
+    {
+      // OpenRouter writes the version of a model with a dot.
+      model: model.replace("anthropic/", "").replaceAll(".", "-"),
+      max_tokens: 16_000,
+      messages: [{ role: "user", content }],
+      output_config: { format: { type: "json_schema", schema: jsonSchema } },
+    },
+  )
+  if (!response.ok)
+    throw new Error(`Anthropic answered ${response.status} for ${model}.`)
+  const reply = z
+    .object({
+      content: z.array(
+        z.object({ type: z.string(), text: z.string().nullish() }),
+      ),
+      usage: z.object({ input_tokens: z.number(), output_tokens: z.number() }),
+    })
+    .parse(await response.json())
+  return {
+    value: reply.content.find((block) => block.type === "text")?.text ?? "",
+    // The list price of Claude Sonnet 5.5, the Claude model of the panel.
+    usd: (reply.usage.input_tokens * 2 + reply.usage.output_tokens * 10) / 1e6,
+  }
+}
+
 /**
  * Send one request. A connection that fails, or a 429, is tried again: at
  * most three tries in all.
  */
-async function send(url: string, key: string, body: unknown) {
+async function send(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+) {
   for (let attempt = 1; ; attempt++) {
     let wait = attempt * 2
     try {
       const response = await fetch(url, {
         method: "POST",
         signal: AbortSignal.timeout(300_000),
-        headers: {
-          authorization: `Bearer ${key}`,
-          "content-type": "application/json",
-        },
+        headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify(body),
       })
       if (response.status !== 429 || attempt >= 3) return response

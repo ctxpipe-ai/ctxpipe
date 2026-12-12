@@ -25,13 +25,19 @@ type Usage = Record<string, number>
 async function withGateway(
   usages: Usage[],
   body: (send: (bytes: number) => Promise<number>) => Promise<void>,
+  env: Record<string, string> = {},
 ) {
   const answers = [...usages]
+  const seen: { key?: unknown; authorization?: string; model: string }[] = []
   // A node:http stand-in, not msw: the client of the model host is a
   // python3 child process, which msw cannot see.
   const upstream = createServer((request, response) => {
-    request.resume()
+    const parts: Buffer[] = []
+    request.on("data", (part: Buffer) => parts.push(part))
     request.on("end", () => {
+      const { model, provider } = JSON.parse(Buffer.concat(parts).toString())
+      const { authorization, "x-api-key": key } = request.headers
+      seen.push({ key, authorization, model, ...(provider && { provider }) })
       response.writeHead(200, {
         "content-type": "application/json",
         "x-generation-id": `gen-${answers.length}`,
@@ -64,9 +70,11 @@ async function withGateway(
       PATH: process.env.PATH,
       GATEWAY_UPSTREAM: `http://127.0.0.1:${upstreamPort}/api`,
       GATEWAY_KEY: "model-key",
+      GATEWAY_AUTH_HEADER: "Authorization",
       GATEWAY_MODEL: "anthropic/claude-sonnet-5-5",
       GATEWAY_PRICES: JSON.stringify(SONNET),
       GATEWAY_BUDGET_USD: "1",
+      ...env,
     },
     stdio: "ignore",
   })
@@ -94,11 +102,12 @@ async function withGateway(
   }
   try {
     await body(send)
-    return JSON.parse(readFileSync(join(out, "spend.json"), "utf8")) as {
+    const spend = JSON.parse(readFileSync(join(out, "spend.json"), "utf8")) as {
       usd: number
       requests: number
       refused: number
     }
+    return { ...spend, seen }
   } finally {
     gateway.kill()
     upstream.close()
@@ -136,5 +145,32 @@ describe("the model gateway of an OrgBench run", () => {
     expect(spend.requests).toBe(3)
     expect(spend.refused).toBe(2)
     expect(spend.usd).toBeCloseTo(0.5 + (0.02 + 0.05) + 0.575, 3)
+    expect(spend.seen[0]).toEqual({
+      key: undefined,
+      authorization: "Bearer model-key",
+      model: "anthropic/claude-sonnet-5-5",
+      provider: { order: ["anthropic"], allow_fallbacks: false },
+    })
+  })
+
+  it("sends a direct Anthropic key as x-api-key with no provider route, and keeps the cap", async () => {
+    const spend = await withGateway(
+      [{ input_tokens: 490_000, output_tokens: 10 }],
+      async (send) => {
+        expect(await send(1_000)).toBe(200)
+        expect(await send(20_000)).toBe(402)
+      },
+      {
+        GATEWAY_AUTH_HEADER: "x-api-key",
+        GATEWAY_MODEL: "claude-sonnet-5-5",
+      },
+    )
+    expect(spend.seen).toEqual([
+      {
+        key: "model-key",
+        authorization: undefined,
+        model: "claude-sonnet-5-5",
+      },
+    ])
   })
 })

@@ -37,7 +37,7 @@ class CorpusTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             code = commit(tmp / "origin" / "code", {"main.go": "package main\n"})
-            context = commit(tmp / "origin" / "context", {"README.md": "context\n"})
+            context = commit(tmp / "origin" / "context", {"RUNNER.md": "context\n"})
             (tmp / "store").mkdir()
             (tmp / "store" / "repos.json").write_text(json.dumps([{"fullName": "example-org/code", "url": "https://github.com/example-org/code", "gitlab": (tmp / "origin" / "code").as_uri(), "commit": code}]))
             (tmp / "plan.json").write_text(json.dumps({"corpora": [{"repositories": [{"source": "example-org/code", "sha": code}]}]}))

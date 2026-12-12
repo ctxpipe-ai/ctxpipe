@@ -2,7 +2,7 @@
 
 `mine_gitlab.py freeze` writes the GitLab view at T to DIR/raw/frozen. This
 script translates it into the vendor shapes of the store spec
-(README.md, "The vendor-JSON store", which comes with the Flink twin), so the mocks and the
+(RUNNER.md, "The vendor-JSON store", which comes with the Flink twin), so the mocks and the
 converters of the shared layer read GitLab data as they read Flink data:
 
 - the issues, tasks and incidents of each project, and the epics of the group,

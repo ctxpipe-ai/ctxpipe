@@ -14,7 +14,6 @@ import { RUNNER } from "../../../../packages/orgbench/src/twin.ts"
  */
 
 const TASK = "flink-t5-jira-flink-40708"
-const MODEL_KEY = "made-up-model-key-0123456789"
 // In parts, so that no secret scan of this repository finds it.
 const TOKEN = ["ghp", "Zq3vT8mKx1LwR7bNc5YhJ2sDf9GpA4uE6oVi"].join("_")
 
@@ -47,7 +46,6 @@ const receipts = () =>
     "python3",
     [
       join(RUNNER, "receipts.py"),
-      ...["--keys", join(dir, "keys")],
       ...["--runs", join(dir, "runs")],
       ...["--site", join(dir, "site.json")],
       ...["--steps", join(dir, "steps.json")],
@@ -58,7 +56,6 @@ const receipts = () =>
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "orgbench-receipts-"))
-  write("keys", `MODEL_KEY=${MODEL_KEY}\n`)
   write("site.json", {
     site: "bench-site.atlassian.net",
     people: ["A Person Of The Site"],
@@ -88,7 +85,7 @@ beforeEach(() => {
 
 describe("the receipts of OrgBench", () => {
   it("hold no key, no secret, no name of the private site, no transcript and no task that is not public", () => {
-    const answer = `The page https://bench-site.atlassian.net/wiki/spaces/FLINK/pages/65601 of A Person Of The Site says ${MODEL_KEY} and ${TOKEN}.`
+    const answer = `The page https://bench-site.atlassian.net/wiki/spaces/FLINK/pages/65601 of A Person Of The Site says ${TOKEN}\u2028and ends.`
     write(
       "runs/batch/runs.jsonl",
       [run(TASK, 1, answer), run("flink-t5-not-public", 1, "Private.")]
@@ -107,16 +104,8 @@ describe("the receipts of OrgBench", () => {
       config: "batch",
     })
     expect(step.runs[0].answer).toMatch(
-      /^The page https:\/\/cwiki\.apache\.org\/confluence\/pages\/viewpage\.action\?pageId=298781093 of \[ATLASSIAN_SITE\] says \[MODEL_KEY\] and \[REDACTED:[^\]]+\]\.$/,
+      /^The page https:\/\/cwiki\.apache\.org\/confluence\/pages\/viewpage\.action\?pageId=298781093 of \[ATLASSIAN_SITE\] says \[REDACTED:key\]\u2028and ends\.$/,
     )
     expect(text).not.toMatch(/gen-1|trialDir|not-public/)
-  })
-
-  it("are not written when the file of the keys holds no key", () => {
-    write("runs/batch/runs.jsonl", JSON.stringify(run(TASK, 1, "So.")))
-    write("keys", "MODEL_KEY=\n")
-    const result = receipts()
-    expect(result.status).toBe(1)
-    expect(result.stderr).toMatch(/NAME=VALUE for each key/)
   })
 })

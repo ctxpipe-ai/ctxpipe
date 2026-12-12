@@ -7,7 +7,7 @@ the tier `release` takes sealed tasks. The smoke tier is a fixed subset of
 dev: the list `tasks` of tiers.json, or, while that list is null, the first
 `size` dev tasks by id (the placeholder until the first baseline exists).
 
-The smoke tier has one verdict for each tool surface (README.md, "The smoke
+The smoke tier has one verdict for each tool surface (RUNNER.md, "The smoke
 check"). The record of the verdict is in ~/.cache/ctxpipe-bench/smoke/, under the
 hash of the tool surface, so that the same surface never runs twice.
 
@@ -101,7 +101,7 @@ def surface(ref=None):
 
 
 class Smoke:
-    """The verdict of a smoke run, under the hash of the tool surface (README.md, "The smoke check")."""
+    """The verdict of a smoke run, under the hash of the tool surface (RUNNER.md, "The smoke check")."""
 
     def __init__(self, args, task_ids):
         self.surface = surface()

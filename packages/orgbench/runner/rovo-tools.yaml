@@ -1,4 +1,4 @@
-# The arm tools-rovo (CTX-2075; README.md, "The arm tools-rovo"). run.py adds
+# The arm tools-rovo (CTX-2075; RUNNER.md, "The arm tools-rovo"). run.py adds
 # this file after store-tools.yaml and mcp-proxy.yaml.
 #
 # Jira and Confluence come from Atlassian's hosted Rovo MCP server, over a

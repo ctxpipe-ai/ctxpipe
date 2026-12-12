@@ -51,14 +51,30 @@ STACK_TELEMETRY = Path.home() / ".cache" / "ctxpipe-bench" / "stack" / "otel"
 STACK_ENV = "local-bench"
 
 
+def direct_key():
+    """The direct Anthropic key of the run, or None for a run through OpenRouter.
+
+    Both at a time is an error: a run that must have the BYOK check would
+    lose it when the host also has a direct key.
+    """
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if key and os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        raise SystemExit("set ANTHROPIC_AUTH_TOKEN (an OpenRouter key) or ANTHROPIC_API_KEY (a direct Anthropic key), not both")
+    return key or None
+
+
 def panel_problem():
     """Why the judge panel cannot run on this host, or None.
 
     The judge sends its calls to OpenRouter with the provider block of
-    ADR-070, so it needs the OpenRouter key of the run and the provider
-    allowlist of production.
+    ADR-070, so it needs an OpenRouter key and the provider allowlist of
+    production. With a direct Anthropic key, only its Claude call goes to
+    Anthropic.
     """
-    if "openrouter.ai" not in os.environ.get("ANTHROPIC_BASE_URL", ""):
+    if direct_key():
+        if not os.environ.get("OPENROUTER_API_KEY"):
+            return "the judge panel needs OPENROUTER_API_KEY: two of its three models are not Claude"
+    elif "openrouter.ai" not in os.environ.get("ANTHROPIC_BASE_URL", ""):
         return "the judge panel needs an OpenRouter model key (ANTHROPIC_BASE_URL on openrouter.ai)"
     if not os.environ.get("MODEL_PROVIDER_ALLOWLIST"):
         return "the judge panel needs MODEL_PROVIDER_ALLOWLIST (the provider allowlist of production)"
@@ -69,7 +85,7 @@ def panel_judgment(task_dir, facts):
     """The claims rubric of a run: `src/judge-cli.ts` on the host, with the
     answer that the verifier kept (`facts`, from `facts.json`). The judge
     normalizes the citations to source URLs and blinds the arm before the
-    panel sees the answer (ADR-075 decision 8). It gets the model key of the
+    panel sees the answer (ADR-075 decision 8). It gets the model keys of the
     run and the allowlist. A failed judgment has no reward, and it costs its
     full cap.
 
@@ -79,10 +95,12 @@ def panel_judgment(task_dir, facts):
     with tempfile.TemporaryDirectory(prefix="orgbench-judge-") as work:
         answer, out = Path(work) / "answer.md", Path(work) / "panel.json"
         answer.write_text(facts.get("answer", ""))
+        direct = direct_key()
         env = {k: os.environ[k] for k in ("PATH", "HOME", "MODEL_PROVIDER_ALLOWLIST") if k in os.environ}
         env.update(
             MODEL_PROVIDER_URL="https://openrouter.ai/api/v1",
-            MODEL_PROVIDER_API_KEY=os.environ["ANTHROPIC_AUTH_TOKEN"],
+            MODEL_PROVIDER_API_KEY=os.environ["OPENROUTER_API_KEY" if direct else "ANTHROPIC_AUTH_TOKEN"],
+            **({"ANTHROPIC_API_KEY": direct} if direct else {}),
             # The secret scrub of each judge call (src/scrub.ts): a package of
             # requirements.txt puts the binary beside the Python of the runner.
             ORGBENCH_SCRUBBER=str(Path(sys.executable).parent / "kingfisher"),
@@ -131,14 +149,14 @@ def byok_check(generations, model_id, *, unidentified=0, api=None, token=None, w
     (`unidentified`) is not shown to be BYOK, so it fails.
     A Claude answer through a model host that is not OpenRouter has no
     record to read, so it fails too. Returns None for a model that is not
-    Claude; else the count of generations, the count read, the failures and
+    Claude, and for a run with a direct Anthropic key; else the count of generations, the count read, the failures and
     the ids with no record yet.
     """
     base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
     token = token or os.environ.get("ANTHROPIC_AUTH_TOKEN")
     # `api`: a stand-in of the generation API in a test.
     api = api or (f"{base}/v1/generation" if base.startswith("https://openrouter.ai/") else None)
-    if not model_id.startswith("anthropic/"):
+    if not model_id.startswith("anthropic/") or direct_key():
         return None
     answers = len(generations) + unidentified
     if not token or not api:
@@ -375,7 +393,7 @@ def tree_hash(folder):
 
 
 def task_config(task_dir):
-    """The task.toml of a task; run.py and analyze.py read its `[metadata]` (README.md)."""
+    """The task.toml of a task; run.py and analyze.py read its `[metadata]` (RUNNER.md)."""
     path = task_dir / "task.toml"
     return tomllib.loads(path.read_text()) if path.is_file() else {}
 
@@ -594,7 +612,7 @@ def server_refusal(proxy, mcp_calls, vendor=False):
     429 of the server refuses the key (an invalid key, or the rate limit of
     the key), and its tools then go away. A proxy that could not reach the
     server, with no 2xx answer and no MCP call, gave the agent no tool. Such
-    a run measures no build: it is invalid (README.md). A 5xx, or a timeout
+    a run measures no build: it is invalid (RUNNER.md). A 5xx, or a timeout
     after the session started, is an error of the build (own-service).
     """
     statuses = proxy.get("statuses", {})
@@ -641,7 +659,10 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     usage = result.get("usage", {})
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
-    gateway = read_json(out / "gateway" / run_id / "spend.json")
+    # The gateway writes this file before it takes a request, and only the
+    # gateway has the model key: a run with no file made no model call.
+    spend_file = out / "gateway" / run_id / "spend.json"
+    gateway = read_json(spend_file) if spend_file.exists() else {"usd": 0.0, "requests": 0}
     # The arm tools-rovo reads the hosted server of a vendor; it and the CTX
     # arm reach their server through the MCP proxy.
     vendor = rovo is not None
@@ -735,6 +756,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "gatewayCostUsd": gateway.get("usd"),
         "gatewayRequests": gateway.get("requests"),
         "gatewayRefused": gateway.get("refused"),
+        "modelHost": "anthropic" if direct_key() else "openrouter",
         # The OpenRouter generation of each answer (the BYOK check of run.py).
         "generations": gateway.get("generations", []),
         "unidentifiedAnswers": gateway.get("unidentified", 0),
@@ -769,7 +791,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         # The arm tools: the GitHub and Zulip requests of the source twin, by route.
         "sources": twin and {service: twin.get(service, {}) for service in ("github", "zulip", "jira", "confluence", "mail", "statuses", "unknown") if service in twin},
         "server": server,
-        "valid": not invalid,
+        # An infrastructure error measured nothing, so it is not valid; its
+        # reason is `error`, not one of `invalidReasons`.
+        "valid": not invalid and error_class != "infra",
         "invalidReasons": invalid,
         "error": error,
         "errorClass": error_class,

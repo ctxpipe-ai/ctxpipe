@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The bench stack of OrgBench (CTX-1665): the stores of the CTX arm on this
 # host, with the twin hydrated and its repositories indexed once, and the
-# backend of a checkout on them. See README.md, "The bench stack".
+# backend of a checkout on them. See packages/orgbench/RUNNER.md, "The bench stack".
 #
 #   stack.sh up [TWIN] [--reindex]    start the stores; hydrate TWIN (default: the twin of run.py), index
 #                                     its repositories and make the org key when they are not there yet;

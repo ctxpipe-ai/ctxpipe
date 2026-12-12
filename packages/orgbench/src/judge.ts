@@ -33,7 +33,7 @@ export const PANEL = [
   "google/gemini-3.8-flash",
 ]
 
-/** The task families (the README, "The families"). */
+/** The task families (RUNNER.md, "The families"). */
 export const FAMILIES = [
   "T1",
   "T3",

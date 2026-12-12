@@ -408,8 +408,9 @@ def analyze(folder, pass_at, l0_wins=()):
     latest = {}
     for r in records:
         latest[run_key(r)] = r
-    invalid = [r for r in latest.values() if not r["valid"]]
-    infra = [r for r in latest.values() if r["valid"] and r["errorClass"] == "infra"]
+    # An infrastructure error with another fault too (a missing span, BYOK) is in `invalid`.
+    infra = [r for r in latest.values() if r["errorClass"] == "infra" and not r["invalidReasons"]]
+    invalid = [r for r in latest.values() if not r["valid"] and r not in infra]
     # Each counted run with its process facts (a record of an earlier recorder reads them from its transcript).
     counted = [with_facts(r, invocation["tasksDir"]) for r in latest.values() if r["valid"] and r["errorClass"] != "infra"]
     tasks_meta = {t: task_metadata(invocation["tasksDir"], t) for t in {r["task"] for r in records}}

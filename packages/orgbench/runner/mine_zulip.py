@@ -6,7 +6,7 @@ public chat after T (`corpus chat` of apps/backend/evals/knowledge, which gives 
 a pseudonym). Each candidate holds the text of its post-T event, the gold that
 code can find (files, repositories, rules, records), and the pre-T evidence of
 that gold, with its text. `taskset.ts draft` then writes the task from it, and
-the judge panel labels it. See README.md, "The Zulip task set".
+the judge panel labels it. See RUNNER.md, "The Zulip task set".
 
 The GitHub reads go through the gh CLI (`gh api`), one cached file for each
 request, so a second run makes no request. The script writes no task: its

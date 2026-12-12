@@ -2,7 +2,7 @@
 # file to the Harbor job). The egress allowlist of the agent phase holds the
 # model gateway and ctxpipe-mcp-proxy, never the MCP server. The key stays in
 # this container: the agent sends no key, and the proxy adds it. Each trial
-# has its own proxy, so its limits apply to one run (README.md).
+# has its own proxy, so its limits apply to one run (RUNNER.md).
 #
 # The CTX arm: the bench key as x-api-key, and only the tools of arms.json.
 # The arm tools-rovo: the Basic header of the scoped Atlassian token as

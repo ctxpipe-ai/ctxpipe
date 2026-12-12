@@ -2,7 +2,7 @@
 
 The store is the contract between the freeze step of each org and the
 readers: the mocks of the arm `tools` and the converters into the ctxpipe
-mirror shapes (README.md, "The vendor-JSON store"). This script checks the
+mirror shapes (RUNNER.md, "The vendor-JSON store"). This script checks the
 required fields, the forms of the keys and ids, and that no item, comment,
 version or message is after T. It prints the counts and each problem, and
 exits 1 when it finds a problem.

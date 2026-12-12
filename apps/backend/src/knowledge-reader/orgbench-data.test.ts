@@ -11,14 +11,19 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it } from "vitest"
+
+import { RUNNER } from "../../../../packages/orgbench/src/twin.ts"
 
 /*
- * The data release (`runner/data.py`), run with python3: `pack` on a small
- * home folder with the data of each twin, then `fetch` into an empty one.
+ * The data release of OrgBench (`data.py`), run with python3: `pack` on a
+ * small home folder with the data of each twin, then `fetch` into an empty
+ * one. It is a backend test, because `pack` runs the secret scrub of the
+ * backend converter (ADR-072).
  */
 
-const RUNNER = new URL("../runner/", import.meta.url).pathname
+// In parts, so that no secret scan of this repository finds it.
+const KEY_ID = ["AKIA", "Q3VTKMXALWRZBNCY"].join("")
 type Twin = {
   context: { repo: string; sha: string; paths: string[] }
   store?: string
@@ -51,12 +56,11 @@ let release: string
 /** An empty home folder of a user. */
 let user: string
 
-beforeEach(() => {
+// `pack` runs once: each start of the converter takes some seconds.
+beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), "orgbench-data-"))
   manifest = join(work, "manifest.json")
   release = join(work, "release")
-  user = join(work, "user")
-  mkdirSync(user)
   const home = join(work, "home")
   for (const name of ["flink-v1", "gitlab-v1", "zulip-v2"]) {
     const twin = twins[name] as Twin
@@ -66,15 +70,25 @@ beforeEach(() => {
     write(join(home, treeOf(twin), "knowledge/note.md"), "Not published.")
     if (twin.store)
       write(join(home, inHome(twin.store), "manifest.json"), '{"a":1}\n')
+    if (twin.store)
+      write(
+        join(home, inHome(twin.store), "jira/issues/A-1.json"),
+        JSON.stringify({
+          text: `See https://lists.apache.org/list.html?dev@flink.apache.org and Credential=${KEY_ID}%2F2022`,
+        }),
+      )
     if (twin.taskset.refs)
       write(join(home, inHome(twin.taskset.refs.file)), "{}")
   }
   const packed = data(home, "pack", release, "--manifest", manifest)
   expect(packed.stderr).toBe("")
+}, 120_000)
+beforeEach(() => {
+  user = mkdtempSync(join(work, "user-"))
 })
 
-const fetch = () =>
-  data(user, "fetch", "flink-v1", "--from", release, "--manifest", manifest)
+const fetch = (from = release) =>
+  data(user, "fetch", "flink-v1", "--from", from, "--manifest", manifest)
 
 describe("the data release", () => {
   it("gives a user each file with its own bytes, in the places that the runner reads", () => {
@@ -117,6 +131,17 @@ describe("the data release", () => {
     )
   })
 
+  it("masks a key value, and keeps the rest of the record", () => {
+    fetch()
+    expect(
+      JSON.parse(
+        readFileSync(join(user, STORE, "jira/issues/A-1.json"), "utf8"),
+      ),
+    ).toEqual({
+      text: "See https://lists.apache.org/list.html?dev@flink.apache.org and Credential=[REDACTED:key]%2F2022",
+    })
+  })
+
   it("keeps a folder that exists", () => {
     write(join(user, STORE, "manifest.json"), "mine")
     expect(fetch().stdout).toContain("it exists")
@@ -127,11 +152,12 @@ describe("the data release", () => {
   })
 
   it("refuses an archive with another sum, and extracts nothing", () => {
+    const other = mkdtempSync(join(work, "other-"))
     cpSync(
       join(release, "orgbench-gitlab-v1.tar.gz"),
-      join(release, "orgbench-flink-v1.tar.gz"),
+      join(other, "orgbench-flink-v1.tar.gz"),
     )
-    const result = fetch()
+    const result = fetch(other)
     expect(result.status).toBe(1)
     expect(result.stderr).toMatch(/SHA-256 is not that of/)
     expect(existsSync(join(user, STORE))).toBe(false)

@@ -17,7 +17,7 @@
  *
  * Run it as `bun evals/knowledge/cli.ts orgbench STEP …` from apps/backend,
  * or as `factory eval knowledge:orgbench`, which gives the model key. See
- * README.md, "The Zulip task set". Exit codes: 0 done, 1 an error, 2 bad
+ * packages/orgbench/RUNNER.md, "The Zulip task sets". Exit codes: 0 done, 1 an error, 2 bad
  * setup, 3 the spend cap stopped the step (its output holds the work before
  * the stop).
  */
@@ -1931,7 +1931,7 @@ export async function orgbenchTasks(argv: string[]): Promise<number> {
   } catch (error) {
     if (!(error instanceof SetupError)) throw error
     process.stderr.write(
-      `${error.message} See apps/backend/evals/bench/README.md.\n`,
+      `${error.message} See packages/orgbench/RUNNER.md.\n`,
     )
     return 2
   }

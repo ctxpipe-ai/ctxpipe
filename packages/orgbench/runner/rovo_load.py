@@ -2,7 +2,7 @@
 
 The arm `tools-rovo` reads Jira and Confluence through Atlassian's hosted
 Rovo MCP server, over a Cloud site that holds the Jira issues and the
-Confluence pages of the store of the twin, and no other data (README.md,
+Confluence pages of the store of the twin, and no other data (RUNNER.md,
 "The arm tools-rovo"). This script loads the site from the store and checks
 it. Run the steps in this order:
 
@@ -253,7 +253,7 @@ def issue_row(issue, store, site, pages, account_id, zone):
         "Resolution": resolution,
         "Priority": (fields.get("priority") or {}).get("name") or "",
         "Date Created": created,
-        # Jira Cloud does not keep this column (README.md, the fidelity gaps),
+        # Jira Cloud does not keep this column (RUNNER.md, the fidelity gaps),
         # but the saved configuration of the import maps it, and the files
         # that are on the site have it: it stays, so each file is the same.
         "Date Modified": csv_date(fields["updated"], zone),
@@ -787,7 +787,7 @@ def jira_after(site, store, state):
     """After the CSV import: the check of each issue (key, type, summary, status, resolution, created; the comments of a sample), the issue links and the remote links of the store.
 
     The CSV import gives each issue the time of the import as its `updated`
-    time, and so does each link of this step: Cloud cannot set it (README.md,
+    time, and so does each link of this step: Cloud cannot set it (RUNNER.md,
     the fidelity gaps).
     """
     found, ids = {}, {}

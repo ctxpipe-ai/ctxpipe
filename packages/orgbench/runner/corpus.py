@@ -4,7 +4,7 @@ The corpus holds the repositories of the twin at their pinned SHAs and the
 Markdown of the frozen context repo (issues, pull requests, chat), with no git
 history. A scale size pads the repositories with distractor repositories of
 other public orgs (distractors.json), or keeps only the first repositories of
-the plan. See README.md.
+the plan. See RUNNER.md.
 
   python corpus.py --twin zulip-v2 [--repos N]   prints the folder to mount
 """

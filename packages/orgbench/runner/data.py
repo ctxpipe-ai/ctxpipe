@@ -1,4 +1,4 @@
-"""The published data of OrgBench: the archives of a release (README.md, "The data").
+"""The published data of OrgBench: the archives of a release (DATASET.md).
 
   python data.py fetch flink-v1 [--from DIR]   download, check and extract the data of a twin
   python data.py pack OUT_DIR                  write the archives and data/manifest.json (maintainers)
@@ -11,7 +11,8 @@ commit, and corpus.py fetches it.
 
 Each file of an archive ends with one more line: the canary. A model whose
 output holds its GUID read this data in training. `fetch` removes the line, so
-an agent never sees it and each file has the bytes that the results used.
+an agent never sees it. Each file then has the bytes that the results used,
+except that `pack` put a marker in place of each key value (publish.py).
 """
 
 import argparse
@@ -26,6 +27,7 @@ import uuid
 from pathlib import Path, PurePosixPath
 
 from corpus import CACHE as CORPUS
+from publish import mask_files
 from tiers import split_of
 
 BENCH = Path(__file__).resolve().parent
@@ -52,13 +54,31 @@ def targets(name):
     return places, [tree / part for part in context["paths"]]
 
 
+def contents(files):
+    """Each name of `files` ({name in the archive: file}) with its content, in a fixed order, after the secret scan."""
+    names = sorted(files)
+    # The scan holds about 30 MB of files at a time.
+    while names:
+        batch, size = [], 0
+        while names and size < 30e6:
+            name = names.pop(0)
+            if files[name].is_symlink():
+                raise SystemExit(f"{files[name]} is a link: an archive holds only files")
+            batch.append((name, files[name].read_bytes().decode()))
+            size += len(batch[-1][1])
+        for (name, text), masked in zip(batch, mask_files([text for _, text in batch])):
+            if masked != text:
+                print(f"masked a key value in {name}", flush=True)
+                if name.endswith(".json"):
+                    json.loads(masked)
+            yield name, masked.encode()
+
+
 def write_archive(path, files, guid):
-    """Write `files` ({name in the archive: file}) in a fixed order with fixed metadata, each with the canary line."""
+    """Write `files` with fixed metadata, each with the canary line."""
     with path.open("wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as zipped, tarfile.open(fileobj=zipped, mode="w") as tar:
-        for name, file in sorted(files.items()):
-            if file.is_symlink():
-                raise SystemExit(f"{file} is a link: an archive holds only files")
-            content = file.read_bytes() + canary_line(guid)
+        for name, content in contents(files):
+            content += canary_line(guid)
             entry = tarfile.TarInfo(name)
             entry.size, entry.mode = len(content), 0o644
             tar.addfile(entry, io.BytesIO(content))
