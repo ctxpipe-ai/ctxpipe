@@ -20,8 +20,7 @@ function front(content: string): Record<string, unknown> {
 
 describe("ownership migration of old extracted files", () => {
   it("moves an old extracted file to ingestion v2 ownership and keeps the body", () => {
-    const body =
-      "\n# Billing\n\nText.\n\n<!-- ctxpipe:human -->\nA human note.\n<!-- /ctxpipe:human -->\n"
+    const body = "\n# Billing\n\nText.\n\nA human note.\n"
     const [migrated] = ownershipMigrationFiles({
       workspaceRepositoryUrl,
       sourcePaths,

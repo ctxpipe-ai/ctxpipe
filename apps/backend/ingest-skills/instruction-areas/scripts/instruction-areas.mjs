@@ -279,14 +279,12 @@ function withoutSource(parsed) {
 function leave(parsed) {
   const rest = withoutSource(parsed)
   if (parsed.sources.every((s) => s === sourceId)) {
-    if (parsed.human.length)
-      skip(parsed.path, "The file has a human section, so the script keeps it")
-    else deletes.set(parsed.path, "The source no longer follows this area")
+    deletes.set(parsed.path, "The source no longer follows this area")
     return
   }
   outputs.set(
     parsed.path,
-    renderAreaFile(parsed.front, { ...parsed.area, ...rest }, parsed.human),
+    renderAreaFile(parsed.front, { ...parsed.area, ...rest }),
   )
 }
 
@@ -351,7 +349,7 @@ function mergeInto(parsed, area) {
     } else known.sources.set(sourceId, toEvidence(rule))
   }
   const render = () =>
-    renderAreaFile(parsed.front, { ...parsed.area, rules, notes }, parsed.human)
+    renderAreaFile(parsed.front, { ...parsed.area, rules, notes })
   // The validator adds host fields of at most 1 KiB to a file.
   let text = render()
   while (
@@ -472,6 +470,16 @@ for (const raw of proposed) {
     }
     mergeInto(target.file, area)
   } else {
+    // A second file next to a generated file that the script cannot read
+    // would split the area, so the area waits until a person fixes that
+    // file. A file that a person took over does not stop a new file.
+    if (files.some((f) => f.broken)) {
+      skip(
+        null,
+        `The area ${slug} gets no new file, because a file of the area has a form that the script does not read`,
+      )
+      continue
+    }
     if (standing.length < MIN_NEW_AREA_RULES || !summary) {
       skip(
         null,
@@ -503,7 +511,6 @@ for (const raw of proposed) {
         path,
         front: newFront(title, summary),
         area: { title, summary, rules: [], notes: [] },
-        human: [],
       },
       area,
     )

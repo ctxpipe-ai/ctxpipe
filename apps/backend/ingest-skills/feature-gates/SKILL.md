@@ -19,4 +19,4 @@ The host runs this skill as a plain command, once for each repository, on the as
 10. A page ends only at the step limits of the host validator (2 MiB of files, and a patch.json of 1 MiB and 10,000 ops). When more files wait, the result has `"more": true`, and the host runs the skill again on the new base.
 11. It writes the staged tree and `/ctxpipe/out/patch.json`, and a summary that matches `schema.json` to stdout.
 
-The script never sets a host field. A file that this source owns alone, with no human section, is written again with the current facts (a gate changes its stage and default between releases). Any other existing file changes only additively (new claims, and new lines in a `## Related` section at the end).
+The script never sets a host field. A file that this source owns alone is written again with the current facts (a gate changes its stage and default between releases). Any other existing file changes only additively (new claims, and new lines in a `## Related` section at the end).

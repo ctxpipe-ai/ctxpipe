@@ -123,7 +123,7 @@ export const HOSTILE_CONTEXT: Record<string, string> = {
   ),
   "knowledge/apps/portal.md": front(
     { kind: "App", name: "Portal" },
-    "# Portal\n\nWritten by a human.\n\n<!-- ctxpipe:human -->\nKeep this paragraph.\n<!-- /ctxpipe:human -->\n",
+    "# Portal\n\nWritten by a human.\n\nKeep this paragraph.\n",
   ),
   "linear/CTX-1.md": `# CTX-1 Payment provider change
 
