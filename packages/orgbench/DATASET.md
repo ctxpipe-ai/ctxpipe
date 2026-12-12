@@ -40,7 +40,7 @@ A third split, `sealed`, is private. The files `dataset.json` name each sealed t
 
 **People.** The Flink and GitLab records hold the public names and logins of people, and the mail addresses that they posted in public. The Zulip records have pseudonyms (`person-0138`) in place of names.
 
-**Masked keys.** 48 public records (66 files) held a value with the shape of a key: an S3 key pair, cloud key ids, API keys, test tokens, and signed links to images that are no longer valid. The archives have a marker, `[REDACTED:…]`, in place of each value, so that this release does not spread a key that a person posted by mistake. No such record is gold of a task. A placeholder such as `user:password@host` stays in this release; we looked at each value of that form. The published results come from runs on the records with no mask.
+**Masked keys.** 48 public records (66 files) held a value with the shape of a key: an S3 key pair, cloud key ids, API keys, test tokens, and signed links to images that are no longer valid. The archives have a marker, `[REDACTED:…]`, in place of each value, so that this release does not spread a key that a person posted by mistake. No such record is gold of a task. A placeholder such as `user:password@host` stays in this release; we looked at each value of that form. The scan of a later release masks `scheme://user:password@` too. The published results come from runs on the records with no mask.
 
 ## Collection
 

@@ -4,8 +4,10 @@ Two layers (ADR-075 decision 14): the shapes of a key below, then the secret
 scrub of the judge calls (src/scrub.ts, ADR-072). Each puts a marker in place
 of a value.
 
-The URL rule here takes only the exact form `user:password@`, with no slash.
-The rule of the judge also takes a link with an address in it
+The URL rule here takes only the form `scheme://user:password@`. It takes the
+scheme too: Kingfisher reads `scheme://[REDACTED:key]@` as a login again. A
+port is no password, so `host:8080/path@v1` stays. The rule of the judge also
+takes a link with an address in it
 (`lists.apache.org/list.html?dev@flink.apache.org`): a judge can read the
 marker, but a published record must keep the link.
 """
@@ -28,7 +30,7 @@ KEYS = re.compile(
     # A signed link to an image of GitHub, and each other JWT.
     r"|\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"
-    r"|(?<=://)[^\s/:@\"'<>`\\]*:[^\s/\"'<>`\\]+(?=@)"
+    r"|\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@\"'<>`\\?#]*:(?!\d+/)[^\s\"'<>`\\?#]+@"
     # An S3 key pair (20 and 40 characters), and an API key of Zulip (32).
     r"|(?P<keep>(?i:access|secret)[._-]?(?i:access[._-]?)?(?i:key)[\"'\s:=\\]{1,8}|(?i:api[_ -]?key)[\"'\s:=\\]{1,6})"
     r"(?:[A-Za-z0-9/+]{40}|[A-Za-z0-9]{32}|[A-Za-z0-9]{20})(?![A-Za-z0-9/+])",

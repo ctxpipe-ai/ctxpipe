@@ -72,7 +72,7 @@ beforeAll(() => {
       write(
         join(home, inHome(twin.store), "jira/issues/A-1.json"),
         JSON.stringify({
-          text: `See https://lists.apache.org/list.html?dev@flink.apache.org and Credential=${KEY_ID}%2F2022, postgres://app:made@up@db.example.test/app`,
+          text: `See https://lists.apache.org/list.html?dev@flink.apache.org and Credential=${KEY_ID}%2F2022, postgres://app:ma/de@up@db.example.test/app, http://localhost:9991/static@v1`,
         }),
       )
     if (twin.taskset.refs)
@@ -144,7 +144,7 @@ describe("the data release", () => {
         readFileSync(join(user, STORE, "jira/issues/A-1.json"), "utf8"),
       ),
     ).toEqual({
-      text: "See https://lists.apache.org/list.html?dev@flink.apache.org and Credential=[REDACTED:key]%2F2022, postgres://[REDACTED:key]@db.example.test/app",
+      text: "See https://lists.apache.org/list.html?dev@flink.apache.org and Credential=[REDACTED:key]%2F2022, [REDACTED:key]db.example.test/app, http://localhost:9991/static@v1",
     })
   })
 

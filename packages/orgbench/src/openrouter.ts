@@ -166,7 +166,8 @@ function openRouterAdapter(model: string, key: string) {
 
 /**
  * Send one request. A connection that fails, or a 429, is tried again: at
- * most three tries in all. The adapters try no call again.
+ * most three tries in all. Node ends a request that gets no answer in 300
+ * seconds. The adapters try no call again.
  */
 async function send(request: () => Promise<Response>) {
   for (let attempt = 1; ; attempt++) {
@@ -178,11 +179,7 @@ async function send(request: () => Promise<Response>) {
       if (!(seconds <= 60)) return response
       wait = seconds
     } catch (error) {
-      if (
-        attempt >= 3 ||
-        (error instanceof Error && error.name === "TimeoutError")
-      )
-        throw error
+      if (attempt >= 3) throw error
     }
     await new Promise((resolve) => setTimeout(resolve, wait * 1_000))
   }
