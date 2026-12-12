@@ -476,32 +476,21 @@ export function buildClientOperations({
   const url = mcpUrl({ baseUrl })
   const headerValue = mcpHeaderValue(client, auth)
   switch (client) {
-    case "gemini": {
-      // Gemini CLI: `httpUrl` is the streamable HTTP transport.
-      const path =
-        scope === "user"
-          ? join(context.homeDir, ".gemini", "settings.json")
-          : resolve(context.cwd, ".gemini", "settings.json")
+    case "gemini":
       return [
-        {
-          type: "write-json",
-          path,
-          description: `configure Gemini CLI MCP at ${relativePath(path, context.cwd)}`,
-          content(existing = {}) {
-            return {
-              ...existing,
-              mcpServers: {
-                ...(isObject(existing.mcpServers) ? existing.mcpServers : {}),
-                ctxpipe: {
-                  httpUrl: url,
-                  ...optionalApiKeyHeaders(headerValue),
-                },
-              },
-            }
-          },
-        },
+        writeMcpServersOperation({
+          path: join(
+            scope === "user" ? context.homeDir : context.cwd,
+            ".gemini",
+            "settings.json",
+          ),
+          url,
+          label: "Gemini CLI",
+          cwd: context.cwd,
+          apiKeyHeaderValue: headerValue,
+          httpUrl: true,
+        }),
       ]
-    }
     case "cursor":
       return [
         writeMcpServersOperation({
@@ -635,12 +624,15 @@ function writeMcpServersOperation({
   label,
   cwd,
   apiKeyHeaderValue,
+  httpUrl = false,
 }: {
   path: string
   url: string
   label: string
   cwd: string
   apiKeyHeaderValue?: string
+  /** Gemini CLI names the streamable HTTP transport `httpUrl`. */
+  httpUrl?: boolean
 }): WriteJsonOperation {
   return {
     type: "write-json",
@@ -651,8 +643,7 @@ function writeMcpServersOperation({
         ...(isObject(existing.mcpServers) ? existing.mcpServers : {}),
       }
       servers.ctxpipe = {
-        type: "http",
-        url,
+        ...(httpUrl ? { httpUrl: url } : { type: "http", url }),
         ...optionalApiKeyHeaders(apiKeyHeaderValue),
       }
       return {

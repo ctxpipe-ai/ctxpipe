@@ -98,7 +98,7 @@ describe("MCP operation builders", () => {
         other: { url: "x" },
         ctxpipe: {
           httpUrl: "https://app.ctxpipe.ai/mcp",
-          headers: { "x-api-key": "${CTXPIPE_API_KEY}" },
+          headers: { "x-api-key": `\${CTXPIPE_API_KEY}` },
         },
       },
     })

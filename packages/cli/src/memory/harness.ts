@@ -59,10 +59,6 @@ const KIT_FILES: Record<
       repo: [[".gemini", "settings.json"]],
       user: [[".gemini", "settings.json"]],
     },
-    instructions: {
-      repo: ["GEMINI.md"],
-      user: [".gemini", "GEMINI.md"],
-    },
   },
   opencode: {
     hooks: {

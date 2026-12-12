@@ -26,9 +26,9 @@ import {
 
 // Capture observes the prompts of a person. Claude Code and Codex also get a
 // reply hook (`Stop`), which only records the agent's last reply for the
-// capture event of the next prompt. Claude Code, Codex, Cursor and GitHub
-// Copilot get a session-start hook, which adds one line of context when candidates wait
-// (ADR-024). Init strips our hooks of other events, which older versions
+// capture event of the next prompt. Claude Code, Codex, Cursor, GitHub
+// Copilot and Gemini CLI get a session-start hook, which adds one line of
+// context when candidates wait (ADR-024). Init strips our hooks of other events, which older versions
 // installed.
 const observe = (script: string | null, host: Client, event: string) =>
   `${captureRunner(script, host)} memory capture observe --host ${host} --event ${event}`
@@ -43,45 +43,14 @@ function cursorHooks(script: string | null) {
   }
 }
 
-function claudeHookBlock(script: string | null) {
-  const hook = (event: string) => [
-    { hooks: [{ type: "command", command: observe(script, "claude", event) }] },
-  ]
-  return {
-    UserPromptSubmit: hook("UserPromptSubmit"),
-    Stop: hook("Stop"),
-    SessionStart: hook("SessionStart"),
-  }
-}
-
-/**
- * Gemini CLI hooks in `settings.json`: `BeforeAgent` runs after the person
- * submits a prompt. Gemini CLI has no runner, so no reply hook (ADR-024).
- */
-function geminiHookBlock(script: string | null) {
-  const hook = (event: string) => [
-    { hooks: [{ type: "command", command: observe(script, "gemini", event) }] },
-  ]
-  return {
-    BeforeAgent: hook("BeforeAgent"),
-    SessionStart: hook("SessionStart"),
-  }
-}
-
-function mergeGeminiHooks(
-  existing: Record<string, unknown>,
-  script: string | null,
-): Record<string, unknown> {
-  const hooks: Record<string, unknown> = isObject(existing.hooks)
-    ? { ...existing.hooks }
-    : {}
-  if (!hasForeignCaptureHook(existing.hooks, script)) {
-    for (const [key, ours] of Object.entries(geminiHookBlock(script))) {
-      const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
-      hooks[key] = dedupeHookEntries(prev, ours, script)
-    }
-  }
-  return { ...existing, hooks }
+/** Hook groups in the shape of Claude Code, which Gemini CLI also reads. */
+function hookGroups(script: string | null, host: Client, events: string[]) {
+  return Object.fromEntries(
+    events.map((event) => [
+      event,
+      [{ hooks: [{ type: "command", command: observe(script, host, event) }] }],
+    ]),
+  )
 }
 
 /** VS Code agent hooks (`.github/hooks/*.json`, `~/.copilot/hooks/`); Claude-compatible shape. */
@@ -411,30 +380,52 @@ function stripRetiredHooks(
   }
 }
 
+/**
+ * The `hooks` of a host's settings with our hooks in them. With another
+ * capture hook, init adds none of ours, and it also strips our hooks of the
+ * `foreignRetired` events: a session-start hook of ours would then count the
+ * candidates of capture that the other hook does.
+ */
+function mergeHooks(
+  existing: Record<string, unknown>,
+  ours: Record<string, unknown[]>,
+  retired: { always: string[]; foreign: string[] },
+  script: string | null,
+): Record<string, unknown> {
+  const hooks: Record<string, unknown> = isObject(existing.hooks)
+    ? { ...existing.hooks }
+    : {}
+  const foreign = hasForeignCaptureHook(existing.hooks, script)
+  if (!foreign) {
+    for (const [key, entries] of Object.entries(ours)) {
+      const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
+      hooks[key] = dedupeHookEntries(prev, entries, script)
+    }
+  }
+  stripRetiredHooks(
+    hooks,
+    foreign ? [...retired.always, ...retired.foreign] : retired.always,
+    script,
+  )
+  return hooks
+}
+
 function mergeCursorHooks(
   existing: Record<string, unknown>,
   script: string | null,
 ): Record<string, unknown> {
-  const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {}
-  if (!hasForeignCaptureHook(existing.hooks, script)) {
-    for (const [key, ours] of Object.entries(cursorHooks(script))) {
-      const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
-      hooks[key] = dedupeHookEntries(prev, ours, script)
-    }
-  }
-  // With another capture hook, a `sessionStart` hook of ours would count the
-  // candidates of capture that the other hook does.
-  stripRetiredHooks(
-    hooks,
-    hasForeignCaptureHook(existing.hooks, script)
-      ? ["afterFileEdit", "postToolUse", "stop", "sessionStart"]
-      : ["afterFileEdit", "postToolUse", "stop"],
-    script,
-  )
   return {
     ...existing,
     version: typeof existing.version === "number" ? existing.version : 1,
-    hooks,
+    hooks: mergeHooks(
+      existing,
+      cursorHooks(script),
+      {
+        always: ["afterFileEdit", "postToolUse", "stop"],
+        foreign: ["sessionStart"],
+      },
+      script,
+    ),
   }
 }
 
@@ -442,28 +433,52 @@ function mergeClaudeHooks(
   existing: Record<string, unknown>,
   script: string | null,
 ): Record<string, unknown> {
-  const next: Record<string, unknown> = isObject(existing.hooks)
-    ? { ...existing.hooks }
-    : {}
-  const foreign = hasForeignCaptureHook(existing.hooks, script)
-  if (!foreign) {
-    for (const [key, ours] of Object.entries(claudeHookBlock(script))) {
-      const prev = Array.isArray(next[key]) ? (next[key] as unknown[]) : []
-      next[key] = dedupeHookEntries(prev, ours, script)
-    }
-  }
-  // Our `Stop` hook is the reply hook. With another capture hook, init keeps
-  // no hook of ours: a `Stop` hook of ours is then the retired `finalize` of
-  // an older init, and a `SessionStart` hook of ours would count the
-  // candidates of capture that the other hook does.
-  stripRetiredHooks(
-    next,
-    foreign ? ["PostToolUse", "Stop", "SessionStart"] : ["PostToolUse"],
-    script,
-  )
+  // Our `Stop` hook is the reply hook. With another capture hook, a `Stop`
+  // hook of ours is the retired `finalize` of an older init.
   return {
     ...existing,
-    hooks: next,
+    hooks: mergeHooks(
+      existing,
+      hookGroups(script, "claude", [
+        "UserPromptSubmit",
+        "Stop",
+        "SessionStart",
+      ]),
+      { always: ["PostToolUse"], foreign: ["Stop", "SessionStart"] },
+      script,
+    ),
+  }
+}
+
+/**
+ * Gemini CLI hooks in `settings.json`: `BeforeAgent` runs after the person
+ * submits a prompt. Gemini CLI has no runner, so no reply hook (ADR-024).
+ */
+function buildGeminiHooksOperation({
+  path,
+  context,
+}: {
+  path: string
+  context: OperationContext
+}): WriteJsonOperation {
+  return {
+    type: "write-json",
+    path,
+    description: `install Gemini CLI capture hooks at ${relativePath(path, context.cwd)}`,
+    content(existing = {}) {
+      return {
+        ...existing,
+        hooks: mergeHooks(
+          existing,
+          hookGroups(context.captureScript, "gemini", [
+            "BeforeAgent",
+            "SessionStart",
+          ]),
+          { always: [], foreign: ["SessionStart"] },
+          context.captureScript,
+        ),
+      }
+    },
   }
 }
 
@@ -740,22 +755,18 @@ export function buildMemoryHookOperations({
   if (clients.includes("gemini")) {
     for (const s of scopes) {
       const ctx = scopeContext(context, s)
-      const root = s === "repo" ? ctx.cwd : join(ctx.homeDir, ".gemini")
-      const settings = resolve(
-        root,
-        s === "repo" ? ".gemini/settings.json" : "settings.json",
-      )
+      const root = s === "repo" ? ctx.cwd : ctx.homeDir
       ops.push(
-        {
-          type: "write-json",
-          path: settings,
-          description: `install Gemini CLI capture hooks at ${relativePath(settings, ctx.cwd)}`,
-          content: (existing = {}) =>
-            mergeGeminiHooks(existing, ctx.captureScript),
-        },
+        buildGeminiHooksOperation({
+          path: join(root, ".gemini", "settings.json"),
+          context: ctx,
+        }),
         // Gemini CLI reads GEMINI.md, not AGENTS.md.
         buildInstructionFileOperation({
-          path: resolve(root, "GEMINI.md"),
+          path:
+            s === "repo"
+              ? join(root, "GEMINI.md")
+              : join(root, ".gemini", "GEMINI.md"),
           context: ctx,
           label: s === "repo" ? "Gemini CLI" : "Gemini CLI user",
           scope: s,
