@@ -3,7 +3,10 @@
  * proof script (`ingestionV2Proof.ts`) calls them, and a test covers them
  * without a model.
  */
-import { plannedIngestSkills } from "../domain/ingestion/ingestion-plan.js"
+import {
+  parseSkillStepName,
+  plannedIngestSkills,
+} from "../domain/ingestion/ingestion-plan.js"
 
 /**
  * USD that the proof holds back for each model step that is running. The
@@ -52,9 +55,8 @@ export function spendGuard(input: {
  * is a model step. A root key of `repository` is the repository scope.
  */
 export function isModelStepName(stepName: string): boolean {
-  const [prefix, key, skill] = stepName.split(":")
-  if (prefix !== "skill" || !key || !skill) return false
-  const name = skill.replace(/\.\d+$/, "")
-  const scope = key === "repository" ? "repository" : "root"
-  return plannedIngestSkills([name], scope).some((s) => s.run === "model")
+  const step = parseSkillStepName(stepName)
+  if (!step) return false
+  const scope = step.key === "repository" ? "repository" : "root"
+  return plannedIngestSkills([step.skill], scope).some((s) => s.run === "model")
 }

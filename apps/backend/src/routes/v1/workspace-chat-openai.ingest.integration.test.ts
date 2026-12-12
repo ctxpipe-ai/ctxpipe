@@ -653,6 +653,28 @@ describe("workspace-ingest-model capability", () => {
     )
   })
 
+  it("sends the calls of classify-kind at low reasoning effort (CTX-2112)", async () => {
+    const runId = await startRun(orgId)
+    const lockOwner = await holdShard(runId, 0)
+    const capability = await mintWorkspaceIngestRunCapability({
+      authSecret: AUTH_SECRET,
+      orgId,
+      orgSlug,
+      runId,
+      shard: 0,
+      step: "skill:root~0123456789ab:classify-kind:ws_1",
+      lockOwner,
+    })
+    // The medium tier spec says xhigh. The fast tier spec sets no effort,
+    // and a model with no reasoning can refuse the field, so none goes.
+    expect(await upstreamBodyOf(capability, "medium")).toMatchObject({
+      reasoning_effort: "low",
+    })
+    expect(
+      (await upstreamBodyOf(capability, "fast")).reasoning_effort,
+    ).toBeUndefined()
+  })
+
   it("sends an ingest step that asks for an unknown model to the base model", async () => {
     const runId = await startRun(orgId)
     const lockOwner = await holdShard(runId, 0)

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { gunzipSync, gzipSync } from "node:zlib"
 
+import type { ReasoningEffort } from "../../retrieval/services/modelParams.js"
 import { ORG_INGEST_SANDBOX_LIMIT } from "../workspaces/chat-lifecycle.js"
 import { isDependencyListPart } from "../workspaces/layout.js"
 import type { RootFile } from "./context-index.js"
@@ -59,6 +60,13 @@ export type IngestSkillPlan = {
   run: "script" | "model"
   tier?: IngestModelTier
   /**
+   * The reasoning effort of the model calls of the skill, below the effort
+   * of its tier (`ingestStepEffort`). A skill that picks one value from a
+   * short list and writes at most two sentences needs little reasoning
+   * (CTX-2112).
+   */
+  effort?: ReasoningEffort
+  /**
    * The skill pages by a cursor over its finite input (CTX-1487). Before
    * each page, the host runs the finder script of the skill
    * (`<skill>/scripts/<finder> <arguments> --count`): its count is the
@@ -86,7 +94,13 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "script",
     cursor: { finder: "repository.mjs" },
   },
-  { name: "classify-kind", scope: "root", run: "model", tier: "fast" },
+  {
+    name: "classify-kind",
+    scope: "root",
+    run: "model",
+    tier: "fast",
+    effort: "low",
+  },
   {
     name: "apis",
     scope: "root",
@@ -215,6 +229,27 @@ export function skillStepName(
 ): string {
   const key = root === null ? "repository" : skillStepRootKey(root)
   return `skill:${key}:${skill}${page > 1 ? `.${page}` : ""}:${workspaceId}`
+}
+
+/**
+ * The reasoning effort that the plan gives to the model calls of a step
+ * (`skillStepName`), or undefined for the effort of the tier.
+ */
+export function ingestStepEffort(step: string): ReasoningEffort | undefined {
+  const skill = parseSkillStepName(step)?.skill
+  return INGEST_SKILLS.find((plan) => plan.name === skill)?.effort
+}
+
+/**
+ * The root key (`repository` for a repository-wide skill) and the skill of a
+ * step name (`skillStepName`), with no page; undefined for another step.
+ */
+export function parseSkillStepName(
+  step: string,
+): { key: string; skill: string } | undefined {
+  const [prefix, key, skill] = step.split(":")
+  if (prefix !== "skill" || !key || !skill) return undefined
+  return { key, skill: skill.replace(/\.\d+$/, "") }
 }
 
 /**
