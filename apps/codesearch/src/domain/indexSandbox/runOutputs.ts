@@ -49,6 +49,7 @@ export class OutputRefusedError extends Error {
       | "trailing_data"
       | "zoekt_shard"
       | "zoekt_load"
+      | "zoekt_memory"
       | "report_format"
       | "read_failed",
   ) {
@@ -161,7 +162,9 @@ export type ShardTarballFiles = {
  * and for the whole tarball, and only zero bytes after the two end blocks.
  * It writes each Zoekt shard under its real name and checks the repository
  * id and the name in its metadata against `zoekt` (never against a value of
- * the run), and then that each shard loads (`shardsLoad`). When a check fails, it removes `targetDir`, so nothing stays.
+ * the run), and then that each shard loads within its memory and time
+ * limits (`shardsLoad`). When a check fails, it removes `targetDir`, so
+ * nothing stays.
  */
 export async function readShardTarball(input: {
   source: AsyncIterable<Uint8Array>
@@ -223,10 +226,15 @@ export async function readShardTarball(input: {
     await checkStagedShards(zoektDir, input.zoekt).catch(() => {
       throw new OutputRefusedError("zoekt_shard")
     })
-    // A shard that crashes its load would stop zoekt-webserver for all
-    // organizations (shardLoadCheck.ts).
-    if (!(await shardsLoad(files.zoektShards, join(input.targetDir, "load"))))
-      throw new OutputRefusedError("zoekt_load")
+    // A shard that crashes its load, or that takes much memory, would harm
+    // zoekt-webserver for all organizations (shardLoadCheck.ts).
+    const load = await shardsLoad(
+      files.zoektShards,
+      join(input.targetDir, "load"),
+    )
+    if (load === "shard_memory" || load === "run_memory")
+      throw new OutputRefusedError("zoekt_memory")
+    if (load !== "ok") throw new OutputRefusedError("zoekt_load")
     files.zoektShards.sort()
     return files
   } catch (error) {

@@ -86,6 +86,62 @@ export function withBrokenSection(shard: Buffer, tag: string): Buffer {
   throw new Error(`the shard has no simple section ${tag}`)
 }
 
+/**
+ * A copy of a Zoekt shard whose simple section `tag`, a list that starts
+ * with its count (zoekt `index/bits.go`, `fromSizedDeltas`), states `count`
+ * values but holds the same values. Zoekt makes a slice of that capacity at
+ * load, so the load takes about 4 bytes of memory for each counted value,
+ * and the shard still loads. The new section goes before the table of
+ * contents, and the table points to it.
+ */
+export function withInflatedCount(
+  shard: Buffer,
+  tag: string,
+  count: number,
+): Buffer {
+  const tocOff = shard.readUInt32BE(shard.length - 8)
+  const tocSz = shard.readUInt32BE(shard.length - 4)
+  if (tocOff + tocSz + 8 !== shard.length) throw new Error("not a v16 shard")
+  const toc = Buffer.from(shard.subarray(tocOff, tocOff + tocSz))
+  const varintAt = (bytes: Buffer, start: number): [number, number] => {
+    let value = 0
+    for (let at = start, shift = 0; ; shift += 7) {
+      const byte = bytes[at++] as number
+      value += (byte & 0x7f) * 2 ** shift
+      if (byte < 0x80) return [value, at]
+    }
+  }
+  const encoded: number[] = []
+  for (let rest = count; ; rest = Math.floor(rest / 128)) {
+    if (rest < 0x80) {
+      encoded.push(rest)
+      break
+    }
+    encoded.push((rest % 128) | 0x80)
+  }
+  let at = 4
+  while (at < toc.length) {
+    const [length, nameAt] = varintAt(toc, at)
+    const name = toc.toString("utf8", nameAt, nameAt + length)
+    const [kind, fieldAt] = varintAt(toc, nameAt + length)
+    at = fieldAt + (kind === 0 ? 8 : 16)
+    if (name !== tag || kind !== 0) continue
+    const off = toc.readUInt32BE(fieldAt)
+    const old = shard.subarray(off, off + toc.readUInt32BE(fieldAt + 4))
+    const section = Buffer.concat([
+      Buffer.from(encoded),
+      old.subarray(varintAt(old, 0)[1]),
+    ])
+    toc.writeUInt32BE(tocOff, fieldAt)
+    toc.writeUInt32BE(section.length, fieldAt + 4)
+    const trailer = Buffer.alloc(8)
+    trailer.writeUInt32BE(tocOff + section.length, 0)
+    trailer.writeUInt32BE(tocSz, 4)
+    return Buffer.concat([shard.subarray(0, tocOff), section, toc, trailer])
+  }
+  throw new Error(`the shard has no simple section ${tag}`)
+}
+
 /** One tar entry, as a run can write it (also a hostile one). */
 type TarEntry = {
   name: string

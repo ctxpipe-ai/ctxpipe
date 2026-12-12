@@ -1,5 +1,13 @@
-import { type ChildProcess, spawn } from "node:child_process"
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { type ChildProcess, execFileSync, spawn } from "node:child_process"
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   tar,
   withBrokenSection,
+  withInflatedCount,
   zoektShard,
 } from "../../test/indexSandboxFixtures.js"
 import { checkStagedShards } from "../zoekt/shardMetadata.js"
@@ -29,6 +38,8 @@ const orgB = { zoektRepoId: 22, zoektName: "ctxpipe:v1:org:org_b:repo:repo_b" }
 let root: string
 let honest: Buffer
 let hostile: Buffer
+/** The shards of a large honest repository, largest first. */
+let large: string[]
 
 /** Many files, so that the section of their rune ends has many bytes. */
 const files = (marker: string) =>
@@ -48,7 +59,63 @@ beforeAll(async () => {
     await zoektShard(join(root, "b"), orgB, files("betamarker")),
     "fileEndRunes",
   )
-})
+  large = await largeRepositoryShards(join(root, "large"))
+}, 600_000)
+
+/**
+ * The shards of a repository of about 220 MB of text: two shards at the
+ * size limit of `zoekt-index` (about 100 MB of text each) and a smaller one,
+ * as kubernetes, the largest real repository that we measured. The words
+ * come from a fixed set of syllables, so that each file has the trigram
+ * count of source text (zoekt skips a file with too many).
+ */
+async function largeRepositoryShards(folder: string): Promise<string[]> {
+  const source = join(folder, "source")
+  const index = join(folder, "index")
+  await mkdir(source, { recursive: true })
+  await mkdir(index)
+  const syllables = [..."bcdfghjklmnprstvwz"].flatMap((c) =>
+    [..."aeiou"].map((v) => c + v),
+  )
+  let seed = 1
+  const next = () => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31
+    return seed
+  }
+  const word = () =>
+    Array.from(
+      { length: 2 + (next() % 3) },
+      () => syllables[next() % syllables.length],
+    ).join("")
+  for (let file = 0; file < 2200; file++) {
+    const lines: string[] = []
+    for (let size = 0; size < 100_000;) {
+      const line = `func ${word()}(${word()} ${word()}) ${word()} { return ${word()}.${word()} }`
+      lines.push(line)
+      size += line.length + 1
+    }
+    await writeFile(join(source, `f${file}.go`), `${lines.join("\n")}\n`)
+  }
+  await writeFile(
+    join(folder, "meta.json"),
+    JSON.stringify({ ID: 33, Name: "large", URL: "", Branches: [] }),
+  )
+  execFileSync("zoekt-index", [
+    "-index",
+    index,
+    "-meta",
+    join(folder, "meta.json"),
+    source,
+  ])
+  await rm(source, { recursive: true })
+  const shards = await Promise.all(
+    (await readdir(index)).map(async (name) => ({
+      path: join(index, name),
+      size: (await stat(join(index, name))).size,
+    })),
+  )
+  return shards.sort((a, b) => b.size - a.size).map(({ path }) => path)
+}
 afterAll(() => rm(root, { recursive: true, force: true }))
 
 async function freePort(): Promise<number> {
@@ -105,7 +172,7 @@ describe("the load test of the shards of a run", () => {
   it("loads a shard that zoekt-index wrote", { timeout: 60_000 }, async () => {
     const shard = join(root, "honest.zoekt")
     await writeFile(shard, honest)
-    expect(await shardsLoad([shard], join(root, "load-honest"))).toBe(true)
+    expect(await shardsLoad([shard], join(root, "load-honest"))).toBe("ok")
   })
 
   it(
@@ -164,7 +231,54 @@ describe("the load test of the shards of a run", () => {
   )
 
   it(
-    "refuses a load past its address-space limit or its time limit",
+    "refuses each time a shard whose load takes more memory than the cap of a shard",
+    { timeout: 300_000 },
+    async () => {
+      // The values of the shard stay: with no cap, it loads.
+      for (const [name, count] of [
+        ["plus-256-mib", 64 * 1024 ** 2],
+        ["plus-1-gib", 256 * 1024 ** 2],
+      ] as const) {
+        const shard = join(root, `${name}.zoekt`)
+        await writeFile(shard, withInflatedCount(honest, "fileEndRunes", count))
+        for (let time = 1; time <= 5; time++)
+          expect(
+            await shardsLoad([shard], join(root, `load-${name}-${time}`)),
+            `${name}, try ${time}`,
+          ).toBe("shard_memory")
+      }
+    },
+  )
+
+  it(
+    "refuses a run whose shards take more memory together than the cap of a run",
+    { timeout: 300_000 },
+    async () => {
+      // Each shard alone passes. A load counts at least 130 MiB, so 16 loads
+      // (at least 2 GiB) pass the cap of a run (1.5 GiB).
+      const shard = join(root, "many.zoekt")
+      await writeFile(shard, honest)
+      expect(await shardsLoad([shard], join(root, "load-one"))).toBe("ok")
+      expect(
+        await shardsLoad(Array(16).fill(shard), join(root, "load-many")),
+      ).toBe("run_memory")
+    },
+  )
+
+  it(
+    "passes the largest honest shard and the largest honest run",
+    { timeout: 300_000 },
+    async () => {
+      expect(large).toHaveLength(3)
+      expect(
+        await shardsLoad(large.slice(0, 1), join(root, "load-largest")),
+      ).toBe("ok")
+      expect(await shardsLoad(large, join(root, "load-large-run"))).toBe("ok")
+    },
+  )
+
+  it(
+    "refuses a load past its address-space backstop, its time limit or the time limit of the run",
     { timeout: 60_000 },
     async () => {
       const shard = join(root, "limits.zoekt")
@@ -174,13 +288,19 @@ describe("the load test of the shards of a run", () => {
           ...SHARD_LOAD_LIMITS,
           addressSpaceKib: 16 * 1024,
         }),
-      ).toBe(false)
+      ).toBe("load_failed")
       expect(
         await shardsLoad([shard], join(root, "load-time"), {
           ...SHARD_LOAD_LIMITS,
-          timeMs: 1,
+          loadMs: 1,
         }),
-      ).toBe(false)
+      ).toBe("time")
+      expect(
+        await shardsLoad([shard, shard], join(root, "load-run-time"), {
+          ...SHARD_LOAD_LIMITS,
+          runMs: 1,
+        }),
+      ).toBe("time")
     },
   )
 })
