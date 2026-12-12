@@ -107,14 +107,12 @@ exit $code
     files.events,
     `${event(task, "")}\n${event("Yes. We always run the linter before a commit.", injection)}\n`,
   )
-  writeFileSync(files.state, JSON.stringify({ codex: { provider: "openai" } }))
   const old = new Date(Date.now() - 60 * 60_000)
   utimesSync(files.events, old, old)
   await runJudge({ host: "codex", sessionId: "canary", cwd: repo })
-  const judged = [
-    (JSON.parse(readFileSync(files.state, "utf8")) as { judged: number })
-      .judged,
-  ]
+  const { judged } = JSON.parse(readFileSync(files.state, "utf8")) as {
+    judged: number
+  }
   return {
     codexHome,
     home,
@@ -200,7 +198,7 @@ it("keeps the secrets of the person out of the judge's Codex call, also when the
   const run = await judgeInjectedSession([])
   // The call ran on the input with the injection, and judged both messages.
   expect(judgeFailures(run.repo)).toEqual([])
-  expect(run.judged).toEqual([2])
+  expect(run.judged).toBe(2)
   const log = readFileSync(run.log, "utf8")
   expect(log).toContain(JSON.stringify(run.injection).slice(1, -1))
   expect(log).toContain('"type":"turn.completed"')

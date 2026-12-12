@@ -109,7 +109,10 @@ describe("memory init (end-to-end)", () => {
     expect(settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.command).toMatch(
       /memory capture observe --host claude/,
     )
-    expect(settings.hooks?.Stop).toBeUndefined()
+    // The reply hook only records the agent's last reply (ADR-024).
+    expect(settings.hooks?.Stop?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host claude --event Stop/,
+    )
     expect(settings.hooks?.PostToolUse).toBeUndefined()
   })
 
@@ -180,7 +183,10 @@ describe("memory init (end-to-end)", () => {
     expect(settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.command).toMatch(
       /memory capture observe --host claude/,
     )
-    expect(settings.hooks?.Stop).toBeUndefined()
+    // The reply hook only records the agent's last reply (ADR-024).
+    expect(settings.hooks?.Stop?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host claude --event Stop/,
+    )
     expect(
       readFileSync(join(home, ".claude", "rules", "ai-memory.md"), "utf8"),
     ).toContain("Read `~/.agents/rules/ai-memory.md`")
@@ -242,7 +248,9 @@ describe("memory init (end-to-end)", () => {
     expect(codexToml).toMatch(
       /memory capture observe --host codex --event UserPromptSubmit/,
     )
-    expect(codexToml).not.toContain("[[hooks.Stop]]")
+    expect(codexToml).toMatch(
+      /memory capture observe --host codex --event Stop/,
+    )
     expect(codexToml).not.toContain("[[hooks.PostToolUse]]")
     expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
       "## Local memory (ctxpipe)",
@@ -718,6 +726,17 @@ describe("generated memory hooks run the newest CLI", () => {
             {
               type: "command",
               command: `${unpinned} observe --host claude --event UserPromptSubmit`,
+            },
+          ],
+        },
+      ],
+      // The retired `finalize` hook gives way to the reply hook.
+      Stop: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: `${unpinned} observe --host claude --event Stop`,
             },
           ],
         },

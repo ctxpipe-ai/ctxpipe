@@ -51,6 +51,9 @@ export type JudgeSession = {
   cwd: string
 }
 
+/** The input of `startJudge`: the session and the prompt of the person. */
+export type JudgeStart = JudgeSession & { prompt: string }
+
 /**
  * The capture event of one message of the person (ADR-024): the redacted
  * message, the redacted end of the agent's reply before it (empty when the
@@ -68,14 +71,19 @@ type CaptureEvent = {
 /** The marker of a prompt that the adapter skipped (machine text) or could not read: it has no text. */
 type CaptureMarker = { session: string; host: CaptureHost; skipped: true }
 
-const isMarker = (e: CaptureEvent | CaptureMarker): e is CaptureMarker =>
-  "skipped" in e
+/** The capture event of a line of the log, or null for a marker or a line that is not an event. */
+function eventOf(line: string): CaptureEvent | null {
+  const [row] = jsonLines(line)
+  return row &&
+    typeof row.text === "string" &&
+    typeof row.reply === "string" &&
+    typeof row.task === "string"
+    ? (row as CaptureEvent)
+    : null
+}
 
 /** The session of a capture event: a session of any host with a prompt hook. */
 type EventSession = { host: CaptureHost; sessionId: string; cwd: string }
-
-/** The provider of a Codex session, from the first line of its rollout. */
-type CodexSession = { provider: string }
 
 type JudgeClass = "repo" | "personal" | "task" | "none"
 
@@ -158,19 +166,65 @@ const PROVIDER_KEYS = [
   "forceLoginOrgUUID",
 ]
 
-/** The provider keys of the user settings of Claude Code. */
-function userProviderSettings(): Record<string, unknown> {
-  const settings = readJson(
-    join(
-      process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
-      "settings.json",
-    ),
+/**
+ * The variables that put a Claude Code session on an API key, a cloud
+ * provider or another endpoint. A variable with an empty value sets nothing.
+ */
+function billingVariables(env: Record<string, unknown>): string[] {
+  return Object.entries(env).flatMap(([name, value]) =>
+    value &&
+    /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY))$/.test(
+      name,
+    )
+      ? [name]
+      : [],
   )
+}
+
+/** The managed settings files of Claude Code on this host, with their provider keys. */
+function claudeManagedSettings(): Array<{
+  path: string
+  settings: Record<string, unknown>
+}> {
+  const dir =
+    process.platform === "darwin"
+      ? "/Library/Application Support/ClaudeCode"
+      : process.platform === "win32"
+        ? "C:\\Program Files\\ClaudeCode"
+        : "/etc/claude-code"
+  let dropIns: string[] = []
+  try {
+    dropIns = readdirSync(join(dir, "managed-settings.d"))
+      .filter((name) => name.endsWith(".json"))
+      .sort()
+      .map((name) => join(dir, "managed-settings.d", name))
+  } catch {
+    // No drop-in folder.
+  }
+  return [join(dir, "managed-settings.json"), ...dropIns]
+    .filter((path) => existsSync(path))
+    .map((path) => ({ path, settings: providerKeys(readJson(path)) }))
+}
+
+/** The provider keys of a settings object of Claude Code. */
+function providerKeys(settings: Record<string, unknown>) {
   return Object.fromEntries(
     PROVIDER_KEYS.filter((key) => key in settings).map((key) => [
       key,
       settings[key],
     ]),
+  )
+}
+
+/** The provider keys of the user settings of Claude Code. */
+function userProviderSettings(): Record<string, unknown> {
+  return providerKeys(
+    readJson(
+      join(
+        process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+        "settings.json",
+      ),
+    ),
   )
 }
 
@@ -366,26 +420,19 @@ type Route = { id: string }
 /**
  * The provider route of the judge's call (ADR-024): the judge runs only on
  * the subscription login of the host. For Claude Code, a hash of the Claude
- * account of the login, the provider keys of the user settings and the
- * provider variables of the session; for Codex, see `codexRoute`. Else the
+ * account of the login, the provider keys of the user and managed settings
+ * and the provider variables of the session; for Codex, see `codexRoute`. Else the
  * reason why the judge cannot show that the session bills the person's
  * subscription, for `memory doctor`.
  */
-function providerRoute(
-  host: JudgeHost,
-  codex: CodexSession | undefined,
-): Route | Cues {
-  if (host === "codex") return codexRoute(codex)
+function providerRoute(host: JudgeHost): Route | Cues {
+  if (host === "codex") return codexRoute()
   const config = readJson(
     process.env.CLAUDE_CONFIG_DIR
       ? join(process.env.CLAUDE_CONFIG_DIR, ".claude.json")
       : join(homedir(), ".claude.json"),
   )
   const account = isObject(config.oauthAccount) ? config.oauthAccount : {}
-  if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)
-    return {
-      cues: "Claude Code has an ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, so the session can bill an API key, not the subscription",
-    }
   if (typeof account.accountUuid !== "string")
     return {
       cues: "the Claude Code login has no Claude account that the judge can read",
@@ -397,25 +444,23 @@ function providerRoute(
       cues: "the Claude Code login is not a Claude subscription login, so the judge would bill tokens",
     }
   const settings = userProviderSettings()
-  const env = isObject(settings.env) ? settings.env : {}
-  // A key helper, a cloud provider, another endpoint or a Console login
-  // bills tokens, not the subscription.
-  const billing = [
-    ...["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport"].filter(
-      (key) => key in settings,
-    ),
-    ...(settings.forceLoginMethod === "console" ? ["forceLoginMethod"] : []),
-    // A variable with an empty value sets nothing.
-    ...[...Object.entries(env), ...Object.entries(process.env)].flatMap(
-      ([name, value]) =>
-        value &&
-        /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_USE_\w+|AWS_\w+)$/.test(
-          name,
-        )
-          ? [name]
-          : [],
-    ),
-  ]
+  // The managed settings apply to each session, and to the judge's call.
+  const managed = claudeManagedSettings()
+  // A key, a key helper, a cloud provider, another endpoint or a Console
+  // login bills tokens, not the subscription.
+  const billing = [settings, ...managed.map((m) => m.settings)].flatMap(
+    (layer) => {
+      const env = isObject(layer.env) ? layer.env : {}
+      return [
+        ...["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport"].filter(
+          (key) => key in layer,
+        ),
+        ...(layer.forceLoginMethod === "console" ? ["forceLoginMethod"] : []),
+        ...billingVariables(env),
+      ]
+    },
+  )
+  billing.push(...billingVariables(process.env))
   if (billing.length > 0)
     return {
       cues: `the Claude Code session sets ${billing[0]}, so it can bill tokens, not the subscription`,
@@ -429,26 +474,21 @@ function providerRoute(
     .sort(([a], [b]) => a.localeCompare(b))
   const id = `${account.accountUuid}/${String(account.organizationUuid ?? "")}`
   const hash = createHash("sha256")
-    .update(`${id}\n${JSON.stringify(settings)}\n${JSON.stringify(vars)}`)
+    .update(
+      `${id}\n${JSON.stringify([settings, ...managed])}\n${JSON.stringify(vars)}`,
+    )
     .digest("hex")
   return { id: hash }
 }
 
 /**
- * The Codex route: the session must be on the built-in `openai` provider
- * with the ChatGPT login of the Codex auth file, with no API key. The hash
- * holds the provider, the ChatGPT account and the provider variables of the
- * session process. Else the reason: the rollout names no provider, the
- * session is on another provider, an API key is set, a system or managed
- * config is present, or the auth file has no ChatGPT login.
+ * The Codex route: the ChatGPT login of the Codex auth file, with no API
+ * key. (The prompt hook checks that the session is on the built-in `openai`
+ * provider.) The hash holds the ChatGPT account and the provider variables
+ * of the session process. Else the reason: an API key is set, a system or
+ * managed config is present, or the auth file has no ChatGPT login.
  */
-function codexRoute(session: CodexSession | undefined): Route | Cues {
-  const provider = session?.provider
-  if (!provider) return { cues: "the Codex rollout names no model provider" }
-  if (provider !== "openai")
-    return {
-      cues: `the Codex session is on the provider ${provider}, not on the ChatGPT login, so the judge would bill tokens`,
-    }
+function codexRoute(): Route | Cues {
   // A system or managed config layer loads also with --ignore-user-config,
   // and it can add MCP servers: the call is proven only without one.
   const managed = [
@@ -477,7 +517,7 @@ function codexRoute(session: CodexSession | undefined): Route | Cues {
     .filter(([name]) => /^(OPENAI_|CODEX_HOME$)/.test(name))
     .sort(([a], [b]) => a.localeCompare(b))
   const hash = createHash("sha256")
-    .update(`${provider}\n${tokens.account_id}\n${JSON.stringify(env)}`)
+    .update(`${tokens.account_id}\n${JSON.stringify(env)}`)
     .digest("hex")
   return { id: hash }
 }
@@ -505,22 +545,20 @@ function codexSessionProvider(transcript: string): string | undefined {
 }
 
 /**
- * The route facts of this prompt's session when its judge can take it (for
- * Codex: the provider of the rollout), or the
- * reason why capture uses the cues: a Codex payload names no rollout, the
- * Codex CLI is not a proven version, the host CLI is not on the PATH, or
- * capture cannot show that the judge's call reaches the provider and account
- * of the session (ADR-024). The judge's Codex call loads no user config: it
- * takes the provider of the rollout, and the table of that provider in the
- * user config, so no other key of a config file or a launch flag may change
- * the route.
+ * Null when the judge can take this prompt's session, else the reason why
+ * capture uses the cues: a Codex session is not on the built-in `openai`
+ * provider, the Codex CLI is not a proven version, the host CLI is not on
+ * the PATH, or capture cannot show that the judge's call reaches the login
+ * of the session (ADR-024). The judge's call loads no user config and no
+ * user settings: the Codex call uses the built-in `openai` provider, and the
+ * Claude call the Claude login. Thus no config file or launch flag may
+ * change the route of the session.
  */
 export function judgeRoute(
   host: JudgeHost,
   payload: Record<string, unknown>,
   repoRoot: string,
-): { codex?: CodexSession } | Cues {
-  let codex: CodexSession | undefined
+): Cues | null {
   if (host === "codex") {
     // The adapter reads only the first line of the rollout: the provider.
     const rollout = payload.transcript_path
@@ -528,11 +566,14 @@ export function judgeRoute(
       return { cues: "the hook payload names no transcript file" }
     const provider = codexSessionProvider(rollout)
     if (!provider) return { cues: "the Codex rollout names no model provider" }
-    codex = { provider }
+    if (provider !== "openai")
+      return {
+        cues: `the Codex session is on the provider ${provider}, not on the ChatGPT login, so the judge would bill tokens`,
+      }
   }
   const cli = onPath(host)
   if (!cli) return { cues: `${host} is not on the PATH` }
-  const route = providerRoute(host, codex)
+  const route = providerRoute(host)
   if ("cues" in route) return route
   if (host === "codex") {
     const problem = codexVersionProblem(cli)
@@ -575,7 +616,7 @@ export function judgeRoute(
     }
   if (launchFlagsSetProvider(host, args))
     return { cues: `a launch flag of ${host} can change the provider route` }
-  return codex ? { codex } : {}
+  return null
 }
 
 /**
@@ -586,11 +627,11 @@ export function judgeRoute(
  * A marker keeps the route. Returns the files of the session.
  */
 export function recordEvent(
-  session: EventSession & { codex?: CodexSession },
+  session: EventSession,
   prompt: { text: string; route: string } | null,
 ): ReturnType<typeof sessionPaths> {
+  deleteOldSessions()
   const files = sessionFiles(session)
-  deleteOldSessions(dirname(files.events))
   // The reply came before this prompt, so a later event leaves it out.
   const before = existsSync(files.reply) ? readText(files.reply) : ""
   rmSync(files.reply, { force: true })
@@ -640,11 +681,11 @@ export function recordEvent(
       ...state,
       judged,
       task,
-      ...(session.codex ? { codex: session.codex } : {}),
     }),
+    { mode: 0o600 },
   )
   // The route of the session's latest prompt: a judge of an older route stops.
-  writeFileSync(files.route, route)
+  writeFileSync(files.route, route, { mode: 0o600 })
   return files
 }
 
@@ -654,10 +695,8 @@ export function recordEvent(
  * process, and return at once. The judge runs the same entry as this process
  * (the CLI, or the in-repo hook entry) with `memory capture judge`.
  */
-export function startJudge(
-  session: JudgeSession & { prompt: string; codex?: CodexSession },
-): void {
-  const provider = providerRoute(session.host, session.codex)
+export function startJudge(session: JudgeStart): void {
+  const provider = providerRoute(session.host)
   const files = recordEvent(session, {
     text: session.prompt,
     route: "cues" in provider ? "" : provider.id,
@@ -989,20 +1028,19 @@ function judgeBatch(
   task: string,
   messages: Array<{ text: string; prevAgent: string }>,
   route: Route,
-  /** The files of the session: the route of its latest prompt, and its Codex facts. */
-  files: { route: string; state: string },
+  /** The files of the session: the route of its latest prompt. */
+  files: { route: string },
 ): Array<JudgeRow | undefined> {
   const input = judgeInput(task, messages)
   const ids = messages.map((m, i) => parts(m.text, i).map((part) => part.id))
   let rows = new Map<string, JudgeRow>()
   // A missing row is asked for once more.
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    // The route is checked again before each call, and the call uses the
-    // settings that were checked.
+    // The route is checked again before each call.
     const latest = existsSync(files.route)
       ? readFileSync(files.route, "utf8")
       : route.id
-    const now = providerRoute(host, sessionCodex(files.state))
+    const now = providerRoute(host)
     if ("cues" in now || now.id !== route.id || latest !== route.id) {
       throw new Error(
         "the provider route of the host login changed or is missing",
@@ -1023,7 +1061,7 @@ function judgeBatch(
 /** Take the lock of a session: a file with the pid, made in one step. A lock of a dead process is taken over. */
 function takeLock(path: string): boolean {
   const mine = `${path}.${process.pid}`
-  writeFileSync(mine, String(process.pid))
+  writeFileSync(mine, String(process.pid), { mode: 0o600 })
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -1052,13 +1090,16 @@ function takeLock(path: string): boolean {
  * one folder for each inbox. An agent of the checkout can write the
  * repository, and a forged event there could make a rule in the person's name.
  */
-function judgeDir(cwd: string): string {
+function privateInbox(cwd: string): string {
   const key = createHash("sha256")
     .update(resolveEventsRoot(cwd))
     .digest("hex")
     .slice(0, 16)
-  return join(homedir(), ".cache", "ctxpipe", "capture", key)
+  return join(privateInboxRoot(), key)
 }
+
+/** The folder of the private inboxes of all repositories. */
+const privateInboxRoot = () => join(homedir(), ".cache", "ctxpipe", "capture")
 
 /**
  * The files of a session in the private folder: the lock of its judge, the
@@ -1090,7 +1131,7 @@ export function appendPersonal(
   cwd: string,
   candidate: Record<string, unknown>,
 ): void {
-  const dir = judgeDir(cwd)
+  const dir = privateInbox(cwd)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   appendFileSync(
     join(dir, "personal.jsonl"),
@@ -1105,14 +1146,7 @@ export function appendPersonal(
 export function personalCandidates(
   cwd: string,
 ): Array<Record<string, unknown>> {
-  return jsonLines(readText(join(judgeDir(cwd), "personal.jsonl")))
-}
-
-/** The Codex facts that the adapter keeps in the state of a session. */
-function sessionCodex(statePath: string): CodexSession | undefined {
-  const codex = readJson(statePath).codex
-  if (!isObject(codex) || typeof codex.provider !== "string") return undefined
-  return { provider: codex.provider }
+  return jsonLines(readText(join(privateInbox(cwd), "personal.jsonl")))
 }
 
 /**
@@ -1126,7 +1160,7 @@ export function stopJudge(
   reason: string,
 ): void {
   const files = sessionFiles(session)
-  writeFileSync(files.route, "")
+  writeFileSync(files.route, "", { mode: 0o600 })
   // The reply went through the session's route, not the judge's.
   rmSync(files.reply, { force: true })
   record(files.cues, "cues", reason)
@@ -1149,6 +1183,7 @@ function record(path: string, kind: RecordKind, text: string): void {
         at: new Date().toISOString(),
         [RECORD_KEY[kind]]: redactText(text, 300).text,
       })}\n`,
+      { mode: 0o600 },
     )
   } catch {
     // fail-open
@@ -1157,22 +1192,37 @@ function record(path: string, kind: RecordKind, text: string): void {
 
 /** The files of a session in the private folder, which only the person can read. */
 export function sessionFiles(session: Pick<JudgeSession, "sessionId" | "cwd">) {
-  const dir = judgeDir(session.cwd)
+  const dir = privateInbox(session.cwd)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   return sessionPaths(dir, session.sessionId)
 }
 
 /**
- * Delete the files of each session 30 days after their last change
- * (ADR-024): the events hold the person's messages. The lock of a running
- * judge and the records of personal candidates stay.
+ * Delete the files of each session in each private inbox 30 days after their
+ * last change (ADR-024): the events hold the person's messages. The lock of
+ * a running judge and the records of personal candidates stay. It never
+ * throws: another session can remove a file during the sweep.
  */
-function deleteOldSessions(dir: string): void {
+function deleteOldSessions(): void {
   const before = Date.now() - 30 * 24 * 60 * 60_000
-  for (const name of readdirSync(dir)) {
-    if (name === "personal.jsonl" || name.endsWith(".lock")) continue
-    const path = join(dir, name)
-    if (statSync(path).mtimeMs < before) rmSync(path, { force: true })
+  const root = privateInboxRoot()
+  const list = (dir: string) => {
+    try {
+      return readdirSync(dir)
+    } catch {
+      return []
+    }
+  }
+  for (const inbox of list(root)) {
+    for (const name of list(join(root, inbox))) {
+      if (name === "personal.jsonl" || name.endsWith(".lock")) continue
+      const path = join(root, inbox, name)
+      try {
+        if (statSync(path).mtimeMs < before) rmSync(path, { force: true })
+      } catch {
+        // The file is gone.
+      }
+    }
   }
 }
 
@@ -1188,12 +1238,15 @@ export async function runJudge(session: JudgeSession): Promise<void> {
   const files = sessionFiles(session)
   if (!takeLock(files.lock)) return
   try {
-    const route = providerRoute(session.host, sessionCodex(files.state))
+    const route = providerRoute(session.host)
     for (;;) {
       if (!existsSync(files.events)) return
-      const events = jsonLines(readText(files.events)) as Array<
-        CaptureEvent | CaptureMarker
-      >
+      // Each line counts, also a marker or a line that is not an event: it
+      // goes to no model.
+      const events = readText(files.events)
+        .split("\n")
+        .filter(Boolean)
+        .map(eventOf)
       const state = readJson(files.state)
       const judged = typeof state.judged === "number" ? state.judged : 0
       const last = Math.max(
@@ -1207,8 +1260,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
         if ("cues" in route) throw new Error(route.cues)
         // The adapter redacted the text, and the quote check reads it too.
         const batch = fresh.slice(0, BATCH)
-        // A marker has no text: it counts as judged and goes to no model.
-        const messages = batch.filter((e) => !isMarker(e)) as CaptureEvent[]
+        const messages = batch.filter((e): e is CaptureEvent => e !== null)
         const rows =
           messages.length === 0
             ? []
@@ -1250,6 +1302,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
               typeof now.judged === "number" ? now.judged : 0,
             ),
           }),
+          { mode: 0o600 },
         )
         if (count < batch.length) {
           throw new Error("the model gave no row for a message")
@@ -1276,7 +1329,7 @@ function judgeRecords(
   cwd: string,
   kind: RecordKind,
 ): Array<{ at: string; text: string }> {
-  const dir = judgeDir(cwd)
+  const dir = privateInbox(cwd)
   let names: string[] = []
   try {
     names = readdirSync(dir).filter((name) => name.endsWith(`.${kind}`))

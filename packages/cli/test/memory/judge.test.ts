@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -261,8 +262,7 @@ function endJudge(t: ReturnType<typeof setup>, sessionId: string): string {
   }).trim()
   process.kill(pid, "SIGKILL")
   // The next judge of the session takes a new lock.
-  writeFileSync(lock, "")
-  execFileSync("rm", ["-f", lock])
+  rmSync(lock, { force: true })
   return args
 }
 
@@ -301,8 +301,6 @@ function writeEvents(
       .map((m) => `${line({ session: sessionId, host, ...m, task })}\n`)
       .join(""),
   )
-  if (host === "codex")
-    writeFileSync(files.state, line({ codex: { provider: "openai" } }))
   if (!active) idle(files.events)
   return files
 }
@@ -438,7 +436,9 @@ describe("memory/judge capture events", () => {
       files.events.startsWith(join(t.root, "home", ".cache", "ctxpipe")),
     ).toBe(true)
     expect(statSync(dirname(files.events)).mode & 0o777).toBe(0o700)
-    expect(statSync(files.events).mode & 0o777).toBe(0o600)
+    // Each file of the session, also the state with the task.
+    for (const path of [files.events, files.state, files.route])
+      expect(statSync(path).mode & 0o777).toBe(0o600)
     // The inbox of the repository holds no event and no judge file.
     expect(existsSync(join(t.repo, ".ai", "memory", "events", "judge"))).toBe(
       false,
@@ -484,8 +484,9 @@ describe("memory/judge capture events", () => {
     expect(
       observeUnderHost(t, { ...payload, prompt: "Fix the build." }).judge,
     ).toBe(true)
+    // The prompt on the cues has an event too.
     expect(JSON.parse(readFileSync(files.state, "utf8"))).toMatchObject({
-      judged: 1,
+      judged: 2,
       task: "Fix the build.",
     })
     writeFileSync(
@@ -522,21 +523,55 @@ describe("memory/judge capture events", () => {
     )
   })
 
-  it("deletes the files of a session 30 days after their last change", () => {
+  it("deletes the files of a session 30 days after their last change, in each private inbox, also on a prompt that goes to the cues", () => {
     const t = setup()
     const old = sessionFiles({ sessionId: "s-old", cwd: t.repo })
-    writeFileSync(old.events, line({ text: "An old message." }))
+    // A session of a repository that the person no longer works in.
+    const other = mkdtempSync(join(tmpdir(), "judge-other-"))
+    const gone = sessionFiles({ sessionId: "s-gone", cwd: other })
     const past = new Date(Date.now() - 31 * 24 * 60 * 60_000)
-    utimesSync(old.events, past, past)
-    observeUnderHost(t, {
-      prompt: "Fix the build.",
-      session_id: "s-21",
-      cwd: t.repo,
-    })
+    for (const path of [old.events, gone.events]) {
+      writeFileSync(path, line({ text: "An old message." }))
+      utimesSync(path, past, past)
+    }
+    // Another agent runs the hook: the prompt goes to the cues.
+    observeUnderHost(
+      t,
+      { prompt: "Fix the build.", session_id: "s-21", cwd: t.repo },
+      [],
+      undefined,
+      "other-agent",
+    )
     expect(existsSync(old.events)).toBe(false)
+    expect(existsSync(gone.events)).toBe(false)
     expect(
       existsSync(sessionFiles({ sessionId: "s-21", cwd: t.repo }).events),
     ).toBe(true)
+  })
+
+  it("writes a marker for a skipped prompt and the event of a prompt that goes to the cues", () => {
+    const t = setup()
+    const payload = { session_id: "s-22", cwd: t.repo }
+    observeUnderHost(t, { ...payload, prompt: '{"build":"failed"}' })
+    observeUnderHost(t, { ...payload, prompt: "" })
+    observeUnderHost(
+      t,
+      { ...payload, prompt: "We never deploy on Fridays." },
+      [],
+      undefined,
+      "other-agent",
+    )
+    expect(events(t, "s-22")).toEqual([
+      { session: "s-22", host: "claude", skipped: true },
+      { session: "s-22", host: "claude", skipped: true },
+      {
+        session: "s-22",
+        host: "claude",
+        text: "We never deploy on Fridays.",
+        reply: "",
+        task: "We never deploy on Fridays.",
+      },
+    ])
   })
 
   it("stops a running judge when a later prompt of the session goes to the cues", () => {
@@ -552,6 +587,7 @@ describe("memory/judge capture events", () => {
     expect(readFileSync(route, "utf8")).toBe("")
   })
 
+  // Many hook runs, each a new process under a fake host.
   it("uses the cues when the judge cannot show the provider route of the session", () => {
     const t = setup()
     const payload = {
@@ -644,7 +680,7 @@ describe("memory/judge capture events", () => {
       }),
     ).toEqual(cues)
     expect(reason()).toBe(
-      "Claude Code has an ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, so the session can bill an API key, not the subscription",
+      "the Claude Code session sets ANTHROPIC_API_KEY, so it can bill tokens, not the subscription",
     )
     vi.stubEnv("ANTHROPIC_API_KEY", "")
     // A cloud provider or another endpoint, in the session or in the user settings.
@@ -689,6 +725,12 @@ describe("memory/judge capture events", () => {
     const count = judgeCueReasons(t.repo).length
     expect(observeUnderHost(t, payload).judge).toBe(true)
     expect(judgeCueReasons(t.repo)).toHaveLength(count - 1)
+    // An AWS variable alone selects no cloud provider.
+    vi.stubEnv("AWS_PROFILE", "dev")
+    expect(observeUnderHost(t, { ...payload, session_id: "s-aws" }).judge).toBe(
+      true,
+    )
+    vi.stubEnv("AWS_PROFILE", "")
     // Another login token for a resumed prompt stops the judge of the old token.
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
     expect(observeUnderHost(t, { ...payload, session_id: "s-10" }).judge).toBe(
@@ -726,7 +768,7 @@ describe("memory/judge capture events", () => {
     expect(reason()).toBe(
       "the Claude Code login has no Claude account that the judge can read",
     )
-  })
+  }, 30_000)
 })
 
 describe("memory/judge run", () => {
@@ -813,6 +855,40 @@ describe("memory/judge run", () => {
     await runJudge({ host: "claude", sessionId: "s-1", cwd: t.repo })
     expect(readFileSync(t.calls, "utf8").match(/^--- /gm)).toHaveLength(1)
     expect(judgeFailures(t.repo)).toEqual([])
+  })
+
+  it("sends no marker and no line that is not an event to the model, and counts them as judged", async () => {
+    const t = setup()
+    const files = writeEvents(t, "s-23", ["Fix the build.", "Merge it."])
+    const [first, second] = readFileSync(files.events, "utf8")
+      .split("\n")
+      .filter(Boolean)
+    writeFileSync(
+      files.events,
+      [
+        line({ session: "s-23", host: "claude", skipped: true }),
+        first,
+        line({ session: "s-23", host: "claude", text: 7 }),
+        second,
+        "",
+      ].join("\n"),
+    )
+    idle(files.events)
+    writeFileSync(
+      t.answer,
+      [
+        line({ id: "m1", class: "task", quote: "", rule: "" }),
+        line({ id: "m2", class: "none", quote: "", rule: "" }),
+      ].join("\n"),
+    )
+    await runJudge({ host: "claude", sessionId: "s-23", cwd: t.repo })
+    const log = readFileSync(t.calls, "utf8")
+    expect(log.match(/^--- /gm)).toHaveLength(1)
+    expect(log).toContain('"text":"Merge it."')
+    expect(judgeFailures(t.repo)).toEqual([])
+    expect(JSON.parse(readFileSync(files.state, "utf8"))).toMatchObject({
+      judged: 4,
+    })
   })
 
   it("waits while the session is active, then judges it when it is idle", async () => {
@@ -1080,9 +1156,6 @@ describe("memory/judge Codex", () => {
     ).toBe("{}\n")
     prompt("You never need to ask me before a commit.")
     const files = sessionFiles({ sessionId: "c-1", cwd: t.repo })
-    expect(JSON.parse(readFileSync(files.state, "utf8"))).toMatchObject({
-      codex: { provider: "openai" },
-    })
     writeFileSync(
       t.answer,
       [
@@ -1133,6 +1206,7 @@ describe("memory/judge Codex", () => {
     )
   })
 
+  // Many hook runs, each a new process under a fake host.
   it("uses the cues when the judge cannot show that a Codex session is on the built-in provider of its login", () => {
     const t = setup()
     const cues = { wrote: true, judge: false }
@@ -1256,7 +1330,7 @@ describe("memory/judge Codex", () => {
     expect(judgeCueReasons(t.repo).at(-1)?.reason).toBe(
       "the Codex auth file has no ChatGPT login",
     )
-  })
+  }, 30_000)
 
   it("stops a judge of an old login when a later prompt of the Codex session has another ChatGPT account", () => {
     const t = setup()

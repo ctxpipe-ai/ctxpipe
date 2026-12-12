@@ -14,7 +14,7 @@ import {
   appendPersonal,
   personalCandidates,
   recordEvent,
-  type startJudge,
+  type JudgeStart,
   stopJudge,
 } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
@@ -385,7 +385,7 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
 type ObserveResult = {
   wrote: boolean
   /** The session whose judge the hook starts, instead of the cues. */
-  judge?: Parameters<typeof startJudge>[0]
+  judge?: JudgeStart
 }
 
 function isJsonObject(text: string): boolean {
@@ -480,10 +480,10 @@ export function observeCapture(opts: {
   // candidate: the prompt goes to the judge as a capture event (ADR-024).
   if (isJudgeHost(opts.host)) {
     const route = judgeRoute(opts.host, opts.payload, repoRoot)
-    if (!("cues" in route)) {
+    if (!route) {
       return {
         wrote: false,
-        judge: { host: opts.host, sessionId, cwd: repoRoot, prompt, ...route },
+        judge: { host: opts.host, sessionId, cwd: repoRoot, prompt },
       }
     }
     stopJudge({ sessionId, cwd: repoRoot }, route.cues)

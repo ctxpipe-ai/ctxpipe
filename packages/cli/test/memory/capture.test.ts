@@ -157,6 +157,7 @@ describe("memory/capture", () => {
     ).toBe(true)
   })
 
+  // Each of the 100 and more prompts writes its capture event.
   it("records no candidate from the replay set of real messages between agents", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-agent-replay-"))
     const prompts = readFileSync(
@@ -180,7 +181,7 @@ describe("memory/capture", () => {
         }).wrote,
       ).toBe(false)
     }
-  })
+  }, 30_000)
 
   it("classifies a person's rule or correction, not a task, a retry, or a question", () => {
     for (const rule of [

@@ -26,6 +26,7 @@
 //               checkout and adds its precision and recall. Run the script
 //               with bun for this option: it imports TypeScript.
 
+import { createHash } from "node:crypto"
 import {
   createReadStream,
   existsSync,
@@ -423,7 +424,19 @@ function captureQuality(args) {
         new Set(lifecycle[k] ?? []),
       ]),
     )
-    for (const c of readJsonLines(join(events, "candidates.jsonl"))) {
+    // A personal candidate is only in the private inbox (ADR-024).
+    const inbox = join(
+      homedir(),
+      ".cache/ctxpipe/capture",
+      createHash("sha256").update(events).digest("hex").slice(0, 16),
+      "personal.jsonl",
+    )
+    for (const c of [
+      ...readJsonLines(join(events, "candidates.jsonl")).filter(
+        (c) => c.kind !== "personal",
+      ),
+      ...(existsSync(inbox) ? readJsonLines(inbox) : []),
+    ]) {
       if (!args.inWindow(String(c.createdAt ?? ""))) continue
       c.state =
         ["promoted", "dismissed", "surfaced"].find((k) =>
@@ -485,16 +498,25 @@ async function replayCapture(file) {
     )
   )
   const root = mkdtempSync(join(tmpdir(), "memory-replay-"))
-  const prompts = readJsonLines(file).map((p, i) => ({
-    ...p,
-    kept: observeCapture({
-      host: "claude",
-      eventType: "UserPromptSubmit",
-      cwd: join(root, String(i)),
-      payload: { prompt: p.text },
-    }).wrote,
-  }))
-  rmSync(root, { recursive: true, force: true })
+  // Capture writes the events and the personal candidates under the home
+  // folder: the replay uses its own, so it leaves the person's inbox as it is.
+  const home = process.env.HOME
+  process.env.HOME = join(root, "home")
+  let prompts
+  try {
+    prompts = readJsonLines(file).map((p, i) => ({
+      ...p,
+      kept: observeCapture({
+        host: "claude",
+        eventType: "UserPromptSubmit",
+        cwd: join(root, String(i)),
+        payload: { prompt: p.text },
+      }).wrote,
+    }))
+  } finally {
+    process.env.HOME = home
+    rmSync(root, { recursive: true, force: true })
+  }
   const person = prompts.filter((p) => p.from === "person")
   const agent = prompts.filter((p) => p.from === "agent")
   const rules = person.filter((p) => p.rule === true)
