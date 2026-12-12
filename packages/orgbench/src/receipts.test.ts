@@ -119,7 +119,7 @@ describe("the receipts of OrgBench", () => {
     const files = readdirSync(folder).map((name) =>
       readFileSync(join(folder, name), "utf8"),
     )
-    expect(files).toHaveLength(7)
+    expect(files).toHaveLength(8)
     const scan = spawnSync(
       "python3",
       [
