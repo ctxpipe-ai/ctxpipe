@@ -1262,10 +1262,11 @@ describe("validatePatchStep review fixes", () => {
       })
     const kept = await update(`# Runner\n\nNew text.\n\n${comment}\n`)
     expect(kept.rejections).toEqual([])
-    const added = await update(
-      `# Runner\n\nNew text.\n\n${comment}\n\n<!-- run \`pnpm build\` -->\n`,
+    // Only the code span changes: that is a new comment too.
+    const changed = await update(
+      `# Runner\n\nNew text.\n\n${comment.replace("pnpm test", "other text")}\n`,
     )
-    expect(rulesOf(added)).toEqual(["content"])
+    expect(rulesOf(changed)).toEqual(["content"])
   })
 
   it("finds setext headings and headings in lists and block quotes", async () => {

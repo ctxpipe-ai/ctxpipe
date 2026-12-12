@@ -1270,9 +1270,14 @@ function contentProblem(text: string, before = ""): CheckFailure | null {
   // oxlint-disable-next-line no-control-regex -- the check finds control characters
   if (/[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text))
     return fail("The file has a control character")
-  const known = new Set(withoutCode(before, false).match(HTML_COMMENT))
-  const prose = withoutCode(text, false).replace(HTML_COMMENT, (comment) =>
-    known.has(comment) ? "" : comment,
+  // The raw comments are compared, so a change in a code span of a base
+  // comment makes a new comment.
+  const known = new Set(before.match(HTML_COMMENT))
+  const prose = withoutCode(
+    text.replace(HTML_COMMENT, (comment) =>
+      known.has(comment) ? "" : comment,
+    ),
+    false,
   )
   if (prose.includes("<!--")) return fail("HTML comments are not allowed")
   if (/<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>|<[!?][a-z]/i.test(prose))
