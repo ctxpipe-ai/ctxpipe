@@ -924,6 +924,18 @@ class Mcp:
         return "\n".join(part.get("text", "") for part in result.get("content", [])), bool(result.get("isError"))
 
 
+def site_ids(text):
+    """The cloud ids of the sites in the answer of getAccessibleAtlassianResources, or none.
+
+    The hosted server answers `{"data": {"resources": [{"cloudId": ...}]}}`.
+    Another shape gives no site, so the check of the probe fails closed.
+    """
+    try:
+        return sorted(str(resource["cloudId"]) for resource in json.loads(text)["data"]["resources"])
+    except (ValueError, TypeError, KeyError):
+        return []
+
+
 def probe(state, store, env, url, page_id, issue_key):
     """The server lists its tools, it refuses a write (the token has read scopes only), and its `search` finds a known page and a known issue (the Rovo index is ready).
 
@@ -952,10 +964,7 @@ def probe(state, store, env, url, page_id, issue_key):
     print(f"server {info.get('serverInfo', {}).get('name')}: {len(tools)} tools: {', '.join(state.data['tools'])}")
     cloud_id = state.data.get("cloudId", "")
     text, error = client.call("getAccessibleAtlassianResources", {}) if "getAccessibleAtlassianResources" in state.data["tools"] else ("the tool is not in the list", True)
-    try:
-        state.data["tokenSites"] = [] if error else sorted(str(resource.get("id")) for resource in json.loads(text))
-    except (ValueError, TypeError, AttributeError):
-        state.data["tokenSites"] = []
+    state.data["tokenSites"] = [] if error else site_ids(text)
     bench_site = state.data["tokenSites"] == [cloud_id]
     print(f"the token reaches the bench site alone: {'yes' if bench_site else 'NO'} ({len(state.data['tokenSites'])} sites)")
     writes = {
@@ -981,7 +990,10 @@ def probe(state, store, env, url, page_id, issue_key):
     cloud_page = state.data.get("pages", {}).get(page_id, "")
     checks = {
         f"page {page['title']!r}": (page["title"], lambda text: bool(cloud_page) and re.search(rf"\b{cloud_page}\b", text) is not None),
-        f"issue {issue_key}": (store.issues[issue_key]["fields"]["summary"], lambda text: re.search(rf"\b{issue_key}\b", text) is not None),
+        # Rovo search orders the Jira hits by recency: an older issue can be
+        # missing from the first 30 hits of its summary. Its key proves that the index
+        # holds it, by a result that links it (not an echo of the query).
+        f"issue {issue_key}": (issue_key, lambda text: re.search(rf"/browse/{issue_key}\b", text) is not None),
     }
     failed = 0
     for label, (query, hit) in checks.items():

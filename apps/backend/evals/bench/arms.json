@@ -394,6 +394,17 @@
       "mcp": false,
       "sourceTools": true,
       "rovo": "https://mcp.atlassian.com/v2/mcp",
+      "rovoCreditTools": [
+        "search",
+        "getGraphContext",
+        "getGraphObject",
+        "addGraphContext",
+        "getCollaborators",
+        "getPeopleInfo",
+        "getWorkActivity",
+        "getWorkPortfolio"
+      ],
+      "rovoCreditCalls": 200,
       "rovoDenyTools": [
         "createConfluenceContent",
         "updateConfluenceContent",

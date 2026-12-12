@@ -500,6 +500,38 @@ print(json.dumps({
     expect(override.services["ctxpipe-atlassian-mcp"].profiles).toHaveLength(1)
   })
 
+  it("stops the arm when its runs called search and the Teamwork Graph tools more than 200 times, by the counts of its proxies", () => {
+    const outcomes = JSON.parse(
+      python(
+        `import pathlib, run
+config = json.load(open(run.BENCH / "arms.json"))
+rovo = config["arms"]["tools-rovo"]
+out = pathlib.Path(sys.argv[2])
+def proxy(run_id, names):
+    (out / "mcp" / run_id).mkdir(parents=True)
+    (out / "mcp" / run_id / "calls.json").write_text(json.dumps({"toolCalls": sum(names.values()), "toolNames": names}))
+# Search, a Teamwork Graph tool, and one through executeRead (also from
+# Bash, or in a run with no record); JQL and the runs of another arm do
+# not count.
+proxy("bench-m-tools-rovo-t1-t1-1", {"search": 100, "getGraphContext": 50, "searchJiraIssuesUsingJql": 500})
+proxy("bench-m-tools-t1-t1-2", {"search": 999})
+proxy("bench-m-tools-rovo-t2-t1-3", {"executeRead": 50, "getWorkActivity": 50})
+outcomes = [run.credit_stop("tools-rovo", rovo, out), run.credit_stop("tools", config["arms"]["tools"], out)]
+proxy("bench-m-tools-rovo-t3-t1-4", {"search": 1})
+outcomes.append(run.credit_stop("tools-rovo", rovo, out))
+print(json.dumps(outcomes))`,
+        mkdtempSync(join(tmpdir(), "orgbench-rovo-credits-")),
+      ),
+    )
+    expect(outcomes).toEqual([
+      null,
+      null,
+      expect.stringMatching(
+        /^stop: the runs of the arm tools-rovo called the tools that use Rovo credits \(search, getGraphContext, .*\) 201 times, more than 200/,
+      ),
+    ])
+  })
+
   it("runs the arm only on the dev tasks of the Flink twin, from its own task folder", () => {
     const outcomes = JSON.parse(
       python(
@@ -833,6 +865,7 @@ async function withProxy(
           "executeRead",
           "getAccessibleAtlassianResources",
           "lookupJiraAccountId",
+          "searchConfluence",
           "createJiraIssue",
           ...(listings++ > 0 ? ["lateTool"] : []),
         ].map((name) => ({ name })),
@@ -968,6 +1001,22 @@ describe("the MCP proxy", () => {
     )
   })
 
+  it("sends a call with the cloud id of the bench site when that id is no UUID, as the cloud id of the stub", async () => {
+    await withProxy(
+      {
+        PROXY_KEY: "Basic c2NvcGVkLXRva2Vu",
+        PROXY_AUTH_HEADER: "Authorization",
+        PROXY_TOOLS: "*",
+        PROXY_SITES: `stub-cloud-id,${SITE}`,
+      },
+      async (post, seen) => {
+        await post(list)
+        await post(call("search", { cloudId: "stub-cloud-id", query: "PTF" }))
+        expect(seen).toHaveLength(2)
+      },
+    )
+  })
+
   it("keeps each tool call of the arm tools-rovo on the bench site, also when the token reaches another site", async () => {
     const bench = "11111111-2222-3333-4444-555555555555"
     const other = "99999999-8888-7777-6666-555555555555"
@@ -979,19 +1028,18 @@ describe("the MCP proxy", () => {
         PROXY_SITES: `${bench},${SITE}`,
       },
       async (post, seen, out) => {
-        const refused = async (message: object) => {
+        // The error text of the hosted server for a site that the token
+        // does not reach: it never names the bench site.
+        const refused = async (message: object, error?: string) => {
           const { status, text } = await post(message)
           expect(status).toBe(200)
-          expect(JSON.parse(text).result).toMatchObject({
-            isError: true,
-            content: [
-              {
-                text: expect.stringMatching(
-                  /^This bench reads one Atlassian site only/,
-                ),
-              },
-            ],
-          })
+          expect(text).not.toContain(bench)
+          expect(text).not.toContain(SITE)
+          const result = JSON.parse(text).result
+          expect(result.isError).toBe(true)
+          const answer = JSON.parse(result.content[0].text)
+          expect(answer.error).toBe(true)
+          if (error) expect(answer.message).toBe(error)
         }
         await post(list)
         // The bench site, by its cloud id or its URL, goes to the server.
@@ -999,14 +1047,36 @@ describe("the MCP proxy", () => {
         await post(
           call("search", { cloudId: `https://${SITE}/`, query: "PTF" }),
         )
-        expect(seen).toHaveLength(3)
+        // Also by a URL with a path, by the bare site name, or by its cloud
+        // id in capitals with spaces.
+        await post(
+          call("search", {
+            cloudId: `https://${SITE}/wiki/spaces/X`,
+            query: "PTF",
+          }),
+        )
+        await post(
+          call("search", { cloudId: SITE.split(".")[0], query: "PTF" }),
+        )
+        await post(
+          call("search", { cloudId: ` ${bench.toUpperCase()} `, query: "PTF" }),
+        )
+        expect(seen).toHaveLength(6)
         // Another site, by its cloud id, a URL or an ARI, does not.
-        await refused(call("search", { cloudId: other, query: "PTF" }))
+        await refused(
+          call("search", { cloudId: other, query: "PTF" }),
+          `Cloud id: ${other} isn't explicitly granted by the user.`,
+        )
+        await refused(
+          call("search", { cloudId: "apache", query: "PTF" }),
+          "No cloud ID found for hostname: apache.atlassian.net",
+        )
         await refused(
           call("getConfluenceContent", {
             cloudId: bench,
             contentUrl: "https://private.atlassian.net/wiki/spaces/X/pages/1",
           }),
+          "No cloud ID found for hostname: private.atlassian.net",
         )
         await refused(
           call("executeRead", {
@@ -1047,7 +1117,7 @@ describe("the MCP proxy", () => {
         expect(
           (await fetch(new URL("/mcp", read.url), { method: "GET" })).status,
         ).toBe(405)
-        expect(seen).toHaveLength(3)
+        expect(seen).toHaveLength(6)
         // An account id is not a site.
         await post(
           call("lookupJiraAccountId", {
@@ -1055,20 +1125,55 @@ describe("the MCP proxy", () => {
             accountId: `712020:${other}`,
           }),
         )
-        expect(seen[3]?.body.params?.name).toBe("lookupJiraAccountId")
-        // A call with no cloud id gets the cloud id of the bench site.
-        await post(call("executeRead", { name: "getIssue", inputs: {} }))
-        expect(seen[4]?.body.params?.arguments?.cloudId).toBe(bench)
+        expect(seen[6]?.body.params?.name).toBe("lookupJiraAccountId")
+        // A call with no cloud id goes to the server as the agent sent it,
+        // and the agent gets the schema error of the server.
+        const bare = await post(
+          call("searchConfluence", { cql: "type = page" }),
+        )
+        expect(seen[7]?.body.params?.arguments).toEqual({ cql: "type = page" })
+        expect(JSON.parse(bare.text).error.message).toMatch(
+          /Required at cloudId/,
+        )
         // The sites of the token: the bench site only.
         const { text } = await post(call("getAccessibleAtlassianResources"))
-        expect(seen[5]?.body.params?.arguments).toEqual({})
+        expect(seen[8]?.body.params?.arguments).toEqual({})
         const data = text.split("\n").find((line) => line.startsWith("data:"))
         const event = JSON.parse((data ?? "").slice(5))
-        expect(JSON.parse(event.result.content[0].text)).toEqual([
-          { id: bench, url: `https://${SITE}` },
-        ])
+        // The answer of the hosted server, with the bench site only: a site
+        // with no URL goes too, by its cloud id or its id. The products of
+        // the bench site stay.
+        expect(JSON.parse(event.result.content[0].text)).toEqual({
+          data: {
+            resources: [
+              {
+                cloudId: bench,
+                url: `https://${SITE}`,
+                products: [{ id: "jira", access: "read" }],
+              },
+            ],
+          },
+        })
+        await post(
+          call("executeRead", {
+            cloudId: bench,
+            name: "getWorkActivity",
+            inputs: {},
+          }),
+        )
         const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
-        expect(counts).toMatchObject({ refusedSites: 7, refusedMethods: 1 })
+        expect(counts).toMatchObject({ refusedSites: 8, refusedMethods: 1 })
+        // Each forwarded tool by name, also the inner tool of executeRead
+        // (run.py counts the tools that use Rovo credits); a refused call
+        // does not count.
+        expect(counts.toolNames).toEqual({
+          search: 5,
+          lookupJiraAccountId: 1,
+          searchConfluence: 1,
+          getAccessibleAtlassianResources: 1,
+          executeRead: 1,
+          getWorkActivity: 1,
+        })
       },
       (message) =>
         message.params?.name === "getAccessibleAtlassianResources"
@@ -1081,23 +1186,51 @@ describe("the MCP proxy", () => {
                   content: [
                     {
                       type: "text",
-                      text: JSON.stringify([
-                        { id: bench, url: `https://${SITE}` },
-                        { id: other, url: "https://private.atlassian.net" },
-                      ]),
+                      text: JSON.stringify({
+                        data: {
+                          resources: [
+                            {
+                              cloudId: bench,
+                              url: `https://${SITE}`,
+                              products: [{ id: "jira", access: "read" }],
+                            },
+                            {
+                              cloudId: other,
+                              url: "https://private.atlassian.net",
+                            },
+                            { cloudId: "33333333-3333-3333-3333-333333333333" },
+                            { id: "44444444-4444-4444-4444-444444444444" },
+                          ],
+                        },
+                      }),
                     },
                   ],
                 },
               })}\n\n`,
             }
-          : {
-              type: "application/json",
-              text: JSON.stringify({
-                jsonrpc: "2.0",
-                id: message.id,
-                result: {},
-              }),
-            },
+          : message.params?.name === "searchConfluence" &&
+              !message.params.arguments?.cloudId
+            ? {
+                // The schema error of the server for a missing cloud id.
+                type: "application/json",
+                text: JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: message.id,
+                  error: {
+                    code: -32602,
+                    message:
+                      "Input validation error: Invalid arguments for tool searchConfluence: Required at cloudId",
+                  },
+                }),
+              }
+            : {
+                type: "application/json",
+                text: JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: message.id,
+                  result: {},
+                }),
+              },
     )
   })
 })
@@ -1337,18 +1470,20 @@ describe("the probe of the hosted server", () => {
    * A stand-in of the MCP server: a session, two pages of tools (or the same
    * cursor again with `loop`), a Confluence and a Jira write tool that the
    * scopes refuse (the Jira one writes with `writes`, and is not in the list
-   * with `noJiraWrite`), and a search that finds `hits`.
+   * with `noJiraWrite`), and a search that finds `hits` (by default the
+   * known page and a link to the known issue). The sites of the token come
+   * in the shape of the hosted server, or in another shape with
+   * `shape: "other"`.
    */
-  async function probe(
-    hits: string,
-    {
-      writes = false,
-      loop = false,
-      noJiraWrite = false,
-      sites = ["c1d2"],
-      refusalStatus = 403,
-    } = {},
-  ) {
+  async function probe({
+    hits = `page 65602 and https://${SITE}/browse/FLINK-1`,
+    writes = false,
+    loop = false,
+    noJiraWrite = false,
+    sites = ["c1d2"],
+    shape = "hosted" as "hosted" | "other",
+    refusalStatus = 403,
+  } = {}) {
     const store = smallStore()
     const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-probe-"))
     write(join(out, "site.json"), {
@@ -1362,6 +1497,7 @@ describe("the probe of the hosted server", () => {
       `ATLASSIAN_SITE=${SITE}\nATLASSIAN_EMAIL=ada@example.com\nROVO_MCP_API_TOKEN='scoped-token'\n`,
     )
     const calls: string[] = []
+    const queries: string[] = []
     const server = createServer((request, response) => {
       let text = ""
       request.on("data", (chunk) => {
@@ -1373,6 +1509,8 @@ describe("the probe of the hosted server", () => {
         calls.push(
           `${message.method} ${request.headers["mcp-session-id"] ?? "-"} ${auth === AUTH}`,
         )
+        if (message.params?.name === "search")
+          queries.push(message.params.arguments.query)
         if (message.id === undefined) {
           response.writeHead(202)
           response.end()
@@ -1414,7 +1552,18 @@ describe("the probe of the hosted server", () => {
                   content: [
                     {
                       type: "text",
-                      text: JSON.stringify(sites.map((id) => ({ id }))),
+                      text: JSON.stringify(
+                        {
+                          hosted: {
+                            data: {
+                              resources: sites.map((cloudId) => ({ cloudId })),
+                            },
+                          },
+                          other: {
+                            resources: sites.map((cloudId) => ({ cloudId })),
+                          },
+                        }[shape],
+                      ),
                     },
                   ],
                 }
@@ -1486,6 +1635,7 @@ describe("the probe of the hosted server", () => {
         stdout,
         exitCode,
         calls,
+        queries,
         site,
         url: `http://127.0.0.1:${port}/v2/mcp`,
       }
@@ -1495,9 +1645,11 @@ describe("the probe of the hosted server", () => {
   }
 
   it("finds a known page and a known issue when the index is ready, and proves that a write is refused", async () => {
-    const result = await probe("page 65602 and FLINK-1")
+    const result = await probe()
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("search finds issue FLINK-1: yes")
+    // The page by its title, the issue by its key.
+    expect(result.queries).toEqual(["FLIP-1: Design", "FLINK-1"])
     expect(result.site.tools).toEqual([
       "addOrEditJiraIssueComment",
       "createConfluenceContent",
@@ -1526,7 +1678,7 @@ describe("the probe of the hosted server", () => {
   })
 
   it("fails when the token also reaches another site of the account", async () => {
-    const result = await probe("page 65602 and FLINK-1", {
+    const result = await probe({
       sites: ["c1d2", "c9z9"],
     })
     expect(result.exitCode).toBe(1)
@@ -1537,7 +1689,7 @@ describe("the probe of the hosted server", () => {
   })
 
   it("fails when the token does not reach the bench site", async () => {
-    const result = await probe("page 65602 and FLINK-1", { sites: ["c9z9"] })
+    const result = await probe({ sites: ["c9z9"] })
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain(
       "the token reaches the bench site alone: NO",
@@ -1545,7 +1697,7 @@ describe("the probe of the hosted server", () => {
   })
 
   it("fails when a write error is not the scope refusal of the server (statusCode 403)", async () => {
-    const result = await probe("page 65602 and FLINK-1", {
+    const result = await probe({
       refusalStatus: 401,
     })
     expect(result.exitCode).toBe(1)
@@ -1553,7 +1705,7 @@ describe("the probe of the hosted server", () => {
   })
 
   it("fails when the token can write in Jira", async () => {
-    const result = await probe("page 65602 and FLINK-1", { writes: true })
+    const result = await probe({ writes: true })
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain(
       "the write addOrEditJiraIssueComment is refused for the scopes: NO",
@@ -1562,21 +1714,38 @@ describe("the probe of the hosted server", () => {
   })
 
   it("fails when a write tool of the proof is not in the list", async () => {
-    const result = await probe("page 65602 and FLINK-1", { noJiraWrite: true })
+    const result = await probe({ noJiraWrite: true })
     expect(result.exitCode).toBe(1)
     expect(result.site.writeRefused).toBe(false)
   })
 
   it("stops when the server sends a cursor of its tool list again", async () => {
-    const result = await probe("page 65602 and FLINK-1", { loop: true })
+    const result = await probe({ loop: true })
     expect(result.exitCode).toBe(1)
     expect(result.calls.filter((c) => c.startsWith("tools/list"))).toHaveLength(
       2,
     )
   })
 
+  it("does not take an echo of the key for a result that links the issue", async () => {
+    // The answer names the page and the key, but links no issue.
+    const result = await probe({ hits: "page 65602 and FLINK-1" })
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain("search finds issue FLINK-1: no")
+    expect(result.site.searchReady).toBe(false)
+  })
+
+  it("finds no site in an answer of another shape, so the check fails closed", async () => {
+    const result = await probe({ shape: "other" })
+    expect(result.exitCode).toBe(1)
+    expect(result.site.tokenSites).toEqual([])
+    expect(result.stdout).toContain(
+      "the token reaches the bench site alone: NO (0 sites)",
+    )
+  })
+
   it("fails when search does not find them yet", async () => {
-    const result = await probe("nothing")
+    const result = await probe({ hits: "nothing" })
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain("search finds page 'FLIP-1: Design': no")
     expect(result.site.searchReady).toBe(false)
