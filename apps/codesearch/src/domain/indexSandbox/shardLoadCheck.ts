@@ -1,8 +1,10 @@
 /**
  * The load check of the Zoekt shards of an index run (ADR-081, decision 2).
- * The run writes its shards in the sandbox, so their bytes are hostile: a
- * tenant with root in the VM holds the upload URLs and can write any bytes.
- * One `zoekt-webserver` serves the shards of all organizations. Its load of a
+ * `zoekt-index` writes the shards before any job of the run, and the runner
+ * puts them through a single-use URL, so they are not output of repository
+ * code. But `zoekt-index` reads hostile file contents, and an upstream bug
+ * can make a bad shard from them. One `zoekt-webserver` serves the shards of
+ * all organizations. Its load of a
  * shard has no `recover()` (zoekt 596c362f, `search/shards.go`, `loadShard`),
  * and it keeps the memory that the load of each shard takes. So a shard that
  * panics on load, or that takes much memory, harms the search of all

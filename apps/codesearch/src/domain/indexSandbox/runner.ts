@@ -11,8 +11,8 @@
  *    job that can run repository code, so that the shards are the output of
  *    `zoekt-index` alone. It puts them through their single-use PUT URL
  *    (`If-None-Match: *`): a later PUT gives 412. When `zoekt-index` gives
- *    no shards, the run ends with the report of that step; when the PUT
- *    fails, the run fails. No job runs in either case.
+ *    no shards, it puts an empty tarball, which uses up the URL too. When
+ *    the PUT fails, the run fails, and no job runs.
  * 3. It detects the languages and runs each SCIP indexer with today's
  *    offline settings and limits. The jobs end before the deadline of the
  *    run, so that the uploads fit.
@@ -243,12 +243,11 @@ async function runIndexRun(input: {
       durationMs: elapsedMs(zoektStarted),
     },
   ]
-  // No shards: the run ends before any job, with an empty SCIP tarball.
-  if (zoekt.outcome !== "indexed")
-    return putOutputs(config, workDir, [], entries, input.startMs)
+  // With no shards, an empty tarball uses up the single-use URL, and the
+  // SCIP jobs still run: a Zoekt failure does not stop the SCIP phases.
   const zoektTarball = join(workDir, "zoekt.tar")
   await writeShardTarball(
-    zoekt.members,
+    zoekt.outcome === "indexed" ? zoekt.members : [],
     join(workDir, "zoekt-out"),
     zoektTarball,
   )
@@ -316,25 +315,11 @@ async function runIndexRun(input: {
     })
   }
 
-  return putOutputs(config, workDir, members, entries, input.startMs)
-}
-
-/**
- * Puts the SCIP tarball of `members` and the run report, and gives the exit
- * code of a run that ended.
- */
-async function putOutputs(
-  config: IndexRunConfig,
-  workDir: string,
-  members: readonly { name: string; path: string }[],
-  entries: IndexRunReport["indexers"],
-  startMs: number,
-): Promise<number> {
   const report = indexRunReportSchema.parse({
     version: 1,
     runId: config.runId,
     indexers: entries,
-    totalMs: elapsedMs(startMs),
+    totalMs: elapsedMs(input.startMs),
   } satisfies IndexRunReport)
   const reportBody = new TextEncoder().encode(JSON.stringify(report))
   if (reportBody.length > INDEX_RUN_REPORT_MAX_BYTES)

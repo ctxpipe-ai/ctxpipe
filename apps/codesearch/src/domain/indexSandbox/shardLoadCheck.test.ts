@@ -29,9 +29,10 @@ import { SHARD_LOAD_LIMITS, shardsLoad } from "./shardLoadCheck.js"
 
 /*
  * The load test of the Zoekt shards of an index run, with the real
- * `zoekt-index`, `zoekt` and `zoekt-webserver` of the codesearch image. A
- * run can return any bytes (a tenant with root in the VM holds its upload
- * URLs), and one zoekt-webserver serves the shards of all organizations.
+ * `zoekt-index`, `zoekt` and `zoekt-webserver` of the codesearch image. The
+ * crafted shards stand for a shard that an upstream bug of `zoekt-index`
+ * makes from hostile file contents, and one zoekt-webserver serves the
+ * shards of all organizations.
  */
 
 const orgA = { zoektRepoId: 11, zoektName: "ctxpipe:v1:org:org_a:repo:repo_a" }

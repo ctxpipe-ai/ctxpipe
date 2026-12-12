@@ -584,6 +584,30 @@ describe("runIndexSandbox", () => {
     expect(await readFile(result.files.zoektShards[0] ?? "")).toEqual(shard)
   })
 
+  it("refuses a report that names an empty Zoekt object an index", async () => {
+    runner = async (configUrl, task) => {
+      const config = await getConfig(configUrl)
+      await putMarker(config)
+      // zoekt-index gave no shards; the report comes after the jobs.
+      await fetch(config.outputs.zoekt.putUrl, {
+        method: "PUT",
+        headers: { "If-None-Match": "*" },
+        body: new Blob([new Uint8Array(tar([]))]),
+      })
+      await fetch(config.outputs.shards.putUrl, {
+        method: "PUT",
+        body: new Blob([new Uint8Array(tar([]))]),
+      })
+      await fetch(config.outputs.report.putUrl, {
+        method: "PUT",
+        body: JSON.stringify(report(config.runId)),
+      })
+      task.state = "exit0"
+    }
+    await expect(run()).rejects.toMatchObject({ code: "zoekt_shard" })
+    expect(await s3Server.keys()).toEqual([])
+  })
+
   it("on a taken start marker, fails the run, raises the alarm, and reads no output", async () => {
     runner = async (configUrl, task) => {
       // Another party read the config first: it set the marker, and it

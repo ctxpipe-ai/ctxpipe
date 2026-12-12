@@ -57,6 +57,7 @@ import {
   indexRunConfigSchema,
 } from "./contract.js"
 import {
+  OutputRefusedError,
   readRunReport,
   readShardTarball,
   type ShardTarballFiles,
@@ -342,9 +343,9 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
       runId,
     )
     // The broker installs shards only from the Zoekt object: zoekt-index ran
-    // before any job of the run, and the object takes one PUT (ADR-081). The
-    // run puts it only when zoekt-index gave shards; on another outcome the
-    // Zoekt phase fails on the report.
+    // before any job of the run, and the object takes one PUT (ADR-081). On
+    // another outcome than `indexed`, the object is an empty tarball, and
+    // the Zoekt phase fails on the report.
     const zoektIndexed = report.indexers.some(
       (entry) => entry.indexer === "zoekt" && entry.outcome === "indexed",
     )
@@ -365,6 +366,10 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
         targetDir: join(input.outputDir, "scip"),
         zoekt: input.zoekt,
       })
+      // The report comes after the jobs: it cannot make an empty Zoekt
+      // object an index.
+      if (zoektFiles?.zoektShards.length === 0)
+        throw new OutputRefusedError("zoekt_shard")
       files = {
         zoektShards: zoektFiles?.zoektShards ?? [],
         scip: scipFiles.scip,

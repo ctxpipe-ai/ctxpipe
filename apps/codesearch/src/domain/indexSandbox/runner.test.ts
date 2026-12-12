@@ -719,7 +719,7 @@ describe("the runner of an index run", () => {
   )
 
   it(
-    "starts no job in the last 60 s before the deadline, and still uploads an empty tarball and the report",
+    "starts no job in the last 60 s before the deadline, and still uploads empty tarballs and the report",
     { timeout: 120_000 },
     async () => {
       const empty = join(scratch, "empty.tar")
@@ -745,12 +745,13 @@ describe("the runner of an index run", () => {
         ).toEqual([
           { indexer: "zoekt", outcome: "skipped", skipReason: "timeout" },
         ])
-        const tarball = bucketObject(server, "/run/shards.tar")
-        expect(ustarHeaders(tarball)).toEqual({
-          headers: [],
-          zeroBlocks: 20,
-          zeroEnd: true,
-        })
+        // With no shards, an empty Zoekt tarball uses up its single-use URL.
+        for (const object of ["/run/zoekt.tar", "/run/shards.tar"])
+          expect(ustarHeaders(bucketObject(server, object)), object).toEqual({
+            headers: [],
+            zeroBlocks: 20,
+            zeroEnd: true,
+          })
       } finally {
         await server.stop()
       }
