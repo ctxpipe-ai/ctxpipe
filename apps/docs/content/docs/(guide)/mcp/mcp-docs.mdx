@@ -1,6 +1,6 @@
 ---
 title: Connect your agent
-description: Install the ctxpipe MCP in Claude, Claude Code, Cursor, Codex, OpenCode, VS Code, Gemini CLI, or Cline, from the Claude directory, with the CLI, or by hand.
+description: Install the ctxpipe MCP in Claude, Claude Code, Cursor, Codex, OpenCode, VS Code, Gemini CLI, Cline, or Antigravity, from the Claude directory, with the CLI, or by hand.
 ---
 
 ctxpipe has one remote MCP server for every organization:
@@ -39,7 +39,7 @@ the MCP only, run `npx ctxpipe mcp add`.
 | **VS Code / Copilot** | `.vscode/mcp.json` | Prints a VS Code install link |
 | **Gemini CLI** | `.gemini/settings.json` | `~/.gemini/settings.json` |
 | **Cline** | Prints the steps: Cline keeps its MCP servers in its own settings. | Prints the steps. |
-| **Antigravity** | Prints the steps to add the server in Antigravity. | Prints the steps. |
+| **Antigravity** | `.agents/mcp_config.json`. For an API key, it prints the entry. | `~/.gemini/config/mcp_config.json`. For an API key, it prints the entry. |
 
 The CLI sign-in is only for setup. The CLI keeps it in the OS keychain, or in
 `~/.config/ctxpipe/` when no keychain is available. Your agent client asks you
@@ -177,6 +177,22 @@ Servers** > **Configure** > **Configure MCP Servers**, and add the entry to
       "type": "streamableHttp",
       "url": "https://app.ctxpipe.ai/mcp",
       "headers": { "x-api-key": "<your key>" }
+    }
+  }
+}
+```
+
+### Antigravity
+
+`.agents/mcp_config.json` in the repository, or
+`~/.gemini/config/mcp_config.json`. `serverUrl` takes the streamable HTTP
+transport:
+
+```json
+{
+  "mcpServers": {
+    "ctxpipe": {
+      "serverUrl": "https://app.ctxpipe.ai/mcp"
     }
   }
 }

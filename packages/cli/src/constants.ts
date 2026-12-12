@@ -46,6 +46,10 @@ export const CLIENT_EXTENSIONS: Partial<
     id: "GitHub.copilot-chat",
     editors: [".vscode", ".vscode-insiders"],
   },
+  antigravity: {
+    id: "Google.google-antigravity",
+    editors: [".vscode", ".vscode-insiders"],
+  },
   cline: {
     id: "saoudrizwan.claude-dev",
     editors: [
@@ -56,6 +60,19 @@ export const CLIENT_EXTENSIONS: Partial<
       ".vscode-oss",
     ],
   },
+}
+
+/**
+ * The data folders (in the home directory) of an agent that may have no
+ * command on the PATH: the Antigravity app, CLI and IDE. The CLI installer
+ * puts `agy` in ~/.local/bin, which is often not on the PATH.
+ */
+export const CLIENT_FOLDERS: Partial<Record<Client, string[]>> = {
+  antigravity: [
+    ".gemini/antigravity",
+    ".gemini/antigravity-cli",
+    ".gemini/antigravity-ide",
+  ],
 }
 
 export const CLIENT_COMMANDS: Record<Client, string> = {

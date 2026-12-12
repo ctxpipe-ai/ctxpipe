@@ -240,10 +240,11 @@ npx ctxpipe init --org acme --agents cursor,claude --scope repo --memory --non-i
 ```
 
 `--agents` takes any of `cursor`, `claude`, `codex`, `opencode`, `vscode`,
-`gemini`, `cline`, and `antigravity`. The wizard selects each agent that it finds: its
-command on the `PATH`, or for Cline and GitHub Copilot Chat, its extension in
-VS Code, VS Code Insiders, Cursor, Windsurf or VSCodium (Copilot Chat only in
-VS Code).
+`gemini`, `cline`, and `antigravity`. The wizard selects each agent that it
+finds: its command on the `PATH`, or for Cline and GitHub Copilot Chat, its
+extension in VS Code, VS Code Insiders, Cursor, Windsurf or VSCodium (Copilot
+Chat only in VS Code). It finds Antigravity also by its VS Code extension, or
+by the data folder of its app, CLI or IDE in `~/.gemini/`.
 `--scope` is `repo`, `user`, or `both`. Without prompts, the default is `repo`.
 The interactive wizard asks.
 

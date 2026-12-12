@@ -104,18 +104,41 @@ describe("MCP operation builders", () => {
     })
   })
 
-  it("shows the Antigravity MCP steps", () => {
+  it("writes the Antigravity MCP config with serverUrl, and shows the entry for an API key", () => {
     const [operation] = buildClientOperations({
       client: "antigravity",
       baseUrl: "https://app.ctxpipe.ai",
       scope: "user",
       context,
     })
-    expect(operation).toEqual({
+    const write = writeJson(operation)
+    expect(write.path).toBe("/home/alex/.gemini/config/mcp_config.json")
+    expect(write.content({ mcpServers: { other: { command: "x" } } })).toEqual({
+      mcpServers: {
+        other: { command: "x" },
+        ctxpipe: { serverUrl: "https://app.ctxpipe.ai/mcp" },
+      },
+    })
+    const [repo] = buildClientOperations({
+      client: "antigravity",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "repo",
+      context,
+    })
+    expect(writeJson(repo).path).toBe("/repo/.agents/mcp_config.json")
+    // The docs name no syntax for a variable in a header.
+    const [withKey] = buildClientOperations({
+      client: "antigravity",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "repo",
+      auth: apiKeyAuth,
+      context,
+    })
+    expect(withKey).toEqual({
       type: "manual",
       description: "show the Antigravity MCP steps",
       detail:
-        "In Antigravity, add a remote MCP server (Customizations > MCP servers):\nServer name: ctxpipe; Server URL: https://app.ctxpipe.ai/mcp",
+        'In Antigravity, add to mcpServers in .agents/mcp_config.json:\n"ctxpipe": { "serverUrl": "https://app.ctxpipe.ai/mcp", "headers": { "x-api-key": "<the value of CTXPIPE_API_KEY>" } }',
     })
   })
 

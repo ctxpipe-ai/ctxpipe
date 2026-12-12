@@ -81,8 +81,8 @@ describe("an agent CLI that does not answer --version", () => {
   }, 40_000)
 })
 
-describe("an agent that is only an editor extension", () => {
-  it("doctor lists Cline and GitHub Copilot from their extension folders, with no command on the PATH", () => {
+describe("an agent with no command on the PATH", () => {
+  it("doctor lists Cline and GitHub Copilot by their extension folders, and Antigravity by its data folder", () => {
     const home = mkdtempSync(join(tmpdir(), "ctxpipe-ext-home-"))
     const empty = mkdtempSync(join(tmpdir(), "ctxpipe-no-agents-"))
     try {
@@ -94,6 +94,8 @@ describe("an agent that is only an editor extension", () => {
           recursive: true,
         },
       )
+      // Antigravity by the data folder of its app.
+      mkdirSync(join(home, ".gemini", "antigravity"), { recursive: true })
       mkdirSync(
         join(home, ".vscode", "extensions", "github.copilot-chat-0.31.0"),
         {
@@ -113,6 +115,8 @@ describe("an agent that is only an editor extension", () => {
       }
       expect(detectedClients.cline).toBe(true)
       expect(detectedClients.vscode).toBe(true)
+      expect(detectedClients.antigravity).toBe(true)
+      expect(detectedClients.gemini).toBe(false)
       expect(detectedClients.cursor).toBe(false)
     } finally {
       rmSync(home, { recursive: true, force: true })

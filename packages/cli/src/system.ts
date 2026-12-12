@@ -18,7 +18,12 @@ import {
   sep,
 } from "node:path"
 
-import { CLIENT_COMMANDS, CLIENT_EXTENSIONS, type Client } from "./constants.js"
+import {
+  CLIENT_COMMANDS,
+  CLIENT_EXTENSIONS,
+  CLIENT_FOLDERS,
+  type Client,
+} from "./constants.js"
 
 /** How long an agent CLI may take to answer `--version`. */
 export const PROBE_TIMEOUT_MS = 5_000
@@ -66,7 +71,7 @@ export function commandExists(command: string): boolean {
  * extension in a folder `<publisher>.<name>-<version>` of its extensions
  * folder; `VSCODE_EXTENSIONS` moves that folder of VS Code.
  */
-export function extensionInstalled(client: Client): boolean {
+function extensionInstalled(client: Client): boolean {
   const extension = CLIENT_EXTENSIONS[client]
   if (!extension) return false
   const prefix = `${extension.id.toLowerCase()}-`
@@ -85,9 +90,24 @@ export function extensionInstalled(client: Client): boolean {
   })
 }
 
-/** True when the agent is installed: its command, or its editor extension. */
+/**
+ * True when an agent is installed with no command on the PATH: its editor
+ * extension or its data folder.
+ */
+export function installedWithoutCommand(client: Client): boolean {
+  return (
+    extensionInstalled(client) ||
+    (CLIENT_FOLDERS[client] ?? []).some((folder) =>
+      existsSync(join(homedir(), folder)),
+    )
+  )
+}
+
+/** True when the agent is installed: its command, its extension or its folder. */
 export function clientInstalled(client: Client): boolean {
-  return commandExists(CLIENT_COMMANDS[client]) || extensionInstalled(client)
+  return (
+    commandExists(CLIENT_COMMANDS[client]) || installedWithoutCommand(client)
+  )
 }
 
 /**

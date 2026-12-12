@@ -43,7 +43,7 @@ import { buildMemoryUpgradeOperations } from "./memory/upgrade.js"
 import { promptConfirm, promptInitWizard, promptMcpWizard } from "./prompts.js"
 import {
   commandAnswers,
-  extensionInstalled,
+  installedWithoutCommand,
   PROBE_TIMEOUT_MS,
   probeCommand,
 } from "./system.js"
@@ -350,7 +350,7 @@ export function runDoctor(opts: { json: boolean }): void {
     detectedClients: Object.fromEntries(
       probes.map(([client, probe]) => [
         client,
-        probe !== "missing" || extensionInstalled(client),
+        probe !== "missing" || installedWithoutCommand(client),
       ]),
     ) as Record<Client, boolean>,
     ...(Object.keys(clientNotes).length > 0 ? { clientNotes } : {}),
