@@ -7,10 +7,16 @@
  *    already there (HTTP 412), another party read the config first, and the
  *    runner exits at once with `startMarkerTaken`. When it does not get a
  *    valid config, it exits with `configMissing`.
- * 2. It gets the checkout tarball, detects the languages, and runs each SCIP
- *    indexer and `zoekt-index` with today's offline settings and limits. The
- *    jobs end before the deadline of the run, so that the uploads fit.
- * 3. It puts the shard tarball and the run report through the presigned PUT
+ * 2. It gets the checkout tarball and runs `zoekt-index` first, before any
+ *    job that can run repository code, so that the shards are the output of
+ *    `zoekt-index` alone. It puts them through their single-use PUT URL
+ *    (`If-None-Match: *`): a later PUT gives 412. When `zoekt-index` gives
+ *    no shards, it puts an empty tarball, which uses up the URL too. When
+ *    the PUT fails, the run fails, and no job runs.
+ * 3. It detects the languages and runs each SCIP indexer with today's
+ *    offline settings and limits. The jobs end before the deadline of the
+ *    run, so that the uploads fit.
+ * 4. It puts the SCIP tarball and the run report through the presigned PUT
  *    URLs.
  *
  * The runner reads only the config object, the tarball and its own work
@@ -222,9 +228,39 @@ async function runIndexRun(input: {
     checkoutPath,
   )
   await rm(tarball)
-  const languages = await detectLanguages(checkoutPath)
 
-  const entries: IndexRunReport["indexers"] = []
+  // zoekt-index runs on the checkout before any job of the repository, so
+  // its shards are not output of repository code (ADR-081).
+  const zoektStarted = performance.now()
+  const zoekt = await runZoekt({ config, workDir, checkoutPath })
+  const entries: IndexRunReport["indexers"] = [
+    {
+      indexer: "zoekt",
+      outcome: zoekt.outcome,
+      ...(zoekt.outcome === "skipped"
+        ? { skipReason: "timeout" as const }
+        : {}),
+      durationMs: elapsedMs(zoektStarted),
+    },
+  ]
+  // With no shards, an empty tarball uses up the single-use URL, and the
+  // SCIP jobs still run: a Zoekt failure does not stop the SCIP phases.
+  const zoektTarball = join(workDir, "zoekt.tar")
+  await writeShardTarball(
+    zoekt.outcome === "indexed" ? zoekt.members : [],
+    join(workDir, "zoekt-out"),
+    zoektTarball,
+  )
+  // A failed PUT throws, and the run ends with no job.
+  await request("zoekt PUT", config.outputs.zoekt.putUrl, {
+    method: "PUT",
+    headers: { "If-None-Match": "*" },
+    body: await openAsBlob(zoektTarball),
+  })
+  // The runner needs the URL no more; a later PUT gives 412 in any case.
+  config.outputs.zoekt.putUrl = ""
+
+  const languages = await detectLanguages(checkoutPath)
   // The report counts at most INDEX_RUN_REPORT_MAX_SKIPS skips: the broker
   // logs one event for each.
   let skipsLeft = INDEX_RUN_REPORT_MAX_SKIPS
@@ -279,18 +315,6 @@ async function runIndexRun(input: {
     })
   }
 
-  const zoektStarted = performance.now()
-  const zoekt = await runZoekt({ config, workDir, checkoutPath })
-  if (zoekt.outcome === "indexed") members.push(...zoekt.members)
-  entries.push({
-    indexer: "zoekt",
-    outcome: zoekt.outcome,
-    ...(zoekt.outcome === "skipped" ? { skipReason: "timeout" as const } : {}),
-    durationMs: elapsedMs(zoektStarted),
-  })
-
-  const shardTarball = join(workDir, "shards.tar")
-  await writeShardTarball(members, join(workDir, "out"), shardTarball)
   const report = indexRunReportSchema.parse({
     version: 1,
     runId: config.runId,
@@ -300,6 +324,8 @@ async function runIndexRun(input: {
   const reportBody = new TextEncoder().encode(JSON.stringify(report))
   if (reportBody.length > INDEX_RUN_REPORT_MAX_BYTES)
     throw new Error("The run report is larger than the broker reads")
+  const shardTarball = join(workDir, "shards.tar")
+  await writeShardTarball(members, join(workDir, "out"), shardTarball)
   await request("shards PUT", config.outputs.shards.putUrl, {
     method: "PUT",
     body: await openAsBlob(shardTarball),

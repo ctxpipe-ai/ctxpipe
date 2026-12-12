@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto"
 import {
   chownSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -159,6 +160,8 @@ async function startServer(
     configStatus?: number
     checkout?: string
     deadlineMs?: number
+    /** The PUT of the Zoekt object waits for this, and then gives this status. */
+    zoektPut?: () => Promise<number | undefined>
   } = {},
 ) {
   const runId = randomBytes(16).toString("hex")
@@ -185,6 +188,18 @@ async function startServer(
         } else res.end(JSON.stringify(config))
       } else if (req.method === "GET" && path === "/run/checkout.tar") {
         res.end(readFileSync(options.checkout ?? checkoutTar))
+      } else if (req.method === "PUT" && path === "/run/zoekt.tar") {
+        void (options.zoektPut?.() ?? Promise.resolve(undefined)).then(
+          (status) => {
+            if (status) {
+              res.statusCode = status
+              res.end()
+              return
+            }
+            objects.set(path, body)
+            res.end()
+          },
+        )
       } else if (req.method === "PUT" && path.startsWith("/run/")) {
         if (req.headers["if-none-match"] === "*" && objects.has(path)) {
           res.statusCode = 412
@@ -211,6 +226,7 @@ async function startServer(
     tarball: { getUrl: signed("checkout.tar") },
     startMarker: { putUrl: signed("started") },
     outputs: {
+      zoekt: { putUrl: signed("zoekt.tar") },
       shards: { putUrl: signed("shards.tar") },
       report: { putUrl: signed("report.json") },
     },
@@ -402,6 +418,26 @@ function documentsOf(shard: Buffer) {
     .sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
+/**
+ * The tarball of a Gradle project whose wrapper is `gradlewLines`: scip-java
+ * runs the wrapper as a job of the run.
+ */
+function gradleCheckout(name: string, gradlewLines: string[]): string {
+  const dir = join(scratch, name)
+  mkdirSync(join(dir, "src", "main", "java"), { recursive: true })
+  writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'p'\n")
+  writeFileSync(join(dir, "build.gradle"), "apply plugin: 'java'\n")
+  writeFileSync(join(dir, "src", "main", "java", "A.java"), "class A {}\n")
+  writeFileSync(
+    join(dir, "gradlew"),
+    ["#!/bin/sh", ...gradlewLines, ""].join("\n"),
+    { mode: 0o755 },
+  )
+  const tarball = join(scratch, `${name}.tar`)
+  expect(spawnSync("tar", ["-cf", tarball, "-C", dir, "."]).status).toBe(0)
+  return tarball
+}
+
 describe("the runner of an index run", () => {
   it(
     "indexes the checkout as a non-root user, with the output of today's path",
@@ -428,10 +464,13 @@ describe("the runner of an index run", () => {
           "GET /run/config.json",
           "PUT /run/started",
           "GET /run/checkout.tar",
+          "PUT /run/zoekt.tar",
           "PUT /run/shards.tar",
           "PUT /run/report.json",
         ])
         expect(runRequests[1]?.headers["if-none-match"]).toBe("*")
+        // The shards of zoekt-index go through their single-use URL.
+        expect(runRequests[3]?.headers["if-none-match"]).toBe("*")
         for (const { headers } of server.requests)
           expect(headers.traceparent).toBeUndefined()
 
@@ -446,6 +485,7 @@ describe("the runner of an index run", () => {
             ...(skipReason ? { skipReason } : {}),
           })),
         ).toEqual([
+          { indexer: "zoekt", outcome: "indexed" },
           { indexer: "go", outcome: "indexed" },
           { indexer: "typescript", outcome: "indexed" },
           { indexer: "python", outcome: "indexed" },
@@ -465,19 +505,22 @@ describe("the runner of an index run", () => {
             skipReason: "no_vendor_directory",
           },
           { indexer: "debian", outcome: "indexed" },
-          { indexer: "zoekt", outcome: "indexed" },
         ])
 
-        // The shard tarball: regular files with the names of the contract.
+        // The two tarballs: regular files with the names of the contract.
         const out = await mkdtemp(join(tmpdir(), "index-run-out-"))
         try {
-          const tarball = join(out, "shards.tar")
-          await writeFile(tarball, bucketObject(server, "/run/shards.tar"))
-          const ustar = ustarHeaders(bucketObject(server, "/run/shards.tar"))
-          expect(ustar.headers.every(({ ok }) => ok)).toBe(true)
-          expect(ustar.zeroBlocks).toBeGreaterThanOrEqual(2)
-          expect(ustar.zeroEnd).toBe(true)
-          const members = tarMembers(tarball)
+          const members: { type: string; name: string }[] = []
+          for (const object of ["shards.tar", "zoekt.tar"]) {
+            const tarball = join(out, object)
+            await writeFile(tarball, bucketObject(server, `/run/${object}`))
+            const ustar = ustarHeaders(bucketObject(server, `/run/${object}`))
+            expect(ustar.headers.every(({ ok }) => ok)).toBe(true)
+            expect(ustar.zeroBlocks).toBeGreaterThanOrEqual(2)
+            expect(ustar.zeroEnd).toBe(true)
+            members.push(...tarMembers(tarball))
+            expect(spawnSync("tar", ["-xf", tarball, "-C", out]).status).toBe(0)
+          }
           expect(members.map(({ type }) => type)).toEqual(
             members.map(() => "-"),
           )
@@ -494,7 +537,6 @@ describe("the runner of an index run", () => {
           ])
           for (const { name } of members)
             expect(shardTarballEntry.parse(name)).not.toBeNull()
-          expect(spawnSync("tar", ["-xf", tarball, "-C", out]).status).toBe(0)
 
           // The Zoekt shard names the repository of the config: the check
           // of the broker passes after the rename to the real name.
@@ -521,7 +563,7 @@ describe("the runner of an index run", () => {
           ).toBe(0)
           await writeCompilationDatabase(checkoutPath, clangCommands)
           const languages = await detectLanguages(checkoutPath)
-          expect([...languages, "zoekt"]).toEqual(
+          expect(["zoekt", ...languages]).toEqual(
             report.indexers.map(({ indexer }) => indexer),
           )
           for (const indexerId of languages) {
@@ -677,7 +719,7 @@ describe("the runner of an index run", () => {
   )
 
   it(
-    "starts no job in the last 60 s before the deadline, and still uploads an empty tarball and the report",
+    "starts no job in the last 60 s before the deadline, and still uploads empty tarballs and the report",
     { timeout: 120_000 },
     async () => {
       const empty = join(scratch, "empty.tar")
@@ -703,12 +745,13 @@ describe("the runner of an index run", () => {
         ).toEqual([
           { indexer: "zoekt", outcome: "skipped", skipReason: "timeout" },
         ])
-        const tarball = bucketObject(server, "/run/shards.tar")
-        expect(ustarHeaders(tarball)).toEqual({
-          headers: [],
-          zeroBlocks: 20,
-          zeroEnd: true,
-        })
+        // With no shards, an empty Zoekt tarball uses up its single-use URL.
+        for (const object of ["/run/zoekt.tar", "/run/shards.tar"])
+          expect(ustarHeaders(bucketObject(server, object)), object).toEqual({
+            headers: [],
+            zeroBlocks: 20,
+            zeroEnd: true,
+          })
       } finally {
         await server.stop()
       }
@@ -722,34 +765,21 @@ describe("the runner of an index run", () => {
       // The Gradle wrapper of the checkout, which scip-java runs, leaves two
       // processes: one in the group of the job, and a watcher that leaves
       // the group (setsid). While it runs, the watcher writes "alive" to the
-      // probe file, and "zoekt" or "package" when it sees the meta file of
-      // the Zoekt job or the staging folder of the packaging in the work
-      // folder of the run. Neither process holds an output of the job.
+      // probe file, and "package" when it sees the staging folder of the
+      // packaging in the work folder of the run. Neither process holds an
+      // output of the job.
       const probe = `/tmp/index-run-probe-${randomBytes(8).toString("hex")}`
-      const dir = join(scratch, "orphans")
-      mkdirSync(join(dir, "src", "main", "java"), { recursive: true })
-      writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'o'\n")
-      writeFileSync(join(dir, "build.gradle"), "apply plugin: 'java'\n")
-      writeFileSync(join(dir, "src", "main", "java", "A.java"), "class A {}\n")
-      writeFileSync(
-        join(dir, "gradlew"),
-        [
-          "#!/bin/sh",
-          // The work folder: the checkout is <work>/repo-cache/<scope>/checkouts/<name>.
-          'W=$(cd "$(dirname "$0")/../../../.." && pwd)',
-          // A job of the run cannot gain privileges (a setuid binary).
-          `sed -n 's/^NoNewPrivs:[[:space:]]*/NoNewPrivs=/p' /proc/self/status >> ${probe}`,
-          "sleep 900 > /dev/null 2>&1 &",
-          `setsid sh -c 'while :; do echo alive >> ${probe}; [ -e "$0/zoekt.meta.json" ] && echo zoekt >> ${probe}; [ -e "$0/out" ] && echo package >> ${probe}; sleep 0.02; done' "$W" > /dev/null 2>&1 &`,
-          // The watcher writes once before the job ends.
-          `until grep -q alive ${probe}; do sleep 0.02; done`,
-          "exit 1",
-          "",
-        ].join("\n"),
-        { mode: 0o755 },
-      )
-      const tarball = join(scratch, "orphans.tar")
-      expect(spawnSync("tar", ["-cf", tarball, "-C", dir, "."]).status).toBe(0)
+      const tarball = gradleCheckout("orphans", [
+        // The work folder: the checkout is <work>/repo-cache/<scope>/checkouts/<name>.
+        'W=$(cd "$(dirname "$0")/../../../.." && pwd)',
+        // A job of the run cannot gain privileges (a setuid binary).
+        `sed -n 's/^NoNewPrivs:[[:space:]]*/NoNewPrivs=/p' /proc/self/status >> ${probe}`,
+        "sleep 900 > /dev/null 2>&1 &",
+        `setsid sh -c 'while :; do echo alive >> ${probe}; [ -e "$0/out" ] && echo package >> ${probe}; sleep 0.02; done' "$W" > /dev/null 2>&1 &`,
+        // The watcher writes once before the job ends.
+        `until grep -q alive ${probe}; do sleep 0.02; done`,
+        "exit 1",
+      ])
       // A process of another uid: the runner must not reach it.
       const other = spawn("sleep", ["902"], { uid: 10002, gid: 10002 })
 
@@ -764,11 +794,10 @@ describe("the runner of an index run", () => {
           JSON.parse(bucketObject(server, "/run/report.json").toString()),
         )
         expect(report.indexers.map(({ indexer }) => indexer)).toEqual([
-          "java",
           "zoekt",
+          "java",
         ])
-        // The watcher ran, and it ended before the Zoekt job and before the
-        // packaging. No process of the jobs runs after the run (a zombie
+        // The watcher ran, and it ended before the packaging. No process of the jobs runs after the run (a zombie
         // that no init reaps runs no code).
         const seen = new Set(readFileSync(probe, "utf8").split("\n"))
         expect([...seen].filter(Boolean).sort()).toEqual([
@@ -789,6 +818,65 @@ describe("the runner of an index run", () => {
     },
   )
 
+  it(
+    "puts the shards of zoekt-index before any job starts, and a failed PUT of them ends the run with no job",
+    { timeout: 300_000 },
+    async () => {
+      // The Gradle wrapper, which scip-java runs, marks the start of the job.
+      const probe = `/tmp/index-run-order-${randomBytes(8).toString("hex")}`
+      const tarball = gradleCheckout("order", [
+        `echo job >> ${probe}`,
+        "exit 1",
+      ])
+      try {
+        // The PUT of the Zoekt object waits 2 s before its answer: no job
+        // starts before the answer.
+        let jobBeforeAnswer: boolean | undefined
+        const server = await startServer({
+          checkout: tarball,
+          zoektPut: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 2_000))
+            jobBeforeAnswer = existsSync(probe)
+            return undefined
+          },
+        })
+        try {
+          const run = await runEntry({ configUrl: server.configUrl })
+          expect(run.code, run.output).toBe(INDEX_SANDBOX_EXIT_CODE.ok)
+          expect(jobBeforeAnswer).toBe(false)
+          expect(readFileSync(probe, "utf8")).toBe("job\n")
+        } finally {
+          await server.stop()
+        }
+        spawnSync("rm", ["-f", probe], { uid: RUNNER_UID, gid: RUNNER_UID })
+
+        // A failed PUT, and a Zoekt object that is already there (412): the
+        // run fails, and no job and no other upload follows.
+        for (const status of [500, 412]) {
+          const failed = await startServer({
+            checkout: tarball,
+            zoektPut: async () => status,
+          })
+          try {
+            const run = await runEntry({ configUrl: failed.configUrl })
+            expect(run.code, run.output).toBe(1)
+            expect(existsSync(probe), String(status)).toBe(false)
+            expect(
+              failed.requests
+                .filter(({ method }) => method === "PUT")
+                .map(({ path }) => path),
+            ).toEqual(["/run/started", "/run/zoekt.tar"])
+          } finally {
+            await failed.stop()
+          }
+        }
+      } finally {
+        spawnSync("kill", ["-9", "-1"], { uid: RUNNER_UID, gid: RUNNER_UID })
+        spawnSync("rm", ["-f", probe], { uid: RUNNER_UID, gid: RUNNER_UID })
+      }
+    },
+  )
+
   it("does not run as root", { timeout: 120_000 }, async () => {
     const server = await startServer()
     try {
@@ -801,45 +889,82 @@ describe("the runner of an index run", () => {
   })
 
   it(
-    "hides the env and the memory of the runner from a process of its uid",
-    { timeout: 60_000 },
+    "hides the env, the memory and the config URL of the runner from a job of the run, and refuses a trace of it",
+    { timeout: 300_000 },
     async () => {
-      const module = fileURLToPath(new URL("./notDumpable.ts", import.meta.url))
-      const read = async (notDumpable: boolean) => {
-        // The runner holds the config URL in its env.
-        const holder = spawn(
-          "bun",
-          [
-            "-e",
-            `${notDumpable ? `(await import(${JSON.stringify(module)})).restrictRunnerProcess();` : ""} console.log("ready"); setTimeout(() => {}, 30_000)`,
-          ],
-          {
-            uid: RUNNER_UID,
-            gid: RUNNER_UID,
-            env: { PATH: process.env.PATH, RUNNER_MARK: "config-url-mark" },
-            stdio: ["ignore", "pipe", "inherit"],
-          },
-        )
-        try {
-          await new Promise<void>((ready) =>
-            holder.stdout.once("data", () => ready()),
-          )
-          // A job: another process of the same uid.
-          return ["environ", "mem"].map(
-            (file) =>
-              spawnSync(
-                "sh",
-                ["-c", `head -c 1 /proc/${holder.pid}/${file} > /dev/null`],
-                { uid: RUNNER_UID, gid: RUNNER_UID },
-              ).status,
-          )
-        } finally {
-          holder.kill("SIGKILL")
-        }
+      // A job of the real runner (the Gradle wrapper of the checkout, which
+      // scip-java runs) looks for the runner among its parents. Then it reads
+      // the /proc files of the runner, and traces it. It does the same to a
+      // process of its own that is dumpable, the control: the probe can read
+      // and trace a process of the same uid that permits it. The environ of
+      // the runner still holds the config URL of its start. The kernel checks
+      // `environ` in read mode, where only "not dumpable" refuses a process
+      // of the same uid. It checks `mem` and a trace in attach mode, where
+      // Yama (if the kernel has it on) also refuses a process that is not a
+      // child: the runner is always a parent of a job.
+      const probe = `/tmp/index-run-probe-${randomBytes(8).toString("hex")}`
+      const bun = spawnSync("sh", ["-c", "command -v bun"], {
+        encoding: "utf8",
+      }).stdout.trim()
+      const trace = [
+        'import { dlopen, FFIType } from "bun:ffi"',
+        'const libc = dlopen("libc.so.6", { ptrace: { args: [FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i64 } })',
+        // The control is a child of the tracer.
+        'const child = process.env.TRACE === "child" ? Bun.spawn(["sleep", "30"]) : undefined',
+        "const pid = child ? child.pid : Number(process.env.TRACE)",
+        // PTRACE_ATTACH: 0 when the kernel permits the trace.
+        "const attached = Number(libc.symbols.ptrace(16, pid, null, null)) === 0",
+        "child?.kill(9)",
+        "process.exit(attached ? 0 : 1)",
+      ].join("; ")
+      const tarball = gradleCheckout("proc-probe", [
+        `P=${probe}`,
+        // The runner: the first parent whose command line names its entry.
+        "pid=$$; R=",
+        'while [ "$pid" -gt 1 ]; do',
+        '  if tr "\\0" " " < /proc/$pid/cmdline | grep -q indexRunChild.ts; then R=$pid; break; fi',
+        "  pid=$(awk '/^PPid:/ { print $2 }' /proc/$pid/status)",
+        "done",
+        'if [ -n "$R" ]; then echo runner=found >> $P; else echo runner=none >> $P; fi',
+        'printf "cmdline=%s\\n" "$(tr "\\0" " " < /proc/$R/cmdline)" >> $P',
+        "probe() {",
+        '  if head -c 1 /proc/$2/environ > /dev/null 2>&1; then echo "$1 environ=read"; else echo "$1 environ=refused"; fi',
+        // The shell opens the file itself (a builtin, no fork): the
+        // control is its child.
+        '  if true 3< /proc/$2/mem 2> /dev/null; then echo "$1 mem=open"; else echo "$1 mem=refused"; fi',
+        `  if TRACE=$3 ${bun} -e '${trace}' 2> /dev/null; then echo "$1 ptrace=attached"; else echo "$1 ptrace=refused"; fi`,
+        "}",
+        "sleep 30 & C=$!",
+        "probe runner $R $R >> $P",
+        "probe control $C child >> $P",
+        "kill $C",
+        "exit 1",
+      ])
+
+      const server = await startServer({ checkout: tarball })
+      try {
+        const run = await runEntry({ configUrl: server.configUrl })
+        expect(run.code, run.output).toBe(INDEX_SANDBOX_EXIT_CODE.ok)
+        const seen = readFileSync(probe, "utf8").trim().split("\n")
+        const cmdline = seen.find((line) => line.startsWith("cmdline="))
+        // The command line of a process is open to each process (the
+        // kernel): the runner's holds no URL.
+        expect(cmdline).toMatch(/indexRunChild\.ts/)
+        expect(cmdline).not.toMatch(/https?:|X-Amz|config\.json/)
+        expect(seen.filter((line) => line !== cmdline)).toEqual([
+          "runner=found",
+          "runner environ=refused",
+          "runner mem=refused",
+          "runner ptrace=refused",
+          "control environ=read",
+          "control mem=open",
+          "control ptrace=attached",
+        ])
+      } finally {
+        await server.stop()
+        spawnSync("kill", ["-9", "-1"], { uid: RUNNER_UID, gid: RUNNER_UID })
+        spawnSync("rm", ["-f", probe], { uid: RUNNER_UID, gid: RUNNER_UID })
       }
-      // The control: a dumpable process gives its env to the same uid.
-      expect((await read(false))[0]).toBe(0)
-      expect(await read(true)).toEqual([1, 1])
     },
   )
 })

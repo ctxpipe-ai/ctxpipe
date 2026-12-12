@@ -100,7 +100,8 @@ export function spawnBrokerStreams(
 /**
  * A Node child with its own stdio, after {@link assertBrokerArgv}: the
  * checkout-sandbox wrapper with its grant and status pipes, its `reap` and
- * `self-test` commands, and the short `flock` that takes the volume lock.
+ * `self-test` commands, the short `flock` that takes the volume lock, and the
+ * `zoekt` load of a shard of an index run.
  */
 export function spawnBrokerChild(
   argv: [string, ...string[]],

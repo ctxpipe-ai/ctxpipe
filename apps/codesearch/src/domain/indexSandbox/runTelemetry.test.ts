@@ -8,7 +8,7 @@ import { initLogger } from "evlog"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
 import type { IndexRunReport } from "./contract.js"
-import { emitRunReport } from "./runTelemetry.js"
+import { emitRunReport, recordTaskStart } from "./runTelemetry.js"
 
 /*
  * The sandbox exports no telemetry (the CTO decision of 2026-12-06): the
@@ -199,5 +199,60 @@ describe("emitRunReport", () => {
         failed: 1,
       }),
     )
+  })
+})
+
+describe("recordTaskStart", () => {
+  // The task times of two real starts of the codesearch image on Managed
+  // Instances (the self-host sandbox account, 2026-12-11), as DescribeTasks
+  // gives them.
+  const at = (time: string) => new Date(`2026-12-11T${time}+11:00`)
+  const starts = {
+    warm: {
+      createdAt: at("20:39:09.059"),
+      pullStartedAt: at("20:39:20.825"),
+      pullStoppedAt: at("20:39:20.995"),
+      startedAt: at("20:39:36.096"),
+    },
+    firstPull: {
+      createdAt: at("20:37:01.554"),
+      pullStartedAt: at("20:37:11.021"),
+      pullStoppedAt: at("20:37:52.863"),
+      startedAt: at("20:38:40.295"),
+    },
+  }
+
+  /** Records the start of `task` under a run span, as the broker does. */
+  function recordUnderRun(task: Parameters<typeof recordTaskStart>[0]) {
+    let start: ReturnType<typeof recordTaskStart>
+    trace.getTracer("test").startActiveSpan("index.sandbox.run", (span) => {
+      start = recordTaskStart(task)
+      span.end()
+    })
+    return { start, attributes: exporter.getFinishedSpans()[0]?.attributes }
+  }
+
+  // ECS names no new instance in DescribeTasks, so "cold" is a pull of 5 s
+  // or more: also the first pull of a new image on an instance that is up.
+  // indexRun.test.ts has the warm start and the new instance.
+  it("gives cold to the first pull of an image on an instance that is up", () => {
+    const { start, attributes } = recordUnderRun(starts.firstPull)
+    expect(start).toEqual({
+      startMs: 98_741,
+      pullMs: 41_842,
+      startKind: "cold",
+    })
+    expect(attributes).toEqual({
+      "index.sandbox.start_ms": 98_741,
+      "index.sandbox.pull_ms": 41_842,
+      "index.sandbox.start_kind": "cold",
+    })
+  })
+
+  it("gives nothing for a task that did not start its runner", () => {
+    const { startedAt: _, ...notStarted } = starts.warm
+    const { start, attributes } = recordUnderRun(notStarted)
+    expect(start).toBeUndefined()
+    expect(attributes).toEqual({})
   })
 })

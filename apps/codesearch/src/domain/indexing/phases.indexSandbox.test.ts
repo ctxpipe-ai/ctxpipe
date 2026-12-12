@@ -152,9 +152,20 @@ function fakeRunner(
       body: "",
     })
     const { report, members } = await outputs(config)
+    // The shards of zoekt-index go to their own object, the SCIP indexes to
+    // the shard tarball (runner.ts).
+    const zoektMembers = members.filter(({ name }) => name.startsWith("zoekt/"))
+    if (zoektMembers.length > 0)
+      await fetch(config.outputs.zoekt.putUrl, {
+        method: "PUT",
+        headers: { "If-None-Match": "*" },
+        body: new Uint8Array(tar(zoektMembers)),
+      })
     await fetch(config.outputs.shards.putUrl, {
       method: "PUT",
-      body: new Uint8Array(tar(members)),
+      body: new Uint8Array(
+        tar(members.filter(({ name }) => !name.startsWith("zoekt/"))),
+      ),
     })
     await fetch(config.outputs.report.putUrl, {
       method: "PUT",

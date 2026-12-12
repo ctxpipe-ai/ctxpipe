@@ -61,7 +61,8 @@ import {
  * same RunTask body as the broker), then sanitized: each id, account,
  * address and name is a placeholder (`recordings/ecs/`, the wire JSON). The
  * exit codes 3 and 4 (2026-12-11) and the stop at the deadline are recorded
- * too. The failure states that a healthy task cannot show are marked where
+ * too, and two exits with 0 on Managed Instances with ISOLATED_SANDBOX
+ * (2026-12-11), for the start of a task. The failure states that a healthy task cannot show are marked where
  * they are made.
  */
 
@@ -103,6 +104,8 @@ type TaskState =
   | "provisioning"
   | "running"
   | "exit0"
+  | "exit0WarmInstance"
+  | "exit0NewInstance"
   | "exit3"
   | "exit1"
   | "exit4"
@@ -183,6 +186,20 @@ const putMarker = (config: IndexRunConfig) =>
     body: "",
   })
 
+/** The PUT of the Zoekt object, as the runner sends it: the shard `data`. */
+const putZoekt = (config: IndexRunConfig, data: Buffer) =>
+  fetch(config.outputs.zoekt.putUrl, {
+    method: "PUT",
+    headers: { "If-None-Match": "*" },
+    body: new Blob([
+      new Uint8Array(tar([{ name: shardTarballEntry.zoekt(0), data }])),
+    ]),
+  }).then((response) => {
+    if (!response.ok && response.status !== 412)
+      throw new Error(`zoekt PUT gave ${response.status}`)
+    return response.status
+  })
+
 /** The runner of the contract: marker, checkout, outputs, exit 0. */
 async function honestRunner(configUrl: string, task: Task): Promise<void> {
   task.state = "running"
@@ -202,14 +219,15 @@ async function honestRunner(configUrl: string, task: Task): Promise<void> {
     .trim()
     .split("\n")
   if (!files.includes("main.go")) throw new Error("no main.go in the tarball")
-  const shards = tar([
-    { name: shardTarballEntry.scip("go"), data: Buffer.from("scip of go") },
-    { name: shardTarballEntry.zoekt(0), data: shard },
-  ])
-  const put = async (url: string, body: BodyInit) => {
-    const response = await fetch(url, { method: "PUT", body })
+  const put = async (url: string, body: BodyInit, headers = {}) => {
+    const response = await fetch(url, { method: "PUT", body, headers })
     if (!response.ok) throw new Error(`PUT gave ${response.status}`)
   }
+  // The shards of zoekt-index first, through their single-use URL.
+  await putZoekt(config, shard)
+  const shards = tar([
+    { name: shardTarballEntry.scip("go"), data: Buffer.from("scip of go") },
+  ])
   await put(config.outputs.shards.putUrl, new Blob([new Uint8Array(shards)]))
   await put(config.outputs.report.putUrl, JSON.stringify(report(config.runId)))
   task.state = "exit0"
@@ -296,6 +314,11 @@ beforeAll(async () => {
     // hour from now, after the deadline of each run of these tests.
     exitLate: late(exit0),
     exit4Late: late(exit4),
+    // Recorded on Managed Instances with ISOLATED_SANDBOX (2026-12-11, the
+    // codesearch image): a start on an instance that had the image, and a
+    // start on a new instance.
+    exit0WarmInstance: await recording("describetasks-exit0-warm-instance"),
+    exit0NewInstance: await recording("describetasks-exit0-new-instance"),
   }
 })
 
@@ -359,10 +382,24 @@ describe("runIndexSandbox", () => {
     const result = await run()
     const finished = spans.getFinishedSpans()
     const runSpan = finished.find((span) => span.name === "index.sandbox.run")
+    // The start of the task, from the recorded task times (a Fargate task
+    // with a pull of 0.9 s, so warm).
     expect(runSpan?.attributes).toEqual({
       "index.sandbox.run_id": result.runId,
       "index.sandbox.outcome": "done",
+      "index.sandbox.start_ms": 19_096,
+      "index.sandbox.pull_ms": 877,
+      "index.sandbox.start_kind": "warm",
     })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        step: "codesearch.index.sandbox.report",
+        runId: result.runId,
+        startMs: 19_096,
+        pullMs: 877,
+        startKind: "warm",
+      }),
+    )
     const steps = finished.filter(
       (span) =>
         span.parentSpanContext?.spanId === runSpan?.spanContext().spanId,
@@ -378,6 +415,45 @@ describe("runIndexSandbox", () => {
       ],
       ["zoekt.index", { "zoekt.outcome": "indexed", "zoekt.duration_ms": 5 }],
     ])
+  })
+
+  // ECS names no new instance in DescribeTasks, so the pull time decides:
+  // the image was on the instance, or the instance is new.
+  it.each([
+    ["exit0WarmInstance", 27_037, 170, "warm"],
+    ["exit0NewInstance", 126_139, 50_076, "cold"],
+  ] as const)(
+    "names the start of a Managed Instances task (%s) from its pull time",
+    async (state, startMs, pullMs, startKind) => {
+      runner = async (configUrl, runTask) => {
+        await honestRunner(configUrl, runTask)
+        runTask.state = state
+      }
+      expect((await run()).status).toBe("done")
+      const runSpan = spans
+        .getFinishedSpans()
+        .find((span) => span.name === "index.sandbox.run")
+      expect(runSpan?.attributes).toMatchObject({
+        "index.sandbox.start_ms": startMs,
+        "index.sandbox.pull_ms": pullMs,
+        "index.sandbox.start_kind": startKind,
+      })
+    },
+  )
+
+  it("gives the start also to a run that fails after its task started", async () => {
+    runner = async (configUrl, runTask) => {
+      await honestRunner(configUrl, runTask)
+      runTask.state = "exit1"
+    }
+    await expect(run()).rejects.toThrow(IndexRunFailedError)
+    const runSpan = spans
+      .getFinishedSpans()
+      .find((span) => span.name === "index.sandbox.run")
+    expect(runSpan?.attributes).toMatchObject({
+      "index.sandbox.outcome": "failed",
+      "index.sandbox.start_kind": "warm",
+    })
   })
 
   it("starts the task with only the config URL, and no role override", async () => {
@@ -438,11 +514,12 @@ describe("runIndexSandbox", () => {
     const urls = [
       config.tarball.getUrl,
       config.startMarker.putUrl,
+      config.outputs.zoekt.putUrl,
       config.outputs.shards.putUrl,
       config.outputs.report.putUrl,
     ]
     const paths = urls.map((url) => new URL(url).pathname)
-    expect(new Set(paths).size).toBe(4)
+    expect(new Set(paths).size).toBe(5)
     for (const path of paths)
       expect(path).toMatch(
         new RegExp(`^/${s3Server.bucket}/${result.runId}/[a-z.]+$`),
@@ -482,6 +559,53 @@ describe("runIndexSandbox", () => {
     await expect(run()).rejects.toBeInstanceOf(IndexRunFailedError)
     expect(withoutHeader).toBe(403)
     expect(second).toBe(412)
+  })
+
+  it("installs the shards of the first PUT of the Zoekt object: a second PUT with the runner's URL gives 412", async () => {
+    let withoutHeader: number | undefined
+    let second: number | undefined
+    const other = await zoektShard(join(root, "shard-later"), zoekt, {
+      "later.go": "package later\n",
+    })
+    runner = async (configUrl, task) => {
+      const config = await getConfig(configUrl)
+      withoutHeader = (
+        await fetch(config.outputs.zoekt.putUrl, { method: "PUT", body: "" })
+      ).status
+      await honestRunner(configUrl, task)
+      // A job with root in the VM holds the URL after the runner's PUT.
+      second = await putZoekt(config, other)
+    }
+    const result = await run()
+    expect(withoutHeader).toBe(403)
+    expect(second).toBe(412)
+    if (result.status !== "done") throw new Error("the run did not end")
+    expect(result.files.zoektShards).toHaveLength(1)
+    expect(await readFile(result.files.zoektShards[0] ?? "")).toEqual(shard)
+  })
+
+  it("refuses a report that names an empty Zoekt object an index", async () => {
+    runner = async (configUrl, task) => {
+      const config = await getConfig(configUrl)
+      await putMarker(config)
+      // zoekt-index gave no shards; the report comes after the jobs.
+      await fetch(config.outputs.zoekt.putUrl, {
+        method: "PUT",
+        headers: { "If-None-Match": "*" },
+        body: new Blob([new Uint8Array(tar([]))]),
+      })
+      await fetch(config.outputs.shards.putUrl, {
+        method: "PUT",
+        body: new Blob([new Uint8Array(tar([]))]),
+      })
+      await fetch(config.outputs.report.putUrl, {
+        method: "PUT",
+        body: JSON.stringify(report(config.runId)),
+      })
+      task.state = "exit0"
+    }
+    await expect(run()).rejects.toMatchObject({ code: "zoekt_shard" })
+    expect(await s3Server.keys()).toEqual([])
   })
 
   it("on a taken start marker, fails the run, raises the alarm, and reads no output", async () => {
@@ -579,6 +703,7 @@ describe("runIndexSandbox", () => {
     runner = async (configUrl, task) => {
       const config = await getConfig(configUrl)
       await putMarker(config)
+      await putZoekt(config, shard)
       await fetch(config.outputs.shards.putUrl, {
         method: "PUT",
         body: new Blob([
@@ -603,6 +728,16 @@ describe("runIndexSandbox", () => {
     }
     const result = await run({ runMs: 300 })
     expect(result.status).toBe("timeout")
+    // The runner had started: the run keeps the start of its task.
+    expect(
+      spans.getFinishedSpans().find((span) => span.name === "index.sandbox.run")
+        ?.attributes,
+    ).toMatchObject({
+      "index.sandbox.outcome": "timeout",
+      "index.sandbox.start_ms": 12_036,
+      "index.sandbox.pull_ms": 965,
+      "index.sandbox.start_kind": "warm",
+    })
     expect(stopTaskBodies).toEqual([
       expect.objectContaining({
         cluster: "index-runs",
