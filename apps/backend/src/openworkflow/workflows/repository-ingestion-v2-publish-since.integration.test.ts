@@ -1,8 +1,11 @@
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
+import { sql } from "drizzle-orm"
 import { beforeEach, describe, expect, it } from "vitest"
 
+import { getSystemDb } from "../../db/client.js"
+import { INGESTION_SHARD_WORKFLOW_NAME } from "../../domain/ingestion/ingestion-run.js"
 import { readIngestSkillBundle } from "../../domain/ingestion/skill-bundle.js"
 import {
   bundleDir,
@@ -17,6 +20,8 @@ import {
   spanExporter,
   startRun,
 } from "../../test/ingestion-v2-publish.js"
+import { openWorkflowNamespaceId } from "../namespace.js"
+import type { IngestionShardInput } from "./ingestion-shard.js"
 import type { IngestionV2Output } from "./repository-ingestion-v2.js"
 
 // Ingestion v2 publish: a push run skips the steps whose input did not
@@ -78,7 +83,36 @@ describe("ingestion v2 publish: the base of a push run", () => {
                 s.name === "ingestion.run" &&
                 s.attributes["ctxpipe.ingest.run.id"] === handle.workflowRun.id,
             )
-          return { steps, result, attributes: span?.attributes ?? {} }
+          return {
+            id: handle.workflowRun.id,
+            steps,
+            result,
+            attributes: span?.attributes ?? {},
+          }
+        }
+        /**
+         * The roots with the `unchanged` mark in the input of the
+         * repository child of run `runId`: `find-stores.mjs` reads them
+         * (CTX-2109).
+         */
+        const repositoryMarks = async (runId: string) => {
+          const children = await getSystemDb().execute<{
+            input: IngestionShardInput
+          }>(sql`
+            select input from openworkflow.workflow_runs
+            where namespace_id = ${openWorkflowNamespaceId()}
+              and workflow_name = ${INGESTION_SHARD_WORKFLOW_NAME}
+              and input->>'runId' = ${runId}
+              and input->>'mode' = 'repository'
+          `)
+          expect(children.rows.length).toBeGreaterThan(0)
+          return [
+            ...new Set(
+              children.rows.flatMap((row) =>
+                row.input.roots.flatMap((r) => (r.unchanged ? [r.path] : [])),
+              ),
+            ),
+          ].sort()
         }
         const ran = (steps: string[], skill: string, root: string) =>
           steps.filter((s) => s.startsWith(root) && s.endsWith(`:${skill}`))
@@ -121,6 +155,25 @@ describe("ingestion v2 publish: the base of a push run", () => {
         expect(ran(second.steps, "classify-kind", BILLING)).toBe(0)
         expect(ran(second.steps, "dependencies", BILLING)).toBe(0)
         expect(ran(second.steps, "instruction-areas", REPOSITORY)).toBe(0)
+        expect(await repositoryMarks(second.id)).toContain("packages/billing")
+        expect(await repositoryMarks(second.id)).not.toContain(
+          "packages/orders",
+        )
+
+        // `datasources-infra` failed in the base run: the repository child
+        // gets no `unchanged` mark, so each root with store evidence waits
+        // again. The root steps of an unchanged root still skip (CTX-2109).
+        await getSystemDb().execute(sql`
+          update openworkflow.workflow_runs
+          set output = jsonb_set(output, '{workspaces}', (
+            select jsonb_agg(jsonb_set(
+              w, '{current,partialSkills}', '["datasources-infra"]'::jsonb
+            ))
+            from jsonb_array_elements(output->'workspaces') w
+          ))
+          where namespace_id = ${openWorkflowNamespaceId()}
+            and id = ${second.id}
+        `)
 
         // A push that changes a practice document of the billing root.
         const rules = commitSource(sinceName, {
@@ -136,6 +189,7 @@ describe("ingestion v2 publish: the base of a push run", () => {
         expect(ran(third.steps, "classify-kind", BILLING)).toBe(2)
         expect(ran(third.steps, "dependencies", BILLING)).toBe(2)
         expect(ran(third.steps, "instruction-areas", REPOSITORY)).toBe(2)
+        expect(await repositoryMarks(third.id)).toEqual([])
 
         // A push at the same SHA changes nothing: only the repository-wide
         // `dependencies` step runs, which reads no single root.
