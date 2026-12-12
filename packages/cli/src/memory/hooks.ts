@@ -700,12 +700,18 @@ export function buildMemoryHookOperations({
         }),
         // Claude Code loads .claude/rules every session, whether it reads
         // CLAUDE.md or falls back to AGENTS.md; never create CLAUDE.md, which
-        // would switch that fallback off.
+        // would switch that fallback off. The user rule imports the one copy
+        // of the user instructions: Claude Code loads the import of a user
+        // memory file at launch, with no tool call and no approval dialog
+        // (https://code.claude.com/docs/en/memory).
         {
           type: "write-text",
           path: rulePath,
           description: `install Claude Code memory rule at ${relativePath(rulePath, ctx.cwd)}`,
-          content: () => memoryRulePointer(memoryRulePath(s)),
+          content: () =>
+            s === "repo"
+              ? memoryRulePointer(MEMORY_RULE_PATH)
+              : `# Local memory (\`.ai/memory\`)\n\n@${memoryRulePath("user")}\n`,
         },
         ...(s === "repo"
           ? buildHostSkillOperations(join(claudeRoot, "skills"), ctx)
