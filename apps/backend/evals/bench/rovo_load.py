@@ -956,7 +956,7 @@ def probe(state, store, env, url, page_id, issue_key):
     # Another shape gives no site: the check fails closed.
     try:
         state.data["tokenSites"] = [] if error else sorted(str(resource["cloudId"]) for resource in json.loads(text)["data"]["resources"])
-    except (ValueError, TypeError, AttributeError, KeyError):
+    except (ValueError, TypeError, KeyError):
         state.data["tokenSites"] = []
     bench_site = state.data["tokenSites"] == [cloud_id]
     print(f"the token reaches the bench site alone: {'yes' if bench_site else 'NO'} ({len(state.data['tokenSites'])} sites)")
@@ -983,8 +983,8 @@ def probe(state, store, env, url, page_id, issue_key):
     cloud_page = state.data.get("pages", {}).get(page_id, "")
     checks = {
         f"page {page['title']!r}": (page["title"], lambda text: bool(cloud_page) and re.search(rf"\b{cloud_page}\b", text) is not None),
-        # Rovo search orders the Jira hits by recency: an older issue is not
-        # in the first 30 hits of its summary. Its key proves that the index
+        # Rovo search orders the Jira hits by recency: an older issue can be
+        # missing from the first 30 hits of its summary. Its key proves that the index
         # holds it, by a result that links it (not an echo of the query).
         f"issue {issue_key}": (issue_key, lambda text: re.search(rf"/browse/{issue_key}\b", text) is not None),
     }

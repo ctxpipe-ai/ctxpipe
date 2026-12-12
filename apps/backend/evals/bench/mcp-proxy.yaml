@@ -162,10 +162,13 @@ configs:
 
 
       def bench_only(value, site_list=False):
-          """`value` without each list item that names another site; with `site_list` (the answer of the sites of the token), also without each site whose cloud id (or `id`) is not the bench site.
+          """`value` without each list item that names another site.
 
-          The site rule applies to the items of the first list only, not to
-          the lists in a site (for example its `products`).
+          With `site_list` (the answer of the sites of the token), the items
+          of the first list also lose each site whose cloud id is not the
+          bench site. The rule does not apply to the lists in a site, for
+          example its `products`. It also reads an `id`: a second layer if
+          the server changes its shape.
           """
           if isinstance(value, list):
               return [bench_only(v) for v in value if not names_other_site(json.dumps(v)) and not (site_list and isinstance(v, dict) and v.get("cloudId", v.get("id")) not in (None, SITE_ID))]
