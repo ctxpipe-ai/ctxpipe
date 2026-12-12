@@ -3,7 +3,8 @@
 Each source goes to `<root>/raw/<source>/` in its own vendor shape, current
 state, with no freeze. Only the freeze step (`flink_freeze.py`) and the task
 miner read `raw/`. Each step resumes: a page or a message that is on disk is
-not fetched again.
+not fetched again. The GitHub steps take any owner: `org.py` pulls the org of
+a user with them.
 
   python flink_pull.py --root ~/.cache/ctxpipe-bench/flink STEP
 
@@ -30,6 +31,7 @@ from pathlib import Path
 USER_AGENT = "ctxpipe-orgbench-mirror/0.1 (benchmark research; public data)"
 SINCE = "2025-03-15"
 JIRA = "https://issues.apache.org/jira"
+OWNER = "apache"
 CONFLUENCE = "https://cwiki.apache.org/confluence"
 PONY = "https://lists.apache.org"
 REPOS = [
@@ -298,29 +300,48 @@ def graphql(token, query, variables):
     return result["data"]
 
 
-def pull_github(raw):
-    """The pull requests (and the GitHub issues, where a repository has them) created since SINCE, as GraphQL pages."""
-    token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
-    for name in REPOS:
+def gh_token():
+    return subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
+
+
+class Pages:
+    """The stop of a paging loop over GitHub: an error on a cursor that the list sent before, and on more pages than any list has."""
+
+    def __init__(self, name):
+        self.name, self.seen = name, set()
+
+    def next(self, cursor):
+        """Check the cursor of the next page. Each page counts, also one from disk."""
+        if cursor is None or cursor in self.seen or len(self.seen) >= 5000:
+            raise RuntimeError(f"{self.name}: the list does not end (cursor {cursor} after {len(self.seen) + 1} pages)")
+        self.seen.add(cursor)
+        return cursor
+
+
+def pull_github(raw, owner=OWNER, repos=REPOS, since=SINCE):
+    """The pull requests (and the GitHub issues, where a repository has them) created since `since`, as GraphQL pages."""
+    token = gh_token()
+    for name in repos:
         for kind, query in (("pulls", PR_QUERY), ("issues", ISSUE_QUERY)):
-            out = raw / "github" / "apache" / name / kind
+            out = raw / "github" / owner / name / kind
             done = out / "done.json"
-            if done.exists():
+            # A pull with an earlier `since` continues after the pages on disk.
+            if done.exists() and json.loads(done.read_text()).get("since", since) <= since:
                 continue
-            after, index = None, 0
+            after, index, pages = None, 0, Pages(f"github {name} {kind}")
             while True:
                 page_file = out / f"{index:05d}.json"
                 if page_file.exists():
                     page = json.loads(page_file.read_text())
                 else:
-                    page = graphql(token, query, {"owner": "apache", "name": name, "after": after})["repository"][("pullRequests" if kind == "pulls" else "issues")]
+                    page = graphql(token, query, {"owner": owner, "name": name, "after": after})["repository"][("pullRequests" if kind == "pulls" else "issues")]
                     write(page_file, page)
                 nodes = page["nodes"]
                 print(f"github {name} {kind} page {index}: {len(nodes)} (oldest {nodes[-1]['createdAt'] if nodes else '-'})", file=sys.stderr)
-                if not page["pageInfo"]["hasNextPage"] or not nodes or nodes[-1]["createdAt"][:10] < SINCE:
+                if not page["pageInfo"]["hasNextPage"] or not nodes or nodes[-1]["createdAt"][:10] < since:
                     break
-                after, index = page["pageInfo"]["endCursor"], index + 1
-            write(done, {"pages": index + 1})
+                after, index = pages.next(page["pageInfo"]["endCursor"]), index + 1
+            write(done, {"pages": index + 1, "since": since})
 
 
 PULL_EVENTS = "LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, CLOSED_EVENT, REOPENED_EVENT, PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT"
@@ -344,14 +365,14 @@ EVENT_FIELDS = ISSUE_EVENT_FIELDS + """
 """
 
 
-def github_nodes(raw):
+def github_nodes(raw, owner=OWNER, since=SINCE):
     """Each pull request and issue of the GraphQL pages that was created since
-    SINCE. The last page of a list also holds older items: they are left out."""
-    for folder in sorted((raw / "github" / "apache").glob("*")):
+    `since`. The last page of a list also holds older items: they are left out."""
+    for folder in sorted((raw / "github" / owner).glob("*")):
         for kind in ("pulls", "issues"):
             for page in sorted((folder / kind).glob("[0-9]*.json")):
                 for node in json.loads(page.read_text())["nodes"]:
-                    if node["createdAt"][:10] >= SINCE:
+                    if node["createdAt"][:10] >= since:
                         yield folder.name, kind, node
 
 
@@ -370,29 +391,32 @@ def truncated(node):
 
 def rest_list(token, path):
     """Each page of a GitHub REST list."""
-    items, page = [], 1
+    items, page, pages = [], 1, Pages(path)
     while True:
         batch = get_json(f"https://api.github.com{path}{'&' if '?' in path else '?'}per_page=100&page={page}", headers={"Authorization": f"bearer {token}", "Accept": "application/vnd.github+json"}, pace=0.3)
         items.extend(batch)
         if len(batch) < 100:
             return items
+        # A page that comes again has the same last item.
+        # Each comment and review has an id; a file of a pull request has a name.
+        pages.next(batch[-1].get("id") or batch[-1]["filename"])
         page += 1
 
 
-def pull_github_extra(raw, snapshot_t):
+def pull_github_extra(raw, snapshot_t, owner=OWNER, since=SINCE):
     """For each item made before T: the full REST lists when GraphQL cut one, and the timeline events after T when it changed after T."""
-    token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
+    token = gh_token()
     changed = []
-    for repo, kind, node in github_nodes(raw):
+    for repo, kind, node in github_nodes(raw, owner, since):
         if node["createdAt"] > snapshot_t:
             continue
-        base = raw / "github" / "apache" / repo
+        base = raw / "github" / owner / repo
         if truncated(node) and not (base / "extra" / f"{node['number']}.json").exists():
-            extra = {"comments": rest_list(token, f"/repos/apache/{repo}/issues/{node['number']}/comments")}
+            extra = {"comments": rest_list(token, f"/repos/{owner}/{repo}/issues/{node['number']}/comments")}
             if kind == "pulls":
-                extra["reviews"] = rest_list(token, f"/repos/apache/{repo}/pulls/{node['number']}/reviews")
-                extra["review_comments"] = rest_list(token, f"/repos/apache/{repo}/pulls/{node['number']}/comments")
-                extra["files"] = rest_list(token, f"/repos/apache/{repo}/pulls/{node['number']}/files")
+                extra["reviews"] = rest_list(token, f"/repos/{owner}/{repo}/pulls/{node['number']}/reviews")
+                extra["review_comments"] = rest_list(token, f"/repos/{owner}/{repo}/pulls/{node['number']}/comments")
+                extra["files"] = rest_list(token, f"/repos/{owner}/{repo}/pulls/{node['number']}/files")
             write(base / "extra" / f"{node['number']}.json", extra)
             print(f"github extra {repo}#{node['number']}", file=sys.stderr)
         if node["updatedAt"] > snapshot_t and not (base / "timeline" / f"{node['number']}.json").exists():
@@ -403,12 +427,13 @@ def pull_github_extra(raw, snapshot_t):
         data = graphql(token, query, {"ids": [node["id"] for _, _, node in batch]})
         for (repo, kind, node), timeline in zip(batch, data["nodes"]):
             # More than 100 events after T: the next pages of the same list.
+            pages = Pages(f"the timeline of {node['url']}")
             while timeline["after"]["pageInfo"]["hasNextPage"]:
                 more = "query($id: ID!, $after: String) { node(id: $id) { ... on %s { after: timelineItems(since: \"%s\", first: 100, after: $after, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } } } }" % ("PullRequest" if kind == "pulls" else "Issue", snapshot_t, PULL_EVENTS if kind == "pulls" else ISSUE_EVENTS, EVENT_FIELDS if kind == "pulls" else ISSUE_EVENT_FIELDS)
-                after = graphql(token, more, {"id": node["id"], "after": timeline["after"]["pageInfo"]["endCursor"]})["node"]["after"]
+                after = graphql(token, more, {"id": node["id"], "after": pages.next(timeline["after"]["pageInfo"]["endCursor"])})["node"]["after"]
                 timeline["after"]["nodes"].extend(after["nodes"])
                 timeline["after"]["pageInfo"] = after["pageInfo"]
-            write(raw / "github" / "apache" / repo / "timeline" / f"{node['number']}.json", timeline)
+            write(raw / "github" / owner / repo / "timeline" / f"{node['number']}.json", timeline)
         print(f"github timeline {start + len(batch)}/{len(changed)}", file=sys.stderr)
 
 

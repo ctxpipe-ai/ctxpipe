@@ -153,6 +153,26 @@ describe("the model gateway of an OrgBench run", () => {
     })
   })
 
+  it("never goes over a strict budget, also when the model host misses the cache", async () => {
+    const spend = await withGateway(
+      [
+        { input_tokens: 10, cache_creation_input_tokens: 200_000 },
+        { input_tokens: 10, cache_creation_input_tokens: 190_000 },
+      ],
+      async (send) => {
+        expect(await send(200_000)).toBe(200)
+        // At the cache-read price, this request would cost $0.08. A cache
+        // miss would cost $0.56, more than the $0.50 that is left.
+        expect(await send(220_000)).toBe(402)
+        // This one fits, also with a cache miss.
+        expect(await send(190_000)).toBe(200)
+      },
+      { GATEWAY_STRICT: "1" },
+    )
+    expect(spend.usd).toBeCloseTo(0.975, 3)
+    expect(spend.refused).toBe(1)
+  })
+
   it("sends a direct Anthropic key as x-api-key with no provider route, and keeps the cap", async () => {
     const spend = await withGateway(
       [{ input_tokens: 490_000, output_tokens: 10 }],

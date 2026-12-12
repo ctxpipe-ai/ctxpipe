@@ -54,6 +54,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import corpus
+import host_relay
 import rovo_load
 import tiers
 from analyze import KEPT, NO_TOOL_SEARCH, analyze, build_of, write_report
@@ -209,6 +210,13 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         # (store-tools.yaml): the agent reaches no real host of the org.
         environment["extra_docker_compose"].append(str(BENCH / "store-tools.yaml"))
         hosts += ["github-snapshot", "lists-snapshot"]
+        github = {
+            "name": "github",
+            "transport": "streamable-http",
+            "url": "http://github-snapshot:8082/",
+            # The server takes a token of each request; the twin needs none, so this one is not a credential.
+            "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
+        }
         atlassian = {"name": "atlassian", "transport": "streamable-http", "url": "http://atlassian-snapshot:8083/mcp"}
         if arm.get("rovo"):
             # The arm tools-rovo: Jira and Confluence are the Cloud site of the
@@ -219,18 +227,13 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
             environment["extra_docker_compose"] += [str(BENCH / "mcp-proxy.yaml"), str(BENCH / "rovo-tools.yaml")]
             hosts.append("ctxpipe-mcp-proxy")
             atlassian["url"] = "http://ctxpipe-mcp-proxy/mcp"
-        else:
+        elif has_atlassian(twin):
             hosts.append("atlassian-snapshot")
-        agent["mcp_servers"] = [
-            {
-                "name": "github",
-                "transport": "streamable-http",
-                "url": "http://github-snapshot:8082/",
-                # The server takes a token of each request; the twin needs none, so this one is not a credential.
-                "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
-            },
-            atlassian,
-        ]
+        else:
+            # An org with GitHub only: a server with no data would be noise for the baseline.
+            environment["extra_docker_compose"].append(str(BENCH / "rovo-tools.yaml"))
+            atlassian = None
+        agent["mcp_servers"] = [github, *([atlassian] if atlassian else [])]
     elif arm.get("sourceTools"):
         # The GitHub MCP server and the Zulip API of the source twin
         # (source-tools.yaml): the twin serves the snapshot, so the agent
@@ -257,6 +260,12 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         "tasks": [{"path": str(task_dir)}],
         "extra_instructions": instructions,
     }
+
+
+def has_atlassian(twin):
+    """The store of the twin has Jira issues or Confluence pages."""
+    store = Path(twin["store"]).expanduser()
+    return (store / "jira").is_dir() or (store / "confluence").is_dir()
 
 
 # The token that the GitHub MCP server needs in each request, and that the
@@ -473,6 +482,7 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
+STOPPED = "the smaller cap of the run (--run-total-usd) stopped it"
 UNREAD = "BYOK: a generation record of OpenRouter was not read yet"
 
 
@@ -567,6 +577,14 @@ def stopped_cost(gateway_dir, config, run_cap):
     return min(reserve, reserve - cap + spend["usd"])
 
 
+def folder_spent(out, config, runs, run_cap=None):
+    """The spend of a run folder: its records, and the runs that have none because an invocation stopped."""
+    recorded = {r["runId"] for r in runs}
+    return sum(run_cost(r) for r in runs if not r.get("cached")) + sum(
+        stopped_cost(path.parent, config, run_cap) for path in (out / "gateway").glob("*/reserve.txt") if path.parent.name not in recorded
+    )
+
+
 def interleaved(arms, index):
     """The arms of the task at `index`: the CTX arms of a generation take turns to run first, so no build always runs first."""
     ctx = [a for a in arms if a.startswith("ctx:")]
@@ -643,6 +661,7 @@ def main():
     parser.add_argument("--repos", type=int, help="scale sweep, B1+ only: the count of repositories of the corpus (5, 50, 200)")
     parser.add_argument("--cap-usd", type=float, help="the spend cap of the invocation (default: the cap of the tier, else 2; never above the cap of the tier)")
     parser.add_argument("--run-cap-usd", type=float, help="the cap of each run in the model gateway (default: the tier, else the model; never above it)")
+    parser.add_argument("--run-total-usd", type=float, help="the most that one run costs with its server calls and its judges, in place of the sum of their caps: more runs fit in a small --cap-usd. A run that it stops runs again with the full caps")
     parser.add_argument("--server-reserve-usd", type=float, help="the reserve of the server calls of each CTX run (default: the tier, else the arm; never above it)")
     parser.add_argument("--models", help="comma-separated models of arms.json (default: the tier, else haiku)")
     parser.add_argument("--arms", help="comma-separated arms (default: the tier, else tools,b1plus,ctx,oracle)")
@@ -661,11 +680,11 @@ def main():
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
-    args.tasks_dir = args.tasks_dir or BENCH.parent / "tasks" / args.twin
     config = json.loads((BENCH / "arms.json").read_text())
+    args.tasks_dir = args.tasks_dir or (BENCH.parent / "tasks" / args.twin if args.twin in config["twins"] else corpus.ORGS / args.twin / "tasks")
     tier_config = tiers.load()
     tier = tier_config["tiers"][args.tier] if args.tier else None
-    twin = config["twins"][args.twin]
+    twin = corpus.load_twin(args.twin)
     models = (args.models or ",".join(tier["models"] if tier else ["haiku"])).split(",")
     arms = (args.arms or ",".join(tier["arms"] if tier else ["tools", "b1plus", "ctx", "oracle"])).split(",")
     trials = args.trials or (tier["trials"] if tier else 1)
@@ -749,12 +768,13 @@ def main():
         runs_path.write_text("".join(json.dumps(r) + "\n" for r in runs))
     # An infrastructure error (a model API error, a harness crash) runs
     # again, and so does a run that the MCP server refused (at the next
-    # invocation). Each other result counts, also an error of the own service.
-    done = {run_key(r) for r in runs if r["errorClass"] not in ("infra", "refused")}
-    recorded = {r["runId"] for r in runs}
-    spent = sum(run_cost(r) for r in runs if not r.get("cached")) + sum(
-        stopped_cost(path.parent, config, run_cap) for path in (args.out / "gateway").glob("*/reserve.txt") if path.parent.name not in recorded
-    )
+    # invocation), and a run that no report counts (for example with a missing
+    # span). A run that only waits for its BYOK record does not run again.
+    # Each other result counts, also an error of the own service.
+    done = {run_key(r) for r in runs if r["errorClass"] not in ("infra", "refused") and (r["valid"] or (r.get("byok") or {}).get("unread"))}
+    # A run that --run-total-usd stopped runs again with its full caps.
+    stopped = {run_key(r) for r in runs if STOPPED in r["invalidReasons"]}
+    spent = folder_spent(args.out, config, runs, run_cap)
     # A run that did not use the BYOK key stopped its batch: the folder cannot go on.
     if failed := [r["runId"] for r in runs if (r.get("byok") or {}).get("notByok")]:
         raise SystemExit(f"{len(failed)} runs of {args.out} did not use the Anthropic BYOK key (for example {failed[0]}): start a new run folder after the fix")
@@ -772,6 +792,19 @@ def main():
             runs.append(run)
             with runs_path.open("a") as f:
                 f.write(json.dumps(run) + "\n")
+
+    def server_part(arm):
+        """The reserve of the server calls of a run.
+
+        The calls of a CTX run (a query embedding and Jev for each search)
+        have no dollar cap: the MCP proxy limits only their count. Thus the
+        arm reserves an estimate of their cost (RUNNER.md).
+        """
+        return server_reserve if arm["mcp"] and server_reserve is not None else arm["serverReserveUsd"]
+
+    def full_reserve(model, arm, task):
+        """The caps of the parts of a run: the agent (the model gateway stops it there), the server calls and the judge panel."""
+        return model["runCapUsd"] + server_part(arm) + (PANEL_CAP_USD if task in panel_tasks else 0)
 
     def stop_at_cap(reserve):
         state["stop"] = f"stop: ${state['spent']:.3f} spent, the next run can cost ${reserve:.2f}, cap ${cap_usd}"
@@ -864,6 +897,7 @@ def main():
         model_name, model, arm_name, task, trial, cached, cache_path = job
         endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
         task_dir = args.tasks_dir / task
+        server = server_part(arm)
         files = corpus_dir() if arm["mountCorpus"] or arm.get("mountRepos") or arm["goldContext"] or arm.get("sourceTools") else None
         run = None
         for attempt in range(1, 4):
@@ -876,7 +910,7 @@ def main():
             config_path.parent.mkdir(exist_ok=True)
             config_path.write_text(json.dumps(job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, files), indent=2))
             (args.out / "gateway" / run_id).mkdir(parents=True)
-            (args.out / "gateway" / run_id / "reserve.txt").write_text(str(reserve))
+            (args.out / "gateway" / run_id / "reserve.txt").write_text(str(full_reserve(model, arm, task)))
             # The cap of the run in the gateway: the cost of a stopped run reads it, not the cap of a later invocation.
             (args.out / "gateway" / run_id / "cap.txt").write_text(str(model["runCapUsd"]))
             snapshot = {}
@@ -890,10 +924,15 @@ def main():
             print(f"run {run_id}", flush=True)
             # Agents at a time write their Harbor output to a log of each run.
             (args.out / "logs").mkdir(exist_ok=True)
-            with (args.out / "logs" / f"{run_id}.log").open("w") as log:
+            env = harbor_env(args, config, twin, arm, model, run_id, endpoint, files, key)
+            if args.run_total_usd is not None:
+                # The gateway counts each request at its worst price, so the agent never passes its part.
+                # The judges get what the agent left (record_run).
+                env.update(MODEL_GATEWAY_BUDGET_USD=f"{min(model['runCapUsd'], reserve - server):.4f}", MODEL_GATEWAY_STRICT="1")
+            with (args.out / "logs" / f"{run_id}.log").open("w") as log, host_relay.relay(env.get("MCP_PROXY_UPSTREAM"), args.out / "mcp" / run_id):
                 subprocess.run(
                     [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes", "--no-delete"],
-                    check=False, env=harbor_env(args, config, twin, arm, model, run_id, endpoint, files, key),
+                    check=False, env=env,
                     stdout=log if concurrency > 1 else None, stderr=subprocess.STDOUT if concurrency > 1 else None,
                 )
             ended = time.time()
@@ -904,6 +943,7 @@ def main():
                 attempt=attempt, repos=repos, cap_usd=model["runCapUsd"], mcp=arm["mcp"], sources=arm.get("sourceTools", False),
                 started=started, ended=ended, telemetry_env=endpoint["telemetry"] if endpoint else args.telemetry_env,
                 task_dir=task_dir, snapshot=snapshot, rovo=args.rovo["site"] if arm.get("rovo") else None,
+                panel_and_agent_usd=None if args.run_total_usd is None else reserve - server,
             )
             # Each Claude generation of the run must use the Anthropic key of
             # the account (BYOK). The judge panel checks its own calls, and
@@ -920,6 +960,10 @@ def main():
                 # No record yet: the run counts when the next invocation reads it (`reread`).
                 run["valid"] = False
                 run["invalidReasons"].append(UNREAD)
+            stopped_by_total = reserve < full_reserve(model, arm, task) and not not_byok and (run["gatewayRefused"] or (run["panel"] or {}).get("error"))
+            if stopped_by_total:
+                run["valid"] = False
+                run["invalidReasons"].append(STOPPED)
             if base == "b1plus" and task in sentinel:
                 run["sentinel"] = True
                 run["cachedScore"] = cached["score"] if cached else None
@@ -945,6 +989,9 @@ def main():
             # A tier with aggregate results only prints no score of a task.
             result = "" if aggregate_only else f": score {run['score']} error {run['error']} ({run['errorClass']}) valid {run['valid']}"
             print(f"done {run_id}{result} cost ${cost:.4f} spent ${spent_now:.4f}", flush=True)
+            if stopped_by_total:
+                reserve = full_reserve(model, arm, task)
+                continue
             if not_byok or run["errorClass"] != "infra":
                 break
             with lock:
@@ -987,7 +1034,8 @@ def main():
         with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
             futures = []
             for model_name, model, arm_name, task, trial in jobs():
-                if run_key({"model": model_name, "arm": arm_name, "task": task, "trial": trial, "repos": repos}) in done:
+                key = run_key({"model": model_name, "arm": arm_name, "task": task, "trial": trial, "repos": repos})
+                if key in done:
                     continue
                 base = arm_name.split(":")[0]
                 arm = config["arms"][base]
@@ -1006,16 +1054,9 @@ def main():
                     if args.candidate and not fresh:
                         print(f"skip {model_name} {arm_name} {task} trial {trial}: not in the cache, and a generation takes its baselines from the cache", flush=True)
                         continue
-                # The model gateway stops the agent at the cap of the run. The
-                # server calls of a CTX run (a query embedding and Jev for each
-                # search) have no dollar cap: the MCP proxy limits only their
-                # count. Thus the arm also reserves an estimate of their cost
-                # (RUNNER.md).
-                reserve = (
-                    model["runCapUsd"]
-                    + (server_reserve if arm["mcp"] and server_reserve is not None else arm["serverReserveUsd"])
-                    + (PANEL_CAP_USD if task in panel_tasks else 0)
-                )
+                reserve = full_reserve(model, arm, task)
+                if args.run_total_usd is not None and key not in stopped:
+                    reserve = min(reserve, args.run_total_usd)
                 if not admit(reserve):
                     break
                 futures.append(pool.submit(run_job, (model_name, model, arm_name, task, trial, cached, cache_path), reserve))

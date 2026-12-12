@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { z } from "zod"
@@ -39,10 +39,15 @@ const twinSchema = z.object({
    */
   store: z.string().optional(),
   taskset: z.object({
-    /** The org in the prompts: "the ORG open-source organization". */
+    /** The org in the prompts: "the ORG organization". */
     org: z.string(),
     /** The repository with the name of the product. Each task id starts with it. */
     product: z.string(),
+    /**
+     * True: each task is in the split `dev`. The org of a user has no
+     * holdout, because nobody tunes on its tasks (org.py).
+     */
+    oneSplit: z.boolean().default(false),
     /** What the agents see, in the prompt of the panel. */
     sources: z.string(),
     /** The record kinds of a T5 trail, in its family rule. */
@@ -95,7 +100,10 @@ export const THREAD_PATH =
 /** A path of a twin that can start with `~/`, in the home folder. */
 const expandHome = (path: string) => path.replace(/^~(?=\/)/, homedir())
 
-/** Read the twin `name` of arms.json (or of `armsFile`) and its plan. */
+/**
+ * Read the twin `name` and its plan: of arms.json (or of `armsFile`), else of
+ * the folder of a user org (`twin.json`, which org.py writes).
+ */
 export async function loadTwin(
   name: string,
   armsFile = join(RUNNER, "arms.json"),
@@ -103,15 +111,19 @@ export async function loadTwin(
   const { twins } = z
     .object({ twins: z.record(z.string(), z.looseObject({})) })
     .parse(JSON.parse(await readFile(armsFile, "utf8")))
-  if (!twins[name]) throw new SetupError(`arms.json has no twin ${name}.`)
-  const parsed = twinSchema.safeParse(twins[name])
+  const own = expandHome(`~/.cache/ctxpipe-bench/orgs/${name}/twin.json`)
+  if (!twins[name] && !existsSync(own))
+    throw new SetupError(`arms.json has no twin ${name}, and no ${own}.`)
+  const parsed = twinSchema.safeParse(
+    twins[name] ?? JSON.parse(await readFile(own, "utf8")),
+  )
   if (!parsed.success)
     throw new SetupError(
-      `The twin ${name} of arms.json has no valid \`taskset\`: ${parsed.error.message}`,
+      `The twin ${name} has no valid \`taskset\`: ${parsed.error.message}`,
     )
   const config = parsed.data
   const plan = planSchema.parse(
-    JSON.parse(await readFile(join(RUNNER, config.plan), "utf8")),
+    JSON.parse(await readFile(resolve(RUNNER, config.plan), "utf8")),
   )
   const shas = Object.fromEntries(
     (plan.corpora[0]?.repositories ?? []).map(({ source, sha }) => [

@@ -16,6 +16,7 @@ const COMMANDS: Record<string, string[]> = {
   fetch: ["data.py", "fetch"],
   run: ["run.py"],
   report: ["analyze.py"],
+  org: ["org.py"],
 }
 
 /** Run a program. When it fails, stop with its exit code. */
@@ -40,6 +41,7 @@ if (!command) {
   run --twin TWIN --out DIR [--tasks ID] [--arms tools] [--models sonnet] [--cap-usd 2]
                        Run tasks, and write runs.jsonl and the report to DIR
   report DIR           Write the report of a run folder again
+  org STAGE --org ORG  Run OrgBench on your own GitHub org (read YOUR-ORG.md)
 
 "orgbench COMMAND --help" gives each option.
 `)

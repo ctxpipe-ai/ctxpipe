@@ -9,6 +9,9 @@
 # /confluence. The open-source Atlassian MCP server of store-tools.yaml does
 # not start: a service with a profile starts only when a command names the
 # profile, and Harbor names none.
+#
+# The arm `tools` of a store with no Jira and no Confluence adds this file
+# too, with no mcp-proxy.yaml: its Atlassian server would have no data.
 services:
   ctxpipe-atlassian-mcp:
     profiles: [arm-tools-only]

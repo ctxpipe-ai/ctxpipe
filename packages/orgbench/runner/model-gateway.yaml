@@ -17,6 +17,7 @@ services:
       GATEWAY_MODEL: ${MODEL_GATEWAY_MODEL:?}
       GATEWAY_PRICES: ${MODEL_GATEWAY_PRICES:?}
       GATEWAY_BUDGET_USD: ${MODEL_GATEWAY_BUDGET_USD:?}
+      GATEWAY_STRICT: ${MODEL_GATEWAY_STRICT:-}
     volumes:
       - ${MODEL_GATEWAY_OUT:?}:/out
     configs:
@@ -47,7 +48,8 @@ configs:
       # misses its cached prefix can cost more than its reserve, and after
       # the request that goes over the budget, the gateway refuses each
       # request. Thus the spend goes over the budget by at most the cost of
-      # one answer. /out/spend.json holds the spend after each request,
+      # one answer. With GATEWAY_STRICT, the reserve has no cache-read price,
+      # so the spend never goes over the budget. /out/spend.json holds the spend after each request,
       # the generation id of each answer (OpenRouter `X-Generation-Id`, for
       # the BYOK check of run.py), and the count of answers with no id.
       # A Claude request goes only to Anthropic, where OpenRouter uses the
@@ -68,6 +70,7 @@ configs:
       MODEL = os.environ["GATEWAY_MODEL"]
       PRICES = json.loads(os.environ["GATEWAY_PRICES"])
       BUDGET = float(os.environ["GATEWAY_BUDGET_USD"])
+      STRICT = bool(os.environ.get("GATEWAY_STRICT"))
       MAX_BODY = 4 * 1024 * 1024
       MAX_OUTPUT = 16000
       IMAGE_TOKENS = 5000
@@ -187,7 +190,7 @@ configs:
                   tokens = min(size, last[1] + max(0, size - last[0])) if last else size
                   p = rates(tokens)
                   output = message["max_tokens"] * p["output"]
-                  prefix = min(cached, tokens)
+                  prefix = 0 if STRICT else min(cached, tokens)
                   reserve = (prefix * p["cacheRead"] + (tokens - prefix) * max(p["input"], p["cacheWrite"]) + output) / 1e6
                   if spend["usd"] + reserve > BUDGET:
                       spend["refused"] += 1

@@ -81,7 +81,7 @@ def panel_problem():
     return None
 
 
-def panel_judgment(task_dir, facts):
+def panel_judgment(task_dir, facts, cap_usd):
     """The claims rubric of a run: `src/judge-cli.ts` on the host, with the
     answer that the verifier kept (`facts`, from `facts.json`). The judge
     normalizes the citations to source URLs and blinds the arm before the
@@ -106,13 +106,13 @@ def panel_judgment(task_dir, facts):
         )
         command = ["node", str(JUDGE)]
         command += ["--task", str(Path(task_dir).resolve()), "--answer", str(answer), "--out", str(out)]
-        command += ["--cap-usd", str(PANEL_CAP_USD)]
+        command += ["--cap-usd", f"{cap_usd:.4f}"]
         done = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
         if done.returncode == 0:
             return read_json(out)
         # A failed judgment writes only its spend. Without it, the spend is not known: the full cap.
         # Exit code 4: a Claude answer of the panel did not use the BYOK key (`src/judge-cli.ts`).
-        return {"spentUsd": read_json(out).get("spentUsd", PANEL_CAP_USD), "error": done.stderr[-500:], "notByok": done.returncode == 4}
+        return {"spentUsd": read_json(out).get("spentUsd", cap_usd), "error": done.stderr[-500:], "notByok": done.returncode == 4}
 
 
 def read_trial_text(path):
@@ -448,7 +448,7 @@ def gold_items(task_dir):
         if path.startswith("repos/"):
             _, repo, inner = path.split("/", 2)
             item["patterns"] = [re.compile(rf"(?<![\w.-]){re.escape(inner)}(?![\w.-])")]
-            item["github"] = ("zulip/" + repo, None, inner)
+            item["github"] = (next((full for full in meta.get("repos", []) if full.split("/")[1] == repo), repo), None, inner)
         else:
             key = re.sub(r"(--\d+)?\.md$", "", path)
             item["patterns"] = [re.compile(rf"{re.escape(key)}(?![\d])")]
@@ -461,8 +461,8 @@ def gold_items(task_dir):
     return items
 
 
-# The URL of a GitHub issue or pull request of the org.
-GITHUB_RECORD = re.compile(r"https://github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)")
+# The URL of a GitHub issue or pull request.
+GITHUB_RECORD = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)")
 
 
 def named(item, text):
@@ -656,8 +656,11 @@ def own_service_errors(proxy, twin, calls, mcp_errors, vendor):
     return proxy_errors + twin_errors + sum(code in OWN_SERVICE_CODES for code in codes)
 
 
-def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None):
-    """The record of one run. `rovo` is the site of the arm tools-rovo (site.json of rovo_load.py), else None."""
+def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None, panel_and_agent_usd=None):
+    """The record of one run. `rovo` is the site of the arm tools-rovo (site.json of rovo_load.py), else None.
+
+    `panel_and_agent_usd`: the judges get at most what the agent left of it (--run-total-usd of run.py).
+    """
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
     result, tools, mcp_errors, served, calls, init_tools, empty = transcript(trial_dir / "agent" / "claude-code.txt")
@@ -717,7 +720,8 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
             # The Cloud site gives new page ids: the grader and the judge read
             # the answer with the Apache forms of each record (rovo_load.py).
             facts = {**facts, "answer": vendor_citations(facts.get("answer", ""), rovo)}
-        panel = panel_judgment(task_dir, facts)
+        left = PANEL_CAP_USD if panel_and_agent_usd is None else panel_and_agent_usd - gateway.get("usd", panel_and_agent_usd)
+        panel = panel_judgment(task_dir, facts, max(0, min(PANEL_CAP_USD, left)))
         if panel.get("reward") is None:
             # The judge is no part of the arm: a failed judgment runs again.
             error, error_class, raw = "panel judge failed", "infra", None

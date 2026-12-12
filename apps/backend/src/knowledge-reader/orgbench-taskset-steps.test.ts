@@ -12,6 +12,10 @@ import { join } from "node:path"
 import { HttpResponse, http } from "msw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import {
+  anthropicAnswer,
+  openRouterAnswer,
+} from "../../../../packages/orgbench/src/model-host.fixture.ts"
 import { RUNNER } from "../../../../packages/orgbench/src/twin.ts"
 import { orgbenchTasks } from "../../evals/bench/taskset.js"
 import { openRouterRoute, useMswServer } from "../../test/msw.js"
@@ -28,7 +32,7 @@ const probeAnswers = new Map<string, string>()
 /** The gold records of a T5 task that the fake panel calls idle, by the task text. */
 const idleRecords = new Map<string, string[]>()
 
-useMswServer(
+const server = useMswServer(
   http.post(`${BASE}/chat/completions`, async ({ request }) => {
     const body = (await request.json()) as {
       model: string
@@ -221,6 +225,70 @@ describe("the org rule of the label step", () => {
       "control",
       "impact-two-repos",
     ])
+  })
+})
+
+describe("a step with a direct Anthropic key (the org of a user, CTX-2118)", () => {
+  it("sends the Claude votes to Anthropic, the other votes to OpenRouter, and counts the cost of both in its cap", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "direct-key")
+    // A stand-in for the Kingfisher binary of the package: it finds no secret.
+    const scrubber = join(dir, "kingfisher")
+    writeFileSync(scrubber, "#!/bin/sh\ncat >/dev/null\n", { mode: 0o755 })
+    vi.stubEnv("ORGBENCH_SCRUBBER", scrubber)
+    const keys: (string | null)[] = []
+    const models: string[] = []
+    const vote = JSON.stringify({
+      goldSupported: true,
+      answerableAtT: true,
+      leakFree: true,
+      noPerson: true,
+    })
+    server.use(
+      http.post(
+        "https://openrouter.ai/api/v1/chat/completions",
+        async ({ request }) => {
+          models.push(((await request.json()) as { model: string }).model)
+          return openRouterAnswer(vote, { usage: { cost: 0.001 } })
+        },
+      ),
+      http.post("https://api.anthropic.com/v1/messages", ({ request }) => {
+        keys.push(request.headers.get("x-api-key"))
+        return anthropicAnswer(vote)
+      }),
+    )
+    const draft = join(dir, "draft.json")
+    writeFileSync(
+      draft,
+      JSON.stringify({
+        tasks: [task("chat-record", "T3", ["chat/zulip/9/1.md"])],
+        dropped: [],
+        spentUsd: {},
+      }),
+    )
+    const label = (capUsd: string) =>
+      orgbenchTasks([
+        "label",
+        "--draft",
+        draft,
+        "--context",
+        context,
+        "--out",
+        join(dir, "labeled.json"),
+        "--cap-usd",
+        capUsd,
+      ])
+    await expect(label("1")).resolves.toBe(0)
+    expect(keys).toEqual(["direct-key"])
+    expect(models).toEqual(["openai/gpt-6.1-terra", "google/gemini-3.8-flash"])
+    const { tasks, spentUsd } = JSON.parse(
+      readFileSync(join(dir, "labeled.json"), "utf8"),
+    ) as { tasks: unknown[]; spentUsd: { label: number } }
+    expect(tasks).toHaveLength(1)
+    // Two OpenRouter votes at $0.001, and the tokens of the Claude vote.
+    expect(spentUsd.label).toBeGreaterThan(0.002)
+    // No room for the reserve of one call: the step stops.
+    await expect(label("0.1")).resolves.toBe(3)
+    expect(keys).toHaveLength(1)
   })
 })
 

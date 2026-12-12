@@ -17,9 +17,12 @@
 #                                     stop that backend
 #   stack.sh checkout REF             print a checkout of the commit REF with its packages (a build
 #                                     of a generation, run.py --candidate)
+#   stack.sh key TWIN                 print the org key of TWIN (CTXPIPE_API_KEY of run.py)
+#   stack.sh spent TWIN               print the spend in USD of each hydrate of TWIN
 #   stack.sh down                     stop the backend and the stores; the volumes stay
 #
-# The keys come from the login keychain, and go only to the process that
+# The keys come from the login keychain, or on a host with no keychain (Linux)
+# from files of mode 0600 in ~/.config/orgbench. They go only to the process that
 # needs them: never into an argument, a log or a file of the repository.
 set -euo pipefail
 
@@ -40,6 +43,8 @@ codesearch=http://127.0.0.1:7660
 allowlist=azure,amazon-bedrock,google-vertex,typesafe
 # The spend cap of the hydrate of one twin, over all its attempts.
 hydrate_cap_usd=6
+# The cap of the hydrate of this call only (--cap-usd), in place of the cap over all attempts.
+call_cap_usd=""
 db_owner=postgresql://ctxpipe:ctxpipe@127.0.0.1:5660
 db_app=postgresql://ctxpipe_app:ctxpipe@127.0.0.1:5660
 clickhouse_server=http://ctxpipe:ctxpipe@127.0.0.1:8660
@@ -50,12 +55,31 @@ fail() {
   exit 1
 }
 
-# A value of arms.json for the twin $1: `node -p` of the expression $2 over `t`.
+# A value of the twin $1: `node -p` of the expression $2 over `t`. The twin is
+# of arms.json, else of the folder of a user org (org.py).
 twin_value() {
-  node -p "const t = require('$runner/arms.json').twins['$1']; if (!t) throw new Error('no twin $1 in arms.json'); $2"
+  node -p "const t = require('$runner/arms.json').twins['$1'] ?? require('$HOME/.cache/ctxpipe-bench/orgs/$1/twin.json'); $2"
 }
 
-keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
+# The key files of a host with no keychain.
+key_files="$HOME/.config/orgbench"
+keychain() {
+  if command -v security >/dev/null; then
+    security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null
+  else
+    cat "$key_files/$1" 2>/dev/null
+  fi
+}
+# Keep the key of the file $2 as the item $1, and remove the file.
+keep_key() {
+  if command -v security >/dev/null; then
+    printf 'add-generic-password -U -s %s -a %s -w %s\n' "$1" "$USER" "$(cat "$2")" | security -i
+    rm -f "$2"
+  else
+    (umask 077 && mkdir -p "$key_files")
+    mv "$2" "$key_files/$1"
+  fi
+}
 
 # Where the twin $1 lives on the stack. The org of the default twin keeps the
 # databases `ctxpipe`, the codesearch, the state keys and the keychain item
@@ -105,7 +129,7 @@ stack_compose() {
   done
   shift
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
+    ORGBENCH_USER="$(id -u):$(id -g)" ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
     ${values[@]+"${values[@]}"} docker compose --env-file /dev/null -f "$bench/stack.yaml" "$@"
 }
 
@@ -212,7 +236,7 @@ hydrate_spent() {
   local total=0 dir
   for dir in "$state"/hydrate/*/; do
     # The twin, its context repo and SHA: a new volume does not reset the cap.
-    case "$(cat "$dir/target" 2>/dev/null)" in "$1 "*) ;; *) continue ;; esac
+    case "$(cat "$dir/target" 2>/dev/null)" in "$1 "* | "$1@"*) ;; *) continue ;; esac
     total="$(node -p "const f = require('fs'); $total + (f.existsSync('$dir/hydrate.json') ? JSON.parse(f.readFileSync('$dir/hydrate.json', 'utf8')).spentUsd : Number(f.readFileSync('$dir/cap', 'utf8')))")"
   done
   echo "$total"
@@ -239,7 +263,7 @@ hydrate() {
   name="${source##*/}.git"
   target="$(hydrate_target "$label" "$twin")"
   # Each plane has its own cap: the label is in the target of each attempt.
-  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$label $source $sha")) * 100) / 100")"
+  cap="${call_cap_usd:-$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$label $source $sha")) * 100) / 100")}"
   node -e "process.exit($cap > 0 ? 0 : 1)" ||
     fail "the earlier attempts of this hydrate spent the cap of \$$hydrate_cap_usd (attempts in $state/hydrate, with target \"$target\"; an attempt with no hydrate.json counts as its cap). Check the spend of the model key before you remove an attempt."
   # A new folder for each attempt (mktemp), so that no attempt writes over
@@ -409,6 +433,7 @@ index_repos() {
   echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
   local started=$SECONDS status=0
   backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
+    ${ORGBENCH_GITHUB_TOKEN:+ORGBENCH_GITHUB_TOKEN="$ORGBENCH_GITHUB_TOKEN"} \
     OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
     bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $mode >"$log" 2>&1 || status=$?
   [ "$status" = 0 ] || fail "the index failed (exit $status): $log"
@@ -420,7 +445,8 @@ up() {
   for arg in "$@"; do
     case "$arg" in
       --reindex) reindex=--reindex ;;
-      -*) fail "usage: stack.sh up [TWIN] [--reindex]" ;;
+      --cap-usd=*) call_cap_usd="${arg#*=}" ;;
+      -*) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD]" ;;
       *) twin="$arg" ;;
     esac
   done
@@ -445,8 +471,10 @@ up() {
   # of other checkouts. A new pin of an image needs `down`, then `up`.
   compose up --detach --no-recreate --build --wait postgres clickhouse git otel >&2
   # Codesearch is built from this checkout only when its image is missing:
-  # its indexes stay valid for each checkout.
-  compose up --detach --no-recreate --wait codesearch >&2
+  # its indexes stay valid for each checkout. A twin of another org has its
+  # own (serve_twin).
+  twin_place "$twin"
+  [ -n "$t_own" ] || compose up --detach --no-recreate --wait codesearch >&2
 
   serve_twin "$twin" "$reindex"
   status "$twin"
@@ -504,8 +532,7 @@ serve_twin() {
     rm -f "$file"
     backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
       bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" >&2
-    printf 'add-generic-password -U -s %s -a %s -w %s\n' "$t_keyitem" "$USER" "$(cat "$file")" | security -i
-    rm -f "$file"
+    keep_key "$t_keyitem" "$file"
     state_set "key$t_sfx" "$org $(volume_id)"
   fi
   # One personal key for each agent slot of run.py (its MAX_AGENTS), in the
@@ -526,8 +553,7 @@ serve_twin() {
       rm -f "$file"
       backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
         bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" --personal >&2
-      printf 'add-generic-password -U -s %s%s -a %s -w %s\n' "$t_userkey" "$i" "$USER" "$(cat "$file")" | security -i
-      rm -f "$file"
+      keep_key "$t_userkey$i" "$file"
     done
     state_set "userkeys$t_sfx" "$org $(volume_id) $agent_slots"
   fi
@@ -542,7 +568,10 @@ status() {
   local fix="run: apps/backend/evals/bench/stack.sh up $twin"
   twin_place "$twin"
   running="$(compose ps --status running --services 2>/dev/null | sort | tr '\n' ' ')"
-  [ "$running" = "clickhouse codesearch git otel postgres " ] || fail "the bench stack is not up (running: ${running:-none}); $fix"
+  local service
+  for service in clickhouse git otel postgres $([ -n "$t_own" ] || echo codesearch); do
+    case " $running" in *" $service "*) ;; *) fail "the bench stack is not up (running: ${running:-none}); $fix" ;; esac
+  done
   [ "$(state_get "hydrated$t_sfx")" = "$twin $source $sha $(hydrate_volumes)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
   served="$(psql_owner -d "$t_db" -c "select last_sha from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
@@ -574,6 +603,10 @@ slot() {
   local twin="$default_twin"
   while [ $# -gt 0 ]; do
     case "$1" in
+      --cap-usd=*)
+        call_cap_usd="${1#*=}"
+        shift
+        ;;
       --name | --port | --twin)
         [ $# -ge 2 ] || fail "$1 needs a value"
         case "$1" in --name) b_name="$2" ;; --port) b_port="$2" ;; *) twin="$2" ;; esac
@@ -752,6 +785,11 @@ case "${1:-}" in
     esac
     ;;
   checkout) checkout "${2:-}" ;;
+  key)
+    twin_place "${2:?stack.sh key TWIN}"
+    keychain "$t_keyitem" "$USER" || fail "no key $t_keyitem; run: apps/backend/evals/bench/stack.sh up $2"
+    ;;
+  spent) hydrate_spent "${2:?stack.sh spent TWIN}" ;;
   plane) plane_id "${2:?stack.sh plane CHECKOUT [VERSION]}" "${3:-}" ;;
   down)
     # Each backend: the one of the smoke check and each build of a generation.
@@ -760,11 +798,11 @@ case "${1:-}" in
       b_pid_file="$file"
       backend_stop
     done
-    compose down >&2
-    # The codesearch of each twin of another org.
+    # First the codesearch of each twin of another org: it uses the network of the stores.
     for project in $(docker compose ls --all --quiet --filter name=ctxpipe-bench-); do
       docker compose -p "$project" down >&2
     done
+    compose down >&2
     ;;
-  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | down" ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] [--cap-usd=USD] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | key TWIN | spent TWIN | down" ;;
 esac
