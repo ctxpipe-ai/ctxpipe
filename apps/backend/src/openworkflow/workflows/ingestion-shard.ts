@@ -115,6 +115,12 @@ export const ingestionRootSchema = z.object({
   path: z.string().min(1).max(300),
   manifests: z.array(z.string()),
   evidence: z.array(z.string()),
+  /**
+   * The files of the root did not change since the base of a push run
+   * (`ingestChanges`, CTX-2110): the skills that read only the root skip
+   * it.
+   */
+  unchanged: z.literal(true).optional(),
 })
 
 export const ingestionShardInputSchema = z.object({
@@ -168,6 +174,11 @@ export const ingestionShardInputSchema = z.object({
     z.string(),
     z.object({ tip: sha, ops: z.number().int().nonnegative() }),
   ),
+  /**
+   * The repository-wide skills that the run skips: their input did not
+   * change since the base of a push run (CTX-1101).
+   */
+  skipSkills: z.array(z.string()).optional(),
 })
 
 export type IngestionShardInput = z.infer<typeof ingestionShardInputSchema>
@@ -188,6 +199,11 @@ export type IngestionShardWorkspace = {
    * retraction, concept section 7.3). A repository-wide step has no root.
    */
   partialRoots: string[]
+  /**
+   * The repository-wide skills of the steps that failed. A shard of a
+   * release before CTX-2110 has none: then the run is no base.
+   */
+  partialSkills?: string[]
   /**
    * The steps that failed after their 3 attempts, by the cause of the last
    * attempt (CTX-896). A page limit, a page with no op, and a broker refusal
@@ -325,6 +341,7 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
                 rejects: 0,
                 partial: 0,
                 partialRoots: [],
+                partialSkills: [],
               } satisfies IngestionShardWorkspace,
             ]
           }),
@@ -337,8 +354,23 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
                 plannedShardMaxRoots(input.shardMaxRoots),
               ).map((r) => r.path)
             : [null]
+        // A push run skips a step whose input did not change since its
+        // base (CTX-2110, CTX-1101). The step keeps the knowledge of the
+        // base: it writes no op and retracts nothing.
+        const unchanged = new Set(
+          input.roots.filter((r) => r.unchanged).map((r) => r.path),
+        )
+        const skips = (root: string | null, skill: IngestSkillPlan) =>
+          root === null
+            ? (input.skipSkills ?? []).includes(skill.name)
+            : skill.reads === "root" && unchanged.has(root)
+        let skipped = 0
         for (const root of roots)
-          for (const skill of skills)
+          for (const skill of skills) {
+            if (skips(root, skill)) {
+              skipped += input.destinations.length
+              continue
+            }
             for (const destination of input.destinations) {
               const current = state.get(destination.workspaceId)
               if (!current) continue
@@ -372,6 +404,8 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
                 state: current,
               })
             }
+          }
+        span.setAttribute("ctxpipe.ingest.steps.skipped", skipped)
         await step.run({ name: "destroy-sandbox" }, async () => {
           await deps.runtime.destroy({
             orgId: input.orgId,
@@ -611,6 +645,8 @@ export async function runSkillPages(ctx: SkillPages): Promise<void> {
     state.partial++
     if (ctx.root !== null && !state.partialRoots.includes(ctx.root))
       state.partialRoots.push(ctx.root)
+    if (ctx.root === null && !state.partialSkills?.includes(ctx.skill.name))
+      state.partialSkills = [...(state.partialSkills ?? []), ctx.skill.name]
   }
   const label = skillStepName(
     ctx.root,

@@ -85,6 +85,14 @@ export type IngestSkillPlan = {
    * so that it checks the done inputs again.
    */
   gate?: "always" | "push"
+  /**
+   * The input of the skill, for the skip of a push run (CTX-2110,
+   * CTX-1101): `root`, the files of its root; `instructions`, the practice
+   * documents of the repository (`documentClass` of instruction-areas). A
+   * push run skips the step when that input did not change since its base
+   * (`ingestChanges`). A full run, and a run with no base, runs each step.
+   */
+  reads?: "root" | "instructions"
 }
 
 /**
@@ -110,7 +118,11 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     scope: "root",
     run: "model",
     tier: "fast",
+<<<<<<< HEAD
     effort: "low",
+=======
+    reads: "root",
+>>>>>>> 25362128a (Ingest: a push run skips the steps whose input did not change since its base (CTX-2110, CTX-1101))
   },
   {
     name: "apis",
@@ -119,6 +131,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     tier: "medium",
     cursor: { finder: "find-apis.mjs" },
     gate: "push",
+    reads: "root",
   },
   {
     name: "dependencies",
@@ -127,6 +140,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     tier: "medium",
     cursor: { finder: "scan.mjs" },
     gate: "always",
+    reads: "root",
   },
   // `libraries` writes shared files, so it runs on the assembled ref.
   {
@@ -175,6 +189,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "documents.mjs" },
+    reads: "instructions",
   },
 ]
 

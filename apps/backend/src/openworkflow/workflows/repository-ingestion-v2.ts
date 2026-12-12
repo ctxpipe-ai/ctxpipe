@@ -18,6 +18,11 @@ import {
 import type { IngestStepUsage } from "../../domain/ingestion/ingest-shard-runtime.js"
 import { releaseIngestStepIndexes } from "../../domain/ingestion/ingest-shard-sandbox.js"
 import {
+  findIngestBase,
+  type IngestCurrent,
+  ingestChanges,
+} from "../../domain/ingestion/ingest-since.js"
+import {
   ingestSourceTree,
   releaseIngestSourceTree,
 } from "../../domain/ingestion/ingest-source-tree.js"
@@ -88,7 +93,7 @@ import { workspaceExtractIngest } from "./workspace-extract-ingest.js"
 /*
  * The ingestion v2 parent workflow (ADR-052, T09 and T21):
  *
- *   publish-turn:<n> -> resolve -> index -> discover-roots
+ *   publish-turn:<n> -> resolve -> index -> discover-roots -> since
  *   -> skill:repository:repository
  *   -> shard:<n> (children) -> assemble:<workspaceId>
  *   -> repository-skills (child) -> release
@@ -171,6 +176,11 @@ export type IngestionV2Output =
         withheld?: WithheldFile[]
         /** The commit on the default branch; null for no change. */
         published?: string | null
+        /**
+         * The publish brought the Workspace up to date with the run's SHA:
+         * a later push run can take this run as its base (CTX-2110).
+         */
+        current?: IngestCurrent
       }>
     }
 
@@ -496,7 +506,7 @@ export function defineRepositoryIngestionV2Workflow(
           await release()
           return { status: "partial", reason: scope.partial }
         }
-        const roots = unpackRoots(scope.roots)
+        let roots: IngestionShardInput["roots"] = unpackRoots(scope.roots)
         // The run keeps the root cap that it planned with.
         const shardMaxRoots = plannedShardMaxRoots(scope.shardMaxRoots)
         const shards = ingestShardCount(roots.length, shardMaxRoots)
@@ -528,6 +538,7 @@ export function defineRepositoryIngestionV2Workflow(
           destinations,
           start,
           ...(full ? { full } : {}),
+          ...(mode === "repository" && skipSkills.length ? { skipSkills } : {}),
         })
 
         // A deploy can change the bundle while the run is in progress. The
@@ -553,6 +564,73 @@ export function defineRepositoryIngestionV2Workflow(
             return Promise.resolve({ logged: true })
           })
 
+        // What changed since the base of a push run (CTX-2110, CTX-1101).
+        // A full run (the manual re-index, a re-ingestion) and a run with
+        // no base run each step.
+        const since = await step.run({ name: "since" }, async () => {
+          const fullRun = (reason: string) => ({ full: reason })
+          if (input.fullReingest) return fullRun("A full re-index")
+          if (input.destinations) return fullRun("A re-ingestion")
+          if (!scope.version) return fullRun("The run planned no version")
+          const base = await findIngestBase({
+            orgId: input.orgId,
+            runId: run.id,
+            sourceUrl: input.source.url,
+            destinations,
+            version: scope.version,
+          })
+          if ("none" in base) return fullRun(base.none)
+          const diff =
+            base.sha === input.sha
+              ? { paths: [] }
+              : await ingestSourceTree({
+                  orgId: input.orgId,
+                  runId: run.id,
+                  source: input.source,
+                  sha: input.sha,
+                  env: env(),
+                }).changedPaths(base.sha)
+          if ("unavailable" in diff) return fullRun(diff.unavailable)
+          const changes = ingestChanges({ roots, paths: diff.paths, base })
+          const unchanged = new Set(changes.unchangedRoots)
+          return {
+            base: base.sha,
+            baseRunId: base.runId,
+            changedPaths: diff.paths.length,
+            // Indexes into the root list keep the step output small.
+            unchangedRoots: roots.flatMap((r, i) =>
+              unchanged.has(r.path) ? [i] : [],
+            ),
+            instructionsChanged: changes.instructionsChanged,
+          }
+        })
+        if ("full" in since) {
+          attributes["ctxpipe.ingest.since"] = "full"
+          attributes["ctxpipe.ingest.since.reason"] = since.full
+        } else {
+          Object.assign(attributes, {
+            "ctxpipe.ingest.since": "base",
+            "ctxpipe.ingest.since.base_run": since.baseRunId,
+            "ctxpipe.ingest.since.changed_paths": since.changedPaths,
+            "ctxpipe.ingest.roots.unchanged": since.unchangedRoots.length,
+            "ctxpipe.ingest.instructions.changed": since.instructionsChanged,
+          })
+          const unchanged = new Set(since.unchangedRoots)
+          roots = roots.map((root, i) =>
+            unchanged.has(i) ? { ...root, unchanged: true as const } : root,
+          )
+        }
+        const skipSkills =
+          "full" in since
+            ? []
+            : plannedIngestSkills(bundle.skills, "repository")
+                .filter(
+                  (skill) =>
+                    skill.reads === "instructions" &&
+                    !since.instructionsChanged,
+                )
+                .map((skill) => skill.name)
+
         // The repository unit, on the assembled ref and in the sandbox of
         // shard 0. Its tip is the run base of each Workspace.
         const runtime = deps.runtime({
@@ -570,6 +648,7 @@ export function defineRepositoryIngestionV2Workflow(
           rejects: 0,
           partial: 0,
           partialRoots: [],
+          partialSkills: [],
         }))
         for (const skill of ingestRunSkills(
           bundle.skills,
@@ -646,6 +725,15 @@ export function defineRepositoryIngestionV2Workflow(
          * tip check.
          */
         const keepRefs = new Set<string>()
+        /**
+         * The roots and the repository-wide skills of the failed steps of
+         * each Workspace, for its `current` record. `skills` is null when a
+         * child of a release before CTX-2110 did not give them.
+         */
+        const stale = new Map<
+          string,
+          { roots: string[]; skills: string[] | null }
+        >()
         const workspaces: Extract<
           IngestionV2Output,
           { workspaces: unknown }
@@ -758,6 +846,10 @@ export function defineRepositoryIngestionV2Workflow(
           const firstPart = first.find(
             (w) => w.workspaceId === destination.workspaceId,
           )
+          stale.set(destination.workspaceId, {
+            roots: [...new Set(parts.flatMap((p) => p.partialRoots))].sort(),
+            skills: firstPart?.partialSkills ?? [],
+          })
           workspaces.push({
             workspaceId: destination.workspaceId,
             // A refused assemble drops the shards' ops. The Workspace then
@@ -817,6 +909,14 @@ export function defineRepositoryIngestionV2Workflow(
               entry.stepFailures,
               done.stepFailures,
             )
+            const known = stale.get(done.workspaceId)
+            if (known)
+              known.skills =
+                known.skills && done.partialSkills
+                  ? [
+                      ...new Set([...known.skills, ...done.partialSkills]),
+                    ].sort()
+                  : null
           }
         }
 
@@ -921,6 +1021,21 @@ export function defineRepositoryIngestionV2Workflow(
                 entry.published = published.committed
                   ? published.commitSha
                   : null
+                // The Workspace is up to date with the run's SHA: the base
+                // of a later push run (CTX-2110).
+                const known = stale.get(workspaceId)
+                if (
+                  (published.committed || published.reason === "no_changes") &&
+                  !published.withheld?.length &&
+                  known?.skills &&
+                  scope.version
+                )
+                  entry.current = {
+                    generation: destination.generation,
+                    version: scope.version,
+                    partialRoots: known.roots,
+                    partialSkills: known.skills,
+                  }
                 if (!published.committed && published.reason === "failed")
                   keepRefs.add(workspaceId)
                 if (published.withheld?.length) {

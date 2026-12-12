@@ -44,6 +44,16 @@ type SourceTree = {
    * that the first fetch did not get gives null.
    */
   read(path: string): Promise<string | null>
+  /**
+   * The paths that differ between the commit `base` and the SHA: added,
+   * changed, and deleted files, and both paths of a rename (CTX-2110). The
+   * read fetches the commit and the trees of `base`, with no blob.
+   * `unavailable` gives the reason when the remote does not give `base`, or
+   * when the list is larger than 1 MiB.
+   */
+  changedPaths(
+    base: string,
+  ): Promise<{ paths: string[] } | { unavailable: string }>
 }
 
 function treeKey(runId: string, sha: string, holder = "run") {
@@ -128,6 +138,40 @@ async function githubSourceRemote(input: {
   }
 }
 
+/** Fetch the commit and the trees of `sha` into the copy, with no blob. */
+async function fetchCommitTrees(input: {
+  orgId: string
+  source: IngestSource
+  sha: string
+  env: Env
+  dir: string
+}): Promise<void> {
+  const args = [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "--recurse-submodules=no",
+    "--depth=1",
+    "--filter=blob:none",
+    "--",
+  ]
+  if (input.source.kind === "git") {
+    const remote = await plainGitRemote(input.source.url)
+    const limits = plainGitFetchLimits()
+    await runGit(input.dir, [...args, remote.url, input.sha], {
+      cleanEnv: remote.env,
+      timeoutMs: limits.timeoutMs,
+      maxFileBytes: limits.maxFileBytes,
+    })
+    return
+  }
+  const remote = await githubSourceRemote({ ...input, source: input.source })
+  await runGit(input.dir, [...args, remote.url, input.sha], {
+    env: remote.env,
+  })
+}
+
 /** A download that git stopped leaves a partial pack; delete it. */
 async function removeTemporaryPacks(repo: string) {
   const packs = join(repo, "objects/pack")
@@ -170,6 +214,35 @@ export function ingestSourceTree(input: {
         path,
       ])
       return out.length > 0
+    },
+    async changedPaths(base) {
+      const repo = await dir()
+      try {
+        await fetchCommitTrees({ ...input, sha: base, dir: repo })
+        // Trees only: `diff-tree` compares the blob ids, so it reads no blob.
+        const out = await runGit(
+          repo,
+          [
+            "--no-lazy-fetch",
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--name-only",
+            base,
+            input.sha,
+          ],
+          { maxOutputBytes: 1024 * 1024 },
+        )
+        return { paths: out.toString("utf8").split("\0").filter(Boolean) }
+      } catch (error) {
+        return {
+          unavailable:
+            error instanceof GitOutputTooLargeError
+              ? "The list of changed paths is larger than 1 MiB"
+              : "The source remote did not give the base commit",
+        }
+      }
     },
     async read(path) {
       const repo = await dir()

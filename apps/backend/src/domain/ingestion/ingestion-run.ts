@@ -75,8 +75,9 @@ export const ingestionV2InputSchema = z.object({
    */
   destinations: z.array(z.string().min(1)).min(1).optional(),
   /**
-   * A full run (the manual re-index): each step runs its model, also when
-   * each input of the step is done (CTX-1801).
+   * A full run (the manual re-index): every skill runs on every root, also
+   * when its input did not change since the last run (CTX-2110), and also
+   * when each input of the step is done (CTX-1801).
    */
   fullReingest: z.boolean().optional(),
 })
