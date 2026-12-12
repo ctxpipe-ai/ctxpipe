@@ -83,13 +83,14 @@ memory keeps those lessons:
    you about the lines. It lists each line that it adds to your own instructions
    file. No hook interrupts a turn to ask for this. Hooks never write lasting
    memory themselves.
-   - **At the start of a session** in Claude Code and Codex, a hook adds one
-     line when candidates of that agent and login wait: "N memory candidates
+   - **At the start of a session** in Claude Code, Codex and Cursor, a hook adds
+     one line when candidates of that agent and login wait: "N memory candidates
      wait: run `memory capture digest --host … --route …`". The command of the
      line shows only those candidates. Thus that review sends your words only to
      the provider and the account that already had them. A session that is not
-     on the judge gets only the count, and the agent reviews the candidates
-     only when you ask. The hook never blocks the session.
+     on the judge, such as each Cursor session, gets only the count, and the
+     agent reviews the candidates only when you ask. The hook never blocks the
+     session.
    - **A candidate of another agent or login waits until you ask for a
      review.** Then the agent runs `memory capture digest`, which shows each
      open candidate.

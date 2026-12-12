@@ -26,8 +26,8 @@ import {
 
 // Capture observes the prompts of a person. Claude Code and Codex also get a
 // reply hook (`Stop`), which only records the agent's last reply for the
-// capture event of the next prompt, and a session-start hook, which adds one
-// line of context when candidates of the session's agent and login wait
+// capture event of the next prompt. Claude Code, Codex and Cursor get a
+// session-start hook, which adds one line of context when candidates wait
 // (ADR-024). Init strips our hooks of other events, which older versions
 // installed.
 const observe = (script: string | null, host: Client, event: string) =>
@@ -38,6 +38,8 @@ function cursorHooks(script: string | null) {
     beforeSubmitPrompt: [
       { command: observe(script, "cursor", "beforeSubmitPrompt") },
     ],
+    // The review line (ADR-024). Cursor has no runner, so no reply hook.
+    sessionStart: [{ command: observe(script, "cursor", "sessionStart") }],
   }
 }
 
@@ -383,7 +385,15 @@ function mergeCursorHooks(
       hooks[key] = dedupeHookEntries(prev, ours, script)
     }
   }
-  stripRetiredHooks(hooks, ["afterFileEdit", "postToolUse", "stop"], script)
+  // With another capture hook, a `sessionStart` hook of ours would count the
+  // candidates of capture that the other hook does.
+  stripRetiredHooks(
+    hooks,
+    hasForeignCaptureHook(existing.hooks, script)
+      ? ["afterFileEdit", "postToolUse", "stop", "sessionStart"]
+      : ["afterFileEdit", "postToolUse", "stop"],
+    script,
+  )
   return {
     ...existing,
     version: typeof existing.version === "number" ? existing.version : 1,

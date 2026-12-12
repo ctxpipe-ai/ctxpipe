@@ -51,10 +51,13 @@ export async function runMemoryCaptureObserve(opts: {
   try {
     const payload = await readStdinJson()
     const host = hostFor(opts.host, payload)
-    if (opts.event === "SessionStart") {
-      // Plain text on stdout is context for Claude Code and Codex.
+    if (/^sessionStart$/i.test(opts.event)) {
       const line = host ? reviewLine(host, payload) : ""
-      if (line) process.stdout.write(`${line}\n`)
+      // Cursor reads `additional_context` of a JSON object; Claude Code and
+      // Codex read plain text on stdout as context.
+      if (!line) return
+      if (host === "cursor") await writeStdoutJson({ additional_context: line })
+      else process.stdout.write(`${line}\n`)
       return
     }
     if (opts.event === "Stop") {

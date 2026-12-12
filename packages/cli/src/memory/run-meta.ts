@@ -200,7 +200,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
           : `${status.openCandidates} open — review with \`${runner} memory capture digest\``,
     },
     judgeCheck(status.judgeFailures),
-    judgeRouteCheck(status.judgeCueReasons),
+    judgeRouteCheck(status.judgeCueReasons, status.captureHosts),
   ]
 }
 
@@ -219,19 +219,36 @@ function judgeCheck(failures: StatusSnapshot["judgeFailures"]): DoctorCheck {
  * newest first. A later prompt of a session that goes to the judge removes
  * its reason.
  */
-function judgeRouteCheck(cues: StatusSnapshot["judgeCueReasons"]): DoctorCheck {
+function judgeRouteCheck(
+  cues: StatusSnapshot["judgeCueReasons"],
+  hosts: Client[],
+): DoctorCheck {
+  // A host with no runner always uses the cues (ADR-024 item 9).
+  const floor = hosts.flatMap((host) => {
+    if (host === "claude" || host === "codex") return []
+    if (host === "cursor")
+      return [
+        "Cursor uses the cues: its headless CLI sends its request in Cursor's own protocol, so no canary can show that the call has no tools",
+      ]
+    return [`${CLIENT_LABELS[host]} uses the cues: it has no proven runner`]
+  })
   if (cues.length === 0) {
     return {
       name: "judge-route",
       status: "ok",
-      detail: "no Claude Code or Codex session uses the cues",
+      detail: ["no Claude Code or Codex session uses the cues", ...floor].join(
+        "; ",
+      ),
     }
   }
   const reasons = [...new Set(cues.map((c) => c.reason).reverse())]
   return {
     name: "judge-route",
     status: "warn",
-    detail: `the latest prompt of ${cues.length} session(s) went to the cues, not to the judge, the last at ${cues.at(-1)?.at}: ${reasons.join("; ")}`,
+    detail: [
+      `the latest prompt of ${cues.length} session(s) went to the cues, not to the judge, the last at ${cues.at(-1)?.at}: ${reasons.join("; ")}`,
+      ...floor,
+    ].join("; "),
   }
 }
 
