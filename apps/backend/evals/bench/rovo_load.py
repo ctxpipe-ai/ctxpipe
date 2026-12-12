@@ -924,16 +924,6 @@ class Mcp:
         return "\n".join(part.get("text", "") for part in result.get("content", [])), bool(result.get("isError"))
 
 
-def site_ids(answer):
-    """The cloud ids of the sites in the answer of getAccessibleAtlassianResources.
-
-    The hosted server answers `{"data": {"resources": [{"cloudId": ...}]}}`.
-    The REST API of the same name gives a list of `{"id": ...}`.
-    """
-    resources = answer if isinstance(answer, list) else (answer.get("data") or answer).get("resources") or []
-    return sorted(str(resource.get("cloudId") or resource.get("id")) for resource in resources)
-
-
 def probe(state, store, env, url, page_id, issue_key):
     """The server lists its tools, it refuses a write (the token has read scopes only), and its `search` finds a known page and a known issue (the Rovo index is ready).
 
@@ -962,9 +952,11 @@ def probe(state, store, env, url, page_id, issue_key):
     print(f"server {info.get('serverInfo', {}).get('name')}: {len(tools)} tools: {', '.join(state.data['tools'])}")
     cloud_id = state.data.get("cloudId", "")
     text, error = client.call("getAccessibleAtlassianResources", {}) if "getAccessibleAtlassianResources" in state.data["tools"] else ("the tool is not in the list", True)
+    # The hosted server answers {"data": {"resources": [{"cloudId": ...}]}}.
+    # Another shape gives no site: the check fails closed.
     try:
-        state.data["tokenSites"] = [] if error else site_ids(json.loads(text))
-    except (ValueError, TypeError, AttributeError):
+        state.data["tokenSites"] = [] if error else sorted(str(resource["cloudId"]) for resource in json.loads(text)["data"]["resources"])
+    except (ValueError, TypeError, AttributeError, KeyError):
         state.data["tokenSites"] = []
     bench_site = state.data["tokenSites"] == [cloud_id]
     print(f"the token reaches the bench site alone: {'yes' if bench_site else 'NO'} ({len(state.data['tokenSites'])} sites)")
