@@ -33,7 +33,7 @@ type StartInput = {
   repositoryId: string
   sha: string
   triggerRunId: string
-  /** The manual re-index: a full run (CTX-1801). */
+  /** The manual re-index: a full run (CTX-1801, CTX-2110). */
   fullReingest?: boolean
 }
 

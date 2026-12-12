@@ -10,6 +10,7 @@ import {
 } from "../../services/git/plain-git-remote.js"
 import { resolveRepositoryReadCredential } from "../workspaces/resolve-revision.js"
 import { heldScratch, holdScratch, releaseScratch } from "./held-scratch.js"
+import { logIngestEvent } from "./ingest-telemetry.js"
 import type { IngestSource } from "./ingestion-run.js"
 import { MAX_SOURCE_READ_BYTES } from "./patch-validator.js"
 import { GitOutputTooLargeError, runGit } from "./run-git.js"
@@ -44,6 +45,19 @@ type SourceTree = {
    * that the first fetch did not get gives null.
    */
   read(path: string): Promise<string | null>
+  /**
+   * The paths that differ between the commit `base` and the SHA: added,
+   * changed, and deleted files, and both paths of a rename (CTX-2110). The
+   * read fetches the commit and the trees of `base`, with no blob.
+   * `unavailable` gives the reason: `diff_unavailable` when the remote does
+   * not give `base` or the read fails, `diff_too_large` when the list is
+   * larger than 1 MiB.
+   */
+  changedPaths(
+    base: string,
+  ): Promise<
+    { paths: string[] } | { unavailable: "diff_unavailable" | "diff_too_large" }
+  >
 }
 
 function treeKey(runId: string, sha: string, holder = "run") {
@@ -59,53 +73,61 @@ async function fetchTree(input: {
   const dir = await mkdtemp(join(tmpdir(), "ctxpipe-ingest-source-"))
   try {
     await runGit(dir, ["init", "--quiet", "--bare"])
-    if (input.source.kind === "git") {
-      // Each blob up to the read limit, now: a later read does not fetch.
-      // `blob:limit=<n>` leaves out each blob of n bytes or more.
-      const remote = await plainGitRemote(input.source.url)
-      const limits = plainGitFetchLimits()
-      await runGit(
-        dir,
-        [
-          "fetch",
-          "--quiet",
-          "--no-tags",
-          "--no-write-fetch-head",
-          "--recurse-submodules=no",
-          "--depth=1",
-          `--filter=blob:limit=${MAX_SOURCE_READ_BYTES + 1}`,
-          "--",
-          remote.url,
-          input.sha,
-        ],
-        {
-          cleanEnv: remote.env,
-          timeoutMs: limits.timeoutMs,
-          maxFileBytes: limits.maxFileBytes,
-        },
-      )
-      return { dir }
-    }
-    const remote = await githubSourceRemote({ ...input, source: input.source })
-    await runGit(
+    // A plain git source gets each blob up to the read limit now: a later
+    // read does not fetch. `blob:limit=<n>` leaves out each blob of n bytes
+    // or more.
+    await fetchCommit({
+      ...input,
       dir,
-      [
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--depth=1",
-        "--filter=blob:none",
-        "--",
-        remote.url,
-        input.sha,
-      ],
-      { env: remote.env },
-    )
+      filter:
+        input.source.kind === "git"
+          ? `blob:limit=${MAX_SOURCE_READ_BYTES + 1}`
+          : "blob:none",
+    })
     return { dir }
   } catch (error) {
     await rm(dir, { recursive: true, force: true })
     throw error
   }
+}
+
+/**
+ * Fetch the commit `sha` and its trees into `dir`, with the blob `filter`.
+ * A plain git source fetches with no credential and with the time and size
+ * limits of the deployment mode (CTX-815).
+ */
+async function fetchCommit(input: {
+  orgId: string
+  source: IngestSource
+  sha: string
+  env: Env
+  dir: string
+  filter: string
+}): Promise<void> {
+  const args = [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "--recurse-submodules=no",
+    "--depth=1",
+    `--filter=${input.filter}`,
+    "--",
+  ]
+  if (input.source.kind === "git") {
+    const remote = await plainGitRemote(input.source.url)
+    const limits = plainGitFetchLimits()
+    await runGit(input.dir, [...args, remote.url, input.sha], {
+      cleanEnv: remote.env,
+      timeoutMs: limits.timeoutMs,
+      maxFileBytes: limits.maxFileBytes,
+    })
+    return
+  }
+  const remote = await githubSourceRemote({ ...input, source: input.source })
+  await runGit(input.dir, [...args, remote.url, input.sha], {
+    env: remote.env,
+  })
 }
 
 /** The URL and the git environment of one read of a GitHub source. */
@@ -170,6 +192,43 @@ export function ingestSourceTree(input: {
         path,
       ])
       return out.length > 0
+    },
+    async changedPaths(base) {
+      const repo = await dir()
+      try {
+        await fetchCommit({
+          ...input,
+          sha: base,
+          dir: repo,
+          filter: "blob:none",
+        })
+        // Trees only: `diff-tree` compares the blob ids, so it reads no blob.
+        const out = await runGit(
+          repo,
+          [
+            "--no-lazy-fetch",
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--name-only",
+            base,
+            input.sha,
+          ],
+          { maxOutputBytes: 1024 * 1024 },
+        )
+        return { paths: out.toString("utf8").split("\0").filter(Boolean) }
+      } catch (error) {
+        if (error instanceof GitOutputTooLargeError)
+          return { unavailable: "diff_too_large" }
+        // The remote did not give the base commit (for example a force
+        // push removed it), or the read failed: the run runs each step.
+        logIngestEvent("warn", "ingestion-v2.diff-unavailable", {
+          ingestionRunId: input.runId,
+          errorClass: error instanceof Error ? error.name : typeof error,
+        })
+        return { unavailable: "diff_unavailable" }
+      }
     },
     async read(path) {
       const repo = await dir()
