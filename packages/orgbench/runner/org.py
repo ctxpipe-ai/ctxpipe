@@ -312,6 +312,9 @@ def start_set(root, key):
 def mine_stage(args):
     root, org = folder(args), load(folder(args), "org.json", "assess")
     twin = load(root, "twin.json", "freeze")
+    frozen = [r["fullName"] for r in read_json(root / "store" / "repos.json")]
+    if read_json(root / "store" / "manifest.json")["snapshotT"] != org["t"] or frozen != [f"{org['owner']}/{name}" for name in org["repos"]]:
+        raise SystemExit("`assess` changed T or the repositories after the last freeze: run `orgbench org freeze` first")
     mined, counts = mine(root, root.name, org["owner"], org["repos"], org["since"], org["t"])
     write(root / "candidates.json", mined)
     twin["taskset"]["drafts"] = {"T5": args.drafts}
@@ -528,7 +531,7 @@ def main():
         if stage is mine_stage:
             command.add_argument("--drafts", type=int, default=100, help="how many trails the drafter reads (default: 100)")
         if stage in (tasks_stage, dry_run, run_stage):
-            command.add_argument("--cap-usd", type=float, required=True, help="the most that this call can spend")
+            command.add_argument("--cap-usd", type=float, required=True, help="stop before the spend of this call passes this amount (a run in flight can cost more than its reserve: YOUR-ORG.md)")
     args = parser.parse_args()
     return args.stage(args)
 

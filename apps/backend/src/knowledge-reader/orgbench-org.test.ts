@@ -324,6 +324,16 @@ describe("the stages after mine", () => {
     ])
   })
 
+  it("mines nothing when assess changed T after the last freeze", () => {
+    const file = join(root, "org.json")
+    const before = readFileSync(file, "utf8")
+    writeFileSync(file, before.replace(T, "2025-12-01T00:00:00Z"))
+    expect(fails("mine", "--org", "acme")).toContain(
+      "run `orgbench org freeze` first",
+    )
+    writeFileSync(file, before)
+  })
+
   it("starts no full run before a dry run passed, also when a dry run left records", () => {
     mkdirSync(join(root, "runs/main"), { recursive: true })
     writeFileSync(join(root, "runs/main/runs.jsonl"), "")

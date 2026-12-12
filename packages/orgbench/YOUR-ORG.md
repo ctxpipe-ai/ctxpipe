@@ -27,11 +27,13 @@ The questions come from the org. An issue or a pull request that a person opened
 
 You need macOS or Linux (on Windows, WSL 2), and about 20 GB of disk.
 
-1. Install the packages:
+1. Install [`uv`](https://docs.astral.sh/uv/), Node 24.2 or newer and `pnpm`, and then the packages:
 
    ```sh
    pnpm install
    ```
+
+   The next stage, `assess`, names each other tool that is missing.
 
 2. Ask the user to log in to GitHub with `gh auth login`. The login must be able to read the repositories. The stages only read from GitHub.
 
