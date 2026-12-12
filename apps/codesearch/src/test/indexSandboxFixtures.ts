@@ -183,13 +183,13 @@ export function withInflatedCount(
 }
 
 /**
- * A copy of a Zoekt shard in which `change` gives the new bytes of the list
- * of each document in the compound section `tag` (`newlines` or
- * `fileSections`, which zoekt decodes only at query time).
+ * A copy of a Zoekt shard in which `change` gives the new bytes of the item
+ * of each document in the compound section `tag` (`newlines`,
+ * `fileSections` or `fileNames`, which zoekt reads only at query time).
  */
 export function withDocumentLists(
   shard: Buffer,
-  tag: "newlines" | "fileSections",
+  tag: "newlines" | "fileSections" | "fileNames",
   change: (list: Buffer) => Buffer,
 ): Buffer {
   return withSection(shard, tag, 1, (data, offsets) => {

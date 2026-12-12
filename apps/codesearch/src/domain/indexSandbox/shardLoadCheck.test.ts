@@ -423,6 +423,57 @@ describe("the load test of the shards of a run", () => {
   )
 
   it(
+    "refuses a document above the file limit of zoekt-index and a name above the path limit of Linux, and passes a document at the limit",
+    { timeout: 120_000 },
+    async () => {
+      // 2 MiB, the default file limit of zoekt-index, which the runner keeps.
+      const atLimit = await zoektShard(join(root, "at-limit"), orgB, {
+        "big.txt": "a\n".repeat(1024 ** 2),
+      })
+      const atLimitFile = join(root, "at-limit.zoekt")
+      await writeFile(atLimitFile, atLimit)
+      await expect(checkDocumentLists(atLimitFile)).resolves.toBeUndefined()
+
+      // A tenant with root in the VM can raise the limit of zoekt-index.
+      const source = join(root, "above-limit")
+      await mkdir(join(source, "source"), { recursive: true })
+      await mkdir(join(source, "index"))
+      await writeFile(
+        join(source, "source", "big.txt"),
+        "a".repeat(3 * 1024 ** 2),
+      )
+      await writeFile(
+        join(source, "meta.json"),
+        JSON.stringify({ ID: orgB.zoektRepoId, Name: orgB.zoektName, URL: "" }),
+      )
+      execFileSync("zoekt-index", [
+        "-index",
+        join(source, "index"),
+        "-file_limit",
+        String(8 * 1024 ** 2),
+        "-meta",
+        join(source, "meta.json"),
+        join(source, "source"),
+      ])
+      const [name] = await readdir(join(source, "index"))
+      const aboveLimit = await readFile(join(source, "index", name ?? ""))
+      const aboveLimitFile = join(root, "above-limit.zoekt")
+      await writeFile(aboveLimitFile, aboveLimit)
+      await expect(checkDocumentLists(aboveLimitFile)).rejects.toThrow(
+        /an item index/,
+      )
+      expect(await refusal("run-above-limit", [aboveLimit])).toBe("zoekt_load")
+
+      const longName = join(root, "long-name.zoekt")
+      await writeFile(
+        longName,
+        withDocumentLists(honestB, "fileNames", () => Buffer.alloc(4097, 0x61)),
+      )
+      await expect(checkDocumentLists(longName)).rejects.toThrow()
+    },
+  )
+
+  it(
     "serves on when a posting list ends in a varint that does not end, because zoekt-webserver recovers the panic of the query",
     { timeout: 120_000 },
     async () => {

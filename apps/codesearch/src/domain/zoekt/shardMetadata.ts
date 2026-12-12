@@ -42,30 +42,43 @@ export async function checkStagedShards(
 }
 
 /**
- * Checks the two lists of each document that zoekt 596c362f decodes only at
- * query time, and that neither the load nor the load test reads: the newline
- * offsets (`newlines`) and the symbol sections (`fileSections`; zoekt
- * `index/read.go`, `readNewlines` and `readDocSections`). Each list starts
- * with a count that zoekt uses as the capacity of a slice, and a varint that
- * does not end makes its decode loop run without end, in the zoekt-webserver
- * of all organizations. So each list must be whole varints, and its count
- * must be the number of values after it, as zoekt writes it
- * (`toSizedDeltas`). Each other section that zoekt reads at query time is a
- * view of the file that zoekt checks against its size, is decoded at load
- * (the load test sees it), or fails with a panic that zoekt-webserver
- * recovers for each shard. The posting lists are of the last kind: their
- * iterator panics on a varint that does not end (`index/hititer.go`,
- * `validatePostingVarint`). Re-check this when the zoekt pin changes.
+ * Checks the items of each document that zoekt 596c362f reads only at query
+ * time, and that neither the load nor the load test reads:
+ * - The newline offsets (`newlines`) and the symbol sections
+ *   (`fileSections`; zoekt `index/read.go`, `readNewlines` and
+ *   `readDocSections`). Each list starts with a count that zoekt uses as the
+ *   capacity of a slice, and a varint that does not end makes its decode
+ *   loop run without end, in the zoekt-webserver of all organizations. So
+ *   each list must be whole varints, and its count must be the number of
+ *   values after it, as zoekt writes it (`toSizedDeltas`).
+ * - The contents (`fileContents`) and the name (`fileNames`). zoekt puts a
+ *   matched line and the name into its answer, which zoekt-webserver and
+ *   codesearch encode and read whole. So a document has at most 2 MiB, the
+ *   file limit of `zoekt-index` that the runner keeps (`2 << 20`, zoekt
+ *   `index/builder.go`), and a name at most 4096 bytes, the path limit of
+ *   Linux with which `zoekt-index` opens each file.
+ * Each other section that zoekt reads at query time is a view of the file
+ * that zoekt checks against its size, is decoded at load (the load test sees
+ * it), or fails with a panic that zoekt-webserver recovers for each shard.
+ * The posting lists are of the last kind: their iterator panics on a varint
+ * that does not end (`index/hititer.go`, `validatePostingVarint`). Re-check
+ * this when the zoekt pin changes.
  */
 export async function checkDocumentLists(path: string): Promise<void> {
   const handle = await openJobOutputFile(path)
   try {
     const sections = await readToc(handle, path)
-    for (const tag of ["newlines", "fileSections"]) {
+    for (const [tag, maxBytes, check] of [
+      ["fileContents", 2 * 1024 * 1024, undefined],
+      ["fileNames", 4096, undefined],
+      // A list of a file of 2 MiB is about as large as the file.
+      ["newlines", 16 * 1024 * 1024, checkList],
+      ["fileSections", 16 * 1024 * 1024, checkList],
+    ] as const) {
       const section = sections.get(tag)
       if (section?.kind !== 1 || !section.index || section.index.sz % 4 !== 0)
         throw new Error(`broken Zoekt shard: the section ${tag}`)
-      await checkLists(handle, section, section.index)
+      await checkItems(handle, section, section.index, maxBytes, check)
     }
   } finally {
     await handle.close()
@@ -73,39 +86,41 @@ export async function checkDocumentLists(path: string): Promise<void> {
 }
 
 /**
- * Checks each list of a compound section. Zoekt finds list `i` at
- * `offsets[i] - offsets[0]` in the data, and the last one ends at the end of
- * the data (`relativeIndex`). Zoekt writes the lists one after the other, so
- * the first offset is the start of the data and the offsets do not go down.
+ * Checks the size of each item of a compound section, and with `check` its
+ * bytes. Zoekt finds item `i` at `offsets[i] - offsets[0]` in the data, and
+ * the last one ends at the end of the data (`relativeIndex`). Zoekt writes
+ * the items one after the other, so the first offset is the start of the
+ * data and the offsets do not go down.
  */
-async function checkLists(
+async function checkItems(
   handle: FileHandle,
   data: { off: number; sz: number },
   index: { off: number; sz: number },
+  maxBytes: number,
+  check?: (item: Buffer) => void,
 ): Promise<void> {
   const offsets = await readAt(handle, index.off, index.sz)
   const end = data.off + data.sz
   if (offsets.length > 0 && offsets.readUInt32BE(0) !== data.off)
-    throw new Error("broken Zoekt shard: a list index")
+    throw new Error("broken Zoekt shard: an item index")
   // A part of the data, read in steps of at least 4 MiB.
   let chunk: Buffer = Buffer.alloc(0)
   let chunkOff = data.off
   for (let at = 0; at < offsets.length; at += 4) {
     const start = offsets.readUInt32BE(at)
     const stop = at + 4 < offsets.length ? offsets.readUInt32BE(at + 4) : end
-    if (stop < start || stop > end)
-      throw new Error("broken Zoekt shard: a list index")
+    if (stop < start || stop > end || stop - start > maxBytes)
+      throw new Error("broken Zoekt shard: an item index")
+    if (!check) continue
     if (stop > chunkOff + chunk.length) {
       chunkOff = start
-      // A list of more than 16 MiB fails in readAt: the list of a file at
-      // the 2 MiB file limit of zoekt-index is about as large as the file.
       chunk = await readAt(
         handle,
         start,
         Math.min(Math.max(stop - start, 4 * 1024 * 1024), end - start),
       )
     }
-    checkList(chunk.subarray(start - chunkOff, stop - chunkOff))
+    check(chunk.subarray(start - chunkOff, stop - chunkOff))
   }
 }
 
