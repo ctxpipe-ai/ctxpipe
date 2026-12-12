@@ -78,7 +78,7 @@ Show the table of repositories to the user, and choose these together:
 - `--repos a,b,c`: the repositories of one product, or of teams that work together. A good question needs records that link each other.
 - `--t 2026-09-01`: the date T. The default is 12 weeks ago. An earlier T gives more questions.
 - `--since 2025-05-01`: the first date of the records. The default is 18 months before T.
-- `--atlassian https://NAME.atlassian.net --jira KEY,KEY --confluence SPACE,SPACE`: the Jira projects and the Confluence spaces of the same teams, by their keys. You can leave out `--jira` or `--confluence`. Take them when the team works with them: without them, the `tools` arm has less than the team has. This support is new: it has passed the free stages only (`assess`, `freeze` and `mine`), on a public org, and no paid stage has used it yet. Tell the user this before they choose it.
+- `--atlassian https://NAME.atlassian.net --jira KEY,KEY --confluence SPACE,SPACE`: the Jira projects and the Confluence spaces of the same teams, by their keys. You can leave out `--jira` or `--confluence`. Take them when the team works with them: without them, the `tools` arm has less than the team has. This support is new: `tasks` and a dry run passed on a public org, and the agent of `tools` read Jira. No run has read Confluence yet, and there is no full run yet. Tell the user this before they choose it.
 
 Tell the user this before the next step:
 
@@ -122,6 +122,12 @@ pnpm --silent --filter @ctxpipe/orgbench orgbench org dry-run --org OWNER --cap-
 ```
 
 It starts ctxpipe on this host in Docker, ingests the records and indexes the code. The first time takes from 15 minutes to some hours, as the size of the code needs. Then it runs one task in each arm.
+
+The ingest costs about $0.05 for each MB of text, and `mine` prints it from the real size of the records. When the cap is too small for the ingest, the stage stops before it spends money, and names the cap that it needs.
+
+Keep the clone as it is until `run` is done. Another version of ctxpipe, or a clone with more or less of the Git history, can ingest all the records again.
+
+A cap is for one call of a stage. After a stop, the next call can spend its own cap in full: tell the user the total so far, and get a new yes.
 
 It fails when a run had an infrastructure error or an agent did not call its tools. Find the cause, and run it again. `run` does not start before a dry run passed. It prints a new estimate for the full run, from the cost of this task.
 

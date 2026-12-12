@@ -19,6 +19,8 @@
 #                                     of a generation, run.py --candidate)
 #   stack.sh key TWIN                 print the org key of TWIN (CTXPIPE_API_KEY of run.py)
 #   stack.sh spent TWIN               print the spend in USD of each hydrate of TWIN
+#   stack.sh ingested TWIN            print `all` when the stack holds TWIN for the projection of this
+#                                     checkout, else the spend in USD of the attempts on its volumes
 #   stack.sh down                     stop the backend and the stores; the volumes stay
 #
 # The keys come from the login keychain, or on a host with no keychain (Linux)
@@ -249,6 +251,25 @@ hydrate_target() {
   echo "$1 $(twin_value "$2" t.context.repo) $(twin_value "$2" t.workspaceSha) $(hydrate_volumes)"
 }
 
+# What the stack holds of the twin $1 for the projection of this checkout:
+# `all`, else the spend of the attempts that did not end. `up` hydrates the
+# twin, and `backend start` hydrates the plane of another projection.
+ingested() {
+  local twin="$1" label="$1" key plane
+  twin_place "$twin"
+  key="hydrated$t_sfx"
+  if [ "$(state_get "$key")" = "$(hydrate_target "$twin" "$twin")" ]; then
+    plane="$(plane_id "$repo")"
+    [ "$plane" = "$(base_plane)" ] || label="$twin@$plane" key="$t_plane$plane"
+  fi
+  if [ "$(state_get "$key")" = "$(hydrate_target "$label" "$twin")" ]; then
+    echo all
+  else
+    # A new volume holds nothing of the earlier attempts.
+    hydrate_spent "$label $(twin_value "$twin" t.context.repo) $(twin_value "$twin" t.workspaceSha) $(volume postgres)"
+  fi
+}
+
 # Hydrate the twin $3 into the Postgres database $5 and the ClickHouse
 # database of the URL $6, with the code of the checkout $4, and record the
 # target (label $2) in the state key $1. The caller migrates the database
@@ -285,6 +306,8 @@ hydrate() {
     bun --no-env-file "$script" --org "$org" --workspace "$workspace" \
     --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
     >"$out/hydrate.log" 2>&1 || status=$?
+  [ "$status" != 3 ] ||
+    fail "the spend cap of \$$cap stopped the hydrate, and no service failed (an HTTP 503 in $out/hydrate.log is the stop of the cap). What it stored stays: run the same command again with a higher cap, and it continues. All attempts together spent \$$(hydrate_spent "$label $source $sha")."
   [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
   state_set "$key" "$target"
   echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2
@@ -790,6 +813,7 @@ case "${1:-}" in
     keychain "$t_keyitem" "$USER" || fail "no key $t_keyitem; run: apps/backend/evals/bench/stack.sh up $2"
     ;;
   spent) hydrate_spent "${2:?stack.sh spent TWIN}" ;;
+  ingested) ingested "${2:?stack.sh ingested TWIN}" ;;
   plane) plane_id "${2:?stack.sh plane CHECKOUT [VERSION]}" "${3:-}" ;;
   down)
     # Each backend: the one of the smoke check and each build of a generation.
@@ -804,5 +828,5 @@ case "${1:-}" in
     done
     compose down >&2
     ;;
-  *) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] [--cap-usd=USD] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | key TWIN | spent TWIN | down" ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] [--cap-usd=USD] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | key TWIN | spent TWIN | ingested TWIN | down" ;;
 esac

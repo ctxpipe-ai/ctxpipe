@@ -11,7 +11,7 @@ and corpus size (the scale sweep):
 - the strata by family, lexical hook, probe hit, repository count and unlinked hops (T5) of the task;
 - the cost ($/task, $/success), the tokens and the time;
 - the process: MCP adoption, argument errors, own-service errors, and the
-  GitHub and Zulip requests of the arm tools;
+  requests of the arm tools to each source;
 - the failure class of each failed run;
 - the process metrics of each arm (gold listed and opened, hits opened for
   each search, linked items opened, `follow_links` calls, tool-search round
@@ -132,11 +132,9 @@ def arm_summary(runs, pass_at, arm):
     if arm.get("sourceTools"):
         sum_routes = lambda service: dict(sum((collections.Counter((r.get("sources") or {}).get(service, {})) for r in runs), collections.Counter()))
         summary["sources"] = {
-            "githubMcpCalls": mcp_calls,
-            "zulipRequests": sum(sum((r.get("sources") or {}).get("zulip", {}).values()) for r in runs),
+            "mcpCalls": mcp_calls,
             "tasksWithZeroSourceCalls": sum(all(source_calls(r) == 0 for r in rs) for rs in by_task.values()),
-            "githubRoutes": sum_routes("github"),
-            "zulipRoutes": sum_routes("zulip"),
+            "requests": {service: routes for service in ("github", "jira", "confluence", "zulip", "mail") if (routes := sum_routes(service))},
         }
     if arm["mcp"]:
         summary["mcp"] = {
@@ -524,7 +522,7 @@ def markdown(report):
         for arm, s in g["arms"].items():
             if "sources" in s:
                 src = s["sources"]
-                lines.append(f"**{arm} process:** {src['githubMcpCalls']} GitHub MCP calls, {src['zulipRequests']} Zulip requests, {src['tasksWithZeroSourceCalls']} tasks with no source call, {s['ownServiceErrorRuns']} runs with an own-service error. GitHub routes {src['githubRoutes']}, Zulip routes {src['zulipRoutes']}.")
+                lines.append(f"**{arm} process:** {src['mcpCalls']} MCP calls, {src['tasksWithZeroSourceCalls']} tasks with no source call, {s['ownServiceErrorRuns']} runs with an own-service error. Requests: " + ("; ".join(f"{service} {sum(routes.values())} {routes}" for service, routes in src["requests"].items()) or "none") + ".")
                 lines.append("")
             if "mcp" in s:
                 m = s["mcp"]

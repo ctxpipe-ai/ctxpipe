@@ -88,12 +88,27 @@ def run_usd(tasks):
     return round(tasks * 7 * 0.13, 2)
 
 
-def estimate(records, drafts):
+def estimate(drafts):
     """The expected spend of each paid stage, from the mean costs of the published runs (receipts/), with the judges."""
     # Half of the drafts became tasks, and 90% of those passed the headroom check (3 runs of each).
     tasks = round(drafts * 0.5)
     kept = round(tasks * 0.9)
-    return {"tasks": kept, "tasksUsd": round(drafts * 0.10 + tasks * 3 * 0.10, 2), "ingestUsd": round(records * 0.0002, 2), "runUsd": run_usd(kept)}
+    return {"tasks": kept, "tasksUsd": round(drafts * 0.10 + tasks * 3 * 0.10, 2), "runUsd": run_usd(kept)}
+
+
+def ingest_left(root):
+    """The expected spend of the ingest that this host still needs for the records of the last freeze.
+
+    The embeddings cost by the size of the text, not by the count of the
+    records: one bot can post a long table on each pull request. Two orgs cost
+    $0.04 and $0.05 for each MB.
+    """
+    # An attempt that the cap stopped leaves what it ingested.
+    paid = stack({}, "ingested", root.name)
+    if paid == "all":
+        return 0.0
+    size = sum(path.stat().st_size for path in (root / "context").rglob("*.md"))
+    return max(0.0, round(size * 0.05 / 1e6 - float(paid), 2))
 
 
 # Assess
@@ -135,6 +150,8 @@ def missing_tools():
             missing.append("a running Docker")
         elif int(info.stdout) < 11 * 2**30:
             missing.append(f"12 GB of memory for Docker (it has {int(info.stdout) / 2**30:.0f} GB): the code index needs 8 GB")
+        if subprocess.run(["docker", "buildx", "version"], capture_output=True, check=False).returncode != 0:
+            missing.append("Docker Buildx: https://docs.docker.com/build/install-buildx/")
         try:
             check_compose()
         except SystemExit as problem:
@@ -202,8 +219,9 @@ def assess(args):
     say("\nThe expected cost, from the means of the published runs:\n")
     say("| Drafts | Tasks | Make the tasks | Ingest | Run | Total |\n| --- | --- | --- | --- | --- | --- |")
     for drafts in (20, 50, 100):
-        e = estimate(records, drafts)
-        say(f"| {drafts} | {e['tasks']} | ${e['tasksUsd']:.2f} | ${e['ingestUsd']:.2f} | ${e['runUsd']:.2f} | ${e['tasksUsd'] + e['ingestUsd'] + e['runUsd']:.2f} |")
+        e, ingest = estimate(drafts), records * 0.0002
+        say(f"| {drafts} | {e['tasks']} | ${e['tasksUsd']:.2f} | ${ingest:.2f} | ${e['runUsd']:.2f} | ${e['tasksUsd'] + ingest + e['runUsd']:.2f} |")
+    say("\nThe cost of the ingest depends on the size of the records. Long comments of bots can make it many times higher. `mine` gives it from the real size, before a paid stage.")
     root = folder(args)
     config = {"owner": owner["login"], "repos": names, "private": any(known[name]["isPrivate"] for name in names), "t": f"{t}T00:00:00Z", "since": str(since), "records": records, "atlassian": atlassian}
     if (root / "raw").exists():
@@ -253,7 +271,9 @@ def commit_context(context, bare, t):
     git("commit", "-q", "-m", f"The records at {t}")
     shutil.rmtree(bare, ignore_errors=True)
     bare.parent.mkdir(parents=True, exist_ok=True)
-    git("clone", "-q", "--bare", ".", str(bare))
+    # For each read, ctxpipe fetches the trees and then only the blob of the file, and a read must end in 8 s. So the server
+    # needs one pack and the filter, as GitHub has them. Without them it sends all records, each from a file of its own.
+    git("clone", "-q", "--bare", "--no-local", "-c", "uploadpack.allowFilter=true", ".", str(bare))
     return git("rev-parse", "HEAD")
 
 
@@ -424,11 +444,11 @@ def mine_stage(args):
     write(root / "twin.json", twin)
     start_set(root, hashlib.sha256(f"{args.drafts} {twin['workspaceSha']}".encode() + (root / "candidates.json").read_bytes()).hexdigest())
     drafts = min(args.drafts, counts["candidates"])
-    e = estimate(org["records"], drafts)
+    e = estimate(drafts)
     say(f"{counts['events']} issues and pull requests of people after T{' (GitHub and Jira)' if atlassian['jira'] else ''}; {counts['withLink']} link a record from before T; {counts['candidates']} have a decision trail.")
     if counts["older"]:
         say(f"{counts['older']} link only records that the store does not hold: from before {org['since']}, or open at T. An earlier start (assess --since) can give more trails.")
-    say(f"{drafts} drafts give about {e['tasks']} tasks. Expected: ${e['tasksUsd']:.2f} to make the tasks, ${e['ingestUsd']:.2f} to ingest, ${e['runUsd']:.2f} to run.")
+    say(f"{drafts} drafts give about {e['tasks']} tasks. Expected: ${e['tasksUsd']:.2f} to make the tasks, ${ingest_left(root):.2f} to ingest, ${e['runUsd']:.2f} to run.")
     if not counts["candidates"]:
         say("No decision trail: take more repositories, an earlier T (--t) or an earlier start (--since).")
         return 1
@@ -541,7 +561,7 @@ def tasks_stage(args):
     say(f"\n{kept} of {len(delta)} tasks stay: the gold records beat the code alone by {HEADROOM} or more. Spent ${start - left + spent(root / 'runs' / 'headroom') - before:.2f}.")
     if not kept:
         return 1
-    say(f"Expected for the rest: ${estimate(load(root, 'org.json', 'assess')['records'], 0)['ingestUsd'] + run_usd(kept):.2f}. Next: orgbench org dry-run")
+    say(f"Expected for the rest: ${ingest_left(root) + run_usd(kept):.2f}. Next: orgbench org dry-run")
     return 0
 
 
@@ -557,6 +577,24 @@ def stack(env, *command):
     return (done.stdout.strip().splitlines() or [""])[-1]
 
 
+def build_codesearch(image):
+    """Build the code index image in a builder of its own.
+
+    The builder of the Docker daemon can finish an image and never end the
+    build (CTX-1467). Then each later build on the same base images waits too.
+    docker-build-image.sh of codesearch keeps its builder for the next build.
+    A user needs one build, so this one leaves no builder and no cache.
+    """
+    builder = "orgbench"
+    # The builder exists already when an earlier build was killed.
+    subprocess.run(["docker", "buildx", "create", "--name", builder, "--driver", "docker-container"], capture_output=True, check=False)
+    try:
+        if subprocess.run(["docker", "buildx", "build", "--builder", builder, "--load", "-f", "apps/codesearch/Dockerfile", "-t", image, "."], cwd=REPO, check=False).returncode != 0:
+            raise SystemExit("the build of the code index image failed: read its last lines, and run the stage again")
+    finally:
+        subprocess.run(["docker", "buildx", "rm", builder], capture_output=True, check=False)
+
+
 def main_batch(root, trials, cap_usd, *more):
     """The arms of the main batch on the bench stack, with the backend of this checkout. The cap is over the ingest and the runs. Returns the spend of the ingest."""
     # The orgs share the stores and the port of the backend. The system frees the lock when this process ends.
@@ -566,11 +604,14 @@ def main_batch(root, trials, cap_usd, *more):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise SystemExit("another `dry-run` or `run` is in progress on this host, and one org runs at a time: wait until it ends") from None
+    # A margin for the ingest, and then a run starts only when $1 of the cap is free.
+    if (left := ingest_left(root)) and cap_usd < (needed := left * 1.2 + 1.5):
+        raise SystemExit(f"the cap is too small, and this call spent nothing: the ingest of the records needs about ${left:.2f} before the runs start. Ask the user for a cap of ${needed:.2f}.")
     env = {"MODEL_PROVIDER_API_KEY": model_env()["OPENROUTER_API_KEY"]}
     twin = load(root, "twin.json", "freeze")
     if subprocess.run(["docker", "image", "inspect", twin["codesearchImage"]], capture_output=True, check=False).returncode != 0:
         say("Build the code index image (some minutes) …")
-        subprocess.run(["docker", "build", "-f", "apps/codesearch/Dockerfile", "-t", twin["codesearchImage"], "."], cwd=REPO, check=True)
+        build_codesearch(twin["codesearchImage"])
     token = {"ORGBENCH_GITHUB_TOKEN": gh_token()} if load(root, "org.json", "assess")["private"] else {}
     before = float(stack(env, "spent", root.name))
     ingest = lambda: float(stack(env, "spent", root.name)) - before

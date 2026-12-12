@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -128,6 +129,9 @@ esac
 `,
   )
   chmodSync(join(home, "bin/gh"), 0o755)
+  // The creation time of each volume of the bench stack.
+  writeFileSync(join(home, "bin/docker"), "#!/bin/sh\necho day\n")
+  chmodSync(join(home, "bin/docker"), 0o755)
 
   pages("server", "issues", [
     item(
@@ -237,6 +241,24 @@ describe("orgbench org freeze", () => {
     ])
   })
 
+  it("serves the context repository from one pack, and its trees without the blobs", () => {
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { encoding: "utf8", stdio: "pipe" })
+    const served = join(
+      home,
+      ".cache/ctxpipe-bench/stack/git/orgbench-acme-context.git",
+    )
+    const counts = git("-C", served, "count-objects", "-v").split("\n")
+    expect(counts).toContain("count: 0")
+    expect(counts).toContain("packs: 1")
+    const trees = join(home, "trees.git")
+    git("clone", "--bare", "--filter=blob:none", `file://${served}`, trees)
+    // `?` is the mark of an object that the clone does not have.
+    expect(
+      git("-C", trees, "rev-list", "--objects", "--missing=print", "HEAD"),
+    ).toMatch(/^\?/m)
+  })
+
   it("writes a twin that the steps of the task set read, with each task in dev", async () => {
     vi.stubEnv("HOME", home)
     await expect(loadTwin("acme")).resolves.toMatchObject({
@@ -342,6 +364,78 @@ describe("the stages after mine", () => {
     expect(fails("run", "--org", "acme", "--cap-usd", "5")).toContain(
       "no dry run passed",
     )
+  })
+
+  it("takes the ingest from the size of the records less what it paid, and starts no dry run with a cap below it", () => {
+    // 100 MB of text, at $0.05 for each MB.
+    const long = join(root, "context/long.md")
+    writeFileSync(long, "")
+    truncateSync(long, 100e6)
+    expect(org("mine", "--org", "acme", "--drafts", "50")).toContain(
+      "$5.00 to ingest",
+    )
+    const { workspaceSha } = JSON.parse(read("twin.json"))
+    const state = join(home, ".cache/ctxpipe-bench/stack")
+    const attempt = join(state, "hydrate/acme-1")
+    const target = `acme local/orgbench-acme-context ${workspaceSha} day day`
+    mkdirSync(attempt, { recursive: true })
+    writeFileSync(join(attempt, "target"), target)
+    writeFileSync(join(attempt, "hydrate.json"), '{"spentUsd":2}')
+    const stopped = fails("dry-run", "--org", "acme", "--cap-usd", "3")
+    expect(stopped).toContain("this call spent nothing")
+    expect(stopped).toContain("needs about $3.00")
+    expect(stopped).toContain("a cap of $5.10")
+    // The ingest ended, with the projection of this checkout.
+    const checkout = join(RUNNER, "../../..")
+    const plane = execFileSync(
+      join(checkout, "apps/backend/evals/bench/stack.sh"),
+      ["plane", checkout],
+      { encoding: "utf8" },
+    )
+    const ended = (plane: string) =>
+      writeFileSync(
+        join(state, "state"),
+        `hydrated_orgbench-acme=${target}\nplane_orgbench-acme=${plane}\n`,
+      )
+    ended(plane.trim())
+    expect(org("mine", "--org", "acme", "--drafts", "50")).toContain(
+      "$0.00 to ingest",
+    )
+    // Another projection ingests all the records again.
+    ended("1_another")
+    expect(org("mine", "--org", "acme", "--drafts", "50")).toContain(
+      "$5.00 to ingest",
+    )
+  })
+
+  it("builds the code index image in a builder of its own, and removes it also when the build fails", () => {
+    const bin = join(home, "docker-bin")
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/bin/sh
+echo "$*" >>"${home}/docker-calls"
+[ "$2" != build ]
+`,
+    )
+    chmodSync(join(bin, "docker"), 0o755)
+    const result = spawnSync(
+      "python3",
+      ["-c", 'import org\norg.build_codesearch("an-image")'],
+      {
+        cwd: RUNNER,
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: home },
+        encoding: "utf8",
+      },
+    )
+    expect(result.stderr).toContain("the build of the code index image failed")
+    expect(
+      readFileSync(join(home, "docker-calls"), "utf8").trim().split("\n"),
+    ).toEqual([
+      "buildx create --name orgbench --driver docker-container",
+      "buildx build --builder orgbench --load -f apps/codesearch/Dockerfile -t an-image .",
+      "buildx rm orgbench",
+    ])
   })
 
   it("runs no task of an earlier store after a new freeze", () => {
