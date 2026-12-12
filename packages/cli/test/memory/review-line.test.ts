@@ -110,5 +110,25 @@ describe("memory/review line", () => {
       additionalContext:
         "1 memory candidate waits. Review them only when the person asks for it.",
     })
+    // memory doctor names why GitHub Copilot uses the cues.
+    const init = spawnSync(
+      process.execPath,
+      [BIN, "memory", "init", "--scope", "repo", "--agents", "vscode", "--yes"],
+      {
+        cwd: repo,
+        encoding: "utf8",
+        env: { ...process.env, HOME: mkdtempSync(join(tmpdir(), "home-")) },
+      },
+    )
+    expect(init.status, init.stderr).toBe(0)
+    const doctor = JSON.parse(
+      spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+        cwd: repo,
+        encoding: "utf8",
+      }).stdout,
+    ) as { checks: Array<{ name: string; detail: string }> }
+    expect(
+      doctor.checks.find((c) => c.name === "judge-route")?.detail,
+    ).toContain("GitHub Copilot uses the cues: its hooks give no reply text")
   })
 })

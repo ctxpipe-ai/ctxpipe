@@ -230,6 +230,10 @@ function judgeRouteCheck(
       return [
         "Cursor uses the cues: its headless CLI sends its request in Cursor's own protocol, so no canary can show that the call has no tools",
       ]
+    if (host === "vscode")
+      return [
+        "GitHub Copilot uses the cues: its hooks give no reply text, and its headless CLI has no mode with no tools",
+      ]
     return [`${CLIENT_LABELS[host]} uses the cues: it has no proven runner`]
   })
   if (cues.length === 0) {

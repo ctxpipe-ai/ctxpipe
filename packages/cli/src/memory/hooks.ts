@@ -26,8 +26,8 @@ import {
 
 // Capture observes the prompts of a person. Claude Code and Codex also get a
 // reply hook (`Stop`), which only records the agent's last reply for the
-// capture event of the next prompt. Claude Code, Codex and Cursor get a
-// session-start hook, which adds one line of context when candidates wait
+// capture event of the next prompt. Claude Code, Codex, Cursor and GitHub
+// Copilot get a session-start hook, which adds one line of context when candidates wait
 // (ADR-024). Init strips our hooks of other events, which older versions
 // installed.
 const observe = (script: string | null, host: Client, event: string) =>
