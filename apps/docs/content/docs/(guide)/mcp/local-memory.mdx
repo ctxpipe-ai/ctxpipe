@@ -239,9 +239,10 @@ npx ctxpipe init --org acme --agents cursor,claude --scope repo --memory --non-i
 ```
 
 `--agents` takes any of `cursor`, `claude`, `codex`, `opencode`, `vscode`,
-`gemini`, and `cline`. The wizard selects an agent when its command is on the
-`PATH`. The Cline extension for VS Code gives no command, so select Cline
-yourself, or give `--agents cline`.
+`gemini`, and `cline`. The wizard selects each agent that it finds: its
+command on the `PATH`, or for Cline and GitHub Copilot Chat, its extension in
+VS Code, VS Code Insiders, Cursor, Windsurf or VSCodium (Copilot Chat only in
+VS Code).
 `--scope` is `repo`, `user`, or `both`. Without prompts, the default is `repo`.
 The interactive wizard asks.
 

@@ -3,9 +3,11 @@ import {
   accessSync,
   constants,
   existsSync,
+  readdirSync,
   realpathSync,
   statSync,
 } from "node:fs"
+import { homedir } from "node:os"
 import {
   basename,
   delimiter,
@@ -15,6 +17,8 @@ import {
   relative,
   sep,
 } from "node:path"
+
+import { CLIENT_COMMANDS, CLIENT_EXTENSIONS, type Client } from "./constants.js"
 
 /** How long an agent CLI may take to answer `--version`. */
 export const PROBE_TIMEOUT_MS = 5_000
@@ -55,6 +59,35 @@ export function probeCommand(
 /** True when the command is installed: it answered, or it ran and did not answer. */
 export function commandExists(command: string): boolean {
   return probeCommand(command) !== "missing"
+}
+
+/**
+ * True when an editor has the agent's extension. An editor keeps each
+ * extension in a folder `<publisher>.<name>-<version>` of its extensions
+ * folder; `VSCODE_EXTENSIONS` moves that folder of VS Code.
+ */
+export function extensionInstalled(client: Client, home = homedir()): boolean {
+  const extension = CLIENT_EXTENSIONS[client]
+  if (!extension) return false
+  const prefix = `${extension.id.toLowerCase()}-`
+  const folders = [
+    ...extension.editors.map((editor) => join(home, editor, "extensions")),
+    ...(process.env.VSCODE_EXTENSIONS ? [process.env.VSCODE_EXTENSIONS] : []),
+  ]
+  return folders.some((folder) => {
+    try {
+      return readdirSync(folder).some((name) =>
+        name.toLowerCase().startsWith(prefix),
+      )
+    } catch {
+      return false
+    }
+  })
+}
+
+/** True when the agent is installed: its command, or its editor extension. */
+export function clientInstalled(client: Client): boolean {
+  return commandExists(CLIENT_COMMANDS[client]) || extensionInstalled(client)
 }
 
 /**
