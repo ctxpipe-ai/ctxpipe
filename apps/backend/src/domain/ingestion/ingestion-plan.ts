@@ -118,11 +118,8 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     scope: "root",
     run: "model",
     tier: "fast",
-<<<<<<< HEAD
     effort: "low",
-=======
     reads: "root",
->>>>>>> 25362128a (Ingest: a push run skips the steps whose input did not change since its base (CTX-2110, CTX-1101))
   },
   {
     name: "apis",
