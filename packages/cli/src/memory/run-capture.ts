@@ -19,7 +19,6 @@ import {
   runJudge,
   startJudge,
   startRoute,
-  stopJudge,
 } from "./judge.js"
 
 function hostFor(
@@ -60,16 +59,9 @@ export async function runMemoryCaptureObserve(opts: {
       // Codex read plain text on stdout as context.
       if (!line) return
       if (host === "cursor") await writeStdoutJson({ additional_context: line })
-      else if (host === "vscode")
+      else if (host === "vscode" || host === "devin")
         await writeStdoutJson({
-          additionalContext: line,
-          hookSpecificOutput: {
-            hookEventName: "SessionStart",
-            additionalContext: line,
-          },
-        })
-      else if (host === "devin")
-        await writeStdoutJson({
+          ...(host === "vscode" ? { additionalContext: line } : {}),
           hookSpecificOutput: {
             hookEventName: "SessionStart",
             additionalContext: line,
@@ -94,30 +86,11 @@ export async function runMemoryCaptureObserve(opts: {
       return
     }
     if (!host) return
-    const flag = parseHost(opts.host)
-    const sessionId = payload.session_id
-    if (
-      opts.event === "UserPromptSubmit" &&
-      isJudgeHost(flag) &&
-      host !== flag &&
-      typeof sessionId === "string"
-    ) {
-      // A Claude Code or Codex hook that runs in another host: that host has
-      // no runner, so the session uses the cues, and memory doctor names the
-      // reason (ADR-024 item 8).
-      const name =
-        { cursor: "Cursor", vscode: "GitHub Copilot", devin: "Devin" }[
-          host as string
-        ] ?? host
-      stopJudge(
-        { sessionId, cwd: resolveRepoRoot(extractWorkspaceCwd(payload)) },
-        `the ${flag === "claude" ? "Claude Code" : "Codex"} hook runs in ${name}, which has no runner`,
-      )
-    }
     const result = observeCapture({
       host,
       eventType: opts.event || "unknown",
       payload,
+      hookHost: parseHost(opts.host),
     })
     const judge = result.judge ? startJudge(result.judge) : false
     if (process.env.CTXPIPE_MEMORY_CAPTURE_DEBUG === "1") {

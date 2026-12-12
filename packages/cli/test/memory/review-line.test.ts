@@ -55,6 +55,17 @@ function candidate(repo: string, host: CaptureHost, excerpt: string) {
   })
 }
 
+/** The `judge-route` detail of `memory doctor`. */
+function judgeRoute(repo: string): string | undefined {
+  const doctor = JSON.parse(
+    spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).stdout,
+  ) as { checks: Array<{ name: string; detail: string }> }
+  return doctor.checks.find((c) => c.name === "judge-route")?.detail
+}
+
 /** The `judge-route` detail of `memory doctor` after `memory init` for one agent. */
 function judgeRouteAfterInit(repo: string, agent: string): string {
   const init = spawnSync(
@@ -67,13 +78,7 @@ function judgeRouteAfterInit(repo: string, agent: string): string {
     },
   )
   expect(init.status, init.stderr).toBe(0)
-  const doctor = JSON.parse(
-    spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
-      cwd: repo,
-      encoding: "utf8",
-    }).stdout,
-  ) as { checks: Array<{ name: string; detail: string }> }
-  return doctor.checks.find((c) => c.name === "judge-route")?.detail ?? ""
+  return judgeRoute(repo) ?? ""
 }
 
 describe("memory/review line", () => {
@@ -164,14 +169,21 @@ describe("memory/review line", () => {
       },
       env,
     )
-    const doctor = JSON.parse(
-      spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
-        cwd: repo,
-        encoding: "utf8",
-      }).stdout,
-    ) as { checks: Array<{ name: string; detail: string }> }
-    expect(
-      doctor.checks.find((c) => c.name === "judge-route")?.detail,
-    ).toContain("the Claude Code hook runs in Devin, which has no runner")
+    expect(judgeRoute(repo)).toContain(
+      "the Claude Code hook runs in Devin, which has no runner",
+    )
+  })
+
+  it("names the reason for a Cursor prompt of the Claude Code hook that gives only a conversation id", () => {
+    const repo = setup()
+    start(repo, "claude", "UserPromptSubmit", {
+      hook_event_name: "beforeSubmitPrompt",
+      cursor_version: "1.0.0",
+      conversation_id: "c-1",
+      prompt: "Fix the build.",
+    })
+    expect(judgeRoute(repo)).toContain(
+      "the Claude Code hook runs in Cursor, which has no runner",
+    )
   })
 })
