@@ -74,6 +74,7 @@ export const repositoryIngestionOrchestrator = defineWorkflow(
             ? { fullReingest: input.fullReingest }
             : {}),
         },
+        // `liveShasQuery` reads the output of this step by its name.
         { name: "repository-ingestion-child" },
       )
       if (
