@@ -381,7 +381,7 @@ python3 rovo_load.py probe       # the tools of the server; two writes are refus
 - **The fidelity gaps.** `plan.json` counts each case.
   - Cloud has no changelog of an issue (the twin serves it).
   - The `updated` time of each issue is the time of the load. The CSV file has a "Date Modified" column, but the import of Jira Cloud does not keep it, and each issue link or remote link changes the time again. JQL on `updated` thus finds no old change.
-  - A sub-task whose parent is not in the store becomes a Task. An issue of another type with a parent keeps its type, without the parent: only a sub-task can have a parent in the classic project. The text of each names the parent.
+  - A sub-task whose parent is not in the store becomes a Task. The import refuses a sub-task with no parent, so the 3 such sub-tasks of the Flink store become Tasks too. An issue of another type with a parent keeps its type, without the parent: only a sub-task can have a parent in the classic project. The text of each names the parent, or says that it has no parent.
   - A link to an issue outside the store cannot exist.
   - A description, an environment or a comment above 30,000 characters goes on in more comments.
   - The site has no attachment. The store has no attachment file either: an issue lists the names of its files (`attachment`), which the twin serves and the site does not.
