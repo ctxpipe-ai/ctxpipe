@@ -432,8 +432,15 @@ async function* streamTanstackWorkspaceChatBody(
   try {
     yield workspaceChatSandboxSetupChunk("ready")
     const masked = createChunkMasker()
+    let failed = false
     for await (const chunk of prepared.stream) {
       const typed = chunk as StreamChunk
+      // RUN_ERROR ends the run. The chat engine can send more events of the
+      // failed run after it: for example, a file event of the sandbox
+      // watcher, which stops only in the error hooks of the engine. The
+      // stream sends none of them (CTX-1786). The UI reads no sandbox file
+      // events.
+      if (failed) continue
       if (typed.type === "RUN_STARTED") {
         if (!titleStarted) {
           titleStarted = true
@@ -444,6 +451,7 @@ async function* streamTanstackWorkspaceChatBody(
         continue
       }
       if (typed.type === "RUN_ERROR") {
+        failed = true
         // The turn log and the turn span record the error of the run.
         finishWorkspaceChatTurn(turnId, { error: typed.message })
         await turn.onError?.()
