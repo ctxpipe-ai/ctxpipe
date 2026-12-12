@@ -1,0 +1,113 @@
+# OrgBench
+
+OrgBench measures how well a coding agent answers questions about a whole engineering organization. Each question needs a decision trail: records in two or more sources, such as a Jira issue, a design page, a mail thread, a pull request and the code.
+
+The agent is a real harness (Claude Code) in a container. Only the context tools change between two arms. So the difference of the scores shows what the context tools are worth.
+
+- **Real questions.** Each question comes from what people wrote after a date T. The agent sees only the records from before T.
+- **Real organizations.** The data comes from three public open-source organizations: Apache Flink, GitLab and Zulip.
+- **A strong baseline.** The main comparison is with the code checkouts and the MCP tools of each vendor, not with "no context".
+
+## Results
+
+The score of a run is from 0 to 1. Half of it is the share of the needed records that the answer cites. The other half is the share of the correct claims that a panel of three judge models finds in the answer. Each number is the mean of the task means, with Claude Sonnet 5.5 and 3 runs for each task (5 for ctxpipe in Step 22). The interval is a 95% bootstrap interval of the difference, paired by task.
+
+| Step | Tasks | ctxpipe | Code + vendor tools | Difference | Receipts |
+| --- | --- | --- | --- | --- | --- |
+| 22 | Zulip, dev (9) | 0.699 | 0.492 | +0.208 [+0.093, +0.325] | [step-22](receipts/step-22.json) |
+| 23 | Flink, dev (39) | 0.701 | 0.594 | +0.107 [+0.045, +0.162] | [step-23](receipts/step-23.json) |
+| 24 | GitLab, dev (32) | 0.665 | 0.553 | +0.111 [+0.063, +0.165] | [step-24](receipts/step-24.json) |
+| 25 | GitLab, holdout (7) | 0.720 | 0.678 | +0.042 [−0.048, +0.133] | [step-25](receipts/step-25.json) |
+| 26 | Flink, holdout (10) | 0.793 | 0.581 | +0.212 [+0.135, +0.297] | [step-26](receipts/step-26.json) |
+| 25 + 26 | Both holdouts (17) | 0.763 | 0.621 | +0.142 [+0.069, +0.215] | |
+
+- **Read the holdout rows first.** We used the dev tasks while we worked on ctxpipe. The holdout tasks ran only at the end.
+- **Steps 21 and 22** ran the 9 Zulip tasks of the tier `multi-source` ([tiers.json](runner/tiers.json)), not each of the 27 dev tasks. Each of these tasks needs several sources.
+- **Step 22** compared two builds of ctxpipe. The table shows the candidate build (`ctx:c1` in the receipts). The earlier build (`ctx:kept`) scored 0.666. Each other step ran one build, `ctx:kept`.
+- **Step 21** ([receipts](receipts/step-21.json)) compared two builds of ctxpipe on the Zulip tasks. Step 22 is the same comparison after fixes of the bench.
+- **Step 27** ([receipts](receipts/step-27.json)) ran the Flink dev tasks with the hosted Rovo MCP server of Atlassian in place of the open-source Atlassian server. Its score is 0.581. The difference to the open-source server is −0.013 [−0.055, +0.027].
+- With the checkout and no context tool, the score is about 0.05.
+
+We make ctxpipe, so read these results as the results of a vendor. The receipts and the tasks are here so that you can check them. The limits are in [DATASET.md](DATASET.md#known-limits).
+
+## Run it
+
+You need:
+
+- a clone of this repository, with Node 24.2 or newer and `pnpm`
+- [`uv`](https://docs.astral.sh/uv/)
+- Docker with the Compose plugin, with access to your home folder
+- the model keys of one of the two routes below
+
+1. Install the package:
+
+   ```sh
+   pnpm install --filter @ctxpipe/orgbench
+   ```
+
+2. Download and check the data of a twin (56 MB for Flink):
+
+   ```sh
+   pnpm --filter @ctxpipe/orgbench orgbench fetch flink-v1
+   ```
+
+3. Set the model keys. Use one route, not both.
+
+   **OpenRouter.** This is the route of the published results. The OpenRouter account must hold your own Anthropic key (BYOK). A run with another Claude route is not valid.
+
+   ```sh
+   export ANTHROPIC_BASE_URL=https://openrouter.ai/api
+   export ANTHROPIC_AUTH_TOKEN=…   # your OpenRouter key
+   ```
+
+   **A direct Anthropic key.** The agent and the Claude judge use the API of Anthropic. The other two judges (GPT and Gemini) still need an OpenRouter key.
+
+   ```sh
+   export ANTHROPIC_API_KEY=…      # your Anthropic key
+   export OPENROUTER_API_KEY=…     # for the two other judges
+   ```
+
+   For both routes, name the OpenRouter providers that those two judges can use:
+
+   ```sh
+   export MODEL_PROVIDER_ALLOWLIST=azure,google-vertex
+   ```
+
+4. Run one task. It costs about $0.20. A gateway container holds the model key, and it stops the agent at $1.
+
+   ```sh
+   pnpm --filter @ctxpipe/orgbench orgbench run --twin flink-v1 --arms tools --models sonnet \
+     --tasks flink-t5-jira-flink-40708 --cap-usd 2 --out ~/orgbench/first-run
+   ```
+
+The first run also fetches the code of the organization from GitHub at the commits of the [plan](plans/). The run folder then holds `runs.jsonl` (one record for each run), `report.md` and the transcripts. To write the report again, use `orgbench report ~/orgbench/first-run`.
+
+To run each dev task, remove `--tasks` and set a higher cap. To run the holdout, use `--tier holdout`: its report gives only the aggregates, so that nobody tunes on one task. `runs.jsonl` has each run.
+
+### The arms
+
+| Arm | What the agent gets |
+| --- | --- |
+| `checkout` | The code of the repositories of the question |
+| `tools` | The same checkout, and the vendor tools: the GitHub MCP server, an Atlassian MCP server, and the API of the mailing list or the chat |
+| `ctx` | The same checkout, and the ctxpipe MCP |
+| `b1plus` | Each repository and each record as files |
+| `oracle` | Only the records that hold the answer |
+
+The vendor tools read a local copy of the sources at T. The agent has no web access. The arm `ctx` needs a ctxpipe organization that holds the context repository of the twin, and its server spans. [RUNNER.md](RUNNER.md#the-ctx-arm) explains it.
+
+## The receipts
+
+A receipt is the public record of one run: the answer, the score, the verdict of the judges for each claim, the cost, the tokens, the turns and the count of each tool call. `configs` of a file holds the model, the version of the harness and the commits of the code, the data and the ctxpipe builds. The claims of a task are in `tests/gold.json` of its folder, in the same order. We do not publish the transcripts.
+
+## More
+
+- [DATASET.md](DATASET.md): where the data comes from, how we made the tasks, and the limits.
+- [RUNNER.md](RUNNER.md): each part of the runner, the arms, the judge and the mining of new tasks.
+- [ADR-075](../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md): why the benchmark is built this way.
+
+Tell us what is wrong or missing. If a task is broken, open an issue with the form [OrgBench: broken task](https://github.com/ctxpipe-ai/ctxpipe/issues/new?template=orgbench-broken-task.yml).
+
+## License
+
+The code of this package has the [MIT license](../../LICENSE). The records in the data keep the terms of their sources. See [DATASET.md](DATASET.md#distribution).

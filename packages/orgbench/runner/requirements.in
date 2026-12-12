@@ -1,0 +1,3 @@
+harbor==0.27.0
+# The secret scrub of each judge call (src/scrub.ts, ADR-072).
+kingfisher-bin==2.20.0

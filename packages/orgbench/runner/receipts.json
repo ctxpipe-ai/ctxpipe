@@ -1,0 +1,55 @@
+{
+  "step-21": {
+    "title": "ctxpipe before and after the read changes, against the checkout and the source tools (Zulip, dev)",
+    "twin": "zulip-v2",
+    "split": "dev",
+    "folders": ["step-21"]
+  },
+  "step-22": {
+    "title": "Step 21 again with the bench faults fixed, five trials (Zulip, dev)",
+    "twin": "zulip-v2",
+    "split": "dev",
+    "folders": ["step-22b", "step-21-baselines"]
+  },
+  "step-23": {
+    "title": "ctxpipe against the source tools and the checkout (Flink, dev)",
+    "twin": "flink-v1",
+    "split": "dev",
+    "folders": [
+      "flink-step23-ctx",
+      "flink-step5-baseline-tools-b2",
+      "flink-step5-baseline-tools",
+      "flink-step5-headroom-dev-b2",
+      "flink-step5-headroom-dev",
+      "flink-step5-headroom-holdout"
+    ]
+  },
+  "step-24": {
+    "title": "ctxpipe against the source tools and the checkout (GitLab, dev)",
+    "twin": "gitlab-v1",
+    "split": "dev",
+    "folders": [
+      "gitlab-step24-ctx",
+      "gitlab-phasec-tools",
+      "gitlab-headroom-dev"
+    ]
+  },
+  "step-25": {
+    "title": "ctxpipe against the source tools (GitLab, holdout)",
+    "twin": "gitlab-v1",
+    "split": "holdout",
+    "folders": ["gitlab-step25-holdout"]
+  },
+  "step-26": {
+    "title": "ctxpipe against the source tools (Flink, holdout)",
+    "twin": "flink-v1",
+    "split": "holdout",
+    "folders": ["flink-step26-holdout"]
+  },
+  "step-27": {
+    "title": "The source tools with Atlassian's hosted Rovo MCP server (Flink, dev)",
+    "twin": "flink-v1",
+    "split": "dev",
+    "folders": ["flink-rovo-full"]
+  }
+}

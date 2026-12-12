@@ -79,6 +79,14 @@
       "entry": ["src/cli.ts", "src/memory/observe-hook.ts", "test/**/*.ts"],
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },
+    "packages/orgbench": {
+      "entry": [
+        "src/{judge,scrub}-cli.ts",
+        "runner/twin-frontmatter.ts",
+        "src/**/*.test.ts"
+      ],
+      "project": ["src/**/*.ts", "runner/*.ts", "*.ts"]
+    },
     "packages/visual-review": {
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts"]

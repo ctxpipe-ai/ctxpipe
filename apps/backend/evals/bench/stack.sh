@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The bench stack of OrgBench (CTX-1665): the stores of the CTX arm on this
 # host, with the twin hydrated and its repositories indexed once, and the
-# backend of a checkout on them. See README.md, "The bench stack".
+# backend of a checkout on them. See packages/orgbench/RUNNER.md, "The bench stack".
 #
 #   stack.sh up [TWIN] [--reindex]    start the stores; hydrate TWIN (default: the twin of run.py), index
 #                                     its repositories and make the org key when they are not there yet;
@@ -25,6 +25,7 @@ set -euo pipefail
 
 bench="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$bench/../../../.." && pwd)"
+runner="$repo/packages/orgbench/runner"
 state="$HOME/.cache/ctxpipe-bench/stack"
 port=3660
 # The default twin of run.py (--twin), whose tasks the smoke tier runs.
@@ -51,7 +52,7 @@ fail() {
 
 # A value of arms.json for the twin $1: `node -p` of the expression $2 over `t`.
 twin_value() {
-  node -p "const t = require('$bench/arms.json').twins['$1']; if (!t) throw new Error('no twin $1 in arms.json'); $2"
+  node -p "const t = require('$runner/arms.json').twins['$1']; if (!t) throw new Error('no twin $1 in arms.json'); $2"
 }
 
 keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
@@ -513,8 +514,8 @@ serve_twin() {
   # MCP server, as each person who connects is. Its in-flight limit then
   # applies to one agent, not to all agents of a build together.
   local agent_slots
-  agent_slots="$(sed -n 's/^MAX_AGENTS = \([0-9]*\)$/\1/p' "$bench/run.py")"
-  [ -n "$agent_slots" ] || fail "no MAX_AGENTS in $bench/run.py"
+  agent_slots="$(sed -n 's/^MAX_AGENTS = \([0-9]*\)$/\1/p' "$runner/run.py")"
+  [ -n "$agent_slots" ] || fail "no MAX_AGENTS in $runner/run.py"
   local i ready=1
   for i in $(seq 1 "$agent_slots"); do
     keychain "$t_userkey$i" "$USER" >/dev/null || ready=

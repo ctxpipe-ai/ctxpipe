@@ -1,0 +1,29 @@
+{
+  "name": "@ctxpipe/orgbench",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OrgBench: an org-scale benchmark for the context that coding agents get.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p tsconfig.json --noEmit",
+    "orgbench": "node src/cli.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tanstack/ai": "^1.8.0",
+    "@tanstack/ai-anthropic": "^1.2.1",
+    "@tanstack/ai-openrouter": "^1.1.2",
+    "yaml": "^2.8.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "msw": "^3.0.7",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  },
+  "engines": {
+    "node": ">=24.2"
+  }
+}

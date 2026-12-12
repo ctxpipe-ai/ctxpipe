@@ -1,0 +1,481 @@
+{
+  "preamble": "You answer a question about {about}, as an engineer of its organization. {where} Use only those sources, not the web. Write the final answer, in a few short paragraphs, to /app/answer.md.",
+  "twins": {
+    "zulip-v2": {
+      "about": "the Zulip open-source project (a team chat application)",
+      "plan": "../plans/orgbench-zulip-v2.plan.json",
+      "context": {
+        "repo": "ctxpipe-ai/orgbench-zulip-context",
+        "sha": "18730e9806c0d0645d6dab63413144bc9f1fce68",
+        "paths": ["github", "chat"]
+      },
+      "sealed": "~/.cache/ctxpipe-bench/sealed/zulip-v2",
+      "ctxOrg": "orgbench-zulip",
+      "ctxWorkspace": "zulip",
+      "workspaceSha": "18730e9806c0d0645d6dab63413144bc9f1fce68",
+      "taskset": {
+        "org": "Zulip",
+        "product": "zulip",
+        "sources": "repositories, issues, pull requests and chat",
+        "records": "chat topic, issue, pull request, file",
+        "urls": [
+          [
+            "(?:[\\w./-]*/)?chat/zulip/(\\d+)/(\\d+)\\.md",
+            "https://chat.zulip.org/#narrow/channel/$1/near/$2"
+          ],
+          ["https?://zulip-snapshot\\b", "https://chat.zulip.org"]
+        ],
+        "leak": "#\\d{2,}|https?://|github\\.com|chat\\.zulip\\.org",
+        "rulePages": [
+          "docs/contributing/asking-great-questions.md",
+          "docs/contributing/code-reviewing.md",
+          "docs/contributing/code-style.md",
+          "docs/contributing/commit-discipline.md",
+          "docs/contributing/continuing-unfinished-work.md",
+          "docs/contributing/contributing.md",
+          "docs/contributing/design-discussions.md",
+          "docs/contributing/how-we-communicate.md",
+          "docs/contributing/presenting-visual-changes.md",
+          "docs/contributing/reporting-bugs.md",
+          "docs/contributing/review-process.md",
+          "docs/contributing/reviewable-prs.md",
+          "docs/contributing/suggesting-features.md"
+        ],
+        "holdoutMoves": [
+          "zulip-t1-zulip-39905",
+          "zulip-t1-zulip-40327",
+          "zulip-t1-zulip-40519",
+          "zulip-t11-docker-zulip-708",
+          "zulip-t11-docker-zulip-721",
+          "zulip-t11-docker-zulip-724",
+          "zulip-t3-zulip-40573",
+          "zulip-t3-zulip-40822",
+          "zulip-t4-chat-6-2555075",
+          "zulip-t1-zulip-40509",
+          "zulip-t1-zulip-40735",
+          "zulip-t11-zulip-flutter-2497"
+        ]
+      }
+    },
+    "flink-v1": {
+      "about": "the Apache Flink open-source project (a stream processing framework)",
+      "plan": "../plans/orgbench-flink-v1.plan.json",
+      "context": {
+        "repo": "ctxpipe-ai/orgbench-flink-context",
+        "sha": "b8c6ebb7b3fdd0578fdc34168a08644915ab1445",
+        "paths": ["github", "linear", "confluence", "slack"]
+      },
+      "store": "~/.cache/ctxpipe-bench/flink/store",
+      "sealed": "~/.cache/ctxpipe-bench/sealed/flink-v1",
+      "rovo": "~/.cache/ctxpipe-bench/flink/rovo",
+      "ctxOrg": "orgbench-flink",
+      "ctxWorkspace": "flink",
+      "codesearchPort": 7690,
+      "codesearchImage": "ctxpipe-bench-codesearch:main-77b23d4bd",
+      "workspaceSha": "b8c6ebb7b3fdd0578fdc34168a08644915ab1445",
+      "where": {
+        "tools": "{checkout} The pull requests of the organization are on GitHub (owner apache): use the GitHub MCP tools. Its issue tracker is Jira (project FLINK) and its wiki is Confluence (space FLINK): use the Atlassian MCP tools. Its mailing list dev@flink.apache.org is in a Pony Mail archive at http://lists-snapshot: use its API with curl, with no credential (GET /api/stats.lua?list=dev&domain=flink.apache.org&q=WORDS searches the messages, with d=lte=1y or d=dfr=YYYY-MM-DD|dto=YYYY-MM-DD for the dates; GET /api/thread.lua?id=ID gives a thread, and GET /api/email.lua?id=ID one message).",
+        "tools-rovo": "{checkout} The pull requests of the organization are on GitHub (owner apache): use the GitHub MCP tools. Its issue tracker is Jira (project FLINK) and its wiki is Confluence (space FLINK): use the Atlassian MCP tools. Its mailing list dev@flink.apache.org is in a Pony Mail archive at http://lists-snapshot: use its API with curl, with no credential (GET /api/stats.lua?list=dev&domain=flink.apache.org&q=WORDS searches the messages, with d=lte=1y or d=dfr=YYYY-MM-DD|dto=YYYY-MM-DD for the dates; GET /api/thread.lua?id=ID gives a thread, and GET /api/email.lua?id=ID one message).",
+        "ctx": "{checkout} The pull requests, the issues (in the Linear shape), the wiki pages, the mailing list threads (in the Slack shape) and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
+      },
+      "taskset": {
+        "org": "Apache Flink",
+        "product": "flink",
+        "sources": "repositories, GitHub issues and pull requests, Jira issues, wiki pages and mailing list threads",
+        "records": "Jira issue, wiki page, mail thread, pull request, GitHub issue, file",
+        "urls": [
+          [
+            "(?:[\\w./-]*/)?linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+            "https://issues.apache.org/jira/browse/FLINK-$1"
+          ],
+          [
+            "(?:[\\w./-]*/)?confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=$1"
+          ],
+          [
+            "https?://atlassian-snapshot/jira\\b",
+            "https://issues.apache.org/jira"
+          ],
+          [
+            "https?://atlassian-snapshot/confluence\\b",
+            "https://cwiki.apache.org/confluence"
+          ],
+          ["https?://lists-snapshot\\b", "https://lists.apache.org"],
+          [
+            "https?://linear\\.app/[\\w-]+/issue/(FLINK-\\d+)(?:/[\\w-]*)?",
+            "https://issues.apache.org/jira/browse/$1"
+          ]
+        ],
+        "leak": "#\\d{2,}|https?://|github\\.com|(?:issues|cwiki|lists)\\.apache\\.org|\\b(?:FLINK-|FLIP[- ]?)\\d+",
+        "citations": [
+          ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+          [
+            "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+            "jira:FLINK-$1"
+          ],
+          ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+          [
+            "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+            "wiki-title:$1"
+          ],
+          [
+            "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "wiki:$1"
+          ],
+          [
+            "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+            "mail:$1"
+          ],
+          [
+            "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+            "mail-ts:$1$2"
+          ],
+          ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+        ],
+        "tools": [
+          "jira_search",
+          "jira_get_issue",
+          "jira_get_project_issues",
+          "jira_get_all_projects",
+          "jira_get_project_versions",
+          "jira_get_project_components",
+          "jira_get_link_types",
+          "jira_search_fields",
+          "jira_get_user_profile",
+          "jira_get_issue_dates",
+          "confluence_search",
+          "confluence_get_page",
+          "confluence_get_page_children",
+          "confluence_get_space_page_tree",
+          "confluence_get_labels"
+        ],
+        "publicLogins": true,
+        "drafts": { "T5": 100 },
+        "refs": {
+          "file": "~/.cache/ctxpipe-bench/flink/refs.json",
+          "threadUrl": "https://lists.apache.org/thread/$1"
+        }
+      }
+    },
+    "gitlab-v1": {
+      "about": "GitLab, the DevOps platform: its delivery, Gitaly, Runner and registry projects",
+      "plan": "../plans/orgbench-gitlab-v1.plan.json",
+      "context": {
+        "repo": "ctxpipe-ai/orgbench-gitlab-context",
+        "sha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",
+        "paths": ["github", "linear", "confluence"]
+      },
+      "store": "~/.cache/ctxpipe-bench/gitlab/store",
+      "sealed": "~/.cache/ctxpipe-bench/sealed/gitlab-v1",
+      "ctxOrg": "orgbench-gitlab",
+      "ctxWorkspace": "gitlab",
+      "codesearchPort": 7700,
+      "codesearchImage": "ctxpipe-bench-codesearch:main-77b23d4bd",
+      "workspaceSha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",
+      "where": {
+        "tools": "{checkout} The merge requests of the organization are on GitHub (owner gitlab-org), as pull requests: use the GitHub MCP tools. Its issues and epics are in Jira (one project for each repository, and one for the epics of each group), and its handbook, with the architecture design documents, is in Confluence (space HB): use the Atlassian MCP tools.",
+        "ctx": "{checkout} The merge requests, the issues and epics (in the Linear shape), the handbook pages and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
+      },
+      "taskset": {
+        "org": "GitLab",
+        "product": "gitlab",
+        "sources": "repositories, merge requests (as GitHub pull requests), issues and epics (as Jira issues) and handbook pages (as Confluence pages)",
+        "records": "Jira issue, wiki page, pull request, file",
+        "urls": [
+          [
+            "(?:[\\w./-]*/)?linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+            "https://jira.gitlab-twin.example/browse/$1-$2"
+          ],
+          [
+            "(?:[\\w./-]*/)?confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=$1"
+          ],
+          [
+            "https?://atlassian-snapshot/jira\\b",
+            "https://jira.gitlab-twin.example"
+          ],
+          [
+            "https?://atlassian-snapshot/confluence\\b",
+            "https://wiki.gitlab-twin.example"
+          ],
+          [
+            "https?://linear\\.app/[\\w-]+/issue/((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)(?:/[\\w-]*)?",
+            "https://jira.gitlab-twin.example/browse/$1"
+          ]
+        ],
+        "leak": "[#!&]\\d{2,}|https?://|github\\.com|gitlab\\.com|gitlab-twin\\.example|\\b(?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+",
+        "citations": [
+          [
+            "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+            "jira:$1"
+          ],
+          [
+            "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+            "jira:$1-$2"
+          ],
+          ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+          [
+            "confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "wiki:$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:GITLAB-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+            "gh:gitlab#$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:OMNIBUS-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+            "gh:omnibus-gitlab#$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:CHARTS-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+            "gh:charts-gitlab#$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:CNG-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+            "gh:CNG#$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:OPERATOR-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+            "gh:gitlab-operator#$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:GITALY-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+            "gh:gitaly#$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:SHELL-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+            "gh:gitlab-shell#$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:REGISTRY-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+            "gh:container-registry#$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:ARTREG-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+            "gh:artifact-registry#$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+            "jira:RUNNER-$1"
+          ],
+          [
+            "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+            "gh:gitlab-runner#$1"
+          ],
+          [
+            "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+            "jira:EPIC-$1"
+          ],
+          [
+            "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+            "jira:EBUILD-$1"
+          ],
+          [
+            "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+            "jira:ETUBE-$1"
+          ],
+          [
+            "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+            "jira:EARTIFACTS-$1"
+          ],
+          [
+            "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+            "jira:ECHARTS-$1"
+          ],
+          [
+            "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+            "jira:ECLOUDNATI-$1"
+          ],
+          [
+            "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+            "jira:EDISTRIBUT-$1"
+          ],
+          [
+            "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+            "jira:ETOOLING-$1"
+          ]
+        ],
+        "tools": [
+          "jira_search",
+          "jira_get_issue",
+          "jira_get_project_issues",
+          "jira_get_all_projects",
+          "jira_get_project_versions",
+          "jira_get_project_components",
+          "jira_get_link_types",
+          "jira_search_fields",
+          "jira_get_user_profile",
+          "jira_get_issue_dates",
+          "confluence_search",
+          "confluence_get_page",
+          "confluence_get_page_children",
+          "confluence_get_space_page_tree",
+          "confluence_get_labels"
+        ],
+        "publicLogins": true,
+        "drafts": {
+          "T5": 100
+        }
+      }
+    }
+  },
+  "arms": {
+    "checkout": {
+      "where": "{checkout}",
+      "mountCorpus": false,
+      "mountRepos": true,
+      "mcp": false,
+      "goldContext": false,
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0
+    },
+    "tools": {
+      "where": "{checkout} The issues and pull requests of the organization are on GitHub (owner zulip): use the GitHub MCP tools. Its chat is on Zulip (https://chat.zulip.org): use the Zulip REST API at http://zulip-snapshot with curl, with no credential (for example GET /api/v1/streams, GET /api/v1/users/me/{{channel_id}}/topics, and GET /api/v1/messages with anchor, num_before, num_after and a narrow of channel, topic or search operators).",
+      "mountCorpus": false,
+      "mountRepos": true,
+      "mcp": false,
+      "sourceTools": true,
+      "goldContext": false,
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0
+    },
+    "tools-rovo": {
+      "where": "{checkout}",
+      "mountCorpus": false,
+      "mountRepos": true,
+      "mcp": false,
+      "sourceTools": true,
+      "rovo": "https://mcp.atlassian.com/v2/mcp",
+      "rovoCreditTools": [
+        "search",
+        "getGraphContext",
+        "getGraphObject",
+        "addGraphContext",
+        "getCollaborators",
+        "getPeopleInfo",
+        "getWorkActivity",
+        "getWorkPortfolio"
+      ],
+      "rovoCreditCalls": 200,
+      "rovoDenyTools": [
+        "createConfluenceContent",
+        "updateConfluenceContent",
+        "createJiraIssue",
+        "editJiraIssue",
+        "transitionJiraIssue",
+        "addOrEditJiraIssueComment",
+        "addGraphContext",
+        "executeWrite",
+        "executeDestructive",
+        "atlassianUserInfo"
+      ],
+      "goldContext": false,
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0
+    },
+    "b1plus": {
+      "where": "The repositories, the issues, the pull requests and the chat of the organization are available as plain files under /app/org: repos/ holds the source code of each repository, github/issues/ and github/pulls/ hold each issue and pull request as Markdown, and chat/ holds each chat thread as Markdown.",
+      "mountCorpus": true,
+      "mcp": false,
+      "goldContext": false,
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0
+    },
+    "ctx": {
+      "where": "{checkout} The issues, the pull requests, the chat and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace}).",
+      "mountCorpus": false,
+      "mountRepos": true,
+      "mcp": true,
+      "goldContext": false,
+      "mcpTools": [
+        "list_workspaces",
+        "search_knowledge",
+        "search_code",
+        "find_symbol",
+        "get_related",
+        "follow_links",
+        "read_file",
+        "list_files"
+      ],
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0.12
+    },
+    "oracle": {
+      "where": "The sources that you need are below this text, as files of the organization. The folder /app is empty.",
+      "mountCorpus": false,
+      "mcp": false,
+      "goldContext": true,
+      "trials": 1,
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0
+    }
+  },
+  "models": {
+    "haiku": {
+      "id": "anthropic/claude-haiku-5-5",
+      "pricesUsdPerMTok": {
+        "input": 0.1,
+        "output": 0.5,
+        "cacheWrite": 0.125,
+        "cacheRead": 0.01,
+        "longContext": {
+          "over": 100000,
+          "input": 0.5,
+          "output": 2.5,
+          "cacheWrite": 0.625,
+          "cacheRead": 0.05
+        }
+      },
+      "runCapUsd": 0.3
+    },
+    "sonnet": {
+      "id": "anthropic/claude-sonnet-5-5",
+      "pricesUsdPerMTok": {
+        "input": 2,
+        "output": 10,
+        "cacheWrite": 2.5,
+        "cacheRead": 0.1
+      },
+      "runCapUsd": 1
+    }
+  },
+  "claudeCodeVersion": "2.1.332",
+  "maxTurns": 40,
+  "maxToolCalls": 120
+}

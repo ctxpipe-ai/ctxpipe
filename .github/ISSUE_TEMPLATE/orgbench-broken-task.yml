@@ -1,0 +1,40 @@
+name: "OrgBench: broken task"
+description: A question, a gold record or a claim of an OrgBench task is wrong.
+title: "OrgBench task: "
+body:
+  - type: input
+    id: task
+    attributes:
+      label: Task
+      description: The folder name in packages/orgbench/tasks.
+      placeholder: flink-t5-jira-flink-40708
+    validations:
+      required: true
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What is wrong?
+      options:
+        - A claim is wrong
+        - A needed record is missing in the gold
+        - A gold record does not support the answer
+        - The question is not clear
+        - The question gives the answer away
+        - The judge scored a correct answer too low
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Link the public record that shows the problem (an issue, a page, a mail thread or a pull request).
+    validations:
+      required: true
+  - type: textarea
+    id: run
+    attributes:
+      label: Your run
+      description: If a run showed the problem, paste its line of runs.jsonl. Remove each key and each private path first.
+    validations:
+      required: false

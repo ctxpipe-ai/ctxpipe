@@ -1,0 +1,92 @@
+# Dataset card: OrgBench data v1
+
+This card answers the questions of [Datasheets for Datasets](https://arxiv.org/abs/1803.09010).
+
+| | |
+| --- | --- |
+| Release | [`orgbench-data-v1`](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/orgbench-data-v1) |
+| Sums | [`data/manifest.json`](data/manifest.json) (size and SHA-256 of each archive) |
+| Canary | The GUID `canary` in `data/manifest.json` |
+
+| Archive | What it holds |
+| --- | --- |
+| `orgbench-flink-v1.tar.gz` | The vendor-JSON store and the context tree of Apache Flink, and its refs map |
+| `orgbench-gitlab-v1.tar.gz` | The vendor-JSON store and the context tree of GitLab |
+| `orgbench-zulip-v2.tar.gz` | The context tree of Zulip |
+| `orgbench-tasks.tar.gz` | The dev and holdout tasks of the three twins. A clone has them in [`tasks/`](tasks/). |
+
+## Motivation
+
+We made OrgBench to measure if a context tool helps a coding agent with questions that span a whole organization. The public benchmarks that we know ask about one repository, or about code only. [ctxpipe](https://ctxpipe.ai) made the data and paid for it.
+
+## Composition
+
+**A twin** is a public organization, frozen at a date T.
+
+| Twin | T | Records at T | Public tasks (dev / holdout) |
+| --- | --- | --- | --- |
+| `flink-v1` | 2026-09-15 | 7,767 Jira issues, 807 wiki pages, 4,724 mails, 5,254 GitHub issues and pull requests | 39 / 10 |
+| `gitlab-v1` | 2026-10-15 | 1,338 issues and epics, 638 handbook pages, 1,473 merge requests | 32 / 7 |
+| `zulip-v2` | 2026-08-01 | 13,094 GitHub issues and pull requests, and 292 files of chat topics | 27 / 30 |
+
+- **The store** holds the JSON of each vendor API: GitHub, Jira, Confluence and the mailing list archive. The arm `tools` reads it. Zulip has no store: we kept only the Markdown.
+- **The context tree** holds the same records as Markdown. The arms `b1plus` and `oracle` read it, and it is the repository that ctxpipe ingests for the arm `ctx`.
+- **The refs map** (Flink) gives the context path of each record of the store.
+- **Code is not in the archives.** The [plans](plans/) name each repository with its commit.
+- **GitLab is translated.** Its issues and epics have the shape of Jira, its handbook pages the shape of Confluence, and its merge requests the shape of GitHub pull requests.
+- **A task** is a folder with the question (`instruction.md`), its metadata (`task.toml`), and the gold: the records, the claims and a reference answer (`tests/gold.json`).
+
+A third split, `sealed`, is private. The files `dataset.json` name each sealed task only by a hash. We use it to find out if the public tasks leaked into a model.
+
+**People.** The Flink and GitLab records hold the public names and logins of people, and the mail addresses that they posted in public. The Zulip records have pseudonyms (`person-0138`) in place of names.
+
+**Masked keys.** 48 public records (66 files) held a value with the shape of a key: an S3 key pair, cloud key ids, API keys, test tokens, and signed links to images that are no longer valid. The archives have a marker, `[REDACTED:…]`, in place of each value, so that this release does not spread a key that a person posted by mistake. No such record is gold of a task. A placeholder such as `user:password@host` stays in this release; we looked at each value of that form. The scan of a later release masks `scheme://user:password@` too. The published results come from runs on the records with no mask.
+
+## Collection
+
+We read the public APIs of each system between November and December 2026: GitHub, the Apache Jira, wiki and mailing list archive, GitLab (with no login), and the public channels of chat.zulip.org. GitLab records that are confidential are not in the data. The file `llms.txt` of chat.zulip.org asks for the permission of its administrators before a bulk download. We did not ask for it.
+
+The freeze removes what came after T: a record, a comment or a commit from after T is not in the data. A Jira description or a wiki page that changed after T has its text at T. Another text that changed after T is left out.
+
+## How we made the tasks
+
+1. A script finds an event after T (an issue, a pull request or a mail thread) that links records from before T.
+2. A model writes the question from the words of the event, with no id, link or title of a record.
+3. Three judge models check that the records answer the question, and that the text gives nothing away.
+4. A task is out when a model answers it from memory.
+5. A task stays only when the gold records score at least 0.2 more than the checkout alone (Flink and GitLab).
+
+[RUNNER.md](RUNNER.md#the-flink-task-set) has the counts of each step.
+
+## Uses
+
+Use the data to compare context tools, retrieval systems and agents. Report dev and holdout results apart. Do not tune on the holdout.
+
+Do not train a model on this data. Each file of the archives ends with a line that holds the canary GUID, and `orgbench fetch` removes that line from the files on your disk. If you read an archive with another tool, remove the last line of each file: a JSON file is not valid with it.
+
+Do not use the data to make profiles of the people in it, or to contact them.
+
+## Distribution
+
+The archives are assets of a GitHub release. The text of each record belongs to the person who wrote it, and the terms of its source apply: the Apache Software Foundation, GitHub, GitLab and Zulip. The archives hold no file, diff or patch of the `ee/` folder of GitLab. 12 review comments on files of that folder quote some lines of code.
+
+Our own part (the tasks, the claims and the reference answers) has the [MIT license](../../LICENSE).
+
+To ask for the removal of a record, [open an issue](https://github.com/ctxpipe-ai/ctxpipe/issues/new). We then make a new release with no such record.
+
+## Maintenance
+
+ctxpipe maintains the data. A release never changes: a correction makes a new tag and a new `data/manifest.json`. The tasks get older as models train on newer text, so a new set will have a later T.
+
+Report a broken task with the form [OrgBench: broken task](https://github.com/ctxpipe-ai/ctxpipe/issues/new?template=orgbench-broken-task.yml).
+
+## Known limits
+
+- **The copy of the vendor tools helps the baseline.** On the searches of the agents, the local copy showed as much gold as the real APIs, or more (Flink: 230 records against 217). So a gain of ctxpipe can only look smaller than it is.
+- **The tasks come from links.** A question exists only when people linked the records. Work with no links is not in the set.
+- **The sets are small.** With 7 to 39 tasks, the intervals are wide.
+- **The models of the ctxpipe ingest are newer than T.** They were released up to 2026-10-26, so they can know facts from after T.
+- **ctxpipe has no Jira connector.** In the arm `ctx`, the Jira issues have the shape of Linear issues, and the mails the shape of Slack threads.
+- **Flink is scoped.** The data holds 7,767 of 40,606 Jira issues: those with a change from 2025-03-15 on, and those that they link.
+- **One harness.** The published results use Claude Code with Claude Sonnet 5.5.
+- **Judges are models.** Three models of three families score the claims. We did not yet compare them with human labels.
