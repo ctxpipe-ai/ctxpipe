@@ -13,6 +13,7 @@ import {
   judgeRoute,
   appendPersonal,
   personalCandidates,
+  recordEvent,
   type startJudge,
   stopJudge,
 } from "./judge.js"
@@ -459,15 +460,22 @@ export function observeCapture(opts: {
   const none: ObserveResult = { wrote: false }
   if (!isUserPromptEvent(opts.eventType)) return none
   const prompt = extractPrompt(opts.payload)
-  if (!prompt.trim() || isMachineText(prompt)) return none
-
   const repoRoot = resolveRepoRoot(
     opts.cwd ?? extractWorkspaceCwd(opts.payload) ?? process.cwd(),
   )
   const sessionId =
     (typeof opts.payload.sessionId === "string" && opts.payload.sessionId) ||
     (typeof opts.payload.session_id === "string" && opts.payload.session_id) ||
+    (typeof opts.payload.conversation_id === "string" &&
+      opts.payload.conversation_id) ||
     "unknown"
+  const session = { host: opts.host, sessionId, cwd: repoRoot }
+  // A skipped prompt leaves a marker, so that a note of this turn never
+  // takes an older message (ADR-024).
+  if (!prompt.trim() || isMachineText(prompt)) {
+    recordEvent(session, null)
+    return none
+  }
   // A host whose CLI can judge the session after the turn gets no cue
   // candidate: the prompt goes to the judge as a capture event (ADR-024).
   if (isJudgeHost(opts.host)) {
@@ -480,6 +488,8 @@ export function observeCapture(opts: {
     }
     stopJudge({ sessionId, cwd: repoRoot }, route.cues)
   }
+  // The event of a prompt with no judge: the note of this turn reads it.
+  recordEvent(session, { text: prompt, route: "" })
 
   const redacted = redactText(prompt)
   const c = classifyText(redacted.text, opts.host)

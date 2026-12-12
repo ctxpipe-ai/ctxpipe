@@ -29,6 +29,7 @@ import { basename, delimiter, dirname, join, relative } from "node:path"
 import { isObject, parseJsonObject } from "../mcp/json.js"
 import {
   appendCandidate,
+  type CaptureHost,
   personalDestination,
   redactText,
   replaceQuotedStrings,
@@ -58,11 +59,20 @@ export type JudgeSession = {
  */
 type CaptureEvent = {
   session: string
-  host: JudgeHost
+  host: CaptureHost
   text: string
   reply: string
   task: string
 }
+
+/** The marker of a prompt that the adapter skipped (machine text) or could not read: it has no text. */
+type CaptureMarker = { session: string; host: CaptureHost; skipped: true }
+
+const isMarker = (e: CaptureEvent | CaptureMarker): e is CaptureMarker =>
+  "skipped" in e
+
+/** The session of a capture event: a session of any host with a prompt hook. */
+type EventSession = { host: CaptureHost; sessionId: string; cwd: string }
 
 /** The provider of a Codex session, from the first line of its rollout. */
 type CodexSession = { provider: string }
@@ -569,36 +579,46 @@ export function judgeRoute(
 }
 
 /**
- * The adapter's half of a prompt on the judge (ADR-024): write the capture
- * event of the prompt to the private log of the session, then start the judge
- * of the session as a detached process, and return at once. The judge runs
- * the same entry as this process (the CLI, or the in-repo hook entry) with
- * `memory capture judge`.
+ * The adapter's half of a prompt (ADR-024): write the capture event of the
+ * prompt to the private log of the session, or a marker when the adapter
+ * skipped the prompt (null). The route is the provider route of the prompt:
+ * an empty string when the session uses the cues or the host has no runner.
+ * A marker keeps the route. Returns the files of the session.
  */
-export function startJudge(
-  session: JudgeSession & { prompt: string; codex?: CodexSession },
-): void {
+export function recordEvent(
+  session: EventSession & { codex?: CodexSession },
+  prompt: { text: string; route: string } | null,
+): ReturnType<typeof sessionPaths> {
   const files = sessionFiles(session)
   deleteOldSessions(dirname(files.events))
-  const provider = providerRoute(session.host, session.codex)
-  const route = "cues" in provider ? "" : provider.id
-  // The session is on the judge again.
-  rmSync(files.cues, { force: true })
-  const before = existsSync(files.route)
-    ? readFileSync(files.route, "utf8")
-    : null
+  // The reply came before this prompt, so a later event leaves it out.
+  const before = existsSync(files.reply) ? readText(files.reply) : ""
+  rmSync(files.reply, { force: true })
+  if (!prompt) {
+    const marker: CaptureMarker = {
+      session: session.sessionId,
+      host: session.host,
+      skipped: true,
+    }
+    appendFileSync(files.events, `${JSON.stringify(marker)}\n`, {
+      mode: 0o600,
+    })
+    return files
+  }
+  const { route } = prompt
   const state = readJson(files.state)
-  const same = before === route
+  const same =
+    (existsSync(files.route) ? readFileSync(files.route, "utf8") : null) ===
+    route
   // The agent's reply before this prompt, from the reply hook. It went
   // through the route of the previous prompt: on another route it is left out.
-  const reply = same && existsSync(files.reply) ? readText(files.reply) : ""
-  rmSync(files.reply, { force: true })
-  const text = redactText(session.prompt, Infinity).text
+  const reply = same ? before : ""
+  const text = redactText(prompt.text, Infinity).text
   // The task is the first message of the session on this route.
   const task =
     same && typeof state.task === "string"
       ? state.task
-      : redactText(session.prompt, 600).text
+      : redactText(prompt.text, 600).text
   // On a new route, the earlier events count as judged, so that the judge
   // never sends them to a route that did not get them.
   const judged = same
@@ -625,6 +645,25 @@ export function startJudge(
   )
   // The route of the session's latest prompt: a judge of an older route stops.
   writeFileSync(files.route, route)
+  return files
+}
+
+/**
+ * The adapter's half of a prompt on the judge (ADR-024): write the capture
+ * event of the prompt, then start the judge of the session as a detached
+ * process, and return at once. The judge runs the same entry as this process
+ * (the CLI, or the in-repo hook entry) with `memory capture judge`.
+ */
+export function startJudge(
+  session: JudgeSession & { prompt: string; codex?: CodexSession },
+): void {
+  const provider = providerRoute(session.host, session.codex)
+  const files = recordEvent(session, {
+    text: session.prompt,
+    route: "cues" in provider ? "" : provider.id,
+  })
+  // The session is on the judge again.
+  rmSync(files.cues, { force: true })
   const child = spawn(
     process.execPath,
     [
@@ -1152,7 +1191,9 @@ export async function runJudge(session: JudgeSession): Promise<void> {
     const route = providerRoute(session.host, sessionCodex(files.state))
     for (;;) {
       if (!existsSync(files.events)) return
-      const events = jsonLines(readText(files.events)) as CaptureEvent[]
+      const events = jsonLines(readText(files.events)) as Array<
+        CaptureEvent | CaptureMarker
+      >
       const state = readJson(files.state)
       const judged = typeof state.judged === "number" ? state.judged : 0
       const last = Math.max(
@@ -1166,17 +1207,23 @@ export async function runJudge(session: JudgeSession): Promise<void> {
         if ("cues" in route) throw new Error(route.cues)
         // The adapter redacted the text, and the quote check reads it too.
         const batch = fresh.slice(0, BATCH)
-        const rows = judgeBatch(
-          session.host,
-          batch[0]?.task ?? "",
-          batch.map((e) => ({ text: e.text, prevAgent: e.reply })),
-          route,
-          files,
-        )
-        // Only the messages before the first one with no row count as judged.
+        // A marker has no text: it counts as judged and goes to no model.
+        const messages = batch.filter((e) => !isMarker(e)) as CaptureEvent[]
+        const rows =
+          messages.length === 0
+            ? []
+            : judgeBatch(
+                session.host,
+                messages[0]?.task ?? "",
+                messages.map((e) => ({ text: e.text, prevAgent: e.reply })),
+                route,
+                files,
+              )
+        // Only the events before the first message with no row count as judged.
         const done = rows.findIndex((row) => !row)
-        const count = done === -1 ? batch.length : done
-        batch.slice(0, count).forEach((event, i) => {
+        const open = done === -1 ? undefined : messages[done]
+        const count = open ? batch.indexOf(open) : batch.length
+        messages.slice(0, open ? done : undefined).forEach((event, i) => {
           const row = rows[i]
           if (!row || (row.class !== "repo" && row.class !== "personal")) return
           if (!quoteIsOwn(row.quote, event.text)) return
