@@ -738,3 +738,9 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** tooling
 - **Date:** 2026-12-11
 - **Source:** CTX-1912: on 2026-12-08, the end of an agent session killed the OrgBench gold replay loop and its local store twin, both started with `nohup … &`, with no log line; the restart with a double fork and `setsid()` ran to the end. Lead request to record the rule for each bench agent.
+
+### Remove code that has no caller, also when a brief names it; do not dispute or escalate a Simplicity finding about it
+- **Rule:** Code that no caller uses is not needed. Remove it, also when a brief, a ticket or a lead named it. A branch for an input shape that no caller sends is such code. When a Simplicity finding asks you to remove code that has no caller, remove it. Keep the test of the path that the callers use, for example the test that a check fails closed on an unknown shape. Do not dispute the finding with the brief, and do not escalate it to the CTO. Before you write a brief, make sure that each path that it names has a caller.
+- **Category:** workflow
+- **Date:** 2026-12-12
+- **Source:** CTX-2075: the probe of the OrgBench arm `tools-rovo` read a second answer shape that only its brief named. The dispute "the brief requires both shapes" escalated, and the CTO decided: "if we don't call it we don't need it."
