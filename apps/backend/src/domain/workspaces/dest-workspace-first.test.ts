@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { HttpResponse, http } from "msw"
+import { describe, expect, it, vi } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import {
   assignImportedRepository,
   classifyUnkeyedKnowledgeCollision,
@@ -10,6 +12,8 @@ import {
   shouldExportClaim,
   unkeyedCollisionExcerpt,
 } from "./dest-workspace-first.js"
+
+const server = useMswServer()
 
 describe("firstConnectorTarget", () => {
   it("picks created_at then id", () => {
@@ -122,6 +126,57 @@ describe("classifyUnkeyedKnowledgeCollision", () => {
         },
       }),
     ).toBe("new_name")
+  })
+
+  it("asks the fast model at low reasoning effort (CTX-2112)", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-key")
+    vi.stubEnv("MODEL_PROVIDER_URL", "https://models.test/v1")
+    vi.stubEnv("MODEL_FAST_NAME", "fast?reasoning.effort=high")
+    let body: Record<string, unknown> | undefined
+    server.use(
+      http.post(
+        "https://models.test/v1/chat/completions",
+        async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({
+            id: "reply",
+            model: "fast",
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      id: "call",
+                      type: "function",
+                      function: {
+                        name: "structured_output",
+                        arguments: JSON.stringify({ decision: "merge" }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: "tool_calls",
+              },
+            ],
+          })
+        },
+      ),
+    )
+    try {
+      expect(
+        await classifyUnkeyedKnowledgeCollision({
+          existingPath: "knowledge/imported/billing.md",
+          incomingPath: "knowledge/imported/billing.md",
+          existingExcerpt: "Ledger",
+          incomingExcerpt: "Invoices",
+        }),
+      ).toBe("merge")
+      expect(body).toMatchObject({ model: "fast", reasoning_effort: "low" })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("uses the fast-model reply and fails closed to new_name", async () => {

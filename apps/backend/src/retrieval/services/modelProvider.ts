@@ -3,6 +3,7 @@ import { z } from "zod"
 import {
   type ModelParams,
   mergeModelParams,
+  type ReasoningEffort,
   restrictModelParamsForProvider,
 } from "./modelParams.js"
 import {
@@ -98,8 +99,12 @@ type GetModelOptions = {
   /** Fixed-purpose model selection; bypasses the configurable tier fallback chain. */
   model?: string
   temperature?: number
-  /** When false, merges reasoning.effort=none over the tier model spec. */
-  reasoning?: boolean
+  /**
+   * The reasoning effort of this call, over the effort of the tier model
+   * spec. A call that answers one word or one boolean needs little reasoning
+   * (CTX-2112).
+   */
+  effort?: ReasoningEffort
   /** The generation span name of host calls. */
   name?: string
   /** Name of the forced structured output tool. */
@@ -121,12 +126,10 @@ function uniqueModelChain(ids: string[]): string[] {
 
 function buildModelParamsForSpec(
   spec: string,
-  reasoningOverride?: boolean,
+  effort?: ReasoningEffort,
 ): ModelParams | undefined {
   let params = modelParamsFromSpec(spec)
-  if (reasoningOverride === false) {
-    params = mergeModelParams(params, { reasoning: { effort: "none" } })
-  }
+  if (effort) params = mergeModelParams(params, { reasoning: { effort } })
   return Object.keys(params).length > 0 ? params : undefined
 }
 
@@ -147,7 +150,7 @@ export function modelCallSettings(tier: ModelTier, options?: GetModelOptions) {
   const models = uniqueModelChain(rawModels)
 
   const modelParams = restrictModelParamsForProvider(
-    buildModelParamsForSpec(primarySpec, options?.reasoning),
+    buildModelParamsForSpec(primarySpec, options?.effort),
     env.MODEL_PROVIDER,
   )
 

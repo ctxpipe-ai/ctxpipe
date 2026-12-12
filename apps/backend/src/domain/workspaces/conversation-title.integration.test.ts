@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { HttpResponse, http } from "msw"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { withUserIdContext } from "../../auth/context.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import {
@@ -18,6 +20,8 @@ import {
   updateConversation,
 } from "../../models/conversations.js"
 import { nameConversationIfUnnamed } from "./conversation-title.js"
+
+const server = useMswServer()
 
 const orgId = generateObjectId("org")
 const org = { id: orgId, slug: `conversation-title-${orgId}` }
@@ -89,6 +93,46 @@ describe("automatic conversation title (Postgres)", () => {
     })
     expect(sent).not.toContain(token.slice(0, -1))
     expect(sent).toContain("[REDACTED:")
+  })
+
+  it("asks the fast model for the title at low reasoning effort (CTX-2112)", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-key")
+    vi.stubEnv("MODEL_PROVIDER_URL", "https://models.test/v1")
+    vi.stubEnv("MODEL_FAST_NAME", "fast?reasoning.effort=high")
+    let body: Record<string, unknown> | undefined
+    server.use(
+      http.post(
+        "https://models.test/v1/chat/completions",
+        async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({
+            id: "reply",
+            model: "fast",
+            choices: [
+              {
+                message: { role: "assistant", content: "Billing ledger" },
+                finish_reason: "stop",
+              },
+            ],
+          })
+        },
+      ),
+    )
+    const id = generateObjectId("conv")
+    try {
+      const result = await asUser(async () => {
+        await ensureConversation({ id, source: "ui" })
+        return nameConversationIfUnnamed({
+          conversationId: id,
+          prompt: "Where is the billing ledger?",
+        })
+      })
+      expect(result).toBe("Billing ledger")
+      expect(body).toMatchObject({ model: "fast", reasoning_effort: "low" })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("names a conversation that is still unnamed", async () => {

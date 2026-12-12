@@ -11,6 +11,9 @@ const REASONING_EFFORT_VALUES = [
 
 const VERBOSITY_VALUES = ["low", "medium", "high", "xhigh", "max"] as const
 
+/** The reasoning effort of a model call. */
+export type ReasoningEffort = (typeof REASONING_EFFORT_VALUES)[number]
+
 const reasoningParamsSchema = z
   .object({
     effort: z.enum(REASONING_EFFORT_VALUES).optional(),

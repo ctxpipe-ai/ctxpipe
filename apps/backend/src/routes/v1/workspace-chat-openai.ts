@@ -15,6 +15,7 @@ import {
   logIngestEvent,
   startIngestModelCall,
 } from "../../domain/ingestion/ingest-telemetry.js"
+import { ingestStepEffort } from "../../domain/ingestion/ingestion-plan.js"
 import {
   observeWorkspaceChatCompletionStream,
   recordWorkspaceChatProxyCompletion,
@@ -32,6 +33,7 @@ import { workspaceChatBearerToken } from "../../domain/workspaces/workspace-chat
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger, log } from "../../observability/logger.js"
 import { convertFileParts } from "../../retrieval/services/convertFileParts.js"
+import { mergeModelParams } from "../../retrieval/services/modelParams.js"
 import { lowerOpenAiChatCompletionsParams } from "../../retrieval/services/providers/openAILikeModelProvider.js"
 import {
   scrubForModel,
@@ -256,7 +258,16 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
     if (!contract.ok) {
       return c.json({ error: contract.error }, 503)
     }
-    const extras = lowerOpenAiChatCompletionsParams(contract.modelParams) ?? {}
+    // A skill of the ingest plan can ask for less reasoning than its tier.
+    const effort = token.ingest && ingestStepEffort(token.ingest.step)
+    const extras =
+      lowerOpenAiChatCompletionsParams(
+        effort
+          ? mergeModelParams(contract.modelParams ?? {}, {
+              reasoning: { effort },
+            })
+          : contract.modelParams,
+      ) ?? {}
     const forwarded = {
       ...body,
       ...extras,

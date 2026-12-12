@@ -653,6 +653,30 @@ describe("workspace-ingest-model capability", () => {
     )
   })
 
+  it("sends the calls of classify-kind at low reasoning effort, also on its later pages (CTX-2112)", async () => {
+    const runId = await startRun(orgId)
+    const lockOwner = await holdShard(runId, 0)
+    for (const step of [
+      "skill:root~0123456789ab:classify-kind:ws_1",
+      "skill:root~0123456789ab:classify-kind.2:ws_1",
+    ]) {
+      const capability = await mintWorkspaceIngestRunCapability({
+        authSecret: AUTH_SECRET,
+        orgId,
+        orgSlug,
+        runId,
+        shard: 0,
+        step,
+        lockOwner,
+      })
+      // The tier spec of each tier says another effort.
+      for (const tier of ["fast", "medium"])
+        expect(await upstreamBodyOf(capability, tier)).toMatchObject({
+          reasoning_effort: "low",
+        })
+    }
+  })
+
   it("sends an ingest step that asks for an unknown model to the base model", async () => {
     const runId = await startRun(orgId)
     const lockOwner = await holdShard(runId, 0)
