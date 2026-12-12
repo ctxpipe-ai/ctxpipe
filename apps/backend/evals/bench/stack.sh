@@ -285,6 +285,8 @@ hydrate() {
     bun --no-env-file "$script" --org "$org" --workspace "$workspace" \
     --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
     >"$out/hydrate.log" 2>&1 || status=$?
+  [ "$status" != 3 ] ||
+    fail "the spend cap of \$$cap stopped the hydrate, and no service failed (an HTTP 503 in $out/hydrate.log is the stop of the cap). What it stored stays: run the same command again with a higher cap, and it continues. All attempts together spent \$$(hydrate_spent "$label $source $sha")."
   [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
   state_set "$key" "$target"
   echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2

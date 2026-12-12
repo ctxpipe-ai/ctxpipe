@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -342,6 +343,63 @@ describe("the stages after mine", () => {
     expect(fails("run", "--org", "acme", "--cap-usd", "5")).toContain(
       "no dry run passed",
     )
+  })
+
+  it("takes the ingest from the size of the records less what it paid, and starts no dry run with a cap below it", () => {
+    // 100 MB of text, at $0.05 for each MB.
+    const long = join(root, "context/long.md")
+    writeFileSync(long, "")
+    truncateSync(long, 100e6)
+    expect(org("mine", "--org", "acme", "--drafts", "50")).toContain(
+      "$5.00 to ingest",
+    )
+    const { workspaceSha } = JSON.parse(read("twin.json"))
+    const attempt = join(home, ".cache/ctxpipe-bench/stack/hydrate/acme-1")
+    mkdirSync(attempt, { recursive: true })
+    writeFileSync(
+      join(attempt, "target"),
+      `acme local/context ${workspaceSha} v`,
+    )
+    writeFileSync(join(attempt, "hydrate.json"), '{"spentUsd":2}')
+    const stopped = fails("dry-run", "--org", "acme", "--cap-usd", "3")
+    expect(stopped).toContain("this call spent nothing")
+    expect(stopped).toContain("needs about $3.00")
+    expect(stopped).toContain("a cap of $5.10")
+    // The ingest ended.
+    writeFileSync(join(attempt, "targets.json"), "{}")
+    expect(org("mine", "--org", "acme", "--drafts", "50")).toContain(
+      "$0.00 to ingest",
+    )
+  })
+
+  it("builds the code index image in a builder of its own, and removes it also when the build fails", () => {
+    const bin = join(home, "docker-bin")
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/bin/sh
+echo "$*" >>"${home}/docker-calls"
+[ "$2" != build ]
+`,
+    )
+    chmodSync(join(bin, "docker"), 0o755)
+    const result = spawnSync(
+      "python3",
+      ["-c", 'import org\norg.build_codesearch("an-image")'],
+      {
+        cwd: RUNNER,
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: home },
+        encoding: "utf8",
+      },
+    )
+    expect(result.stderr).toContain("the build of the code index image failed")
+    expect(
+      readFileSync(join(home, "docker-calls"), "utf8").trim().split("\n"),
+    ).toEqual([
+      "buildx create --name orgbench --driver docker-container",
+      "buildx build --builder orgbench --load -f apps/codesearch/Dockerfile -t an-image .",
+      "buildx rm orgbench",
+    ])
   })
 
   it("runs no task of an earlier store after a new freeze", () => {

@@ -388,10 +388,11 @@ export async function hydrateCommand(input: {
     )
     return 0
   } catch (error) {
-    // A call that the cap stopped fails its workflow step.
+    // A call that the cap stopped fails its workflow step. The recorder
+    // answers it with a 503, so the error names an outage that did not happen.
     if (calls.stopped) {
       process.stderr.write(
-        `The spend cap stopped the hydrate: ${error instanceof Error ? error.message : String(error)}\n`,
+        `The spend cap of $${input.capUsd} stopped the hydrate after $${calls.spentUsd.toFixed(4)}. What it stored stays: give a higher cap and run hydrate again, and it continues.\n`,
       )
       return 3
     }

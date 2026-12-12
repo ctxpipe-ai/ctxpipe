@@ -96,6 +96,24 @@ def estimate(records, drafts):
     return {"tasks": kept, "tasksUsd": round(drafts * 0.10 + tasks * 3 * 0.10, 2), "ingestUsd": round(records * 0.0002, 2), "runUsd": run_usd(kept)}
 
 
+def ingest_left(root):
+    """The expected spend of the ingest that this host still needs for the records of the last freeze.
+
+    The embeddings cost by the size of the text, not by the count of the
+    records: one bot can post a long table on each pull request. Two orgs cost
+    $0.04 and $0.05 for each MB.
+    """
+    sha = load(root, "twin.json", "freeze")["workspaceSha"]
+    targets = {path.parent: path.read_text() for path in STACK_STATE.glob("hydrate/*/target")}
+    attempts = [attempt for attempt, target in targets.items() if target.startswith(f"{root.name} ") and sha in target]
+    if any((attempt / "targets.json").is_file() for attempt in attempts):
+        return 0.0
+    # An attempt that the cap stopped leaves what it ingested.
+    paid = sum(read_json(attempt / "hydrate.json")["spentUsd"] for attempt in attempts if (attempt / "hydrate.json").is_file())
+    size = sum(path.stat().st_size for path in (root / "context").rglob("*.md"))
+    return max(0.0, round(size * 0.05 / 1e6 - paid, 2))
+
+
 # Assess
 
 
@@ -135,6 +153,8 @@ def missing_tools():
             missing.append("a running Docker")
         elif int(info.stdout) < 11 * 2**30:
             missing.append(f"12 GB of memory for Docker (it has {int(info.stdout) / 2**30:.0f} GB): the code index needs 8 GB")
+        if subprocess.run(["docker", "buildx", "version"], capture_output=True, check=False).returncode != 0:
+            missing.append("Docker Buildx: https://docs.docker.com/build/install-buildx/")
         try:
             check_compose()
         except SystemExit as problem:
@@ -204,6 +224,7 @@ def assess(args):
     for drafts in (20, 50, 100):
         e = estimate(records, drafts)
         say(f"| {drafts} | {e['tasks']} | ${e['tasksUsd']:.2f} | ${e['ingestUsd']:.2f} | ${e['runUsd']:.2f} | ${e['tasksUsd'] + e['ingestUsd'] + e['runUsd']:.2f} |")
+    say("\nThe cost of the ingest depends on the size of the records. Long comments of bots can make it many times higher. `mine` gives it from the real size, before a paid stage.")
     root = folder(args)
     config = {"owner": owner["login"], "repos": names, "private": any(known[name]["isPrivate"] for name in names), "t": f"{t}T00:00:00Z", "since": str(since), "records": records, "atlassian": atlassian}
     if (root / "raw").exists():
@@ -428,7 +449,7 @@ def mine_stage(args):
     say(f"{counts['events']} issues and pull requests of people after T{' (GitHub and Jira)' if atlassian['jira'] else ''}; {counts['withLink']} link a record from before T; {counts['candidates']} have a decision trail.")
     if counts["older"]:
         say(f"{counts['older']} link only records that the store does not hold: from before {org['since']}, or open at T. An earlier start (assess --since) can give more trails.")
-    say(f"{drafts} drafts give about {e['tasks']} tasks. Expected: ${e['tasksUsd']:.2f} to make the tasks, ${e['ingestUsd']:.2f} to ingest, ${e['runUsd']:.2f} to run.")
+    say(f"{drafts} drafts give about {e['tasks']} tasks. Expected: ${e['tasksUsd']:.2f} to make the tasks, ${ingest_left(root):.2f} to ingest, ${e['runUsd']:.2f} to run.")
     if not counts["candidates"]:
         say("No decision trail: take more repositories, an earlier T (--t) or an earlier start (--since).")
         return 1
@@ -541,7 +562,7 @@ def tasks_stage(args):
     say(f"\n{kept} of {len(delta)} tasks stay: the gold records beat the code alone by {HEADROOM} or more. Spent ${start - left + spent(root / 'runs' / 'headroom') - before:.2f}.")
     if not kept:
         return 1
-    say(f"Expected for the rest: ${estimate(load(root, 'org.json', 'assess')['records'], 0)['ingestUsd'] + run_usd(kept):.2f}. Next: orgbench org dry-run")
+    say(f"Expected for the rest: ${ingest_left(root) + run_usd(kept):.2f}. Next: orgbench org dry-run")
     return 0
 
 
@@ -557,6 +578,22 @@ def stack(env, *command):
     return (done.stdout.strip().splitlines() or [""])[-1]
 
 
+def build_codesearch(image):
+    """Build the code index image in a builder of its own, and remove that builder with its cache.
+
+    The builder of the Docker daemon can finish an image and never end the
+    build (CTX-1467). Then each later build on the same base images waits too.
+    """
+    builder = "orgbench"
+    # The builder exists already when an earlier build was killed.
+    subprocess.run(["docker", "buildx", "create", "--name", builder, "--driver", "docker-container"], capture_output=True, check=False)
+    try:
+        if subprocess.run(["docker", "buildx", "build", "--builder", builder, "--load", "-f", "apps/codesearch/Dockerfile", "-t", image, "."], cwd=REPO, check=False).returncode != 0:
+            raise SystemExit("the build of the code index image failed: read its last lines, and run the stage again")
+    finally:
+        subprocess.run(["docker", "buildx", "rm", builder], capture_output=True, check=False)
+
+
 def main_batch(root, trials, cap_usd, *more):
     """The arms of the main batch on the bench stack, with the backend of this checkout. The cap is over the ingest and the runs. Returns the spend of the ingest."""
     # The orgs share the stores and the port of the backend. The system frees the lock when this process ends.
@@ -570,7 +607,7 @@ def main_batch(root, trials, cap_usd, *more):
     twin = load(root, "twin.json", "freeze")
     if subprocess.run(["docker", "image", "inspect", twin["codesearchImage"]], capture_output=True, check=False).returncode != 0:
         say("Build the code index image (some minutes) …")
-        subprocess.run(["docker", "build", "-f", "apps/codesearch/Dockerfile", "-t", twin["codesearchImage"], "."], cwd=REPO, check=True)
+        build_codesearch(twin["codesearchImage"])
     token = {"ORGBENCH_GITHUB_TOKEN": gh_token()} if load(root, "org.json", "assess")["private"] else {}
     before = float(stack(env, "spent", root.name))
     ingest = lambda: float(stack(env, "spent", root.name)) - before
@@ -597,6 +634,9 @@ def dry_run(args):
     task = next((task for task in ids if not complete(runs, MAIN_ARMS, 1, [task])), None)
     if not task:
         raise SystemExit("no task is left for a dry run: in each one, an agent did not call its tools. Read runs/main/report.md.")
+    # A run starts only when $1 of the cap is free.
+    if (left := ingest_left(root)) and args.cap_usd < left + 1:
+        raise SystemExit(f"the cap is too small, and this call spent nothing: the ingest of the records needs about ${left:.2f}, and the runs about $1. Ask the user for a cap of ${left * 1.2 + 1.5:.2f}.")
     before = spent(root / "runs" / "main")
     ingest = main_batch(root, 1, args.cap_usd, "--tasks", task)
     gate(root, "main", MAIN_ARMS, 1, [task])

@@ -290,6 +290,7 @@ describe("the hydrate of the knowledge eval harness", () => {
   it("stops with exit code 3 when the spend cap stops a call, and writes the spend", async () => {
     vi.stubEnv("CLICKHOUSE_URL", writerUrl)
     const out = join(directory, "capped")
+    const stderr = vi.spyOn(process.stderr, "write")
     expect(
       await hydrateCommand({
         dataset,
@@ -307,6 +308,11 @@ describe("the hydrate of the knowledge eval harness", () => {
         failedDocuments: null,
       },
     )
+    // The last line names the cap, not the outage that the product saw.
+    const last = String(stderr.mock.lastCall?.[0])
+    stderr.mockRestore()
+    expect(last).toContain("The spend cap of $0 stopped the hydrate")
+    expect(last).not.toContain("503")
     expect(embeddingBodies).toEqual([])
   })
 

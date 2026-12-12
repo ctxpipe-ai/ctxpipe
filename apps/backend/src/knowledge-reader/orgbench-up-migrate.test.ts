@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
   mkdirSync,
@@ -173,25 +173,41 @@ exit 0`,
   )
   fake(bin, "docker", "echo created")
   fake(bin, "security", "exit 1")
-  execFileSync(
-    "bash",
-    [
-      "-c",
-      `source "${STACK}"
+  const hydrate = () =>
+    spawnSync(
+      "bash",
+      [
+        "-c",
+        `source "${STACK}"
 twin_place "$default_twin"
 call_cap_usd=2.25
 auth_secret() { echo secret; }
 hydrate key "$default_twin" "$default_twin" "$repo" db http://clickhouse.invalid`,
-    ],
-    {
-      env: {
-        PATH: `${bin}:${process.env.PATH}`,
-        HOME: dir,
-        USER: "bench",
-        MODEL_PROVIDER_API_KEY: "no-model-key",
+      ],
+      {
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          HOME: dir,
+          USER: "bench",
+          MODEL_PROVIDER_API_KEY: "no-model-key",
+        },
+        encoding: "utf8",
       },
-      stdio: "pipe",
-    },
-  )
+    )
+  expect(hydrate().status).toBe(0)
   expect(readFileSync(join(dir, "given"), "utf8").trim()).toBe("2.25")
+  // Exit code 3 is the stop of the cap, not a failure of a service.
+  fake(
+    bin,
+    "bun",
+    `while [ $# -gt 0 ]; do
+  [ "$1" = --out ] && echo '{"spentUsd":2.2}' >"$2/hydrate.json"
+  shift
+done
+exit 3`,
+  )
+  const { status, stderr } = hydrate()
+  expect(status).toBe(1)
+  expect(stderr).toContain("the spend cap of $2.25 stopped the hydrate")
+  expect(stderr).toContain("it continues. All attempts together spent $2.2.")
 })
