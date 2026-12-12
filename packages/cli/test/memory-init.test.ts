@@ -298,6 +298,10 @@ describe("memory init (end-to-end)", () => {
     expect(vscodeHooks.hooks.UserPromptSubmit?.[0]?.command).toMatch(
       /memory capture observe --host vscode --event UserPromptSubmit/,
     )
+    // The review line; no reply hook, as GitHub Copilot has no runner.
+    expect(vscodeHooks.hooks.SessionStart?.[0]?.command).toMatch(
+      /memory capture observe --host vscode --event SessionStart/,
+    )
     expect(vscodeHooks.hooks.Stop).toBeUndefined()
 
     expect(
