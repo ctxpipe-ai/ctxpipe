@@ -141,8 +141,10 @@ async function loadData(
     [
       "sh",
       "-c",
-      // `ulimit -v` counts KiB. `exec` keeps the pid of the child.
-      'ulimit -v "$0" && exec zoekt -shard "$1" -cpu_profile "$2" -profile_time 60s "$3"',
+      // Under memory pressure the kernel stops this child first, and not
+      // the webserver or the broker. `ulimit -v` counts KiB. `exec` keeps
+      // the pid of the child.
+      'echo 1000 > /proc/self/oom_score_adj && ulimit -v "$0" && exec zoekt -shard "$1" -cpu_profile "$2" -profile_time 60s "$3"',
       String(limits.addressSpaceKib),
       `${index}.zoekt`,
       `${index}.prof`,

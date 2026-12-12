@@ -110,14 +110,14 @@ function uvarint(value: number): Buffer {
 
 /**
  * A copy of a v16 Zoekt shard in which `change` gives the new bytes of the
- * section `tag` of `kind` (0 simple, 1 compound): its data, and for a
- * compound section also the absolute offset of each item. The new bytes go
- * before the table of contents, and the table points to them.
+ * section `tag` of `kind` (0 simple, 1 compound, 2 lazy compound): its data,
+ * and for a compound section also the absolute offset of each item. The new
+ * bytes go before the table of contents, and the table points to them.
  */
-function withSection(
+export function withSection(
   shard: Buffer,
   tag: string,
-  kind: 0 | 1,
+  kind: 0 | 1 | 2,
   change: (data: Buffer, offsets: number[]) => Buffer[],
 ): Buffer {
   const tocOff = shard.readUInt32BE(shard.length - 8)
@@ -144,7 +144,7 @@ function withSection(
     const parts = [shard.subarray(0, tocOff), newData]
     toc.writeUInt32BE(tocOff, fieldAt)
     toc.writeUInt32BE(newData.length, fieldAt + 4)
-    if (kind === 1) {
+    if (kind !== 0) {
       const index = Buffer.alloc(4 * items.length)
       let position = tocOff
       items.forEach((item, n) => {

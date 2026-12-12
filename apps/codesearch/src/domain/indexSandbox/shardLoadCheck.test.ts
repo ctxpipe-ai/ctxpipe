@@ -13,7 +13,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import {
   tar,
@@ -22,6 +22,7 @@ import {
   withDocumentLists,
   withInflatedCount,
   withInflatedListCounts,
+  withSection,
   zoektShard,
 } from "../../test/indexSandboxFixtures.js"
 import {
@@ -472,6 +473,57 @@ describe("the load test of the shards of a run", () => {
       await expect(checkDocumentLists(longName)).rejects.toThrow()
     },
   )
+
+  it(
+    "refuses a symbol string, which the image does not write, and metadata above its limit",
+    { timeout: 60_000 },
+    async () => {
+      for (const [name, shard] of [
+        [
+          "symbol parent",
+          withSection(honestB, "symbolMap", 2, () => [Buffer.from("parent")]),
+        ],
+        [
+          "symbol kind",
+          withSection(honestB, "symbolKindMap", 1, () => [Buffer.from("kind")]),
+        ],
+        [
+          "metadata",
+          withSection(honestB, "repoMetaData", 0, (data) => [
+            data,
+            Buffer.alloc(16 * 1024, 0x20),
+          ]),
+        ],
+      ] as const) {
+        const file = join(root, `strings-${name.replace(" ", "-")}.zoekt`)
+        await writeFile(file, shard)
+        await expect(checkDocumentLists(file), name).rejects.toThrow()
+      }
+    },
+  )
+
+  it("makes the child of a load the first victim of the out-of-memory killer", async () => {
+    // A stand-in for zoekt on the PATH writes the value of its process.
+    const bin = join(root, "oom-bin")
+    await mkdir(bin)
+    const seen = join(root, "oom-score")
+    await writeFile(
+      join(bin, "zoekt"),
+      `#!/bin/sh\ncat /proc/self/oom_score_adj > ${seen}\nexit 1\n`,
+      { mode: 0o755 },
+    )
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`)
+    try {
+      const shard = join(root, "oom.zoekt")
+      await writeFile(shard, honest)
+      expect(await shardsLoad([shard], join(root, "load-oom"))).toBe(
+        "load_failed",
+      )
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect((await readFile(seen, "utf8")).trim()).toBe("1000")
+  })
 
   it(
     "serves on when a posting list ends in a varint that does not end, because zoekt-webserver recovers the panic of the query",

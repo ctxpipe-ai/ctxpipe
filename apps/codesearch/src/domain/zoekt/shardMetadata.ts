@@ -57,6 +57,13 @@ export async function checkStagedShards(
  *   file limit of `zoekt-index` that the runner keeps (`2 << 20`, zoekt
  *   `index/builder.go`), and a name at most 4096 bytes, the path limit of
  *   Linux with which `zoekt-index` opens each file.
+ * - The other strings that zoekt copies into an answer: the parent and the
+ *   kind of a symbol (`symbolMap`, `symbolKindMap`, `symbolMetaData`), and
+ *   the language and the branch names of the metadata. The image has no
+ *   ctags, so `zoekt-index` writes no symbol, and these sections must be
+ *   empty (the honest shards of the tests show it). Each metadata section has
+ *   at most 16 KiB: the shards of kubernetes and next.js have at most 771
+ *   bytes (2026-12-12, Melbourne).
  * Each other section that zoekt reads at query time is a view of the file
  * that zoekt checks against its size, is decoded at load (the load test sees
  * it), or fails with a panic that zoekt-webserver recovers for each shard.
@@ -68,6 +75,17 @@ export async function checkDocumentLists(path: string): Promise<void> {
   const handle = await openJobOutputFile(path)
   try {
     const sections = await readToc(handle, path)
+    for (const [tag, maxBytes] of [
+      ["metaData", 16 * 1024],
+      ["repoMetaData", 16 * 1024],
+      ["symbolMap", 0],
+      ["symbolKindMap", 0],
+      ["symbolMetaData", 0],
+    ] as const) {
+      const section = sections.get(tag)
+      if (!section || section.sz > maxBytes || (section.index?.sz ?? 0) > 0)
+        throw new Error(`broken Zoekt shard: the section ${tag}`)
+    }
     for (const [tag, maxBytes, check] of [
       ["fileContents", 2 * 1024 * 1024, undefined],
       ["fileNames", 4096, undefined],
