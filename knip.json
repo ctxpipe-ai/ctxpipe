@@ -81,7 +81,7 @@
     },
     "packages/orgbench": {
       "entry": [
-        "src/judge-cli.ts",
+        "src/{judge,scrub}-cli.ts",
         "runner/twin-frontmatter.ts",
         "src/**/*.test.ts"
       ],

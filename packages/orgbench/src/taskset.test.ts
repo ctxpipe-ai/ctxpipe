@@ -15,7 +15,7 @@ import { loadTwin } from "./twin.ts"
 
 const BENCH = new URL("../runner/", import.meta.url).pathname
 /** The committed task sets: v1 (frozen) and v2. */
-const TWINS = ["zulip-v1", "zulip-v2"]
+const TWINS = ["zulip-v2"]
 type Manifest = {
   tasks: Array<
     | { id: string; family: string; split: "sealed"; sha256: string }
@@ -307,7 +307,7 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
         expect(fields).toHaveProperty(key)
       expect(fields.family).toBe(task.family)
       expect(fields.twin).toBe(twin)
-      if (twin !== "zulip-v1") expect(fields).toHaveProperty("probe_hit")
+      expect(fields).toHaveProperty("probe_hit")
       expect(toml.agent).toMatchObject({
         network_mode: "allowlist",
         allowed_hosts: [],
@@ -357,7 +357,7 @@ describe("the image of an OrgBench task", () => {
     const { claudeCodeVersion } = JSON.parse(
       readFileSync(join(bench, "arms.json"), "utf8"),
     )
-    for (const twin of ["zulip-v1", "zulip-v2"]) {
+    for (const twin of TWINS) {
       for (const task of readdirSync(join(bench, "../tasks", twin), {
         withFileTypes: true,
       })) {

@@ -86,8 +86,8 @@ def panel_judgment(task_dir, facts):
     answer that the verifier kept (`facts`, from `facts.json`). The judge
     normalizes the citations to source URLs and blinds the arm before the
     panel sees the answer (ADR-075 decision 8). It gets the model keys of the
-    run and the allowlist. A failed judgment has no reward, and it costs its
-    full cap.
+    run and the allowlist. A failed judgment has no reward, and it costs what
+    its calls cost.
 
     The agent container can write the verifier folder of the trial, so the
     judge reads and writes only a new private folder of the host.
@@ -98,7 +98,6 @@ def panel_judgment(task_dir, facts):
         direct = direct_key()
         env = {k: os.environ[k] for k in ("PATH", "HOME", "MODEL_PROVIDER_ALLOWLIST") if k in os.environ}
         env.update(
-            MODEL_PROVIDER_URL="https://openrouter.ai/api/v1",
             MODEL_PROVIDER_API_KEY=os.environ["OPENROUTER_API_KEY" if direct else "ANTHROPIC_AUTH_TOKEN"],
             **({"ANTHROPIC_API_KEY": direct} if direct else {}),
             # The secret scrub of each judge call (src/scrub.ts): a package of
@@ -111,26 +110,32 @@ def panel_judgment(task_dir, facts):
         done = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
         if done.returncode == 0:
             return read_json(out)
+        # A failed judgment writes only its spend. Without it, the spend is not known: the full cap.
         # Exit code 4: a Claude answer of the panel did not use the BYOK key (`src/judge-cli.ts`).
-        return {"spentUsd": PANEL_CAP_USD, "error": done.stderr[-500:], "notByok": done.returncode == 4}
+        return {"spentUsd": read_json(out).get("spentUsd", PANEL_CAP_USD), "error": done.stderr[-500:], "notByok": done.returncode == 4}
 
 
-def read_trial_json(path):
-    """A JSON file of a trial folder, which the agent container can write:
+def read_trial_text(path):
+    """A file of a trial folder, which the agent container can write, or None:
     only a regular file, never through a link (it could name a file of the
     host) and never a FIFO (its open or read could wait forever)."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
-        return {}
+        return None
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
+        return None
+    with os.fdopen(fd, errors="replace") as file:
+        return file.read()
+
+
+def read_trial_json(path):
+    """A JSON file of a trial folder (`read_trial_text`), or {}."""
+    try:
+        value = json.loads(read_trial_text(path) or "")
+    except ValueError:
         return {}
-    with os.fdopen(fd) as file:
-        try:
-            value = json.load(file)
-        except ValueError:
-            return {}
     return value if isinstance(value, dict) else {}
 
 

@@ -1,7 +1,7 @@
 """The published data of OrgBench: the archives of a release (DATASET.md).
 
   python data.py fetch flink-v1 [--from DIR]   download, check and extract the data of a twin
-  python data.py pack OUT_DIR                  write the archives and data/manifest.json (maintainers)
+  python data.py pack OUT_DIR --tag TAG        write the archives and data/manifest.json (maintainers)
 
 One archive for each twin holds its vendor-JSON store, its context tree (the
 same records as Markdown, for the arms b1plus and oracle) and its refs map.
@@ -27,13 +27,12 @@ import uuid
 from pathlib import Path, PurePosixPath
 
 from corpus import CACHE as CORPUS
-from publish import mask_files
+from publish import without_keys
 from tiers import split_of
 
 BENCH = Path(__file__).resolve().parent
 MANIFEST = BENCH.parent / "data" / "manifest.json"
 CACHE = Path.home() / ".cache" / "ctxpipe-bench"
-RELEASES = "https://github.com/ctxpipe-ai/ctxpipe/releases/download"
 TWINS = ("flink-v1", "gitlab-v1", "zulip-v2")
 
 
@@ -66,7 +65,7 @@ def contents(files):
                 raise SystemExit(f"{files[name]} is a link: an archive holds only files")
             batch.append((name, files[name].read_bytes().decode()))
             size += len(batch[-1][1])
-        for (name, text), masked in zip(batch, mask_files([text for _, text in batch])):
+        for (name, text), masked in zip(batch, without_keys([text for _, text in batch])):
             if masked != text:
                 print(f"masked a key value in {name}", flush=True)
                 if name.endswith(".json"):
@@ -139,7 +138,7 @@ def fetch(name, manifest_file, source=None):
         archive.parent.mkdir(parents=True, exist_ok=True)
         part = archive.with_name(archive.name + ".part")
         print(f"download {entry['file']} ({entry['bytes'] / 1e6:.0f} MB)", flush=True)
-        with urllib.request.urlopen(f"{RELEASES}/{manifest['tag']}/{entry['file']}", timeout=60) as response, part.open("wb") as file:
+        with urllib.request.urlopen(f"https://github.com/ctxpipe-ai/ctxpipe/releases/download/{manifest['tag']}/{entry['file']}", timeout=60) as response, part.open("wb") as file:
             shutil.copyfileobj(response, file)
         part.rename(archive)
     if sha256(archive) != entry["sha256"]:
@@ -182,7 +181,7 @@ if __name__ == "__main__":
     command.add_argument("--from", dest="source", type=Path, help="a folder that has the archives already: no download")
     command = commands.add_parser("pack", help="write the archives and data/manifest.json")
     command.add_argument("out", type=Path)
-    command.add_argument("--tag", default="orgbench-data-v1", help="the GitHub release of the archives")
+    command.add_argument("--tag", required=True, help="the GitHub release of the archives: a new one, because a published release never changes")
     for command in commands.choices.values():
         command.add_argument("--manifest", type=Path, default=MANIFEST, help="the sums of the archives (default: data/manifest.json)")
     args = parser.parse_args()

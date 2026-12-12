@@ -11,16 +11,6 @@ import { join } from "node:path"
 
 import { RUNNER } from "./twin.ts"
 
-const USAGE = `Usage: orgbench COMMAND
-
-  fetch TWIN...        Download and check the data of a twin: flink-v1, gitlab-v1, zulip-v2
-  run --twin TWIN --out DIR [--tasks ID] [--arms tools] [--models sonnet] [--cap-usd 2]
-                       Run tasks, and write runs.jsonl and the report to DIR
-  report DIR           Write the report of a run folder again
-
-"orgbench COMMAND --help" gives each option.
-`
-
 /** The Python command of each CLI command. */
 const COMMANDS: Record<string, string[]> = {
   fetch: ["data.py", "fetch"],
@@ -44,7 +34,15 @@ const [name = "", ...args] = process.argv.slice(2)
 const command = COMMANDS[name]
 if (!command) {
   const help = ["", "help", "--help", "-h"].includes(name)
-  process[help ? "stdout" : "stderr"].write(USAGE)
+  process[help ? "stdout" : "stderr"].write(`Usage: orgbench COMMAND
+
+  fetch TWIN...        Download and check the data of a twin: flink-v1, gitlab-v1, zulip-v2
+  run --twin TWIN --out DIR [--tasks ID] [--arms tools] [--models sonnet] [--cap-usd 2]
+                       Run tasks, and write runs.jsonl and the report to DIR
+  report DIR           Write the report of a run folder again
+
+"orgbench COMMAND --help" gives each option.
+`)
   process.exit(help ? 0 : 1)
 }
 // The same environment as the smoke check (scripts/checks/evals.mjs).

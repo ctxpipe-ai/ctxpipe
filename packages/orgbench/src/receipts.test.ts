@@ -1,16 +1,21 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { RUNNER } from "../../../../packages/orgbench/src/twin.ts"
+import { RUNNER } from "./twin.ts"
 
 /*
  * The publish gate of the OrgBench receipts (ADR-075 decision 14), run with
- * python3 on a made-up run folder. It is a backend test, because the gate
- * runs the secret scrub of the backend converter (ADR-072).
+ * python3 on a made-up run folder, and the scan of the committed receipts.
  */
 
 const TASK = "flink-t5-jira-flink-40708"
@@ -107,5 +112,23 @@ describe("the receipts of OrgBench", () => {
       /^The page https:\/\/cwiki\.apache\.org\/confluence\/pages\/viewpage\.action\?pageId=298781093 of \[ATLASSIAN_SITE\] says \[REDACTED:key\]\u2028and ends\.$/,
     )
     expect(text).not.toMatch(/gen-1|trialDir|not-public/)
+  })
+
+  it("are committed only with no key value: the scan changes no file", () => {
+    const folder = join(RUNNER, "../receipts")
+    const files = readdirSync(folder).map((name) =>
+      readFileSync(join(folder, name), "utf8"),
+    )
+    expect(files).toHaveLength(7)
+    const scan = spawnSync(
+      "python3",
+      [
+        "-c",
+        "import json, sys; from publish import without_keys; texts = json.load(sys.stdin); print(without_keys(texts) == texts)",
+      ],
+      { cwd: RUNNER, encoding: "utf8", input: JSON.stringify(files) },
+    )
+    expect(scan.stderr).toBe("")
+    expect(scan.stdout).toBe("True\n")
   })
 })

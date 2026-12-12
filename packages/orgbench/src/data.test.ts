@@ -13,13 +13,12 @@ import { dirname, join } from "node:path"
 
 import { beforeAll, beforeEach, describe, expect, it } from "vitest"
 
-import { RUNNER } from "../../../../packages/orgbench/src/twin.ts"
+import { RUNNER } from "./twin.ts"
 
 /*
  * The data release of OrgBench (`data.py`), run with python3: `pack` on a
  * small home folder with the data of each twin, then `fetch` into an empty
- * one. It is a backend test, because `pack` runs the secret scrub of the
- * backend converter (ADR-072).
+ * one.
  */
 
 // In parts, so that no secret scan of this repository finds it.
@@ -56,7 +55,6 @@ let release: string
 /** An empty home folder of a user. */
 let user: string
 
-// `pack` runs once: each start of the converter takes some seconds.
 beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), "orgbench-data-"))
   manifest = join(work, "manifest.json")
@@ -80,7 +78,15 @@ beforeAll(() => {
     if (twin.taskset.refs)
       write(join(home, inHome(twin.taskset.refs.file)), "{}")
   }
-  const packed = data(home, "pack", release, "--manifest", manifest)
+  const packed = data(
+    home,
+    "pack",
+    release,
+    "--tag",
+    "v",
+    "--manifest",
+    manifest,
+  )
   expect(packed.stderr).toBe("")
 }, 120_000)
 beforeEach(() => {

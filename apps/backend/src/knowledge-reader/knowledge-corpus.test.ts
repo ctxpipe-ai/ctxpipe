@@ -485,7 +485,7 @@ it("writes the pull requests closed before the cut-off date and the chat as they
 
 it.each([
   "apps/backend/evals/knowledge/fixtures/corpora-v0.plan.json",
-  "packages/orgbench/plans/orgbench-zulip-v1.plan.json",
+  "apps/backend/evals/knowledge/fixtures/orgbench-zulip-v1.plan.json",
   "packages/orgbench/plans/orgbench-zulip-v2.plan.json",
   "packages/orgbench/plans/orgbench-flink-v1.plan.json",
 ])("the committed plan %s is valid", (path) => {

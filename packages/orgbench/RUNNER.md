@@ -32,10 +32,10 @@ OrgBench is the org-scale benchmark for context engines ([ADR-075](../../.ai/mem
 | `mint-key.ts` | Makes an org API key on a local stack (a generation, plan §5.4). |
 | `stack.sh`, `stack.yaml`, `hydrate-twin.ts`, `index-repos.ts` | The bench stack: the stores of the CTX arm on this host with the twin hydrated and its repositories indexed once, and the backends of checkouts on them (see [The bench stack](#the-bench-stack)). |
 | `requirements.in`, `requirements.txt` | The pinned Harbor release and the pinned secret scrubber, and their lock with hashes (`uv pip compile --generate-hashes --python-version=3.12 requirements.in --output-file=requirements.txt`, the command in its header: the weekly dependency batch runs it again for each update). |
-| `tasks/zulip-v2/`, `tasks/zulip-v1/` | The task sets of the Zulip twin (CTX-1664): one Harbor task folder for each task, and the manifest `dataset.json`. v1 is frozen. See [The Zulip task sets](#the-zulip-task-sets). |
+| `tasks/zulip-v2/` | The task sets of the Zulip twin (CTX-1664): one Harbor task folder for each task, and the manifest `dataset.json`. See [The Zulip task sets](#the-zulip-task-sets). |
 | `tasks/flink-v1/` | The task set of the Flink twin ([CTX-1911](https://linear.app/ctxpipe/issue/CTX-1911)): the same layout as `tasks/zulip-v2/`. See [The Flink task set](#the-flink-task-set). |
 | `tasks/gitlab-v1/` | The task set of the GitLab twin ([CTX-1912](https://linear.app/ctxpipe/issue/CTX-1912)), with the layout of `tasks/flink-v1/`. See [The GitLab task set](#the-gitlab-task-set). |
-| `zulip-v2-excluded.json`, `zulip-v1-excluded.json` | The tasks that an ORACLE run or a review removed, with the reason of each. |
+| `zulip-v2-excluded.json` | The tasks that an ORACLE run or a review removed, with the reason of each. |
 | `mine_zulip.py` | The miner of the candidate tasks of the Zulip twin. |
 | `mine_flink.py` | The miner of the decision-trail candidates of the Flink twin: a Jira issue, a dev@ thread or a pull request after T, and the pre-T records that it links (Jira, wiki, mail threads, pull requests) with one more link hop. It reads only local files. The vendor URL of each record comes from the `urls` and `refs` of the `flink-v1` twin. |
 | `taskset.ts` (backend) | The steps from the candidates to the task folders: draft, label, probe and build. |
@@ -61,11 +61,11 @@ A task is a Harbor task folder: `instruction.md` (the question), `environment/Do
 
 `task.toml` must set `[agent] network_mode = "allowlist"`, `allowed_hosts = []` and `[verifier] network_mode = "no-network"`; `run.py` refuses another task. The task folder holds no other file of the run. Harbor gives the agent only the instruction and the environment, and gives `tests/` only to the verifier.
 
-## The Zulip task sets
+## The Zulip task set
 
 `tasks/zulip-v2/` holds the answer-only tasks of phase 1 on the Zulip twin v2 (CTX-1664, [ADR-075](../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md) decision 4 and its revision of 2026-11-28, plan §4.3). The twin is the context repo `ctxpipe-ai/orgbench-zulip-context` at T = 2026-08-01T00:00:00Z (`plans/orgbench-zulip-v2.plan.json`, twin `zulip-v2` of `arms.json`). The `[metadata]` of each `task.toml` holds the keys of [The task format](#the-task-format) and the other fields of the plan: `twin`, `snapshot`, `split`, `base_time`, `sources_needed`, `answerable_at_t`, `probe_hit`, `gold_urls` (the source URL of each `gold_context` path), `grader`, `expected_pass_band` (a prior of each family until the first baseline measures it) and `events` (the post-T events that the task comes from). `dataset.json` is the manifest: the models, the spend, the counts, the drops of each filter, and an entry for each task with its calibration triad, probe score and probe recall. A sealed task has only an opaque id (a hash of its candidate id with a secret salt), its family and a hash of its files. The same salt orders the splits, so the public candidates do not name the sealed tasks.
 
-`tasks/zulip-v1/` is the first set (T = 2026-11-01, PR #1184): 9 tasks, frozen. It keeps the verifier of its build. The code here makes v2; v1 came from the code of that pull request.
+The first set (T = 2026-11-01, 9 tasks) is in pull request #1184. It is not in this package.
 
 ### The sealed tasks
 

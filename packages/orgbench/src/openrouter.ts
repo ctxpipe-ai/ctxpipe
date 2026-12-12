@@ -28,7 +28,9 @@ const RESERVE_USD = 0.25
 
 /**
  * The model client of the judge: one chat call for each model of the panel,
- * through OpenRouter, with a spend cap over all calls.
+ * through OpenRouter, with a spend cap over all calls. It is a plain client,
+ * as `askJson` of the evals is: no text adapter of TanStack AI gives the
+ * upstream provider of an answer, and the BYOK check reads it.
  *
  * A Claude model goes only to Anthropic, with the Anthropic key of the
  * account (BYOK, ADR-075, revision of 2026-11-29). Each other model goes
@@ -48,56 +50,66 @@ export function openRouterJudge(
     throw new SetupError(
       'The judge needs MODEL_PROVIDER_API_KEY (an OpenRouter key) and MODEL_PROVIDER_ALLOWLIST (OpenRouter provider slugs, for example "azure,google-vertex").',
     )
-  const base = env.MODEL_PROVIDER_URL || "https://openrouter.ai/api/v1"
   let spentUsd = 0
 
   const askJson: JudgeModel["askJson"] = async (input) => {
     if (spentUsd + RESERVE_USD > capUsd)
       throw new Error(`The judge stopped at its spend cap of $${capUsd}.`)
+    // The reserve counts until the cost of the call is known.
+    spentUsd += RESERVE_USD
     const claude = input.model.startsWith("anthropic/")
     if (claude && env.ANTHROPIC_API_KEY) {
-      const { value, usd } = await askAnthropic(
+      const answer = await askAnthropic(
         env.ANTHROPIC_API_KEY,
         input.model,
         scrub(input.content),
         input.schema,
       )
-      spentUsd += usd
-      return input.schema.parse(JSON.parse(value))
+      spentUsd += answer.usd - RESERVE_USD
+      if (answer.status !== 200)
+        throw new Error(
+          `Anthropic answered ${answer.status} for ${input.model}.`,
+        )
+      return input.schema.parse(JSON.parse(answer.value))
     }
     const headers = { authorization: `Bearer ${key}` }
-    const response = await send(`${base}/chat/completions`, headers, {
-      model: input.model,
-      messages: [{ role: "user", content: scrub(input.content) }],
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: input.name,
-          strict: true,
-          schema: z.toJSONSchema(input.schema),
+    const response = await send(
+      "https://openrouter.ai/api/v1/chat/completions",
+      headers,
+      {
+        model: input.model,
+        messages: [{ role: "user", content: scrub(input.content) }],
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: input.name,
+            strict: true,
+            schema: z.toJSONSchema(input.schema),
+          },
         },
+        provider: claude
+          ? {
+              data_collection: "deny",
+              order: ["anthropic"],
+              allow_fallbacks: false,
+            }
+          : { data_collection: "deny", zdr: true, only: providers },
       },
-      provider: claude
-        ? {
-            data_collection: "deny",
-            order: ["anthropic"],
-            allow_fallbacks: false,
-          }
-        : { data_collection: "deny", zdr: true, only: providers },
-    })
+    )
     // The answer of an error can echo the input, so the message leaves it out.
-    if (!response.ok)
+    if (!response.ok) {
+      // A refused call costs nothing.
+      spentUsd -= RESERVE_USD
       throw new Error(
         `OpenRouter answered ${response.status} for ${input.model}.`,
       )
+    }
     const reply = replySchema.parse(await response.json())
     const { is_byok, cost, cost_details } = reply.usage ?? {}
     // With BYOK, `cost` is only the fee of OpenRouter.
     const upstream = is_byok ? cost_details?.upstream_inference_cost : undefined
-    spentUsd +=
-      cost == null && upstream == null
-        ? RESERVE_USD
-        : (cost ?? 0) + (upstream ?? 0)
+    if (cost != null || upstream != null)
+      spentUsd += (cost ?? 0) + (upstream ?? 0) - RESERVE_USD
     if (claude && (reply.provider !== "Anthropic" || is_byok !== true))
       throw new NotByokError(
         `${input.model} answered from ${reply.provider ?? "an unknown provider"}${is_byok === true ? "" : " without the Anthropic key of the account (BYOK)"}: each Claude call must use Anthropic with that key.`,
@@ -112,7 +124,7 @@ export function openRouterJudge(
   }
 }
 
-/** One call to the Messages API of Anthropic: its JSON text, and its cost. */
+/** One call to the Messages API of Anthropic: its status, JSON text and cost. */
 async function askAnthropic(
   key: string,
   model: string,
@@ -138,8 +150,9 @@ async function askAnthropic(
       output_config: { format: { type: "json_schema", schema: jsonSchema } },
     },
   )
-  if (!response.ok)
-    throw new Error(`Anthropic answered ${response.status} for ${model}.`)
+  const { status } = response
+  // A refused call costs nothing.
+  if (status !== 200) return { status, value: "", usd: 0 }
   const reply = z
     .object({
       content: z.array(
@@ -149,6 +162,7 @@ async function askAnthropic(
     })
     .parse(await response.json())
   return {
+    status,
     value: reply.content.find((block) => block.type === "text")?.text ?? "",
     // The list price of Claude Sonnet 5.5, the Claude model of the panel.
     usd: (reply.usage.input_tokens * 2 + reply.usage.output_tokens * 10) / 1e6,

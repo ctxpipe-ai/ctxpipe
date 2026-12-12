@@ -22,6 +22,7 @@ The score of a run is from 0 to 1. Half of it is the share of the needed records
 | 25 + 26 | Both holdouts (17) | 0.763 | 0.621 | +0.142 [+0.069, +0.215] | |
 
 - **Read the holdout rows first.** We used the dev tasks while we worked on ctxpipe. The holdout tasks ran only at the end.
+- **Steps 21 and 22** ran the 9 Zulip tasks of the tier `multi-source` ([tiers.json](runner/tiers.json)), not each of the 27 dev tasks. Each of these tasks needs several sources.
 - **Step 22** compared two builds of ctxpipe. The table shows the candidate build (`ctx:c1` in the receipts). The earlier build (`ctx:kept`) scored 0.666. Each other step ran one build, `ctx:kept`.
 - **Step 21** ([receipts](receipts/step-21.json)) compared two builds of ctxpipe on the Zulip tasks. Step 22 is the same comparison after fixes of the bench.
 - **Step 27** ([receipts](receipts/step-27.json)) ran the Flink dev tasks with the hosted Rovo MCP server of Atlassian in place of the open-source Atlassian server. Its score is 0.581. The difference to the open-source server is −0.013 [−0.055, +0.027].
@@ -81,7 +82,7 @@ You need:
 
 The first run also fetches the code of the organization from GitHub at the commits of the [plan](plans/). The run folder then holds `runs.jsonl` (one record for each run), `report.md` and the transcripts. To write the report again, use `orgbench report ~/orgbench/first-run`.
 
-To run each dev task, remove `--tasks` and set a higher cap. To run the holdout, use `--tier holdout`.
+To run each dev task, remove `--tasks` and set a higher cap. To run the holdout, use `--tier holdout`: its report gives only the aggregates, so that nobody tunes on one task. `runs.jsonl` has each run.
 
 ### The arms
 

@@ -21,13 +21,12 @@ import json
 import re
 from pathlib import Path
 
-from publish import mask_keys, scrub
-from record import read_json, read_trial_json
+from publish import without_keys
+from record import read_json, read_trial_json, read_trial_text
 from rovo_load import vendor_citations
 from tiers import split_of
 
 BENCH = Path(__file__).resolve().parent
-TASKS = BENCH.parent / "tasks"
 # The fields of a run record that a receipt keeps as they are.
 FIELDS = ("model", "task", "trial", "attempt", "score", "valid", "errorClass", "stopReason", "turns", "agentSeconds", "tokens", "toolCalls", "innerToolCalls", "mcpCalls", "argErrors", "ownServiceErrors", "goldListed", "goldOpened", "goldCount")
 
@@ -40,7 +39,7 @@ def answer_of(trial):
     if "answer" in facts:
         return facts["answer"]
     texts = []
-    for line in (trial / "agent" / "claude-code.txt").read_text(errors="replace").splitlines():
+    for line in (read_trial_text(trial / "agent" / "claude-code.txt") or "").splitlines():
         try:
             event = json.loads(line)
         except ValueError:
@@ -57,7 +56,7 @@ def answer_of(trial):
     return next((t for t in reversed(texts) if abs(len(t.strip()) - facts.get("answer_chars", -9)) <= 1), None)
 
 
-def receipt(run, config, site):
+def receipt(run, folder, site):
     trial = Path(run["trialDir"])
     answer = answer_of(trial)
     if answer and run["arm"] == "tools-rovo":
@@ -72,12 +71,12 @@ def receipt(run, config, site):
         "claims": panel.get("claims"),
         "citation": panel.get("citation"),
         "costUsd": {"agent": agent, "judge": run.get("panelCostUsd") or 0, "server": run["server"].get("modelCostUsd", 0)},
-        "config": config,
+        "config": folder,
         "answer": answer,
     }
 
 
-def batch(folder):
+def folder_config(folder):
     """The config of a run folder: the harness, and the commits of the data, the code and the builds."""
     invocation = read_json(folder / "invocation.json")
     agent = read_json(min((folder / "configs").glob("*.json")))["agents"][0]
@@ -123,10 +122,10 @@ def gate(value, site):
         # The longest first: a name can hold another one.
         for name in sorted(site, key=len, reverse=True):
             text = text.replace(name, "[ATLASSIAN_SITE]")
-        return mask_keys(text)
+        return text
 
     texts = sorted(set(strings(value)))
-    clean = dict(zip(texts, scrub([mark(text) for text in texts])))
+    clean = dict(zip(texts, without_keys([mark(text) for text in texts])))
     changed = sum(clean[text] != text for text in texts)
     value = replaced(value, clean.__getitem__)
     if any(name in text for text in strings(value) for name in site):
@@ -145,10 +144,10 @@ def main():
     names = {*filter(None, (site.get(name) for name in ("site", "cloudId", "accountId", "jiraServerId"))), *(site.get("people") or [])}
     documents = {}
     for step, entry in json.loads(args.steps.read_text()).items():
-        public = {p.name for p in (TASKS / entry["twin"]).iterdir() if (p / "task.toml").is_file() and split_of(p) == entry["split"]}
+        public = {p.name for p in (BENCH.parent / "tasks" / entry["twin"]).iterdir() if (p / "task.toml").is_file() and split_of(p) == entry["split"]}
         configs, runs, skipped = {}, {}, 0
         for folder in entry["folders"]:
-            configs[folder] = batch(args.runs / folder)
+            configs[folder] = folder_config(args.runs / folder)
             for run in map(json.loads, (args.runs / folder / "runs.jsonl").read_text().splitlines()):
                 # A later batch holds some runs of an earlier one again (from the cache).
                 key = (run["arm"], run["task"], run["trial"])

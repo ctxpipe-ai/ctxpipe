@@ -12,7 +12,7 @@ The GitHub reads go through the gh CLI (`gh api`), one cached file for each
 request, so a second run makes no request. The script writes no task: its
 output stays local, because it holds the raw text of the events.
 
-Usage (from apps/backend):
+Usage (from the repository root):
   python3 packages/orgbench/runner/mine_zulip.py --context CLONE --chat CHAT_DIR \
     --cache DIR --out candidates.json [--families T5,...]
 """

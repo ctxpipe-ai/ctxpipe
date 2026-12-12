@@ -78,7 +78,7 @@ export type Graded = {
 }
 
 /** Score `answer` with grade.py (the verifier of the container). */
-export async function gradeAnswer(gold: Gold, answer: string): Promise<Graded> {
+async function gradeAnswer(gold: Gold, answer: string): Promise<Graded> {
   const dir = await mkdtemp(join(tmpdir(), "orgbench-grade-"))
   try {
     await writeFile(join(dir, "gold.json"), JSON.stringify(gold))
@@ -229,10 +229,8 @@ export async function scoreAnswer(
   question: string,
   answer: string,
   model: JudgeModel,
-  // The result of grade.py, when the caller already has it.
-  known?: Graded,
 ) {
-  const graded = known ?? (await gradeAnswer(gold, answer))
+  const graded = await gradeAnswer(gold, answer)
   if (!graded.needsPanel) return { graded, reward: graded.reward }
   const claims = await judgeClaims({
     twin,

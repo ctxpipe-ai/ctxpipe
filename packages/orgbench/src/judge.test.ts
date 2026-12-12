@@ -14,6 +14,7 @@ import {
   it,
   vi,
 } from "vitest"
+import { z } from "zod"
 
 import { judgeClaims } from "./judge.ts"
 import { openRouterJudge } from "./openrouter.ts"
@@ -48,7 +49,7 @@ const BYOK = {
 }
 
 describe("the claims rubric of the judge panel", () => {
-  const BASE = "https://openrouter.example.test/api/v1"
+  const BASE = "https://openrouter.ai/api/v1"
   const bodies: string[] = []
   const providers: { model: string; provider: unknown }[] = []
   const verdicts: Record<string, string[]> = {
@@ -94,7 +95,6 @@ describe("the claims rubric of the judge panel", () => {
       ...input,
       model: openRouterJudge(
         {
-          MODEL_PROVIDER_URL: BASE,
           MODEL_PROVIDER_API_KEY: "fixture-only",
           MODEL_PROVIDER_ALLOWLIST: "azure,google-vertex",
           ...env,
@@ -298,6 +298,44 @@ describe("the claims rubric of the judge panel", () => {
     expect(JSON.stringify(asked[0]?.body.output_config)).not.toMatch(
       /minimum|maximum|\$schema/,
     )
+  })
+
+  it("counts no spend for a refused call, and the reserve for an answer with no cost", async () => {
+    const spend = async (
+      url: string,
+      reply: () => Response,
+      env: Record<string, string> = {},
+    ) => {
+      server.use(http.post(url, reply))
+      const client = openRouterJudge(
+        {
+          MODEL_PROVIDER_API_KEY: "fixture-only",
+          MODEL_PROVIDER_ALLOWLIST: "azure",
+          ...env,
+        },
+        0.8,
+      )
+      await expect(
+        client.model.askJson({
+          model: "anthropic/claude-sonnet-5.5",
+          content: "So.",
+          schema: z.object({}),
+          name: "test",
+        }),
+      ).rejects.toThrow()
+      return client.spentUsd()
+    }
+    const refused = () => new HttpResponse(null, { status: 402 })
+    const chat = `${BASE}/chat/completions`
+    expect(await spend(chat, refused)).toBe(0)
+    expect(await spend(chat, () => HttpResponse.json({ choices: [] }))).toBe(
+      0.25,
+    )
+    expect(
+      await spend("https://api.anthropic.com/v1/messages", refused, {
+        ANTHROPIC_API_KEY: "direct-key",
+      }),
+    ).toBe(0)
   })
 
   it("stops before a call that could pass the spend cap", async () => {

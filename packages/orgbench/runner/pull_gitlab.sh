@@ -1,6 +1,6 @@
 #!/bin/sh
 # The GitLab pull of OrgBench (CTX-1912): pull, closure, labels, visibility and
-# confidential, then the freeze. Run it from apps/backend:
+# confidential, then the freeze. Run it from the repository root:
 #
 #   sh packages/orgbench/runner/pull_gitlab.sh SCOPE DIR PIDFILE
 #

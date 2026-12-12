@@ -1,18 +1,6 @@
 {
   "preamble": "You answer a question about {about}, as an engineer of its organization. {where} Use only those sources, not the web. Write the final answer, in a few short paragraphs, to /app/answer.md.",
   "twins": {
-    "zulip-v1": {
-      "about": "the Zulip open-source project (a team chat application)",
-      "plan": "../plans/orgbench-zulip-v1.plan.json",
-      "context": {
-        "repo": "ctxpipe-ai/orgbench-zulip-context",
-        "sha": "cd17b29fa2d6358c4abfe722dd6ed9ce0afbf6bd",
-        "paths": ["github", "chat"]
-      },
-      "ctxOrg": "orgbench-zulip",
-      "ctxWorkspace": "zulip",
-      "workspaceSha": "7926e7b1e7f61b707d5425c5b0d6c641af440bc3"
-    },
     "zulip-v2": {
       "about": "the Zulip open-source project (a team chat application)",
       "plan": "../plans/orgbench-zulip-v2.plan.json",

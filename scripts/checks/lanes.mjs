@@ -265,11 +265,18 @@ const lanes = {
       ...shared,
       // Its tests start the Python files and read the tasks and the plans by
       // path, so imports do not show them.
-      "packages/orgbench/*.{json,ts}",
-      "packages/orgbench/{plans,runner,src,tasks}/**",
-      // The global setup installs the secret scrubber of the judge.
-      ...prerequisiteInputs(["kingfisher"]),
+      "packages/orgbench/package.json",
+      "packages/orgbench/tsconfig.json",
+      "packages/orgbench/vitest.config.ts",
+      "packages/orgbench/vitest.setup.ts",
+      "packages/orgbench/plans/**",
+      "packages/orgbench/receipts/**",
+      "packages/orgbench/runner/**",
+      "packages/orgbench/src/**",
+      "packages/orgbench/tasks/**",
     ],
+    // The secret scrubber of the judge and of the published files.
+    prerequisites: ["kingfisher"],
     portable: true,
     programs: ["git"],
   },

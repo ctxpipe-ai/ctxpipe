@@ -41,7 +41,7 @@ describe("the secret scrub", () => {
   it("fails when the scrubber does not run", () => {
     expect(() => scrub("text", "/no/such/binary")).toThrow(/scrubber failed/)
     expect(() => scrub("text", "/usr/bin/false")).toThrow(/exit 1/)
-    expect(() => scrub("text", "")).toThrow(/needs the secret scrubber/)
+    expect(() => scrub("text", "")).toThrow(/scrub needs its binary/)
   })
 })
 
@@ -49,7 +49,7 @@ describe("a judge call", () => {
   const bodies: string[] = []
   const server = setupServer(
     http.post(
-      "https://openrouter.example.test/api/v1/chat/completions",
+      "https://openrouter.ai/api/v1/chat/completions",
       async ({ request }) => {
         bodies.push(await request.text())
         return HttpResponse.json({
@@ -72,7 +72,6 @@ describe("a judge call", () => {
   it("sends no secret of the answer, the question or a claim", async () => {
     const { model } = openRouterJudge(
       {
-        MODEL_PROVIDER_URL: "https://openrouter.example.test/api/v1",
         MODEL_PROVIDER_API_KEY: "fixture-only",
         MODEL_PROVIDER_ALLOWLIST: "azure",
       },

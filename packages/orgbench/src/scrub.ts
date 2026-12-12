@@ -17,27 +17,37 @@ export function scrub(
   text: string,
   binary = process.env.ORGBENCH_SCRUBBER,
 ): string {
-  if (!binary)
-    throw new SetupError(
-      "The judge needs the secret scrubber: set ORGBENCH_SCRUBBER to the kingfisher binary of the OrgBench environment.",
-    )
   // The password of a URL: Kingfisher has no rule for it (the same rule as
   // in apps/backend/converter/src/scrub.rs).
-  const clean = text.replace(
-    /[a-z][a-z0-9+.-]*:\/\/[^\s"<>`]*:[^\s"<>`]*@/gi,
-    "[REDACTED:url-credentials]",
+  return scrubKeys(
+    text.replace(
+      /[a-z][a-z0-9+.-]*:\/\/[^\s"<>`]*:[^\s"<>`]*@/gi,
+      "[REDACTED:url-credentials]",
+    ),
+    binary,
   )
-  const found = secretsOf(clean, binary)
-  if (found.length === 0) return clean
+}
+
+/** The part of `scrub` that Kingfisher does. */
+export function scrubKeys(
+  text: string,
+  binary = process.env.ORGBENCH_SCRUBBER,
+): string {
+  if (!binary)
+    throw new SetupError(
+      "The secret scrub needs its binary: set ORGBENCH_SCRUBBER to the kingfisher binary of the OrgBench environment.",
+    )
+  const found = secretsOf(text, binary)
+  if (found.length === 0) return text
   // The longest first: a secret can hold another one.
   const scrubbed = found
     .toSorted((a, b) => b.secret.length - a.secret.length)
     .reduce(
       (rest, { secret, rule }) => rest.replaceAll(secret, `[REDACTED:${rule}]`),
-      clean,
+      text,
     )
   if (secretsOf(scrubbed, binary).length > 0)
-    throw new Error("The secret scrub left a secret: the call is refused.")
+    throw new Error("The secret scrub left a secret.")
   return scrubbed
 }
 

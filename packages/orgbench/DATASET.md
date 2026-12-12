@@ -40,11 +40,11 @@ A third split, `sealed`, is private. The files `dataset.json` name each sealed t
 
 **People.** The Flink and GitLab records hold the public names and logins of people, and the mail addresses that they posted in public. The Zulip records have pseudonyms (`person-0138`) in place of names.
 
-**Masked keys.** 48 public records (66 files) held a value with the shape of a key: an S3 key pair, cloud key ids, API keys, test tokens, and signed links to images that are no longer valid. The archives have a marker, `[REDACTED:…]`, in place of each value, so that this release does not spread a key that a person posted by mistake. No such record is gold of a task. The published results come from runs on the records with no mask.
+**Masked keys.** 48 public records (66 files) held a value with the shape of a key: an S3 key pair, cloud key ids, API keys, test tokens, and signed links to images that are no longer valid. The archives have a marker, `[REDACTED:…]`, in place of each value, so that this release does not spread a key that a person posted by mistake. No such record is gold of a task. A placeholder such as `user:password@host` stays in this release. The published results come from runs on the records with no mask.
 
 ## Collection
 
-We read the public APIs of each system between November and December 2026: GitHub, the Apache Jira, wiki and mailing list archive, GitLab (with no login), and the public channels of chat.zulip.org. GitLab records that are confidential are not in the data.
+We read the public APIs of each system between November and December 2026: GitHub, the Apache Jira, wiki and mailing list archive, GitLab (with no login), and the public channels of chat.zulip.org. GitLab records that are confidential are not in the data. The file `llms.txt` of chat.zulip.org asks for the permission of its administrators before a bulk download. We did not ask for it.
 
 The freeze removes what came after T: a record, a comment or a commit from after T is not in the data. A Jira description or a wiki page that changed after T has its text at T. Another text that changed after T is left out.
 
