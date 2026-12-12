@@ -500,6 +500,33 @@ print(json.dumps({
     expect(override.services["ctxpipe-atlassian-mcp"].profiles).toHaveLength(1)
   })
 
+  it("stops the arm when its runs called search and the Teamwork Graph tools more than 200 times", () => {
+    const outcomes = JSON.parse(
+      python(
+        `import run
+config = json.load(open(run.BENCH / "arms.json"))
+rovo = config["arms"]["tools-rovo"]
+def record(arm, search, graph, inner):
+    return {"arm": arm, "toolCalls": {"mcp__atlassian__search": search, "mcp__atlassian__getGraphContext": graph, "mcp__atlassian__searchJiraIssuesUsingJql": 500, "Bash": 50}, "innerToolCalls": {"getWorkActivity": inner}}
+earlier = [record("tools-rovo", 100, 50, 0), record("tools", 999, 0, 0)]
+print(json.dumps([
+    run.credit_stop("tools-rovo", rovo, earlier + [record("tools-rovo", 0, 0, 50)]),
+    run.credit_stop("tools-rovo", rovo, earlier + [record("tools-rovo", 0, 0, 51)]),
+    run.credit_stop("tools", config["arms"]["tools"], earlier),
+]))`,
+      ),
+    )
+    expect(outcomes).toEqual([
+      // 200 calls: search, a Teamwork Graph tool, and one through
+      // executeRead; JQL and the runs of another arm do not count.
+      null,
+      expect.stringMatching(
+        /^stop: the runs of the arm tools-rovo called search and the Teamwork Graph tools 201 times, more than 200/,
+      ),
+      null,
+    ])
+  })
+
   it("runs the arm only on the dev tasks of the Flink twin, from its own task folder", () => {
     const outcomes = JSON.parse(
       python(
@@ -833,6 +860,7 @@ async function withProxy(
           "executeRead",
           "getAccessibleAtlassianResources",
           "lookupJiraAccountId",
+          "searchConfluence",
           "createJiraIssue",
           ...(listings++ > 0 ? ["lateTool"] : []),
         ].map((name) => ({ name })),
@@ -979,19 +1007,18 @@ describe("the MCP proxy", () => {
         PROXY_SITES: `${bench},${SITE}`,
       },
       async (post, seen, out) => {
-        const refused = async (message: object) => {
+        // The error text of the hosted server for a site that the token
+        // does not reach: it never names the bench site.
+        const refused = async (message: object, error?: string) => {
           const { status, text } = await post(message)
           expect(status).toBe(200)
-          expect(JSON.parse(text).result).toMatchObject({
-            isError: true,
-            content: [
-              {
-                text: expect.stringMatching(
-                  /^This bench reads one Atlassian site only/,
-                ),
-              },
-            ],
-          })
+          expect(text).not.toContain(bench)
+          expect(text).not.toContain(SITE)
+          const result = JSON.parse(text).result
+          expect(result.isError).toBe(true)
+          const answer = JSON.parse(result.content[0].text)
+          expect(answer.error).toBe(true)
+          if (error) expect(answer.message).toBe(error)
         }
         await post(list)
         // The bench site, by its cloud id or its URL, goes to the server.
@@ -1001,12 +1028,20 @@ describe("the MCP proxy", () => {
         )
         expect(seen).toHaveLength(3)
         // Another site, by its cloud id, a URL or an ARI, does not.
-        await refused(call("search", { cloudId: other, query: "PTF" }))
+        await refused(
+          call("search", { cloudId: other, query: "PTF" }),
+          `Cloud id: ${other} isn't explicitly granted by the user.`,
+        )
+        await refused(
+          call("search", { cloudId: "apache", query: "PTF" }),
+          "No cloud ID found for hostname: apache.atlassian.net",
+        )
         await refused(
           call("getConfluenceContent", {
             cloudId: bench,
             contentUrl: "https://private.atlassian.net/wiki/spaces/X/pages/1",
           }),
+          "No cloud ID found for hostname: private.atlassian.net",
         )
         await refused(
           call("executeRead", {
@@ -1056,9 +1091,15 @@ describe("the MCP proxy", () => {
           }),
         )
         expect(seen[3]?.body.params?.name).toBe("lookupJiraAccountId")
-        // A call with no cloud id gets the cloud id of the bench site.
-        await post(call("executeRead", { name: "getIssue", inputs: {} }))
-        expect(seen[4]?.body.params?.arguments?.cloudId).toBe(bench)
+        // A call with no cloud id goes to the server as the agent sent it,
+        // and the agent gets the schema error of the server.
+        const bare = await post(
+          call("searchConfluence", { cql: "type = page" }),
+        )
+        expect(seen[4]?.body.params?.arguments).toEqual({ cql: "type = page" })
+        expect(JSON.parse(bare.text).error.message).toMatch(
+          /Required at cloudId/,
+        )
         // The sites of the token: the bench site only.
         const { text } = await post(call("getAccessibleAtlassianResources"))
         expect(seen[5]?.body.params?.arguments).toEqual({})
@@ -1079,7 +1120,7 @@ describe("the MCP proxy", () => {
           },
         })
         const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
-        expect(counts).toMatchObject({ refusedSites: 7, refusedMethods: 1 })
+        expect(counts).toMatchObject({ refusedSites: 8, refusedMethods: 1 })
       },
       (message) =>
         message.params?.name === "getAccessibleAtlassianResources"
@@ -1114,14 +1155,29 @@ describe("the MCP proxy", () => {
                 },
               })}\n\n`,
             }
-          : {
-              type: "application/json",
-              text: JSON.stringify({
-                jsonrpc: "2.0",
-                id: message.id,
-                result: {},
-              }),
-            },
+          : message.params?.name === "searchConfluence" &&
+              !message.params.arguments?.cloudId
+            ? {
+                // The schema error of the server for a missing cloud id.
+                type: "application/json",
+                text: JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: message.id,
+                  error: {
+                    code: -32602,
+                    message:
+                      "Input validation error: Invalid arguments for tool searchConfluence: Required at cloudId",
+                  },
+                }),
+              }
+            : {
+                type: "application/json",
+                text: JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: message.id,
+                  result: {},
+                }),
+              },
     )
   })
 })
@@ -1363,8 +1419,8 @@ describe("the probe of the hosted server", () => {
    * scopes refuse (the Jira one writes with `writes`, and is not in the list
    * with `noJiraWrite`), and a search that finds `hits` (by default the
    * known page and a link to the known issue). The sites of the token come
-   * in the shape of the hosted server, or as a list of `{id}` with
-   * `listShape`.
+   * in the shape of the hosted server, as a list of `{id}` (the REST API)
+   * with `shape: "list"`, or in another shape with `shape: "other"`.
    */
   async function probe({
     hits = `page 65602 and https://${SITE}/browse/FLINK-1`,
@@ -1372,7 +1428,7 @@ describe("the probe of the hosted server", () => {
     loop = false,
     noJiraWrite = false,
     sites = ["c1d2"],
-    listShape = false,
+    shape = "hosted" as "hosted" | "list" | "other",
     refusalStatus = 403,
   } = {}) {
     const store = smallStore()
@@ -1443,17 +1499,18 @@ describe("the probe of the hosted server", () => {
                   content: [
                     {
                       type: "text",
-                      // The shape of the hosted server, or of the REST API.
                       text: JSON.stringify(
-                        listShape
-                          ? sites.map((id) => ({ id }))
-                          : {
-                              data: {
-                                resources: sites.map((cloudId) => ({
-                                  cloudId,
-                                })),
-                              },
+                        {
+                          hosted: {
+                            data: {
+                              resources: sites.map((cloudId) => ({ cloudId })),
                             },
+                          },
+                          list: sites.map((id) => ({ id })),
+                          other: {
+                            resources: sites.map((cloudId) => ({ cloudId })),
+                          },
+                        }[shape],
                       ),
                     },
                   ],
@@ -1626,8 +1683,14 @@ describe("the probe of the hosted server", () => {
     expect(result.site.searchReady).toBe(false)
   })
 
+  it("reads the sites of the token in the shape of the REST API too", async () => {
+    const result = await probe({ shape: "list" })
+    expect(result.exitCode).toBe(0)
+    expect(result.site.tokenSites).toEqual(["c1d2"])
+  })
+
   it("finds no site in an answer of another shape, so the check fails closed", async () => {
-    const result = await probe({ listShape: true })
+    const result = await probe({ shape: "other" })
     expect(result.exitCode).toBe(1)
     expect(result.site.tokenSites).toEqual([])
     expect(result.stdout).toContain(

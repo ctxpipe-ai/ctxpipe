@@ -54,9 +54,9 @@ configs:
       # - with PROXY_SITES (the cloud id and the host of the bench site of
       #   the arm tools-rovo), each tool call stays on that site: a cloud id,
       #   a site host or the cloud id of an ARI in the arguments must name it
-      #   (else a tool error, and no call goes out); a call with no cloud id
-      #   gets the cloud id of the site (except a tool with no site); an
-      #   answer loses each list item that names another site (a site host,
+      #   (else a tool error with the text of the server, which does not name
+      #   the bench site, and no call goes out); a call with no cloud id
+      #   goes to the server as the agent sent it; an answer loses each list item that names another site (a site host,
       #   or the cloud id of an ARI), an answer that still names one becomes
       #   a tool error (filteredAnswers counts both), and the answer of
       #   getAccessibleAtlassianResources lists that site only; only the
@@ -93,7 +93,6 @@ configs:
       MAX_BODY = 64 * 1024
       # The cloud id and the host of the bench site, or nothing (no rule).
       SITE_ID, SITE_HOST = (os.environ.get("PROXY_SITES") or ",").split(",")
-      SITELESS = {"getAccessibleAtlassianResources", "discover"}
       DENY = set(filter(None, (os.environ.get("PROXY_DENY") or "").split(",")))
       METHODS = {"initialize", "ping", "tools/list", "tools/call"}
       PEOPLE = json.loads(os.environ.get("PROXY_REDACT") or "[]")
@@ -153,6 +152,14 @@ configs:
           found += [h for h in HOST.findall(text) if h != SITE_HOST]
           found += [m.group(2) for m in UUID.finditer(text) if not m.group(1) and m.group(2) != SITE_ID]
           return found
+
+
+      def wrong_site(value):
+          """The error text of the hosted server for a site that the token does not reach: it never names the bench site."""
+          text = value.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
+          if UUID.fullmatch(text):
+              return f"Cloud id: {value.strip()[:100]} isn't explicitly granted by the user."
+          return f"No cloud ID found for hostname: {(text if '.' in text else text + '.atlassian.net')[:200]}"
 
 
       def names_other_site(text):
@@ -292,10 +299,7 @@ configs:
                       arguments = (message.get("params") or {}).get("arguments") or {}
                       if other := other_sites(arguments):
                           count("refusedSites")
-                          return self.tool_error(message.get("id"), f"This bench reads one Atlassian site only: cloudId {SITE_ID} ({SITE_HOST}). The call names another site: {', '.join(sorted(set(other)))[:200]}.")
-                      if name not in SITELESS and "cloudId" not in arguments:
-                          message.setdefault("params", {})["arguments"] = dict(arguments, cloudId=SITE_ID)
-                          body = json.dumps(message).encode()
+                          return self.tool_error(message.get("id"), json.dumps({"error": True, "message": wrong_site(other[0])}, separators=(",", ":")))
                   with lock:
                       if calls["toolCalls"] >= MAX_TOOL_CALLS:
                           calls["refusedCap"] += 1

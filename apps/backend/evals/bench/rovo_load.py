@@ -924,6 +924,22 @@ class Mcp:
         return "\n".join(part.get("text", "") for part in result.get("content", [])), bool(result.get("isError"))
 
 
+def site_ids(text):
+    """The cloud ids of the sites in the answer of getAccessibleAtlassianResources, or none.
+
+    The hosted server answers `{"data": {"resources": [{"cloudId": ...}]}}`.
+    The REST API of the same name answers a list of `{"id": ...}`. Another
+    shape gives no site, so the check of the probe fails closed.
+    """
+    try:
+        answer = json.loads(text)
+        if isinstance(answer, list):
+            return sorted(str(resource["id"]) for resource in answer)
+        return sorted(str(resource["cloudId"]) for resource in answer["data"]["resources"])
+    except (ValueError, TypeError, KeyError):
+        return []
+
+
 def probe(state, store, env, url, page_id, issue_key):
     """The server lists its tools, it refuses a write (the token has read scopes only), and its `search` finds a known page and a known issue (the Rovo index is ready).
 
@@ -952,12 +968,7 @@ def probe(state, store, env, url, page_id, issue_key):
     print(f"server {info.get('serverInfo', {}).get('name')}: {len(tools)} tools: {', '.join(state.data['tools'])}")
     cloud_id = state.data.get("cloudId", "")
     text, error = client.call("getAccessibleAtlassianResources", {}) if "getAccessibleAtlassianResources" in state.data["tools"] else ("the tool is not in the list", True)
-    # The hosted server answers {"data": {"resources": [{"cloudId": ...}]}}.
-    # Another shape gives no site: the check fails closed.
-    try:
-        state.data["tokenSites"] = [] if error else sorted(str(resource["cloudId"]) for resource in json.loads(text)["data"]["resources"])
-    except (ValueError, TypeError, KeyError):
-        state.data["tokenSites"] = []
+    state.data["tokenSites"] = [] if error else site_ids(text)
     bench_site = state.data["tokenSites"] == [cloud_id]
     print(f"the token reaches the bench site alone: {'yes' if bench_site else 'NO'} ({len(state.data['tokenSites'])} sites)")
     writes = {
