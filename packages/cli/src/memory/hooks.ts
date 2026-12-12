@@ -24,8 +24,10 @@ import {
   memoryRulePointerText,
 } from "./seed.js"
 
-// Capture observes only the prompts of a person (ADR-024). Init strips our
-// hooks of other events, which older versions installed.
+// Capture observes the prompts of a person. Claude Code and Codex also get a
+// reply hook (`Stop`), which only records the agent's last reply for the
+// capture event of the next prompt (ADR-024). Init strips our hooks of other
+// events, which older versions installed.
 const observe = (script: string | null, host: Client, event: string) =>
   `${captureRunner(script, host)} memory capture observe --host ${host} --event ${event}`
 
@@ -38,18 +40,10 @@ function cursorHooks(script: string | null) {
 }
 
 function claudeHookBlock(script: string | null) {
-  return {
-    UserPromptSubmit: [
-      {
-        hooks: [
-          {
-            type: "command",
-            command: observe(script, "claude", "UserPromptSubmit"),
-          },
-        ],
-      },
-    ],
-  }
+  const hook = (event: string) => [
+    { hooks: [{ type: "command", command: observe(script, "claude", event) }] },
+  ]
+  return { UserPromptSubmit: hook("UserPromptSubmit"), Stop: hook("Stop") }
 }
 
 /** VS Code agent hooks (`.github/hooks/*.json`, `~/.copilot/hooks/`); Claude-compatible shape. */
@@ -266,13 +260,24 @@ export function replaceMemorySection(
   return spliceRanges(lines, ranges, replacement ? [replacement] : [])
 }
 
-/** Our Codex hook entry. Init finds it again by its `command` line. */
+/** Our Codex hook entry of one event. Init finds it again by its `command` line. */
+function codexHookEntry(
+  event: "UserPromptSubmit" | "Stop",
+  script: string | null,
+): string[] {
+  return [
+    `[[hooks.${event}]]`,
+    `[[hooks.${event}.hooks]]`,
+    'type = "command"',
+    `command = ${JSON.stringify(observe(script, "codex", event))}`,
+  ]
+}
+
+/** Our Codex hook entries: the prompt hook and the reply hook (ADR-024). */
 function codexHooksToml(script: string | null): string[] {
   return [
-    "[[hooks.UserPromptSubmit]]",
-    "[[hooks.UserPromptSubmit.hooks]]",
-    'type = "command"',
-    `command = ${JSON.stringify(observe(script, "codex", "UserPromptSubmit"))}`,
+    ...codexHookEntry("UserPromptSubmit", script),
+    ...codexHookEntry("Stop", script),
   ]
 }
 
@@ -384,13 +389,20 @@ function mergeClaudeHooks(
   const next: Record<string, unknown> = isObject(existing.hooks)
     ? { ...existing.hooks }
     : {}
-  if (!hasForeignCaptureHook(existing.hooks, script)) {
+  const foreign = hasForeignCaptureHook(existing.hooks, script)
+  if (!foreign) {
     for (const [key, ours] of Object.entries(claudeHookBlock(script))) {
       const prev = Array.isArray(next[key]) ? (next[key] as unknown[]) : []
       next[key] = dedupeHookEntries(prev, ours, script)
     }
   }
-  stripRetiredHooks(next, ["PostToolUse", "Stop"], script)
+  // Our `Stop` hook is the reply hook. With another capture hook, a `Stop`
+  // hook of ours is the retired `finalize` of an older init.
+  stripRetiredHooks(
+    next,
+    foreign ? ["PostToolUse", "Stop"] : ["PostToolUse"],
+    script,
+  )
   return {
     ...existing,
     hooks: next,
@@ -446,26 +458,29 @@ function upsertCodexConfigToml(
     }
   }
   if (fences.length > 0) return spliceRanges(lines, fences, block)
-  // Our entry is the `command =` line of a UserPromptSubmit hook that runs
-  // our capture command. Rewrite only that line, so a key that a person added
-  // stays.
-  let table = ""
-  const ours = lines.findIndex((line) => {
-    const header = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line)
-    if (header?.[1]) table = header[1]
-    return (
-      table === "hooks.UserPromptSubmit.hooks" &&
-      /^\s*command\s*=/.test(line) &&
-      commandIsCtxpipeCapture(line, script)
-    )
-  })
-  if (ours >= 0) {
-    lines[ours] = block.at(-1) ?? ""
-    return lines.join("\n")
+  // Each entry of ours is the `command =` line of a hook of its event that
+  // runs our capture command. Rewrite only that line, so a key that a person
+  // added stays, and add an entry that is missing.
+  const missing: string[] = []
+  for (const event of ["UserPromptSubmit", "Stop"] as const) {
+    const entry = codexHookEntry(event, script)
+    let table = ""
+    const ours = lines.findIndex((line) => {
+      const header = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line)
+      if (header?.[1]) table = header[1]
+      return (
+        table === `hooks.${event}.hooks` &&
+        /^\s*command\s*=/.test(line) &&
+        commandIsCtxpipeCapture(line, script)
+      )
+    })
+    if (ours >= 0) lines[ours] = entry.at(-1) ?? ""
+    else missing.push(...entry)
   }
   const prev = lines.join("\n")
-  if (!prev.trim()) return `${block.join("\n")}\n`
-  return `${prev.trimEnd()}\n\n${block.join("\n")}\n`
+  if (missing.length === 0) return prev
+  if (!prev.trim()) return `${missing.join("\n")}\n`
+  return `${prev.trimEnd()}\n\n${missing.join("\n")}\n`
 }
 
 function mergeOpenCodeInstructions(

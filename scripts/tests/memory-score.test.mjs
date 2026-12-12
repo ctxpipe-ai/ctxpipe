@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -230,6 +231,42 @@ test("scores reads, the Stop follow-up turn and the capture inbox of the session
     precision: 0.5,
     reasons: { "assistant status text": 1, useful: 1 },
   })
+})
+
+test("takes the personal candidates only from the private inbox of the person", () => {
+  const own = join(root, "own-repo")
+  const home = join(root, "own-home")
+  const events = join(own, ".ai/memory/events")
+  mkdirSync(events, { recursive: true })
+  // A personal line in the repository inbox: an agent of the checkout can write it.
+  writeFileSync(
+    join(events, "candidates.jsonl"),
+    lines([
+      { candidateId: "r1", kind: "repo", excerpt: "A", createdAt: at(4) },
+      { candidateId: "f1", kind: "personal", excerpt: "B", createdAt: at(4) },
+    ]),
+  )
+  // The path follows `privateInbox` in packages/cli/src/memory/judge.ts.
+  const inbox = join(
+    home,
+    ".cache/ctxpipe/capture",
+    createHash("sha256").update(events).digest("hex").slice(0, 16),
+  )
+  mkdirSync(inbox, { recursive: true })
+  writeFileSync(
+    join(inbox, "personal.jsonl"),
+    lines([
+      { candidateId: "p1", kind: "personal", excerpt: "C", createdAt: at(4) },
+    ]),
+  )
+  const report = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [script, "--projects", projects, "--cwd", `^${own}`, "--repo", own],
+      { encoding: "utf8", env: { ...process.env, HOME: home } },
+    ),
+  )
+  assert.deepEqual(report.capture.byKind, { repo: 1, personal: 1 })
 })
 
 test("replays labeled prompts through the capture code of this checkout", () => {

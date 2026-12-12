@@ -9,9 +9,12 @@ import {
 import { join } from "node:path"
 
 import {
+  appendPersonal,
+  deleteOldSessions,
   isJudgeHost,
-  type JudgeSession,
   judgeRoute,
+  type JudgeStart,
+  personalCandidates,
   stopJudge,
 } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
@@ -24,6 +27,7 @@ export type CaptureHost =
   | "codex"
   | "opencode"
   | "vscode"
+  | "devin"
   | "unknown"
 
 type ClassificationKind = "lesson" | "decision" | "glossary" | "personal"
@@ -381,7 +385,7 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
 type ObserveResult = {
   wrote: boolean
   /** The session whose judge the hook starts, instead of the cues. */
-  judge?: JudgeSession & { prompt: string }
+  judge?: JudgeStart
 }
 
 function isJsonObject(text: string): boolean {
@@ -456,28 +460,37 @@ export function observeCapture(opts: {
   const none: ObserveResult = { wrote: false }
   if (!isUserPromptEvent(opts.eventType)) return none
   const prompt = extractPrompt(opts.payload)
-  if (!prompt.trim() || isMachineText(prompt)) return none
-
   const repoRoot = resolveRepoRoot(
     opts.cwd ?? extractWorkspaceCwd(opts.payload) ?? process.cwd(),
   )
   const sessionId =
     (typeof opts.payload.sessionId === "string" && opts.payload.sessionId) ||
     (typeof opts.payload.session_id === "string" && opts.payload.session_id) ||
+    (typeof opts.payload.conversation_id === "string" &&
+      opts.payload.conversation_id) ||
     "unknown"
+  // The id of the prompt: Claude Code `prompt_id`, Codex `turn_id`, Cursor
+  // `generation_id`. Two copies of the hook record a prompt once.
+  const promptId = ["prompt_id", "turn_id", "generation_id"]
+    .map((key) => opts.payload[key])
+    .find((value): value is string => typeof value === "string" && !!value)
+  // The events of a session go 30 days after their last change (ADR-024).
+  deleteOldSessions()
+  if (!prompt.trim() || isMachineText(prompt)) return none
   // A host whose CLI can judge the session after the turn gets no cue
-  // candidate: the judge reads this prompt from the transcript (ADR-024).
+  // candidate: the prompt goes to the judge as a capture event (ADR-024).
   if (isJudgeHost(opts.host)) {
     const route = judgeRoute(opts.host, opts.payload, repoRoot)
-    if ("transcript" in route) {
+    if (!("cues" in route)) {
       return {
         wrote: false,
         judge: {
           host: opts.host,
           sessionId,
-          transcript: route.transcript,
           cwd: repoRoot,
           prompt,
+          promptId,
+          route: route.id,
         },
       }
     }
@@ -535,11 +548,14 @@ export function appendCandidate(
     sourceHost: c.host,
     sourceEventType: c.eventType ?? "UserPromptSubmit",
   }
-  appendFileSync(
-    join(eventsDir, "candidates.jsonl"),
-    `${JSON.stringify(candidate)}\n`,
-    "utf8",
-  )
+  // A personal candidate goes only to the private inbox (ADR-024).
+  if (c.kind === "personal") appendPersonal(repoRoot, candidate)
+  else
+    appendFileSync(
+      join(eventsDir, "candidates.jsonl"),
+      `${JSON.stringify(candidate)}\n`,
+      "utf8",
+    )
   return true
 }
 
@@ -571,7 +587,8 @@ function readCandidates(repoRoot: string): {
   parseErrors: number
 } {
   const path = join(resolveEventsRoot(repoRoot), "candidates.jsonl")
-  if (!existsSync(path)) return { candidates: [], parseErrors: 0 }
+  if (!existsSync(path))
+    return { candidates: personalCandidates(repoRoot), parseErrors: 0 }
   let parseErrors = 0
   const candidates = readFileSync(path, "utf8")
     .split("\n")
@@ -585,7 +602,26 @@ function readCandidates(repoRoot: string): {
       }
     })
     .filter((x): x is Record<string, unknown> => x !== null)
-  return { candidates, parseErrors }
+    // A personal line of the repository inbox is not capture's: an agent in
+    // the checkout wrote it. The personal candidates are private (ADR-024).
+    .filter((c) => c.kind !== "personal")
+    // An agent in the checkout can also write an id that holds a newline and
+    // a fake digest line. Such a line counts as malformed.
+    .filter((c) => {
+      const ok =
+        isId(c.candidateId) && (c.sessionId === undefined || isId(c.sessionId))
+      if (!ok) parseErrors += 1
+      return ok
+    })
+  return {
+    candidates: [...candidates, ...personalCandidates(repoRoot)],
+    parseErrors,
+  }
+}
+
+/** True for the id of a candidate or a session: letters, digits, `_` and `-`. */
+function isId(value: unknown): boolean {
+  return typeof value === "string" && /^[\w-]{1,128}$/.test(value)
 }
 
 /** Terminal states of a candidate. A candidate in neither list is open. */
@@ -721,11 +757,13 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
       parseErrors,
     }
   }
+  // A quote or a rule cannot end its field or its line in the digest.
   const oneLine = (value: unknown, max: number) =>
     String(value ?? "")
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, max)
+      .replace(/["|\\]/g, "\\$&")
   const lines: DigestLine[] = open.map((c) => {
     const cls = c.kind === "personal" ? "personal" : "repo"
     // The whole quote: the promoted text comes from it.
@@ -753,6 +791,7 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
     "Review each line yourself. Never ask the person about a line.",
     "Promote a line only when its quote states a lasting rule by the repository's ADRs and the person's earlier answers. Otherwise dismiss it.",
     "Write the promoted text from the quote, not from the rule: the rule is only a hint.",
+    'In a quote or a rule, a backslash before ", | or \\ is an escape: leave it out of the promoted text.',
     ...(lines.some((l) => l.class === "repo")
       ? [
           "A repo line goes to .ai/memory with the skill that it names. Update the matching index.md.",

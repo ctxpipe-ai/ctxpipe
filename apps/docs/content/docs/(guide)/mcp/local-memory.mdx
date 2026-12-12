@@ -42,33 +42,39 @@ memory keeps those lessons:
    another agent is not saved when the orchestrator marks it with a tag, as
    Paseo does. An orchestrator that sends plain text with no tag looks the same
    as you to capture, so capture can save its message.
-   - **In Claude Code and Codex**, the prompt hook starts a *judge* in the
-     background and returns at once. After 20 new messages, or after 20 minutes
-     with no activity in the session, the judge sends your messages of the
-     session to a model of the same provider: a small Claude model through
-     your own `claude` command, or a small OpenAI model through your own `codex`
-     command (on another provider of Codex, the model of the session). With each message, it also sends your first message of the
-     session and the end of the agent's message before it. Codex also adds your
-     own `AGENTS.md` instructions file of the Codex home folder, as it does in
-     each session. The judge uses your own login, so the text goes to the same
-     provider and account as the session, and capture needs no API key. The
-     model gets no tools, so it cannot read or change your files. Known secret
-     patterns are removed first. Nothing goes to ctxpipe. The judge keeps each
-     message that states a lasting rule as a *candidate*, with your own words
-     and a one-line rule. Each judged session costs a small model call on your
-     account. `memory doctor` shows when the judge failed.
+   - **In Claude Code and Codex**, the prompt hook writes your message to a
+     private folder under `~/.cache/ctxpipe` (only you can read it, and capture
+     deletes it after 30 days), and starts a *judge* in the background. A second
+     hook, after each reply of the agent, keeps the end of that reply. Neither
+     hook delays or continues a turn. After 20 new messages, or after 20
+     minutes with no activity in the session, the judge sends your messages of
+     the session to a small model of the same provider: a small Claude model
+     through your own `claude` command, or a small OpenAI model through your own
+     `codex` command. With each message, it also sends your first message of
+     the session and the end of the agent's reply before it. Codex also adds
+     your own `AGENTS.md` instructions file of the Codex home folder, as it does
+     in each session. The judge uses only your own subscription login. Thus the
+     text goes to the same provider and account as the session. Capture needs
+     no API key and adds no token billing. The model gets no tools, so it
+     cannot read or change your files. Known secret patterns are removed first.
+     Nothing goes to ctxpipe. The judge keeps each message that states a
+     lasting rule as a *candidate*, with your own words and a one-line rule.
+     `memory doctor` shows when the judge failed.
    - **In other agents**, a hook saves a prompt that sounds lasting ("from now
      on…", "we decided…") as a candidate. This uses no model. Claude Code and
      Codex do the same when their command is not on the `PATH`, or when the
-     judge cannot show that it uses the provider of the session: a project
-     settings file or a launch flag that changes the provider, or a Codex
-     provider that has no plain table in your `~/.codex/config.toml`. They also
-     do it with a `codex` version on which the call with no tools is not proven
-     yet. `memory doctor` names the reason for each such session.
+     judge cannot show that the session bills your subscription: an API key, a
+     cloud provider or another endpoint, a login variable in your user settings, a Codex provider other than the
+     built-in one, or a project settings file or a launch flag that changes the
+     provider. They also do it with a `codex` version on which the call with no
+     tools is not proven yet, and when another agent runs a copy of their hook.
+     `memory doctor` names the reason for each such session.
 
    Candidates go to `.ai/memory/events/` of the main checkout, also from a
-   linked worktree, so that a removed worktree does not lose them. They stay on
-   your machine. That folder is gitignored.
+   linked worktree, so that a removed worktree does not lose them. A rule about
+   how agents work for you (a *personal* candidate) stays in the private
+   folder. Candidates stay on your machine. The repository folder is
+   gitignored.
 2. **The agent decides, when you ask.** Ask an agent to review the memory
    candidates. It lists them with `memory capture digest`, writes the ones worth
    keeping into the right file (for example `lessons-learned.md`, or a new
@@ -141,10 +147,12 @@ each choice of agents.
   the end. Codex keeps each approval for one folder path, in
   `$CODEX_HOME/config.toml` (by default `~/.codex/config.toml`). So each clone
   and each worktree of the repository needs its own approval. When a hook
-  changes, approve it again. To approve the memory hook:
+  changes, approve it again, also after an upgrade of ctxpipe. To approve the
+  memory hooks:
   1. Open Codex in the folder of the clone or worktree.
   2. Run `/hooks`.
-  3. Trust the `UserPromptSubmit` hook.
+  3. Trust the `UserPromptSubmit` hook and the `Stop` hook. Without the `Stop`
+     hook, the judge does not get the end of the agent's reply.
 - **VS Code** agent hooks are in preview.
 - **OpenCode** captures through a plugin that reads your prompts.
 - **Cursor and VS Code** can also run Claude Code hooks from

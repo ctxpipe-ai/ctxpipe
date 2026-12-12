@@ -5,6 +5,10 @@
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
 command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.sh\" memory capture observe --host codex --event UserPromptSubmit"
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.sh\" memory capture observe --host codex --event Stop"
 
 # .ai/memory is the one agent memory of this repository (CTX-1851).
 [features]

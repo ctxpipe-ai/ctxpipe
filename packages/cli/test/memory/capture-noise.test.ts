@@ -2,11 +2,24 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import { classifyText, observeCapture } from "../../src/memory/capture.js"
+import { stubCueEnv } from "./cue-env.js"
 
 describe("memory/capture noise", () => {
+  beforeEach(stubCueEnv)
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
   const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-noise-"))
   afterAll(() => rmSync(cwd, { recursive: true, force: true }))
   const keeps = (prompt: string) =>

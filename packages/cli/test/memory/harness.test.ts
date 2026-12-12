@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { resolveCaptureHost } from "../../src/memory/harness.js"
 
@@ -36,10 +36,11 @@ describe("memory/harness", () => {
     ).toBe("vscode")
   })
 
-  it("stands a Claude-format hook aside in Cursor when Cursor has its own capture hook", () => {
+  it("runs a Claude-format hook as Cursor in Cursor, never as Claude Code, unless Cursor has its own capture hook", () => {
     const { repo, home } = dirs("harness-cursor")
     const payload = { cursor_version: "3.14", status: "completed" }
-    expect(resolveCaptureHost("claude", payload, repo, home)).toBe("claude")
+    // As Claude Code, it could start the Claude judge for a Cursor session.
+    expect(resolveCaptureHost("claude", payload, repo, home)).toBe("cursor")
 
     writeCaptureHook(join(repo, ".cursor", "hooks.json"))
     expect(resolveCaptureHost("claude", payload, repo, home)).toBeNull()
@@ -55,5 +56,22 @@ describe("memory/harness", () => {
 
     writeCaptureHook(join(home, ".copilot", "hooks", "ctxpipe-memory.json"))
     expect(resolveCaptureHost("claude", payload, repo, home)).toBeNull()
+  })
+
+  it("runs a Claude-format hook as Devin in Devin", () => {
+    const { repo, home } = dirs("harness-devin")
+    vi.stubEnv("DEVIN_PROJECT_DIR", repo)
+    expect(
+      resolveCaptureHost(
+        "claude",
+        { session_id: "s", prompt_id: "p" },
+        repo,
+        home,
+      ),
+    ).toBe("devin")
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
   })
 })

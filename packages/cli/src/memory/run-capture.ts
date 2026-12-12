@@ -10,7 +10,7 @@ import {
   type CaptureHost,
 } from "./capture.js"
 import { resolveCaptureHost } from "./harness.js"
-import { isJudgeHost, runJudge, startJudge } from "./judge.js"
+import { isJudgeHost, recordReply, runJudge, startJudge } from "./judge.js"
 
 function hostFor(
   flag: string,
@@ -42,17 +42,32 @@ export async function runMemoryCaptureObserve(opts: {
   try {
     const payload = await readStdinJson()
     const host = hostFor(opts.host, payload)
+    if (opts.event === "Stop") {
+      // The reply hook only records the agent's last reply for the capture
+      // event of the next prompt. Its output ends the turn (ADR-024).
+      const sessionId = payload.session_id
+      if (host && isJudgeHost(host) && typeof sessionId === "string")
+        recordReply(
+          {
+            sessionId,
+            cwd: resolveRepoRoot(extractWorkspaceCwd(payload)),
+          },
+          payload.last_assistant_message,
+        )
+      await writeStdoutJson({})
+      return
+    }
     if (!host) return
     const result = observeCapture({
       host,
       eventType: opts.event || "unknown",
       payload,
     })
-    if (result.judge) startJudge(result.judge)
+    const judge = result.judge ? startJudge(result.judge) : false
     if (process.env.CTXPIPE_MEMORY_CAPTURE_DEBUG === "1") {
       // No prompt text: the debug line says only what capture did.
       process.stderr.write(
-        `${JSON.stringify({ wrote: result.wrote, judge: Boolean(result.judge) })}\n`,
+        `${JSON.stringify({ wrote: result.wrote, judge })}\n`,
       )
     }
   } catch {
@@ -68,14 +83,12 @@ export async function runMemoryCaptureObserve(opts: {
 export async function runMemoryCaptureJudge(opts: {
   host: string
   session: string
-  transcript: string
 }): Promise<void> {
   try {
     if (!isJudgeHost(opts.host)) return
     await runJudge({
       host: opts.host,
       sessionId: opts.session,
-      transcript: opts.transcript,
       cwd: process.cwd(),
     })
   } catch {

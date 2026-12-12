@@ -142,10 +142,12 @@ export function hasCaptureHook(path: string): boolean {
 }
 
 /**
- * Cursor and VS Code also run Claude Code hooks from `.claude/settings.json`,
- * so a `--host claude` hook may be running inside either. Returns the host to
- * act as, or null when that tool has its own ctxpipe capture hook and this
- * copy must stand aside (otherwise both capture the same prompt).
+ * Cursor, Devin and VS Code (GitHub Copilot) also run Claude Code hooks from
+ * `.claude/settings.json`, so a `--host claude` hook may be running inside
+ * any of them. Returns the host to act as, or null when that tool has its own
+ * ctxpipe capture hook and this copy must stand aside (otherwise both capture
+ * the same prompt). Such a copy never acts as Claude Code, so it never starts
+ * the Claude judge for another vendor's session (ADR-024).
  */
 export function resolveCaptureHost(
   host: CaptureHost,
@@ -156,8 +158,10 @@ export function resolveCaptureHost(
   if (host !== "claude") return host
   const files = captureHookFiles(repoRoot, homeDir)
   if (typeof payload.cursor_version === "string") {
-    return files.cursor.some(hasCaptureHook) ? null : host
+    return files.cursor.some(hasCaptureHook) ? null : "cursor"
   }
+  // Devin sets this variable for each hook; Claude Code does not.
+  if (process.env.DEVIN_PROJECT_DIR) return "devin"
   // Claude Code sends no `timestamp`; VS Code's hook input always does.
   if (typeof payload.timestamp === "string") {
     return files.vscode.some(hasCaptureHook) ? null : "vscode"
