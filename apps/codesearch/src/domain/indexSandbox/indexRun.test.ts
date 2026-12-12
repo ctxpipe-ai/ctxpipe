@@ -326,7 +326,10 @@ function withTaskTimes(
 ): Recorded {
   let json = JSON.stringify(answer)
   for (const [name, value] of Object.entries(times))
-    json = json.replace(new RegExp(`"${name}":[0-9.]+`, "g"), `"${name}":${value}`)
+    json = json.replace(
+      new RegExp(`"${name}":[0-9.]+`, "g"),
+      `"${name}":${value}`,
+    )
   return JSON.parse(json) as Recorded
 }
 
