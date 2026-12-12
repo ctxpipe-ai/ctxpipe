@@ -83,15 +83,13 @@ export function listVisual(entries, unstable, options = new Map()) {
             ),
         )
         .flatMap((viewport) =>
-          [
-            story.exportName,
-            ...snapshots.map((name) => `${story.exportName}@${name}`),
-          ].map((name) =>
-            posix.join(
-              posix.dirname(file),
-              "screenshots",
-              `${stem}.${name}.${viewport}.screenshot.png`,
-            ),
+          [story.exportName, ...snapshots.map((name) => `${story.exportName}@${name}`)].map(
+            (name) =>
+              posix.join(
+                posix.dirname(file),
+                "screenshots",
+                `${stem}.${name}.${viewport}.screenshot.png`,
+              ),
           ),
         )
       if (!ownInputs.length) return []

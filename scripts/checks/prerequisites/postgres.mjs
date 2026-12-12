@@ -83,10 +83,7 @@ const pgQueryOrEnsure = async (sql) => {
       ensureDatabase()
       return pgQuery(sql)
     }
-    if (
-      error.code === "ECONNREFUSED" ||
-      error.errors?.[0]?.code === "ECONNREFUSED"
-    ) {
+    if (error.code === "ECONNREFUSED" || error.errors?.[0]?.code === "ECONNREFUSED") {
       const { host } = new URL(process.env.DATABASE_URL)
       throw new Error(
         `No Postgres answers at ${host}. Start the shared Postgres of the host: pnpm dev:infra.`,

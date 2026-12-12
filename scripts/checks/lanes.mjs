@@ -187,7 +187,13 @@ const lanes = {
     inputs: [...backendInputs, "apps/backend/vitest.upgrade.config.ts"],
     traceInputs: backendTraceInputs,
     env: [...backendEnv, { name: "RELEASE_TREE", mode: "presence" }],
-    prerequisites: ["postgres", "bun", "zoekt", "ast-grep", "previous-release"],
+    prerequisites: [
+      "postgres",
+      "bun",
+      "zoekt",
+      "ast-grep",
+      "previous-release",
+    ],
     portable: true,
     programs: ["git", "zoekt", "ast-grep"],
     ciOnly: true,
@@ -617,8 +623,7 @@ async function shardDatabase(laneConfig, index, log) {
 }
 
 // Why a child process did not pass: its error, its signal or its exit code.
-const exitCause = (run) =>
-  run.error?.message ?? run.signal ?? `exit ${run.status}`
+const exitCause = (run) => run.error?.message ?? run.signal ?? `exit ${run.status}`
 
 const codesearchLanes = ["codesearch", "codesearch-bun"]
 

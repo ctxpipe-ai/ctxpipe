@@ -65,7 +65,9 @@ const runsIn = {
       "docs",
       "chat-sandbox",
       "cost-telemetry",
-    ].map((name) => [`build:image-${name}`, { job: "production-builds" }]),
+    ].map(
+      (name) => [`build:image-${name}`, { job: "production-builds" }],
+    ),
     ...["backend", "codesearch", "aws-cdk", "cli"].map((name) => [
       `build:package-${name}`,
       { job: "packages" },
