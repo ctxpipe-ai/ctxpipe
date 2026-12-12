@@ -103,6 +103,7 @@ type TaskState =
   | "provisioning"
   | "running"
   | "exit0"
+  | "exit0Cold"
   | "exit3"
   | "exit1"
   | "exit4"
@@ -296,6 +297,17 @@ beforeAll(async () => {
     // hour from now, after the deadline of each run of these tests.
     exitLate: late(exit0),
     exit4Late: late(exit4),
+    // Made by hand: the recorded exit 0 with the task times of a real start
+    // on a new m8g.xlarge (Managed Instances, the self-host sandbox account,
+    // 2026-12-11): 126.1 s from the task to the runner, 50.1 s of image pull.
+    exit0Cold: withTaskTimes(exit0, {
+      createdAt: 1796983015.342,
+      pullStartedAt: 1796983042.941,
+      pullStoppedAt: 1796983093.017,
+      startedAt: 1796983141.481,
+      executionStoppedAt: 1796983141.607,
+      stoppedAt: 1796983167.423,
+    }),
   }
 })
 
@@ -306,6 +318,16 @@ function late(answer: Recorded): Recorded {
       `"$1":${Date.now() / 1000 + 3600}`,
     ),
   ) as Recorded
+}
+
+function withTaskTimes(
+  answer: Recorded,
+  times: Record<string, number>,
+): Recorded {
+  let json = JSON.stringify(answer)
+  for (const [name, value] of Object.entries(times))
+    json = json.replace(new RegExp(`"${name}":[0-9.]+`, "g"), `"${name}":${value}`)
+  return JSON.parse(json) as Recorded
 }
 
 /** The run failed on a start marker that it did not put, and the broker raised the alarm. */
@@ -359,10 +381,24 @@ describe("runIndexSandbox", () => {
     const result = await run()
     const finished = spans.getFinishedSpans()
     const runSpan = finished.find((span) => span.name === "index.sandbox.run")
+    // The start of the task, from the recorded task times: the image was
+    // already on the instance (a pull of 0.9 s), so the start was warm.
     expect(runSpan?.attributes).toEqual({
       "index.sandbox.run_id": result.runId,
       "index.sandbox.outcome": "done",
+      "index.sandbox.start_ms": 19_096,
+      "index.sandbox.pull_ms": 877,
+      "index.sandbox.start": "warm",
     })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        step: "codesearch.index.sandbox.report",
+        runId: result.runId,
+        startMs: 19_096,
+        pullMs: 877,
+        start: "warm",
+      }),
+    )
     const steps = finished.filter(
       (span) =>
         span.parentSpanContext?.spanId === runSpan?.spanContext().spanId,
@@ -378,6 +414,37 @@ describe("runIndexSandbox", () => {
       ],
       ["zoekt.index", { "zoekt.outcome": "indexed", "zoekt.duration_ms": 5 }],
     ])
+  })
+
+  it("names the start cold when the image pull took 5 s or more", async () => {
+    runner = async (configUrl, runTask) => {
+      await honestRunner(configUrl, runTask)
+      runTask.state = "exit0Cold"
+    }
+    expect((await run()).status).toBe("done")
+    const runSpan = spans
+      .getFinishedSpans()
+      .find((span) => span.name === "index.sandbox.run")
+    expect(runSpan?.attributes).toMatchObject({
+      "index.sandbox.start_ms": 126_139,
+      "index.sandbox.pull_ms": 50_076,
+      "index.sandbox.start": "cold",
+    })
+  })
+
+  it("gives the start also to a run that fails after its task started", async () => {
+    runner = async (configUrl, runTask) => {
+      await honestRunner(configUrl, runTask)
+      runTask.state = "exit1"
+    }
+    await expect(run()).rejects.toThrow(IndexRunFailedError)
+    const runSpan = spans
+      .getFinishedSpans()
+      .find((span) => span.name === "index.sandbox.run")
+    expect(runSpan?.attributes).toMatchObject({
+      "index.sandbox.outcome": "failed",
+      "index.sandbox.start": "warm",
+    })
   })
 
   it("starts the task with only the config URL, and no role override", async () => {

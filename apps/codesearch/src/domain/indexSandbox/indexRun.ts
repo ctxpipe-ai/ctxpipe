@@ -59,7 +59,7 @@ import {
   readShardTarball,
   type ShardTarballFiles,
 } from "./runOutputs.js"
-import { emitRunReport } from "./runTelemetry.js"
+import { emitRunReport, recordTaskStart } from "./runTelemetry.js"
 
 /** Where the index runs go: the run bucket, and the ECS task of a run. */
 export type IndexSandboxTarget = {
@@ -285,6 +285,7 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
       await new Promise((resolve) => setTimeout(resolve, pollMs))
     }
 
+    const taskStart = recordTaskStart(task)
     const exitCode = task.containers?.find(
       (container) => container.name === INDEX_SANDBOX_CONTAINER_NAME,
     )?.exitCode
@@ -328,7 +329,7 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
       targetDir: input.outputDir,
       zoekt: input.zoekt,
     })
-    emitRunReport(report, endedAt.getTime())
+    emitRunReport(report, endedAt.getTime(), taskStart)
     return { status: "done", runId, report, files }
   } finally {
     // An error of the broker while the task runs: the task must not run on.
