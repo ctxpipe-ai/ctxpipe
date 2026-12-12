@@ -1388,9 +1388,7 @@ describe("projectKnowledgePlane", () => {
       ).toBeGreaterThan(textEmbeddingConfig.maxBatchBytes)
       // Each input is the chunk text after its context line.
       expect(embeddings.inputs.flat()).toContainEqual(
-        expect.stringMatching(
-          /^Note 7 \(part 1 of 1\)\n\n[^]*Text of note 7\./,
-        ),
+        expect.stringMatching(/^Note 7\n\n[^]*Text of note 7\./),
       )
     } finally {
       await remote.remove()
@@ -2327,6 +2325,37 @@ describe("vector reuse (CTX-1428)", () => {
       })
     } finally {
       textEmbeddingConfig.model = model
+      await remote.remove()
+    }
+  })
+
+  it("a new section in a document embeds only the new chunk: the key holds no chunk count or position (CTX-2111)", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          "long.md": "# Long\n\n## One\n\nFirst.\n\n## Three\n\nThird.\n",
+        }),
+      )
+      embeddings.inputs = []
+      spans.reset()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          "long.md":
+            "# Long\n\n## One\n\nFirst.\n\n## Two\n\nSecond.\n\n## Three\n\nThird.\n",
+        }),
+      )
+      expect(sentTexts()).toEqual([expect.stringContaining("Second.")])
+      expect(embeddingOf()).toMatchObject({
+        "ctxpipe.knowledge.embedding_hits": 2,
+        "ctxpipe.knowledge.embedding_misses": 1,
+      })
+    } finally {
       await remote.remove()
     }
   })

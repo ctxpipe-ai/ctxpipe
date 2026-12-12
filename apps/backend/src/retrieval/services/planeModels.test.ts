@@ -14,6 +14,7 @@ type Captured = { url: string; authorization: string | null; body: unknown }
 
 // The requests that the clients of before CTX-1733 sent on hosted settings,
 // for the inputs below. The fixture was recorded once from that code.
+// CTX-2111 removed the chunk position from the embedded texts of it.
 const before = JSON.parse(
   readFileSync(
     new URL(
@@ -29,14 +30,10 @@ const chunks = [
   {
     text: "Rotate the key in the console.",
     documentTitle: "Deploy keys",
-    chunkIndex: 0,
-    chunkCount: 2,
   },
   {
     text: "Then restart the worker.",
     documentTitle: "Deploy keys",
-    chunkIndex: 1,
-    chunkCount: 2,
   },
 ]
 const reading = {
