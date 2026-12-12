@@ -1064,9 +1064,11 @@ describe("the MCP proxy", () => {
         expect(seen[5]?.body.params?.arguments).toEqual({})
         const data = text.split("\n").find((line) => line.startsWith("data:"))
         const event = JSON.parse((data ?? "").slice(5))
-        expect(JSON.parse(event.result.content[0].text)).toEqual([
-          { id: bench, url: `https://${SITE}` },
-        ])
+        // The answer of the hosted server, with the bench site only: a site
+        // with no URL goes too, by its cloud id.
+        expect(JSON.parse(event.result.content[0].text)).toEqual({
+          data: { resources: [{ cloudId: bench, url: `https://${SITE}` }] },
+        })
         const counts = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
         expect(counts).toMatchObject({ refusedSites: 7, refusedMethods: 1 })
       },
@@ -1081,10 +1083,18 @@ describe("the MCP proxy", () => {
                   content: [
                     {
                       type: "text",
-                      text: JSON.stringify([
-                        { id: bench, url: `https://${SITE}` },
-                        { id: other, url: "https://private.atlassian.net" },
-                      ]),
+                      text: JSON.stringify({
+                        data: {
+                          resources: [
+                            { cloudId: bench, url: `https://${SITE}` },
+                            {
+                              cloudId: other,
+                              url: "https://private.atlassian.net",
+                            },
+                            { cloudId: "33333333-3333-3333-3333-333333333333" },
+                          ],
+                        },
+                      }),
                     },
                   ],
                 },
@@ -1414,7 +1424,12 @@ describe("the probe of the hosted server", () => {
                   content: [
                     {
                       type: "text",
-                      text: JSON.stringify(sites.map((id) => ({ id }))),
+                      // The shape of the hosted server.
+                      text: JSON.stringify({
+                        data: {
+                          resources: sites.map((cloudId) => ({ cloudId })),
+                        },
+                      }),
                     },
                   ],
                 }
@@ -1495,7 +1510,7 @@ describe("the probe of the hosted server", () => {
   }
 
   it("finds a known page and a known issue when the index is ready, and proves that a write is refused", async () => {
-    const result = await probe("page 65602 and FLINK-1")
+    const result = await probe(`page 65602 and https://${SITE}/browse/FLINK-1`)
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("search finds issue FLINK-1: yes")
     expect(result.site.tools).toEqual([
@@ -1526,9 +1541,12 @@ describe("the probe of the hosted server", () => {
   })
 
   it("fails when the token also reaches another site of the account", async () => {
-    const result = await probe("page 65602 and FLINK-1", {
-      sites: ["c1d2", "c9z9"],
-    })
+    const result = await probe(
+      `page 65602 and https://${SITE}/browse/FLINK-1`,
+      {
+        sites: ["c1d2", "c9z9"],
+      },
+    )
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain(
       "the token reaches the bench site alone: NO (2 sites)",
@@ -1537,7 +1555,10 @@ describe("the probe of the hosted server", () => {
   })
 
   it("fails when the token does not reach the bench site", async () => {
-    const result = await probe("page 65602 and FLINK-1", { sites: ["c9z9"] })
+    const result = await probe(
+      `page 65602 and https://${SITE}/browse/FLINK-1`,
+      { sites: ["c9z9"] },
+    )
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain(
       "the token reaches the bench site alone: NO",
@@ -1545,15 +1566,21 @@ describe("the probe of the hosted server", () => {
   })
 
   it("fails when a write error is not the scope refusal of the server (statusCode 403)", async () => {
-    const result = await probe("page 65602 and FLINK-1", {
-      refusalStatus: 401,
-    })
+    const result = await probe(
+      `page 65602 and https://${SITE}/browse/FLINK-1`,
+      {
+        refusalStatus: 401,
+      },
+    )
     expect(result.exitCode).toBe(1)
     expect(result.site.writeRefused).toBe(false)
   })
 
   it("fails when the token can write in Jira", async () => {
-    const result = await probe("page 65602 and FLINK-1", { writes: true })
+    const result = await probe(
+      `page 65602 and https://${SITE}/browse/FLINK-1`,
+      { writes: true },
+    )
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain(
       "the write addOrEditJiraIssueComment is refused for the scopes: NO",
@@ -1562,13 +1589,19 @@ describe("the probe of the hosted server", () => {
   })
 
   it("fails when a write tool of the proof is not in the list", async () => {
-    const result = await probe("page 65602 and FLINK-1", { noJiraWrite: true })
+    const result = await probe(
+      `page 65602 and https://${SITE}/browse/FLINK-1`,
+      { noJiraWrite: true },
+    )
     expect(result.exitCode).toBe(1)
     expect(result.site.writeRefused).toBe(false)
   })
 
   it("stops when the server sends a cursor of its tool list again", async () => {
-    const result = await probe("page 65602 and FLINK-1", { loop: true })
+    const result = await probe(
+      `page 65602 and https://${SITE}/browse/FLINK-1`,
+      { loop: true },
+    )
     expect(result.exitCode).toBe(1)
     expect(result.calls.filter((c) => c.startsWith("tools/list"))).toHaveLength(
       2,

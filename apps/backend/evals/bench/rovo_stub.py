@@ -55,7 +55,7 @@ class Stub:
     def call(self, name, arguments):
         """The text of a tool result, and its error flag."""
         if name == "getAccessibleAtlassianResources":
-            return json.dumps([{"id": "stub-cloud-id", "url": f"https://{SITE}", "name": "stub-site"}]), False
+            return json.dumps({"data": {"resources": [{"cloudId": "stub-cloud-id", "url": f"https://{SITE}", "products": [{"id": "jira", "access": "read"}]}]}}), False
         if name == "search":
             pages = [dict(self.page(cloud_id), body=None, type="page") for cloud_id in PAGES]
             issue = {"type": "issue", "key": ISSUE, "title": self.store.issues[ISSUE]["fields"]["summary"], "url": f"https://{SITE}/browse/{ISSUE}"}
