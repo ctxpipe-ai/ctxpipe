@@ -1152,12 +1152,18 @@ function takeLock(path: string): boolean {
  * repository, and a forged event there could make a rule in the person's name.
  */
 function privateInbox(cwd: string): string {
-  const key = createHash("sha256")
-    .update(resolveEventsRoot(cwd))
-    .digest("hex")
-    .slice(0, 16)
+  // One prompt asks for it several times, and each time runs git.
+  let events = eventsRoots.get(cwd)
+  if (events === undefined) {
+    events = resolveEventsRoot(cwd)
+    eventsRoots.set(cwd, events)
+  }
+  const key = createHash("sha256").update(events).digest("hex").slice(0, 16)
   return join(privateInboxRoot(), key)
 }
+
+/** The inbox folder of the repository of each folder, for `privateInbox`. */
+const eventsRoots = new Map<string, string>()
 
 /** The folder of the private inboxes of all repositories. */
 const privateInboxRoot = () => join(homedir(), ".cache", "ctxpipe", "capture")
