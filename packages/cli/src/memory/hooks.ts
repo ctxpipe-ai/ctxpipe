@@ -27,9 +27,9 @@ import {
 // Capture observes the prompts of a person. Claude Code and Codex also get a
 // reply hook (`Stop`), which only records the agent's last reply for the
 // capture event of the next prompt. Claude Code, Codex, Cursor, GitHub
-// Copilot and Gemini CLI get a session-start hook, which adds one line of
-// context when candidates wait (ADR-024). Init strips our hooks of other events, which older versions
-// installed.
+// Copilot and Gemini CLI get a session-start hook, and Cline a task-start
+// hook, which adds one line of context when candidates wait (ADR-024). Init
+// strips our hooks of other events, which older versions installed.
 const observe = (script: string | null, host: Client, event: string) =>
   `${captureRunner(script, host)} memory capture observe --host ${host} --event ${event}`
 
@@ -51,6 +51,17 @@ function hookGroups(script: string | null, host: Client, events: string[]) {
       [{ hooks: [{ type: "command", command: observe(script, host, event) }] }],
     ]),
   )
+}
+
+/**
+ * A Cline hook: a program named after its event, in `.clinerules/hooks/`
+ * (or `~/Documents/Cline/Hooks/`). It gets the payload on stdin.
+ */
+function clineHook(script: string | null, event: string): string {
+  return `#!/bin/sh
+# ctxpipe memory capture: \`memory init\` writes this Cline hook.
+exec ${observe(script, "cline", event)}
+`
 }
 
 /** VS Code agent hooks (`.github/hooks/*.json`, `~/.copilot/hooks/`); Claude-compatible shape. */
@@ -751,6 +762,40 @@ export function buildMemoryHookOperations({
 }): Operation[] {
   const ops: Operation[] = []
   const scopes = scopesFor(scope)
+
+  if (clients.includes("cline")) {
+    for (const s of scopes) {
+      const ctx = scopeContext(context, s)
+      const root =
+        s === "repo"
+          ? join(ctx.cwd, ".clinerules")
+          : join(ctx.homeDir, "Documents", "Cline")
+      // The prompt hook, and the review line when a task starts. Cline has
+      // no runner, so no reply hook (ADR-024).
+      for (const event of ["UserPromptSubmit", "TaskStart"]) {
+        const path = join(root, s === "repo" ? "hooks" : "Hooks", event)
+        ops.push({
+          type: "write-text",
+          path,
+          executable: true,
+          description: `install the Cline ${event} capture hook at ${relativePath(path, ctx.cwd)}`,
+          // A hook of the person with the same name stays as it is.
+          content: (existing) =>
+            existing && !existing.includes("memory capture")
+              ? existing
+              : clineHook(ctx.captureScript, event),
+        })
+      }
+      ops.push(
+        buildInstructionFileOperation({
+          path: join(root, s === "repo" ? "" : "Rules", "ctxpipe-memory.md"),
+          context: ctx,
+          label: s === "repo" ? "Cline" : "Cline user",
+          scope: s,
+        }),
+      )
+    }
+  }
 
   if (clients.includes("gemini")) {
     for (const s of scopes) {

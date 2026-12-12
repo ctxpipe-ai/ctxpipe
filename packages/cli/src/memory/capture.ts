@@ -8,6 +8,7 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
+import { isObject } from "../mcp/json.js"
 import {
   appendPersonal,
   deleteOldSessions,
@@ -29,6 +30,7 @@ export type CaptureHost =
   | "vscode"
   | "devin"
   | "gemini"
+  | "cline"
   | "unknown"
 
 type ClassificationKind = "lesson" | "decision" | "glossary" | "personal"
@@ -314,6 +316,9 @@ export function ensureEventsDir(repoRoot: string): string {
 }
 
 function extractPrompt(payload: Record<string, unknown>): string {
+  // Cline: `userPromptSubmit.prompt`.
+  const cline = payload.userPromptSubmit
+  if (isObject(cline) && typeof cline.prompt === "string") return cline.prompt
   const keys = [
     "prompt",
     "userPrompt",
@@ -447,6 +452,7 @@ export function personalDestination(host: CaptureHost): string {
     return `${process.env.CODEX_HOME || "~/.codex"}/AGENTS.md`
   if (host === "opencode") return "~/.config/opencode/AGENTS.md"
   if (host === "gemini") return "~/.gemini/GEMINI.md"
+  if (host === "cline") return "~/Documents/Cline/Rules/ctxpipe-memory.md"
   return "the user instructions of your agent host"
 }
 
@@ -475,6 +481,8 @@ export function observeCapture(opts: {
     (typeof opts.payload.session_id === "string" && opts.payload.session_id) ||
     (typeof opts.payload.conversation_id === "string" &&
       opts.payload.conversation_id) ||
+    // Cline names a task.
+    (typeof opts.payload.taskId === "string" && opts.payload.taskId) ||
     "unknown"
   // The id of the prompt: Claude Code `prompt_id`, Codex `turn_id`, Cursor
   // `generation_id`. Two copies of the hook record a prompt once.
@@ -906,7 +914,8 @@ export function parseHost(value: string | undefined): CaptureHost {
     v === "codex" ||
     v === "opencode" ||
     v === "vscode" ||
-    v === "gemini"
+    v === "gemini" ||
+    v === "cline"
   ) {
     return v
   }

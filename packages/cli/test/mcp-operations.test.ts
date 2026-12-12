@@ -104,6 +104,21 @@ describe("MCP operation builders", () => {
     })
   })
 
+  it("shows the Cline MCP steps: Cline keeps its servers in the storage of its host", () => {
+    const [operation] = buildClientOperations({
+      client: "cline",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "repo",
+      context,
+    })
+    expect(operation).toEqual({
+      type: "manual",
+      description: "show the Cline MCP steps",
+      detail:
+        "In Cline, open MCP Servers > Remote Servers, and add:\nServer name: ctxpipe; Server URL: https://app.ctxpipe.ai/mcp",
+    })
+  })
+
   it("uses Claude user scope when the Claude CLI is available", () => {
     const [operation] = buildClientOperations({
       client: "claude",

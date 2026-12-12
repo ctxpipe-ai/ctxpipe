@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  statSync,
   readFileSync,
   readdirSync,
   readlinkSync,
@@ -33,6 +34,29 @@ function runMemoryInit(cwd: string, args: string[], home?: string): string {
 }
 
 describe("memory init (end-to-end)", () => {
+  it("installs the Cline hook programs and rule, and keeps a Cline hook of the person", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-"))
+    execFileSync("git", ["init", "-q", cwd])
+    const hooks = join(cwd, ".clinerules", "hooks")
+    mkdirSync(hooks, { recursive: true })
+    writeFileSync(join(hooks, "TaskStart"), "#!/bin/sh\necho own\n")
+    runMemoryInit(cwd, ["--agents", "cline", "--non-interactive"])
+    const prompt = join(hooks, "UserPromptSubmit")
+    expect(readFileSync(prompt, "utf8")).toMatch(
+      /^#!\/bin\/sh\n[\s\S]*exec npx -y ctxpipe memory capture observe --host cline --event UserPromptSubmit\n$/,
+    )
+    // Cline runs the file as a program.
+    expect(statSync(prompt).mode & 0o111).not.toBe(0)
+    expect(readFileSync(join(hooks, "TaskStart"), "utf8")).toBe(
+      "#!/bin/sh\necho own\n",
+    )
+    // No reply hook: Cline has no runner (ADR-024).
+    expect(existsSync(join(hooks, "TaskComplete"))).toBe(false)
+    expect(
+      readFileSync(join(cwd, ".clinerules", "ctxpipe-memory.md"), "utf8"),
+    ).toContain("`.agents/rules/ai-memory.md`")
+  })
+
   it("installs the Gemini CLI capture hooks and GEMINI.md, and keeps the other settings", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-gemini-"))
     execFileSync("git", ["init", "-q", cwd])

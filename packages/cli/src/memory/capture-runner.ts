@@ -41,7 +41,8 @@ export function validateCaptureScript(repoRoot: string, script: string): void {
 export function captureRunner(script: string | null, host?: Client): string {
   if (!script) return "npx -y ctxpipe"
   if (host === "claude") return `bash "$CLAUDE_PROJECT_DIR"/${script}`
-  if (host === "codex") {
+  // Codex and Cline do not set the folder of the repository for a hook.
+  if (host === "codex" || host === "cline") {
     return `bash "$(git rev-parse --show-toplevel)/${script}"`
   }
   return `bash ${script}`

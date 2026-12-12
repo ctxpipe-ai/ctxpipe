@@ -51,15 +51,17 @@ export async function runMemoryCaptureObserve(opts: {
   try {
     const payload = await readStdinJson()
     const host = hostFor(opts.host, payload)
-    if (/^sessionStart$/i.test(opts.event)) {
+    // Cline: `TaskStart` runs when a task starts.
+    if (/^(sessionStart|TaskStart)$/i.test(opts.event)) {
       const line = host ? reviewLine(host, payload) : ""
       // Cursor reads `additional_context` of a JSON object, the Copilot CLI
       // `additionalContext` and VS Code its `hookSpecificOutput`, Devin
-      // (through the Claude Code hook) and Gemini CLI a `hookSpecificOutput`;
-      // Claude Code and Codex read plain text on stdout as context. Gemini CLI
-      // reads a JSON answer from each hook.
+      // (through the Claude Code hook) and Gemini CLI a `hookSpecificOutput`,
+      // Cline `contextModification`; Claude Code and Codex read plain text on
+      // stdout as context. Gemini CLI and Cline read a JSON answer from each
+      // hook.
       if (!line) {
-        if (host === "gemini") await writeStdoutJson({})
+        if (host === "gemini" || host === "cline") await writeStdoutJson({})
         return
       }
       if (host === "cursor") await writeStdoutJson({ additional_context: line })
@@ -71,6 +73,8 @@ export async function runMemoryCaptureObserve(opts: {
             additionalContext: line,
           },
         })
+      else if (host === "cline")
+        await writeStdoutJson({ contextModification: line })
       else process.stdout.write(`${line}\n`)
       return
     }
@@ -97,8 +101,8 @@ export async function runMemoryCaptureObserve(opts: {
       hookHost: parseHost(opts.host),
     })
     const judge = result.judge ? startJudge(result.judge) : false
-    // A Gemini CLI hook answers with a JSON object.
-    if (host === "gemini") await writeStdoutJson({})
+    // A Gemini CLI or Cline hook answers with a JSON object.
+    if (host === "gemini" || host === "cline") await writeStdoutJson({})
     if (process.env.CTXPIPE_MEMORY_CAPTURE_DEBUG === "1") {
       // No prompt text: the debug line says only what capture did.
       process.stderr.write(

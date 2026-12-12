@@ -54,6 +54,12 @@ const KIT_FILES: Record<
       user: [".copilot", "instructions", "ctxpipe-memory.instructions.md"],
     },
   },
+  cline: {
+    hooks: {
+      repo: [[".clinerules", "hooks", "UserPromptSubmit"]],
+      user: [["Documents", "Cline", "Hooks", "UserPromptSubmit"]],
+    },
+  },
   gemini: {
     hooks: {
       repo: [[".gemini", "settings.json"]],
