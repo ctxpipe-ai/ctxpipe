@@ -505,6 +505,11 @@ export function defineRepositoryIngestionV2Workflow(
           "ctxpipe.ingest.roots": roots.length,
         })
 
+        // The manual re-index and a re-ingestion are full runs.
+        const full =
+          input.fullReingest === true || input.destinations !== undefined
+            ? (true as const)
+            : undefined
         const child = (
           shard: number,
           mode: IngestionShardInput["mode"],
@@ -522,6 +527,7 @@ export function defineRepositoryIngestionV2Workflow(
           authorTime: input.authorTime,
           destinations,
           start,
+          ...(full ? { full } : {}),
         })
 
         // A deploy can change the bundle while the run is in progress. The
@@ -588,6 +594,7 @@ export function defineRepositoryIngestionV2Workflow(
                 source,
                 authorTime: input.authorTime,
                 roots,
+                ...(full ? { full } : {}),
               },
               broker: workspaceSkillBroker({
                 orgId: input.orgId,
