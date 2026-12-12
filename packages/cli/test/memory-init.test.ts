@@ -183,7 +183,7 @@ describe("memory init (end-to-end)", () => {
     expect(settings.hooks?.Stop).toBeUndefined()
     expect(
       readFileSync(join(home, ".claude", "rules", "ai-memory.md"), "utf8"),
-    ).toContain("Read `~/.agents/rules/ai-memory.md`")
+    ).toBe("@~/.agents/rules/ai-memory.md\n")
     expect(
       readFileSync(join(home, ".agents", "rules", "ai-memory.md"), "utf8"),
     ).toContain("## Commit and share")

@@ -107,7 +107,10 @@ each choice of agents.
 - **One copy of the instructions.** The memory instructions are in
   `.agents/rules/ai-memory.md`, and at user scope in
   `~/.agents/rules/ai-memory.md`. Each file in the Instructions column is a
-  short pointer to that file, so the copies cannot drift. In a file that you
+  short pointer to that file, so the copies cannot drift. At user scope, the
+  Claude Code rule `~/.claude/rules/ai-memory.md` imports that file with an
+  `@~/.agents/rules/ai-memory.md` line. Claude Code loads the import at the
+  start of each session, with no tool call and no prompt. In a file that you
   also edit (for example `AGENTS.md`), the pointer is a `## Local memory
   (ctxpipe)` heading and one paragraph. `memory init` finds that heading and
   rewrites only the heading and the paragraph after it. Keep a blank line

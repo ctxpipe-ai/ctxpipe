@@ -740,14 +740,13 @@ describe("memory init keeps one copy of the memory instructions", () => {
     expect(
       readFileSync(join(home, ".agents", "rules", "ai-memory.md"), "utf8"),
     ).toContain("## Read order")
-    for (const file of [
-      join(home, ".claude", "rules", "ai-memory.md"),
-      join(home, ".codex", "AGENTS.md"),
-    ]) {
-      const text = readFileSync(file, "utf8")
-      expect(text, file).toContain("Read `~/.agents/rules/ai-memory.md`")
-      expect(text, file).not.toContain("## Read order")
-    }
+    const codex = readFileSync(join(home, ".codex", "AGENTS.md"), "utf8")
+    expect(codex).toContain("Read `~/.agents/rules/ai-memory.md`")
+    expect(codex).not.toContain("## Read order")
+    // Claude Code loads the import of a user rule at launch, with no tool call.
+    expect(
+      readFileSync(join(home, ".claude", "rules", "ai-memory.md"), "utf8"),
+    ).toBe("@~/.agents/rules/ai-memory.md\n")
   })
 })
 
