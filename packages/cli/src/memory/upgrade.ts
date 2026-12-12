@@ -12,7 +12,6 @@ import type {
 import { createOperationContext } from "../mcp/mcp-operations.js"
 import { relativePath } from "../mcp/paths.js"
 import { trustedCommand, trustedPath } from "../system.js"
-import { CODEX_HOOKS_MARKER_START } from "./hooks.js"
 import { LESSONS_SEED, MEMORY_README_SEED } from "./seed.js"
 
 /** Legacy AgentMemory / ConKeeper guidance that must not survive re-init. */
@@ -59,7 +58,8 @@ function isLegacyMemoryDoc(text: string): boolean {
  * writes that block before it removes the table, so the strip must keep it.
  */
 const LEGACY_CODEX_MEMORY_TABLE = new RegExp(
-  String.raw`^[ \t]*\[(?:mcp_servers|mcp\.servers)\.ctxpipe-memory\][^\n]*(?:\n(?![ \t]*\[|${CODEX_HOOKS_MARKER_START})[^\n]*)*`,
+  // The table also ends at the `# BEGIN` comment of the hook block of an older CLI.
+  String.raw`^[ \t]*\[(?:mcp_servers|mcp\.servers)\.ctxpipe-memory\][^\n]*(?:\n(?![ \t]*\[|# BEGIN ctxpipe-memory-capture)[^\n]*)*`,
   "gm",
 )
 

@@ -1,12 +1,10 @@
 # Codex project config. Keep the MCP servers in parity with .mcp.json
 # (scripts/ci/check-agent-harness.mjs checks it).
 
-# BEGIN ctxpipe-memory-capture
 [[hooks.UserPromptSubmit]]
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
 command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.sh\" memory capture observe --host codex --event UserPromptSubmit"
-# END ctxpipe-memory-capture
 
 # .ai/memory is the one agent memory of this repository (CTX-1851).
 [features]

@@ -971,9 +971,9 @@ if (args[0] === "mcp" && args[1] === "remove") {
       }
       const codex = readFileSync(join(cwd, ".codex", "config.toml"), "utf8")
       expect(codex).toMatch(
-        /^model = "gpt"\n\n# BEGIN ctxpipe-memory-capture\n/,
+        /^model = "gpt"\n\n\[\[hooks\.UserPromptSubmit\]\]\n/,
       )
-      expect(codex).toContain("# END ctxpipe-memory-capture")
+      expect(codex).not.toContain("ctxpipe-memory-capture")
       expect(existsSync(join(cwd, ".ai", "memory", "index.md"))).toBe(true)
 
       const before = snapshot(cwd, home)

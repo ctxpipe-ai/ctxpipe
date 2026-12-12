@@ -140,6 +140,68 @@ function memorySection(scope: "repo" | "user"): string {
 }
 
 /**
+ * CLI 0.3.0 to 0.5.x fenced the kit's text with `BEGIN` and `END
+ * ctxpipe-memory-capture` comments (`<!-- … -->` in Markdown, `# …` in TOML).
+ * Init only finds them to replace them: no new file gets them. Returns the
+ * end of the fenced block that starts at line `i`, or `i + 1` for a lone
+ * comment line (a person removed the other one). Null when line `i` is no
+ * fence line.
+ */
+function legacyFenceEnd(
+  lines: string[],
+  i: number,
+  fence: (word: "BEGIN" | "END") => string,
+): number | null {
+  const line = lines[i]?.trim()
+  if (line === fence("END")) return i + 1
+  if (line !== fence("BEGIN")) return null
+  let end = i + 1
+  while (
+    end < lines.length &&
+    lines[end]?.trim() !== fence("END") &&
+    lines[end]?.trim() !== fence("BEGIN")
+  ) {
+    end++
+  }
+  return lines[end]?.trim() === fence("END") ? end + 1 : i + 1
+}
+
+/**
+ * Puts `replacement` in place of the first range of `lines`, and removes each
+ * other range. Each other line stays as it was, except a blank line that keeps
+ * the next text apart from the replacement, or a doubled blank line where a
+ * range was.
+ */
+function spliceRanges(
+  lines: string[],
+  ranges: Array<[number, number]>,
+  replacement: string[],
+): string {
+  const out: string[] = []
+  let at = 0
+  ranges.forEach(([start, end], index) => {
+    out.push(...lines.slice(at, start))
+    let skip = end
+    const nextLine = lines[end]
+    if (index === 0 && replacement.length > 0) {
+      out.push(...replacement)
+      if (nextLine !== undefined && nextLine.trim() !== "") out.push("")
+    } else if (
+      (out.length === 0 || out.at(-1)?.trim() === "") &&
+      nextLine?.trim() === ""
+    ) {
+      // Keep one blank line where the range was, and no blank line at the
+      // end of the file.
+      if (end < lines.length - 1) skip += 1
+      else while (out.at(-1)?.trim() === "") out.pop()
+    }
+    at = skip
+  })
+  out.push(...lines.slice(at))
+  return out.join("\n")
+}
+
+/**
  * The line ranges (start, end) of each memory section: the fenced block of
  * an older CLI, or the heading with the pointer paragraph after it. The
  * pointer starts with its known first line and ends at a blank line, a
@@ -147,32 +209,20 @@ function memorySection(scope: "repo" | "user"): string {
  * is a section of the heading line only, so a person's text stays.
  */
 function memorySectionRanges(lines: string[]): Array<[number, number]> {
-  // CLI 0.3.0 to 0.5.x fenced the section with these HTML comments. Init
-  // only finds them to replace them: no new file gets them.
-  const fenceStart = "<!-- BEGIN ctxpipe-memory-capture -->"
-  const fenceEnd = "<!-- END ctxpipe-memory-capture -->"
   const ranges: Array<[number, number]> = []
   let i = 0
   while (i < lines.length) {
-    const line = lines[i]?.trim() ?? ""
-    if (line === fenceStart || line === fenceEnd) {
-      // The block ends at its END line. A lone BEGIN or END line (a person
-      // removed the other one) goes away by itself.
-      let end = i + 1
-      if (line === fenceStart) {
-        while (
-          end < lines.length &&
-          lines[end]?.trim() !== fenceEnd &&
-          lines[end]?.trim() !== fenceStart
-        ) {
-          end++
-        }
-      }
-      const paired = line === fenceStart && lines[end]?.trim() === fenceEnd
-      ranges.push([i, paired ? end + 1 : i + 1])
-      i = paired ? end + 1 : i + 1
+    const fenceEnd = legacyFenceEnd(
+      lines,
+      i,
+      (word) => `<!-- ${word} ctxpipe-memory-capture -->`,
+    )
+    if (fenceEnd !== null) {
+      ranges.push([i, fenceEnd])
+      i = fenceEnd
       continue
     }
+    const line = lines[i]?.trim() ?? ""
     if (line === MEMORY_SECTION_HEADING) {
       let next = i + 1
       while (next < lines.length && lines[next]?.trim() === "") next++
@@ -213,42 +263,17 @@ export function replaceMemorySection(
   const lines = text.split("\n")
   const ranges = memorySectionRanges(lines)
   if (ranges.length === 0) return null
-  const out: string[] = []
-  let at = 0
-  ranges.forEach(([start, end], index) => {
-    out.push(...lines.slice(at, start))
-    let skip = end
-    const nextLine = lines[end]
-    if (index === 0 && replacement) {
-      out.push(replacement)
-      if (nextLine !== undefined && nextLine.trim() !== "") out.push("")
-    } else if (
-      (out.length === 0 || out.at(-1)?.trim() === "") &&
-      nextLine?.trim() === ""
-    ) {
-      // Keep one blank line where the section was, and no blank line at
-      // the end of the file.
-      if (end < lines.length - 1) skip += 1
-      else while (out.at(-1)?.trim() === "") out.pop()
-    }
-    at = skip
-  })
-  out.push(...lines.slice(at))
-  return out.join("\n")
+  return spliceRanges(lines, ranges, replacement ? [replacement] : [])
 }
 
-export const CODEX_HOOKS_MARKER_START = "# BEGIN ctxpipe-memory-capture"
-const CODEX_HOOKS_MARKER_END = "# END ctxpipe-memory-capture"
-
-function codexHooksToml(script: string | null): string {
-  const toml = (command: string) => JSON.stringify(command)
-  return `${CODEX_HOOKS_MARKER_START}
-[[hooks.UserPromptSubmit]]
-[[hooks.UserPromptSubmit.hooks]]
-type = "command"
-command = ${toml(observe(script, "codex", "UserPromptSubmit"))}
-${CODEX_HOOKS_MARKER_END}
-`
+/** Our Codex hook entry: four lines that init finds again by their command. */
+function codexHooksToml(script: string | null): string[] {
+  return [
+    "[[hooks.UserPromptSubmit]]",
+    "[[hooks.UserPromptSubmit.hooks]]",
+    'type = "command"',
+    `command = ${JSON.stringify(observe(script, "codex", "UserPromptSubmit"))}`,
+  ]
 }
 
 /**
@@ -372,22 +397,57 @@ function mergeClaudeHooks(
   }
 }
 
-function upsertMarkedText(
-  existing: string | null | undefined,
-  block: string,
-  start: string,
-  end: string,
-): string {
-  const prev = existing ?? ""
-  const startIdx = prev.indexOf(start)
-  const endIdx = prev.indexOf(end)
-  if (startIdx >= 0 && endIdx > startIdx) {
-    const before = prev.slice(0, startIdx).trimEnd()
-    const after = prev.slice(endIdx + end.length).trim()
-    return `${[before, block.trim(), after].filter(Boolean).join("\n\n")}\n`
+/**
+ * The line ranges (start, end) of our hook entries in a Codex config: the
+ * block between the `# BEGIN/END ctxpipe-memory-capture` comments of an older
+ * CLI (also a lone comment line), and each entry of four lines that the kit
+ * writes (`[[hooks.<event>]]`, `[[hooks.<event>.hooks]]`, `type = "command"`,
+ * and a `command` that is our capture command), with no other key after it.
+ */
+function codexHookRanges(
+  lines: string[],
+  script: string | null,
+): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  let i = 0
+  while (i < lines.length) {
+    const fenceEnd = legacyFenceEnd(
+      lines,
+      i,
+      (word) => `# ${word} ctxpipe-memory-capture`,
+    )
+    if (fenceEnd !== null) {
+      ranges.push([i, fenceEnd])
+      i = fenceEnd
+      continue
+    }
+    const line = lines[i]?.trim() ?? ""
+    const event = /^\[\[hooks\.([A-Za-z]+)\]\]$/.exec(line)?.[1]
+    const command = /^command\s*=\s*(".*")$/.exec(lines[i + 3]?.trim() ?? "")
+    const after = lines[i + 4]?.trim() ?? ""
+    if (
+      event &&
+      lines[i + 1]?.trim() === `[[hooks.${event}.hooks]]` &&
+      lines[i + 2]?.trim() === 'type = "command"' &&
+      command?.[1] &&
+      commandIsCtxpipeCapture(parseJsonString(command[1]), script) &&
+      (after === "" || after.startsWith("[") || after.startsWith("#"))
+    ) {
+      ranges.push([i, i + 4])
+      i += 4
+      continue
+    }
+    i++
   }
-  if (!prev.trim()) return `${block.trim()}\n`
-  return `${prev.trimEnd()}\n\n${block.trim()}\n`
+  return ranges
+}
+
+function parseJsonString(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
 }
 
 function upsertInstructionMarkdown(
@@ -421,12 +481,16 @@ function upsertCodexConfigToml(
   if (commands.some((cmd) => isForeignCaptureCommand(cmd, script))) {
     return existing ?? ""
   }
-  return upsertMarkedText(
-    existing,
-    codexHooksToml(script),
-    CODEX_HOOKS_MARKER_START,
-    CODEX_HOOKS_MARKER_END,
-  )
+  const prev = existing ?? ""
+  const block = codexHooksToml(script)
+  const lines = prev.split("\n")
+  const ranges = codexHookRanges(lines, script)
+  if (ranges.length === 0) {
+    if (!prev.trim()) return `${block.join("\n")}\n`
+    return `${prev.trimEnd()}\n\n${block.join("\n")}\n`
+  }
+  // Our entry goes where the first old one was; the others go.
+  return spliceRanges(lines, ranges, block)
 }
 
 function mergeOpenCodeInstructions(

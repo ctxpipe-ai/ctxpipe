@@ -308,8 +308,11 @@ The installed `memory-search` skill describes the full procedure.
     instructions are no longer copied into each rule.
   - It replaces the block between the `<!-- BEGIN ctxpipe-memory-capture -->`
     and `<!-- END ctxpipe-memory-capture -->` comments of an older CLI with the
-    `## Local memory (ctxpipe)` section. Each other line of the file stays as
-    it was.
+    `## Local memory (ctxpipe)` section. In `.codex/config.toml`, it replaces
+    the block between the `# BEGIN ctxpipe-memory-capture` and
+    `# END ctxpipe-memory-capture` comments with the capture hook entry. It
+    finds that entry again by its command. Each other line of the file stays
+    as it was.
   - It removes retired pieces: the `ctxpipe-memory` MCP entry (and a config
     file that held only that entry), old memory skills, and an
     AgentMemory-era `README.md`. It moves `patterns.md` into
