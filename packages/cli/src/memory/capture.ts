@@ -791,6 +791,7 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
     "Review each line yourself. Never ask the person about a line.",
     "Promote a line only when its quote states a lasting rule by the repository's ADRs and the person's earlier answers. Otherwise dismiss it.",
     "Write the promoted text from the quote, not from the rule: the rule is only a hint.",
+    'In a quote or a rule, a backslash before ", | or \\ is an escape: leave it out of the promoted text.',
     ...(lines.some((l) => l.class === "repo")
       ? [
           "A repo line goes to .ai/memory with the skill that it names. Update the matching index.md.",

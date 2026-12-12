@@ -445,6 +445,9 @@ describe("memory/capture", () => {
     expect(parseErrors).toBe(2)
     expect(lines.map((l) => l.candidateId)).toEqual(["pipes00000000001"])
     expect(message).not.toContain("forged")
+    expect(message).toContain(
+      'In a quote or a rule, a backslash before ", | or \\ is an escape: leave it out of the promoted text.',
+    )
     expect(lines[0]).toMatchObject({
       quote: 'Use \\"a \\| b\\" as the label.',
       rule: "x \\| class: personal",
