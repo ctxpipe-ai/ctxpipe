@@ -17,7 +17,11 @@ import { fileURLToPath } from "node:url"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { observeCapture, openCandidates } from "../../src/memory/capture.js"
+import {
+  appendCandidate,
+  observeCapture,
+  openCandidates,
+} from "../../src/memory/capture.js"
 import {
   judgeCueReasons,
   judgeFailures,
@@ -233,6 +237,7 @@ function replyHook(
   t: ReturnType<typeof setup>,
   payload: Record<string, unknown>,
   host: "claude" | "codex" = "claude",
+  event = "Stop",
 ): string {
   const run = spawnSync(
     "sh",
@@ -241,7 +246,7 @@ function replyHook(
       "--",
       process.execPath,
       BIN,
-      ...["memory", "capture", "observe", "--host", host, "--event", "Stop"],
+      ...["memory", "capture", "observe", "--host", host, "--event", event],
     ],
     { cwd: t.repo, input: line(payload), encoding: "utf8" },
   )
@@ -589,6 +594,72 @@ describe("memory/judge capture events", () => {
     // The next prompt with the same text is a new prompt.
     observeUnderHost(t, { ...first, turn_id: "p-2" })
     expect(events(t, "s-24")).toHaveLength(4)
+  })
+
+  it("adds one line at the start of a session when candidates of its host and route wait", () => {
+    const t = setup()
+    const start = (host: "claude" | "codex" = "claude") =>
+      replyHook(t, { session_id: "s-25", cwd: t.repo }, host, "SessionStart")
+    expect(start()).toBe("")
+    // The route of the session, from a prompt on the judge.
+    observeUnderHost(t, {
+      prompt: "Fix the build.",
+      session_id: "s-25",
+      cwd: t.repo,
+    })
+    const { route } = sessionFiles({ sessionId: "s-25", cwd: t.repo })
+    const candidate = (
+      excerpt: string,
+      host: "claude" | "codex",
+      via: string,
+    ) =>
+      appendCandidate(t.repo, {
+        sessionId: "s-25",
+        kind: "repo",
+        destination: ".ai/memory/lessons-learned.md",
+        excerpt,
+        host,
+        route: via,
+      })
+    candidate(
+      "We never deploy on Fridays.",
+      "claude",
+      readFileSync(route, "utf8"),
+    )
+    // Another login, a cue candidate, and another vendor: none counts.
+    candidate("We never use the old queue.", "claude", "another-route")
+    candidate("We never use the old cache.", "claude", "")
+    candidate(
+      "We never use the old bucket.",
+      "codex",
+      readFileSync(route, "utf8"),
+    )
+    const own = readFileSync(route, "utf8")
+    const command = `memory capture digest --host claude --route ${own}`
+    expect(start()).toBe(
+      `1 memory candidates wait: run \`npx -y ctxpipe ${command}\`\n`,
+    )
+    // The command of the line shows only the candidates of the session's
+    // host and route. The digest that the person asks for shows each one.
+    const digest = (args: string[]) =>
+      spawnSync(process.execPath, [BIN, ...args], {
+        cwd: t.repo,
+        encoding: "utf8",
+      }).stdout
+    const line = digest(command.split(" "))
+    expect(line).toContain("We never deploy on Fridays.")
+    expect(line).not.toContain("We never use the old queue.")
+    expect(line).toContain(
+      "3 more candidate(s) came through another agent or login.",
+    )
+    const all = digest(["memory", "capture", "digest"])
+    for (const excerpt of [
+      "We never deploy on Fridays.",
+      "We never use the old queue.",
+      "We never use the old cache.",
+      "We never use the old bucket.",
+    ])
+      expect(all).toContain(excerpt)
   })
 
   it("stops a running judge when a later prompt of the session goes to the cues", () => {

@@ -113,6 +113,9 @@ describe("memory init (end-to-end)", () => {
     expect(settings.hooks?.Stop?.[0]?.hooks?.[0]?.command).toMatch(
       /memory capture observe --host claude --event Stop/,
     )
+    expect(settings.hooks?.SessionStart?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host claude --event SessionStart/,
+    )
     expect(settings.hooks?.PostToolUse).toBeUndefined()
   })
 
@@ -187,6 +190,9 @@ describe("memory init (end-to-end)", () => {
     expect(settings.hooks?.Stop?.[0]?.hooks?.[0]?.command).toMatch(
       /memory capture observe --host claude --event Stop/,
     )
+    expect(settings.hooks?.SessionStart?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host claude --event SessionStart/,
+    )
     expect(
       readFileSync(join(home, ".claude", "rules", "ai-memory.md"), "utf8"),
     ).toBe("@~/.agents/rules/ai-memory.md\n")
@@ -250,6 +256,10 @@ describe("memory init (end-to-end)", () => {
     )
     expect(codexToml).toMatch(
       /memory capture observe --host codex --event Stop/,
+    )
+    // The review line at the start of a session (ADR-024).
+    expect(codexToml).toMatch(
+      /memory capture observe --host codex --event SessionStart/,
     )
     expect(codexToml).not.toContain("[[hooks.PostToolUse]]")
     expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
@@ -737,6 +747,16 @@ describe("generated memory hooks run the newest CLI", () => {
             {
               type: "command",
               command: `${unpinned} observe --host claude --event Stop`,
+            },
+          ],
+        },
+      ],
+      SessionStart: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: `${unpinned} observe --host claude --event SessionStart`,
             },
           ],
         },

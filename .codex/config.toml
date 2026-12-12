@@ -9,6 +9,10 @@ command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.
 [[hooks.Stop.hooks]]
 type = "command"
 command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.sh\" memory capture observe --host codex --event Stop"
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.sh\" memory capture observe --host codex --event SessionStart"
 
 # .ai/memory is the one agent memory of this repository (CTX-1851).
 [features]

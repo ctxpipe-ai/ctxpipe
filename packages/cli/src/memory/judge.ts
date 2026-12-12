@@ -29,6 +29,7 @@ import { basename, delimiter, dirname, join, relative } from "node:path"
 import { isObject, parseJsonObject } from "../mcp/json.js"
 import {
   appendCandidate,
+  type CaptureHost,
   personalDestination,
   redactText,
   replaceQuotedStrings,
@@ -1340,6 +1341,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
             excerpt: row.quote,
             rule: row.rule,
             host: session.host,
+            route: route.id,
           })
         })
         // A later prompt on another route can have moved the count on.
@@ -1373,6 +1375,21 @@ export async function runJudge(session: JudgeSession): Promise<void> {
   } finally {
     rmSync(files.lock, { force: true })
   }
+}
+
+/**
+ * The provider route of a session that starts (ADR-024, the review line):
+ * the route of the judge's call when the judge can take the session, else
+ * an empty string.
+ */
+export function startRoute(
+  host: CaptureHost,
+  payload: Record<string, unknown>,
+  repoRoot: string,
+): string {
+  if (!isJudgeHost(host)) return ""
+  const route = judgeRoute(host, payload, repoRoot)
+  return "cues" in route ? "" : route.id
 }
 
 /** The records of one kind of each session, oldest first. */

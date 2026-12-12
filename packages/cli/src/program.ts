@@ -520,15 +520,25 @@ MCP auth:
     .description(
       "Print each open memory candidate as one ready line for an agent's review (does not write durable Markdown).",
     )
-    .action(async () => {
-      await runMemoryCaptureDigest()
+    .option(
+      "--host <host>",
+      "Only the candidates of this host (the review line of a session names it)",
+    )
+    .option(
+      "--route <route>",
+      "With --host: only the candidates of this provider route",
+    )
+    .action(async (opts: { host?: string; route?: string }) => {
+      await runMemoryCaptureDigest(opts)
     })
 
   capture
     .command("summary")
     .description("Print the same digest as `memory capture digest`.")
-    .action(async () => {
-      await runMemoryCaptureDigest()
+    .option("--host <host>", "As for `memory capture digest`")
+    .option("--route <route>", "As for `memory capture digest`")
+    .action(async (opts: { host?: string; route?: string }) => {
+      await runMemoryCaptureDigest(opts)
     })
 
   capture

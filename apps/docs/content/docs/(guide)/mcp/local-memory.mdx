@@ -83,6 +83,19 @@ memory keeps those lessons:
    you about the lines. It lists each line that it adds to your own instructions
    file. No hook interrupts a turn to ask for this. Hooks never write lasting
    memory themselves.
+   - **At the start of a session** in Claude Code and Codex, a hook adds one
+     line when candidates of that agent and login wait: "N memory candidates
+     wait: run `memory capture digest --host …`". The command of the line shows
+     only those candidates. Thus that review sends your words only to the
+     provider and the account that already had them. The hook never blocks the
+     session.
+   - **A candidate of another agent or login waits until you ask for a
+     review.** Then the agent runs `memory capture digest`, which shows each
+     open candidate.
+   - **A rule that you state goes in at once.** When you state a lasting rule
+     of the repository, the agent writes it in that turn with its capture skill.
+     It is a normal change, and you review it with the work. The agent does not
+     write a personal rule in this way.
 3. **You commit it with the work.** Memory changes go in the same commit and pull
    request as the code they came from. `memory status` and `memory doctor` list
    the memory files that are not committed yet.

@@ -253,9 +253,9 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 10. **The floor: the capture skill.** The memory block of the kit's `AGENTS.md`, and each rule pointer of the kit, tell the agent what to do when the person states a lasting rule of the repository. In the turn of that message, the agent writes the rule with its capture skill, as a normal change. The change goes through the usual review of a pull request. The agent writes no personal rule in this way: nothing shows that such a rule is the person's own words, and a personal rule applies to each project with no review.
     - Capture adds no command, no marker in a reply and no tool for this. A host with a proven runner keeps the judge, and the cues stay as they are.
     - This uses the model of the session, and the host needs no runner.
-11. **The review line.** When candidates wait, the session-start hook of a host adds one line of context: "N memory candidates wait: run `memory capture digest`". This hook never blocks a session and never continues a turn.
-    - The line and its digest show only the candidates that came through the same host and the same route (login and provider) as the session. A review of these candidates sends a quote only to the vendor and the account that received it.
-    - A candidate of another route waits for a review that the person asks for.
+11. **The review line.** When candidates wait, the session-start hook of a host adds one line of context: "N memory candidates wait: run `memory capture digest --host <host> --route <route>`". This hook never blocks a session and never continues a turn.
+    - The line counts only the candidates that came through the same host and the same route (login and provider) as the session. Its command names that host and route, so that its digest shows only these candidates. A review of these candidates sends a quote only to the vendor and the account that received it. The route is a hash of the login and the provider settings. With no runner, the line names only the host.
+    - A candidate of another route waits for a review that the person asks for. That review runs `memory capture digest` with no host, and it shows each open candidate.
     - On a host with no session-start hook, the memory block of `AGENTS.md` gives the same instruction.
     - The kit installs no scheduler. The digest schedule of this repository in Paseo is our own setup only.
 12. **OpenCode 2.x.** The OpenCode adapter uses the plugin API of OpenCode 2.x.

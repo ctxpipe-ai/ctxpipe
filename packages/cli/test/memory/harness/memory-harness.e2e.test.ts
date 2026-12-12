@@ -38,6 +38,12 @@ function run(
       CI: "1",
       CTXPIPE_ORG_SLUG: "",
       CTXPIPE_ORG: "",
+      // The shell of this test can run in an agent session of its own, whose
+      // digest shows only the candidates of that agent.
+      CLAUDE_CODE_SESSION_ID: "",
+      CODEX_THREAD_ID: "",
+      OPENCODE_SESSION_ID: "",
+      CURSOR_CONVERSATION_ID: "",
       ...(home ? { HOME: home } : {}),
     },
   })

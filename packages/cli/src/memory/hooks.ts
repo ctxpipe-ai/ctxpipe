@@ -26,8 +26,10 @@ import {
 
 // Capture observes the prompts of a person. Claude Code and Codex also get a
 // reply hook (`Stop`), which only records the agent's last reply for the
-// capture event of the next prompt (ADR-024). Init strips our hooks of other
-// events, which older versions installed.
+// capture event of the next prompt, and a session-start hook, which adds one
+// line of context when candidates of the session's agent and login wait
+// (ADR-024). Init strips our hooks of other events, which older versions
+// installed.
 const observe = (script: string | null, host: Client, event: string) =>
   `${captureRunner(script, host)} memory capture observe --host ${host} --event ${event}`
 
@@ -43,7 +45,11 @@ function claudeHookBlock(script: string | null) {
   const hook = (event: string) => [
     { hooks: [{ type: "command", command: observe(script, "claude", event) }] },
   ]
-  return { UserPromptSubmit: hook("UserPromptSubmit"), Stop: hook("Stop") }
+  return {
+    UserPromptSubmit: hook("UserPromptSubmit"),
+    Stop: hook("Stop"),
+    SessionStart: hook("SessionStart"),
+  }
 }
 
 /** VS Code agent hooks (`.github/hooks/*.json`, `~/.copilot/hooks/`); Claude-compatible shape. */
@@ -260,9 +266,12 @@ export function replaceMemorySection(
   return spliceRanges(lines, ranges, replacement ? [replacement] : [])
 }
 
+/** The events of our Codex hooks. */
+const CODEX_HOOK_EVENTS = ["UserPromptSubmit", "Stop", "SessionStart"] as const
+
 /** Our Codex hook entry of one event. Init finds it again by its `command` line. */
 function codexHookEntry(
-  event: "UserPromptSubmit" | "Stop",
+  event: (typeof CODEX_HOOK_EVENTS)[number],
   script: string | null,
 ): string[] {
   return [
@@ -273,12 +282,12 @@ function codexHookEntry(
   ]
 }
 
-/** Our Codex hook entries: the prompt hook and the reply hook (ADR-024). */
+/**
+ * Our Codex hook entries: the prompt hook, the reply hook and the
+ * session-start hook (ADR-024).
+ */
 function codexHooksToml(script: string | null): string[] {
-  return [
-    ...codexHookEntry("UserPromptSubmit", script),
-    ...codexHookEntry("Stop", script),
-  ]
+  return CODEX_HOOK_EVENTS.flatMap((event) => codexHookEntry(event, script))
 }
 
 /**
@@ -400,7 +409,7 @@ function mergeClaudeHooks(
   // hook of ours is the retired `finalize` of an older init.
   stripRetiredHooks(
     next,
-    foreign ? ["PostToolUse", "Stop"] : ["PostToolUse"],
+    foreign ? ["PostToolUse", "Stop", "SessionStart"] : ["PostToolUse"],
     script,
   )
   return {
@@ -462,7 +471,7 @@ function upsertCodexConfigToml(
   // runs our capture command. Rewrite only that line, so a key that a person
   // added stays, and add an entry that is missing.
   const missing: string[] = []
-  for (const event of ["UserPromptSubmit", "Stop"] as const) {
+  for (const event of CODEX_HOOK_EVENTS) {
     const entry = codexHookEntry(event, script)
     let table = ""
     const ours = lines.findIndex((line) => {
