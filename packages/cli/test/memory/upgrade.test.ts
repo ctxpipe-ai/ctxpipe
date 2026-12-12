@@ -198,12 +198,12 @@ describe("the upgrade keeps what a person changed", () => {
       init(old.cwd, old.home, "repo")
 
       expect(readFileSync(config, "utf8")).toBe(
-        `${before}[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"${after}${HOST_MEMORY_OFF}`,
+        `${before}[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"${after}${HOST_MEMORY_OFF}`,
       )
     },
   )
 
-  it("finds our Codex entry by its command, rewrites only that line, adds the missing reply hook, and a second run changes nothing", () => {
+  it("finds our Codex entry by its command, rewrites only that line, adds the missing reply and session-start hooks, and a second run changes nothing", () => {
     const repo = freshRoots("codex-rerun")
     const config = join(repo.cwd, ".codex", "config.toml")
     mkdirSync(dirname(config), { recursive: true })
@@ -219,7 +219,7 @@ describe("the upgrade keeps what a person changed", () => {
     init(repo.cwd, repo.home, "repo")
 
     expect(once).toBe(
-      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"\n${HOST_MEMORY_OFF}`,
+      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"\n${HOST_MEMORY_OFF}`,
     )
     expect(readFileSync(config, "utf8")).toBe(once)
   })
@@ -263,7 +263,7 @@ describe("the upgrade keeps what a person changed", () => {
     init(repo.cwd, repo.home, "repo")
 
     expect(once).toMatch(
-      /^# Our repo\n\n## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions\.\n\nOur own paragraph\.\n$/,
+      /^# Our repo\n\n## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions\.\nWhen the person states a lasting rule[^]*Do not write a personal rule in this way\.\n\nOur own paragraph\.\n$/,
     )
     expect(readFileSync(agentsMd, "utf8")).toBe(once)
   })
@@ -313,7 +313,7 @@ describe("the upgrade keeps what a person changed", () => {
 
     const text = readFileSync(agentsMd, "utf8")
     expect(text).toMatch(
-      /^## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions\.\n\nOur own note\.\n$/,
+      /^## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions\.\nWhen the person states a lasting rule[^]*Do not write a personal rule in this way\.\n\nOur own note\.\n$/,
     )
   })
 

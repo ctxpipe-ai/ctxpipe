@@ -17,7 +17,11 @@ import { fileURLToPath } from "node:url"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { observeCapture, openCandidates } from "../../src/memory/capture.js"
+import {
+  appendCandidate,
+  observeCapture,
+  openCandidates,
+} from "../../src/memory/capture.js"
 import {
   judgeCueReasons,
   judgeFailures,
@@ -228,11 +232,13 @@ function observeUnderHost(
   return result
 }
 
-/** Run the reply hook (`Stop`) of the built CLI under the fake host process, and return its stdout. */
-function replyHook(
+/** Run a hook of the built CLI (the reply hook `Stop` by default) under the fake host process, and return its stdout. */
+function runHook(
   t: ReturnType<typeof setup>,
   payload: Record<string, unknown>,
   host: "claude" | "codex" = "claude",
+  event = "Stop",
+  env: Record<string, string> = {},
 ): string {
   const run = spawnSync(
     "sh",
@@ -241,9 +247,14 @@ function replyHook(
       "--",
       process.execPath,
       BIN,
-      ...["memory", "capture", "observe", "--host", host, "--event", "Stop"],
+      ...["memory", "capture", "observe", "--host", host, "--event", event],
     ],
-    { cwd: t.repo, input: line(payload), encoding: "utf8" },
+    {
+      cwd: t.repo,
+      input: line(payload),
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+    },
   )
   expect(run.status, run.stderr).toBe(0)
   return run.stdout
@@ -395,7 +406,7 @@ describe("memory/judge capture events", () => {
     prompt("Fix the flaky upload test.")
     // The reply hook prints an empty JSON object: it never continues a turn.
     expect(
-      replyHook(t, {
+      runHook(t, {
         session_id: "s-2",
         cwd: t.repo,
         last_assistant_message: `<private>${"secret ".repeat(200)}</private> Should I add a retry with a sleep?`,
@@ -414,7 +425,7 @@ describe("memory/judge capture events", () => {
       ["Thanks.", "", "Fix the flaky upload test."],
     ])
     // A turn that ends with no text leaves no reply.
-    replyHook(t, {
+    runHook(t, {
       session_id: "s-2",
       cwd: t.repo,
       last_assistant_message: null,
@@ -449,7 +460,7 @@ describe("memory/judge capture events", () => {
     const t = setup()
     // Cursor runs the Claude Code hooks too, with its own payload.
     expect(
-      replyHook(t, {
+      runHook(t, {
         session_id: "s-4",
         cwd: t.repo,
         cursor_version: "3.27",
@@ -465,7 +476,7 @@ describe("memory/judge capture events", () => {
     const t = setup()
     const payload = { session_id: "s-13", cwd: t.repo }
     observeUnderHost(t, { ...payload, prompt: "The old private task." })
-    replyHook(t, {
+    runHook(t, {
       ...payload,
       last_assistant_message: "The old private reply.",
     })
@@ -477,7 +488,7 @@ describe("memory/judge capture events", () => {
     )
     const files = sessionFiles({ sessionId: "s-13", cwd: t.repo })
     expect(readFileSync(files.route, "utf8")).toBe("")
-    replyHook(t, {
+    runHook(t, {
       ...payload,
       last_assistant_message: "Another private reply.",
     })
@@ -589,6 +600,142 @@ describe("memory/judge capture events", () => {
     // The next prompt with the same text is a new prompt.
     observeUnderHost(t, { ...first, turn_id: "p-2" })
     expect(events(t, "s-24")).toHaveLength(4)
+  })
+
+  it("adds one line at the start of a session when candidates of its host and route wait", () => {
+    const t = setup()
+    const start = (env: Record<string, string> = {}) =>
+      runHook(
+        t,
+        { session_id: "s-25", cwd: t.repo },
+        "claude",
+        "SessionStart",
+        env,
+      )
+    expect(start()).toBe("")
+    // The route of the session, from a prompt on the judge.
+    observeUnderHost(t, {
+      prompt: "Fix the build.",
+      session_id: "s-25",
+      cwd: t.repo,
+    })
+    const own = readFileSync(
+      sessionFiles({ sessionId: "s-25", cwd: t.repo }).route,
+      "utf8",
+    )
+    const candidate = (
+      excerpt: string,
+      host: "claude" | "codex",
+      via: string,
+    ) =>
+      appendCandidate(t.repo, {
+        sessionId: "s-25",
+        kind: "repo",
+        destination: ".ai/memory/lessons-learned.md",
+        excerpt,
+        host,
+        route: via,
+      })
+    candidate("We never deploy on Fridays.", "claude", own)
+    // Another login, a cue candidate, and another vendor: none counts.
+    candidate("We never use the old queue.", "claude", "another-route")
+    candidate("We never use the old cache.", "claude", "")
+    candidate("We never use the old bucket.", "codex", own)
+    const command = `memory capture digest --host claude --route ${own}`
+    const line = `1 memory candidate waits: run \`npx -y ctxpipe ${command}\`\n`
+    expect(start()).toBe(line)
+    // A variable that changes from one session to the next keeps the route.
+    expect(start({ CLAUDE_CODE_SSE_PORT: "41234" })).toBe(line)
+    // A variable that can hold a credential gives another route.
+    expect(start({ CLAUDE_CODE_TEAM_KEY: "k-2" })).toBe("")
+    // The command of the line shows only the candidates of the session's
+    // host and route. The digest that the person asks for shows each one.
+    const digest = (args: string[]) =>
+      spawnSync(process.execPath, [BIN, ...args], {
+        cwd: t.repo,
+        encoding: "utf8",
+      })
+    const only = digest(command.split(" ")).stdout
+    expect(only).toContain("We never deploy on Fridays.")
+    expect(only).not.toContain("We never use the old queue.")
+    expect(only).toContain(
+      "3 more candidate(s) came through another agent or login.",
+    )
+    const all = digest(["memory", "capture", "digest"]).stdout
+    for (const excerpt of [
+      "We never deploy on Fridays.",
+      "We never use the old queue.",
+      "We never use the old cache.",
+      "We never use the old bucket.",
+    ])
+      expect(all).toContain(excerpt)
+    // A host with no route matches no candidate.
+    expect(
+      digest(["memory", "capture", "digest", "--host", "claude"]).status,
+    ).toBe(1)
+    // A session on the cues gets only the count, for a review on request.
+    writeFileSync(
+      join(t.config, "settings.json"),
+      JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-fake" } }),
+    )
+    expect(start()).toBe(
+      "4 memory candidates wait. Review them only when the person asks for it.\n",
+    )
+  })
+
+  it("adds the review line at the start of a Codex session, also before its rollout names the provider", () => {
+    const t = setup()
+    writeFileSync(t.transcript, codexTranscript("openai"))
+    observeUnderHost(
+      t,
+      {
+        prompt: "Fix the build.",
+        session_id: "c-8",
+        transcript_path: t.transcript,
+        cwd: t.repo,
+      },
+      [],
+      codexEntry,
+      "codex",
+    )
+    const own = readFileSync(
+      sessionFiles({ sessionId: "c-8", cwd: t.repo }).route,
+      "utf8",
+    )
+    appendCandidate(t.repo, {
+      sessionId: "c-8",
+      kind: "repo",
+      destination: ".ai/memory/lessons-learned.md",
+      excerpt: "We never deploy on Fridays.",
+      host: "codex",
+      route: own,
+    })
+    const start = (rollout: string) =>
+      runHook(
+        t,
+        { session_id: "c-9", transcript_path: rollout, cwd: t.repo },
+        "codex",
+        "SessionStart",
+      )
+    // A new session: its rollout has no line yet.
+    expect(start(join(t.root, "new-rollout.jsonl"))).toBe(
+      `1 memory candidate waits: run \`npx -y ctxpipe memory capture digest --host codex --route ${own}\`\n`,
+    )
+    // A variable that can hold a credential gives another route.
+    vi.stubEnv("CODEX_ACCESS_TOKEN", "t-2")
+    expect(start(join(t.root, "new-rollout.jsonl"))).toBe("")
+    vi.stubEnv("CODEX_ACCESS_TOKEN", "")
+    // A session on another provider gets only the count, also before its
+    // rollout names the provider when the user config can set one.
+    const count =
+      "1 memory candidate waits. Review them only when the person asks for it.\n"
+    writeFileSync(t.transcript, codexTranscript("azure"))
+    expect(start(t.transcript)).toBe(count)
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      'model_provider = "azure"\n',
+    )
+    expect(start(join(t.root, "new-rollout.jsonl"))).toBe(count)
   })
 
   it("stops a running judge when a later prompt of the session goes to the cues", () => {
@@ -1200,7 +1347,7 @@ describe("memory/judge Codex", () => {
       / memory capture judge --host codex --session c-1$/,
     )
     expect(
-      replyHook(
+      runHook(
         t,
         {
           ...payload,

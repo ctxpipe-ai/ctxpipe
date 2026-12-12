@@ -29,6 +29,7 @@ import { basename, delimiter, dirname, join, relative } from "node:path"
 import { isObject, parseJsonObject } from "../mcp/json.js"
 import {
   appendCandidate,
+  type CaptureHost,
   personalDestination,
   redactText,
   replaceQuotedStrings,
@@ -494,10 +495,14 @@ function providerRoute(host: JudgeHost): Route | Cues {
       cues: `the Claude Code user settings set ${login}, which the judge's call does not load, so the judge can reach another account`,
     }
   // The login variables of the session process are part of the route too,
-  // such as CLAUDE_CODE_OAUTH_TOKEN.
+  // such as CLAUDE_CODE_OAUTH_TOKEN, and each CLAUDE_CODE_* variable that can
+  // hold a credential or an account. The others (a port, the entry point) can
+  // change from one session to the next, and they do not change the account.
   const vars = Object.entries(process.env)
     .filter(([name]) =>
-      /^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$)/.test(name),
+      /^(ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
+        name,
+      ),
     )
     .sort(([a], [b]) => a.localeCompare(b))
   const id = `${account.accountUuid}/${String(account.organizationUuid ?? "")}`
@@ -542,7 +547,11 @@ function codexRoute(): Route | Cues {
   if (typeof tokens.account_id !== "string" || !tokens.account_id)
     return { cues: "the Codex auth file has no ChatGPT login" }
   const env = Object.entries(process.env)
-    .filter(([name]) => /^(OPENAI_|CODEX_HOME$)/.test(name))
+    .filter(([name]) =>
+      /^(OPENAI_\w+|CODEX_HOME|CODEX_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
+        name,
+      ),
+    )
     .sort(([a], [b]) => a.localeCompare(b))
   const hash = createHash("sha256")
     .update(`${tokens.account_id}\n${JSON.stringify(env)}`)
@@ -586,17 +595,35 @@ export function judgeRoute(
   host: JudgeHost,
   payload: Record<string, unknown>,
   repoRoot: string,
+  /**
+   * At the start of a session, the rollout can be empty still. Then the
+   * user config of Codex must set no provider, provider table or profile,
+   * so that the session is on the built-in `openai` provider.
+   */
+  start = false,
 ): Route | Cues {
   if (host === "codex") {
     // The adapter reads only the first line of the rollout: the provider.
     const rollout = payload.transcript_path
-    if (typeof rollout !== "string" || !existsSync(rollout))
-      return { cues: "the hook payload names no transcript file" }
-    const provider = codexSessionProvider(rollout)
-    if (!provider) return { cues: "the Codex rollout names no model provider" }
-    if (provider !== "openai")
+    const provider =
+      typeof rollout === "string" && existsSync(rollout)
+        ? codexSessionProvider(rollout)
+        : undefined
+    if (!provider && !start)
+      return {
+        cues:
+          typeof rollout === "string" && existsSync(rollout)
+            ? "the Codex rollout names no model provider"
+            : "the hook payload names no transcript file",
+      }
+    if (provider && provider !== "openai")
       return {
         cues: `the Codex session is on the provider ${provider}, not on the ChatGPT login, so the judge would bill tokens`,
+      }
+    const userConfig = join(codexHome(), "config.toml")
+    if (!provider && codexProjectConfigSetsProvider(readText(userConfig)))
+      return {
+        cues: `the Codex rollout names no provider yet, and ${userConfig} can set one`,
       }
   }
   const cli = onPath(host)
@@ -1340,6 +1367,7 @@ export async function runJudge(session: JudgeSession): Promise<void> {
             excerpt: row.quote,
             rule: row.rule,
             host: session.host,
+            route: route.id,
           })
         })
         // A later prompt on another route can have moved the count on.
@@ -1373,6 +1401,21 @@ export async function runJudge(session: JudgeSession): Promise<void> {
   } finally {
     rmSync(files.lock, { force: true })
   }
+}
+
+/**
+ * The provider route of a session that starts (ADR-024, the review line):
+ * the route of the judge's call when the judge can take the session, else
+ * an empty string.
+ */
+export function startRoute(
+  host: CaptureHost,
+  payload: Record<string, unknown>,
+  repoRoot: string,
+): string {
+  if (!isJudgeHost(host)) return ""
+  const route = judgeRoute(host, payload, repoRoot, true)
+  return "cues" in route ? "" : route.id
 }
 
 /** The records of one kind of each session, oldest first. */

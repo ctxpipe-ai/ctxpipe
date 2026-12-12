@@ -530,6 +530,8 @@ export function appendCandidate(
     host: CaptureHost
     /** The prompt event of the host; the judge reads `UserPromptSubmit` prompts. */
     eventType?: string
+    /** The provider route of the session; empty on the cues or with no runner. */
+    route?: string
   },
 ): boolean {
   if (existingExcerptKeys(repoRoot).has(excerptDedupKey(c.kind, c.excerpt)))
@@ -547,6 +549,7 @@ export function appendCandidate(
     createdAt: new Date().toISOString(),
     sourceHost: c.host,
     sourceEventType: c.eventType ?? "UserPromptSubmit",
+    sourceRoute: c.route ?? "",
   }
   // A personal candidate goes only to the private inbox (ADR-024).
   if (c.kind === "personal") appendPersonal(repoRoot, candidate)
@@ -711,6 +714,25 @@ export function openCandidates(repoRoot: string): {
   }
 }
 
+/** The host and the provider route of a session on the judge. */
+export type SessionRoute = { host: CaptureHost; route: string }
+
+/**
+ * A test for the candidates that came through this host and this provider
+ * route (ADR-024, item 11): a review sends a quote only to the vendor and
+ * the account that received it. An empty route (no runner, or the cues)
+ * matches no candidate: such a candidate waits for a review that the person
+ * asks for.
+ */
+export function sameRoute(
+  session: SessionRoute,
+): (c: Record<string, unknown>) => boolean {
+  return (c) =>
+    !!session.route &&
+    c.sourceHost === session.host &&
+    c.sourceRoute === session.route
+}
+
 /** The capture skill for each repository kind of a candidate. */
 function captureSkill(kind: string): string {
   if (kind === "decision") return "the capture-adr skill"
@@ -742,17 +764,39 @@ const DIGEST_CLASS = {
  * memory (ADR-024). A judged candidate holds a rule and a quote; a cue
  * candidate shows its excerpt as both.
  */
-export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
-  const { candidates: open, parseErrors } = openCandidates(
+export function digestCapture(
+  opts: {
+    cwd?: string
+    /** Only the candidates of this host and route (ADR-024, the review line). */
+    session?: SessionRoute
+  } = {},
+): CaptureDigest {
+  const { candidates: all, parseErrors } = openCandidates(
     resolveRepoRoot(opts.cwd),
   )
+  const { session } = opts
+  const open = session ? all.filter(sameRoute(session)) : all
   const parseWarnings =
     parseErrors > 0
       ? [`Warning: skipped ${parseErrors} malformed candidates.jsonl line(s).`]
       : []
+  const others = all.length - open.length
+  // The candidates of another agent or login wait for the person's request.
+  const otherLines =
+    others > 0
+      ? [
+          `${others} more candidate(s) came through another agent or login. Review them only when the person asks for them: \`memory capture digest\`.`,
+        ]
+      : []
   if (open.length === 0) {
     return {
-      message: ["No open memory candidates.", ...parseWarnings].join("\n"),
+      message: [
+        session
+          ? "No open memory candidates of this agent and login."
+          : "No open memory candidates.",
+        ...otherLines,
+        ...parseWarnings,
+      ].join("\n"),
       lines: [],
       parseErrors,
     }
@@ -803,6 +847,7 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
         ]
       : []),
     "Then run `memory capture promote <id>` for each promoted line, and `memory capture dismiss <id>` for the rest.",
+    ...otherLines,
     ...parseWarnings,
   ].join("\n")
   return { message, lines, parseErrors }
