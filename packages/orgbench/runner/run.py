@@ -1034,7 +1034,8 @@ def main():
         with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
             futures = []
             for model_name, model, arm_name, task, trial in jobs():
-                if run_key({"model": model_name, "arm": arm_name, "task": task, "trial": trial, "repos": repos}) in done:
+                key = run_key({"model": model_name, "arm": arm_name, "task": task, "trial": trial, "repos": repos})
+                if key in done:
                     continue
                 base = arm_name.split(":")[0]
                 arm = config["arms"][base]
@@ -1054,7 +1055,7 @@ def main():
                         print(f"skip {model_name} {arm_name} {task} trial {trial}: not in the cache, and a generation takes its baselines from the cache", flush=True)
                         continue
                 reserve = full_reserve(model, arm, task)
-                if args.run_total_usd is not None and run_key({"model": model_name, "arm": arm_name, "task": task, "trial": trial, "repos": repos}) not in stopped:
+                if args.run_total_usd is not None and key not in stopped:
                     reserve = min(reserve, args.run_total_usd)
                 if not admit(reserve):
                     break

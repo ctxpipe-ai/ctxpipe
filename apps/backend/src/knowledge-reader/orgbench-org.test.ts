@@ -368,6 +368,33 @@ print(json.dumps([check(full), check(full[:2]), check([*full[:1], run("ctx", 2, 
     expect(JSON.parse(out)).toEqual([true, false, false, false])
   })
 
+  it("fails a dry run when the server of an arm failed, or when an agent did not call its tools", () => {
+    const script = `import json, org
+from pathlib import Path
+root = Path("${join(home, "dry")}")
+(root / "runs/main").mkdir(parents=True)
+def check(**change):
+    runs = {arm: {"ownServiceErrors": 0, "mcpCalls": 3, "sources": {}} for arm in ("checkout", "tools", "ctx", "oracle")}
+    runs["checkout"]["mcpCalls"] = runs["oracle"]["mcpCalls"] = 0
+    runs["ctx"].update(change)
+    try:
+        org.check_dry_run(root, runs, "a-task")
+    except SystemExit as stop:
+        return str(stop)
+print(json.dumps([check(), check(mcpCalls=0), (root / "runs/main").exists(), check(ownServiceErrors=2), (root / "runs/main").exists()]))`
+    const out = execFileSync("python3", ["-c", script], {
+      cwd: RUNNER,
+      env: { PATH: process.env.PATH, HOME: home },
+      encoding: "utf8",
+    })
+    const [works, idle, kept, broken, stays] = JSON.parse(out)
+    expect(works).toBeNull()
+    expect(broken).toContain('failed calls: {"ctx": 2}')
+    // The zero of a server that did not work is no result of the arm.
+    expect([kept, stays]).toEqual([true, false])
+    expect(idle).toContain("the agent of ctx did not call its tools")
+  })
+
   it("reads each page of a REST list of reviews, which have an id and no url", () => {
     const script = `import json, flink_pull
 pages = [[{"id": n, "html_url": "x"} for n in range(100)], [{"id": 100, "html_url": "x"}]]

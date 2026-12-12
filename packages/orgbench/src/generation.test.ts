@@ -531,7 +531,7 @@ budget, out = float(os.environ["MODEL_GATEWAY_BUDGET_USD"]), Path(os.environ["MO
 greedy = ${JSON.stringify(scenario.greedy ?? "no task")} in config["job_name"]
 want = 9 if greedy else ${scenario.agentUsd}
 (out / "spend.json").write_text(json.dumps({"usd": min(want, budget), "requests": 3, "refused": int(want > budget)}))
-(out / "strict").write_text(os.environ["MODEL_GATEWAY_STRICT"])
+assert os.environ["MODEL_GATEWAY_STRICT"] == "1"
 trial = Path(config["jobs_dir"]) / config["job_name"] / "trial"
 (trial / "agent").mkdir(parents=True)
 (trial / "verifier").mkdir()

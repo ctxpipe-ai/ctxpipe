@@ -41,7 +41,7 @@ from corpus import ORGS
 from flink_freeze import Freeze, write
 from flink_pull import gh_token, graphql, pull_github, pull_github_extra
 from mine_github import mine
-from record import read_json, run_key
+from record import read_json, run_cost, run_key
 from report_html import write_html
 from rovo_load import read_env
 from run import STACK, check_compose, folder_spent
@@ -182,7 +182,7 @@ def assess(args):
     if missing := missing_tools():
         say("\nThis host still needs:\n" + "\n".join(f"- {item}" for item in missing))
         return 1
-    say(f"\nThis host has each tool and key. Next: ask the user if {owner['login']} is the org to measure, with these repositories. After a yes: orgbench org freeze --confirmed")
+    say(f"\nThis host has each tool and key. Next: ask the user if {owner['login']} is the org to measure, with these repositories. After a yes: orgbench org freeze --org {owner['login']} --confirmed")
     return 0
 
 
@@ -294,17 +294,24 @@ def freeze(args):
 # Tasks
 
 
+def move_away(root, names):
+    """Move what exists of `names` to a new folder in earlier/, and return that folder. Runs and tasks cost money, so nothing removes them."""
+    old = [root / name for name in names if (root / name).exists()]
+    if not old:
+        return None
+    target = root / "earlier" / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    target.mkdir(parents=True)
+    for path in old:
+        path.rename(target / path.name)
+    return target
+
+
 def start_set(root, key):
-    """The tasks and the runs belong to one set of candidates. A new set moves the old ones to earlier/: they cost money, so nothing removes them."""
+    """The tasks and the runs belong to one set of candidates: a new set moves the old ones away."""
     file = root / "set.txt"
     if file.is_file() and file.read_text() == key:
         return
-    old = [root / name for name in ("steps", "tasks", "tasks.part", "dropped", "runs") if (root / name).exists()]
-    if old:
-        target = root / "earlier" / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        target.mkdir(parents=True)
-        for path in old:
-            path.rename(target / path.name)
+    if target := move_away(root, ("steps", "tasks", "tasks.part", "dropped", "runs")):
         say(f"The tasks and the runs of the earlier set are now in {target}.")
     file.write_text(key)
 
@@ -488,13 +495,26 @@ def dry_run(args):
     ingest = main_batch(root, 1, args.cap_usd, "--tasks", task)
     gate(root, "main", MAIN_ARMS, 1, [task])
     runs = {run["arm"]: run for run in latest_runs(root / "runs" / "main").values() if run["task"] == task and run["trial"] == 1}
-    if idle := [arm for arm in ("ctx", "tools") if source_calls(runs[arm]) == 0]:
-        raise SystemExit(f"the agent of {' and '.join(idle)} did not call its tools on {task}. Read its transcript in runs/main. The next dry run takes another task.")
+    check_dry_run(root, runs, task)
+    # The full run has three runs of tools and of ctx for each task, and one new run of checkout (the other runs come from the
+    # headroom check). One run of tools and of ctx is done.
+    usd = {arm: run_cost(run) for arm, run in runs.items()}
+    rest = (3 * (usd["tools"] + usd["ctx"]) + usd["checkout"]) * len(ids) - usd["tools"] - usd["ctx"]
     cost = spent(root / "runs" / "main") - before
     say(f"\nEach arm ran and called its tools. The ingest cost ${ingest:.2f}, and this task ${cost:.2f}.")
-    say(f"The full run has {len(ids)} tasks with 3 trials, about ${run_usd(len(ids)):.2f}. Next, with the yes of the user for the cost: orgbench org run")
+    say(f"The full run has {len(ids)} tasks with 3 trials, about ${rest:.2f} more at the cost of this task. Next, with the yes of the user for the cost: orgbench org run")
     write(passed, {"task": task})
     return 0
+
+
+def check_dry_run(root, runs, task):
+    """Stop when an arm of the dry run does not work: `runs` has its record by arm."""
+    if broken := {arm: run["ownServiceErrors"] for arm, run in runs.items() if run["ownServiceErrors"]}:
+        # A server that did not work yet gives no result of the arm: the run must not count after the fix.
+        target = move_away(root, ("runs/main",))
+        raise SystemExit(f"the server of an arm failed (failed calls: {json.dumps(broken)}). Read {STACK_STATE}/backend-org.log and {target}, fix the cause, and run the dry run again: it starts from new.")
+    if idle := [arm for arm in ("ctx", "tools") if source_calls(runs[arm]) == 0]:
+        raise SystemExit(f"the agent of {' and '.join(idle)} did not call its tools on {task}. Read its transcript in runs/main. The next dry run takes another task.")
 
 
 def run_stage(args):
