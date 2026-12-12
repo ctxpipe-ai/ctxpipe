@@ -52,7 +52,7 @@ export type JudgeSession = {
 }
 
 /** The input of `startJudge`: the session and the prompt of the person. */
-export type JudgeStart = JudgeSession & { prompt: string }
+export type JudgeStart = JudgeSession & { prompt: string; promptId?: string }
 
 /**
  * The capture event of one message of the person (ADR-024): the redacted
@@ -173,15 +173,16 @@ const PROVIDER_KEYS = [
 function billingVariables(env: Record<string, unknown>): string[] {
   return Object.entries(env).flatMap(([name, value]) =>
     value &&
-    /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY))$/.test(
-      name,
-    )
+    /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_USE_\w+)$/.test(name)
       ? [name]
       : [],
   )
 }
 
-/** The managed settings files of Claude Code on this host, with their provider keys. */
+/**
+ * The managed settings files of Claude Code on this host, and the cached
+ * server-managed settings of the login, with their provider keys.
+ */
 function claudeManagedSettings(): Array<{
   path: string
   settings: Record<string, unknown>
@@ -201,7 +202,11 @@ function claudeManagedSettings(): Array<{
   } catch {
     // No drop-in folder.
   }
-  return [join(dir, "managed-settings.json"), ...dropIns]
+  const remote = join(
+    process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+    "remote-settings.json",
+  )
+  return [join(dir, "managed-settings.json"), ...dropIns, remote]
     .filter((path) => existsSync(path))
     .map((path) => ({ path, settings: providerKeys(readJson(path)) }))
 }
@@ -384,8 +389,8 @@ function hostCommandLine(host: JudgeHost): string | null {
 /**
  * True when a launch flag of the host can change the provider route. Claude
  * Code: a `--settings` flag with a file or a provider key, or a
- * `--setting-sources` flag without `user` (the judge's call loads the user
- * settings). Codex: a profile, a local provider, or a `-c` value of a
+ * `--setting-sources` flag without `user` (the route reads the user
+ * settings, which such a session does not load). Codex: a profile, a local provider, or a `-c` value of a
  * provider key.
  */
 export function launchFlagsSetProvider(host: JudgeHost, args: string): boolean {
@@ -442,6 +447,20 @@ function providerRoute(host: JudgeHost): Route | Cues {
   if (!String(account.organizationType ?? "").startsWith("claude_"))
     return {
       cues: "the Claude Code login is not a Claude subscription login, so the judge would bill tokens",
+    }
+  // The macOS managed preferences apply to each session, and to the judge's
+  // call. Capture cannot read their keys, as for the Codex plist.
+  const preferences = [
+    "/Library/Managed Preferences/com.anthropic.claudecode.plist",
+    join(
+      "/Library/Managed Preferences",
+      userInfo().username,
+      "com.anthropic.claudecode.plist",
+    ),
+  ].find((path) => existsSync(path))
+  if (preferences)
+    return {
+      cues: `the managed Claude Code preferences ${preferences} can set a provider key`,
     }
   const settings = userProviderSettings()
   // The managed settings apply to each session, and to the judge's call.
@@ -621,21 +640,29 @@ export function judgeRoute(
 
 /**
  * The adapter's half of a prompt (ADR-024): write the capture event of the
- * prompt to the private log of the session, or a marker when the adapter
- * skipped the prompt (null). The route is the provider route of the prompt:
+ * prompt to the private log of the session, or a marker with no text when
+ * the adapter skipped the prompt. The route is the provider route of the prompt:
  * an empty string when the session uses the cues or the host has no runner.
- * A marker keeps the route. Returns the files of the session.
+ * A marker keeps the route. Returns the files of the session, or null when
+ * another copy of the hook recorded the prompt.
  */
 export function recordEvent(
-  session: EventSession,
-  prompt: { text: string; route: string } | null,
-): ReturnType<typeof sessionPaths> {
+  session: EventSession & { promptId?: string },
+  prompt: { text: string; route: string } | { skipped: string },
+): ReturnType<typeof sessionPaths> | null {
   deleteOldSessions()
   const files = sessionFiles(session)
+  const seen = firstCopy(
+    files,
+    session.promptId,
+    "skipped" in prompt ? prompt.skipped : prompt.text,
+  )
+  if (!seen) return null
   // The reply came before this prompt, so a later event leaves it out.
   const before = existsSync(files.reply) ? readText(files.reply) : ""
   rmSync(files.reply, { force: true })
-  if (!prompt) {
+  const state: Record<string, unknown> = { ...readJson(files.state), seen }
+  if ("skipped" in prompt) {
     const marker: CaptureMarker = {
       session: session.sessionId,
       host: session.host,
@@ -644,10 +671,10 @@ export function recordEvent(
     appendFileSync(files.events, `${JSON.stringify(marker)}\n`, {
       mode: 0o600,
     })
+    writeFileSync(files.state, JSON.stringify(state), { mode: 0o600 })
     return files
   }
   const { route } = prompt
-  const state = readJson(files.state)
   const same =
     (existsSync(files.route) ? readFileSync(files.route, "utf8") : null) ===
     route
@@ -667,6 +694,9 @@ export function recordEvent(
     : existsSync(files.events)
       ? readText(files.events).split("\n").filter(Boolean).length
       : 0
+  // The route of the session's latest prompt, before its event: a judge of
+  // an older route stops before it sends this message.
+  writeFileSync(files.route, route, { mode: 0o600 })
   const event: CaptureEvent = {
     session: session.sessionId,
     host: session.host,
@@ -675,18 +705,44 @@ export function recordEvent(
     task,
   }
   appendFileSync(files.events, `${JSON.stringify(event)}\n`, { mode: 0o600 })
-  writeFileSync(
-    files.state,
-    JSON.stringify({
-      ...state,
-      judged,
-      task,
-    }),
-    { mode: 0o600 },
-  )
-  // The route of the session's latest prompt: a judge of an older route stops.
-  writeFileSync(files.route, route, { mode: 0o600 })
+  writeFileSync(files.state, JSON.stringify({ ...state, judged, task }), {
+    mode: 0o600,
+  })
   return files
+}
+
+/**
+ * The mark of this prompt when this copy of the prompt hook is the first one
+ * that runs for it, else null. The repository and the user config can both
+ * hold the hook, and a host runs both copies at the same time. The mark is a
+ * file made in one step, named from the prompt id of the payload, or from the
+ * text when the payload has no id. With no id, the same text counts as a new
+ * prompt after a minute. The mark of the previous prompt goes away.
+ */
+function firstCopy(
+  files: ReturnType<typeof sessionPaths>,
+  promptId: string | undefined,
+  text: string,
+): string | null {
+  const key = createHash("sha256")
+    .update(promptId ? `id:${promptId}` : `text:${text}`)
+    .digest("hex")
+    .slice(0, 16)
+  const mark = `${files.seen}-${key}`
+  try {
+    writeFileSync(mark, "", { flag: "wx", mode: 0o600 })
+  } catch {
+    try {
+      if (promptId || Date.now() - statSync(mark).mtimeMs < 60_000) return null
+    } catch {
+      // The mark went away.
+    }
+    writeFileSync(mark, "", { mode: 0o600 })
+  }
+  const previous = readJson(files.state).seen
+  if (typeof previous === "string" && previous !== mark)
+    rmSync(previous, { force: true })
+  return mark
 }
 
 /**
@@ -695,12 +751,14 @@ export function recordEvent(
  * process, and return at once. The judge runs the same entry as this process
  * (the CLI, or the in-repo hook entry) with `memory capture judge`.
  */
-export function startJudge(session: JudgeStart): void {
+export function startJudge(session: JudgeStart): boolean {
   const provider = providerRoute(session.host)
   const files = recordEvent(session, {
     text: session.prompt,
     route: "cues" in provider ? "" : provider.id,
   })
+  // Another copy of the hook recorded the prompt and started the judge.
+  if (!files) return false
   // The session is on the judge again.
   rmSync(files.cues, { force: true })
   const child = spawn(
@@ -722,6 +780,7 @@ export function startJudge(session: JudgeStart): void {
     record(files.failure, "failure", `the judge did not start: ${err.message}`)
   })
   child.unref()
+  return true
 }
 
 /**
@@ -1118,6 +1177,8 @@ function sessionPaths(dir: string, sessionId: string) {
     reply: at("reply"),
     failure: at("failure"),
     cues: at("cues"),
+    /** The start of the name of the mark of the latest prompt (`firstCopy`). */
+    seen: at("seen"),
   }
 }
 

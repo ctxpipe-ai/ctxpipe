@@ -574,6 +574,29 @@ describe("memory/judge capture events", () => {
     ])
   })
 
+  it("records a prompt once when two copies of the hook run for it", () => {
+    const t = setup()
+    const payload = { session_id: "s-24", cwd: t.repo }
+    const first = { ...payload, prompt: "Fix the build.", prompt_id: "p-1" }
+    expect(observeUnderHost(t, first).judge).toBe(true)
+    // The copy of the user config: no second event and no second judge.
+    expect(observeUnderHost(t, first).judge).toBe(false)
+    // A payload with no prompt id: the same text within a minute.
+    const other = {
+      ...payload,
+      prompt: "We never deploy on Fridays.",
+    }
+    for (let i = 0; i < 2; i += 1)
+      observeUnderHost(t, other, [], undefined, "other-agent")
+    expect(events(t, "s-24").map((e) => e.text)).toEqual([
+      "Fix the build.",
+      "We never deploy on Fridays.",
+    ])
+    // The next prompt with the same text is a new prompt.
+    observeUnderHost(t, { ...first, prompt_id: "p-2" })
+    expect(events(t, "s-24")).toHaveLength(3)
+  })
+
   it("stops a running judge when a later prompt of the session goes to the cues", () => {
     const t = setup()
     const { route } = sessionFiles({ sessionId: "s-9", cwd: t.repo })
@@ -695,6 +718,30 @@ describe("memory/judge capture events", () => {
       "the Claude Code session sets CLAUDE_CODE_USE_BEDROCK, so it can bill tokens, not the subscription",
     )
     vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "")
+    // Each provider switch, also one that capture does not name.
+    vi.stubEnv("CLAUDE_CODE_USE_MANTLE", "1")
+    expect(
+      observeUnderHost(t, {
+        ...payload,
+        prompt: "From now on, never use the gateway.",
+      }),
+    ).toEqual(cues)
+    vi.stubEnv("CLAUDE_CODE_USE_MANTLE", "")
+    // The cached server-managed settings of the login.
+    writeFileSync(
+      join(t.config, "remote-settings.json"),
+      line({ apiKeyHelper: "./key.sh" }),
+    )
+    expect(
+      observeUnderHost(t, {
+        ...payload,
+        prompt: "From now on, never use the relay.",
+      }),
+    ).toEqual(cues)
+    expect(reason()).toBe(
+      "the Claude Code session sets apiKeyHelper, so it can bill tokens, not the subscription",
+    )
+    rmSync(join(t.config, "remote-settings.json"))
     writeFileSync(
       join(t.config, "settings.json"),
       line({ env: { ANTHROPIC_BASE_URL: "https://proxy.example" } }),
@@ -739,7 +786,7 @@ describe("memory/judge capture events", () => {
     const { route } = sessionFiles({ sessionId: "s-10", cwd: t.repo })
     const first = readFileSync(route, "utf8")
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-2")
-    observeUnderHost(t, { ...payload, session_id: "s-10" })
+    observeUnderHost(t, { ...payload, session_id: "s-10", prompt_id: "p-2" })
     expect(readFileSync(route, "utf8")).not.toBe(first)
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "")
     // A Console login bills API tokens.
@@ -1348,7 +1395,8 @@ describe("memory/judge Codex", () => {
       join(t.codexHome, "auth.json"),
       line({ auth_mode: "chatgpt", tokens: { account_id: "acct-2" } }),
     )
-    observeUnderHost(t, payload, [], codexEntry, "codex")
+    // The next turn of the session.
+    observeUnderHost(t, { ...payload, turn_id: "t-2" }, [], codexEntry, "codex")
     expect(readFileSync(route, "utf8")).not.toBe(first)
   })
 

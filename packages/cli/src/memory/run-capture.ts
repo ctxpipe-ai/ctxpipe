@@ -63,11 +63,11 @@ export async function runMemoryCaptureObserve(opts: {
       eventType: opts.event || "unknown",
       payload,
     })
-    if (result.judge) startJudge(result.judge)
+    const judge = result.judge ? startJudge(result.judge) : false
     if (process.env.CTXPIPE_MEMORY_CAPTURE_DEBUG === "1") {
       // No prompt text: the debug line says only what capture did.
       process.stderr.write(
-        `${JSON.stringify({ wrote: result.wrote, judge: Boolean(result.judge) })}\n`,
+        `${JSON.stringify({ wrote: result.wrote, judge })}\n`,
       )
     }
   } catch {

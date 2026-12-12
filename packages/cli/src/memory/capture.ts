@@ -469,11 +469,16 @@ export function observeCapture(opts: {
     (typeof opts.payload.conversation_id === "string" &&
       opts.payload.conversation_id) ||
     "unknown"
-  const session = { host: opts.host, sessionId, cwd: repoRoot }
+  // The id of the prompt: Claude Code `prompt_id`, Codex `turn_id`, Cursor
+  // `generation_id`. Two copies of the hook record a prompt once.
+  const promptId = ["prompt_id", "turn_id", "generation_id"]
+    .map((key) => opts.payload[key])
+    .find((value): value is string => typeof value === "string" && !!value)
+  const session = { host: opts.host, sessionId, cwd: repoRoot, promptId }
   // A skipped prompt leaves a marker, so that a note of this turn never
   // takes an older message (ADR-024).
   if (!prompt.trim() || isMachineText(prompt)) {
-    recordEvent(session, null)
+    recordEvent(session, { skipped: prompt })
     return none
   }
   // A host whose CLI can judge the session after the turn gets no cue
@@ -483,7 +488,7 @@ export function observeCapture(opts: {
     if (!route) {
       return {
         wrote: false,
-        judge: { host: opts.host, sessionId, cwd: repoRoot, prompt },
+        judge: { host: opts.host, sessionId, cwd: repoRoot, prompt, promptId },
       }
     }
     stopJudge({ sessionId, cwd: repoRoot }, route.cues)
