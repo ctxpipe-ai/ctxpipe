@@ -540,13 +540,13 @@ function ingestStepPrompt(
 }
 
 /**
- * True when the gate scan starts the model: the scan failed, or the last
- * line of its output is not `needsModel: false`.
+ * True when the gate script starts the model: the script failed, or the
+ * last line of its output is not `needsModel: false`.
  */
-function scanStartsModel(scan: { exitCode: number; stdout: string }): boolean {
-  if (scan.exitCode !== 0) return true
+function gateStartsModel(gate: { exitCode: number; stdout: string }): boolean {
+  if (gate.exitCode !== 0) return true
   try {
-    const last = scan.stdout.trim().split("\n").at(-1) ?? ""
+    const last = gate.stdout.trim().split("\n").at(-1) ?? ""
     return (JSON.parse(last) as { needsModel?: unknown }).needsModel !== false
   } catch {
     return true
@@ -635,19 +635,20 @@ export async function runIngestShardStep(
           ...(input.model ? { model: input.model } : {}),
         })
       : `node ${INGEST_SKILLS_ROOT}/${step.skill}/scripts/${step.skill}.mjs ${skillArguments}`
-  // The host runs the scan of `dependencies` first. When no claim is
-  // possible, the script has written patch.json with the counts, and the
-  // model does not run (CTX-1083). A scan that fails starts the model.
+  // The host runs the gate of the skill first (the `dependencies` scan,
+  // CTX-1083; the `apis` finder, CTX-1801). When no input waits for the
+  // model, the script has written patch.json with the counts, and the model
+  // does not run. A gate that fails starts the model.
   let skipModel = false
-  if (step.run === "model" && step.skill === "dependencies") {
-    const scan = await root(
+  if (step.run === "model" && step.gate) {
+    const gate = await root(
       ingestAgentCommand({
         env,
-        command: `node ${INGEST_SKILLS_ROOT}/dependencies/scripts/scan.mjs ${skillArguments} --gate`,
+        command: `node ${INGEST_SKILLS_ROOT}/${step.skill}/scripts/${step.gate} ${skillArguments} --gate`,
       }),
       { signal: step.signal },
     )
-    skipModel = !scanStartsModel(scan)
+    skipModel = !gateStartsModel(gate)
   }
   // A step that the gate stops makes no model call: its usage is zero,
   // not unknown (CTX-1087).

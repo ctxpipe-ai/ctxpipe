@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -227,7 +228,54 @@ async function fixture(
     base = git(contextDir, "commit-tree", tree, "-p", base, "-m", "page")
     await reset()
   }
-  return { sourceDir, contextDir, find, write, validate, show, advance }
+  /** `find-apis.mjs --gate`, which the host runs before the model (CTX-1801). */
+  const gate = (codeRoot: string) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        FIND,
+        "--root",
+        root,
+        "--source",
+        sourceDir,
+        "--source-url",
+        SOURCE_URL,
+        "--source-path",
+        SOURCE_PATH,
+        "--roots",
+        rootsFile,
+        "--path",
+        codeRoot,
+        "--gate",
+      ],
+      { encoding: "utf8", env: GIT_ENV, timeout: 120_000, cwd: root },
+    )
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0)
+    return JSON.parse(result.stdout) as { needsModel: boolean }
+  }
+  /** The `stats` of the step's patch.json, when the step wrote one. */
+  const stats = () => {
+    try {
+      return (
+        JSON.parse(readFileSync(join(root, "out", "patch.json"), "utf8")) as {
+          stats?: Record<string, number>
+        }
+      ).stats
+    } catch {
+      return undefined
+    }
+  }
+  return {
+    sourceDir,
+    contextDir,
+    find,
+    gate,
+    stats,
+    write,
+    validate,
+    show,
+    advance,
+  }
 }
 
 const key = (o: { method: string; path: string }) => `${o.method} ${o.path}`
@@ -625,6 +673,66 @@ const BILLING_SOURCE = {
     'app.get("/internal/ping", ping)',
   ].join("\n"),
 }
+
+describe("the apis gate (CTX-1801)", () => {
+  it("starts no model when each operation that the scripts found is done, and records gate.no_operations", async () => {
+    const s = await fixture(BILLING_SOURCE, {
+      "knowledge/services/billing.md": SERVICE,
+    })
+    // Each operation waits: the model starts.
+    expect(s.gate("apps/billing")).toEqual({ needsModel: true })
+    expect(s.stats()).toBeUndefined()
+    s.write({
+      root: "apps/billing",
+      service: "knowledge/services/billing.md",
+      apis: [
+        {
+          name: "Billing API",
+          operations: [
+            { method: "GET", path: "/invoices" },
+            { method: "POST", path: "/invoices" },
+            { method: "GET", path: "/invoices/:id" },
+          ],
+        },
+      ],
+    })
+    const first = await s.validate()
+    expect(first.rejections).toEqual([])
+    await s.advance(first.tree)
+    // GET /internal/ping still waits.
+    expect(s.gate("apps/billing")).toEqual({ needsModel: true })
+    s.write({
+      root: "apps/billing",
+      service: "knowledge/services/billing.md",
+      apis: [
+        {
+          name: "Billing API",
+          operations: [{ method: "GET", path: "/internal/ping" }],
+        },
+      ],
+    })
+    const second = await s.validate()
+    expect(second.rejections).toEqual([])
+    await s.advance(second.tree)
+    // The next run of the root: no operation waits, so no model starts.
+    expect(s.gate("apps/billing")).toEqual({ needsModel: false })
+    expect(s.stats()).toEqual({ "gate.no_operations": 1 })
+  })
+
+  it("starts the model for a root where the scripts find no operation: only the model finds the routes of some frameworks", async () => {
+    const s = await fixture({
+      "apps/admin/src/admin.controller.ts": [
+        "@Controller('admin')",
+        "export class AdminController {",
+        "  @Get('users') list() {}",
+        "}",
+      ].join("\n"),
+    })
+    expect(s.find("apps/admin", "--count")).toEqual({ count: 0 })
+    expect(s.gate("apps/admin")).toEqual({ needsModel: true })
+    expect(s.stats()).toBeUndefined()
+  })
+})
 
 describe("write-apis", () => {
   it("writes an API file, an operation file for each operation, and the service claim; the validator accepts it", async () => {

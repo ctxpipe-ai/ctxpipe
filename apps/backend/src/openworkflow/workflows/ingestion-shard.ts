@@ -926,6 +926,7 @@ async function attemptSkillStep(
         ...(ctx.skill.cursor
           ? { cursor: { ...ctx.skill.cursor, at: ctx.cursorAt } }
           : {}),
+        ...(ctx.skill.gate ? { gate: ctx.skill.gate } : {}),
         ...(fetchRef ? { fetchRef } : {}),
         rootMap,
         signal,

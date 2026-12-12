@@ -68,6 +68,8 @@ export type IngestRuntimeStep = {
    * `cursorAt` (CTX-1570).
    */
   cursor?: { finder: string; at: number }
+  /** The gate script of a model step (`IngestSkillPlan.gate`). */
+  gate?: string
   signal: AbortSignal
   /**
    * Before the step limit (`ingestStepCheckpoint`): a model step then stops

@@ -74,6 +74,14 @@ export type IngestSkillPlan = {
    * A skill with no cursor has one page.
    */
   cursor?: { finder: string }
+  /**
+   * The script that decides if a model step starts its model (CTX-1083,
+   * CTX-1801). Before the model, the host runs
+   * `<skill>/scripts/<gate> <arguments> --gate`. When its last line is
+   * `{"needsModel": false}`, the step makes no model call: the script has
+   * written its counts to `patch.json`. A gate that fails starts the model.
+   */
+  gate?: string
 }
 
 /**
@@ -107,6 +115,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "find-apis.mjs" },
+    gate: "find-apis.mjs",
   },
   {
     name: "dependencies",
@@ -114,6 +123,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "scan.mjs" },
+    gate: "scan.mjs",
   },
   // `libraries` writes shared files, so it runs on the assembled ref.
   {
@@ -140,6 +150,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "scan.mjs" },
+    gate: "scan.mjs",
   },
   {
     name: "datasources-infra",

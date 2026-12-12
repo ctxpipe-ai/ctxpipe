@@ -10,17 +10,17 @@ import {
 } from "./ingest-shard-ops.js"
 
 /*
- * The scan gate of a model step (CTX-1083). The host runs the `dependencies`
- * scan first, and runs the model only when the scan says that a claim is
- * possible. The sandbox is the environment here: a root command that records
- * what the host runs and answers the scan with a chosen result.
+ * The gate of a model step (CTX-1083, CTX-1801). The host runs the gate
+ * script of the skill first, and runs the model only when the gate says that
+ * an input waits. The sandbox is the environment here: a root command that
+ * records what the host runs and answers the gate with a chosen result.
  */
 
 function sandbox(scan: { exitCode: number; stdout: string }) {
   const commands: string[] = []
   const root: RootExec = async (script) => {
     commands.push(script)
-    const isScan = script.includes("dependencies/scripts/scan.mjs")
+    const isScan = script.includes(" --gate")
     return {
       exitCode: isScan ? scan.exitCode : 0,
       stdout: isScan ? scan.stdout : "",
@@ -42,8 +42,16 @@ const step = (skill: string) => ({
   rootMap: { roots: [] },
   signal: AbortSignal.timeout(30_000),
 })
+// The gate scripts of the plan (`IngestSkillPlan.gate`).
+const gates: Record<string, string> = {
+  dependencies: "scan.mjs",
+  apis: "find-apis.mjs",
+}
 const input = (skill: string) => ({
-  step: step(skill),
+  step: {
+    ...step(skill),
+    ...(gates[skill] ? { gate: gates[skill] } : {}),
+  },
   agentEnv: {},
   remote: "/remote.git",
   sourceUrl: "https://github.com/example-org/shop",
@@ -51,7 +59,7 @@ const input = (skill: string) => ({
   model: "ctxpipe/test-model",
 })
 
-describe("the scan gate of the dependencies step", () => {
+describe("the gate of a model step", () => {
   it("runs no model when the scan says that no claim is possible, and finishes the step", async () => {
     const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
     const result = await runIngestShardStep(s.root, input("dependencies"))
@@ -79,10 +87,19 @@ describe("the scan gate of the dependencies step", () => {
     }
   })
 
-  it("does not scan for another skill", async () => {
+  it("runs the gate that the plan names: the apis finder (CTX-1801)", async () => {
     const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
-    await runIngestShardStep(s.root, input("apis"))
+    const result = await runIngestShardStep(s.root, input("apis"))
+    expect(s.ran("apis/scripts/find-apis.mjs")).toBe(true)
     expect(s.ran("scan.mjs")).toBe(false)
+    expect(s.ran("opencode")).toBe(false)
+    expect(result).toEqual({ usage: { inputTokens: 0, outputTokens: 0 } })
+  })
+
+  it("runs no gate for a skill whose plan names none", async () => {
+    const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
+    await runIngestShardStep(s.root, input("decisions"))
+    expect(s.ran("--gate")).toBe(false)
     expect(s.ran("opencode")).toBe(true)
   })
 })

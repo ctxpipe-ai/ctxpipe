@@ -6,7 +6,7 @@
 //
 // node find-apis.mjs --root /ctxpipe --source /ctxpipe/source/<handle> \
 //   --source-url <url> --source-path <path> --roots <root-to-file map> \
-//   --path <root path> [--count]
+//   --path <root path> [--count | --gate]
 //
 // The root-to-file map lists each root of the run; the script leaves out the
 // files of nested roots.
@@ -15,6 +15,13 @@
 // `{"count": <n>}`, the candidate operations of the root (the operations of
 // the specifications and the routes, one for each method and path), and
 // writes nothing. write-apis.mjs counts the same candidates that are done.
+//
+// With --gate, the host runs it before the model (CTX-1801), as the scan gate
+// of the dependencies skill. It prints `needsModel`: false when the scripts
+// found operations and each one is done. Then it writes the count
+// `gate.no_operations` to patch.json, and the host runs no model. A root
+// where the scripts find no operation starts the model: the model can find
+// the routes of a framework that joins paths at run time (SKILL.md step 5).
 //
 // Else it lists only the operations that wait: an operation that is done at
 // the step base or in the staged tree (`doneOperations`) is not in the list.
@@ -25,7 +32,12 @@
 import { readFileSync } from "node:fs"
 
 import { stepArgs } from "../../bin/knowledge-lib.mjs"
-import { currentStep, fail, outputBudget } from "../../bin/stage-lib.mjs"
+import {
+  currentStep,
+  fail,
+  outputBudget,
+  writePatch,
+} from "../../bin/stage-lib.mjs"
 import {
   candidateOperations,
   discoverApis,
@@ -42,6 +54,12 @@ const found = discoverApis(source, codeRoot, others)
 const candidates = candidateOperations(found)
 if (process.argv.includes("--count")) {
   process.stdout.write(`${JSON.stringify({ count: candidates.size })}\n`)
+} else if (process.argv.includes("--gate")) {
+  const step = currentStep(root)
+  const { done } = doneOperations(step, { repository, codeRoot, candidates })
+  const needsModel = candidates.size === 0 || done.size < candidates.size
+  if (!needsModel) writePatch(step, { stats: { "gate.no_operations": 1 } })
+  process.stdout.write(`${JSON.stringify({ needsModel })}\n`)
 } else {
   const { done } = doneOperations(currentStep(root), {
     repository,
