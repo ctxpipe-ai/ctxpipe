@@ -100,7 +100,7 @@ describe("an agent that is only an editor extension", () => {
           recursive: true,
         },
       )
-      const env = { ...process.env, PATH: empty, HOME: home }
+      const env: NodeJS.ProcessEnv = { ...process.env, PATH: empty, HOME: home }
       delete env.VSCODE_EXTENSIONS
       const out = execFileSync(process.execPath, [bin, "doctor", "--json"], {
         encoding: "utf8",

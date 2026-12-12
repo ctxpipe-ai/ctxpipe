@@ -66,12 +66,12 @@ export function commandExists(command: string): boolean {
  * extension in a folder `<publisher>.<name>-<version>` of its extensions
  * folder; `VSCODE_EXTENSIONS` moves that folder of VS Code.
  */
-export function extensionInstalled(client: Client, home = homedir()): boolean {
+export function extensionInstalled(client: Client): boolean {
   const extension = CLIENT_EXTENSIONS[client]
   if (!extension) return false
   const prefix = `${extension.id.toLowerCase()}-`
   const folders = [
-    ...extension.editors.map((editor) => join(home, editor, "extensions")),
+    ...extension.editors.map((editor) => join(homedir(), editor, "extensions")),
     ...(process.env.VSCODE_EXTENSIONS ? [process.env.VSCODE_EXTENSIONS] : []),
   ]
   return folders.some((folder) => {
