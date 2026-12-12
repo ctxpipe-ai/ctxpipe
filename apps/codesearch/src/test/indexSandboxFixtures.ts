@@ -220,6 +220,28 @@ export function withInflatedListCounts(
   )
 }
 
+/**
+ * A copy of a Zoekt shard in which each posting list of the compound section
+ * `tag` (`postings` or `namePostings`) ends in a varint that does not end.
+ */
+export function withCutPostings(
+  shard: Buffer,
+  tag: "postings" | "namePostings",
+): Buffer {
+  return withSection(shard, tag, 1, (data, offsets) => {
+    const start = offsets[0] ?? 0
+    return offsets.map((off, n) =>
+      Buffer.concat([
+        data.subarray(
+          off - start,
+          (offsets[n + 1] ?? start + data.length) - start,
+        ),
+        Buffer.from([0x80]),
+      ]),
+    )
+  })
+}
+
 /** One tar entry, as a run can write it (also a hostile one). */
 type TarEntry = {
   name: string

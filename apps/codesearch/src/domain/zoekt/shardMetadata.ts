@@ -53,7 +53,9 @@ export async function checkStagedShards(
  * (`toSizedDeltas`). Each other section that zoekt reads at query time is a
  * view of the file that zoekt checks against its size, is decoded at load
  * (the load test sees it), or fails with a panic that zoekt-webserver
- * recovers for each shard. Re-check this when the zoekt pin changes.
+ * recovers for each shard. The posting lists are of the last kind: their
+ * iterator panics on a varint that does not end (`index/hititer.go`,
+ * `validatePostingVarint`). Re-check this when the zoekt pin changes.
  */
 export async function checkDocumentLists(path: string): Promise<void> {
   const handle = await openJobOutputFile(path)

@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   tar,
   withBrokenSection,
+  withCutPostings,
   withDocumentLists,
   withInflatedCount,
   withInflatedListCounts,
@@ -418,6 +419,54 @@ describe("the load test of the shards of a run", () => {
       const file = join(root, "lists-honest.zoekt")
       await writeFile(file, honestB)
       await expect(checkDocumentLists(file)).resolves.toBeUndefined()
+    },
+  )
+
+  it(
+    "serves on when a posting list ends in a varint that does not end, because zoekt-webserver recovers the panic of the query",
+    { timeout: 120_000 },
+    async () => {
+      // zoekt reads the posting lists only at query time. Its iterator panics
+      // on a varint that does not end (index/hititer.go,
+      // validatePostingVarint), and the search of each shard recovers a
+      // panic (search/shards.go, searchOneShard): no endless loop.
+      const served = join(root, "served-postings")
+      await mkdir(served)
+      await writeFile(join(served, shardName(orgA)), honest)
+      await writeFile(
+        join(served, shardName(orgB)),
+        withCutPostings(honestB, "postings"),
+      )
+      const server = await webserver(served)
+      try {
+        await until(
+          () => search(server.port, "alphamarker"),
+          (found) => found.length === 40,
+        )
+        // The shard of organization B is loaded when its query crashes.
+        const crashes = async () => {
+          const response = await fetch(
+            `http://127.0.0.1:${server.port}/api/search`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ Q: "betamarker" }),
+              signal: AbortSignal.timeout(10_000),
+            },
+          )
+          // The API gives the statistics in the result itself.
+          const body = (await response.json()) as {
+            Result: { Crashes: number }
+          }
+          return body.Result.Crashes
+        }
+        await until(crashes, (count) => count > 0)
+        for (let time = 0; time < 5; time++) expect(await crashes()).toBe(1)
+        expect(await search(server.port, "alphamarker")).toHaveLength(40)
+        expect(server.child.exitCode).toBeNull()
+      } finally {
+        server.child.kill("SIGKILL")
+      }
     },
   )
 
