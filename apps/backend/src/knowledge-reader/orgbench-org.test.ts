@@ -332,6 +332,15 @@ describe("the stages after mine", () => {
     )
   })
 
+  it("runs no task of an earlier store after a new freeze", () => {
+    mkdirSync(join(root, "tasks/a-task"), { recursive: true })
+    writeFileSync(join(root, "tasks/a-task/task.toml"), "")
+    org("freeze", "--org", "acme", "--confirmed")
+    expect(fails("dry-run", "--org", "acme", "--cap-usd", "5")).toContain(
+      "run `orgbench org mine` first",
+    )
+  })
+
   it("counts a stage as complete only with a valid run of each arm, task and trial", () => {
     const script = `import json, org
 run = lambda arm, trial, **more: {"arm": arm, "task": "t", "trial": trial, "valid": True, "errorClass": None, **more}

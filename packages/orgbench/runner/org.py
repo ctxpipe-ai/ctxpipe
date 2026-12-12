@@ -374,6 +374,8 @@ def gate(root, name, arms, trials, tasks):
 
 
 def task_ids(root):
+    # A new freeze removes the candidates: the tasks of the earlier store do not fit the new one.
+    load(root, "candidates.json", "mine")
     ids = sorted(path.parent.name for path in (root / "tasks").glob("*/task.toml"))
     if not ids:
         raise SystemExit("no tasks: run `orgbench org tasks` first")
