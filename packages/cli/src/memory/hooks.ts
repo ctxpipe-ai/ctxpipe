@@ -20,7 +20,7 @@ import { activeTomlCommands, hookCommands } from "./harness.js"
 import {
   AI_MEMORY_RULE_BODY,
   MEMORY_RULE_PATH,
-  memoryRulePointer,
+  MEMORY_RULE_POINTER,
   memoryRulePointerText,
 } from "./seed.js"
 
@@ -709,9 +709,7 @@ export function buildMemoryHookOperations({
           path: rulePath,
           description: `install Claude Code memory rule at ${relativePath(rulePath, ctx.cwd)}`,
           content: () =>
-            s === "repo"
-              ? memoryRulePointer(MEMORY_RULE_PATH)
-              : `# Local memory (\`.ai/memory\`)\n\n@${memoryRulePath("user")}\n`,
+            s === "repo" ? MEMORY_RULE_POINTER : `@${memoryRulePath("user")}\n`,
         },
         ...(s === "repo"
           ? buildHostSkillOperations(join(claudeRoot, "skills"), ctx)

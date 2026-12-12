@@ -186,19 +186,17 @@ promote, or dismiss a memory candidate. It holds the memory instructions.
 `
 }
 
-/** The host rule file (Claude Code, Cursor): a pointer to the memory instructions. */
-export function memoryRulePointer(rulePath: string): string {
-  return `# Local memory (\`.ai/memory\`)
+/** The repository's host rule file (Claude Code, Cursor): a pointer to the memory instructions. */
+export const MEMORY_RULE_POINTER = `# Local memory (\`.ai/memory\`)
 
-${memoryRulePointerText(rulePath)}`
-}
+${memoryRulePointerText(MEMORY_RULE_PATH)}`
 
 export const AI_MEMORY_RULE = `---
 description: Local .ai/memory load order, indexes, and candidate-first capture
 alwaysApply: true
 ---
 
-${memoryRulePointer(MEMORY_RULE_PATH)}`
+${MEMORY_RULE_POINTER}`
 
 function captureSkill(name: string, description: string, body: string): string {
   return `---

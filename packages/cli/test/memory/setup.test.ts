@@ -746,7 +746,7 @@ describe("memory init keeps one copy of the memory instructions", () => {
     // Claude Code loads the import of a user rule at launch, with no tool call.
     expect(
       readFileSync(join(home, ".claude", "rules", "ai-memory.md"), "utf8"),
-    ).toBe("# Local memory (`.ai/memory`)\n\n@~/.agents/rules/ai-memory.md\n")
+    ).toBe("@~/.agents/rules/ai-memory.md\n")
   })
 })
 
