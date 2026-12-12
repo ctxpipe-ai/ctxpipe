@@ -306,7 +306,7 @@ export function extractWorkspaceCwd(
   return undefined
 }
 
-export function ensureEventsDir(repoRoot: string): string {
+function ensureEventsDir(repoRoot: string): string {
   const root = resolveEventsRoot(repoRoot)
   mkdirSync(root, { recursive: true })
   const keep = join(root, ".gitkeep")
@@ -415,7 +415,7 @@ function isJsonObject(text: string): boolean {
 }
 
 /** Text of a person's prompt that no capture takes: an envelope, or memory upkeep. */
-export function isMachineText(prompt: string): boolean {
+function isMachineText(prompt: string): boolean {
   return (
     // An orchestrator or harness envelope (`<paseo-system …>`,
     // `<task-notification>`, `<system-reminder>`, slash-command output) starts
@@ -758,7 +758,7 @@ export function openCandidates(repoRoot: string): {
 }
 
 /** The host and the provider route of a session on the judge. */
-export type SessionRoute = { host: CaptureHost; route: string }
+type SessionRoute = { host: CaptureHost; route: string }
 
 /**
  * A test for the candidates that came through this host and this provider

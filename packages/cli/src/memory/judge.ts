@@ -38,13 +38,13 @@ import {
 import { resolveEventsRoot } from "./paths.js"
 
 /** The hosts whose CLI can judge a session. */
-export type JudgeHost = "claude" | "codex"
+type JudgeHost = "claude" | "codex"
 
 export const isJudgeHost = (host: string): host is JudgeHost =>
   host === "claude" || host === "codex"
 
 /** The session whose judge the prompt hook starts. */
-export type JudgeSession = {
+type JudgeSession = {
   host: JudgeHost
   sessionId: string
   /** The repository of the session; its inbox is in the main checkout. */
