@@ -92,6 +92,14 @@ describe("ingestChanges", () => {
       false,
     )
     expect(changed([], ["instruction-areas"])).toBe(true)
+    // A root of the base that this run removed, with its README.
+    expect(
+      ingestChanges({
+        roots: ROOTS,
+        paths: ["apps/old/README.md", "apps/old/package.json"],
+        base: { ...base(), roots: new Set([...base().roots, "apps/old"]) },
+      }).instructionsChanged,
+    ).toBe(true)
     expect(changed([], ["datasources-infra"])).toBe(false)
   })
 })

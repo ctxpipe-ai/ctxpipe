@@ -131,7 +131,6 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     tier: "medium",
     cursor: { finder: "find-apis.mjs" },
     gate: "push",
-    reads: "root",
   },
   {
     name: "dependencies",

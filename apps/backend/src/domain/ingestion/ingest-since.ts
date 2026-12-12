@@ -42,11 +42,30 @@ type IngestBase = {
 }
 
 /**
- * The base of the run `runId`: the latest earlier run of the source, not a
- * shadow run, that brought each Workspace of `destinations` up to date at
- * the same binding generation and the same re-ingestion version. `none`
- * gives the reason when there is no such run, or when the Workspaces have
- * different bases: then every step runs.
+ * Why a push run has no base, as a fixed code for the run span: `no_base`
+ * (no earlier run brought the Workspace up to date, or a later run published
+ * to it with no `current` record, or at another generation or version),
+ * `bases_differ` (the Workspaces of the run have different bases),
+ * `no_roots` (the base run has no root list).
+ */
+type NoBase = "no_base" | "bases_differ" | "no_roots"
+
+type BaseRow = {
+  id: string
+  sha: string
+  current: IngestCurrent | null
+  roots: string | null
+}
+
+/**
+ * The base of the run `runId`: for each Workspace of `destinations`, the
+ * latest earlier run of the source (not a shadow run) that published to the
+ * Workspace or brought it up to date. That run must have `current` at the
+ * same binding generation and the same re-ingestion version, and each
+ * Workspace must have the same base. Else `none` gives the reason, and every
+ * step runs. A later run that committed to the Workspace but has no
+ * `current` (for example, it withheld a file) is the latest run, so it
+ * ends the search: an older base would hide what that run changed.
  */
 export async function findIngestBase(input: {
   orgId: string
@@ -54,20 +73,10 @@ export async function findIngestBase(input: {
   sourceUrl: string
   destinations: ReadonlyArray<{ workspaceId: string; generation: number }>
   version: string
-}): Promise<IngestBase | { none: string }> {
-  const found: Array<{
-    id: string
-    sha: string
-    current: IngestCurrent
-    roots: string | null
-  }> = []
+}): Promise<IngestBase | { none: NoBase }> {
+  const found: BaseRow[] = []
   for (const destination of input.destinations) {
-    const result = await getSystemDb().execute<{
-      id: string
-      sha: string
-      current: IngestCurrent
-      roots: string | null
-    }>(sql`
+    const result = await getSystemDb().execute<BaseRow>(sql`
       select base.id, base.input->>'sha' as sha, w.value->'current' as current,
         discovery.output->>'roots' as roots
       from openworkflow.workflow_runs me
@@ -93,30 +102,36 @@ export async function findIngestBase(input: {
         and me.id = ${input.runId}
         and me.input->>'orgId' = ${input.orgId}
         and w.value->>'workspaceId' = ${destination.workspaceId}
-        and w.value->'current' is not null
-        and (w.value->'current'->>'generation')::int = ${destination.generation}
-        and w.value->'current'->>'version' = ${input.version}
+        and (
+          jsonb_typeof(w.value->'published') = 'string'
+          or w.value->'current' is not null
+        )
       order by base.created_at desc, base.id desc
       limit 1
     `)
     const row = result.rows[0]
-    if (!row)
-      return {
-        none: "No earlier run brought the Workspace up to date with this skill version",
-      }
+    if (
+      !row?.current ||
+      row.current.generation !== destination.generation ||
+      row.current.version !== input.version
+    )
+      return { none: "no_base" }
     found.push(row)
   }
   const [first] = found
-  if (!first) return { none: "The run has no Workspace" }
-  if (found.some((row) => row.id !== first.id))
-    return { none: "The Workspaces of the run have different bases" }
-  if (!first.roots) return { none: "The base run has no root list" }
+  if (!first?.current) return { none: "no_base" }
+  if (found.some((row) => row.id !== first.id)) return { none: "bases_differ" }
+  if (!first.roots) return { none: "no_roots" }
   return {
     runId: first.id,
     sha: first.sha,
     roots: new Set(unpackRoots(first.roots).map((r) => r.path)),
-    partialRoots: new Set(found.flatMap((row) => row.current.partialRoots)),
-    partialSkills: new Set(found.flatMap((row) => row.current.partialSkills)),
+    partialRoots: new Set(
+      found.flatMap((row) => row.current?.partialRoots ?? []),
+    ),
+    partialSkills: new Set(
+      found.flatMap((row) => row.current?.partialSkills ?? []),
+    ),
   }
 }
 
@@ -128,8 +143,9 @@ type ChangeRoot = { path: string; manifests: string[]; evidence: string[] }
  * (a path in a deeper root belongs to that root) or in its manifests or
  * evidence, it was a root of the base run, and its steps did not fail in
  * the base run. The instructions changed when a changed path is a practice
- * document of the instruction-areas skill (`documentClass`), when a root is
- * new, or when an instruction-areas step failed in the base run.
+ * document of the instruction-areas skill (`documentClass`, with the README
+ * of each root of the run and of the base), when a root is new or removed,
+ * or when an instruction-areas step failed in the base run.
  */
 export function ingestChanges(input: {
   roots: readonly ChangeRoot[]
@@ -152,11 +168,14 @@ export function ingestChanges(input: {
         !input.base.partialRoots.has(root.path),
     )
     .map((root) => root.path)
-  // The README of each root is a practice document (`selectDocuments`).
-  const readmeFolders = new Set([".", ...rootPaths])
+  // The README of each root is a practice document (`selectDocuments`),
+  // also of a root of the base that this run removed.
+  const readmeFolders = new Set([".", ...rootPaths, ...input.base.roots])
+  const current = new Set(rootPaths)
   const instructionsChanged =
     input.base.partialSkills.has("instruction-areas") ||
     rootPaths.some((path) => !input.base.roots.has(path)) ||
+    [...input.base.roots].some((path) => !current.has(path)) ||
     input.paths.some((path) => documentClass(path, readmeFolders) !== null)
   return { unchangedRoots, instructionsChanged }
 }

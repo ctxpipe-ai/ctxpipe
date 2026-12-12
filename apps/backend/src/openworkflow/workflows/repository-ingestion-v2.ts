@@ -538,7 +538,9 @@ export function defineRepositoryIngestionV2Workflow(
           destinations,
           start,
           ...(full ? { full } : {}),
-          ...(mode === "repository" && skipSkills.length ? { skipSkills } : {}),
+          ...(mode === "repository" && instructionsUnchanged
+            ? { instructionsUnchanged }
+            : {}),
         })
 
         // A deploy can change the bundle while the run is in progress. The
@@ -569,9 +571,9 @@ export function defineRepositoryIngestionV2Workflow(
         // no base run each step.
         const since = await step.run({ name: "since" }, async () => {
           const fullRun = (reason: string) => ({ full: reason })
-          if (input.fullReingest) return fullRun("A full re-index")
-          if (input.destinations) return fullRun("A re-ingestion")
-          if (!scope.version) return fullRun("The run planned no version")
+          if (input.fullReingest) return fullRun("full_reingest")
+          if (input.destinations) return fullRun("reingestion")
+          if (!scope.version) return fullRun("no_version")
           const base = await findIngestBase({
             orgId: input.orgId,
             runId: run.id,
@@ -594,7 +596,6 @@ export function defineRepositoryIngestionV2Workflow(
           const changes = ingestChanges({ roots, paths: diff.paths, base })
           const unchanged = new Set(changes.unchangedRoots)
           return {
-            base: base.sha,
             baseRunId: base.runId,
             changedPaths: diff.paths.length,
             // Indexes into the root list keep the step output small.
@@ -620,16 +621,12 @@ export function defineRepositoryIngestionV2Workflow(
             unchanged.has(i) ? { ...root, unchanged: true as const } : root,
           )
         }
-        const skipSkills =
-          "full" in since
-            ? []
-            : plannedIngestSkills(bundle.skills, "repository")
-                .filter(
-                  (skill) =>
-                    skill.reads === "instructions" &&
-                    !since.instructionsChanged,
-                )
-                .map((skill) => skill.name)
+        // No practice document changed: the repository-wide skills that
+        // read them do not run (CTX-1101).
+        const instructionsUnchanged =
+          !("full" in since) && !since.instructionsChanged
+            ? (true as const)
+            : undefined
 
         // The repository unit, on the assembled ref and in the sandbox of
         // shard 0. Its tip is the run base of each Workspace.
@@ -648,7 +645,6 @@ export function defineRepositoryIngestionV2Workflow(
           rejects: 0,
           partial: 0,
           partialRoots: [],
-          partialSkills: [],
         }))
         for (const skill of ingestRunSkills(
           bundle.skills,
@@ -726,14 +722,11 @@ export function defineRepositoryIngestionV2Workflow(
          */
         const keepRefs = new Set<string>()
         /**
-         * The roots and the repository-wide skills of the failed steps of
-         * each Workspace, for its `current` record. `skills` is null when a
-         * child of a release before CTX-2110 did not give them.
+         * The repository-wide skills of the failed steps of each Workspace,
+         * from the repository child, for its `current` record. A child of a
+         * release before CTX-2110 gives none: then the run is no base.
          */
-        const stale = new Map<
-          string,
-          { roots: string[]; skills: string[] | null }
-        >()
+        const failedSkills = new Map<string, string[] | undefined>()
         const workspaces: Extract<
           IngestionV2Output,
           { workspaces: unknown }
@@ -846,10 +839,6 @@ export function defineRepositoryIngestionV2Workflow(
           const firstPart = first.find(
             (w) => w.workspaceId === destination.workspaceId,
           )
-          stale.set(destination.workspaceId, {
-            roots: [...new Set(parts.flatMap((p) => p.partialRoots))].sort(),
-            skills: firstPart?.partialSkills ?? [],
-          })
           workspaces.push({
             workspaceId: destination.workspaceId,
             // A refused assemble drops the shards' ops. The Workspace then
@@ -909,14 +898,7 @@ export function defineRepositoryIngestionV2Workflow(
               entry.stepFailures,
               done.stepFailures,
             )
-            const known = stale.get(done.workspaceId)
-            if (known)
-              known.skills =
-                known.skills && done.partialSkills
-                  ? [
-                      ...new Set([...known.skills, ...done.partialSkills]),
-                    ].sort()
-                  : null
+            failedSkills.set(done.workspaceId, done.partialSkills)
           }
         }
 
@@ -956,6 +938,17 @@ export function defineRepositoryIngestionV2Workflow(
                 },
               )
               const revision = "revision" in target ? target.revision : null
+              // The roots of the failed steps: they keep their files (no
+              // retraction), and the next run runs them again.
+              const partialRoots = [
+                ...new Set(
+                  shardOutputs.flatMap((output) =>
+                    output.workspaces
+                      .filter((w) => w.workspaceId === workspaceId)
+                      .flatMap((w) => w.partialRoots),
+                  ),
+                ),
+              ].sort()
               if (revision) {
                 // Another execution of the repository child can push after
                 // its output took the tip (CTX-1073). Publish takes the ref's
@@ -1000,15 +993,7 @@ export function defineRepositoryIngestionV2Workflow(
                       runId: run.id,
                       tip: assembled,
                       // Only a failed root keeps its files (no retraction).
-                      withheldRoots: [
-                        ...new Set(
-                          shardOutputs.flatMap((output) =>
-                            output.workspaces
-                              .filter((w) => w.workspaceId === workspaceId)
-                              .flatMap((w) => w.partialRoots),
-                          ),
-                        ),
-                      ].sort(),
+                      withheldRoots: partialRoots,
                       bundle: bundle.name,
                       source: input.source,
                       sourcePath: destination.sourcePath,
@@ -1023,18 +1008,21 @@ export function defineRepositoryIngestionV2Workflow(
                   : null
                 // The Workspace is up to date with the run's SHA: the base
                 // of a later push run (CTX-2110).
-                const known = stale.get(workspaceId)
+                const skills =
+                  scope.repositorySkills > 0
+                    ? failedSkills.get(workspaceId)
+                    : []
                 if (
                   (published.committed || published.reason === "no_changes") &&
                   !published.withheld?.length &&
-                  known?.skills &&
+                  skills &&
                   scope.version
                 )
                   entry.current = {
                     generation: destination.generation,
                     version: scope.version,
-                    partialRoots: known.roots,
-                    partialSkills: known.skills,
+                    partialRoots,
+                    partialSkills: skills,
                   }
                 if (!published.committed && published.reason === "failed")
                   keepRefs.add(workspaceId)

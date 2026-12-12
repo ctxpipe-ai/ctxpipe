@@ -133,8 +133,11 @@ const MERGE_MODEL_URL = "https://merge-model.test/v1"
 
 /** The stand-in agent's reply to a model step. */
 export function modelReply(body: IngestModelStep) {
-  // The instruction-areas fixture writes nothing (the push test, CTX-1101).
-  if (body.step.includes(":instruction-areas"))
+  // These fixture skills write nothing (the push test, CTX-2110, CTX-1101).
+  if (
+    body.step.includes(":instruction-areas") ||
+    body.step.includes(":dependencies")
+  )
     return { more: false, files: [] }
   const parallel = parallelNames.find((name) =>
     body.args?.includes(`https://github.com/${name}`),

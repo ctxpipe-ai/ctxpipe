@@ -175,10 +175,11 @@ export const ingestionShardInputSchema = z.object({
     z.object({ tip: sha, ops: z.number().int().nonnegative() }),
   ),
   /**
-   * The repository-wide skills that the run skips: their input did not
-   * change since the base of a push run (CTX-1101).
+   * No practice document changed since the base of a push run (CTX-1101):
+   * the repository-wide skills that read them (`reads: "instructions"`)
+   * skip their step.
    */
-  skipSkills: z.array(z.string()).optional(),
+  instructionsUnchanged: z.literal(true).optional(),
 })
 
 export type IngestionShardInput = z.infer<typeof ingestionShardInputSchema>
@@ -362,7 +363,8 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
         )
         const skips = (root: string | null, skill: IngestSkillPlan) =>
           root === null
-            ? (input.skipSkills ?? []).includes(skill.name)
+            ? skill.reads === "instructions" &&
+              input.instructionsUnchanged === true
             : skill.reads === "root" && unchanged.has(root)
         let skipped = 0
         for (const root of roots)
