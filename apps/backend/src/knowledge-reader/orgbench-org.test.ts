@@ -327,18 +327,20 @@ describe("the stages after mine", () => {
   it("starts no full run before a dry run passed, also when a dry run left records", () => {
     mkdirSync(join(root, "runs/main"), { recursive: true })
     writeFileSync(join(root, "runs/main/runs.jsonl"), "")
+    mkdirSync(join(root, "tasks/a-task"), { recursive: true })
+    writeFileSync(join(root, "tasks/a-task/task.toml"), "")
     expect(fails("run", "--org", "acme", "--cap-usd", "5")).toContain(
       "no dry run passed",
     )
   })
 
   it("runs no task of an earlier store after a new freeze", () => {
-    mkdirSync(join(root, "tasks/a-task"), { recursive: true })
-    writeFileSync(join(root, "tasks/a-task/task.toml"), "")
+    writeFileSync(join(root, "runs/main/dry-run.json"), "{}")
     org("freeze", "--org", "acme", "--confirmed")
-    expect(fails("dry-run", "--org", "acme", "--cap-usd", "5")).toContain(
-      "run `orgbench org mine` first",
-    )
+    for (const stage of ["dry-run", "run"])
+      expect(fails(stage, "--org", "acme", "--cap-usd", "5")).toContain(
+        "run `orgbench org mine` first",
+      )
   })
 
   it("counts a stage as complete only with a valid run of each arm, task and trial", () => {

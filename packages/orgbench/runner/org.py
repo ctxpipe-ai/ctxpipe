@@ -494,10 +494,11 @@ def dry_run(args):
 
 def run_stage(args):
     root = folder(args)
+    ids = task_ids(root)
     if not (root / "runs" / "main" / "dry-run.json").is_file():
         raise SystemExit("no dry run passed: run `orgbench org dry-run` first")
     main_batch(root, 3, args.cap_usd)
-    gate(root, "main", MAIN_ARMS, 3, task_ids(root))
+    gate(root, "main", MAIN_ARMS, 3, ids)
     say(f"\nThe report: {write_html(root / 'runs' / 'main')}")
     return 0
 
