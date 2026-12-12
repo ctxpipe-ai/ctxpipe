@@ -50,14 +50,18 @@ You need macOS or Linux (on Windows, WSL 2), and about 20 GB of disk.
 
    The OpenRouter key is always necessary: it pays for the embeddings of ctxpipe and for two of the three judges. The Anthropic key pays for the agents. Without it, the agents also use OpenRouter, and the OpenRouter account must then hold an Anthropic key of the user ([BYOK](https://openrouter.ai/docs/guides/overview/auth/byok)).
 
-4. Only when the user wants to measure a Jira or a Confluence that is not public: ask for an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) of their Atlassian account (a token with no scopes), in one of the same two places:
+4. Only when the user wants to measure a Jira or a Confluence that is not public: ask for an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) of an Atlassian account, in one of the same two places:
 
    ```sh
    ATLASSIAN_EMAIL=…
    ATLASSIAN_API_TOKEN=…
    ```
 
-   The stages only read from the site. They can read all that this account can read in the projects and the spaces that you name, so the account must not see more there than the model providers may get.
+   Tell the user what this token can do. The stages only read, but they need a classic API token, and such a token can change all that its account can change, on each site of the account. A token with scopes does not work. So recommend these three things:
+
+   - an account that can only read, and that sees only the projects and the spaces to measure
+   - the shortest expiry that Atlassian offers
+   - to revoke the token when `freeze` is done: no later stage uses it
 
 ## 2. Assess (free)
 
@@ -88,7 +92,7 @@ pnpm --silent --filter @ctxpipe/orgbench orgbench org freeze --org OWNER --confi
 pnpm --silent --filter @ctxpipe/orgbench orgbench org mine --org OWNER --drafts 100
 ```
 
-Add `--confirmed` only after the user said yes to the org and its repositories. Without it, `freeze` prints them and pulls nothing.
+Add `--confirmed` only after the user said yes to the org, its repositories, and each Jira project and Confluence space: their text goes to the model providers. Without it, `freeze` prints them and pulls nothing.
 
 `freeze` pulls the issues, the pull requests and the wiki pages, and puts each one back to its state at T: later comments, edits, labels and merges are gone. Expect about 10 minutes for 2,000 records. GitHub can make it wait for its rate limit. If it stops, run it again: it continues.
 

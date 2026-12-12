@@ -178,7 +178,7 @@ class Freeze:
                 else:
                     self.drops["jira: remote link to an item not in the store"] += 1
             write(self.store / "jira" / "issues" / project_of(key) / f"{key}.json", issue)
-        shutil.copy(self.raw / "jira" / "fields.json", self.store / "jira" / "fields.json")
+        write(self.store / "jira" / "fields.json", json.loads((self.raw / "jira" / "fields.json").read_text()))
         for name in self.projects:
             project = json.loads((self.raw / "jira" / f"project-{name}.json").read_text())
             # A version is in the project at T when an issue at T names it, or

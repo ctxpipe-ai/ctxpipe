@@ -150,7 +150,7 @@ def pull_confluence(raw, base=CONFLUENCE, space="FLINK", get=get_json):
     """Each page of a space, current version, with its storage body, ancestors, history and labels."""
     out = raw / "confluence"
     write(out / f"space-{space}.json", get(f"{base}/rest/api/space/{space}?expand=homepage,description.plain"))
-    start = 0
+    start, pages = 0, Pages(f"confluence {space}")
     expand = "body.storage,version,ancestors,space,history,metadata.labels"
     while True:
         query = urllib.parse.urlencode({"spaceKey": space, "type": "page", "limit": 50, "start": start, "expand": expand})
@@ -160,8 +160,9 @@ def pull_confluence(raw, base=CONFLUENCE, space="FLINK", get=get_json):
         start += page["size"]
         print(f"confluence {space} {start}", file=sys.stderr)
         # A server can give fewer pages than the limit before the end.
-        if not page["size"] or "next" not in page["_links"]:
+        if "next" not in page["_links"]:
             break
+        pages.next(start)
 
 
 def pull_confluence_versions(raw, snapshot_t, base=CONFLUENCE, get=get_json):
@@ -308,7 +309,7 @@ def gh_token():
 
 
 class Pages:
-    """The stop of a paging loop over GitHub: an error on a cursor that the list sent before, and on more pages than any list has."""
+    """The stop of a paging loop over an outside API: an error on a cursor that the list sent before, and on more pages than any list has."""
 
     def __init__(self, name):
         self.name, self.seen = name, set()

@@ -559,6 +559,34 @@ def reread(runs, **check):
     return changed
 
 
+def late_records(runs, runs_path, stopped=False, wait_seconds=600, pause=30, **check):
+    """Wait at the end of a batch for the generation records that OpenRouter did not give yet, and save what came.
+
+    Returns the exit code of a batch that is not finished (4 when a late
+    record shows no BYOK key, 75 when a record is still late), else None.
+    `stopped`: the batch stopped, so the next invocation has more to run.
+    `check`: the stand-in API of a test (`byok_check`).
+    """
+    waits = lambda run: bool((run.get("byok") or {}).get("unread"))
+    if not any(map(waits, runs)):
+        return None
+    print(f"{sum(map(waits, runs))} runs are done, and OpenRouter has no record of some of their answers yet. Wait for at most {wait_seconds // 60} minutes …", flush=True)
+    deadline = time.time() + wait_seconds
+    while any(map(waits, runs)) and time.time() < deadline:
+        time.sleep(pause)
+        reread(runs, **{"wait_seconds": 0, **check})
+    runs_path.write_text("".join(json.dumps(r) + "\n" for r in runs))
+    if failed := [r["runId"] for r in runs if (r.get("byok") or {}).get("notByok")]:
+        print(f"BYOK check failed: {len(failed)} runs did not use the Anthropic key of the account (for example {failed[0]})", flush=True)
+        return 4
+    if not any(map(waits, runs)):
+        return None
+    # A run that no report counts for another reason runs again, and costs money.
+    free = not stopped and all(r["valid"] or waits(r) for r in {run_key(r): r for r in runs}.values())
+    print(f"OpenRouter still has no record of some answers of {sum(map(waits, runs))} runs, and no report counts them before that. Run the same command again in a few minutes{'; it spends nothing more' if free else ''}.", flush=True)
+    return 75
+
+
 def stopped_cost(gateway_dir, config, run_cap):
     """The cost of a run with no record: an invocation stopped during the run.
 
@@ -786,7 +814,7 @@ def main():
     check_compose()
     endpoints = {"kept": {"url": args.mcp_url, "telemetry": args.telemetry_env}}
     lock = threading.Condition()
-    state = {"spent": spent, "reserved": 0.0, "running": 0, "renewing": 0, "stop": None, "status": 0, "corpus": None, "generations": 0, "checked": 0, "refused": {}}
+    state = {"spent": spent, "reserved": 0.0, "running": 0, "renewing": 0, "stop": None, "status": 0, "corpus": None, "refused": {}}
 
     def append(run):
         with lock:
@@ -973,9 +1001,6 @@ def main():
             held[0] = 0
             settle(reserve, cost)
             with lock:
-                if run["byok"]:
-                    state["generations"] += run["byok"]["generations"]
-                    state["checked"] += run["byok"]["checked"]
                 if not_byok:
                     state["stop"] = f"BYOK check failed: {len(not_byok)} Claude answers of {run_id} did not use Anthropic with the Anthropic key of the account: {json.dumps(not_byok[:5])}. Each Claude call must use that key (the CTO); check the BYOK key in OpenRouter and the route of model-gateway.yaml."
                     state["status"] = 4
@@ -1063,16 +1088,12 @@ def main():
                 futures.append(pool.submit(run_job, (model_name, model, arm_name, task, trial, cached, cache_path), reserve))
             for future in futures:
                 future.result()
-        # A run that waits for its generation record is not done, also after
-        # a stop: exit code 4. The next invocation reads the late records
-        # (`reread`) and counts these runs.
-        waiting = [r["runId"] for r in runs if (r.get("byok") or {}).get("unread")]
-        if state["stop"] or waiting:
-            if state["stop"]:
-                print(state["stop"], flush=True)
-            if waiting:
-                print(f"{len(waiting)} runs wait for their OpenRouter generation record (for example {waiting[0]}): they count in no report until a later invocation of the same folder reads it", flush=True)
-            return 4 if waiting else state["status"]
+        if state["stop"]:
+            print(state["stop"], flush=True)
+        # A run that waits for its generation record is not done, also after a stop.
+        late = None if state["status"] == 4 else late_records(runs, runs_path, stopped=bool(state["stop"]))
+        if late or state["stop"]:
+            return late or state["status"]
         if smoke:
             report = analyze(args.out, 1.0)
             verdict = tiers.smoke_verdict(report, tier["verdict"])
@@ -1088,8 +1109,8 @@ def main():
             subprocess.run([str(STACK), "backend", "stop", "--name", name], check=False)
         if runs:
             print(write_report(args.out))
-        if state["generations"]:
-            print(f"BYOK check: {state['checked']} of {state['generations']} Claude generations read from OpenRouter, {'none failed' if state['status'] != 4 else 'a failure stopped the batch'}.")
+        if checks := [run["byok"] for run in runs if run.get("byok")]:
+            print(f"BYOK check: {sum(c['checked'] for c in checks)} of {sum(c['generations'] for c in checks)} Claude generations of this folder read from OpenRouter, {'a failure stopped the batch' if any(c['notByok'] for c in checks) else 'none failed'}.")
 
 
 if __name__ == "__main__":

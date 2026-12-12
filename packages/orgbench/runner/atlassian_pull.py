@@ -17,25 +17,20 @@ import sys
 import urllib.error
 import urllib.parse
 
-from flink_freeze import REMOTE_LINKS
-from flink_pull import get_json, pull_confluence, pull_confluence_versions, write
-
-FIELDS = (
-    "summary,description,environment,issuetype,status,resolution,priority,project,components,fixVersions,versions,labels,"
-    "reporter,assignee,creator,created,updated,resolutiondate,parent,subtasks,issuelinks,comment,attachment"
-)
+from flink_freeze import JIRA_FIELDS, REMOTE_LINKS
+from flink_pull import Pages, get_json, pull_confluence, pull_confluence_versions, write
 
 
-def people(value):
+def store_users(value):
     """`value` with each Cloud user as a user of the store: the account id is the name, and the email, the avatar and the links are gone."""
     if isinstance(value, list):
-        return [people(item) for item in value]
+        return [store_users(item) for item in value]
     if not isinstance(value, dict):
         return value
     if "accountId" in value:
         name = value["accountId"]
         return {"name": name, "key": name, "username": name, "displayName": value.get("displayName") or name, "accountType": value.get("accountType")}
-    return {key: people(item) for key, item in value.items()}
+    return {key: store_users(item) for key, item in value.items()}
 
 
 class Site:
@@ -51,7 +46,7 @@ class Site:
     def get(self, path, body=None):
         headers = {"Content-Type": "application/json"} if body else None
         try:
-            return people(get_json(f"{self.url}{path}", headers, json.dumps(body).encode() if body else None, pace=0.3, authorization=self.login))
+            return store_users(get_json(f"{self.url}{path}", headers, json.dumps(body).encode() if body else None, pace=0.3, authorization=self.login))
         except urllib.error.HTTPError as error:
             if error.code not in (400, 401, 403, 404):
                 raise
@@ -60,12 +55,13 @@ class Site:
 
     def listed(self, path, key):
         """Each item of a list of one issue, in pages of 100."""
-        items = []
+        items, pages = [], Pages(path)
         while True:
             page = self.get(f"{path}?startAt={len(items)}&maxResults=100")
             items += page[key]
-            if not page[key] or len(items) >= page["total"]:
+            if len(items) >= page["total"]:
                 return items
+            pages.next(len(items))
 
     # The counts of `assess`
 
@@ -86,8 +82,8 @@ class Site:
         write(out / "fields.json", fields)
         write(out / f"project-{project}.json", self.get(f"/rest/api/2/project/{project}"))
         epics = [f["id"] for f in fields if f["name"] in ("Epic Link", "Epic Name")]
-        query = {"jql": f'project = "{project}" AND updated >= "{since}" ORDER BY created ASC', "maxResults": 100, "fields": ",".join([FIELDS, *epics]), "expand": "changelog"}
-        count, token = 0, None
+        query = {"jql": f'project = "{project}" AND updated >= "{since}" ORDER BY created ASC', "maxResults": 100, "fields": ",".join([*JIRA_FIELDS, *epics]), "expand": "changelog"}
+        count, token, pages = 0, None, Pages(f"jira {project}")
         while True:
             page = self.get(f"/rest/api/2/search/jql?{urllib.parse.urlencode(query | ({'nextPageToken': token} if token else {}))}")
             for issue in page["issues"]:
@@ -102,12 +98,9 @@ class Site:
                 write(out / "issues" / f"{issue['key']}.json", issue)
             count += len(page["issues"])
             print(f"jira {project} {count}", file=sys.stderr)
-            following = page.get("nextPageToken")
-            if not following:
+            if not page.get("nextPageToken"):
                 break
-            if following == token:
-                raise SystemExit(f"jira {project}: the list does not end")
-            token = following
+            token = pages.next(page["nextPageToken"])
         write(done, {"since": since})
 
     def confluence(self, raw, space, t):

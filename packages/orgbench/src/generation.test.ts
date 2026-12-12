@@ -121,6 +121,78 @@ describe("the BYOK check of a run", () => {
     expect(result.unread).toEqual(["gen-4-d"])
   })
 
+  it("waits at the end of a batch for a late record, and else says to run the command again", async () => {
+    const waits = (id: string) => ({
+      runId: id,
+      model: "sonnet",
+      arm: "ctx",
+      task: id,
+      trial: 1,
+      repos: "all",
+      valid: false,
+      invalidReasons: [
+        "BYOK: a generation record of OpenRouter was not read yet",
+      ],
+      byok: { generations: 1, checked: 0, notByok: [], unread: [id] },
+    })
+    const failed = {
+      ...waits("other"),
+      invalidReasons: ["no span"],
+      byok: { generations: 1, checked: 1, notByok: [], unread: [] },
+    }
+    const batch = async (
+      records: Record<string, Generation>,
+      ...runs: unknown[]
+    ) => {
+      const file = join(mkdtempSync(join(tmpdir(), "orgbench-late-")), "runs")
+      const { result } = await withStandIn(
+        records,
+        `import io, contextlib, pathlib
+text, runs = io.StringIO(), json.loads(sys.argv[3])
+with contextlib.redirect_stdout(text):
+    code = run.late_records(runs, pathlib.Path(sys.argv[4]), api=sys.argv[2], token="model-key", wait_seconds=2, pause=0.2)
+print(json.dumps([code, text.getvalue()]))`,
+        JSON.stringify(runs),
+        file,
+      )
+      const saved = existsSync(file)
+        ? readFileSync(file, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line).valid)
+        : []
+      return { code: result[0], text: result[1], saved }
+    }
+    const records: Record<string, Generation> = {}
+    setTimeout(() => {
+      records["gen-1-a"] = byok
+    }, 900)
+    // The record comes during the wait.
+    expect(await batch(records, waits("gen-1-a"))).toMatchObject({
+      code: null,
+      saved: [true],
+    })
+    const late = await batch({}, waits("gen-2-b"))
+    expect(late).toMatchObject({ code: 75, saved: [false] })
+    expect(late.text).toContain(
+      "Run the same command again in a few minutes; it spends nothing more.",
+    )
+    // Another run has to run again: that costs money.
+    expect((await batch({}, waits("gen-2-b"), failed)).text).not.toContain(
+      "nothing more",
+    )
+    expect(
+      await batch(
+        { "gen-3-c": { provider_name: "Google Vertex", is_byok: false } },
+        waits("gen-3-c"),
+      ),
+    ).toMatchObject({ code: 4, saved: [false] })
+    expect(await batch({}, { ...failed, valid: true })).toMatchObject({
+      code: null,
+      text: "",
+    })
+  })
+
   it("reads a late record again at the next start, and counts the run when it shows the BYOK key", async () => {
     const late = {
       valid: false,

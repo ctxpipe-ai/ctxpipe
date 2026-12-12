@@ -27,6 +27,7 @@ read an Atlassian site that is not public. No stage prints a key.
 
 import argparse
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -77,6 +78,11 @@ def load(root, name, stage):
     return read_json(path)
 
 
+def load_org(args):
+    """The choices of `assess`. A file of an earlier clone names no Atlassian site."""
+    return {"atlassian": {"site": "", "jira": [], "confluence": []}} | load(folder(args), "org.json", "assess")
+
+
 def run_usd(tasks):
     """The expected spend of the main batch. Each task has 7 new runs: two checkout runs and the run with the gold records come from the headroom check."""
     return round(tasks * 7 * 0.13, 2)
@@ -93,7 +99,7 @@ def estimate(records, drafts):
 # Assess
 
 
-def key_values():
+def user_env():
     """The keys of the user, from the environment or from KEYS."""
     if KEYS.is_file() and KEYS.stat().st_mode & 0o077:
         raise SystemExit(f"{KEYS} must have mode 600: chmod 600 {KEYS}")
@@ -102,7 +108,7 @@ def key_values():
 
 def model_env():
     """The model keys for each stage: one route."""
-    values = key_values()
+    values = user_env()
     openrouter = values.get("OPENROUTER_API_KEY")
     if not openrouter:
         raise SystemExit(f"OPENROUTER_API_KEY, in the environment or in {KEYS}")
@@ -149,16 +155,14 @@ query($owner: String!) { repositoryOwner(login: $owner) { login repositories(fir
 
 
 def atlassian_of(args):
-    """The Jira projects and the Confluence spaces of the command, or None."""
+    """The Jira projects and the Confluence spaces of the command: two empty lists for an org with GitHub only."""
     jira, spaces = (value.split(",") if value else [] for value in (args.jira, args.confluence))
-    if not args.atlassian and not jira and not spaces:
-        return None
-    if not args.atlassian or not (jira or spaces):
+    if bool(args.atlassian) != bool(jira or spaces):
         raise SystemExit("--atlassian https://NAME.atlassian.net needs --jira or --confluence, with the keys of the projects and the spaces")
     # A key goes into a path, a query and a pattern. A personal space (~…) is no shared record.
     if wrong := [key for key in jira if not re.fullmatch(r"[A-Z][A-Z0-9]{0,9}", key)] + [key for key in spaces if not re.fullmatch(r"[A-Za-z0-9]+", key)]:
         raise SystemExit(f"not a key of a Jira project or of a shared Confluence space: {', '.join(wrong)}")
-    return {"site": args.atlassian.rstrip("/"), "jira": jira, "confluence": spaces}
+    return {"site": (args.atlassian or "").rstrip("/"), "jira": jira, "confluence": spaces}
 
 
 def assess(args):
@@ -185,8 +189,8 @@ def assess(args):
     for i, name in enumerate(names):
         say(f"| {name}{' (private)' if known[name]['isPrivate'] else ''} | {counts[f'before{i}']['issueCount']} | {counts[f'after{i}']['issueCount']} |")
     records = sum(counts[f"before{i}"]["issueCount"] for i in range(len(names)))
-    if atlassian:
-        site = Site(atlassian["site"], key_values())
+    if atlassian["site"]:
+        site = Site(atlassian["site"], user_env())
         for key in atlassian["jira"]:
             before, after = site.issues(f'project = "{key}" AND created < "{t}" AND updated >= "{since}"'), site.issues(f'project = "{key}" AND created >= "{t}"')
             say(f"| Jira {key} | {before} | {after} |")
@@ -210,13 +214,11 @@ def assess(args):
             # The pages hold the state of today. Only the timelines (the changes after T) and the page versions at T need a new pull.
             for changes in (*(root / "raw").glob("github/*/*/timeline"), *(root / "raw").glob("confluence/versions")):
                 shutil.rmtree(changes)
-        if atlassian and (before.get("atlassian") or atlassian)["site"] != atlassian["site"]:
-            raise SystemExit(f"\n{root} holds the pull of another Atlassian site. Remove that folder to start again.")
     write(root / "org.json", config)
     if missing := missing_tools():
         say("\nThis host still needs:\n" + "\n".join(f"- {item}" for item in missing))
         return 1
-    say(f"\nThis host has each tool and key. Next: ask the user if {owner['login']} is the org to measure, with these repositories. After a yes: orgbench org freeze --org {owner['login']} --confirmed")
+    say(f"\nThis host has each tool and key. Next: ask the user if {owner['login']} is the org to measure, with {scope(config)}. After a yes: orgbench org freeze --org {owner['login']} --confirmed")
     return 0
 
 
@@ -269,12 +271,16 @@ def free_port(root):
 
 def atlassian_names(atlassian):
     """The Jira projects and the Confluence spaces in words, for the user and the agents."""
-    if not atlassian:
-        return []
     return [
         f"{name} ({kind}{'s' if len(atlassian[field]) > 1 else ''} {', '.join(atlassian[field])})"
         for field, name, kind in (("jira", "Jira", "project"), ("confluence", "Confluence", "space")) if atlassian[field]
     ]
+
+
+def scope(org):
+    """What the stages read of an org, in words for the user: the records go to the model providers."""
+    trackers, site = atlassian_names(org["atlassian"]), org["atlassian"]["site"]
+    return f"the repositories {', '.join(org['repos'])}" + (f", and {' and '.join(trackers)} of {site}" if trackers else "")
 
 
 def atlassian_forms(atlassian):
@@ -298,26 +304,28 @@ def atlassian_forms(atlassian):
         ]
         citations += [
             [rf"(?:pageId=|/spaces/{space}/pages/)(\d+)", "wiki:$1"],
-            [rf"/display/{space}/([^\s)\]>?#]+?)(?=[.,;:!]*(?:[\s)\]>?#]|$))", "wiki-title:$1"],
             [path, "wiki:$1"],
         ]
     return urls, citations
 
 
 def freeze(args):
-    root, org = folder(args), load(folder(args), "org.json", "assess")
-    owner, repos, t, since, atlassian = org["owner"], org["repos"], org["t"], org["since"], org.get("atlassian")
-    trackers = atlassian_names(atlassian)
-    say(f"Org {owner}, repositories {', '.join(repos)}{''.join(f', {name}' for name in trackers)}, T = {t}, records from {since}")
+    root, org = folder(args), load_org(args)
+    owner, repos, t, since, atlassian = org["owner"], org["repos"], org["t"], org["since"], org["atlassian"]
+    say(f"Org {owner}, {scope(org)}. T = {t}, records from {since}")
     if not args.confirmed:
-        say("Nothing is pulled yet. Ask the user if this is the org to measure. After a yes, add --confirmed.")
+        say("Nothing is pulled yet. Ask the user if this is what to measure. After a yes, add --confirmed.")
         return 1
     pull_github(root / "raw", owner, repos, since)
     pull_github_extra(root / "raw", t, owner, since)
-    projects, spaces, sites = [], [], {"github": "https://github.com"}
-    if atlassian:
-        projects, spaces = atlassian["jira"], atlassian["confluence"]
-        site = Site(atlassian["site"], key_values())
+    projects, spaces, sites = atlassian["jira"], atlassian["confluence"], {"github": "https://github.com"}
+    if atlassian["site"]:
+        # A project of another site can have the same key: one folder holds the pull of one site.
+        pulled = root / "raw" / "atlassian.txt"
+        if pulled.is_file() and pulled.read_text() != atlassian["site"]:
+            raise SystemExit(f"{root} holds the pull of {pulled.read_text()}. Remove that folder to start again.")
+        pulled.write_text(atlassian["site"])
+        site = Site(atlassian["site"], user_env())
         for project in projects:
             site.jira(root / "raw", project, since)
         for space in spaces:
@@ -339,7 +347,7 @@ def freeze(args):
     ctx_org = f"orgbench-{root.name}"
     sha = commit_context(context, STACK_STATE / "git" / f"{ctx_org}-context.git", t)
     write(root / "plan.json", {"version": f"orgbench-{root.name}", "cutoff": t, "corpora": [{"id": root.name, "repositories": [{"source": r["fullName"], "sha": r["commit"]} for r in repositories]}]})
-    urls, citations = atlassian_forms(atlassian) if atlassian else ([], [])
+    (urls, citations), trackers = atlassian_forms(atlassian), atlassian_names(atlassian)
     mirrors = [("Jira issues (in the Linear shape)", projects), ("wiki pages", spaces)]
     others = "".join(f", the {name}" for name, keys in mirrors if keys)
     # The code index is built from this checkout: a new version of codesearch is a new image.
@@ -367,7 +375,7 @@ def freeze(args):
             "leak": r"#\d{2,}|https?://|github\.com|atlassian\.net" + (rf"|\b(?:{'|'.join(projects)})-\d+" if projects else ""),
             # The GitHub forms of a citation come from the owner.
             "citations": citations,
-            "tools": read_json(RUNNER / "arms.json")["twins"]["flink-v1"]["taskset"]["tools"] if atlassian else [],
+            "tools": read_json(RUNNER / "arms.json")["twins"]["flink-v1"]["taskset"]["tools"] if trackers else [],
             "publicLogins": True,
             "oneSplit": True,
         },
@@ -403,10 +411,10 @@ def start_set(root, key):
 
 
 def mine_stage(args):
-    root, org = folder(args), load(folder(args), "org.json", "assess")
+    root, org = folder(args), load_org(args)
     twin = load(root, "twin.json", "freeze")
     frozen, manifest = [r["fullName"] for r in read_json(root / "store" / "repos.json")], read_json(root / "store" / "manifest.json")
-    atlassian = org.get("atlassian") or {"jira": [], "confluence": []}
+    atlassian = org["atlassian"]
     kept = [manifest.get("jira", {}).get("projects", []), manifest.get("confluence", {}).get("spaces", [])]
     if manifest["snapshotT"] != org["t"] or frozen != [f"{org['owner']}/{name}" for name in org["repos"]] or kept != [atlassian["jira"], atlassian["confluence"]]:
         raise SystemExit("`assess` changed T, the repositories, the projects or the spaces after the last freeze: run `orgbench org freeze` first")
@@ -442,6 +450,9 @@ def bench(root, name, arms, trials, cap_usd, *more, env=None):
     command = [sys.executable, str(RUNNER / "run.py"), "--twin", root.name, "--out", str(out), "--models", "sonnet", "--arms", arms, "--trials", str(trials), "--concurrency", "4", "--run-total-usd", "1", "--cap-usd", f"{spent(out) + cap_usd:.2f}", *more]
     host = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "OPENROUTER_", "MODEL_PROVIDER_", "CTXPIPE_"))}
     code = subprocess.run(command, env={**host, **model_env(), **(env or {})}, check=False).returncode
+    # OpenRouter is late with its records: the last line of run.py says what to do.
+    if code == 75:
+        raise SystemExit(code)
     # Exit code 1 also names an infrastructure error whose retry was good: `gate` reads the records.
     if code not in (0, 1):
         raise SystemExit("the spend cap stopped the runs: run the stage again with a new cap. It continues." if code == 3 else f"run.py stopped (exit code {code}): read its last lines, fix the cause, and run the stage again. It continues.")
@@ -546,15 +557,15 @@ def stack(env, *command):
     return (done.stdout.strip().splitlines() or [""])[-1]
 
 
-# The backend of the batch has this one port, so one org runs at a time on a host.
-PORT = 3690
-
-
 def main_batch(root, trials, cap_usd, *more):
     """The arms of the main batch on the bench stack, with the backend of this checkout. The cap is over the ingest and the runs. Returns the spend of the ingest."""
-    with socket.socket() as probe:
-        if probe.connect_ex(("127.0.0.1", PORT)) == 0:
-            raise SystemExit(f"port {PORT} is in use: another `dry-run` or `run` is in progress on this host, and one org runs at a time. Wait until it ends. If none is in progress, stop what a stopped run left: {STACK} backend stop --name org")
+    # The orgs share the stores and the port of the backend. The system frees the lock when this process ends.
+    STACK_STATE.mkdir(parents=True, exist_ok=True)
+    lock = (STACK_STATE / "org.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("another `dry-run` or `run` is in progress on this host, and one org runs at a time: wait until it ends") from None
     env = {"MODEL_PROVIDER_API_KEY": model_env()["OPENROUTER_API_KEY"]}
     twin = load(root, "twin.json", "freeze")
     if subprocess.run(["docker", "image", "inspect", twin["codesearchImage"]], capture_output=True, check=False).returncode != 0:
@@ -567,7 +578,7 @@ def main_batch(root, trials, cap_usd, *more):
     say("Ingest the records and index the code, when the stack does not hold them …")
     stack(env | token, "up", root.name, cap())
     # A newer clone can make another projection of the records, with embeddings of its own.
-    backend = json.loads(stack(env, "backend", "start", str(REPO), "--name", "org", "--port", str(PORT), "--twin", root.name, cap()))
+    backend = json.loads(stack(env, "backend", "start", str(REPO), "--name", "org", "--port", "3690", "--twin", root.name, cap()))
     try:
         bench(root, "main", MAIN_ARMS, trials, cap_usd - ingest(), "--mcp-url", backend["mcpUrl"], "--telemetry-env", backend["telemetryEnv"], *more, env={"CTXPIPE_API_KEY": stack(env, "key", root.name)})
         return ingest()

@@ -21,6 +21,7 @@ import base64
 import json
 import re
 
+from flink_freeze import project_of
 from flink_pull import github_nodes
 from mine_flink import EMAIL, kind, moment
 
@@ -31,8 +32,9 @@ NO_LINKS = re.compile(r"<!--.*?-->|```.*?```|\{(code|noformat)[^}]*\}.*?\{\1\}",
 
 
 def page_of(short):
-    """The page id of the short form of a page URL: base64 of the id, its lowest byte first."""
-    return str(int.from_bytes(base64.urlsafe_b64decode(short.ljust(-len(short) % 4 + len(short), "A")), "little"))
+    """The page id of the short form of a page URL: base64 of the id, its lowest byte first, with `-` for `/` and `_` for `+`."""
+    text = short.replace("-", "/").replace("_", "+")
+    return str(int.from_bytes(base64.b64decode(text.ljust(-len(text) % 4 + len(text), "A")), "little"))
 
 
 class Links:
@@ -40,7 +42,7 @@ class Links:
 
     def __init__(self, org):
         self.owner = org["owner"]
-        atlassian = org.get("atlassian") or {"site": "", "jira": [], "confluence": []}
+        atlassian = org["atlassian"]
         names = "|".join(sorted(map(re.escape, org["repos"]), key=len, reverse=True))
         own = re.escape(self.owner)
         forms = [
@@ -90,11 +92,11 @@ def github_events(root, org):
 
 def jira_events(root, org):
     """Each Jira issue of a person after T."""
-    atlassian = org.get("atlassian") or {"jira": []}
+    atlassian = org["atlassian"]
     for path in sorted((root / "raw" / "jira" / "issues").glob("*.json")):
         issue = json.loads(path.read_text())
         fields = issue["fields"]
-        if path.stem.split("-")[0] not in atlassian["jira"] or moment(fields["created"]) <= org["t"] or (fields["creator"] or {}).get("accountType") == "app":
+        if project_of(path.stem) not in atlassian["jira"] or moment(fields["created"]) <= org["t"] or (fields["creator"] or {}).get("accountType") == "app":
             continue
         people = [c["body"] for c in fields["comment"]["comments"] if (c.get("author") or {}).get("accountType") != "app"]
         yield {

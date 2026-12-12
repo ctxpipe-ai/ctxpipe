@@ -41,10 +41,13 @@ function issue(
   number: number,
   created: string,
   description: string,
-  fields: Record<string, unknown> = {},
+  {
+    comments = [],
+    total = comments.length,
+    ...fields
+  }: { comments?: unknown[]; total?: number; [field: string]: unknown } = {},
   histories: unknown[] = [],
 ) {
-  const { comments = [], total, ...more } = fields as { comments?: unknown[] }
   return {
     id: String(1000 + number),
     key: `ACM-${number}`,
@@ -74,8 +77,8 @@ function issue(
       attachment: [],
       customfield_1: null,
       customfield_2: null,
-      ...more,
-      comment: { comments, total: total ?? comments.length },
+      ...fields,
+      comment: { comments, total },
     },
     changelog: { histories, total: histories.length },
   }
@@ -145,7 +148,7 @@ const search = [
   issue(
     2,
     "2025-10-05T00:00:00.000+0000",
-    `The design is in ${SITE}/wiki/x/RgE`,
+    `The design is in ${SITE}/wiki/x/-L_MAQ`,
   ),
   issue(3, LATER, "A sub-task from after T."),
   issue(
@@ -224,7 +227,7 @@ const routes: [string, unknown][] = [
     [
       {
         id: 500,
-        object: { url: `${SITE}/wiki/pages/viewpage.action?pageId=326` },
+        object: { url: `${SITE}/wiki/pages/viewpage.action?pageId=26001404` },
       },
       {
         id: 501,
@@ -237,7 +240,7 @@ const routes: [string, unknown][] = [
     { key: "ENG", name: "Engineering", homepage: null, description: null },
   ],
   [
-    "/wiki/rest/api/content/326",
+    "/wiki/rest/api/content/26001404",
     page("999", design, created, created, 1, "<p>The type is in the key.</p>"),
   ],
   [
@@ -247,7 +250,7 @@ const routes: [string, unknown][] = [
       _links: {},
       results: [
         page(
-          "326",
+          "26001404",
           "A new title",
           created,
           "2026-03-07T00:00:00.000Z",
@@ -416,8 +419,8 @@ describe("orgbench org freeze with Jira and Confluence Cloud", () => {
   })
 
   it("keeps each page in its version at T, and no page from after T", () => {
-    expect(read("store/confluence/pages/326.json")).toMatchObject({
-      id: "326",
+    expect(read("store/confluence/pages/26001404.json")).toMatchObject({
+      id: "26001404",
       title: design,
       ancestors: [],
       body: { storage: { value: "<p>The type is in the key.</p>" } },
@@ -479,8 +482,8 @@ describe("orgbench org mine with Jira and Confluence Cloud", () => {
       ["jira", `${SITE}/browse/ACM-1`],
       ["jira", `${SITE}/browse/ACM-2`],
       ["issues", "https://github.com/acme/server/issues/1"],
-      // The short URL of the page.
-      ["wiki", `${SITE}/wiki/pages/viewpage.action?pageId=326`],
+      // The short URL of the page, with the two characters of its own base64.
+      ["wiki", `${SITE}/wiki/pages/viewpage.action?pageId=26001404`],
     ])
     expect(JSON.stringify(candidates)).not.toContain("The answer")
   })
@@ -512,12 +515,12 @@ describe("orgbench org mine with Jira and Confluence Cloud", () => {
     expect([
       // The arm tools: the URLs of the snapshot, or the keys.
       citation(
-        `http://localhost/jira/browse/ACM-1, ACM-2, ${server}, http://localhost/confluence/spaces/ENG/pages/326/Slug`,
+        `http://localhost/jira/browse/ACM-1, ACM-2, ${server}, http://localhost/confluence/spaces/ENG/pages/26001404/Slug`,
       ),
       // The arm ctx: the paths and the URLs of the mirror.
       citation(`${first} ${second} ${issue} ${wiki}`),
       citation(
-        `https://linear.app/acme/issue/ACM-1 https://linear.app/acme/issue/ACM-2 ${server} ${SITE}/wiki/pages/viewpage.action?pageId=326`,
+        `https://linear.app/acme/issue/ACM-1 https://linear.app/acme/issue/ACM-2 ${server} ${SITE}/wiki/pages/viewpage.action?pageId=26001404`,
       ),
       citation(`${server} ACM-1`),
     ]).toEqual([1, 1, 1, 0.5])
@@ -531,7 +534,7 @@ describe("orgbench org mine with Jira and Confluence Cloud", () => {
     expect(url("http://localhost/jira/browse/ACM-1")).toBe(
       `${SITE}/browse/ACM-1`,
     )
-    expect(url(wiki)).toBe(`${SITE}/wiki/pages/viewpage.action?pageId=326`)
+    expect(url(wiki)).toBe(`${SITE}/wiki/pages/viewpage.action?pageId=26001404`)
   })
 
   it("mines nothing when assess changed the projects after the last freeze", () => {
@@ -540,6 +543,16 @@ describe("orgbench org mine with Jira and Confluence Cloud", () => {
     writeFileSync(file, before.replace('["ENG"]', "[]"))
     expect(() => org("mine", "--org", "acme")).toThrow(
       "run `orgbench org freeze` first",
+    )
+    writeFileSync(file, before)
+  })
+
+  it("does not mix the pull of two sites", () => {
+    const file = join(root, "org.json")
+    const before = readFileSync(file, "utf8")
+    writeFileSync(file, before.replace(SITE, "https://other.atlassian.net"))
+    expect(() => org("freeze", "--org", "acme", "--confirmed")).toThrow(
+      `holds the pull of ${SITE}`,
     )
     writeFileSync(file, before)
   })
