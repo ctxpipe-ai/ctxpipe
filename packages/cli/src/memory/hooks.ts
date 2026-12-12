@@ -54,6 +54,36 @@ function claudeHookBlock(script: string | null) {
   }
 }
 
+/**
+ * Gemini CLI hooks in `settings.json`: `BeforeAgent` runs after the person
+ * submits a prompt. Gemini CLI has no runner, so no reply hook (ADR-024).
+ */
+function geminiHookBlock(script: string | null) {
+  const hook = (event: string) => [
+    { hooks: [{ type: "command", command: observe(script, "gemini", event) }] },
+  ]
+  return {
+    BeforeAgent: hook("BeforeAgent"),
+    SessionStart: hook("SessionStart"),
+  }
+}
+
+function mergeGeminiHooks(
+  existing: Record<string, unknown>,
+  script: string | null,
+): Record<string, unknown> {
+  const hooks: Record<string, unknown> = isObject(existing.hooks)
+    ? { ...existing.hooks }
+    : {}
+  if (!hasForeignCaptureHook(existing.hooks, script)) {
+    for (const [key, ours] of Object.entries(geminiHookBlock(script))) {
+      const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
+      hooks[key] = dedupeHookEntries(prev, ours, script)
+    }
+  }
+  return { ...existing, hooks }
+}
+
 /** VS Code agent hooks (`.github/hooks/*.json`, `~/.copilot/hooks/`); Claude-compatible shape. */
 function vscodeHooks(script: string | null) {
   return {
@@ -706,6 +736,33 @@ export function buildMemoryHookOperations({
 }): Operation[] {
   const ops: Operation[] = []
   const scopes = scopesFor(scope)
+
+  if (clients.includes("gemini")) {
+    for (const s of scopes) {
+      const ctx = scopeContext(context, s)
+      const root = s === "repo" ? ctx.cwd : join(ctx.homeDir, ".gemini")
+      const settings = resolve(
+        root,
+        s === "repo" ? ".gemini/settings.json" : "settings.json",
+      )
+      ops.push(
+        {
+          type: "write-json",
+          path: settings,
+          description: `install Gemini CLI capture hooks at ${relativePath(settings, ctx.cwd)}`,
+          content: (existing = {}) =>
+            mergeGeminiHooks(existing, ctx.captureScript),
+        },
+        // Gemini CLI reads GEMINI.md, not AGENTS.md.
+        buildInstructionFileOperation({
+          path: resolve(root, "GEMINI.md"),
+          context: ctx,
+          label: s === "repo" ? "Gemini CLI" : "Gemini CLI user",
+          scope: s,
+        }),
+      )
+    }
+  }
 
   if (clients.includes("cursor")) {
     for (const s of scopes) {

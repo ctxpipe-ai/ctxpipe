@@ -408,6 +408,7 @@ const API_KEY_ENV = "CTXPIPE_API_KEY"
 function interpolateApiKeyEnv(client: Client): string {
   switch (client) {
     case "claude":
+    case "gemini":
       return `\${${API_KEY_ENV}}`
     case "opencode":
       return `{env:${API_KEY_ENV}}`
@@ -475,6 +476,32 @@ export function buildClientOperations({
   const url = mcpUrl({ baseUrl })
   const headerValue = mcpHeaderValue(client, auth)
   switch (client) {
+    case "gemini": {
+      // Gemini CLI: `httpUrl` is the streamable HTTP transport.
+      const path =
+        scope === "user"
+          ? join(context.homeDir, ".gemini", "settings.json")
+          : resolve(context.cwd, ".gemini", "settings.json")
+      return [
+        {
+          type: "write-json",
+          path,
+          description: `configure Gemini CLI MCP at ${relativePath(path, context.cwd)}`,
+          content(existing = {}) {
+            return {
+              ...existing,
+              mcpServers: {
+                ...(isObject(existing.mcpServers) ? existing.mcpServers : {}),
+                ctxpipe: {
+                  httpUrl: url,
+                  ...optionalApiKeyHeaders(headerValue),
+                },
+              },
+            }
+          },
+        },
+      ]
+    }
     case "cursor":
       return [
         writeMcpServersOperation({

@@ -6,7 +6,11 @@ import { fileURLToPath } from "node:url"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { appendCandidate, type CaptureHost } from "../../src/memory/capture.js"
+import {
+  appendCandidate,
+  type CaptureHost,
+  openCandidates,
+} from "../../src/memory/capture.js"
 import { stubCueEnv } from "./cue-env.js"
 
 const BIN = join(
@@ -42,6 +46,11 @@ function start(
       env: { ...process.env, ...env },
     },
   ).stdout
+}
+
+/** The hosts of the open candidates: a host with no runner gets cue candidates. */
+function candidateHosts(repo: string): unknown[] {
+  return openCandidates(repo).candidates.map((c) => c.sourceHost)
 }
 
 /** One open repo candidate that came through `host`. */
@@ -185,5 +194,44 @@ describe("memory/review line", () => {
     expect(judgeRoute(repo)).toContain(
       "the Claude Code hook runs in Cursor, which has no runner",
     )
+  })
+
+  it("answers each Gemini CLI hook with JSON, makes a cue candidate of a prompt, and adds the review line as Gemini context", () => {
+    const repo = setup()
+    const base = {
+      session_id: "g-5",
+      cwd: repo,
+      timestamp: "2026-12-12T01:00:00.000Z",
+    }
+    const session = {
+      ...base,
+      hook_event_name: "SessionStart",
+      source: "startup",
+    }
+    // Gemini CLI parses the stdout of each hook as JSON, so each hook answers
+    // with a JSON object.
+    expect(JSON.parse(start(repo, "gemini", "SessionStart", session))).toEqual(
+      {},
+    )
+    expect(
+      JSON.parse(
+        start(repo, "gemini", "BeforeAgent", {
+          ...base,
+          hook_event_name: "BeforeAgent",
+          prompt: "From now on, keep each commit to one topic.",
+        }),
+      ),
+    ).toEqual({})
+    expect(candidateHosts(repo)).toEqual(["gemini"])
+    expect(judgeRouteAfterInit(repo, "gemini")).toContain(
+      "Gemini CLI uses the cues: it has no proven runner",
+    )
+    expect(JSON.parse(start(repo, "gemini", "SessionStart", session))).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext:
+          "1 memory candidate waits. Review them only when the person asks for it.",
+      },
+    })
   })
 })

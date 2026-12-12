@@ -54,6 +54,16 @@ const KIT_FILES: Record<
       user: [".copilot", "instructions", "ctxpipe-memory.instructions.md"],
     },
   },
+  gemini: {
+    hooks: {
+      repo: [[".gemini", "settings.json"]],
+      user: [[".gemini", "settings.json"]],
+    },
+    instructions: {
+      repo: ["GEMINI.md"],
+      user: [".gemini", "GEMINI.md"],
+    },
+  },
   opencode: {
     hooks: {
       repo: [[".opencode", "plugins", "ctxpipe-memory.js"]],
