@@ -739,6 +739,12 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Date:** 2026-12-11
 - **Source:** CTX-1912: on 2026-12-08, the end of an agent session killed the OrgBench gold replay loop and its local store twin, both started with `nohup … &`, with no log line; the restart with a double fork and `setsid()` ran to the end. Lead request to record the rule for each bench agent.
 
+### Never use HTML comments as markers or a machine protocol
+- **Rule:** Do not put `<!-- ... -->` markers or tags in a file that people read or edit, or in agent output, to find, fence or signal something for a program. Use a structure that people can see and edit: a heading or an exact line that the program owns, a file of its own, or structured data (JSON, YAML, TOML). People read Markdown as plain text, so they see the comment. A person or a tool can change or remove a comment, and then the program breaks with no visible sign. Known exceptions, which other owners keep for now: the `<!-- ctxpipe:human -->` markers in ingested files (ADR-052) and the `<!-- rubric: ... -->` blocks in `apps/ui/DESIGN.md` (ADR-063).
+- **Category:** convention
+- **Date:** 2026-12-12
+- **Source:** CTO, 2026-12-12: markers such as `<!-- ctxpipe-memory: repo -->` are ugly and fragile; "We don't want to ever use comments like this" (CTX-1849)
+
 ### Remove code that has no caller, also when a brief names it; do not escalate a finding about it
 - **Rule:** Code that no caller uses is not needed. Remove it, also when a brief names it. When a review finding asks you to remove code that has no caller, remove it. Do not escalate the finding to the CTO. Code with no caller is not a requirement of the owner, so the lesson "A critic fix must not give up a requirement the owner chose" does not apply to it.
 - **Category:** workflow
