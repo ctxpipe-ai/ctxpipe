@@ -19,8 +19,10 @@ import { captureRunner, withCaptureRunner } from "./capture-runner.js"
 import { activeTomlCommands, hookCommands } from "./harness.js"
 import {
   AI_MEMORY_RULE_BODY,
+  MEMORY_RULE_PATH,
   MEMORY_RULE_POINTER,
-  MEMORY_RULE_POINTER_TEXT,
+  memoryRulePointerText,
+  USER_MEMORY_RULE_PATH,
 } from "./seed.js"
 
 // Capture observes only the prompts of a person (ADR-024). Init strips our
@@ -121,21 +123,59 @@ export default {
 }
 `
 
-export const MEMORY_INSTRUCTION_MARKER_START =
-  "<!-- BEGIN ctxpipe-memory-capture -->"
-export const MEMORY_INSTRUCTION_MARKER_END =
-  "<!-- END ctxpipe-memory-capture -->"
+/** The heading of the section that memory init owns in an instruction file. */
+const MEMORY_SECTION_HEADING = "## Local memory (ctxpipe)"
+// CLI 0.3.0 to 0.5.x fenced the section with these HTML comments. Init only
+// finds them to replace them with the section: no new file gets them.
+const LEGACY_FENCE_START = "<!-- BEGIN ctxpipe-memory-capture -->"
+const LEGACY_FENCE_END = "<!-- END ctxpipe-memory-capture -->"
 
 /**
- * The AGENTS.md block (and the other instruction files): in a repository a
- * pointer to the memory instructions, at user scope the instructions.
+ * The section in AGENTS.md and the other instruction files: a heading and one
+ * paragraph that points to the memory instructions of the scope.
  */
-function memoryInstructionBody(scope: "repo" | "user"): string {
-  const body =
-    scope === "repo"
-      ? `## Local memory (ctxpipe)\n\n${MEMORY_RULE_POINTER_TEXT}`
-      : AI_MEMORY_RULE_BODY
-  return `${MEMORY_INSTRUCTION_MARKER_START}\n${body.trim()}\n${MEMORY_INSTRUCTION_MARKER_END}\n`
+function memorySection(scope: "repo" | "user"): string {
+  const rulePath = scope === "repo" ? MEMORY_RULE_PATH : USER_MEMORY_RULE_PATH
+  return `${MEMORY_SECTION_HEADING}\n\n${memoryRulePointerText(rulePath).trim()}`
+}
+
+/**
+ * Replaces the memory section of `text` with `replacement`, and keeps each
+ * other line as it was. The section is the fenced block of an older CLI, or
+ * the heading line, the blank lines after it, and the one paragraph after
+ * them. A line right after an old fence gets a blank line before it. Null
+ * when the text has no memory section.
+ */
+export function replaceMemorySection(
+  text: string,
+  replacement: string,
+): string | null {
+  const start = text.indexOf(LEGACY_FENCE_START)
+  const end = text.indexOf(LEGACY_FENCE_END)
+  if (start >= 0 && end > start) {
+    const rest = text.slice(end + LEGACY_FENCE_END.length)
+    // A line right after the fence would join the paragraph of the section:
+    // a blank line keeps it apart.
+    const gap = /^\r?\n[ \t]*\S/.test(rest) ? "\n" : ""
+    return text.slice(0, start) + replacement + gap + rest
+  }
+  const lines = text.split("\n")
+  const heading = lines.findIndex(
+    (line) => line.trimEnd() === MEMORY_SECTION_HEADING,
+  )
+  if (heading < 0) return null
+  let next = heading + 1
+  while (next < lines.length && lines[next]?.trim() === "") next++
+  while (
+    next < lines.length &&
+    lines[next]?.trim() !== "" &&
+    !lines[next]?.startsWith("#")
+  ) {
+    next++
+  }
+  return [...lines.slice(0, heading), replacement, ...lines.slice(next)].join(
+    "\n",
+  )
 }
 
 export const CODEX_HOOKS_MARKER_START = "# BEGIN ctxpipe-memory-capture"
@@ -295,12 +335,12 @@ function upsertInstructionMarkdown(
   existing: string | null | undefined,
   scope: "repo" | "user",
 ): string {
-  return upsertMarkedText(
-    existing,
-    memoryInstructionBody(scope),
-    MEMORY_INSTRUCTION_MARKER_START,
-    MEMORY_INSTRUCTION_MARKER_END,
-  )
+  const prev = existing ?? ""
+  const section = memorySection(scope)
+  const replaced = replaceMemorySection(prev, section)
+  if (replaced !== null) return replaced
+  if (!prev.trim()) return `${section}\n`
+  return `${prev.trimEnd()}\n\n${section}\n`
 }
 
 /** Modular Copilot `*.instructions.md` with applyTo so the host auto-attaches. */
@@ -687,6 +727,21 @@ export function buildMemoryHookOperations({
         )
       }
     }
+  }
+
+  // The user-scope instruction files point to one copy of the instructions
+  // in the home directory, as the repository files do to MEMORY_RULE_PATH.
+  if (
+    scopes.includes("user") &&
+    clients.some((c) => c === "codex" || c === "opencode" || c === "vscode")
+  ) {
+    const rulePath = join(context.homeDir, ".agents", "rules", "ai-memory.md")
+    ops.push({
+      type: "write-text",
+      path: rulePath,
+      description: `install the memory instructions at ${relativePath(rulePath, context.cwd)}`,
+      content: () => AI_MEMORY_RULE_BODY,
+    })
   }
 
   if (clients.includes("vscode")) {

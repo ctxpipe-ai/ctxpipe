@@ -242,7 +242,7 @@ describe("memory init (end-to-end)", () => {
     expect(codexToml).not.toContain("[[hooks.Stop]]")
     expect(codexToml).not.toContain("[[hooks.PostToolUse]]")
     expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
-      "ctxpipe-memory-capture",
+      "## Local memory (ctxpipe)",
     )
 
     expect(existsSync(join(cwd, ".opencode", "memory-capture.md"))).toBe(true)
@@ -295,6 +295,9 @@ describe("memory init (end-to-end)", () => {
     )
     expect(
       readFileSync(join(home, ".copilot", "copilot-instructions.md"), "utf8"),
+    ).toContain("Read `~/.agents/rules/ai-memory.md`")
+    expect(
+      readFileSync(join(home, ".agents", "rules", "ai-memory.md"), "utf8"),
     ).toContain("## Read order")
     const vscodeUserInstructions = join(
       home,
@@ -307,7 +310,7 @@ describe("memory init (end-to-end)", () => {
       /applyTo:\s*"\*\*"/,
     )
     expect(readFileSync(vscodeUserInstructions, "utf8")).toContain(
-      "## Read order",
+      "## Local memory (ctxpipe)",
     )
     expect(
       existsSync(join(home, ".config", "opencode", "memory-capture.md")),

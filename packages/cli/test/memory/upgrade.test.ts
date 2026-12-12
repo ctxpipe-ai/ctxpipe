@@ -180,6 +180,77 @@ describe("memory init upgrades the layout of an older CLI", () => {
 })
 
 describe("the upgrade keeps what a person changed", () => {
+  it.each(["0.3.0-repo", "0.5.1-repo"])(
+    "%s: replaces the fenced AGENTS.md block with the plain section, and keeps each other line",
+    (name) => {
+      const old = setUp(`fence-${name}`, layoutOf(name))
+      const agentsMd = join(old.cwd, "AGENTS.md")
+      const block = readFileSync(agentsMd, "utf8").trimEnd()
+      const before = "# Our repo\n\nOur rule.\n\n"
+      const after = "\nOur text after the block.\n\n## Our section\n\nMore.\n"
+      writeFileSync(agentsMd, `${before}${block}${after}`)
+      commitAll(old.cwd, "own text around the block")
+      const fresh = freshRoots(`fence-${name}-fresh`)
+      init(fresh.cwd, fresh.home, "repo")
+      const section = readFileSync(
+        join(fresh.cwd, "AGENTS.md"),
+        "utf8",
+      ).trimEnd()
+
+      init(old.cwd, old.home, "repo")
+
+      // The line right after the fence gets a blank line before it, so that
+      // it does not join the paragraph of the section.
+      expect(readFileSync(agentsMd, "utf8")).toBe(
+        `${before}${section}\n${after}`,
+      )
+    },
+  )
+
+  it("rewrites only the heading and the paragraph of the section, and a second run changes nothing", () => {
+    const repo = freshRoots("section-rerun")
+    const agentsMd = join(repo.cwd, "AGENTS.md")
+    writeFileSync(
+      agentsMd,
+      "# Our repo\n\n## Local memory (ctxpipe)\n\nAn edited pointer\nof two lines.\n\nOur own paragraph.\n",
+    )
+    init(repo.cwd, repo.home, "repo")
+    const once = readFileSync(agentsMd, "utf8")
+    init(repo.cwd, repo.home, "repo")
+
+    expect(once).toMatch(
+      /^# Our repo\n\n## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions of this repository\.\n\nOur own paragraph\.\n$/,
+    )
+    expect(readFileSync(agentsMd, "utf8")).toBe(once)
+  })
+
+  it("writes no HTML comment into an instruction file, at repo or user scope", () => {
+    const fresh = freshRoots("no-comments")
+    init(fresh.cwd, fresh.home, "both")
+    const files = tree(fresh.root)
+    const instructions = [
+      "repo/AGENTS.md",
+      "repo/.opencode/memory-capture.md",
+      "repo/.github/copilot-instructions.md",
+      "repo/.github/instructions/ctxpipe-memory.instructions.md",
+      "home/.codex/AGENTS.md",
+      "home/.config/opencode/AGENTS.md",
+      "home/.config/opencode/memory-capture.md",
+      "home/.copilot/copilot-instructions.md",
+      "home/.copilot/instructions/ctxpipe-memory.instructions.md",
+    ]
+    for (const path of instructions) {
+      expect(files[path], path).toContain("## Local memory (ctxpipe)")
+      expect(files[path], path).not.toContain("<!--")
+    }
+    expect(files["home/.codex/AGENTS.md"]).toContain(
+      "Read `~/.agents/rules/ai-memory.md`",
+    )
+    expect(files["home/.agents/rules/ai-memory.md"]).toContain(
+      "## Write / promote",
+    )
+  })
+
   it("keeps an edited seed file, the person's own skill and a private log", () => {
     const old = setUp("kept", layoutOf("0.3.0-repo"))
     const readme = join(old.cwd, ".ai", "memory", "README.md")

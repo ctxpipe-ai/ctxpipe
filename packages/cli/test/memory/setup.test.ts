@@ -724,7 +724,7 @@ describe("memory init keeps one copy of the memory instructions", () => {
     ).toContain("alwaysApply: true")
   })
 
-  it("keeps the full instructions at user scope, where no repository file is near", () => {
+  it("keeps the full instructions in one home file at user scope, and the user instruction files point to it", () => {
     const { cwd, home } = freshRepo("pointer-user")
 
     ctxpipe(cwd, home, [
@@ -739,10 +739,13 @@ describe("memory init keeps one copy of the memory instructions", () => {
 
     for (const file of [
       join(home, ".claude", "rules", "ai-memory.md"),
-      join(home, ".codex", "AGENTS.md"),
+      join(home, ".agents", "rules", "ai-memory.md"),
     ]) {
       expect(readFileSync(file, "utf8"), file).toContain("## Read order")
     }
+    const codex = readFileSync(join(home, ".codex", "AGENTS.md"), "utf8")
+    expect(codex).toContain("Read `~/.agents/rules/ai-memory.md`")
+    expect(codex).not.toContain("## Read order")
   })
 })
 

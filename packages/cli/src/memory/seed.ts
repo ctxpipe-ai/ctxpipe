@@ -169,19 +169,29 @@ Omit dismissals, candidate ids, and unchanged files or stores.
 
 /**
  * The one copy of the memory instructions in a repository. Each host rule and
- * the AGENTS.md block point to it, so the copies cannot drift.
+ * the AGENTS.md section point to it, so the copies cannot drift.
  */
 export const MEMORY_RULE_PATH = ".agents/rules/ai-memory.md"
 
-export const MEMORY_RULE_POINTER_TEXT = `Before a non-trivial task, list the rules of this repository with
+/**
+ * The one copy of the memory instructions at user scope. Each user-scope
+ * instruction file points to it, as the repository files do to
+ * MEMORY_RULE_PATH.
+ */
+export const USER_MEMORY_RULE_PATH = "~/.agents/rules/ai-memory.md"
+
+/** One paragraph with no blank line: init finds its end at the first blank line. */
+export function memoryRulePointerText(rulePath: string): string {
+  return `Before a non-trivial task, list the rules of this repository with
 \`grep '^### ' .ai/memory/lessons-learned.md\`, and read each rule whose heading fits the task.
-Read \`${MEMORY_RULE_PATH}\` before you look up a fact in \`.ai/memory\`, and before you capture,
+Read \`${rulePath}\` before you look up a fact in \`.ai/memory\`, and before you capture,
 promote, or dismiss a memory candidate. It holds the memory instructions of this repository.
 `
+}
 
 export const MEMORY_RULE_POINTER = `# Local memory (\`.ai/memory\`)
 
-${MEMORY_RULE_POINTER_TEXT}`
+${memoryRulePointerText(MEMORY_RULE_PATH)}`
 
 export const AI_MEMORY_RULE = `---
 description: Local .ai/memory load order, indexes, and candidate-first capture
