@@ -1,7 +1,7 @@
 import * as cdk from "aws-cdk-lib"
 import { Match, Template } from "aws-cdk-lib/assertions"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
-import { describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
 import { AGENT_VAULT_RATE_LIMIT_ENV } from "./internal/agent-vault-limits"
@@ -135,6 +135,14 @@ function logicalIdOf(
 }
 
 describe("sandbox host", () => {
+  // The first synth of a test file takes about 4 times as long as a later
+  // one: aws-cdk-lib runs its code for the first time. It is a fixed cost of
+  // the file, not of a test, so it runs before the tests. Twelve tests share
+  // this template.
+  beforeAll(() => {
+    template("small")
+  })
+
   it("is always created as one self-healing Graviton instance in private subnets", () => {
     const t = template("small")
     const groups = Object.values(

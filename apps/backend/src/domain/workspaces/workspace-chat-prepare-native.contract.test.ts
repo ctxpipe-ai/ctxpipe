@@ -1375,7 +1375,11 @@ it.each([
           join(instance.providerSandboxId, "late-change.md"),
           "A change at the end of the turn.\n",
         )
-        // The watcher of a Linux sandbox looks for changes each 700 ms.
+        // The watcher of a Linux sandbox looks for changes each 700 ms; the
+        // macOS watcher sees a change at once. The engine gives no signal
+        // when the watcher sees the change, so the test waits for three
+        // polls. A watcher that misses all three makes this run prove
+        // nothing, but it cannot make the test fail.
         await new Promise((resolve) => setTimeout(resolve, 2_000))
       },
       {

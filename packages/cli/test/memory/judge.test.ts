@@ -1098,9 +1098,8 @@ describe("memory/judge Codex", () => {
     )
   })
 
-  // The route check runs in this process for each config case: it needs no
-  // host process. In this process, a route that passes every config check
-  // stops at the host process check. A launch flag, the record for memory
+  // The route check runs in this process for each config case that gives a
+  // cue: it needs no host process. A launch flag, the record for memory
   // doctor, and a passing route go through the fake Codex process.
   it("uses the cues when the judge cannot show that a Codex session is on the built-in provider of its login", () => {
     const t = setup()
@@ -1112,7 +1111,6 @@ describe("memory/judge Codex", () => {
       )
       return "cues" in route ? route.cues : undefined
     }
-    const passes = "ps shows no codex process above the hook"
     const config = join(t.codexHome, "config.toml")
     const cues = { wrote: true, judge: false }
     let n = 0
@@ -1136,7 +1134,6 @@ describe("memory/judge Codex", () => {
     // A launch flag that selects a profile. The other flags are in "finds a
     // Codex launch flag that can change the provider route".
     expect(observe(["-p", "work"])).toEqual(cues)
-    expect(cue()).toBe(passes)
     // A session on another provider: with no table of it in the user config,
     // with a key that is not a route key, or with a value on more lines.
     writeFileSync(t.transcript, codexTranscript("azure", []))
@@ -1153,17 +1150,13 @@ describe("memory/judge Codex", () => {
       // A variable name that the route hash could not read.
       "env_key = 'AZURE_KEY'",
       'env_http_headers = { X-Team = "TEAM" }',
-      // A table with only a subtable.
-      "",
     ]) {
-      writeFileSync(
-        config,
-        table
-          ? `[model_providers.azure]\n${table}\n`
-          : '[model_providers.azure.env_http_headers]\nX = "V"\n',
-      )
+      writeFileSync(config, `[model_providers.azure]\n${table}\n`)
       expect(cue()).toBe(noTable)
     }
+    // A table with only a subtable.
+    writeFileSync(config, '[model_providers.azure.env_http_headers]\nX = "V"\n')
+    expect(cue()).toBe(noTable)
     writeFileSync(t.transcript, codexTranscript("openai", []))
     // A provider key in the user config. A table of a profile, or of another
     // provider, applies only when it is selected.
@@ -1186,7 +1179,7 @@ describe("memory/judge Codex", () => {
       config,
       'model = "gpt-6-sol"\n[profiles.fast]\nmodel_provider = "azure"\n[model_providers.azure]\nname = "Azure"\n',
     )
-    expect(cue()).toBe(passes)
+    expect(observe().judge).toBe(true)
     // A provider key in the project config.
     writeFileSync(config, 'model = "gpt-6-sol"\n')
     const project = join(t.repo, ".codex", "config.toml")
