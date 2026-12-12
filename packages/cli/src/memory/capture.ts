@@ -714,21 +714,23 @@ export function openCandidates(repoRoot: string): {
   }
 }
 
+/** The host and the provider route of a session on the judge. */
+export type SessionRoute = { host: CaptureHost; route: string }
+
 /**
- * True when a candidate came through this host and this provider route
- * (ADR-024, item 11): a review sends its quote only to the vendor and the
- * account that received it. A Claude Code or Codex candidate with no route
- * (from the cues) matches no session: it waits for a review that the person
+ * A test for the candidates that came through this host and this provider
+ * route (ADR-024, item 11): a review sends a quote only to the vendor and
+ * the account that received it. An empty route (no runner, or the cues)
+ * matches no candidate: such a candidate waits for a review that the person
  * asks for.
  */
 export function sameRoute(
-  c: Record<string, unknown>,
-  host: string,
-  route: string,
-): boolean {
-  if (c.sourceHost !== host) return false
-  if (isJudgeHost(host) && !route) return false
-  return (typeof c.sourceRoute === "string" ? c.sourceRoute : "") === route
+  session: SessionRoute,
+): (c: Record<string, unknown>) => boolean {
+  return (c) =>
+    !!session.route &&
+    c.sourceHost === session.host &&
+    c.sourceRoute === session.route
 }
 
 /** The capture skill for each repository kind of a candidate. */
@@ -766,16 +768,14 @@ export function digestCapture(
   opts: {
     cwd?: string
     /** Only the candidates of this host and route (ADR-024, the review line). */
-    session?: { host: string; route: string }
+    session?: SessionRoute
   } = {},
 ): CaptureDigest {
   const { candidates: all, parseErrors } = openCandidates(
     resolveRepoRoot(opts.cwd),
   )
   const { session } = opts
-  const open = session
-    ? all.filter((c) => sameRoute(c, session.host, session.route))
-    : all
+  const open = session ? all.filter(sameRoute(session)) : all
   const parseWarnings =
     parseErrors > 0
       ? [`Warning: skipped ${parseErrors} malformed candidates.jsonl line(s).`]

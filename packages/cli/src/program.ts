@@ -522,7 +522,7 @@ MCP auth:
     )
     .option(
       "--host <host>",
-      "Only the candidates of this host (the review line of a session names it)",
+      "With --route: only the candidates of this host (claude or codex), as the review line of a session names them",
     )
     .option(
       "--route <route>",
@@ -535,10 +535,8 @@ MCP auth:
   capture
     .command("summary")
     .description("Print the same digest as `memory capture digest`.")
-    .option("--host <host>", "As for `memory capture digest`")
-    .option("--route <route>", "As for `memory capture digest`")
-    .action(async (opts: { host?: string; route?: string }) => {
-      await runMemoryCaptureDigest(opts)
+    .action(async () => {
+      await runMemoryCaptureDigest()
     })
 
   capture

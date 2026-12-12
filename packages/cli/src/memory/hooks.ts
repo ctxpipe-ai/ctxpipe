@@ -405,8 +405,10 @@ function mergeClaudeHooks(
       next[key] = dedupeHookEntries(prev, ours, script)
     }
   }
-  // Our `Stop` hook is the reply hook. With another capture hook, a `Stop`
-  // hook of ours is the retired `finalize` of an older init.
+  // Our `Stop` hook is the reply hook. With another capture hook, init keeps
+  // no hook of ours: a `Stop` hook of ours is then the retired `finalize` of
+  // an older init, and a `SessionStart` hook of ours would count the
+  // candidates of capture that the other hook does.
   stripRetiredHooks(
     next,
     foreign ? ["PostToolUse", "Stop", "SessionStart"] : ["PostToolUse"],

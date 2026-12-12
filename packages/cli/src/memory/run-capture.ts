@@ -121,17 +121,27 @@ export async function runMemoryCaptureJudge(opts: {
 export async function runMemoryCaptureDigest(
   opts: { host?: string; route?: string } = {},
 ): Promise<void> {
+  const host = parseHost(opts.host)
+  if ((opts.host || opts.route) && !(isJudgeHost(host) && opts.route)) {
+    process.stderr.write(
+      "ctxpipe: --host and --route go together, as the review line of a Claude Code or Codex session names them\n",
+    )
+    process.exitCode = 1
+    return
+  }
   const digest = digestCapture(
-    opts.host ? { session: { host: opts.host, route: opts.route ?? "" } } : {},
+    opts.route ? { session: { host, route: opts.route } } : {},
   )
   process.stdout.write(`${digest.message}\n`)
   process.exitCode = 0
 }
 
 /**
- * The review line of a session that starts (ADR-024, item 11): one line of
- * context when candidates of the same host and route wait. It prints nothing
- * else, and it never blocks the session.
+ * The review line of a session that starts (ADR-024, item 11). On the judge,
+ * it counts the candidates of the session's host and route, and names the
+ * digest of only those. A session with no route (no runner, or the cues)
+ * gets the count of all open candidates, for a review that the person asks
+ * for. It prints nothing else, and it never blocks the session.
  */
 function reviewLine(
   host: CaptureHost,
@@ -139,13 +149,17 @@ function reviewLine(
 ): string {
   const repoRoot = resolveRepoRoot(extractWorkspaceCwd(payload))
   const route = startRoute(host, payload, repoRoot)
-  const count = openCandidates(repoRoot).candidates.filter((c) =>
-    sameRoute(c, host, route),
-  ).length
+  const open = openCandidates(repoRoot).candidates
+  const count = route
+    ? open.filter(sameRoute({ host, route })).length
+    : open.length
   if (count === 0) return ""
   const runner = captureRunner(storedCaptureScript(repoRoot))
-  const only = route ? `--host ${host} --route ${route}` : `--host ${host}`
-  return `${count} memory candidates wait: run \`${runner} memory capture digest ${only}\``
+  const wait =
+    count === 1 ? "1 memory candidate waits" : `${count} memory candidates wait`
+  return route
+    ? `${wait}: run \`${runner} memory capture digest --host ${host} --route ${route}\``
+    : `${wait}. Review them only when the person asks for it: \`${runner} memory capture digest\``
 }
 
 /**

@@ -495,10 +495,11 @@ function providerRoute(host: JudgeHost): Route | Cues {
       cues: `the Claude Code user settings set ${login}, which the judge's call does not load, so the judge can reach another account`,
     }
   // The login variables of the session process are part of the route too,
-  // such as CLAUDE_CODE_OAUTH_TOKEN.
+  // such as CLAUDE_CODE_OAUTH_TOKEN. Other CLAUDE_CODE_* variables can change
+  // from one session to the next, and they do not change the account.
   const vars = Object.entries(process.env)
     .filter(([name]) =>
-      /^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$)/.test(name),
+      /^(ANTHROPIC_\w+|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/.test(name),
     )
     .sort(([a], [b]) => a.localeCompare(b))
   const id = `${account.accountUuid}/${String(account.organizationUuid ?? "")}`
@@ -587,15 +588,27 @@ export function judgeRoute(
   host: JudgeHost,
   payload: Record<string, unknown>,
   repoRoot: string,
+  /**
+   * At the start of a session, the rollout can be empty still. Then the
+   * checks of the config and the launch flags show the provider.
+   */
+  start = false,
 ): Route | Cues {
   if (host === "codex") {
     // The adapter reads only the first line of the rollout: the provider.
     const rollout = payload.transcript_path
-    if (typeof rollout !== "string" || !existsSync(rollout))
-      return { cues: "the hook payload names no transcript file" }
-    const provider = codexSessionProvider(rollout)
-    if (!provider) return { cues: "the Codex rollout names no model provider" }
-    if (provider !== "openai")
+    const provider =
+      typeof rollout === "string" && existsSync(rollout)
+        ? codexSessionProvider(rollout)
+        : undefined
+    if (!provider && !start)
+      return {
+        cues:
+          typeof rollout === "string" && existsSync(rollout)
+            ? "the Codex rollout names no model provider"
+            : "the hook payload names no transcript file",
+      }
+    if (provider && provider !== "openai")
       return {
         cues: `the Codex session is on the provider ${provider}, not on the ChatGPT login, so the judge would bill tokens`,
       }
@@ -1388,7 +1401,7 @@ export function startRoute(
   repoRoot: string,
 ): string {
   if (!isJudgeHost(host)) return ""
-  const route = judgeRoute(host, payload, repoRoot)
+  const route = judgeRoute(host, payload, repoRoot, true)
   return "cues" in route ? "" : route.id
 }
 
