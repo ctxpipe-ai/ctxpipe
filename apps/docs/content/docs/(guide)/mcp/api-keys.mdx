@@ -57,6 +57,7 @@ and add the header entry for your client:
 | Codex | `.codex/config.toml` or `~/.codex/config.toml` | `env_http_headers = { "x-api-key" = "CTXPIPE_API_KEY" }` |
 | OpenCode | `opencode.json` or `~/.config/opencode/opencode.json` | `"headers": { "x-api-key": "{env:CTXPIPE_API_KEY}" }`, and `"oauth": false` |
 | VS Code / Copilot | `.vscode/mcp.json` | `"headers": { "x-api-key": "${env:CTXPIPE_API_KEY}" }` |
+| Gemini CLI | `.gemini/settings.json` or `~/.gemini/settings.json` | `"headers": { "x-api-key": "${CTXPIPE_API_KEY}" }` |
 
 Each client uses its own syntax for the variable. Codex needs the name of the
 variable, not `$VAR` and not the secret. In OpenCode, `"oauth": false` stops

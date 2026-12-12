@@ -1,6 +1,6 @@
 ---
 title: Connect your agent
-description: Install the ctxpipe MCP in Claude, Claude Code, Cursor, Codex, OpenCode, or VS Code, from the Claude directory, with the CLI, or by hand.
+description: Install the ctxpipe MCP in Claude, Claude Code, Cursor, Codex, OpenCode, VS Code, or Gemini CLI, from the Claude directory, with the CLI, or by hand.
 ---
 
 ctxpipe has one remote MCP server for every organization:
@@ -37,6 +37,7 @@ the MCP only, run `npx ctxpipe mcp add`.
 | **Codex** | No repository file. Prints a `codex mcp add` command, which writes your user configuration. For an API key, it prints the `.codex/config.toml` lines. | Runs `codex mcp add` when the Codex CLI is installed. Without the Codex CLI, the CLI prints the command. For an API key, it prints the `config.toml` lines. |
 | **OpenCode** | `opencode.json` | `~/.config/opencode/opencode.json` |
 | **VS Code / Copilot** | `.vscode/mcp.json` | Prints a VS Code install link |
+| **Gemini CLI** | `.gemini/settings.json` | `~/.gemini/settings.json` |
 
 The CLI sign-in is only for setup. The CLI keeps it in the OS keychain, or in
 `~/.config/ctxpipe/` when no keychain is available. Your agent client asks you
@@ -138,6 +139,21 @@ codex mcp add ctxpipe --url "https://app.ctxpipe.ai/mcp"
       "type": "remote",
       "url": "https://app.ctxpipe.ai/mcp",
       "enabled": true
+    }
+  }
+}
+```
+
+### Gemini CLI
+
+`.gemini/settings.json` in the repository, or `~/.gemini/settings.json`.
+`httpUrl` is the streamable HTTP transport:
+
+```json
+{
+  "mcpServers": {
+    "ctxpipe": {
+      "httpUrl": "https://app.ctxpipe.ai/mcp"
     }
   }
 }

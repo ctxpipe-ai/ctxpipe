@@ -426,6 +426,24 @@ describe("memory doctor finds no older setup in a current one", () => {
     )
     expect(setup?.status).toBe("ok")
   })
+
+  it("a current install beside a person's own GEMINI.md files", () => {
+    const { cwd, home } = freshRoots("own-gemini-md")
+    init(cwd, home, "repo")
+    commitAll(cwd, "memory")
+    // GEMINI.md is a file that people write: it does not mark the kit.
+    writeFileSync(join(cwd, "GEMINI.md"), "# Our build\n\nRun the tests.\n")
+    mkdirSync(join(home, ".gemini"))
+    writeFileSync(
+      join(home, ".gemini", "GEMINI.md"),
+      "- I like short replies.\n",
+    )
+
+    const setup = doctorChecks(cwd, home).find(
+      (check) => check.name === "setup",
+    )
+    expect(setup?.status).toBe("ok")
+  })
 })
 
 describe("the upgrade keeps the current config", () => {

@@ -8,6 +8,7 @@ export const CLIENTS = [
   "cursor",
   "opencode",
   "vscode",
+  "gemini",
 ] as const
 
 export type Client = (typeof CLIENTS)[number]
@@ -26,6 +27,7 @@ export const CLIENT_LABELS: Record<Client, string> = {
   cursor: "Cursor",
   opencode: "OpenCode",
   vscode: "VS Code / Copilot",
+  gemini: "Gemini CLI",
 }
 
 export const CLIENT_COMMANDS: Record<Client, string> = {
@@ -34,4 +36,5 @@ export const CLIENT_COMMANDS: Record<Client, string> = {
   cursor: "cursor",
   opencode: "opencode",
   vscode: "code",
+  gemini: "gemini",
 }

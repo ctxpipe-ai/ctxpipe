@@ -55,11 +55,15 @@ export async function runMemoryCaptureObserve(opts: {
       const line = host ? reviewLine(host, payload) : ""
       // Cursor reads `additional_context` of a JSON object, the Copilot CLI
       // `additionalContext` and VS Code its `hookSpecificOutput`, Devin
-      // (through the Claude Code hook) a `hookSpecificOutput`; Claude Code and
-      // Codex read plain text on stdout as context.
-      if (!line) return
+      // (through the Claude Code hook) and Gemini CLI a `hookSpecificOutput`;
+      // Claude Code and Codex read plain text on stdout as context. Gemini CLI
+      // reads a JSON answer from each hook.
+      if (!line) {
+        if (host === "gemini") await writeStdoutJson({})
+        return
+      }
       if (host === "cursor") await writeStdoutJson({ additional_context: line })
-      else if (host === "vscode" || host === "devin")
+      else if (host === "vscode" || host === "devin" || host === "gemini")
         await writeStdoutJson({
           ...(host === "vscode" ? { additionalContext: line } : {}),
           hookSpecificOutput: {
@@ -93,6 +97,8 @@ export async function runMemoryCaptureObserve(opts: {
       hookHost: parseHost(opts.host),
     })
     const judge = result.judge ? startJudge(result.judge) : false
+    // A Gemini CLI hook answers with a JSON object.
+    if (host === "gemini") await writeStdoutJson({})
     if (process.env.CTXPIPE_MEMORY_CAPTURE_DEBUG === "1") {
       // No prompt text: the debug line says only what capture did.
       process.stderr.write(

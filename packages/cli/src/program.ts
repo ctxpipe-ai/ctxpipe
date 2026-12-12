@@ -109,7 +109,7 @@ Examples (non-interactive):
         )
         .option(
           "--agents <names>",
-          "Comma-separated client ids (cursor, claude, codex, opencode, vscode). Repeatable; merged with --agent and --client.",
+          "Comma-separated client ids (cursor, claude, codex, opencode, vscode, gemini). Repeatable; merged with --agent and --client.",
           collectList,
           [] as string[],
         )
@@ -491,7 +491,7 @@ MCP auth:
     )
     .requiredOption(
       "--host <name>",
-      "Host id: cursor | claude | codex | opencode | vscode",
+      "Host id: cursor | claude | codex | opencode | vscode | gemini",
     )
     .option("--event <type>", "Host event type", "unknown")
     .action(async (rawOpts: Record<string, unknown>) => {

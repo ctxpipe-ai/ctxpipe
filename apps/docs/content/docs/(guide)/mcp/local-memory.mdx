@@ -83,14 +83,15 @@ memory keeps those lessons:
    you about the lines. It lists each line that it adds to your own instructions
    file. No hook interrupts a turn to ask for this. Hooks never write lasting
    memory themselves.
-   - **At the start of a session** in Claude Code, Codex, Cursor, GitHub Copilot
-     and Devin, a hook adds one line when candidates of that agent and login
-     wait: "N memory candidates wait: run `memory capture digest --host …
-     --route …`". The command of the line shows only those candidates. Thus that
-     review sends your words only to the provider and the account that already
-     had them. A session that is not on the judge, such as each Cursor, GitHub
-     Copilot or Devin session, gets only the count, and the agent reviews the
-     candidates only when you ask. The hook never blocks the session.
+   - **At the start of a session** in Claude Code, Codex, Cursor, GitHub
+     Copilot, Devin and Gemini CLI, a hook adds one line when candidates of that
+     agent and login wait: "N memory candidates wait: run `memory capture digest
+     --host … --route …`". The command of the line shows only those candidates.
+     Thus that review sends your words only to the provider and the account that
+     already had them. A session that is not on the judge, such as each Cursor,
+     GitHub Copilot, Devin or Gemini CLI session, gets only the count, and the
+     agent reviews the candidates only when you ask. The hook never blocks the
+     session.
    - **A candidate of another agent or login waits until you ask for a
      review.** Then the agent runs `memory capture digest`, which shows each
      open candidate.
@@ -121,6 +122,7 @@ home directory.
 | Codex | Hooks in `.codex/config.toml` | A `## Local memory (ctxpipe)` section in `AGENTS.md` and skills in `.agents/skills/` |
 | VS Code (Copilot) | Hooks in `.github/hooks/ctxpipe-memory.json` | `.github/copilot-instructions.md` and `.github/instructions/ctxpipe-memory.instructions.md` |
 | OpenCode | Plugin in `.opencode/plugins/ctxpipe-memory.js` (OpenCode 1.x and 2.x) | `.opencode/memory-capture.md`, `AGENTS.md`, and an `instructions` entry in `opencode.json` |
+| Gemini CLI | Hooks in `.gemini/settings.json` | A block in `GEMINI.md` |
 
 `memory init` always writes the Cursor rule and skills in the repository, for
 each choice of agents.
@@ -235,7 +237,8 @@ Or with the main setup wizard, which also configures the ctxpipe MCP:
 npx ctxpipe init --org acme --agents cursor,claude --scope repo --memory --non-interactive
 ```
 
-`--agents` takes any of `cursor`, `claude`, `codex`, `opencode`, and `vscode`.
+`--agents` takes any of `cursor`, `claude`, `codex`, `opencode`, `vscode`, and
+`gemini`.
 `--scope` is `repo`, `user`, or `both`. Without prompts, the default is `repo`.
 The interactive wizard asks.
 

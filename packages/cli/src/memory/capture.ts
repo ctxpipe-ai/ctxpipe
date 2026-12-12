@@ -28,6 +28,7 @@ export type CaptureHost =
   | "opencode"
   | "vscode"
   | "devin"
+  | "gemini"
   | "unknown"
 
 type ClassificationKind = "lesson" | "decision" | "glossary" | "personal"
@@ -351,7 +352,10 @@ function extractTextish(value: unknown, depth = 0): string {
 }
 
 function isUserPromptEvent(eventType: string): boolean {
-  return /^(beforeSubmitPrompt|UserPromptSubmit)$/i.test(eventType.trim())
+  // Gemini CLI: `BeforeAgent` runs after the person submits a prompt.
+  return /^(beforeSubmitPrompt|UserPromptSubmit|BeforeAgent)$/i.test(
+    eventType.trim(),
+  )
 }
 
 /**
@@ -442,6 +446,7 @@ export function personalDestination(host: CaptureHost): string {
   if (host === "codex")
     return `${process.env.CODEX_HOME || "~/.codex"}/AGENTS.md`
   if (host === "opencode") return "~/.config/opencode/AGENTS.md"
+  if (host === "gemini") return "~/.gemini/GEMINI.md"
   return "the user instructions of your agent host"
 }
 
@@ -900,7 +905,8 @@ export function parseHost(value: string | undefined): CaptureHost {
     v === "claude" ||
     v === "codex" ||
     v === "opencode" ||
-    v === "vscode"
+    v === "vscode" ||
+    v === "gemini"
   ) {
     return v
   }

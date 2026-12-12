@@ -80,6 +80,30 @@ describe("MCP operation builders", () => {
     })
   })
 
+  it("writes Gemini CLI MCP config with the streamable HTTP url, beside its other settings", () => {
+    const [operation] = buildClientOperations({
+      client: "gemini",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "user",
+      auth: apiKeyAuth,
+      context,
+    })
+    const write = writeJson(operation)
+    expect(write.path).toBe("/home/alex/.gemini/settings.json")
+    expect(
+      write.content({ theme: "dark", mcpServers: { other: { url: "x" } } }),
+    ).toEqual({
+      theme: "dark",
+      mcpServers: {
+        other: { url: "x" },
+        ctxpipe: {
+          httpUrl: "https://app.ctxpipe.ai/mcp",
+          headers: { "x-api-key": `\${CTXPIPE_API_KEY}` },
+        },
+      },
+    })
+  })
+
   it("uses Claude user scope when the Claude CLI is available", () => {
     const [operation] = buildClientOperations({
       client: "claude",

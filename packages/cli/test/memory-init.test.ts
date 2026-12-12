@@ -33,6 +33,47 @@ function runMemoryInit(cwd: string, args: string[], home?: string): string {
 }
 
 describe("memory init (end-to-end)", () => {
+  it("installs the Gemini CLI capture hooks and GEMINI.md, and keeps the other settings", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-gemini-"))
+    execFileSync("git", ["init", "-q", cwd])
+    mkdirSync(join(cwd, ".gemini"))
+    writeFileSync(
+      join(cwd, ".gemini", "settings.json"),
+      JSON.stringify({
+        theme: "dark",
+        hooks: {
+          AfterTool: [{ hooks: [{ type: "command", command: "lint" }] }],
+        },
+      }),
+    )
+    runMemoryInit(cwd, ["--agents", "gemini", "--non-interactive"])
+    const settings = JSON.parse(
+      readFileSync(join(cwd, ".gemini", "settings.json"), "utf8"),
+    ) as {
+      theme: string
+      hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>
+    }
+    expect(settings.theme).toBe("dark")
+    expect(settings.hooks.AfterTool?.[0]?.hooks?.[0]?.command).toBe("lint")
+    expect(settings.hooks.BeforeAgent?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host gemini --event BeforeAgent$/,
+    )
+    expect(settings.hooks.SessionStart?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host gemini --event SessionStart$/,
+    )
+    // No reply hook: Gemini CLI has no runner (ADR-024).
+    expect(settings.hooks.AfterAgent).toBeUndefined()
+    expect(readFileSync(join(cwd, "GEMINI.md"), "utf8")).toContain(
+      "`.agents/rules/ai-memory.md`",
+    )
+    // A second init changes nothing.
+    const before = readFileSync(join(cwd, ".gemini", "settings.json"), "utf8")
+    runMemoryInit(cwd, ["--agents", "gemini", "--non-interactive"])
+    expect(readFileSync(join(cwd, ".gemini", "settings.json"), "utf8")).toBe(
+      before,
+    )
+  })
+
   it("seeds Markdown layout, rule, skills, and Cursor hooks without MCP", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-init-"))
     runMemoryInit(cwd, ["--agents", "cursor", "--non-interactive"])
