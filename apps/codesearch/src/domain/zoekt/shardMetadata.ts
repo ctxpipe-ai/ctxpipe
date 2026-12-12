@@ -270,10 +270,6 @@ class SectionReader {
     return this.at >= this.bytes.length
   }
 
-  skip(length: number): void {
-    this.take(length)
-  }
-
   u32(): number {
     return this.take(4).readUInt32BE(0)
   }
