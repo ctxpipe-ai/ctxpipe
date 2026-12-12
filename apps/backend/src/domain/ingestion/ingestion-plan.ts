@@ -60,9 +60,10 @@ export type IngestSkillPlan = {
   run: "script" | "model"
   tier?: IngestModelTier
   /**
-   * The reasoning effort of the model calls of the skill, over the effort of
-   * its tier (`ingestStepEffort`). A skill that picks one word needs little
-   * reasoning (CTX-2112).
+   * The reasoning effort of the model calls of the skill, below the effort
+   * of its tier (`ingestStepEffort`). A skill that picks one value from a
+   * short list and writes at most two sentences needs little reasoning
+   * (CTX-2112).
    */
   effort?: ReasoningEffort
   /**
@@ -235,8 +236,20 @@ export function skillStepName(
  * (`skillStepName`), or undefined for the effort of the tier.
  */
 export function ingestStepEffort(step: string): ReasoningEffort | undefined {
-  const skill = step.split(":")[2]?.replace(/\.\d+$/, "")
+  const skill = parseSkillStepName(step)?.skill
   return INGEST_SKILLS.find((plan) => plan.name === skill)?.effort
+}
+
+/**
+ * The root key (`repository` for a repository-wide skill) and the skill of a
+ * step name (`skillStepName`), with no page; undefined for another step.
+ */
+export function parseSkillStepName(
+  step: string,
+): { key: string; skill: string } | undefined {
+  const [prefix, key, skill] = step.split(":")
+  if (prefix !== "skill" || !key || !skill) return undefined
+  return { key, skill: skill.replace(/\.\d+$/, "") }
 }
 
 /**

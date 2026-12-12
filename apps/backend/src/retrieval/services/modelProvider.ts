@@ -2,9 +2,9 @@ import { z } from "zod"
 
 import {
   type ModelParams,
-  mergeModelParams,
   type ReasoningEffort,
   restrictModelParamsForProvider,
+  withCallEffort,
 } from "./modelParams.js"
 import {
   dropEmptyEnvValues,
@@ -102,8 +102,8 @@ type GetModelOptions = {
   /**
    * The reasoning effort of this call, over the effort of the tier model
    * spec. A call that answers one word or one boolean needs little reasoning
-   * (CTX-2112). It applies only when the spec sets an effort: a model with
-   * no reasoning can refuse the field.
+   * (CTX-2112). It only lowers an effort that the spec sets
+   * (`withCallEffort`).
    */
   effort?: ReasoningEffort
   /** The generation span name of host calls. */
@@ -129,10 +129,8 @@ function buildModelParamsForSpec(
   spec: string,
   effort?: ReasoningEffort,
 ): ModelParams | undefined {
-  let params = modelParamsFromSpec(spec)
-  if (effort && params.reasoning?.effort)
-    params = mergeModelParams(params, { reasoning: { effort } })
-  return Object.keys(params).length > 0 ? params : undefined
+  const params = withCallEffort(modelParamsFromSpec(spec), effort)
+  return params && Object.keys(params).length > 0 ? params : undefined
 }
 
 /** Resolve the shared deployment settings for host and legacy calls. */

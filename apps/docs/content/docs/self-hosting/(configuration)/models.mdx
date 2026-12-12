@@ -217,7 +217,9 @@ openai/gpt-6-luna?reasoning.effort=high
 openai.gpt-6-luna?reasoning.effort=xhigh
 ```
 
-To disable reasoning in environment specs, use **`reasoning.effort=none`**. Do not use `reasoning=false`. Call sites can also pass `getModel(..., { reasoning: false })`, which merges `reasoning.effort=none` over the tier spec. ctxpipe sends model ids upstream without query strings.
+To disable reasoning in environment specs, use **`reasoning.effort=none`**. Do not use `reasoning=false`. ctxpipe sends model ids upstream without query strings.
+
+Some calls give a one-word answer: the conversation title, the chat tool judge, the knowledge collision check, the Slack mention intent, and the `classify-kind` ingest skill. These calls use **`low`** effort when the spec of their tier sets a higher effort. When the spec sets a lower effort, or no effort, the call uses the spec as it is.
 
 When **`MODEL_PROVIDER=openrouter`** (or hosted ctxpipe, which sets it), the **medium** tier sends the OpenRouter `models` array. If the primary model fails (rate limits, downtime, moderation), routing tries the next distinct model IDs in order (**`MODEL_FAST_NAME`**, then **`MODEL_HIGH_NAME`**). ctxpipe removes duplicate base model ids from that chain. This does **not** apply to `openai-like`.
 

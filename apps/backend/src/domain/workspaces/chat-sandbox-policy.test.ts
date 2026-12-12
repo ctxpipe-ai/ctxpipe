@@ -497,6 +497,10 @@ describe("judgeChatToolWithFastModel", () => {
     vi.stubEnv("MODEL_FAST_NAME", "fast")
     await judgeChatToolWithFastModel("doom_loop", "ls")
     expect(body).not.toHaveProperty("reasoning_effort")
+    // The effort only goes down: a lower spec effort stays.
+    vi.stubEnv("MODEL_FAST_NAME", "fast?reasoning.effort=none")
+    await judgeChatToolWithFastModel("doom_loop", "ls")
+    expect(body).toMatchObject({ reasoning_effort: "none" })
   })
 
   it("answers deny for a request over the cap without a model request", async () => {

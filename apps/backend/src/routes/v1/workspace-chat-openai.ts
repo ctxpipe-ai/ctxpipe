@@ -33,7 +33,7 @@ import { workspaceChatBearerToken } from "../../domain/workspaces/workspace-chat
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger, log } from "../../observability/logger.js"
 import { convertFileParts } from "../../retrieval/services/convertFileParts.js"
-import { mergeModelParams } from "../../retrieval/services/modelParams.js"
+import { withCallEffort } from "../../retrieval/services/modelParams.js"
 import { lowerOpenAiChatCompletionsParams } from "../../retrieval/services/providers/openAILikeModelProvider.js"
 import {
   scrubForModel,
@@ -258,14 +258,13 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
     if (!contract.ok) {
       return c.json({ error: contract.error }, 503)
     }
-    // A skill of the ingest plan can ask for less reasoning than its tier,
-    // when the tier sets an effort: a model with no reasoning can refuse it.
-    const effort = token.ingest && ingestStepEffort(token.ingest.step)
+    // A skill of the ingest plan can ask for less reasoning than its tier.
     const extras =
       lowerOpenAiChatCompletionsParams(
-        effort && contract.modelParams?.reasoning?.effort
-          ? mergeModelParams(contract.modelParams, { reasoning: { effort } })
-          : contract.modelParams,
+        withCallEffort(
+          contract.modelParams,
+          token.ingest && ingestStepEffort(token.ingest.step),
+        ),
       ) ?? {}
     const forwarded = {
       ...body,

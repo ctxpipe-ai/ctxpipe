@@ -121,6 +121,25 @@ export function paramsToModelParams(
   return parsed.data
 }
 
+/**
+ * `params` with the reasoning effort of one call (CTX-2112). The effort only
+ * goes down: it applies when the spec sets a higher effort. A spec with no
+ * effort keeps none, because a model with no reasoning can refuse the field.
+ */
+export function withCallEffort(
+  params: ModelParams | undefined,
+  effort: ReasoningEffort | undefined,
+): ModelParams | undefined {
+  const set = params?.reasoning?.effort
+  if (!params || !effort || !set) return params
+  if (
+    REASONING_EFFORT_VALUES.indexOf(effort) >=
+    REASONING_EFFORT_VALUES.indexOf(set)
+  )
+    return params
+  return mergeModelParams(params, { reasoning: { effort } })
+}
+
 export function mergeModelParams(
   base: ModelParams,
   override: ModelParams,
