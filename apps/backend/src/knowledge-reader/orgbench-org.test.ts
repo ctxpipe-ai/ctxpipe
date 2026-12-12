@@ -143,6 +143,14 @@ esac
         },
       },
     ),
+    // The same trail as issue 10.
+    item(
+      "server",
+      "issues",
+      9,
+      "2026-03-09T00:00:00Z",
+      "Since #2 and client#3, the cache is empty.",
+    ),
     item("server", "issues", 12, "2026-03-12T00:00:00Z", "Bump #2, client#3.", {
       author: person("update-bot", "Bot"),
     }),
@@ -264,8 +272,8 @@ describe("orgbench org mine", () => {
         gold: { records: string[] }
       }[]
     }
-    // Not the issue of a bot, the pull request that fixes the same issue, or
-    // the issue with a trail of one record.
+    // Not the issue of a bot, the pull request that fixes the same issue, the
+    // issue with the same trail, or the issue with a trail of one record.
     expect(candidates.map(({ id }) => id)).toEqual(["acme-t5-server-10"])
     const [candidate] = candidates
     expect(candidate?.events).toEqual([
