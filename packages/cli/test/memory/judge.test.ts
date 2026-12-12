@@ -610,7 +610,6 @@ describe("memory/judge capture events", () => {
     expect(readFileSync(route, "utf8")).toBe("")
   })
 
-  // Many hook runs, each a new process under a fake host.
   it("uses the cues when the judge cannot show the provider route of the session", () => {
     const t = setup()
     const payload = {
@@ -815,6 +814,7 @@ describe("memory/judge capture events", () => {
     expect(reason()).toBe(
       "the Claude Code login has no Claude account that the judge can read",
     )
+    // The time limit below: many hook runs, each a new process under a fake host.
   }, 30_000)
 })
 
@@ -1253,7 +1253,6 @@ describe("memory/judge Codex", () => {
     )
   })
 
-  // Many hook runs, each a new process under a fake host.
   it("uses the cues when the judge cannot show that a Codex session is on the built-in provider of its login", () => {
     const t = setup()
     const cues = { wrote: true, judge: false }
@@ -1377,6 +1376,7 @@ describe("memory/judge Codex", () => {
     expect(judgeCueReasons(t.repo).at(-1)?.reason).toBe(
       "the Codex auth file has no ChatGPT login",
     )
+    // The time limit below: many hook runs, each a new process under a fake host.
   }, 30_000)
 
   it("stops a judge of an old login when a later prompt of the Codex session has another ChatGPT account", () => {

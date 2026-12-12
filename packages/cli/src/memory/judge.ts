@@ -212,7 +212,9 @@ function claudeManagedSettings(): Array<{
 }
 
 /** The provider keys of a settings object of Claude Code. */
-function providerKeys(settings: Record<string, unknown>) {
+function providerKeys(
+  settings: Record<string, unknown>,
+): Record<string, unknown> {
   return Object.fromEntries(
     PROVIDER_KEYS.filter((key) => key in settings).map((key) => [
       key,
@@ -390,8 +392,8 @@ function hostCommandLine(host: JudgeHost): string | null {
  * True when a launch flag of the host can change the provider route. Claude
  * Code: a `--settings` flag with a file or a provider key, or a
  * `--setting-sources` flag without `user` (the route reads the user
- * settings, which such a session does not load). Codex: a profile, a local provider, or a `-c` value of a
- * provider key.
+ * settings, which such a session does not load). Codex: a profile, a local
+ * provider, or a `-c` value of a provider key.
  */
 export function launchFlagsSetProvider(host: JudgeHost, args: string): boolean {
   if (host === "codex") {
