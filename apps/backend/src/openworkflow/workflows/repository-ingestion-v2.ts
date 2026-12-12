@@ -534,7 +534,7 @@ export function defineRepositoryIngestionV2Workflow(
           // again (CTX-2109).
           roots:
             mode === "repository" && !("full" in since) && since.storesFailed
-              ? roots.map(({ unchanged: _, ...root }) => root)
+              ? roots.map((root) => ({ ...root, unchanged: undefined }))
               : roots,
           shardMaxRoots,
           bundle: scope.bundle,
