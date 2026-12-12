@@ -13,9 +13,6 @@
 type SecretFinding = { line: number; reason: string }
 export type WorkMeter = { work: number }
 
-const HUMAN_OPEN = "<!-- ctxpipe:human -->"
-const HUMAN_CLOSE = "<!-- /ctxpipe:human -->"
-
 /**
  * Token shapes; the name goes into the reason, never the value. A token
  * can start inside a word (`your-ghp_…`) and can have a suffix after it
@@ -93,29 +90,25 @@ const COMMON_PASSWORDS = new Set([
   "user",
 ])
 
-/**
- * Finds a value that looks like a credential. Human sections stay as they
- * are, so the scan does not read them.
- */
+/** Finds a value that looks like a credential. */
 export function findSuspectedSecret(
   text: string,
   meter: WorkMeter = { work: 0 },
 ): SecretFinding | null {
-  const plain = withoutHumanText(text, meter)
   const forms: Array<[string, string, (line: number) => number]> = [
-    ["", plain, (line) => line],
+    ["", text, (line) => line],
   ]
-  if (plain.includes("\\")) {
-    meter.work += plain.length
-    forms.push(["", plain.replace(/\\([!-/:-@[-`{-~])/g, "$1"), (line) => line])
+  if (text.includes("\\")) {
+    meter.work += text.length
+    forms.push(["", text.replace(/\\([!-/:-@[-`{-~])/g, "$1"), (line) => line])
   }
-  const joined = joinTokenLines(plain, meter)
+  const joined = joinTokenLines(text, meter)
   if (joined) forms.push(["joined ", joined.text, joined.line])
   for (const [label, form, lineOf] of forms) {
     const found = scanLines(form, meter)
     if (found) return finding(lineOf(found.line), found.rule, label)
   }
-  for (const decoded of decodedRuns(plain, meter)) {
+  for (const decoded of decodedRuns(text, meter)) {
     const found = scanLines(decoded.text, meter)
     if (found) return finding(decoded.line, found.rule, "decoded ")
   }
@@ -127,24 +120,6 @@ function finding(line: number, rule: string, form: string): SecretFinding {
     line,
     reason: `The ${form}text has a value that looks like a secret (${rule}) on line ${line}`,
   }
-}
-
-/** Each line of a human section becomes empty, in one pass; line numbers stay. */
-export function withoutHumanText(text: string, meter: WorkMeter): string {
-  meter.work += text.length
-  let out = ""
-  let at = 0
-  for (;;) {
-    const open = text.indexOf(HUMAN_OPEN, at)
-    if (open === -1) break
-    const close = text.indexOf(HUMAN_CLOSE, open + HUMAN_OPEN.length)
-    if (close === -1) break
-    const end = close + HUMAN_CLOSE.length
-    out += text.slice(at, open)
-    for (let i = open; i < end; i++) if (text.charCodeAt(i) === 10) out += "\n"
-    at = end
-  }
-  return out + text.slice(at)
 }
 
 const TOKEN_CHAR = /[A-Za-z0-9_+/=-]/

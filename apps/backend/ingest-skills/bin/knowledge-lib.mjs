@@ -1218,15 +1218,11 @@ export function ownSummary(step, path, sourcePath) {
 }
 
 /**
- * True when this source owns the base file at `path` alone and the file has
- * no human section, so a script can write the whole file again (a plan with
- * `rewrite`).
+ * True when this source owns the base file at `path` alone, so a script can
+ * write the whole file again (a plan with `rewrite`).
  */
 export function ownsWholeFile(step, path, sourcePath) {
-  return (
-    ownSummary(step, path, sourcePath) !== undefined &&
-    !(baseText(step, path) ?? "").includes("<!-- ctxpipe:human -->")
-  )
+  return ownSummary(step, path, sourcePath) !== undefined
 }
 
 /** Relative link from one context file to another. */

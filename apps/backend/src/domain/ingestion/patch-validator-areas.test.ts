@@ -26,8 +26,6 @@ const URLS: Record<string, string> = {
   [B]: "https://github.com/example-org/billing",
 }
 const AREA = "knowledge/instructions/unit-testing.md"
-const HUMAN =
-  "<!-- ctxpipe:human -->\nKept by people.\n<!-- /ctxpipe:human -->\n"
 
 type Evidence = {
   basis: "documented" | "inferred"
@@ -69,7 +67,6 @@ function areaBody(input: {
   rules: Rule[]
   notes?: Array<[string, string]>
   replaced?: Rule[]
-  human?: boolean
 }): string {
   const parts = [
     "# Unit testing",
@@ -84,7 +81,7 @@ function areaBody(input: {
     parts.push(
       `## Being replaced\n\n${input.replaced.map(ruleLines).join("\n\n")}`,
     )
-  return `\n${parts.join("\n\n")}\n${input.human ? `\n${HUMAN}` : ""}`
+  return `\n${parts.join("\n\n")}\n`
 }
 
 function areaDoc(
@@ -396,7 +393,6 @@ describe("area files in the patch validator", () => {
           areaBody({
             rules: fiveRules(A),
             notes: [[A, "Integration tests live in tests/."]],
-            human: true,
           }),
         ),
       })
@@ -413,13 +409,12 @@ describe("area files in the patch validator", () => {
         areaBody({
           rules,
           notes: [[A, "Integration tests live in tests/."]],
-          human: true,
           ...extra,
         }),
       )
     }
 
-    it("adds its evidence to a rule and a new rule, and keeps the human section", async () => {
+    it("adds its evidence to a rule and a new rule", async () => {
       const ctx = base()
       const text = joined((rules) => {
         rules[0].sources[B] = documented("AGENTS.md")
@@ -437,7 +432,6 @@ describe("area files in the patch validator", () => {
       expect(result.rejections).toEqual([])
       const out = show(ctx, result.tree, AREA)
       expect(frontOf(out).sources).toEqual([B, A])
-      expect(out).toContain(HUMAN.trim())
       expect(out).toContain(`- source \`${A}\`, documented: \`README.md\``)
       expect(out).toContain(`- source \`${B}\`, documented: \`AGENTS.md\``)
     })
@@ -479,7 +473,6 @@ describe("area files in the patch validator", () => {
           rules: fiveRules(A).slice(1),
           replaced: [fiveRules(A)[0]],
           notes: [[A, "Integration tests live in tests/."]],
-          human: true,
         }),
       )
       const moved = await run(ctx, stage(ctx, { [AREA]: replaced }), B)
@@ -511,33 +504,9 @@ describe("area files in the patch validator", () => {
         B,
       )
       expect(summary.accepted).toEqual([])
-      const noNote = stagedDoc(areaBody({ rules: fiveRules(A), human: true }))
+      const noNote = stagedDoc(areaBody({ rules: fiveRules(A) }))
       const removed = await run(ctx, stage(ctx, { [AREA]: noNote }), B)
       expect(reasons(removed)[0]).toContain("notes of another source")
-    })
-
-    it("rejects a change to the human section", async () => {
-      const ctx = base()
-      const text = joined((rules) => {
-        rules[0].sources[B] = documented("AGENTS.md")
-        return rules
-      }).replace("Kept by people.", "Changed by the agent.")
-      const result = await run(ctx, stage(ctx, { [AREA]: text }), B)
-      expect(result.rejections.map((r) => r.rule)).toEqual(["human_section"])
-    })
-
-    it("rejects a human section that moves away from the end of the file", async () => {
-      const ctx = base()
-      const text = joined((rules) => {
-        rules[0].sources[B] = documented("AGENTS.md")
-        return rules
-      })
-      const moved = text
-        .replace(`\n${HUMAN}`, "")
-        .replace("## Rules", `${HUMAN}\n## Rules`)
-      expect(moved).not.toBe(text)
-      const result = await run(ctx, stage(ctx, { [AREA]: moved }), B)
-      expect(result.rejections.map((r) => r.rule)).toEqual(["human_section"])
     })
 
     it("rejects injected text in a new rule", async () => {
@@ -599,9 +568,15 @@ describe("area files in the patch validator", () => {
       expect(gone.accepted).toEqual([{ op: "delete", path: AREA }])
     })
 
-    it("rejects an update that leaves no source, and a delete of a file with a human section", async () => {
+    it("rejects an update that leaves no source, and deletes a file that still holds the old human-section markers", async () => {
+      // The markers of the old human sections (removed by CTX-2103) are
+      // plain HTML comments now: they do not stop a delete.
+      const oldMarkers =
+        "<!-- ctxpipe:human -->\nKept by people.\n<!-- /ctxpipe:human -->\n"
       const alone = context({
-        [AREA]: areaDoc(areaBody({ rules: fiveRules(A), human: true }), [A]),
+        [AREA]: areaDoc(`${areaBody({ rules: fiveRules(A) })}\n${oldMarkers}`, [
+          A,
+        ]),
       })
       const empty = await run(
         alone,
@@ -609,7 +584,6 @@ describe("area files in the patch validator", () => {
           [AREA]: stagedDoc(
             areaBody({
               rules: fiveRules(B),
-              human: true,
             }),
           ),
         }),
@@ -617,7 +591,8 @@ describe("area files in the patch validator", () => {
       )
       expect(empty.accepted).toEqual([])
       const del = await run(alone, stage(alone, {}, [AREA]), A, true)
-      expect(del.rejections.map((r) => r.rule)).toEqual(["human_section"])
+      expect(del.rejections).toEqual([])
+      expect(del.accepted).toEqual([{ op: "delete", path: AREA }])
     })
 
     it("lets a source that is alone rewrite its own file, in the format", async () => {

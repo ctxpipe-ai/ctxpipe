@@ -154,18 +154,14 @@ Each claim of an extracted file has `evidence`: a path in the linked
 repository, and `script` or `model`. ctxpipe sets `confidence` from it: `0.7`
 for `script` and `0.5` for `model`.
 
-To change an extracted file:
-
-- Put your own text between `<!-- ctxpipe:human -->` and
-  `<!-- /ctxpipe:human -->`. Ingestion never changes it.
-- To take over the file, remove `generated_by`. After that, ingestion can only
-  add claims and new lines in its `## Related` section.
+To keep your own text in an extracted file, take over the file: remove
+`generated_by`. After that, ingestion can only add claims and new lines in its
+`## Related` section.
 
 A file that a source owns alone can change fully on the next run. When you
 remove a repository source, ctxpipe deletes the files that only that source
 owned. ctxpipe also removes the source from the files that it shares with other
-sources. A file with a human section stays. ctxpipe removes only its own fields
-and claims.
+sources.
 
 For all the commits that ctxpipe makes, see
 [What ctxpipe writes](/docs/workspaces#what-ctxpipe-writes).

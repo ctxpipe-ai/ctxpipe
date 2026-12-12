@@ -432,7 +432,7 @@ function contextRepo() {
     advance(tree: string, extra?: Record<string, string>) {
       let next = tree
       if (extra) {
-        // Add files that people wrote (a human section) on top of a tree.
+        // Add files that people wrote on top of a tree.
         const index = join(root, `index-${Math.random().toString(36).slice(2)}`)
         const env = { ...baseEnv, GIT_INDEX_FILE: index }
         execFileSync("git", ["-C", dir, "read-tree", tree], { env })
@@ -779,11 +779,7 @@ describe("the instruction-areas skill", () => {
     )
     const firstResult = await first.validate()
     expect(firstResult.rejections).toEqual([])
-    const human =
-      "<!-- ctxpipe:human -->\nKept by people.\n<!-- /ctxpipe:human -->\n"
-    context.advance(firstResult.tree, {
-      [AREA]: `${context.show(firstResult.tree, AREA)}\n\n${human}`,
-    })
+    context.advance(firstResult.tree)
     const before = context.show(context.base, AREA)
 
     const b = source("billing", [
@@ -811,7 +807,6 @@ describe("the instruction-areas skill", () => {
     const after = context.show(result.tree, AREA)
     expect(after).toContain(`- source \`${PATH_B}\`, documented: \`AGENTS.md\``)
     expect(after).toContain("Use inline snapshots.")
-    expect(after).toContain(human.trim())
     // Each line of the first source stays, in the same order.
     for (const line of before.split("\n").filter((l) => l.includes(PATH_A)))
       expect(after).toContain(line)
@@ -1164,7 +1159,7 @@ describe("the instruction-areas skill", () => {
     expect(context.has(last.tree, AREA)).toBe(false)
   })
 
-  it("keeps a file with a human section when its last source leaves", async () => {
+  it("skips an area file that still holds the old human-section markers, and the step does not fail", async () => {
     const context = contextRepo()
     const first = await (
       await ingest(
@@ -1175,6 +1170,8 @@ describe("the instruction-areas skill", () => {
         unitTesting("vitest"),
       )
     ).validate()
+    // The markers of the old human sections (removed by CTX-2103) are not
+    // in the area format, so the script does not read the file.
     context.advance(first.tree, {
       [AREA]: `${context.show(first.tree, AREA)}\n\n<!-- ctxpipe:human -->\nKept.\n<!-- /ctxpipe:human -->\n`,
     })
@@ -1185,10 +1182,10 @@ describe("the instruction-areas skill", () => {
       "knowledge/codebases/shop.md",
       { areas: [] },
     )
-    expect(leaving.summary.skipped.map((s) => s.reason)).toContain(
-      "The file has a human section, so the script keeps it",
-    )
     expect(leaving.summary.ops).toEqual([])
+    const result = await leaving.validate()
+    expect(result.rejections).toEqual([])
+    expect(context.show(result.tree, AREA)).toContain("<!-- ctxpipe:human -->")
   })
 
   it("drops a rule whose quote is not in the document, and cleans hostile text", async () => {
