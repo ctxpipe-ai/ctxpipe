@@ -582,7 +582,7 @@ def late_records(runs, runs_path, stopped=False, wait_seconds=600, pause=30, **c
     if not any(map(waits, runs)):
         return None
     # A run that no report counts for another reason runs again, and costs money.
-    free = not stopped and all(r["valid"] or waits(r) for r in {run_key(r): r for r in runs}.values())
+    free = not stopped and all(r["valid"] or (r["invalidReasons"] == [UNREAD] and r["errorClass"] != "infra") for r in {run_key(r): r for r in runs}.values())
     print(f"OpenRouter still has no record of some answers of {sum(map(waits, runs))} runs, and no report counts them before that. Run the same command again in a few minutes{'; it spends nothing more' if free else ''}.", flush=True)
     return 75
 

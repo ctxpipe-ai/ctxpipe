@@ -130,6 +130,7 @@ describe("the BYOK check of a run", () => {
       trial: 1,
       repos: "all",
       valid: false,
+      errorClass: null,
       invalidReasons: [
         "BYOK: a generation record of OpenRouter was not read yet",
       ],
@@ -178,9 +179,11 @@ print(json.dumps([code, text.getvalue()]))`,
       "Run the same command again in a few minutes; it spends nothing more.",
     )
     // Another run has to run again: that costs money.
-    expect((await batch({}, waits("gen-2-b"), failed)).text).not.toContain(
-      "nothing more",
-    )
+    for (const runs of [
+      [waits("gen-2-b"), failed],
+      [{ ...waits("gen-2-b"), errorClass: "infra" }],
+    ])
+      expect((await batch({}, ...runs)).text).toMatch(/in a few minutes\.\n$/)
     expect(
       await batch(
         { "gen-3-c": { provider_name: "Google Vertex", is_byok: false } },

@@ -94,7 +94,7 @@ pnpm --silent --filter @ctxpipe/orgbench orgbench org mine --org OWNER --drafts 
 
 Add `--confirmed` only after the user said yes to the org, its repositories, and each Jira project and Confluence space: their text goes to the model providers. Without it, `freeze` prints them and pulls nothing.
 
-`freeze` pulls the issues, the pull requests and the wiki pages, and puts each one back to its state at T: later comments, edits, labels and merges are gone. Expect about 10 minutes for 2,000 records. GitHub can make it wait for its rate limit. If it stops, run it again: it continues.
+`freeze` pulls the GitHub issues and pull requests, and the Jira issues and Confluence pages of the projects and spaces that you named. It puts each one back to its state at T: later comments, edits, labels and merges are gone. Expect about 10 minutes for 2,000 records. GitHub can make it wait for its rate limit. If it stops, run it again: it continues.
 
 `mine` finds the issues and pull requests after T with a decision trail: three or more linked records from before T, of two kinds (issue, pull request, Jira issue, wiki page). It prints how many it found, and the expected cost.
 
