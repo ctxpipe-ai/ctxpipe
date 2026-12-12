@@ -19,6 +19,9 @@ one of those issues or a GitHub item of the store links: an issue link, a
 sub-task, a parent, an epic link, or its key in the text. The store, the
 mocks, the context repository and the fidelity replay read this one key set.
 
+`org.py` freezes the GitHub org of a user with the same rules, and its Jira
+projects and Confluence spaces of an Atlassian Cloud site (atlassian_pull.py).
+
 It writes `store/freeze.json` with the count of each drop. Then run
 store_check.py on the store.
 
@@ -43,16 +46,15 @@ SITES = {
     "confluence": "https://cwiki.apache.org/confluence",
     "mail": "https://lists.apache.org",
 }
-EPIC_LINK = "customfield_12311120"
-EPIC_NAME = "customfield_12311121"
-JIRA_KEY = re.compile(r"\bFLINK-\d+\b")
+# The changelog items of a remote link, with its id (Jira Cloud).
+REMOTE_LINKS = {"RemoteIssueLink", "RemoteWorkItemLink"}
 # The Jira fields that the store keeps. The others (for example the
 # "Development" summary of the linked pull requests, or the date of the last
 # comment) hold the state at the time of the pull, after T.
 JIRA_FIELDS = (
     "summary", "description", "environment", "issuetype", "status", "resolution", "priority", "project",
     "components", "fixVersions", "versions", "labels", "reporter", "assignee", "creator", "created",
-    "updated", "resolutiondate", "parent", "subtasks", "issuelinks", "comment", "attachment", EPIC_LINK, EPIC_NAME,
+    "updated", "resolutiondate", "parent", "subtasks", "issuelinks", "comment", "attachment",
 )
 
 
@@ -61,17 +63,25 @@ def write(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False))
 
 
+def project_of(key):
+    return key.split("-")[0]
+
+
 class Freeze:
-    def __init__(self, root, snapshot_t, jira_since=None, owner=OWNER, since=SINCE):
+    def __init__(self, root, snapshot_t, jira_since=None, owner=OWNER, since=SINCE, sites=SITES, projects=("FLINK",), spaces=("FLINK",)):
         self.owner, self.since = owner, since
+        self.sites, self.projects, self.spaces = sites, projects, spaces
+        self.cloud = sites.get("jira", "").endswith(".atlassian.net")
         self.raw = root / "raw"
         self.store = root / "store"
         self.t_text = snapshot_t
         self.t = when(snapshot_t)
         self.jira_since = jira_since
         self.drops = collections.Counter()
+        self.jira_key = re.compile(rf"\b(?:{'|'.join(projects)})-\d+\b") if projects else None
         # The Jira keys that the GitHub items of the store name.
         self.github_jira_keys = set()
+        self.pages_kept = set()
 
     def before(self, value):
         return value is not None and when(value) <= self.t
@@ -79,17 +89,26 @@ class Freeze:
     # Jira
 
     def jira(self):
+        # The epic fields have an id of their own in each site.
+        named = {f["name"]: f["id"] for f in json.loads((self.raw / "jira" / "fields.json").read_text())}
+        self.epic_link, self.epic_name = named.get("Epic Link"), named.get("Epic Name")
         issues = {}
-        for path in sorted((self.raw / "jira" / "issues").glob("*.json")):
+        paths = {path.stem: path for path in sorted((self.raw / "jira" / "issues").glob("*.json")) if project_of(path.stem) in self.projects}
+        for path in paths.values():
             issue = json.loads(path.read_text())
             if not self.before(issue["fields"]["created"]):
                 self.drops["jira: created after T"] += 1
+                continue
+            if any(item["field"] == "Key" for h in issue.get("changelog", {}).get("histories", []) if not self.before(h["created"]) for item in h["items"]):
+                # Its key and its project at T were others.
+                self.drops["jira: moved to another project after T"] += 1
                 continue
             issues[issue["key"]] = issue
         categories = {}
         # The phrase of each link type and side ("relates to", "is blocked
         # by"), to restore a link that was removed after T from its changelog text.
         self.link_phrases = {}
+        self.late_links = set()
         for issue in issues.values():
             status = issue["fields"]["status"]
             categories[status["name"]] = status.get("statusCategory")
@@ -99,17 +118,18 @@ class Freeze:
                 self.link_phrases[kind["inward"]] = (kind, "inwardIssue")
         frozen = {key: self.jira_issue(issue, categories) for key, issue in issues.items()}
         scope = self.jira_scope(frozen)
-        pulled = {path.stem for path in (self.raw / "jira" / "issues").glob("*.json")}
         # Jira numbers grow with time. An issue that the pull window does not
         # hold had no update after its start, so its state at T is the state
         # that the link shows; it was made before T when its number is at most
         # the last number made before T.
-        last_before_t = max(int(key.split("-")[1]) for key in frozen)
+        last_before_t = collections.Counter()
+        for key in frozen:
+            last_before_t[project_of(key)] = max(last_before_t[project_of(key)], int(key.split("-")[1]))
 
         def at_t(key):
             if key in frozen:
                 return "store"
-            if key not in pulled and key.startswith("FLINK-") and int(key.split("-")[1]) <= last_before_t:
+            if key not in paths and int(key.split("-")[1]) <= last_before_t[project_of(key)]:
                 return "old"
             return None
 
@@ -145,23 +165,45 @@ class Freeze:
                 else:
                     self.drops["jira: link to an issue made after T"] += 1
             fields["issuelinks"] = links
+            if self.cloud:
+                self.cloud_parent(fields, frozen, at_t)
             remote = self.raw / "jira" / "remotelinks" / f"{key}.json"
             issue["remotelinks"] = []
             for item in json.loads(remote.read_text()) if remote.exists() else []:
                 url = (item.get("object") or {}).get("url", "")
-                if url.rstrip("/") in github or url in pages:
+                if str(item.get("id")) in self.late_links:
+                    self.drops["jira: remote link made after T"] += 1
+                elif url.rstrip("/") in github or url in pages:
                     issue["remotelinks"].append({"id": item.get("id"), "object": {"url": url, "title": item["object"].get("title")}})
                 else:
                     self.drops["jira: remote link to an item not in the store"] += 1
-            write(self.store / "jira" / "issues" / "FLINK" / f"{key}.json", issue)
+            write(self.store / "jira" / "issues" / project_of(key) / f"{key}.json", issue)
         shutil.copy(self.raw / "jira" / "fields.json", self.store / "jira" / "fields.json")
-        project = json.loads((self.raw / "jira" / "project-FLINK.json").read_text())
-        # A version is in the project at T when an issue at T names it, or
-        # when it was released by T; its release state is the state at T.
-        named = {v["name"] for key, issue in frozen.items() if key in scope for field in ("fixVersions", "versions") for v in issue["fields"][field] or []}
-        project["versions"] = [self.version_at_t(v) for v in project.get("versions", []) if v["name"] in named or (v.get("released") and (v.get("releaseDate") or "9999") <= self.t_text[:10])]
-        write(self.store / "jira" / "projects" / "FLINK.json", project)
+        for name in self.projects:
+            project = json.loads((self.raw / "jira" / f"project-{name}.json").read_text())
+            # A version is in the project at T when an issue at T names it, or
+            # when it was released by T; its release state is the state at T.
+            used = {v["name"] for key, issue in frozen.items() if key in scope and project_of(key) == name for field in ("fixVersions", "versions") for v in issue["fields"][field] or []}
+            project["versions"] = [self.version_at_t(v) for v in project.get("versions", []) if v["name"] in used or (v.get("released") and (v.get("releaseDate") or "9999") <= self.t_text[:10])]
+            write(self.store / "jira" / "projects" / f"{name}.json", project)
         return len(scope)
+
+    def cloud_parent(self, fields, frozen, at_t):
+        """The parent of an issue of a Cloud site, with its state at T. Cloud keeps the epic of an issue in `parent` too.
+
+        The published store of Flink keeps the parent of a sub-task as Jira gave it, so this is not for that store.
+        """
+        parent = fields["parent"]
+        where = at_t(parent["key"]) if parent else None
+        if where == "store":
+            now = frozen[parent["key"]]
+            parent = {"id": now["id"], "key": now["key"], "fields": {name: now["fields"][name] for name in ("summary", "status", "priority", "issuetype")}}
+        elif parent and not where:
+            parent = None
+            self.drops["jira: parent made after T"] += 1
+        fields["parent"] = parent
+        if self.epic_link:
+            fields[self.epic_link] = parent["key"] if parent and not (fields["issuetype"] or {}).get("subtask") else None
 
     def jira_scope(self, frozen):
         """The keys of the store: each issue updated since jira_since, and each older issue that one of them or a GitHub item links."""
@@ -173,10 +215,10 @@ class Freeze:
             named.update(sub["key"] for sub in fields.get("subtasks") or [])
             if fields.get("parent"):
                 named.add(fields["parent"]["key"])
-            if fields.get(EPIC_LINK):
-                named.add(fields[EPIC_LINK])
+            if fields.get(self.epic_link):
+                named.add(fields[self.epic_link])
             for text in (fields.get("summary"), fields.get("description"), *(c["body"] for c in fields["comment"]["comments"])):
-                named.update(JIRA_KEY.findall(text or ""))
+                named.update(self.jira_key.findall(text or ""))
         linked = (named & frozen.keys()) - recent
         self.scope = {"updatedSince": self.jira_since, "updated": len(recent), "linked": len(linked)}
         return recent | linked
@@ -191,15 +233,21 @@ class Freeze:
 
     def jira_issue(self, issue, categories):
         """The issue at T: the changelog after T is undone, newest first."""
-        fields = {name: copy.deepcopy(issue["fields"].get(name)) for name in JIRA_FIELDS}
+        fields = {name: copy.deepcopy(issue["fields"].get(name)) for name in (*JIRA_FIELDS, self.epic_link, self.epic_name) if name}
         histories = sorted(issue.get("changelog", {}).get("histories", []), key=lambda h: when(h["created"]))
         later = [h for h in histories if not self.before(h["created"])]
         for history in reversed(later):
             for item in history["items"]:
                 self.undo(fields, item, categories)
         kept = [h for h in histories if self.before(h["created"])]
+        if self.cloud:
+            # The published store of Flink has 20 remote links that people made after T.
+            linked = lambda entries: {item["to"] for h in entries for item in h["items"] if item["field"] in REMOTE_LINKS and item.get("to")}
+            self.late_links |= linked(later) - linked(kept)
         for field in ("fixVersions", "versions"):
             fields[field] = [self.version_at_t(v) for v in fields[field] or []]
+        for field in ("components", "labels"):
+            fields[field] = fields[field] or []
         if fields["resolution"] is None:
             fields["resolutiondate"] = None
         elif not self.before(fields["resolutiondate"]):
@@ -248,13 +296,15 @@ class Freeze:
             if old_text:
                 values.append({"name": old_text})
             fields[target] = values
+        elif name in ("IssueParentAssociation", "Parent", "Epic Link") and self.cloud:
+            fields["parent"] = {"key": old_text} if old_text else None
         elif name == "Epic Link":
-            fields[EPIC_LINK] = old_text
+            fields[self.epic_link] = old_text
         elif name == "Link":
             links = fields["issuelinks"] or []
             if item.get("to"):
                 links = [l for l in links if (l.get("inwardIssue") or l.get("outwardIssue") or {}).get("key") != item["to"]]
-            match = re.fullmatch(r"This issue (.+) (\S+-\d+)", old_text or "")
+            match = re.fullmatch(r"This (?:work item|issue) (.+) (\S+-\d+)", old_text or "")
             if old and match and match.group(1) in self.link_phrases:
                 kind, side = self.link_phrases[match.group(1)]
                 links.append({"type": kind, side: {"key": old, "fields": {"summary": "", "status": None}}})
@@ -455,17 +505,19 @@ class Freeze:
             elif state["closed"]:
                 record["ctxpipe"]["closedBy"] = [n["url"] for n in node["closedByPullRequestsReferences"]["nodes"] if n["url"] in self.github_kept]
             write(self.store / "github" / self.owner / repo / f"{node['number']}.json", record)
-            self.github_jira_keys.update(JIRA_KEY.findall(json.dumps(record, ensure_ascii=False)))
+            if self.jira_key:
+                self.github_jira_keys.update(self.jira_key.findall(json.dumps(record, ensure_ascii=False)))
             count += 1
         return count
 
     # Confluence
 
     def confluence(self):
-        count = 0
-        self.pages_kept = set()
+        pages = {}
         for path in sorted((self.raw / "confluence" / "pages").glob("*.json")):
             page = json.loads(path.read_text())
+            if page["space"]["key"] not in self.spaces:
+                continue
             if not self.before(page["history"]["createdDate"]):
                 self.drops["confluence: page created after T"] += 1
                 continue
@@ -480,18 +532,23 @@ class Freeze:
                 # the page keeps its id and its web link.
                 version.update(id=page["id"], status="current", _links=page["_links"])
                 page = version
+            pages[page["id"]] = page
+        for page in pages.values():
             keep = ("id", "type", "status", "title", "space", "version", "history", "ancestors", "body", "metadata", "_links")
             page = {key: page.get(key) for key in keep}
             page["_links"] = {"webui": page["_links"]["webui"]}
             page["space"] = {"key": page["space"]["key"], "name": page["space"]["name"]}
             page["history"] = {"createdDate": page["history"]["createdDate"], "createdBy": page["history"]["createdBy"]}
+            # A parent can be a folder of Cloud, or a page that the store leaves out.
+            page["ancestors"] = [ancestor for ancestor in page["ancestors"] if ancestor["id"] in pages]
             write(self.store / "confluence" / "pages" / f"{page['id']}.json", page)
-            self.pages_kept.add(f"{SITES['confluence']}/pages/viewpage.action?pageId={page['id']}")
-            self.pages_kept.add(f"{SITES['confluence']}{page['_links']['webui']}")
-            count += 1
-        space = json.loads((self.raw / "confluence" / "space-FLINK.json").read_text())
-        write(self.store / "confluence" / "spaces" / "FLINK.json", {"key": space["key"], "name": space["name"], "homepage": {"id": space["homepage"]["id"], "title": space["homepage"]["title"]}, "description": space.get("description")})
-        return count
+            self.pages_kept.add(f"{self.sites['confluence']}/pages/viewpage.action?pageId={page['id']}")
+            self.pages_kept.add(f"{self.sites['confluence']}{page['_links']['webui']}")
+        for key in self.spaces:
+            space = json.loads((self.raw / "confluence" / f"space-{key}.json").read_text())
+            home = space.get("homepage")
+            write(self.store / "confluence" / "spaces" / f"{key}.json", {"key": space["key"], "name": space["name"], **({"homepage": {"id": home["id"], "title": home["title"]}} if home else {}), "description": space.get("description")})
+        return len(pages)
 
     # Mail
 

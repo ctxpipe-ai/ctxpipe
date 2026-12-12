@@ -49,7 +49,6 @@ import re
 import urllib.parse
 from pathlib import Path
 
-from flink_freeze import JIRA_KEY
 from flink_pull import github_nodes, is_automatic
 
 BENCH = Path(__file__).resolve().parent
@@ -61,6 +60,7 @@ T = PLAN["cutoff"]
 # The end of the window of the post-T events: the end of 2 Dec in UTC. The
 # last pull ended at 2026-12-01T14:45Z, so no pulled event is after it.
 END = "2026-12-03T00:00:00Z"
+JIRA_KEY = re.compile(r"\bFLINK-\d+\b")
 LIST = "dev@flink.apache.org"
 # A release vote or its result: each release has one, and it links no decision.
 ROUTINE = re.compile(r"\b(release candidate|\[RESULT\]\s*\[VOTE\]\s*release|\[ANNOUNCE\])", re.I)

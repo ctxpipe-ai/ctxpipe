@@ -39,11 +39,11 @@ Clone github.com/ctxpipe-ai/ctxpipe, read packages/orgbench/YOUR-ORG.md and run 
 Show me the cost estimate before you spend anything.
 ```
 
-The agent follows [YOUR-ORG.md](YOUR-ORG.md). It takes the issues and pull requests that your people wrote after a date T, makes questions of them, and runs the same benchmark on your code: ctxpipe against the GitHub MCP server. You get a report with the same method and the same charts as our results.
+The agent follows [YOUR-ORG.md](YOUR-ORG.md). It takes the issues and pull requests that your people wrote after a date T, makes questions of them, and runs the same benchmark on your code: ctxpipe against the GitHub MCP server, and an Atlassian MCP server when you use Jira or Confluence Cloud. You get a report with the same method and the same charts as our results.
 
 - It runs on your host, in Docker, on macOS or Linux. You need no ctxpipe account. Your model keys pay for it: about $15 for a trial with 9 tasks, and about $65 for 45 tasks.
 - The records and parts of the code go to the model providers. [YOUR-ORG.md](YOUR-ORG.md#2-assess-free) names them. Nothing goes to us.
-- The sources are the code, the issues and the pull requests of one GitHub org.
+- The sources are the code, the issues and the pull requests of one GitHub org, and optionally Jira projects and Confluence spaces of one Atlassian Cloud site.
 
 ## Run it
 

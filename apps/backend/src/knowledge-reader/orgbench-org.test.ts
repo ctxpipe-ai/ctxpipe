@@ -368,6 +368,21 @@ print(json.dumps([check(full), check(full[:2]), check([*full[:1], run("ctx", 2, 
     expect(JSON.parse(out)).toEqual([true, false, false, false])
   })
 
+  it("starts nothing while the runs of another org use the port of the backend", () => {
+    const script = `import socket, org
+with socket.socket() as other:
+    other.bind(("127.0.0.1", 0))
+    other.listen()
+    org.PORT = other.getsockname()[1]
+    org.main_batch(None, 1, 5)`
+    const result = spawnSync("python3", ["-c", script], {
+      cwd: RUNNER,
+      env: { PATH: process.env.PATH, HOME: home },
+      encoding: "utf8",
+    })
+    expect(result.stderr).toContain("one org runs at a time")
+  })
+
   it("fails a dry run when the server of an arm failed, or when an agent did not call its tools", () => {
     const script = `import json, org
 from pathlib import Path

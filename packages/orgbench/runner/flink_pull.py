@@ -3,8 +3,8 @@
 Each source goes to `<root>/raw/<source>/` in its own vendor shape, current
 state, with no freeze. Only the freeze step (`flink_freeze.py`) and the task
 miner read `raw/`. Each step resumes: a page or a message that is on disk is
-not fetched again. The GitHub steps take any owner: `org.py` pulls the org of
-a user with them.
+not fetched again. The GitHub steps take any owner, and the Confluence steps any
+space: `org.py` pulls the org of a user with them.
 
   python flink_pull.py --root ~/.cache/ctxpipe-bench/flink STEP
 
@@ -50,11 +50,13 @@ REPOS = [
 ]
 
 
-def get_json(url, headers=None, data=None, pace=1.0, tries=6):
-    """GET (or POST `data`) a JSON URL, with a pause before each call and a retry on 429 and 5xx."""
+def get_json(url, headers=None, data=None, pace=1.0, tries=6, authorization=None):
+    """GET (or POST `data`) a JSON URL, with a pause before each call and a retry on 429 and 5xx. A redirect does not carry `authorization`."""
     for attempt in range(tries):
         time.sleep(pace)
         request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, "Accept": "application/json", **(headers or {})})
+        if authorization:
+            request.add_unredirected_header("Authorization", authorization)
         try:
             with urllib.request.urlopen(request, timeout=120) as response:
                 return json.load(response)
@@ -144,24 +146,25 @@ def pull_jira_remote_links(raw, created_since):
         write(target, get_json(f"{JIRA}/rest/api/2/issue/{issue['key']}/remotelink"))
 
 
-def pull_confluence(raw):
-    """Each page of the FLINK space, current version, with its storage body, ancestors, history and labels."""
+def pull_confluence(raw, base=CONFLUENCE, space="FLINK", get=get_json):
+    """Each page of a space, current version, with its storage body, ancestors, history and labels."""
     out = raw / "confluence"
-    write(out / "space-FLINK.json", get_json(f"{CONFLUENCE}/rest/api/space/FLINK?expand=homepage,description.plain"))
+    write(out / f"space-{space}.json", get(f"{base}/rest/api/space/{space}?expand=homepage,description.plain"))
     start = 0
     expand = "body.storage,version,ancestors,space,history,metadata.labels"
     while True:
-        query = urllib.parse.urlencode({"spaceKey": "FLINK", "type": "page", "limit": 50, "start": start, "expand": expand})
-        page = get_json(f"{CONFLUENCE}/rest/api/content?{query}")
+        query = urllib.parse.urlencode({"spaceKey": space, "type": "page", "limit": 50, "start": start, "expand": expand})
+        page = get(f"{base}/rest/api/content?{query}")
         for item in page["results"]:
             write(out / "pages" / f"{item['id']}.json", item)
-        print(f"confluence {start + page['size']}", file=sys.stderr)
-        if page["size"] < 50:
+        start += page["size"]
+        print(f"confluence {space} {start}", file=sys.stderr)
+        # A server can give fewer pages than the limit before the end.
+        if not page["size"] or "next" not in page["_links"]:
             break
-        start += 50
 
 
-def pull_confluence_versions(raw, snapshot_t):
+def pull_confluence_versions(raw, snapshot_t, base=CONFLUENCE, get=get_json):
     """For each page edited after T and created before it, the newest version at or before T."""
     out = raw / "confluence"
     for path in sorted((out / "pages").glob("*.json")):
@@ -175,7 +178,7 @@ def pull_confluence_versions(raw, snapshot_t):
         found = None
         while number >= 1:
             query = urllib.parse.urlencode({"status": "historical", "version": number, "expand": "body.storage,version,ancestors,space,history,metadata.labels"})
-            old = get_json(f"{CONFLUENCE}/rest/api/content/{page['id']}?{query}")
+            old = get(f"{base}/rest/api/content/{page['id']}?{query}")
             if old["version"]["when"] <= snapshot_t:
                 found = old
                 break

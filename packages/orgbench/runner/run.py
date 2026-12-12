@@ -357,6 +357,7 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             # no Confluence (`store_view`, built once in `main`).
             STORE_TWIN_STORE=str(args.rovo["view"] if arm.get("rovo") else Path(twin["store"]).expanduser()),
             SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
+            **{f"STORE_TWIN_{name.upper()}_URL": f"http://localhost/{name}" if (Path(twin["store"]).expanduser() / name).is_dir() else "" for name in ("jira", "confluence")},
         )
     elif arm.get("sourceTools"):
         env.update(
