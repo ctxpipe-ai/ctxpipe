@@ -529,7 +529,14 @@ export function defineRepositoryIngestionV2Workflow(
           runId: run.id,
           shard,
           mode,
-          roots,
+          // A repository-wide step that failed in the base run reads each
+          // root again (CTX-2109).
+          roots:
+            mode === "repository" &&
+            !("full" in since) &&
+            since.repositorySkillFailed
+              ? roots.map(({ unchanged: _, ...root }) => root)
+              : roots,
           shardMaxRoots,
           bundle: scope.bundle,
           skills: scope.skills,
@@ -603,6 +610,7 @@ export function defineRepositoryIngestionV2Workflow(
               unchanged.has(r.path) ? [i] : [],
             ),
             instructionsChanged: changes.instructionsChanged,
+            repositorySkillFailed: base.partialSkills.size > 0,
           }
         })
         if ("full" in since) {

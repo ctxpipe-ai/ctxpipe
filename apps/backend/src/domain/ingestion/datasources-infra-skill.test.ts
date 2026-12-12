@@ -1060,17 +1060,21 @@ describe("datasources-infra skill in a step", () => {
     git(contextDir, "init", "-q", "-b", "main")
     let base = commit(contextDir, { "README.md": "# Context\n", ...context })
     const rootsFile = join(root, "roots.json")
-    writeFileSync(
-      rootsFile,
-      JSON.stringify({
-        roots: Object.entries(roots).map(([path, files]) => ({
-          path,
-          manifests: [],
-          evidence: [],
-          files,
-        })),
-      }),
-    )
+    /** The map; `unchanged` marks the roots of a push run that did not change. */
+    const writeRoots = (unchanged: string[] = []) =>
+      writeFileSync(
+        rootsFile,
+        JSON.stringify({
+          roots: Object.entries(roots).map(([path, files]) => ({
+            path,
+            manifests: [],
+            evidence: [],
+            files,
+            ...(unchanged.includes(path) ? { unchanged: true } : {}),
+          })),
+        }),
+      )
+    writeRoots()
     /** The step inputs at `base`: the index, step.json, and an empty output. */
     const prepare = async () => {
       await writeStepIndex({
@@ -1114,6 +1118,8 @@ describe("datasources-infra skill in a step", () => {
     const planFile = join(root, "home", "stores-plan.json")
     return {
       found: () => script("find-stores.mjs") as Found,
+      /** The next push run, where the files of these roots did not change. */
+      unchanged: (paths: string[]) => writeRoots(paths),
       /** `--gate`, which the host runs before the first page of a push run. */
       gate: () =>
         script("find-stores.mjs", "--gate") as { needsModel: boolean },
@@ -1312,6 +1318,39 @@ describe("datasources-infra skill in a step", () => {
     expect(s.found()).toMatchObject({ done: 2, waiting: 0 })
     expect(s.gate()).toEqual({ needsModel: false })
     expect(s.patch().stats).toEqual({ "gate.no_stores": 1 })
+  })
+
+  it("does not wait again for a store that the model left out, when the root did not change (CTX-2109)", async () => {
+    const s = await step(
+      {
+        "apps/api/package.json": pkg("api", {
+          dependencies: { pg: "8", ioredis: "5" },
+        }),
+      },
+      { "knowledge/services/api.md": service("api") },
+      { "apps/api": ["knowledge/services/api.md"] },
+    )
+    // The model plans PostgreSQL and leaves Redis out (SKILL.md step 3).
+    s.write({
+      items: [
+        {
+          id: "Database:postgres",
+          name: "PostgreSQL",
+          role: "primary",
+          roots: [{ root: "apps/api", predicate: "READS_FROM" }],
+        },
+      ],
+    })
+    const page = await s.validate()
+    expect(page.rejections).toEqual([])
+    await s.advance(page.tree)
+    // A run where the root changed: the Redis pair waits.
+    expect(pairs(s.found())).toEqual(["Database:redis apps/api"])
+    expect(s.gate()).toEqual({ needsModel: true })
+    // A push run where the root did not change: the model decided on it.
+    s.unchanged(["apps/api"])
+    expect(s.found()).toMatchObject({ waiting: 0 })
+    expect(s.gate()).toEqual({ needsModel: false })
   })
 
   it("refuses a plan item with no find-stores id, or with an id that the finder did not list", async () => {
@@ -1899,6 +1938,15 @@ describe("datasources-infra skill in a step", () => {
     expect(page.rejections).toEqual([])
     expect(page.cursorAt).toBe(firstAt)
     await s.advance(page.tree)
+    // The store file has the line of each root, and some claims are
+    // missing: their pairs wait and the finder lists them, also when the
+    // roots did not change (CTX-2109).
+    s.unchanged(Object.keys(roots))
+    const listed = s.found()
+    expect(listed).toMatchObject({ waiting: 41 - firstAt })
+    expect(pairs(listed)).toHaveLength(41 - firstAt)
+    expect(s.gate()).toEqual({ needsModel: true })
+    s.unchanged([])
 
     expect(s.count()).toEqual({ count: 41 })
     const second = s.write(plan)

@@ -666,19 +666,7 @@ function textOf(step, path) {
 }
 
 /**
- * The pairs of `waiting` (`storeCursor`) whose root has evidence of the id:
- * the pairs that the finder lists for the model (CTX-2109). A pair of a root
- * with no evidence of the id is never listed. It stays below the end of
- * the cursor, so that the pages of the claims of a shared library go on, but
- * it gives the model no work.
- */
-export function evidenceWaiting(waiting, candidates) {
-  const byId = new Map(candidates.map((c) => [c.id, c]))
-  return waiting.filter((w) => byId.get(w.id)?.roots.has(w.root))
-}
-
-/**
- * The cursor of the step (CTX-1487): `{ at, of, waiting }`. The inputs are
+ * The cursor of the step (CTX-1487): `{ at, waiting }`. The inputs are
  * the pairs of an id of `candidates` and a root of `rootPaths`. A pair that
  * no root uses is never done, so `at` stays below `of`, and the pages end
  * when the model stops saying `more`. A store file serves a pair
@@ -701,7 +689,16 @@ export function evidenceWaiting(waiting, candidates) {
  *   it (a claim that a person or an earlier run wrote).
  * The test reads the tree, and a page only adds to it, so a pair that is
  * done stays done. On a re-ingestion, a store that a root claims already is
- * done on the first page. `waiting` lists the pairs that are not done.
+ * done on the first page.
+ *
+ * `waiting` lists the pairs that give the model work (CTX-2109): a pair
+ * that is not done and expects a file (the tree has its root line, so its
+ * claim is missing), or a pair of a root with evidence of the id. A root in
+ * `unchanged` (its files did not change since the base of a push run) gives
+ * no work for its evidence: the model decided on it in an earlier run, also
+ * when it planned no store for it. The other pairs stay below the end of the
+ * cursor, so that the pages of the claims of a shared library go on, but the
+ * finder does not list them.
  */
 export function storeCursor({
   step,
@@ -711,6 +708,7 @@ export function storeCursor({
   candidates,
   rootPaths,
   planned = [],
+  unchanged = new Set(),
 }) {
   // Each store file once: its kind, the types of its lines of an id, and
   // its lines.
@@ -782,8 +780,12 @@ export function storeCursor({
             )
           : marked.some((f) => serves(f, candidate, codeRoot))
       if (done) at++
-      else waiting.push({ id: candidate.id, root: codeRoot })
+      else if (
+        expected.size > 0 ||
+        (candidate.roots.has(codeRoot) && !unchanged.has(codeRoot))
+      )
+        waiting.push({ id: candidate.id, root: codeRoot })
     }
   }
-  return { at, of: candidates.length * rootPaths.length, waiting }
+  return { at, waiting }
 }

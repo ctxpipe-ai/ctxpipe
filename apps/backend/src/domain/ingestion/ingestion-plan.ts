@@ -303,7 +303,7 @@ export function parseSkillStepName(
  * (`withExistingRootFiles`).
  */
 export function ingestRootMap(
-  roots: readonly DiscoveredRoot[],
+  roots: ReadonlyArray<DiscoveredRoot & { unchanged?: true }>,
   stepFiles: ReadonlyArray<{ step: string; paths: string[] }>,
 ): IngestRootMap {
   const files = new Map(
@@ -320,6 +320,7 @@ export function ingestRootMap(
       manifests: r.manifests,
       evidence: r.evidence,
       files: [...(files.get(skillStepRootKey(r.path)) ?? [])].sort(),
+      ...(r.unchanged ? { unchanged: true as const } : {}),
     })),
   }
 }
