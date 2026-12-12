@@ -33,6 +33,8 @@ type StartInput = {
   repositoryId: string
   sha: string
   triggerRunId: string
+  /** The manual re-index: a full run (CTX-1801). */
+  fullReingest?: boolean
 }
 
 /**
@@ -119,6 +121,7 @@ async function startIngestionV2Run(
       source,
       sha: input.sha,
       authorTime: new Date().toISOString(),
+      ...(input.fullReingest ? { fullReingest: true } : {}),
     } satisfies IngestionV2Input,
     {
       idempotencyKey: `ingestion-v2-${options.shadow ? "shadow" : "publish"}:${input.triggerRunId}`,

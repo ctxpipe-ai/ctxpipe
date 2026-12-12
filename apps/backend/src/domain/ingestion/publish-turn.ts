@@ -26,7 +26,10 @@ type PublishTurnCheck =
  * gives its run id. The run then ends before it calls a model. Both push
  * runs target each Workspace of the source, and the newer commit includes
  * the older one. A re-ingestion run names its Workspace in `destinations`,
- * so it is never replaced. A newer run that ended does not replace a run.
+ * so it is never replaced. A full run (the manual re-index, `fullReingest`)
+ * is never replaced either: a push run skips the inputs that are done, so it
+ * does not do the work of a full run (CTX-1801). A newer run that ended
+ * does not replace a run.
  */
 export async function ingestPublishTurn(input: {
   orgId: string
@@ -51,6 +54,7 @@ export async function ingestPublishTurn(input: {
       select other.id ${otherRuns}
         and other.input->'destinations' is null
         and (other.created_at, other.id) > (me.created_at, me.id)
+        and coalesce(me.input->>'fullReingest', 'false') <> 'true'
       order by other.created_at desc, other.id desc
       limit 1
     `)

@@ -17,7 +17,9 @@ const UNLINKED_PATH = "sources/github/acme/billing.md"
 const OTHER_PATH = "sources/github/acme/ledger.md"
 const WORKSPACE = "https://github.com/acme/context"
 const OBSERVED = "2026-10-15T00:00:00.000Z"
-const HUMAN =
+// The markers of the old human sections (removed by CTX-2103). They are
+// plain text now: the retraction gives them no special treatment.
+const OLD_MARKERS =
   "<!-- ctxpipe:human -->\nA note that a human wrote.\n<!-- /ctxpipe:human -->\n"
 
 const dirs: string[] = []
@@ -165,7 +167,7 @@ describe("planUnlinkRetraction", () => {
           claims: [legacyOpen, legacyClosed, otherClaim],
           ...host([OTHER_PATH]),
         },
-        `# Ledger\n\nText.\n\n${HUMAN}`,
+        `# Ledger\n\nText.\n\n${OLD_MARKERS}`,
       ),
     })
     const result = await plan(pack)
@@ -179,7 +181,9 @@ describe("planUnlinkRetraction", () => {
       otherClaim,
     ])
     expect(front.sources).toEqual([OTHER_PATH])
-    expect(file?.content.endsWith(`# Ledger\n\nText.\n\n${HUMAN}`)).toBe(true)
+    expect(file?.content.endsWith(`# Ledger\n\nText.\n\n${OLD_MARKERS}`)).toBe(
+      true,
+    )
   })
 
   it("removes only the evidence and notes of the repository from a shared area file", async () => {
@@ -197,14 +201,14 @@ describe("planUnlinkRetraction", () => {
       `- \`${UNLINKED_PATH}\`: Billing runs tests in CI.\n- \`${OTHER_PATH}\`: Ledger runs tests locally.\n`,
     )
     const pack = await workspace({
-      "knowledge/instructions/unit-testing.md": `${doc(
+      "knowledge/instructions/unit-testing.md": doc(
         {
           kind: "InstructionUnit",
           name: "Unit testing",
           ...host([UNLINKED_PATH, OTHER_PATH]),
         },
         before,
-      )}\n${HUMAN}`,
+      ),
     })
     const result = await plan(pack)
     expect(result.deletePaths).toEqual([])
@@ -216,39 +220,26 @@ describe("planUnlinkRetraction", () => {
     expect(file?.content).not.toContain(UNLINKED_PATH)
     expect(file?.content).not.toContain("Name tests after the behavior")
     expect(file?.content).toContain("Ledger runs tests locally")
-    expect(file?.content.endsWith(`\n${HUMAN}`)).toBe(true)
   })
 
-  it("gives a file that it owns alone, but with a human section, to the humans", async () => {
-    const own = {
-      to: "../libraries/zod.md",
-      predicate: "USES",
-      evidence: { path: "src/index.ts", kind: "script" },
-      confidence: 0.7,
-    }
-    const body = `# Billing\n\nExtracted text.\n\n${HUMAN}`
+  it("deletes a file that it owns alone, also when the file still holds the old markers", async () => {
     const pack = await workspace({
       "knowledge/services/billing.md": doc(
         {
           kind: "Service",
           name: "Billing",
-          claims: [own, legacyOpen, legacyClosed],
+          claims: [legacyOpen, legacyClosed],
           ...host([UNLINKED_PATH]),
           root: ".",
         },
-        body,
+        `# Billing\n\nExtracted text.\n\n${OLD_MARKERS}`,
       ),
     })
-    const result = await plan(pack)
-    expect(result.deletePaths).toEqual([])
-    const [file] = result.files
-    const front = parse(file?.content.split("---\n")[1] ?? "")
-    expect(front).toEqual({
-      kind: "Service",
-      name: "Billing",
-      claims: [{ ...legacyOpen, valid_to: OBSERVED }, legacyClosed],
+    expect(await plan(pack)).toEqual({
+      files: [],
+      deletePaths: ["knowledge/services/billing.md"],
+      skipped: [],
     })
-    expect(file?.content.endsWith(body)).toBe(true)
   })
 
   it("retracts an old pipeline file of the repository that is not migrated yet, as the migration would give it to the repository", async () => {
@@ -266,7 +257,7 @@ describe("planUnlinkRetraction", () => {
       source: `${UNLINKED}.git#package.json`,
       valid_from: "2025-01-01T00:00:00.000Z",
     }
-    const body = `# Billing\n\nOld text.\n\n${HUMAN}`
+    const body = `# Billing\n\nOld text.\n\n${OLD_MARKERS}`
     const pack = await workspace({
       "knowledge/services/billing.md": doc(
         old(`${UNLINKED}.git#src/index.ts`),
@@ -284,25 +275,12 @@ describe("planUnlinkRetraction", () => {
       "knowledge/services/local.md": doc(old("src/index.ts"), "# Local\n"),
     })
     const result = await plan(pack)
-    expect(result.deletePaths).toEqual(["knowledge/services/billing.md"])
-    expect(result.files.map((file) => file.path)).toEqual([
+    // Both files of the repository go, also the one with the old markers.
+    expect(result.deletePaths).toEqual([
       "knowledge/services/billing-notes.md",
+      "knowledge/services/billing.md",
     ])
-    const content = result.files[0]?.content ?? ""
-    const front = parse(content.split("---\n")[1] ?? "")
-    // The file goes to the humans; its old claim closes and stays as history.
-    expect(front.generated_by).toBeUndefined()
-    expect(front.sources).toBeUndefined()
-    expect(front.source).toBeUndefined()
-    expect(front.claims).toEqual([
-      {
-        confidence: 0.6,
-        ...oldOpen,
-        evidence: { kind: "legacy" },
-        valid_to: OBSERVED,
-      },
-    ])
-    expect(content.endsWith(body)).toBe(true)
+    expect(result.files).toEqual([])
   })
 
   it("leaves an old pipeline file outside the allowed knowledge folders unchanged, and lists it", async () => {
@@ -333,58 +311,10 @@ describe("planUnlinkRetraction", () => {
     })
   })
 
-  it("removes the evidence of the repository also after a human section in the middle of a shared area file", async () => {
-    const human =
-      "<!-- ctxpipe:human -->\nRun the slow tests at night.\n<!-- /ctxpipe:human -->"
-    const body = area(
-      [
-        "- Use vitest.",
-        "  - topic: `runner` = `vitest` (core)",
-        `  - source \`${UNLINKED_PATH}\`, documented: \`README.md\``,
-        `  - source \`${OTHER_PATH}\`, documented: \`docs/testing.md\``,
-        human,
-        "- Name tests after the behavior.",
-        "  - topic: `naming` = `behavior`",
-        `  - source \`${UNLINKED_PATH}\`, documented: \`CONTRIBUTING.md\``,
-        "- Keep tests fast.",
-        "  - topic: `speed` = `fast`",
-        `  - source \`${UNLINKED_PATH}\`, documented: \`docs/speed.md\``,
-        `  - source \`${OTHER_PATH}\`, documented: \`docs/speed.md\``,
-        "",
-      ].join("\n"),
-      `- \`${UNLINKED_PATH}\`: Billing runs tests in CI.\n- \`${OTHER_PATH}\`: Ledger runs tests locally.\n`,
-    )
+  it("leaves a shared area file that still holds the old markers unchanged, and lists it", async () => {
+    const path = "knowledge/instructions/unit-testing.md"
     const pack = await workspace({
-      "knowledge/instructions/unit-testing.md": doc(
-        {
-          kind: "InstructionUnit",
-          name: "Unit testing",
-          ...host([UNLINKED_PATH, OTHER_PATH]),
-        },
-        body,
-      ),
-    })
-    const result = await plan(pack)
-    const [file] = result.files
-    const content = file?.content ?? ""
-    expect(parse(content.split("---\n")[1] ?? "").sources).toEqual([OTHER_PATH])
-    // No evidence line or note of the repository stays, before or after the
-    // human section, and the human section stays in its place.
-    expect(content).not.toContain(UNLINKED_PATH)
-    expect(content).not.toContain("Name tests after the behavior")
-    expect(content).toContain(
-      `  - source \`${OTHER_PATH}\`, documented: \`docs/testing.md\`\n${human}\n- Keep tests fast.`,
-    )
-    expect(content).toContain(
-      `source \`${OTHER_PATH}\`, documented: \`docs/speed.md\``,
-    )
-  })
-
-  it("refuses a retraction that would move a human section out of a rule that goes", async () => {
-    const human =
-      "<!-- ctxpipe:human -->\nOnly on main.\n<!-- /ctxpipe:human -->"
-    const pack = await workspace({
-      "knowledge/instructions/unit-testing.md": doc(
+      [path]: `${doc(
         {
           kind: "InstructionUnit",
           name: "Unit testing",
@@ -394,20 +324,26 @@ describe("planUnlinkRetraction", () => {
           [
             "- Use vitest.",
             "  - topic: `runner` = `vitest` (core)",
+            `  - source \`${UNLINKED_PATH}\`, documented: \`README.md\``,
             `  - source \`${OTHER_PATH}\`, documented: \`docs/testing.md\``,
-            "- Name tests after the behavior.",
-            human,
-            "  - topic: `naming` = `behavior`",
-            `  - source \`${UNLINKED_PATH}\`, documented: \`CONTRIBUTING.md\``,
             "",
           ].join("\n"),
           `- \`${OTHER_PATH}\`: Ledger runs tests locally.\n`,
         ),
-      ),
+      )}\n${OLD_MARKERS}`,
     })
-    await expect(plan(pack)).rejects.toThrow(
-      /unit-testing\.md (would move|has a form)/,
-    )
+    expect(await plan(pack)).toEqual({
+      files: [],
+      deletePaths: [],
+      skipped: [
+        {
+          path,
+          reason: expect.stringContaining(
+            "The area file has a form that the host does not read",
+          ),
+        },
+      ],
+    })
   })
 
   it("changes nothing when the repository owns no file and has no open claim", async () => {

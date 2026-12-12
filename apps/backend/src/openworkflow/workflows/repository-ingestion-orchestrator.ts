@@ -90,6 +90,7 @@ export const repositoryIngestionOrchestrator = defineWorkflow(
             repositoryId: input.repositoryId,
             sha: result.targetHash,
             triggerRunId: run.id,
+            ...(input.fullReingest ? { fullReingest: true } : {}),
           }).catch((error: unknown) => {
             getLogger().warn("repository-ingestion-orchestrator.shadow", {
               step: "start-ingestion-v2-shadow",
@@ -112,6 +113,7 @@ export const repositoryIngestionOrchestrator = defineWorkflow(
             repositoryId: input.repositoryId,
             sha: result.targetHash,
             triggerRunId: run.id,
+            ...(input.fullReingest ? { fullReingest: true } : {}),
           }).catch((error: unknown) => {
             getLogger().warn("repository-ingestion-orchestrator.publish", {
               step: "start-ingestion-v2-publish",

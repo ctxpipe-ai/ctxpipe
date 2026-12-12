@@ -8,22 +8,27 @@ import {
   runIngestFetch,
   runIngestShardStep,
 } from "./ingest-shard-ops.js"
+import { plannedIngestSkills, runsGate } from "./ingestion-plan.js"
 
 /*
- * The scan gate of a model step (CTX-1083). The host runs the `dependencies`
- * scan first, and runs the model only when the scan says that a claim is
- * possible. The sandbox is the environment here: a root command that records
- * what the host runs and answers the scan with a chosen result.
+ * The gate of a model step (CTX-1083, CTX-1801). The host runs the gate
+ * script of the skill first, and runs the model only when the gate says that
+ * an input waits. The sandbox is the environment here: a root command that
+ * records what the host runs and answers the gate with a chosen result.
  */
 
-function sandbox(scan: { exitCode: number; stdout: string }) {
+function sandbox(gate: { exitCode: number; stdout: string }) {
   const commands: string[] = []
   const root: RootExec = async (script) => {
     commands.push(script)
-    const isScan = script.includes("dependencies/scripts/scan.mjs")
+    const isGate = script.includes(" --gate")
     return {
-      exitCode: isScan ? scan.exitCode : 0,
-      stdout: isScan ? scan.stdout : "",
+      exitCode: isGate ? gate.exitCode : 0,
+      stdout: isGate
+        ? gate.stdout
+        : script.includes(" --count")
+          ? '{"count":1}\n'
+          : "",
       stderr: "",
     }
   }
@@ -42,8 +47,21 @@ const step = (skill: string) => ({
   rootMap: { roots: [] },
   signal: AbortSignal.timeout(30_000),
 })
+/** A step of `skill` as the plan gives it to a push run (`runsGate`). */
+function plannedStep(skill: string) {
+  const plan = [
+    ...plannedIngestSkills([skill], "root"),
+    ...plannedIngestSkills([skill], "repository"),
+  ][0]
+  if (!plan) throw new Error(`The plan has no skill ${skill}`)
+  return {
+    ...step(skill),
+    ...(plan.cursor ? { cursor: { ...plan.cursor, at: 0 } } : {}),
+    ...(runsGate(plan, false) ? { gate: true as const } : {}),
+  }
+}
 const input = (skill: string) => ({
-  step: step(skill),
+  step: plannedStep(skill),
   agentEnv: {},
   remote: "/remote.git",
   sourceUrl: "https://github.com/example-org/shop",
@@ -51,14 +69,17 @@ const input = (skill: string) => ({
   model: "ctxpipe/test-model",
 })
 
-describe("the scan gate of the dependencies step", () => {
+describe("the gate of a model step", () => {
   it("runs no model when the scan says that no claim is possible, and finishes the step", async () => {
     const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
     const result = await runIngestShardStep(s.root, input("dependencies"))
     expect(s.ran("--gate")).toBe(true)
     expect(s.ran("opencode")).toBe(false)
     expect(s.ran("ctxpipe-finish")).toBe(true)
-    expect(result).toEqual({ usage: { inputTokens: 0, outputTokens: 0 } })
+    expect(result).toEqual({
+      usage: { inputTokens: 0, outputTokens: 0 },
+      inputs: 1,
+    })
   })
 
   it("runs the model when the scan finds work", async () => {
@@ -79,10 +100,37 @@ describe("the scan gate of the dependencies step", () => {
     }
   })
 
-  it("does not scan for another skill", async () => {
+  it("runs the finder of the plan with --gate: the apis finder in a push run (CTX-1801)", async () => {
     const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
-    await runIngestShardStep(s.root, input("apis"))
+    const result = await runIngestShardStep(s.root, input("apis"))
+    expect(s.ran("apis/scripts/find-apis.mjs") && s.ran("--gate")).toBe(true)
     expect(s.ran("scan.mjs")).toBe(false)
+    expect(s.ran("opencode")).toBe(false)
+    expect(result).toEqual({
+      usage: { inputTokens: 0, outputTokens: 0 },
+      inputs: 1,
+    })
+  })
+
+  it("runs the model with no gate in a full run, for a gate that skips the inputs that are done", async () => {
+    const [apis] = plannedIngestSkills(["apis"], "root")
+    const [dependencies] = plannedIngestSkills(["dependencies"], "root")
+    if (!apis || !dependencies) throw new Error("The plan has no apis")
+    expect(runsGate(apis, true)).toBe(false)
+    expect(runsGate(apis, false)).toBe(true)
+    // With no candidate, the dependencies model has no work in any run.
+    expect(runsGate(dependencies, true)).toBe(true)
+    const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
+    const { gate: _gate, ...full } = plannedStep("apis")
+    await runIngestShardStep(s.root, { ...input("apis"), step: full })
+    expect(s.ran("--gate")).toBe(false)
+    expect(s.ran("opencode")).toBe(true)
+  })
+
+  it("runs no gate for a skill whose plan names none", async () => {
+    const s = sandbox({ exitCode: 0, stdout: '{"needsModel":false}\n' })
+    await runIngestShardStep(s.root, input("decisions"))
+    expect(s.ran("--gate")).toBe(false)
     expect(s.ran("opencode")).toBe(true)
   })
 })
