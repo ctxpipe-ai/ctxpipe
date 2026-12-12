@@ -666,6 +666,18 @@ function textOf(step, path) {
 }
 
 /**
+ * The pairs of `waiting` (`storeCursor`) whose root has evidence of the id:
+ * the pairs that the finder lists for the model (CTX-2109). A pair of a root
+ * with no evidence of the id is never listed. It stays below the end of
+ * the cursor, so that the pages of the claims of a shared library go on, but
+ * it gives the model no work.
+ */
+export function evidenceWaiting(waiting, candidates) {
+  const byId = new Map(candidates.map((c) => [c.id, c]))
+  return waiting.filter((w) => byId.get(w.id)?.roots.has(w.root))
+}
+
+/**
  * The cursor of the step (CTX-1487): `{ at, of, waiting }`. The inputs are
  * the pairs of an id of `candidates` and a root of `rootPaths`. A pair that
  * no root uses is never done, so `at` stays below `of`, and the pages end

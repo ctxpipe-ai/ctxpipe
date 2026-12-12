@@ -1114,6 +1114,9 @@ describe("datasources-infra skill in a step", () => {
     const planFile = join(root, "home", "stores-plan.json")
     return {
       found: () => script("find-stores.mjs") as Found,
+      /** `--gate`, which the host runs before the first page of a push run. */
+      gate: () =>
+        script("find-stores.mjs", "--gate") as { needsModel: boolean },
       count: () => script("find-stores.mjs", "--count") as { count: number },
       /** The `cursor.at` that the last writer run wrote in patch.json. */
       at: () =>
@@ -1133,6 +1136,7 @@ describe("datasources-infra skill in a step", () => {
           ops: Array<{ op: string; path: string }>
           more?: boolean
           cursor?: { at: number }
+          stats?: Record<string, number>
         },
       validate: () =>
         validatePatchStep({
@@ -1247,6 +1251,67 @@ describe("datasources-infra skill in a step", () => {
     )
     for (const path of s.files(result.tree, "knowledge/"))
       expect(s.show(result.tree, path)).not.toMatch(/secretpassword|s3cr3tpass/)
+  })
+
+  it("starts the model only while a store or a root with store evidence waits: a run with no new store and no new root starts none (CTX-2109)", async () => {
+    const s = await step(
+      {
+        "libs/db/package.json": pkg("db", { dependencies: { pg: "8" } }),
+        "apps/api/package.json": pkg("api", { dependencies: { ioredis: "5" } }),
+        "apps/web/package.json": pkg("web"),
+      },
+      {
+        "knowledge/services/api.md": service("api"),
+        "knowledge/services/web.md": service("web"),
+      },
+      {
+        "libs/db": [],
+        "apps/api": ["knowledge/services/api.md"],
+        "apps/web": ["knowledge/services/web.md"],
+      },
+    )
+    // Two ids and three roots: six inputs of the cursor. Only the two pairs
+    // of a root with evidence wait; apps/web uses no store.
+    expect(s.count()).toEqual({ count: 6 })
+    expect(s.found()).toMatchObject({ done: 0, waiting: 2 })
+    expect(s.gate()).toEqual({ needsModel: true })
+
+    s.write({
+      items: [
+        {
+          id: "Database:postgres",
+          name: "PostgreSQL",
+          role: "primary",
+          roots: [{ root: "libs/db", predicate: "DEPENDS_ON" }],
+        },
+      ],
+    })
+    const first = await s.validate()
+    expect(first.rejections).toEqual([])
+    await s.advance(first.tree)
+    // Redis is a new store: its pair waits, so the model starts.
+    expect(s.found()).toMatchObject({ waiting: 1 })
+    expect(pairs(s.found())).toEqual(["Database:redis apps/api"])
+    expect(s.gate()).toEqual({ needsModel: true })
+
+    s.write({
+      items: [
+        {
+          id: "Database:redis",
+          name: "Redis",
+          role: "cache",
+          roots: [{ root: "apps/api", predicate: "READS_FROM" }],
+        },
+      ],
+    })
+    const second = await s.validate()
+    expect(second.rejections).toEqual([])
+    await s.advance(second.tree)
+    // The next run: no store and no root waits, so no model starts. The
+    // cursor still counts the pairs of the roots that use no store.
+    expect(s.found()).toMatchObject({ done: 2, waiting: 0 })
+    expect(s.gate()).toEqual({ needsModel: false })
+    expect(s.patch().stats).toEqual({ "gate.no_stores": 1 })
   })
 
   it("refuses a plan item with no find-stores id, or with an id that the finder did not list", async () => {
@@ -1505,7 +1570,9 @@ describe("datasources-infra skill in a step", () => {
     const s = await step(files, {}, roots)
     const first = s.found()
     expect(JSON.stringify(first).length).toBeLessThanOrEqual(130 * 1024)
-    expect(first).toMatchObject({ done: 0, waiting: 600, more: true })
+    // 300 PostgreSQL pairs and 150 Docker pairs wait. A root with no Docker
+    // file does not wait for Docker (CTX-2109).
+    expect(first).toMatchObject({ done: 0, waiting: 450, more: true })
     expect(pairs(first).length).toBeLessThan(450)
     expect(s.count()).toEqual({ count: 600 })
 
@@ -1526,7 +1593,7 @@ describe("datasources-infra skill in a step", () => {
     })
     expect(s.at()).toBe(300)
     const next = s.found()
-    expect(next).toMatchObject({ done: 300, waiting: 300, more: false })
+    expect(next).toMatchObject({ done: 300, waiting: 150, more: false })
     expect(new Set(pairs(next).map((p) => p.split(" ")[0]))).toEqual(
       new Set(["Infrastructure:docker"]),
     )
@@ -1918,12 +1985,9 @@ describe("datasources-infra skill in a step", () => {
       const second = s.write(plan)
       expect(second.more).toBe(false)
       expect(s.at()).toBe(40)
-      // Each root has its store: the other pairs are no use of a store.
-      expect(s.found()).toMatchObject({
-        done: 40,
-        waiting: of - 40,
-        more: false,
-      })
+      // Each root has its store. The other pairs are no use of a store, so
+      // they do not wait (CTX-2109); the cursor still counts them.
+      expect(s.found()).toMatchObject({ done: 40, waiting: 0, more: false })
       const last = await s.validate()
       expect(last.rejections).toEqual([])
       expect(last.cursorAt).toBe(40)

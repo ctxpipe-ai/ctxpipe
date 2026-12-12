@@ -5,26 +5,34 @@
 // script refuses --path.
 //
 // node find-stores.mjs --source /ctxpipe/source/<handle> --source-url <url> --source-path <path> \
-//   --roots <root-to-file map> [--root /ctxpipe] [--count]
+//   --roots <root-to-file map> [--root /ctxpipe] [--count | --gate]
 //
 // With --count, it prints only `{"count": <n>}`: the number of pairs of each id
 // and each root (the inputs of the cursor), always of the full list. The host
 // runs it before each page and takes the count as the length of the cursor
 // (CTX-1487).
 //
+// With --gate, the host runs it before the model of the first page of a push
+// run (CTX-2109). It prints `needsModel`: false when no pair of a root with
+// evidence of the id waits (`evidenceWaiting`): no store and no root is new.
+// Then it writes the count `gate.no_stores` to patch.json, and the host runs
+// no model.
+//
 // Else, like the other finders, it lists only the entries that wait: an
 // entry whose pair of an id and a root is done in the tree of the active step
 // (`storeCursor`) is not in the list.
-// `done` and `waiting` count the pairs. The list ends at the size limit of
+// `done` counts the pairs that are done, and `waiting` the pairs of a root
+// with evidence of the id that wait (`evidenceWaiting`). The list ends at the size limit of
 // `outputBudget`; then `more` is true. The model writes the plan in parts,
 // and the script prints the next entries when it runs again. An entry shows at most 8
 // evidence entries; `evidenceTotal` gives the full count, and write-stores.mjs
 // reads all of them.
 
 import { scriptStep, stepArgs } from "../../bin/knowledge-lib.mjs"
-import { outputBudget } from "../../bin/stage-lib.mjs"
+import { outputBudget, writePatch } from "../../bin/stage-lib.mjs"
 import {
   cursorLength,
+  evidenceWaiting,
   findStores,
   rootPathsOf,
   storeCandidates,
@@ -54,7 +62,19 @@ else {
     candidates,
     rootPaths: rootPathsOf(result),
   })
-  const waits = new Set(cursor.waiting.map((w) => `${w.id} ${w.root}`))
+  const waiting = evidenceWaiting(cursor.waiting, candidates)
+  if (process.argv.includes("--gate")) {
+    if (!waiting.length) writePatch(step, { stats: { "gate.no_stores": 1 } })
+    print({ needsModel: waiting.length > 0 })
+  } else listWaiting(result, waiting, cursor.at)
+}
+
+/**
+ * Print the entries of the pairs that wait, up to the output budget, with
+ * the count of the pairs that are done.
+ */
+function listWaiting(result, waiting, done) {
+  const waits = new Set(waiting.map((w) => `${w.id} ${w.root}`))
   const budget = outputBudget()
   const entries = new Map()
   const emptyEntry = (root) => ({
@@ -84,8 +104,8 @@ else {
     }
   const skipped = result.skipped.filter((skip) => budget.take(skip))
   print({
-    done: cursor.at,
-    waiting: cursor.of - cursor.at,
+    done,
+    waiting: waiting.length,
     more: budget.more(),
     roots: result.roots
       .map((r) => entries.get(r.root))
