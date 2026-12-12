@@ -240,11 +240,11 @@ describe("recordTaskStart", () => {
 
   it("gives the run span the start time and the pull time, and warm when the image was on the instance", () => {
     const { start, attributes } = recordUnderRun(starts.warm)
-    expect(start).toEqual({ startMs: 27_037, pullMs: 170, start: "warm" })
+    expect(start).toEqual({ startMs: 27_037, pullMs: 170, startKind: "warm" })
     expect(attributes).toEqual({
       "index.sandbox.start_ms": 27_037,
       "index.sandbox.pull_ms": 170,
-      "index.sandbox.start": "warm",
+      "index.sandbox.start_kind": "warm",
     })
   })
 
@@ -254,13 +254,13 @@ describe("recordTaskStart", () => {
     expect(recordUnderRun(starts.newInstance).start).toEqual({
       startMs: 126_139,
       pullMs: 50_076,
-      start: "cold",
+      startKind: "cold",
     })
     exporter.reset()
     expect(recordUnderRun(starts.firstPull).start).toEqual({
       startMs: 98_741,
       pullMs: 41_842,
-      start: "cold",
+      startKind: "cold",
     })
   })
 

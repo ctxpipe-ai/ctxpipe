@@ -14,17 +14,17 @@ import { SKIP_REASONS } from "../indexing/scipIndexers.js"
 import type { IndexRunReport } from "./contract.js"
 
 /** The start of the task of a run: see `recordTaskStart`. */
-export type TaskStart = {
+type TaskStart = {
   startMs: number
   pullMs: number
-  start: "warm" | "cold"
+  startKind: "warm" | "cold"
 }
 
 /**
  * Records the start of the task of a run on the active span (the span of the
  * run), from the task times of the last DescribeTasks answer: `start_ms` from
  * the creation of the task to the start of the runner, and `pull_ms` of the
- * image. The start is `warm` when the pull took less than 5 s: the image was
+ * image. The start kind is `warm` when the pull took less than 5 s: the image was
  * already on the instance. On Managed Instances (2026-12-11), a pull took
  * 0.2 s on a warm instance, 42 s for a first pull of the image, and 50 s on a
  * new instance. Limit: DescribeTasks names no new instance, and the broker
@@ -41,16 +41,16 @@ export function recordTaskStart(
   const { createdAt, pullStartedAt, pullStoppedAt, startedAt } = task
   if (!createdAt || !pullStartedAt || !pullStoppedAt || !startedAt)
     return undefined
-  const pullMs = Math.round(pullStoppedAt.getTime() - pullStartedAt.getTime())
+  const pullMs = pullStoppedAt.getTime() - pullStartedAt.getTime()
   const start: TaskStart = {
-    startMs: Math.round(startedAt.getTime() - createdAt.getTime()),
+    startMs: startedAt.getTime() - createdAt.getTime(),
     pullMs,
-    start: pullMs < 5000 ? "warm" : "cold",
+    startKind: pullMs < 5000 ? "warm" : "cold",
   }
   trace.getActiveSpan()?.setAttributes({
     "index.sandbox.start_ms": start.startMs,
     "index.sandbox.pull_ms": start.pullMs,
-    "index.sandbox.start": start.start,
+    "index.sandbox.start_kind": start.startKind,
   })
   return start
 }

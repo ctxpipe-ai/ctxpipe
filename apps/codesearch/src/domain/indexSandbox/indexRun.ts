@@ -277,6 +277,8 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
       stopped = task?.lastStatus === "STOPPED"
       if (task && stopped) break
       if (Date.now() >= deadline.getTime()) {
+        // A runner that started keeps the start of its task on the span.
+        if (task) recordTaskStart(task)
         await stopTask(target, taskArn, pollMs, runId, "deadline")
         stopped = true
         log.info({ step: "codesearch.index.sandbox.timeout", runId })

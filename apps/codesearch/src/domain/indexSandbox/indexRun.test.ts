@@ -61,7 +61,8 @@ import {
  * same RunTask body as the broker), then sanitized: each id, account,
  * address and name is a placeholder (`recordings/ecs/`, the wire JSON). The
  * exit codes 3 and 4 (2026-12-11) and the stop at the deadline are recorded
- * too. The failure states that a healthy task cannot show are marked where
+ * too, and two exits with 0 on Managed Instances with ISOLATED_SANDBOX
+ * (2026-12-11), for the start of a task. The failure states that a healthy task cannot show are marked where
  * they are made.
  */
 
@@ -103,7 +104,8 @@ type TaskState =
   | "provisioning"
   | "running"
   | "exit0"
-  | "exit0Cold"
+  | "exit0WarmInstance"
+  | "exit0NewInstance"
   | "exit3"
   | "exit1"
   | "exit4"
@@ -297,17 +299,11 @@ beforeAll(async () => {
     // hour from now, after the deadline of each run of these tests.
     exitLate: late(exit0),
     exit4Late: late(exit4),
-    // Made by hand: the recorded exit 0 with the task times of a real start
-    // on a new m8g.xlarge (Managed Instances, the self-host sandbox account,
-    // 2026-12-11): 126.1 s from the task to the runner, 50.1 s of image pull.
-    exit0Cold: withTaskTimes(exit0, {
-      createdAt: 1796983015.342,
-      pullStartedAt: 1796983042.941,
-      pullStoppedAt: 1796983093.017,
-      startedAt: 1796983141.481,
-      executionStoppedAt: 1796983141.607,
-      stoppedAt: 1796983167.423,
-    }),
+    // Recorded on Managed Instances with ISOLATED_SANDBOX (2026-12-11, the
+    // codesearch image): a start on an instance that had the image, and a
+    // start on a new instance.
+    exit0WarmInstance: await recording("describetasks-exit0-warm-instance"),
+    exit0NewInstance: await recording("describetasks-exit0-new-instance"),
   }
 })
 
@@ -318,19 +314,6 @@ function late(answer: Recorded): Recorded {
       `"$1":${Date.now() / 1000 + 3600}`,
     ),
   ) as Recorded
-}
-
-function withTaskTimes(
-  answer: Recorded,
-  times: Record<string, number>,
-): Recorded {
-  let json = JSON.stringify(answer)
-  for (const [name, value] of Object.entries(times))
-    json = json.replace(
-      new RegExp(`"${name}":[0-9.]+`, "g"),
-      `"${name}":${value}`,
-    )
-  return JSON.parse(json) as Recorded
 }
 
 /** The run failed on a start marker that it did not put, and the broker raised the alarm. */
@@ -384,14 +367,14 @@ describe("runIndexSandbox", () => {
     const result = await run()
     const finished = spans.getFinishedSpans()
     const runSpan = finished.find((span) => span.name === "index.sandbox.run")
-    // The start of the task, from the recorded task times: the image was
-    // already on the instance (a pull of 0.9 s), so the start was warm.
+    // The start of the task, from the recorded task times (a Fargate task
+    // with a pull of 0.9 s, so warm).
     expect(runSpan?.attributes).toEqual({
       "index.sandbox.run_id": result.runId,
       "index.sandbox.outcome": "done",
       "index.sandbox.start_ms": 19_096,
       "index.sandbox.pull_ms": 877,
-      "index.sandbox.start": "warm",
+      "index.sandbox.start_kind": "warm",
     })
     expect(events).toContainEqual(
       expect.objectContaining({
@@ -399,7 +382,7 @@ describe("runIndexSandbox", () => {
         runId: result.runId,
         startMs: 19_096,
         pullMs: 877,
-        start: "warm",
+        startKind: "warm",
       }),
     )
     const steps = finished.filter(
@@ -419,21 +402,29 @@ describe("runIndexSandbox", () => {
     ])
   })
 
-  it("names the start cold when the image pull took 5 s or more", async () => {
-    runner = async (configUrl, runTask) => {
-      await honestRunner(configUrl, runTask)
-      runTask.state = "exit0Cold"
-    }
-    expect((await run()).status).toBe("done")
-    const runSpan = spans
-      .getFinishedSpans()
-      .find((span) => span.name === "index.sandbox.run")
-    expect(runSpan?.attributes).toMatchObject({
-      "index.sandbox.start_ms": 126_139,
-      "index.sandbox.pull_ms": 50_076,
-      "index.sandbox.start": "cold",
-    })
-  })
+  // ECS names no new instance in DescribeTasks, so the pull time decides:
+  // the image was on the instance, or the instance is new.
+  it.each([
+    ["exit0WarmInstance", 27_037, 170, "warm"],
+    ["exit0NewInstance", 126_139, 50_076, "cold"],
+  ] as const)(
+    "names the start of a Managed Instances task (%s) from its pull time",
+    async (state, startMs, pullMs, startKind) => {
+      runner = async (configUrl, runTask) => {
+        await honestRunner(configUrl, runTask)
+        runTask.state = state
+      }
+      expect((await run()).status).toBe("done")
+      const runSpan = spans
+        .getFinishedSpans()
+        .find((span) => span.name === "index.sandbox.run")
+      expect(runSpan?.attributes).toMatchObject({
+        "index.sandbox.start_ms": startMs,
+        "index.sandbox.pull_ms": pullMs,
+        "index.sandbox.start_kind": startKind,
+      })
+    },
+  )
 
   it("gives the start also to a run that fails after its task started", async () => {
     runner = async (configUrl, runTask) => {
@@ -446,7 +437,7 @@ describe("runIndexSandbox", () => {
       .find((span) => span.name === "index.sandbox.run")
     expect(runSpan?.attributes).toMatchObject({
       "index.sandbox.outcome": "failed",
-      "index.sandbox.start": "warm",
+      "index.sandbox.start_kind": "warm",
     })
   })
 
@@ -673,6 +664,16 @@ describe("runIndexSandbox", () => {
     }
     const result = await run({ runMs: 300 })
     expect(result.status).toBe("timeout")
+    // The runner had started: the run keeps the start of its task.
+    expect(
+      spans.getFinishedSpans().find((span) => span.name === "index.sandbox.run")
+        ?.attributes,
+    ).toMatchObject({
+      "index.sandbox.outcome": "timeout",
+      "index.sandbox.start_ms": 12_036,
+      "index.sandbox.pull_ms": 965,
+      "index.sandbox.start_kind": "warm",
+    })
     expect(stopTaskBodies).toEqual([
       expect.objectContaining({
         cluster: "index-runs",
