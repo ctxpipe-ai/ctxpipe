@@ -64,6 +64,13 @@ function vscodeHooks(script: string | null) {
           command: observe(script, "vscode", "UserPromptSubmit"),
         },
       ],
+      // The review line (ADR-024). GitHub Copilot has no runner, so no reply hook.
+      SessionStart: [
+        {
+          type: "command",
+          command: observe(script, "vscode", "SessionStart"),
+        },
+      ],
     },
   }
 }

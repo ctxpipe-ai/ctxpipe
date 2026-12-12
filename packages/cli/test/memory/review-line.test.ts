@@ -93,4 +93,22 @@ describe("memory/review line", () => {
       "Cursor uses the cues: its headless CLI sends its request in Cursor's own protocol",
     )
   })
+
+  it("adds the review line to a GitHub Copilot session that starts, as Copilot context", () => {
+    const repo = setup()
+    // The snake_case payload of the PascalCase event name.
+    const payload = {
+      hook_event_name: "SessionStart",
+      session_id: "v-1",
+      timestamp: "2026-12-12T01:00:00.000Z",
+      cwd: repo,
+      source: "new",
+    }
+    expect(start(repo, "vscode", "SessionStart", payload)).toBe("")
+    candidate(repo, "vscode", "Pin each GitHub Action to a commit.")
+    expect(JSON.parse(start(repo, "vscode", "SessionStart", payload))).toEqual({
+      additionalContext:
+        "1 memory candidate waits. Review them only when the person asks for it.",
+    })
+  })
 })
