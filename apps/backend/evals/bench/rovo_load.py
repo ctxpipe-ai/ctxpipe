@@ -197,10 +197,14 @@ def csv_date(text, zone):
 
 
 def import_shift(text, zone):
-    """The seconds that the CSV import adds to a time of the store: a local time in the hour that comes twice at the end of daylight saving has no offset in the CSV file, and the import reads it as the second one."""
+    """The seconds that the CSV import adds to a time of the store.
+
+    The CSV file gives a local time with no offset. In the hour that comes
+    twice at the end of daylight saving, the import reads the time as the
+    second one.
+    """
     local = parse_store_time(text).astimezone(zone)
-    later = local.replace(fold=1)
-    return (local.utcoffset() - later.utcoffset()).total_seconds() if local.fold == 0 else 0
+    return (local.utcoffset() - local.replace(fold=1).utcoffset()).total_seconds()
 
 
 def issue_row(issue, store, site, pages, account_id, zone):
@@ -791,7 +795,7 @@ def jira_after(site, store, state):
     zone = zoneinfo.ZoneInfo(state.data["timeZone"])
     rows = {key: issue_row(issue, store, site.host, state.data["pages"], "-", zone) for key, issue in store.issues.items()}
     problems = collections.Counter()
-    repeated_hour = 0
+    repeated_hour_issues = 0
     for key, issue in store.issues.items():
         fields, cloud = issue["fields"], found.get(key)
         if cloud is None:
@@ -803,7 +807,7 @@ def jira_after(site, store, state):
         problems["resolution"] += (cloud.get("resolution") or {}).get("name") != (fields.get("resolution") or {}).get("name")
         shift = import_shift(fields["created"], zone)
         problems["created"] += abs((parse_store_time(cloud["created"]) - parse_store_time(fields["created"])).total_seconds() - shift) > 60
-        repeated_hour += bool(shift)
+        repeated_hour_issues += bool(shift)
     problems["extra"] = len(set(found) - set(store.issues))
     # The comments of a sample of issues: as many as the CSV rows gave.
     for key in sorted(store.issues)[:: max(1, len(store.issues) // 40)]:
@@ -862,7 +866,7 @@ def jira_after(site, store, state):
     state.data["loadProblems"] = dict(+problems)
     # A fidelity gap, not a problem: the issues whose creation time the
     # import moved by the hour that comes twice (import_shift).
-    state.data["repeatedHourIssues"] = repeated_hour
+    state.data["repeatedHourIssues"] = repeated_hour_issues
     state.save()
     print(f"issues: {len(found)} on the site, {len(store.issues)} in the store; problems {dict(+problems) or 'none'}; {len(state.data['links'])} issue links, {len(state.data['remoteLinks'])} remote links")
     return 0 if not +problems else 1
