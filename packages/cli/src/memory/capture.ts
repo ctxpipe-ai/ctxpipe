@@ -456,6 +456,8 @@ export function observeCapture(opts: {
   eventType: string
   payload: Record<string, unknown>
   cwd?: string
+  /** The host of the hook command (`--host`), before capture finds the host that runs it. */
+  hookHost?: CaptureHost
 }): ObserveResult {
   const none: ObserveResult = { wrote: false }
   if (!isUserPromptEvent(opts.eventType)) return none
@@ -477,6 +479,24 @@ export function observeCapture(opts: {
   // The events of a session go 30 days after their last change (ADR-024).
   deleteOldSessions()
   if (!prompt.trim() || isMachineText(prompt)) return none
+  // The Claude Code hook in another host: that host has no runner, so the
+  // session uses the cues, and memory doctor names the reason (ADR-024 item 8).
+  const runsIn: Partial<Record<CaptureHost, string>> = {
+    cursor: "Cursor",
+    vscode: "GitHub Copilot",
+    devin: "Devin",
+  }
+  const other = runsIn[opts.host]
+  if (opts.hookHost === "claude" && other) {
+    try {
+      stopJudge(
+        { sessionId, cwd: repoRoot },
+        `the Claude Code hook runs in ${other}, which has no runner`,
+      )
+    } catch {
+      // The record is only for memory doctor: the prompt still counts.
+    }
+  }
   // A host whose CLI can judge the session after the turn gets no cue
   // candidate: the prompt goes to the judge as a capture event (ADR-024).
   if (isJudgeHost(opts.host)) {

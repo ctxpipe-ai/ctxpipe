@@ -83,14 +83,14 @@ memory keeps those lessons:
    you about the lines. It lists each line that it adds to your own instructions
    file. No hook interrupts a turn to ask for this. Hooks never write lasting
    memory themselves.
-   - **At the start of a session** in Claude Code, Codex, Cursor and GitHub
-     Copilot, a hook adds one line when candidates of that agent and login wait:
-     "N memory candidates wait: run `memory capture digest --host … --route …`".
-     The command of the line shows only those candidates. Thus that review sends
-     your words only to the provider and the account that already had them. A
-     session that is not on the judge, such as each Cursor or GitHub Copilot
-     session, gets only the count, and the agent reviews the candidates only
-     when you ask. The hook never blocks the session.
+   - **At the start of a session** in Claude Code, Codex, Cursor, GitHub Copilot
+     and Devin, a hook adds one line when candidates of that agent and login
+     wait: "N memory candidates wait: run `memory capture digest --host …
+     --route …`". The command of the line shows only those candidates. Thus that
+     review sends your words only to the provider and the account that already
+     had them. A session that is not on the judge, such as each Cursor, GitHub
+     Copilot or Devin session, gets only the count, and the agent reviews the
+     candidates only when you ask. The hook never blocks the session.
    - **A candidate of another agent or login waits until you ask for a
      review.** Then the agent runs `memory capture digest`, which shows each
      open candidate.
@@ -170,8 +170,10 @@ each choice of agents.
      hook, the judge does not get the end of the agent's reply.
 - **VS Code** agent hooks are in preview.
 - **OpenCode** captures through a plugin that reads your prompts.
-- **Cursor and VS Code** can also run Claude Code hooks from
+- **Cursor, VS Code and Devin** can also run Claude Code hooks from
   `.claude/settings.json`. ctxpipe detects this so capture runs once per turn.
+  Devin captures only through these hooks: install the Claude Code hooks
+  (`memory init --agents claude`) to capture in Devin.
 - **The agent's own memory.** Claude Code auto memory and Codex memories keep
   notes outside the repository. Other agents and your team cannot see these
   notes. So `memory init` turns them off in the repository:

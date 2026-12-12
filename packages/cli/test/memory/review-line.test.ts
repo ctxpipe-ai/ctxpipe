@@ -27,6 +27,7 @@ function start(
   host: string,
   event: string,
   payload: Record<string, unknown>,
+  env: Record<string, string> = {},
 ): string {
   return spawnSync(
     process.execPath,
@@ -34,7 +35,12 @@ function start(
       BIN,
       ...["memory", "capture", "observe", "--host", host, "--event", event],
     ],
-    { cwd: repo, encoding: "utf8", input: JSON.stringify(payload) },
+    {
+      cwd: repo,
+      encoding: "utf8",
+      input: JSON.stringify(payload),
+      env: { ...process.env, ...env },
+    },
   ).stdout
 }
 
@@ -49,6 +55,17 @@ function candidate(repo: string, host: CaptureHost, excerpt: string) {
   })
 }
 
+/** The `judge-route` detail of `memory doctor`. */
+function judgeRoute(repo: string): string | undefined {
+  const doctor = JSON.parse(
+    spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).stdout,
+  ) as { checks: Array<{ name: string; detail: string }> }
+  return doctor.checks.find((c) => c.name === "judge-route")?.detail
+}
+
 /** The `judge-route` detail of `memory doctor` after `memory init` for one agent. */
 function judgeRouteAfterInit(repo: string, agent: string): string {
   const init = spawnSync(
@@ -61,13 +78,7 @@ function judgeRouteAfterInit(repo: string, agent: string): string {
     },
   )
   expect(init.status, init.stderr).toBe(0)
-  const doctor = JSON.parse(
-    spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
-      cwd: repo,
-      encoding: "utf8",
-    }).stdout,
-  ) as { checks: Array<{ name: string; detail: string }> }
-  return doctor.checks.find((c) => c.name === "judge-route")?.detail ?? ""
+  return judgeRoute(repo) ?? ""
 }
 
 describe("memory/review line", () => {
@@ -122,6 +133,57 @@ describe("memory/review line", () => {
     // memory doctor names why GitHub Copilot uses the cues.
     expect(judgeRouteAfterInit(repo, "vscode")).toContain(
       "GitHub Copilot uses the cues: its hooks give no reply text",
+    )
+  })
+
+  it("adds the review line to a Devin session that runs the Claude Code hook, as Devin context", () => {
+    const repo = setup()
+    const payload = {
+      hook_event_name: "SessionStart",
+      session_id: "d-1",
+      source: "startup",
+    }
+    // Devin sets DEVIN_PROJECT_DIR for each hook; Claude Code does not.
+    const env = { DEVIN_PROJECT_DIR: repo }
+    expect(start(repo, "claude", "SessionStart", payload, env)).toBe("")
+    candidate(repo, "devin", "Run the smoke test before each deploy.")
+    expect(
+      JSON.parse(start(repo, "claude", "SessionStart", payload, env)),
+    ).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext:
+          "1 memory candidate waits. Review them only when the person asks for it.",
+      },
+    })
+    // A prompt of the Claude Code hook in Devin uses the cues, and memory
+    // doctor names why.
+    start(
+      repo,
+      "claude",
+      "UserPromptSubmit",
+      {
+        ...payload,
+        hook_event_name: "UserPromptSubmit",
+        prompt: "Fix the build.",
+      },
+      env,
+    )
+    expect(judgeRoute(repo)).toContain(
+      "the Claude Code hook runs in Devin, which has no runner",
+    )
+  })
+
+  it("names the reason for a Cursor prompt of the Claude Code hook that gives only a conversation id", () => {
+    const repo = setup()
+    start(repo, "claude", "UserPromptSubmit", {
+      hook_event_name: "beforeSubmitPrompt",
+      cursor_version: "1.0.0",
+      conversation_id: "c-1",
+      prompt: "Fix the build.",
+    })
+    expect(judgeRoute(repo)).toContain(
+      "the Claude Code hook runs in Cursor, which has no runner",
     )
   })
 })
