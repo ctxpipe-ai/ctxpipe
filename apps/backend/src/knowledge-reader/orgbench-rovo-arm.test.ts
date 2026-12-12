@@ -1001,6 +1001,22 @@ describe("the MCP proxy", () => {
     )
   })
 
+  it("sends a call with the cloud id of the bench site when that id is no UUID, as the cloud id of the stub", async () => {
+    await withProxy(
+      {
+        PROXY_KEY: "Basic c2NvcGVkLXRva2Vu",
+        PROXY_AUTH_HEADER: "Authorization",
+        PROXY_TOOLS: "*",
+        PROXY_SITES: `stub-cloud-id,${SITE}`,
+      },
+      async (post, seen) => {
+        await post(list)
+        await post(call("search", { cloudId: "stub-cloud-id", query: "PTF" }))
+        expect(seen).toHaveLength(2)
+      },
+    )
+  })
+
   it("keeps each tool call of the arm tools-rovo on the bench site, also when the token reaches another site", async () => {
     const bench = "11111111-2222-3333-4444-555555555555"
     const other = "99999999-8888-7777-6666-555555555555"

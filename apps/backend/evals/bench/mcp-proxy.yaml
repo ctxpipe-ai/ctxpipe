@@ -157,9 +157,9 @@ configs:
 
 
       def site_name(value):
-          """The site that a cloud id names: a UUID, or the host of a URL (with or without a path) or of a bare site name."""
+          """The site that a cloud id names: the cloud id of the bench site (the stub's is no UUID), a UUID, or the host of a URL (with or without a path) or of a bare site name."""
           text = value.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
-          return text if UUID.fullmatch(text) or "." in text else text + ".atlassian.net"
+          return text if text == SITE_ID or UUID.fullmatch(text) or "." in text else text + ".atlassian.net"
 
 
       def wrong_site(value):
