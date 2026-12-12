@@ -138,6 +138,8 @@ function generatedByHost(yaml) {
 
 /**
  * Read a whole area file. Returns { front, sources, area } or { error }.
+ * `broken` is true when the file is generated but its body is not in the
+ * area format.
  */
 export function parseAreaFile(text) {
   if (text.includes("\r")) return { error: "The file has a carriage return" }
@@ -146,7 +148,7 @@ export function parseAreaFile(text) {
   if (!generatedByHost(front.yaml))
     return { error: "The file is not generated" }
   const area = parseAreaBody(front.body)
-  if (area.error) return { error: area.error }
+  if (area.error) return { error: area.error, broken: true }
   return { front: front.raw, sources: frontSources(front.yaml), area }
 }
 

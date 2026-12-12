@@ -1250,6 +1250,24 @@ describe("validatePatchStep review fixes", () => {
     ])
   })
 
+  it("keeps a base HTML comment with inline code, and refuses a new one", async () => {
+    const path = "knowledge/services/runner.md"
+    const comment = "<!-- run `pnpm test` first -->"
+    const base = commitOn(baseCommit, {
+      [path]: owned("Runner", `# Runner\n\nOld text.\n\n${comment}\n`),
+    })
+    const update = (text: string) =>
+      run(stage({ files: { [path]: owned("Runner", text) }, base }), {
+        baseCommit: base,
+      })
+    const kept = await update(`# Runner\n\nNew text.\n\n${comment}\n`)
+    expect(kept.rejections).toEqual([])
+    const added = await update(
+      `# Runner\n\nNew text.\n\n${comment}\n\n<!-- run \`pnpm build\` -->\n`,
+    )
+    expect(rulesOf(added)).toEqual(["content"])
+  })
+
   it("finds setext headings and headings in lists and block quotes", async () => {
     const result = await run(
       stage({

@@ -1204,6 +1204,36 @@ describe("the instruction-areas skill", () => {
     )
   })
 
+  it("still adds a new area file next to an area file that a person took over", async () => {
+    const context = contextRepo()
+    const first = await (
+      await ingest(
+        context,
+        shop(),
+        URL_A,
+        "knowledge/codebases/shop.md",
+        unitTesting("vitest"),
+      )
+    ).validate()
+    // A person takes the file over: they remove `generated_by`.
+    context.advance(first.tree, {
+      [AREA]: context.show(first.tree, AREA).replace(/^generated_by:.*\n/m, ""),
+    })
+    const again = await ingest(
+      context,
+      shop(),
+      URL_A,
+      "knowledge/codebases/shop.md",
+      unitTesting("vitest"),
+    )
+    expect(
+      again.summary.ops.filter(
+        (op: { op: string; path: string }) =>
+          op.op === "create" && op.path.startsWith("knowledge/instructions/"),
+      ),
+    ).not.toEqual([])
+  })
+
   it("drops a rule whose quote is not in the document, and cleans hostile text", async () => {
     const context = contextRepo()
     const proposal = unitTesting("vitest")
