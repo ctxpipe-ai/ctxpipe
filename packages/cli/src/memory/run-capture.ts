@@ -53,13 +53,19 @@ export async function runMemoryCaptureObserve(opts: {
     const host = hostFor(opts.host, payload)
     if (/^sessionStart$/i.test(opts.event)) {
       const line = host ? reviewLine(host, payload) : ""
-      // Cursor reads `additional_context` of a JSON object, GitHub Copilot
-      // `additionalContext`; Claude Code and Codex read plain text on stdout as
-      // context.
+      // Cursor reads `additional_context` of a JSON object, the Copilot CLI
+      // `additionalContext` and VS Code its `hookSpecificOutput`; Claude Code
+      // and Codex read plain text on stdout as context.
       if (!line) return
       if (host === "cursor") await writeStdoutJson({ additional_context: line })
       else if (host === "vscode")
-        await writeStdoutJson({ additionalContext: line })
+        await writeStdoutJson({
+          additionalContext: line,
+          hookSpecificOutput: {
+            hookEventName: "SessionStart",
+            additionalContext: line,
+          },
+        })
       else process.stdout.write(`${line}\n`)
       return
     }

@@ -49,6 +49,27 @@ function candidate(repo: string, host: CaptureHost, excerpt: string) {
   })
 }
 
+/** The `judge-route` detail of `memory doctor` after `memory init` for one agent. */
+function judgeRouteAfterInit(repo: string, agent: string): string {
+  const init = spawnSync(
+    process.execPath,
+    [BIN, "memory", "init", "--scope", "repo", "--agents", agent, "--yes"],
+    {
+      cwd: repo,
+      encoding: "utf8",
+      env: { ...process.env, HOME: mkdtempSync(join(tmpdir(), "home-")) },
+    },
+  )
+  expect(init.status, init.stderr).toBe(0)
+  const doctor = JSON.parse(
+    spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).stdout,
+  ) as { checks: Array<{ name: string; detail: string }> }
+  return doctor.checks.find((c) => c.name === "judge-route")?.detail ?? ""
+}
+
 describe("memory/review line", () => {
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -71,25 +92,7 @@ describe("memory/review line", () => {
         "2 memory candidates wait. Review them only when the person asks for it.",
     })
     // memory doctor names why Cursor uses the cues.
-    const init = spawnSync(
-      process.execPath,
-      [BIN, "memory", "init", "--scope", "repo", "--agents", "cursor", "--yes"],
-      {
-        cwd: repo,
-        encoding: "utf8",
-        env: { ...process.env, HOME: mkdtempSync(join(tmpdir(), "home-")) },
-      },
-    )
-    expect(init.status, init.stderr).toBe(0)
-    const doctor = JSON.parse(
-      spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
-        cwd: repo,
-        encoding: "utf8",
-      }).stdout,
-    ) as { checks: Array<{ name: string; detail: string }> }
-    expect(
-      doctor.checks.find((c) => c.name === "judge-route")?.detail,
-    ).toContain(
+    expect(judgeRouteAfterInit(repo, "cursor")).toContain(
       "Cursor uses the cues: its headless CLI sends its request in Cursor's own protocol",
     )
   })
@@ -106,29 +109,19 @@ describe("memory/review line", () => {
     }
     expect(start(repo, "vscode", "SessionStart", payload)).toBe("")
     candidate(repo, "vscode", "Pin each GitHub Action to a commit.")
+    // The Copilot CLI reads the top-level key, and VS Code the nested one.
+    const count =
+      "1 memory candidate waits. Review them only when the person asks for it."
     expect(JSON.parse(start(repo, "vscode", "SessionStart", payload))).toEqual({
-      additionalContext:
-        "1 memory candidate waits. Review them only when the person asks for it.",
+      additionalContext: count,
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: count,
+      },
     })
     // memory doctor names why GitHub Copilot uses the cues.
-    const init = spawnSync(
-      process.execPath,
-      [BIN, "memory", "init", "--scope", "repo", "--agents", "vscode", "--yes"],
-      {
-        cwd: repo,
-        encoding: "utf8",
-        env: { ...process.env, HOME: mkdtempSync(join(tmpdir(), "home-")) },
-      },
+    expect(judgeRouteAfterInit(repo, "vscode")).toContain(
+      "GitHub Copilot uses the cues: its hooks give no reply text",
     )
-    expect(init.status, init.stderr).toBe(0)
-    const doctor = JSON.parse(
-      spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
-        cwd: repo,
-        encoding: "utf8",
-      }).stdout,
-    ) as { checks: Array<{ name: string; detail: string }> }
-    expect(
-      doctor.checks.find((c) => c.name === "judge-route")?.detail,
-    ).toContain("GitHub Copilot uses the cues: its hooks give no reply text")
   })
 })
