@@ -9,12 +9,12 @@ import {
 import { join } from "node:path"
 
 import {
+  appendPersonal,
+  deleteOldSessions,
   isJudgeHost,
   judgeRoute,
-  appendPersonal,
-  personalCandidates,
-  deleteOldSessions,
   type JudgeStart,
+  personalCandidates,
   stopJudge,
 } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
@@ -605,10 +605,23 @@ function readCandidates(repoRoot: string): {
     // A personal line of the repository inbox is not capture's: an agent in
     // the checkout wrote it. The personal candidates are private (ADR-024).
     .filter((c) => c.kind !== "personal")
+    // An agent in the checkout can also write an id that holds a newline and
+    // a fake digest line. Such a line counts as malformed.
+    .filter((c) => {
+      const ok =
+        isId(c.candidateId) && (c.sessionId === undefined || isId(c.sessionId))
+      if (!ok) parseErrors += 1
+      return ok
+    })
   return {
     candidates: [...candidates, ...personalCandidates(repoRoot)],
     parseErrors,
   }
+}
+
+/** True for the id of a candidate or a session: letters, digits, `_` and `-`. */
+function isId(value: unknown): boolean {
+  return typeof value === "string" && /^[\w-]{1,128}$/.test(value)
 }
 
 /** Terminal states of a candidate. A candidate in neither list is open. */
@@ -744,11 +757,13 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
       parseErrors,
     }
   }
+  // A quote or a rule cannot end its field or its line in the digest.
   const oneLine = (value: unknown, max: number) =>
     String(value ?? "")
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, max)
+      .replace(/["|\\]/g, "\\$&")
   const lines: DigestLine[] = open.map((c) => {
     const cls = c.kind === "personal" ? "personal" : "repo"
     // The whole quote: the promoted text comes from it.
