@@ -460,7 +460,7 @@ export function personalDestination(host: CaptureHost): string {
   if (host === "opencode") return "~/.config/opencode/AGENTS.md"
   if (host === "gemini") return "~/.gemini/GEMINI.md"
   if (host === "cline") return "~/Documents/Cline/Rules/ctxpipe-memory.md"
-  if (host === "antigravity") return "~/.gemini/AGENTS.md"
+  if (host === "antigravity") return "~/.gemini/GEMINI.md"
   return "the user instructions of your agent host"
 }
 

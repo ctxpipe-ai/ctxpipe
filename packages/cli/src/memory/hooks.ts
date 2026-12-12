@@ -830,12 +830,13 @@ export function buildMemoryHookOperations({
           context: ctx,
         }),
         buildInstructionFileOperation({
-          // The Antigravity rules docs name `~/.gemini/AGENTS.md` as a global
-          // rules file, beside `~/.gemini/GEMINI.md` of Gemini CLI.
+          // The Antigravity rules docs name `~/.gemini/GEMINI.md` as a global
+          // rules file of the app, the CLI and the IDE. Gemini CLI reads it
+          // too, and both kits write the same block.
           path:
             s === "repo"
               ? join(ctx.cwd, "AGENTS.md")
-              : join(ctx.homeDir, ".gemini", "AGENTS.md"),
+              : join(ctx.homeDir, ".gemini", "GEMINI.md"),
           context: ctx,
           label: s === "repo" ? "Antigravity" : "Antigravity user",
           scope: s,
