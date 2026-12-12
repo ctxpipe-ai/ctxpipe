@@ -55,9 +55,9 @@ export async function runMemoryCaptureObserve(opts: {
       const line = host ? reviewLine(host, payload) : ""
       // Cursor reads `additional_context` of a JSON object; Claude Code and
       // Codex read plain text on stdout as context.
-      if (host === "cursor")
-        await writeStdoutJson(line ? { additional_context: line } : {})
-      else if (line) process.stdout.write(`${line}\n`)
+      if (!line) return
+      if (host === "cursor") await writeStdoutJson({ additional_context: line })
+      else process.stdout.write(`${line}\n`)
       return
     }
     if (opts.event === "Stop") {

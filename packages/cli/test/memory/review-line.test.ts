@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { appendCandidate, type CaptureHost } from "../../src/memory/capture.js"
 import { stubCueEnv } from "./cue-env.js"
@@ -50,9 +50,6 @@ function candidate(repo: string, host: CaptureHost, excerpt: string) {
 }
 
 describe("memory/review line", () => {
-  beforeEach(() => {
-    vi.unstubAllEnvs()
-  })
   afterEach(() => {
     vi.unstubAllEnvs()
   })
@@ -64,18 +61,36 @@ describe("memory/review line", () => {
       cursor_version: "3.27.12",
       workspace_roots: [repo],
     }
-    expect(JSON.parse(start(repo, "cursor", "sessionStart", payload))).toEqual(
-      {},
-    )
+    expect(start(repo, "cursor", "sessionStart", payload)).toBe("")
     candidate(repo, "opencode", "Keep each pull request under 400 lines.")
     candidate(repo, "cursor", "Tag each release.")
     // A session with no route gets the count of each open candidate, and no
     // command: the agent reviews them only when the person asks.
-    expect(JSON.parse(start(repo, "cursor", "sessionStart", payload))).toEqual(
+    expect(JSON.parse(start(repo, "cursor", "sessionStart", payload))).toEqual({
+      additional_context:
+        "2 memory candidates wait. Review them only when the person asks for it.",
+    })
+    // memory doctor names why Cursor uses the cues.
+    const init = spawnSync(
+      process.execPath,
+      [BIN, "memory", "init", "--scope", "repo", "--agents", "cursor", "--yes"],
       {
-        additional_context:
-          "2 memory candidates wait. Review them only when the person asks for it.",
+        cwd: repo,
+        encoding: "utf8",
+        env: { ...process.env, HOME: mkdtempSync(join(tmpdir(), "home-")) },
       },
+    )
+    expect(init.status, init.stderr).toBe(0)
+    const doctor = JSON.parse(
+      spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+        cwd: repo,
+        encoding: "utf8",
+      }).stdout,
+    ) as { checks: Array<{ name: string; detail: string }> }
+    expect(
+      doctor.checks.find((c) => c.name === "judge-route")?.detail,
+    ).toContain(
+      "Cursor uses the cues: its headless CLI sends its request in Cursor's own protocol",
     )
   })
 })
