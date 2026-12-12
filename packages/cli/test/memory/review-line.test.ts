@@ -151,5 +151,27 @@ describe("memory/review line", () => {
           "1 memory candidate waits. Review them only when the person asks for it.",
       },
     })
+    // A prompt of the Claude Code hook in Devin uses the cues, and memory
+    // doctor names why.
+    start(
+      repo,
+      "claude",
+      "UserPromptSubmit",
+      {
+        ...payload,
+        hook_event_name: "UserPromptSubmit",
+        prompt: "Fix the build.",
+      },
+      env,
+    )
+    const doctor = JSON.parse(
+      spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+        cwd: repo,
+        encoding: "utf8",
+      }).stdout,
+    ) as { checks: Array<{ name: string; detail: string }> }
+    expect(
+      doctor.checks.find((c) => c.name === "judge-route")?.detail,
+    ).toContain("the Claude Code hook runs in Devin, which has no runner")
   })
 })
