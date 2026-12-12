@@ -35,16 +35,20 @@
     ]
   },
   "step-25": {
-    "title": "ctxpipe against the source tools (GitLab, holdout)",
+    "title": "ctxpipe against the source tools and the checkout (GitLab, holdout)",
     "twin": "gitlab-v1",
     "split": "holdout",
-    "folders": ["gitlab-step25-holdout"]
+    "folders": ["gitlab-step25-holdout", "gitlab-headroom-holdout"]
   },
   "step-26": {
-    "title": "ctxpipe against the source tools (Flink, holdout)",
+    "title": "ctxpipe against the source tools and the checkout (Flink, holdout)",
     "twin": "flink-v1",
     "split": "holdout",
-    "folders": ["flink-step26-holdout"]
+    "folders": [
+      "flink-step26-holdout",
+      "flink-step5-headroom-holdout-b2",
+      "flink-step5-headroom-holdout"
+    ]
   },
   "step-27": {
     "title": "The source tools with Atlassian's hosted Rovo MCP server (Flink, dev)",
