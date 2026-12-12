@@ -1,6 +1,6 @@
 {
-  "goldShownAndOpened": {
-    "step": "step-23",
+  "goldListedAndOpened": {
+    "step": 23,
     "method": "For each run: the number of gold sources of its task (gold), how many a result of a tool call named (listed), and how many the agent opened (opened). For ctx:kept, the numbers are the counts of goldListed and goldOpened in step-23.json. For tools, they come from a count over the transcripts: a source is listed when a tool result names its vendor id (the Jira key, the Confluence page id, the mail thread id or the GitHub URL), and opened when a call that reads one record read it. An opened source is also listed.",
     "runs": [
       {"arm": "ctx:kept", "task": "flink-t5-jira-flink-40708", "trial": 1, "gold": 3, "listed": 3, "opened": 2},
@@ -240,7 +240,7 @@
     ]
   },
   "searchReplay": {
-    "step": "step-23",
+    "step": 23,
     "arm": "tools",
     "date": "2026-12-02",
     "tasks": 39,
@@ -256,7 +256,6 @@
   },
   "earlyRounds": {
     "twin": "zulip-v2",
-    "steps": "0 to 20",
     "model": "anthropic/claude-sonnet-5-5",
     "method": "ctxpipe against the files baseline (the arm b1plus): the code, and each issue, pull request and chat thread as Markdown files. ctxpipe is the kept build of each step. The score of an arm is the mean over the tasks of the mean of the runs of each task. Only tasks with runs of both arms count. Steps 0 to 19 use questions that code grades for the most part, and step 20 uses multi-source questions. The question sets are different, so compare the two arms in a step, not the scores of two steps. Step 20 leaves out one task with a defect in its gold sources. That task is not in this package. All the other tasks are.",
     "rounds": [

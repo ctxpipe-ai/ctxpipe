@@ -102,7 +102,7 @@ A receipt is the public record of one run: the answer, the score, the verdict of
 
 Three results need more than the records of the runs, so [summary.json](receipts/summary.json) holds their counts. Each part gives its method:
 
-- **`goldShownAndOpened`:** how many gold sources each `ctx:kept` and `tools` run of step 23 listed and opened. The lists `goldListed` and `goldOpened` of a receipt are empty for an arm without ctxpipe. The numbers for `tools` come from a count over the transcripts.
+- **`goldListedAndOpened`:** how many gold sources each `ctx:kept` and `tools` run of step 23 listed and opened. In that step, the lists `goldListed` and `goldOpened` of a `tools` run are empty, because the runner does not know the Jira, Confluence and mail ids of the Flink tools. Thus the numbers for `tools` come from a count over the transcripts.
 - **`searchReplay`:** the searches of the `tools` runs of step 23, sent again to the real public services and to our frozen copies.
 - **`earlyRounds`:** the mean scores of steps 0 to 20, which compared ctxpipe with the same records as files.
 
