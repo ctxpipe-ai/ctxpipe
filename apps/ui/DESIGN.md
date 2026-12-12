@@ -48,9 +48,9 @@ Use existing CSS variables and Tailwind theme stops. Prefer **named** utilities 
 | Tokens, ids, hashes, paths, shortcuts | Geist Mono (`font-mono`) | `text-xs` / `text-sm`; `tabular-nums` on counts |
 | Pixel / wordmark moments | Geist Pixel Square / Grid | Rare; do not use for body or form labels |
 
-<!-- rubric: typography -->
+#### Rubric: Typography
+
 UI text is Geist; ids, paths, hashes and counts are Geist Mono. Body is text-sm, meta is text-xs, a product title is text-lg or text-xl. No text is smaller than text-xs (12 px), also not a menu group header, inline code, a badge or a chart label. Weights are 400 and 500 only: quiet text uses color or size, never a lighter weight. Sizes come from the Tailwind scale. Prose lines stay at about 75 characters or less. A title of two or more lines does not end with one word alone.
-<!-- /rubric -->
 
 Leading: tighter on large type, looser on small / wide prose. Do not use `leading-loose` on titles.
 
@@ -70,9 +70,9 @@ Dark product floor: zinc-950 / `--background` / `--card`. Ink: `--foreground`. S
 | `amber-*` / `yellow-*` | The border and the icon of a warning |
 | `--border` / `border-white/10` | Hairlines |
 
-<!-- rubric: color-tokens -->
+#### Rubric: Color tokens
+
 Color comes from the house tokens: a zinc floor, a white primary, a teal accent. Red marks an error and the filled danger button of a confirm dialog. The dark UI has no large bright or saturated area: bright color is a small accent, such as a border, an icon or a dot, and a block has at most one teal edge or wash. A warning is a dark surface with a yellow or amber border and icon; a yellow fill with dark text is only for a small element, and only when it passes AA. An embedded editor, diff viewer or preview uses the dark theme. No indigo, no purple gradient, no second accent. Teal marks only the one real action in a dense list.
-<!-- /rubric -->
 
 Leftover shadcn indigo (`sidebar-primary` / `chart-1` hue 264) is not brand.
 
@@ -118,138 +118,138 @@ Decorative icons: `aria-hidden`, `text-muted-foreground`, intended size (~16–2
 
 ## Rules, in priority order
 
-Apply these rules on new or touched UI. Each rule is in one place. A block between `<!-- rubric: <id> -->` and `<!-- /rubric -->` is also the definition of that entry of the visual critic rubric (see **The visual critic**).
+Apply these rules on new or touched UI. Each rule is in one place. The first paragraph below a heading `Rubric: <name>` is also the definition of that entry of the visual critic rubric (see **The visual critic**).
 
 ### Accessibility (the floor)
 
-<!-- rubric: accessibility -->
-Every user can read and reach the UI. Text and icons are readable on their surface. The keyboard focus ring is readable and not clipped. A state never shows by color only: a status has its word, and an error has its text.
-<!-- /rubric -->
+#### Rubric: Accessibility
 
-<!-- rubric: contrast -->
+Every user can read and reach the UI. Text and icons are readable on their surface. The keyboard focus ring is readable and not clipped. A state never shows by color only: a status has its word, and an error has its text.
+
+#### Rubric: Contrast
+
 Text is readable on its surface: about 4.5:1 for body text and 3:1 for large text and icons. On a teal, red or amber slab, secondary text is a lighter stop of the same hue at full opacity, not white at reduced opacity. The text of an item that the user can click (a file tree, a nav list) is never so dim that it reads as disabled.
-<!-- /rubric -->
 
 Quiet text uses `text-muted-foreground` or brighter.
 
 ### Task clarity
 
-<!-- rubric: clarity -->
+#### Rubric: Clarity
+
 The user can tell what the screen is for, what each element is and does, and what to do next. The user can tell what a click on each area does: an area that reacts to a click looks pressable, and an area that looks pressable reacts. The current or next step of a task stands out from the steps around it. A button names its result with a verb and an object ("Save token", not "Submit"). Each form field has a visible label; a placeholder is only an example value. The screen shows what the task needs now; details, advanced options and the machine text that the user needs wait behind a disclosure.
-<!-- /rubric -->
 
-<!-- rubric: focus -->
+#### Rubric: Focus
+
 The page has at most one primary action: one filled white button. Other actions are outline, quiet or a link. Two equal choices at one rank can have the same style. A page that needs no action, such as an error page, a read-only view or a step of a popup, meets this quality.
-<!-- /rubric -->
 
-<!-- rubric: actions -->
+#### Rubric: Actions and affordance
+
 Each control shows what it does: an icon tells its action, and the main action of a page has a label, not a lone + icon. A row that opens or expands is one pressable target across the full row, with a visible indicator such as a chevron; a chevron sits only on such a row. A row that does not open has no such indicator, and the controls in it look like controls.
-<!-- /rubric -->
 
 Destructive actions are outline or quiet on the page; filled red is only on the confirm dialog ([`AlertDialog`](src/components/ui/AlertDialog.tsx)).
 
-<!-- rubric: dialog -->
-A modal has a header, a body and a footer zone. It fits the viewport: the header and the footer stay in place, long content scrolls inside the body, and nothing is cut off at an edge of the screen. Each dialog and each step of a flow shows a way to close, cancel or go back, also when the screen would look cleaner without it.
-<!-- /rubric -->
+#### Rubric: Dialog structure
 
-<!-- rubric: copy -->
+A modal has a header, a body and a footer zone. It fits the viewport: the header and the footer stay in place, long content scrolls inside the body, and nothing is cut off at an edge of the screen. Each dialog and each step of a flow shows a way to close, cancel or go back, also when the screen would look cleaner without it.
+
+#### Rubric: Copy
+
 Copy is plain and specific US English in every visible word, also a legend and a chart label (color, not colour). It tells the user what to do. Error copy gives the cause and a next step, and does not repeat the title. One row, card or dialog does not show the same text twice.
-<!-- /rubric -->
 
 ### Hierarchy and grouping
 
-<!-- rubric: hierarchy -->
+#### Rubric: Hierarchy
+
 One element leads: the title is the loudest ink, and the rest steps down. Hierarchy comes from weight and muted color, not from a size jump; neighbors and decorative icons are muted first. Each screen has a small budget of strong signals (a filled button, a bright color, a badge, a colored edge, an icon in a tile), and each one marks something that matters. When many elements carry the same strong weight, nothing leads, and the user cannot tell what to do first. Secondary chrome (legends, hints, help) is smaller and dimmer than the content and does not cover it.
-<!-- /rubric -->
 
 A first-run help tour can cover content until the user dismisses it. A dismissed hint or tour stays dismissed.
 
-<!-- rubric: missing-elements -->
+#### Rubric: Missing elements
+
 An addition or deletion region adds or removes an element. A label, an icon, a status word, a control or the frame of a block does not disappear without a reason.
-<!-- /rubric -->
 
 #### Gestalt lens
 
 Read each screen through the Gestalt principles of a still screen. A screen that breaks one is a smell, also when no other rule names it. Each principle below is one quality of the visual critic.
 
-<!-- rubric: proximity -->
-The space inside a group is smaller than the space around it. An action sits next to the thing that it acts on.
-<!-- /rubric -->
-
-<!-- rubric: similarity -->
-The same meaning has the same look on the screen. Elements of different roles next to each other do not share one look. Peer actions have the same weight.
-<!-- /rubric -->
-
-<!-- rubric: common-region -->
-A surface, a frame or an inset holds each group. A card holds groups, not a second card. A local navigation (tabs, or a side list of sections) and the content that it switches read as one region: the navigation sits at the top or the leading edge of that content, not apart from it in empty space.
-<!-- /rubric -->
-
-<!-- rubric: figure-ground -->
-A card, a tile or a row stands off the page by its surface or by a clear border, not by a dim hairline. The content of a page reads as one figure on its ground: no block floats alone in a large empty area, and on a narrow screen the content fills the width, less the page margins.
-<!-- /rubric -->
-
-<!-- rubric: continuity -->
-Siblings share one edge and one marker axis. Elements align by their visible content, the text or the icon, not by an invisible box or its padding. A child group steps in, and a different edge marks a different role. On a page, the title, the local navigation and the content blocks follow one column, and sibling blocks share one width unless their roles differ.
-<!-- /rubric -->
-
-<!-- rubric: pragnanz -->
-Each block reads in its simplest form: one state signal, quiet items inside, and space before a hairline. An item inside a framed block (a composer, a card, a row, a toolbar) has no frame or ink that is louder than the block, and it does not look like a separate form inside the block.
-<!-- /rubric -->
-
 **Common fate** applies to motion only (see **Motion**). It is not a quality of the visual critic, because a screenshot does not move.
+
+##### Rubric: Proximity
+
+The space inside a group is smaller than the space around it. An action sits next to the thing that it acts on.
+
+##### Rubric: Similarity
+
+The same meaning has the same look on the screen. Elements of different roles next to each other do not share one look. Peer actions have the same weight.
+
+##### Rubric: Common region
+
+A surface, a frame or an inset holds each group. A card holds groups, not a second card. A local navigation (tabs, or a side list of sections) and the content that it switches read as one region: the navigation sits at the top or the leading edge of that content, not apart from it in empty space.
+
+##### Rubric: Figure–ground
+
+A card, a tile or a row stands off the page by its surface or by a clear border, not by a dim hairline. The content of a page reads as one figure on its ground: no block floats alone in a large empty area, and on a narrow screen the content fills the width, less the page margins.
+
+##### Rubric: Continuity
+
+Siblings share one edge and one marker axis. Elements align by their visible content, the text or the icon, not by an invisible box or its padding. A child group steps in, and a different edge marks a different role. On a page, the title, the local navigation and the content blocks follow one column, and sibling blocks share one width unless their roles differ.
+
+##### Rubric: Prägnanz
+
+Each block reads in its simplest form: one state signal, quiet items inside, and space before a hairline. An item inside a framed block (a composer, a card, a row, a toolbar) has no frame or ink that is louder than the block, and it does not look like a separate form inside the block.
 
 ### State and feedback
 
-<!-- rubric: feedback-and-state -->
+#### Rubric: Feedback and state
+
 Each state uses its house pattern. A region wait is a skeleton with the box of the loaded state. A process wait is the teal loader. An empty state is a short title, one sentence and one primary control. An error is an inline alert with its cause and a next step. The layout holds at its edges: a long name, zero, one or many items, an error and a loading state keep the structure of the screen.
-<!-- /rubric -->
 
 - **Loading:** pick the kind of wait with the table of product-ui **Plan states**. Skeletons follow **Loading states**.
 - **Empty states:** use [`EmptyState`](src/components/ui/EmptyState.tsx) for a page, a pane or a section, and `CardEmpty` of [`Card`](src/components/ui/Card.tsx) for the body of a card. Hide tabs and filters until there is data. Center only if copy is ≤2 lines; otherwise left-align (`align="start"`, also in a list). No icon tile above the title.
 - **Alerts:** [`InlineAlert`](src/components/ui/InlineAlert.tsx) dark slabs. Prefer Tabler icons on new alerts.
 - **Notices that wait for an action** (for example the Home upgrade toasts and Workspace hydrate problem toasts): toasts in a [`ToastStack`](src/components/ui/ToastStack.tsx) in a slot at the top of the Home content column, not a warning slab in the page. An upgrade toast has the upgrade icon; a problem toast has the warning icon. The front toast shows in full; hover or focus opens the stack.
 
-<!-- rubric: status -->
+#### Rubric: Status
+
 A status is a dot and its word. The color is on the dot; the words share one restrained text color. A dot pulses only while the work runs (running, syncing, indexing); a static state has a still dot.
-<!-- /rubric -->
 
 Use the status classes of [`src/styles.css`](src/styles.css): `ctx-indexing` with `ctx-indexing-dot` for work that runs, and `ctx-indexing-failed` with `ctx-indexing-failed-dot` for a failure. Example: [`SetupGuide`](src/features/home/setup-guide/SetupGuide.tsx).
 
-<!-- rubric: overflow -->
-Text, icons and focus rings fit their box. Nothing is cut off by a parent, nothing runs over a neighbor, and no element covers text. Long machine text (a URL, a token, an id, a stack trace, raw error text) never fills a message: a short sentence shows, and the detail is behind a disclosure or in a mono block with a capped height that scrolls. A signed URL or a value that looks like a secret never shows in full.
-<!-- /rubric -->
+#### Rubric: Overflow and truncation
 
-<!-- rubric: broken-content -->
+Text, icons and focus rings fit their box. Nothing is cut off by a parent, nothing runs over a neighbor, and no element covers text. Long machine text (a URL, a token, an id, a stack trace, raw error text) never fills a message: a short sentence shows, and the detail is behind a disclosure or in a mono block with a capped height that scrolls. A signed URL or a value that looks like a secret never shows in full.
+
+#### Rubric: Broken content
+
 Labels, copy and field values show no rendering artifact: no undefined, null, NaN, [object Object], untranslated key, lorem ipsum or broken image. Each value is one that a real user can see: real-looking names, values and text, never random values, no debug output or raw serialized state of the UI, and no run of generated ids or names. A missing value shows a dash or a short empty text. A code or file preview that shows such text as its content is not broken.
-<!-- /rubric -->
 
 ### Consistency
 
-<!-- rubric: familiar-pattern -->
-Each control and screen follows the convention that people know from comparable tools and from the rest of the product, so that a user knows at once what it is and how to use it.
-<!-- /rubric -->
-
-<!-- rubric: consistency -->
-Similarity holds across screens, so the change reuses the house primitives and patterns: one corner radius (rounded-md), the button variants, the status pill, the alert. No new font, hex color, corner treatment, shadow or card style.
-<!-- /rubric -->
-
-<!-- rubric: brand-fit -->
-The surface reads as the ctxpipe Operate UI: dark zinc floor, white primary, teal accent, Geist type, monospace for ids, paths, hashes and counts. Large type and atmosphere stay on onboarding.
-<!-- /rubric -->
-
 Build with `src/components/ui/*` (React Aria). Do not invent a new Button, Input, or checkbox. Selected / focus / disabled states already live on those primitives. Pick each collection, status, empty, error and choice pattern from the catalog in product-ui [`information-design.md`](../../.agents/skills/product-ui/references/information-design.md).
+
+#### Rubric: Familiar pattern
+
+Each control and screen follows the convention that people know from comparable tools and from the rest of the product, so that a user knows at once what it is and how to use it.
+
+#### Rubric: Consistency
+
+Similarity holds across screens, so the change reuses the house primitives and patterns: one corner radius (rounded-md), the button variants, the status pill, the alert. No new font, hex color, corner treatment, shadow or card style.
+
+#### Rubric: Brand fit
+
+The surface reads as the ctxpipe Operate UI: dark zinc floor, white primary, teal accent, Geist type, monospace for ids, paths, hashes and counts. Large type and atmosphere stay on onboarding.
 
 ### Alignment and spacing
 
-<!-- rubric: spacing -->
-Space and alignment follow the Gestalt principles of proximity and continuity. Space comes from the Tailwind scale. Text does not touch the edge of its button, card, pill or page. Long copy is left-aligned, never justified, and numbers are right-aligned with tabular figures.
-<!-- /rubric -->
+#### Rubric: Density
 
-<!-- rubric: density -->
 Operate density, as in chat, connectors and settings: tight, not landing-page air. Forms and prose keep a maximum width and start at the leading edge of the content column; data surfaces are full width.
-<!-- /rubric -->
 
 Start a little loose, then tighten. Forms and help use `max-w-*` / `max-w-prose` (~45–75ch). Do not stretch a settings form to match the nav.
+
+#### Rubric: Spacing and alignment
+
+Space and alignment follow the Gestalt principles of proximity and continuity. Space comes from the Tailwind scale. Text does not touch the edge of its button, card, pill or page. Long copy is left-aligned, never justified, and numbers are right-aligned with tabular figures.
 
 Optical padding: the text of a padded box (a card, a dialog, an alert, a tooltip, a notice) uses the cap trim of [`styles.css`](src/styles.css). Put `trim-cap` on the block that holds the text next to the padded edge, and use one padding for all sides (`p-3`, not `px-3 py-2`). A callout (an alert, a notice, a note box) uses `p-4`, so that a text of more than one line has air around it. Use `trim-cap-start` on a box that ends with actions. The space between the text and the actions below it is the padding too. An icon next to trimmed text uses `cap-icon`: it is 1.4 times the cap height and centers on the first line, so the space around it is even. The shared parts in `src/components/ui` already apply this rule. A `control` has its own optical padding.
 
@@ -259,9 +259,9 @@ Edges: a quiet button on the start or the end edge of a block (the Close of a di
 
 ### Polish
 
-<!-- rubric: restraint -->
+#### Rubric: Restraint
+
 No generic AI decoration: no gradient, gradient text, glass, grain, glow or grid on product chrome, no hero type, no four equal KPI tiles, no teal on every row, no badge stacked above a title, no numbers on sections that are not a sequence, no icon tile above the heading of an empty state, no glow or drop shadow on hover. A colored edge on one side of a block marks a state, such as a block that needs the user; a colored stripe that marks no state is decoration. An in-page card has no hard offset shadow and no wide black shadow; a dialog, popover, menu or toast keeps its house shadow. A blurred backdrop behind a modal, an uppercase heading that names a page section, and a status dot with its word are not decoration.
-<!-- /rubric -->
 
 Replace a tell with the house element that the rules above name.
 
@@ -286,20 +286,20 @@ These are product owner decisions for ctxpipe. Some go against a common conventi
 - **Mono uppercase tracked labels** (`.ctx-label`, 2026-11-13, [CTX-1259](https://linear.app/ctxpipe/issue/CTX-1259)): only as a section label in a dense panel (graph inspector, node drawer, a scope checklist). Use the title alone above a page title or a card heading.
 - **One close control** (2026-11-14, [CTX-1269](https://linear.app/ctxpipe/issue/CTX-1269)): many design systems put an X at the top of a dialog and a Cancel or Close button at the bottom. ctxpipe uses one.
 
-<!-- rubric: dialog -->
-A dialog has one close control. In a wizard, it is one Close button at the bottom right, with no second Close or X at the top.
-<!-- /rubric -->
+### Rubric: Dialog structure
 
-<!-- rubric: restraint -->
+A dialog has one close control. In a wizard, it is one Close button at the bottom right, with no second Close or X at the top.
+
+### Rubric: Restraint
+
 These ctxpipe signatures are not tells: the mono uppercase .ctx-label as a section label in a dense panel (not as an eyebrow above a page title or a card heading), and corner crosses on a hero or summary card.
-<!-- /rubric -->
 
 ## The visual critic
 
-The visual critic of the factory judges screenshots with the rubric in [`packages/visual-review/rubric.json`](../../packages/visual-review/rubric.json). That file comes from this one: the definition of each entry is the text of its rubric blocks, in the order of this file, and its sources are the headings of those blocks. Write a block so that a reviewer can judge it from a screenshot, and keep build details (class names, files) outside the block.
+The visual critic of the factory judges screenshots with the rubric in [`packages/visual-review/rubric.json`](../../packages/visual-review/rubric.json). That file comes from this one: the definition of each entry is the first paragraph below each of its `Rubric: <name>` headings, in the order of this file, and its sources are the sections that hold those headings. The name is the `name` of the entry in `rubric.json`. Write a definition so that a reviewer can judge it from a screenshot, and put build details (class names, files) in the paragraphs after it.
 
-- After you edit a block, run `pnpm --filter @ctxpipe/visual-review rubric` to write `rubric.json`. A test fails while the two differ.
-- A changed block changes the critic. [ADR-063](../../.ai/memory/decisions/ADR-063-visual-critic-decides-with-jev.md) rule 7 asks for a bake-off of the change (`factory eval visual:bakeoff`, on the host). Rule 7 says when the after run can run.
-- When you turn UI feedback into a rule (a rubric block or a critic rule), write the general principle and let the purpose of the story give the context. Before you add a rule, ask if a principle of this file (the priority order, task clarity, the Gestalt lens) already covers it; if so, make that principle clearer in general words. Do not add one-case callouts (for example "at most one filled button per block") or a fixed template for story descriptions. Keep house decisions (tokens, radius) apart from best practice.
+- After you edit a definition, run `pnpm --filter @ctxpipe/visual-review rubric` to write `rubric.json`. A test fails while the two differ.
+- A changed definition changes the critic. [ADR-063](../../.ai/memory/decisions/ADR-063-visual-critic-decides-with-jev.md) rule 7 asks for a bake-off of the change (`factory eval visual:bakeoff`, on the host). Rule 7 says when the after run can run.
+- When you turn UI feedback into a rule (a rubric definition or a critic rule), write the general principle and let the purpose of the story give the context. Before you add a rule, ask if a principle of this file (the priority order, task clarity, the Gestalt lens) already covers it; if so, make that principle clearer in general words. Do not add one-case callouts (for example "at most one filled button per block") or a fixed template for story descriptions. Keep house decisions (tokens, radius) apart from best practice.
 - Do not add more alignment or near-miss checks as gates. A check cannot know which of two lines is correct, or whether a difference is intended, so agents change the layout to silence it, and the layout gets worse. Fix a real alignment defect by hand as a design choice: compare both directions, and keep the intent of the layout (columns, row types).
 - The screenshot capture also measures four rules in each story: no text overflows or is clipped (`overflow`), the leading markers of a dialog or a list share one axis (`axes`), a short control label stays on one line (`wrap`), and text passes WCAG AA contrast (`contrast`). A failure fails the screenshot check of the story. The numbers of each check are in the storybook skill, "Layout checks", because the check needs them. To accept a rule in one story, give a reason in `parameters.visual.allow`.

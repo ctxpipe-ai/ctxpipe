@@ -23,74 +23,73 @@ const design = "apps/ui/DESIGN.md"
 
 /**
  * The rubric with the definitions and the sources of `design` (ADR-063 rule
- * 15). The text between `<!-- rubric: <id> -->` and `<!-- /rubric -->` is
- * the definition of the entry `id`, as one line with no Markdown. An entry
- * with more than one block joins them in the order of the file, and each
- * heading above a block is a source. The entries are in the order of their
- * first block, so the qualities follow the priority order of the file. The
- * ids, the names and `pageOnly` stay the ones of `rubric`.
+ * 15). The first paragraph below a heading `Rubric: <name>` is the definition
+ * of the entry with that name, as one line with no Markdown. An entry with
+ * more than one such heading joins the paragraphs in the order of the file,
+ * and each section that holds one is a source. The entries are in the order of
+ * their first heading, so the qualities follow the priority order of the file.
+ * The ids, the names and `pageOnly` stay the ones of `rubric`.
  */
 function rubricFromDesign(rubric: Rubric): Rubric {
   const text = readFileSync(`${root}${design}`, "utf8")
-  const headings = [...text.matchAll(/^#{2,4} (.+)$/gm)]
-  const blocks = new Map<
-    string,
-    { at: number; parts: string[]; sections: string[] }
-  >()
-  for (const match of text.matchAll(
-    /^<!-- rubric: ([a-z][a-z0-9-]*) -->\n([^]*?)\n<!-- \/rubric -->$/gm,
+  const definitions = new Map<string, { parts: string[]; sections: string[] }>()
+  let section = ""
+  for (const { 0: line, 1: heading = "", index } of text.matchAll(
+    /^#{2,5} (.+)$/gm,
   )) {
-    const [, id = "", body = ""] = match
-    const section = headings
-      .filter((heading) => heading.index < match.index)
-      .at(-1)?.[1]
-    if (!section) throw new Error(`The rubric block ${id} has no heading.`)
-    const block = blocks.get(id) ?? { at: match.index, parts: [], sections: [] }
-    block.parts.push(
-      body
+    if (!heading.startsWith("Rubric: ")) {
+      section = heading
+      continue
+    }
+    const name = heading.slice("Rubric: ".length)
+    const [paragraph = ""] = text
+      .slice(index + line.length)
+      .trimStart()
+      .split(/\n\s*\n/)
+    if (!paragraph || paragraph.startsWith("#"))
+      throw new Error(`${design} has no text below "${heading}".`)
+    const definition = definitions.get(name) ?? { parts: [], sections: [] }
+    definition.parts.push(
+      paragraph
         .replace(/^- /gm, "")
         .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
         .replace(/\*\*|`/g, "")
         .replace(/\s+/g, " ")
         .trim(),
     )
-    if (!block.sections.includes(section)) block.sections.push(section)
-    blocks.set(id, block)
+    if (!definition.sections.includes(section))
+      definition.sections.push(section)
+    definitions.set(name, definition)
   }
-  const ids = [...rubric.areas, ...rubric.qualities].map(({ id }) => id)
-  const unknown = [...blocks.keys()].filter((id) => !ids.includes(id))
+  const order = [...definitions.keys()]
+  const names = [...rubric.areas, ...rubric.qualities].map(({ name }) => name)
+  const unknown = order.filter((name) => !names.includes(name))
   if (unknown.length)
-    throw new Error(`${design} has rubric blocks of no entry: ${unknown}.`)
+    throw new Error(`${design} has rubric headings of no entry: ${unknown}.`)
   const fill = <T extends Rubric["areas"][number]>(entries: T[]) =>
     entries
       .map((entry) => {
-        const block = blocks.get(entry.id)
-        if (!block)
-          throw new Error(`${design} has no rubric block ${entry.id}.`)
-        const [first, ...rest] = block.sections.map((section) => ({
-          file: design,
-          section,
-        }))
-        if (!first) throw new Error(`The rubric block ${entry.id} is empty.`)
+        const definition = definitions.get(entry.name)
+        if (!definition)
+          throw new Error(`${design} has no heading "Rubric: ${entry.name}".`)
         return {
-          entry: {
-            ...entry,
-            definition: block.parts.join(" "),
-            sources: [first, ...rest] as Rubric["areas"][number]["sources"],
-          },
-          at: block.at,
+          ...entry,
+          definition: definition.parts.join(" "),
+          sources: definition.sections.map((section) => ({
+            file: design,
+            section,
+          })) as Rubric["areas"][number]["sources"],
         }
       })
-      .sort((a, b) => a.at - b.at)
-      .map(({ entry }) => entry)
+      .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))
   return { areas: fill(rubric.areas), qualities: fill(rubric.qualities) }
 }
 
 describe("rubric", () => {
   // DESIGN.md is the one source of the rubric. To write rubric.json after a
-  // change of a rubric block, run `pnpm --filter @ctxpipe/visual-review
+  // change of a definition, run `pnpm --filter @ctxpipe/visual-review
   // rubric`.
-  test("rubric.json is the rubric of the blocks of DESIGN.md", async () => {
+  test("rubric.json is the rubric of the headings of DESIGN.md", async () => {
     await expect(
       `${JSON.stringify(rubricFromDesign(packagedRubric), null, 2)}\n`,
     ).toMatchFileSnapshot("../rubric.json")
