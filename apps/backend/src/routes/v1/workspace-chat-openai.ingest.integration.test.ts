@@ -669,11 +669,14 @@ describe("workspace-ingest-model capability", () => {
         step,
         lockOwner,
       })
-      // The tier spec of each tier says another effort.
-      for (const tier of ["fast", "medium"])
-        expect(await upstreamBodyOf(capability, tier)).toMatchObject({
-          reasoning_effort: "low",
-        })
+      // The medium tier spec says xhigh. The fast tier spec sets no effort,
+      // and a model with no reasoning can refuse the field, so none goes.
+      expect(await upstreamBodyOf(capability, "medium")).toMatchObject({
+        reasoning_effort: "low",
+      })
+      expect(
+        (await upstreamBodyOf(capability, "fast")).reasoning_effort,
+      ).toBeUndefined()
     }
   })
 

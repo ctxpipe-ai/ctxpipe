@@ -258,14 +258,13 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
     if (!contract.ok) {
       return c.json({ error: contract.error }, 503)
     }
-    // A skill of the ingest plan can ask for less reasoning than its tier.
+    // A skill of the ingest plan can ask for less reasoning than its tier,
+    // when the tier sets an effort: a model with no reasoning can refuse it.
     const effort = token.ingest && ingestStepEffort(token.ingest.step)
     const extras =
       lowerOpenAiChatCompletionsParams(
-        effort
-          ? mergeModelParams(contract.modelParams ?? {}, {
-              reasoning: { effort },
-            })
+        effort && contract.modelParams?.reasoning?.effort
+          ? mergeModelParams(contract.modelParams, { reasoning: { effort } })
           : contract.modelParams,
       ) ?? {}
     const forwarded = {

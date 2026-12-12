@@ -491,6 +491,12 @@ describe("judgeChatToolWithFastModel", () => {
       "allow",
     )
     expect(body).toMatchObject({ model: "fast", reasoning_effort: "low" })
+
+    // A spec with no effort gets none: a model with no reasoning can refuse
+    // the field.
+    vi.stubEnv("MODEL_FAST_NAME", "fast")
+    await judgeChatToolWithFastModel("doom_loop", "ls")
+    expect(body).not.toHaveProperty("reasoning_effort")
   })
 
   it("answers deny for a request over the cap without a model request", async () => {
