@@ -88,5 +88,9 @@ Report a broken task with the form [OrgBench: broken task](https://github.com/ct
 - **The models of the ctxpipe ingest are newer than T.** They were released up to 2026-10-26, so they can know facts from after T.
 - **ctxpipe has no Jira connector.** In the arm `ctx`, the Jira issues have the shape of Linear issues, and the mails the shape of Slack threads.
 - **Flink is scoped.** The data holds 7,767 of 40,606 Jira issues: those with a change from 2025-03-15 on, and those that they link.
+- **The Flink store holds a few facts from after T.** We found them after the runs, and we did not measure their effect on the scores. None is the text of an issue, a comment or a page.
+  - 166 Jira sub-tasks show the status that their parent had later. Only the arm `tools` sees it, so it can only help the baseline. 8 of these sub-tasks are gold records, in 5 tasks.
+  - 20 remote links on 17 Jira issues were added after T. Each one names a record that existed at T. Both arms see them. One of these issues, FLINK-40568, is a gold record of one task, `flink-t5-pulls-flink-29200`. Its late link goes to a wiki page that is also a gold record of that task, so it can help both arms to find that page.
+  - 2 sub-tasks name a parent that was made after T (FLINK-41336). Both arms see its key, and the arm `tools` also sees its title and status. No gold record is one of them.
 - **One harness.** The published results use Claude Code with Claude Sonnet 5.5.
 - **Judges are models.** Three models of three families score the claims. We did not yet compare them with human labels.

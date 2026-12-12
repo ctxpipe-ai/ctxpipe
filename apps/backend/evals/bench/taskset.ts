@@ -343,7 +343,7 @@ function namesOf(
       ),
     ]
   // A Jira issue in the Linear shape: its key (`FLINK-123`), also in a URL.
-  const issue = /^linear\/teams\/(\w+)\/issues\/[a-z]+-(\d+)--\d+\.md$/.exec(
+  const issue = /^linear\/teams\/(\w+)\/issues\/[a-z\d]+-(\d+)--\d+\.md$/.exec(
     ref,
   )
   if (issue) return [new RegExp(`\\b${issue[1]}-${issue[2]}\\b`)]

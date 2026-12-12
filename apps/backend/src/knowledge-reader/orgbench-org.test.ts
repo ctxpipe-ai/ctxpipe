@@ -368,6 +368,20 @@ print(json.dumps([check(full), check(full[:2]), check([*full[:1], run("ctx", 2, 
     expect(JSON.parse(out)).toEqual([true, false, false, false])
   })
 
+  it("starts nothing while another org runs on the host", () => {
+    const script = `import fcntl, org
+org.STACK_STATE.mkdir(parents=True)
+other = (org.STACK_STATE / "org.lock").open("w")
+fcntl.flock(other, fcntl.LOCK_EX)
+org.main_batch(None, 1, 5)`
+    const result = spawnSync("python3", ["-c", script], {
+      cwd: RUNNER,
+      env: { PATH: process.env.PATH, HOME: join(home, "busy") },
+      encoding: "utf8",
+    })
+    expect(result.stderr).toContain("one org runs at a time")
+  })
+
   it("fails a dry run when the server of an arm failed, or when an agent did not call its tools", () => {
     const script = `import json, org
 from pathlib import Path
