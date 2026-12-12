@@ -30,9 +30,24 @@ The score of a run is from 0 to 1. Half of it is the share of the needed records
 
 We make ctxpipe, so read these results as the results of a vendor. The receipts and the tasks are here so that you can check them. The limits are in [DATASET.md](DATASET.md#known-limits).
 
+## Run it on your org
+
+Paste this into a coding agent, such as Claude Code:
+
+```text
+Clone github.com/ctxpipe-ai/ctxpipe, read packages/orgbench/YOUR-ORG.md and run OrgBench on our GitHub org.
+Show me the cost estimate before you spend anything.
+```
+
+The agent follows [YOUR-ORG.md](YOUR-ORG.md). It takes the issues and pull requests that your people wrote after a date T, makes questions of them, and runs the same benchmark on your code: ctxpipe against the GitHub MCP server. You get a report with the same method and the same charts as our results.
+
+- It runs on your host, in Docker, on macOS or Linux. You need no ctxpipe account. Your model keys pay for it: about $15 for a trial with 9 tasks, and about $65 for 45 tasks.
+- The records and parts of the code go to the model providers. [YOUR-ORG.md](YOUR-ORG.md#2-assess-free) names them. Nothing goes to us.
+- The sources are the code, the issues and the pull requests of one GitHub org.
+
 ## Run it
 
-You need:
+This section runs the published tasks. You need:
 
 - a clone of this repository, with Node 24.2 or newer and `pnpm`
 - [`uv`](https://docs.astral.sh/uv/)
@@ -103,6 +118,7 @@ A receipt is the public record of one run: the answer, the score, the verdict of
 ## More
 
 - [DATASET.md](DATASET.md): where the data comes from, how we made the tasks, and the limits.
+- [YOUR-ORG.md](YOUR-ORG.md): the benchmark on your own org.
 - [RUNNER.md](RUNNER.md): each part of the runner, the arms, the judge and the mining of new tasks.
 - [ADR-075](../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md): why the benchmark is built this way.
 

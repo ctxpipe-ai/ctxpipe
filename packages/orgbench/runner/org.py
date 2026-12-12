@@ -49,7 +49,7 @@ RUNNER = Path(__file__).resolve().parent
 REPO = RUNNER.parents[2]
 BACKEND = REPO / "apps" / "backend"
 KEYS = Path.home() / ".config" / "orgbench" / "keys.env"
-STACK_GIT = Path.home() / ".cache" / "ctxpipe-bench" / "stack" / "git"
+STACK_STATE = Path.home() / ".cache" / "ctxpipe-bench" / "stack"
 # The mean costs of the published runs (receipts/), with the judges: a drafted
 # candidate with its label, probe and build, a run of the headroom check and
 # of the main batch, and the embeddings of a record.
@@ -158,7 +158,7 @@ def assess(args):
             raise SystemExit(f"{args.org} has no active repository {', '.join(absent)} in the 100 that changed last")
     else:
         names = sorted(known, key=lambda name: -(known[name]["issues"]["totalCount"] + known[name]["pullRequests"]["totalCount"]))[:5]
-    t = datetime.date.fromisoformat(args.t) if args.t else datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(weeks=6)
+    t = datetime.date.fromisoformat(args.t) if args.t else datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(weeks=12)
     since = datetime.date.fromisoformat(args.since) if args.since else t - datetime.timedelta(days=548)
     # The records of each repository before and after T.
     spans = {"before": f"{since}..{t - datetime.timedelta(days=1)}", "after": f">={t}"}
@@ -176,8 +176,14 @@ def assess(args):
         say(f"| {drafts} | {e['tasks']} | ${e['tasksUsd']:.2f} | ${e['ingestUsd']:.2f} | ${e['runUsd']:.2f} | ${e['tasksUsd'] + e['ingestUsd'] + e['runUsd']:.2f} |")
     root = folder(args)
     config = {"owner": owner["login"], "repos": names, "private": any(known[name]["isPrivate"] for name in names), "t": f"{t}T00:00:00Z", "since": str(since), "records": records}
-    if (root / "raw").exists() and {**config, "records": 0} != {**load(root, "org.json", "assess"), "records": 0}:
-        raise SystemExit(f"\n{root} holds the pull of another choice of repositories or dates. Remove that folder to start again.")
+    if (root / "raw").exists():
+        before = load(root, "org.json", "assess")
+        if not set(before["repos"]) <= set(names):
+            raise SystemExit(f"\n{root} holds the pull of a repository that you left out. Remove that folder to start again.")
+        if config["t"] != before["t"]:
+            # The pages hold the state of today. Only the timelines (the changes after T) need a new pull.
+            for timelines in (root / "raw").glob("github/*/*/timeline"):
+                shutil.rmtree(timelines)
     write(root / "org.json", config)
     if missing := missing_tools():
         say("\nThis host still needs:\n" + "\n".join(f"- {item}" for item in missing))
@@ -208,7 +214,8 @@ def commit_context(context, bare, t):
     env = {**os.environ, "GIT_AUTHOR_DATE": t, "GIT_COMMITTER_DATE": t, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
     def git(*command):
-        return subprocess.run(["git", "-C", str(context), "-c", "user.name=OrgBench", "-c", "user.email=orgbench@localhost", *command], env=env, check=True, capture_output=True, text=True).stdout.strip()
+        # With its automatic maintenance, git moves the objects in the background while the clone copies them.
+        return subprocess.run(["git", "-C", str(context), "-c", "maintenance.auto=false", "-c", "user.name=OrgBench", "-c", "user.email=orgbench@localhost", *command], env=env, check=True, capture_output=True, text=True).stdout.strip()
 
     shutil.rmtree(context / ".git", ignore_errors=True)
     git("init", "-q", "-b", "main")
@@ -250,7 +257,7 @@ def freeze(args):
     context = root / "context"
     subprocess.run(["bun", "--no-env-file", "evals/bench/store-to-context.ts", "--store", str(root / "store"), "--out", str(context), "--refs", str(root / "refs.json")], cwd=BACKEND, check=True)
     ctx_org = f"orgbench-{root.name}"
-    sha = commit_context(context, STACK_GIT / f"{ctx_org}-context.git", t)
+    sha = commit_context(context, STACK_STATE / "git" / f"{ctx_org}-context.git", t)
     write(root / "plan.json", {"version": f"orgbench-{root.name}", "cutoff": t, "corpora": [{"id": root.name, "repositories": [{"source": r["fullName"], "sha": r["commit"]} for r in repositories]}]})
     # The code index is built from this checkout: a new version of codesearch is a new image.
     codesearch = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=12", "HEAD:apps/codesearch"], check=True, capture_output=True, text=True).stdout.strip()
@@ -297,6 +304,8 @@ def mine_stage(args):
     drafts = min(args.drafts, counts["candidates"])
     e = estimate(org["records"], drafts)
     say(f"{counts['events']} issues and pull requests of people after T; {counts['withLink']} link a record from before T; {counts['candidates']} have a decision trail.")
+    if counts["older"]:
+        say(f"{counts['older']} link only records that the store does not hold: from before {org['since']}, or open at T. An earlier start (assess --since) can give more trails.")
     say(f"{drafts} drafts give about {e['tasks']} tasks. Expected: ${e['tasksUsd']:.2f} to make the tasks, ${e['ingestUsd']:.2f} to ingest, ${e['runUsd']:.2f} to run.")
     if not counts["candidates"]:
         say("No decision trail: take more repositories, an earlier T (--t) or an earlier start (--since).")
@@ -396,8 +405,16 @@ def stack(env, *command):
     return (done.stdout.strip().splitlines() or [""])[-1]
 
 
+def ingest_spent(root):
+    """The spend of each ingest of the org. An attempt that stopped with no record counts as its cap (stack.sh)."""
+    attempts = [path.parent for path in (STACK_STATE / "hydrate").glob("*/target") if path.read_text().split(" ")[0].split("@")[0] == root.name]
+    return sum(read_json(a / "hydrate.json")["spentUsd"] if (a / "hydrate.json").is_file() else float((a / "cap").read_text()) for a in attempts)
+
+
 def main_batch(root, trials, cap_usd, *more, up=False):
-    """The arms of the main batch on the bench stack, with the backend of this checkout."""
+    """The arms of the main batch on the bench stack, with the backend of this checkout. The cap is over the ingest and the runs."""
+    before = ingest_spent(root)
+    left = lambda: cap_usd - (ingest_spent(root) - before)
     env = {"MODEL_PROVIDER_API_KEY": model_env()["OPENROUTER_API_KEY"], "ORGBENCH_HOST": host_address()}
     if up:
         twin = load(root, "twin.json", "freeze")
@@ -406,11 +423,12 @@ def main_batch(root, trials, cap_usd, *more, up=False):
             subprocess.run(["docker", "build", "-f", "apps/codesearch/Dockerfile", "-t", twin["codesearchImage"], "."], cwd=REPO, check=True)
         token = {"ORGBENCH_GITHUB_TOKEN": gh_token()} if load(root, "org.json", "assess")["private"] else {}
         say("Ingest the records and index the code …")
-        stack(env | token | {"ORGBENCH_HYDRATE_CAP_USD": f"{cap_usd:.2f}"}, "up", root.name)
-    backend = json.loads(stack(env, "backend", "start", str(REPO), "--name", "org", "--port", "3690", "--twin", root.name))
+        stack(env | token | {"ORGBENCH_HYDRATE_CAP_USD": f"{left():.2f}"}, "up", root.name)
+    # A newer clone can make another projection of the records, with embeddings of its own.
+    backend = json.loads(stack(env | {"ORGBENCH_HYDRATE_CAP_USD": f"{left():.2f}"}, "backend", "start", str(REPO), "--name", "org", "--port", "3690", "--twin", root.name))
     try:
         keys = {"CTXPIPE_API_KEY": stack(env, "keys", root.name), "ORGBENCH_HOST": env["ORGBENCH_HOST"]}
-        return bench(root, "main", "checkout,tools,ctx,oracle", trials, cap_usd, "--mcp-url", backend["mcpUrl"], "--telemetry-env", backend["telemetryEnv"], *more, env=keys)
+        return bench(root, "main", "checkout,tools,ctx,oracle", trials, left(), "--mcp-url", backend["mcpUrl"], "--telemetry-env", backend["telemetryEnv"], *more, env=keys)
     finally:
         stack(env, "backend", "stop", "--name", "org")
 
@@ -420,14 +438,14 @@ def dry_run(args):
     if not (root / "tasks").is_dir():
         raise SystemExit("no tasks: run `orgbench org tasks` first")
     ids = sorted(path.parent.name for path in (root / "tasks").glob("*/task.toml"))
-    before = spent(root / "runs" / "main")
+    before, ingest = spent(root / "runs" / "main"), ingest_spent(root)
     if code := main_batch(root, 1, args.cap_usd, "--tasks", ids[0], up=True):
         raise SystemExit(f"the dry run stopped (exit code {code}): fix the cause before the full run")
     arms = gate(root, "main")["groups"][0]["arms"]
     if arms["ctx"]["mcp"]["tasksWithZeroMcpCalls"] or arms["tools"]["sources"]["tasksWithZeroSourceCalls"]:
         raise SystemExit("an arm did not call its tools: read runs/main/report.md and the logs before the full run")
     per_task = sum(arms[arm]["usdPerTask"] * runs for arm, runs in (("checkout", 1), ("tools", 3), ("ctx", 3)))
-    say(f"\nEach arm ran and called its tools. This task cost ${spent(root / 'runs' / 'main') - before:.2f}. The full run has {len(ids)} tasks with 3 trials, about ${per_task * len(ids):.2f}.")
+    say(f"\nEach arm ran and called its tools. The ingest cost ${ingest_spent(root) - ingest:.2f}, and this task ${spent(root / 'runs' / 'main') - before:.2f}. The full run has {len(ids)} tasks with 3 trials, about ${per_task * len(ids):.2f}.")
     say("Next, with the yes of the user for the cost: orgbench org run")
     return 0
 
@@ -459,7 +477,7 @@ def main():
         command.set_defaults(stage=stage)
         if stage is assess:
             command.add_argument("--repos", help="comma-separated repositories (default: the five with the most issues and pull requests)")
-            command.add_argument("--t", metavar="DATE", help="the date T (default: six weeks ago)")
+            command.add_argument("--t", metavar="DATE", help="the date T (default: 12 weeks ago)")
             command.add_argument("--since", metavar="DATE", help="the first creation date of the records (default: 18 months before T)")
         if stage is mine_stage:
             command.add_argument("--drafts", type=int, default=100, help="how many trails the drafter reads (default: 100)")

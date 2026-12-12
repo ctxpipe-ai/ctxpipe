@@ -311,7 +311,8 @@ def pull_github(raw, owner=OWNER, repos=REPOS, since=SINCE):
         for kind, query in (("pulls", PR_QUERY), ("issues", ISSUE_QUERY)):
             out = raw / "github" / owner / name / kind
             done = out / "done.json"
-            if done.exists():
+            # A pull with an earlier `since` continues after the pages on disk.
+            if done.exists() and json.loads(done.read_text()).get("since", since) <= since:
                 continue
             after, index = None, 0
             while True:
@@ -326,7 +327,7 @@ def pull_github(raw, owner=OWNER, repos=REPOS, since=SINCE):
                 if not page["pageInfo"]["hasNextPage"] or not nodes or nodes[-1]["createdAt"][:10] < since:
                     break
                 after, index = page["pageInfo"]["endCursor"], index + 1
-            write(done, {"pages": index + 1})
+            write(done, {"pages": index + 1, "since": since})
 
 
 PULL_EVENTS = "LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, CLOSED_EVENT, REOPENED_EVENT, PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT"

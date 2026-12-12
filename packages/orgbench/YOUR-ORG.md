@@ -1,0 +1,145 @@
+# Run OrgBench on your org
+
+This guide is for a coding agent, such as Claude Code. Your user wants to know if ctxpipe helps coding agents on the code and the records of their GitHub org. You run six stages. Three of them cost money: get a yes from the user before each of these.
+
+OrgBench compares agents that differ only in their context tools. Each one is Claude Code with Claude Sonnet 5.5, and gets the same questions and the same code checkout:
+
+| Arm | What the agent gets |
+| --- | --- |
+| `tools` | The code, and the GitHub MCP server |
+| `ctx` | The code, and the ctxpipe MCP |
+| `checkout` | The code only: the floor |
+| `oracle` | The records that hold the answer, in the prompt: the ceiling |
+
+The questions come from the org. An issue or a pull request that a person opened after a date T gives the question. The records from before T that it links give the answer. Each arm sees only a copy of the org as it was at T, so no arm can read the answer in a later record. No arm has web access.
+
+## Rules for you
+
+- Run each command from the root of the clone.
+- Show the cost to the user, and wait for a yes, before `tasks`, `dry-run` and `run`. Give each of them the cap that the user agreed to.
+- Never ask the user to write a key in the chat, and never read or print the keys file.
+- Do not change the code, the tasks or the scores to get another result. When a stage fails, find the cause, tell the user, and run the stage again: it continues.
+- Do not say that a tool won when the interval of the difference holds zero.
+
+## 1. Prepare the host
+
+You need macOS or Linux (on Windows, WSL 2), and about 20 GB of disk.
+
+1. Install the packages:
+
+   ```sh
+   pnpm install
+   ```
+
+2. Ask the user to log in to GitHub with `gh auth login`. The login must be able to read the repositories. The stages only read from GitHub.
+
+3. Ask the user to put the model keys in `~/.config/orgbench/keys.env`, with mode 600:
+
+   ```sh
+   OPENROUTER_API_KEY=…
+   ANTHROPIC_API_KEY=…
+   ```
+
+   The OpenRouter key is always necessary: it pays for the embeddings of ctxpipe and for two of the three judges. The Anthropic key pays for the agents. Without it, the agents also use OpenRouter, and the OpenRouter account must then hold an Anthropic key of the user ([BYOK](https://openrouter.ai/docs/guides/overview/auth/byok)).
+
+   The environment variables with the same names also work.
+
+## 2. Assess (free)
+
+```sh
+pnpm --silent --filter @ctxpipe/orgbench orgbench org assess --org OWNER
+```
+
+It takes the five repositories with the most issues and pull requests, and prints the count of records, the cost for three sizes, and what the host still needs. Install what is missing, and run it again.
+
+Choose these with the user:
+
+- `--repos a,b,c`: the repositories of one product, or of teams that work together. A good question needs records that link each other.
+- `--t 2026-09-01`: the date T. The default is 12 weeks ago. An earlier T gives more questions.
+- `--since 2025-05-01`: the first date of the records. The default is 18 months before T.
+
+Tell the user this before the next step:
+
+- **What leaves the host.** The records, the questions and parts of the code go to the model providers. Claude calls go to Anthropic. The other calls go through OpenRouter to Azure, Google Vertex, Amazon Bedrock and Typesafe, only on routes with zero data retention. A secret scrubber runs before each judge call, not before the calls of the agents. Nothing goes to ctxpipe.
+- **The size.** 100 drafts give about 45 tasks. That is enough for a first claim about the org. 20 drafts give about 9 tasks, which only show that the run works.
+
+## 3. Freeze and mine (free)
+
+```sh
+pnpm --silent --filter @ctxpipe/orgbench orgbench org freeze --org OWNER
+pnpm --silent --filter @ctxpipe/orgbench orgbench org mine --org OWNER --drafts 100
+```
+
+`freeze` pulls the issues and the pull requests, and puts each one back to its state at T: later comments, edits, labels and merges are gone. Expect about 10 minutes for 2,000 records. GitHub can make it wait for its rate limit. If it stops, run it again: it continues.
+
+`mine` finds the issues and pull requests after T with a decision trail: three or more linked records from before T, of two kinds or of two repositories. It prints how many it found, and the expected cost.
+
+If it finds too few trails, run `assess` again with an earlier `--t`, an earlier `--since` or more repositories, then `freeze` and `mine`. The pull continues from what is on disk.
+
+Read some questions in `~/.cache/ctxpipe-bench/orgs/NAME/candidates.json`. If they are not about the work of the org, tell the user before you spend money.
+
+## 4. Make the tasks (paid)
+
+```sh
+pnpm --silent --filter @ctxpipe/orgbench orgbench org tasks --org OWNER --cap-usd USD
+```
+
+1. A model writes a question, its claims and its reference answer from each trail.
+2. A panel of three models (Claude, GPT and Gemini) removes a question with a wrong gold answer, or one that gives its answer away.
+3. A probe removes a question that the model can answer from memory.
+4. The headroom check runs each question with the code only, and with the right records. A question stays only when the right records are better by 0.2 or more. The other questions cannot show a difference between two context tools.
+
+About half of the drafts become tasks. Look at `tasks/*/instruction.md` with the user. To remove a bad task, remove its folder now, before you see a score of an arm.
+
+## 5. Dry run (paid)
+
+```sh
+pnpm --silent --filter @ctxpipe/orgbench orgbench org dry-run --org OWNER --cap-usd USD
+```
+
+It starts ctxpipe on this host in Docker, ingests the records and indexes the code. The first time takes from 15 minutes to some hours, as the size of the code needs. Then it runs one task in each arm.
+
+It fails when an arm did not call its tools or a run had an infrastructure error. Do not start the full run before the dry run passes. It prints a new estimate for the full run, from the cost of this task.
+
+## 6. Run and report (paid)
+
+```sh
+pnpm --silent --filter @ctxpipe/orgbench orgbench org run --org OWNER --cap-usd USD
+```
+
+Each task runs three times in each arm, at most four at a time. 45 tasks take some hours. At the cap, the run stops: run the stage again with more, and it continues.
+
+Open `~/.cache/ctxpipe-bench/orgs/NAME/runs/main/report.html` for the user. Tell them:
+
+1. the difference between `ctx` and `tools`, with its 95% interval
+2. the smallest difference that a run of this size can find: a smaller one can exist, and this run does not show it
+3. the cost of an answer in each arm
+4. two or three tasks where ctxpipe was worse, and why, from the transcripts in `runs/main`
+
+The method is that of the [published results](README.md#results): the score, the judges, the pairing by task and the bootstrap interval are the same.
+
+## Share the result
+
+`report.html` holds numbers and the task ids. A task id has the name of a repository and the number of an issue or a pull request. It holds no question, no answer and no code. Ask the user before you share it.
+
+Never share another file of the folder: `runs/` has the transcripts, and `raw/`, `store/`, `tasks/` and `steps/` have the records of the org.
+
+## Remove it
+
+```sh
+apps/backend/evals/bench/stack.sh down
+docker volume ls --quiet --filter name=ctxpipe-bench
+```
+
+The volumes hold the ingested records and the code index. Show the list to the user before you remove them with `docker volume rm`, and before you remove `~/.cache/ctxpipe-bench`.
+
+## Limits
+
+- We make ctxpipe, so this is the benchmark of a vendor. The code of each stage is in [`runner/`](runner/): read it.
+- The sources are the code, the issues and the pull requests of one GitHub org. Records in Jira, Confluence, Slack or other tools are in no arm.
+- ctxpipe keeps no open pull request, but the GitHub server of `tools` has the pull requests that were open at T. They are never part of the right answer.
+- The questions come from links that people wrote. A team that writes few links gives few questions.
+- The model can know a public org from its training. The probe removes the questions that it answers from memory, not all that it knows.
+- On Linux, the firewall must let the Docker containers reach the host on the address of the Docker bridge.
+
+[RUNNER.md](RUNNER.md#the-org-of-a-user) explains the parts.

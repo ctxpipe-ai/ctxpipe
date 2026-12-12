@@ -23,6 +23,9 @@ OrgBench is the org-scale benchmark for context engines ([ADR-075](../../.ai/mem
 | `store_twin.py`, `store-tools.yaml` | The source tools of the arm `tools` for a twin with a store: the store twin (GitHub, Jira, Confluence and the list archive) with the GitHub and Atlassian MCP servers (see [The store twin](#the-store-twin)). |
 | `store_fidelity.py` | The search fidelity of the store twin against the real APIs. |
 | `rovo_load.py`, `rovo_stub.py`, `rovo-tools.yaml` | The arm `tools-rovo`: the loader of the Jira and Confluence of a store into a real Atlassian Cloud site, the stub of the hosted server for the dry run, and the Compose override of the arm (see [The arm tools-rovo](#the-arm-tools-rovo)). |
+| `org.py` | The stages of the benchmark on the org of a user (see [The org of a user](#the-org-of-a-user)). |
+| `mine_github.py` | The miner of the decision-trail candidates of the org of a user: an issue or a pull request after T, and the issues and pull requests from before T that it links, with one more link hop. |
+| `report_html.py` | The report of the org of a user as one HTML file, with the charts of the published results. |
 | `flink_pull.py`, `flink_freeze.py` | The raw pulls of the Flink twin and their freeze into the store at T (with the Jira scope, see [The freeze rules](#the-freeze-rules)): all issues of Jira FLINK and all pages of the cwiki space FLINK; the human mail of dev@flink.apache.org and the pull requests and issues of 12 repositories from 2025-03-15 (18 months before T); the Jira remote links of the issues made from 2026-03-15; and the repositories at T. |
 | `twin-frontmatter.ts` | The frontmatter of each Markdown file of a corpus view as one JSON file, read with the YAML parser of the mirrors (`yaml`). `corpus.py` writes it once for each view, beside the views (`~/.cache/ctxpipe-bench/corpus/twin/`), and the twin reads it with the `json` module, so the twin has no YAML parser of its own. |
 | `record.py` | The recorder: one record for each run, with the MCP server spans (from HyperDX, or from the span files of the bench stack) and the D5 proof. |
@@ -40,7 +43,7 @@ OrgBench is the org-scale benchmark for context engines ([ADR-075](../../.ai/mem
 | `mine_flink.py` | The miner of the decision-trail candidates of the Flink twin: a Jira issue, a dev@ thread or a pull request after T, and the pre-T records that it links (Jira, wiki, mail threads, pull requests) with one more link hop. It reads only local files. The vendor URL of each record comes from the `urls` and `refs` of the `flink-v1` twin. |
 | `taskset.ts` (backend) | The steps from the candidates to the task folders: draft, label, probe and build. |
 | `src/judge.ts`, `src/judge-cli.ts`, `src/openrouter.ts`, `src/scrub.ts` | The judge of the claims rubric, its entry for the recorder, its model client with the spend cap, and the secret scrub of each judge call (ADR-072) with the Kingfisher binary of `requirements.txt`. |
-| `src/cli.ts` | The CLI: `fetch`, `run` and `report` (see [README.md](README.md)). |
+| `src/cli.ts` | The CLI: `fetch`, `run` and `report` (see [README.md](README.md)), and `org` (`org.py`). |
 | `data.py` | The published data: `fetch` for a user, `pack` for a release (see [DATASET.md](DATASET.md)). |
 | `receipts.py`, `receipts.json` | The receipts of the published steps. |
 | `publish.py` | The secret scan of each published file (ADR-075 decision 14): the archives and the receipts. |
@@ -533,8 +536,17 @@ apps/backend/evals/bench/stack.sh backend start CHECKOUT [--name NAME --port POR
 apps/backend/evals/bench/stack.sh plane CHECKOUT          # the knowledge plane of the projection of CHECKOUT
 apps/backend/evals/bench/stack.sh backend stop [--name NAME]
 apps/backend/evals/bench/stack.sh checkout REF            # a checkout of the commit of REF with its packages; prints its folder
+apps/backend/evals/bench/stack.sh keys TWIN               # the personal agent keys of TWIN, separated by commas (CTXPIPE_API_KEY of run.py)
 apps/backend/evals/bench/stack.sh down                    # the volumes stay
 ```
+
+Three variables change the stack for the org of a user (`org.py` sets them):
+
+- `ORGBENCH_HOST`: the address of the stores and of the backend on this host (default `127.0.0.1`). With a Linux Docker engine, a container does not reach the loopback address of the host, so `org.py` gives the address of the Docker bridge.
+- `ORGBENCH_HYDRATE_CAP_USD`: the spend cap of a hydrate (default 6).
+- `ORGBENCH_GITHUB_TOKEN`: the token that clones the private repositories of the org for the code index.
+
+On a host with no `security` command (Linux), the keys that the stack makes are files with mode 600 in `~/.config/orgbench/`, not items of the login keychain.
 
 - **The twin of another org.** The org of the default twin (Zulip) has the databases `ctxpipe`, the codesearch of the project `ctxpipe-bench`, the state keys of the stack and the keychain item `orgbench-local-api-key`. A twin of another org (Flink) has its own parts, so that it does not touch the default twin. In these names, `<org>` is `ctxOrg` less `orgbench-` (`flink`):
   - its Postgres and ClickHouse databases `twin_<org>`;
@@ -551,6 +563,18 @@ apps/backend/evals/bench/stack.sh down                    # the volumes stay
 - **The time of a hydrate.** The first hydrate of a twin takes about 80 minutes, because the embeddings take most of the time. Start `up` with no time limit of its own: a runner that stops it after 30 minutes stops the hydrate.
 - **The keys.** The model key is the key of `factory eval` (`MODEL_PROVIDER_API_KEY`, else the login keychain item `factory-model-provider`): the hydrate and the backend send each model call only to the providers of production (`MODEL_PROVIDER_ALLOWLIST`). `up` makes the org key of the CTX arm with `mint-key.ts` and stores it in the login keychain item `orgbench-local-api-key`. A new twin or a new volume gets a new key. No key goes into an argument, a log or a file of the repository. The key has no request rate limit, because the spend cap limits a run: `backend start` sets `rate_limit_enabled` to false in the copy of the database of each backend, also for a key that an earlier `up` made. Without that, a build before CTX-1760 refuses the key after 1,000 requests in an hour, and a generation goes above that.
 - **The backend.** `backend start CHECKOUT` starts the backend of the checkout (`bun src/server.ts`, no worker) on the knowledge plane of its projection (above), on `127.0.0.1:3660` only (`LISTEN_HOST`: the MCP proxy of a trial reaches it as `host.docker.internal`, and no other host reaches a backend with the model key), with `AUTH_BASE_URL=http://host.docker.internal:3660`: with a loopback base URL, `/mcp` refuses each request of the MCP proxy (the DNS rebinding check). The backend reads a fresh copy of the database of its plane (`bench_run`), with the migrations of its checkout, so that the migrations of one backend never reach the next backend. The database of the twin has the migrations of the checkout of the last `up`. It reads no `.env` file of the checkout: Bun runs with `--no-env-file`, and the loader of the backend (`src/observability/load-dotenv.ts`) follows that flag. `backend start` refuses a port that a server answers on before it starts, so that no other server answers for the checkout. It prints the MCP URL, the environment of its spans and its plane, and its log is `~/.cache/ctxpipe-bench/stack/backend.log`. One backend of each name runs at a time: a second start fails. With no name, it is the backend of the smoke check. `--name NAME --port PORT` starts a named backend for a build of a generation: it has its own port, its own copy of the database of its plane (`bench_run_NAME`), its own log (`backend-NAME.log`) and its own environment of spans (`local-bench-NAME`), so that the builds of a generation run side by side on the same stores. `run.py --candidate` starts and stops them (see [Generations](#generations)). `down` stops each backend. `checkout REF` makes a detached worktree of the commit of REF in `~/.cache/ctxpipe-bench/checkouts/<sha>` and runs `pnpm install` there, once for each commit; to remove one, remove its folder and its `.ready` file, and run `git worktree prune`. Before the start, it builds the converter of the checkout (`cargo build --release` in `apps/backend/converter`; Cargo reuses an earlier build), because the secret scrubber of the backend is that converter, and the server does not start without it (ADR-072). The checkout needs `pnpm install` and rustup.
+
+## The org of a user
+
+`orgbench org STAGE` (`org.py`, [CTX-2118](https://linear.app/ctxpipe/issue/CTX-2118)) runs the benchmark on the GitHub org of a user. [YOUR-ORG.md](YOUR-ORG.md) is the guide of the stages. The parts are those of the published twins:
+
+- **The twin.** `freeze` writes `~/.cache/ctxpipe-bench/orgs/NAME/twin.json`, in the shape of a twin of `arms.json`. `corpus.load_twin`, `loadTwin` of `twin.ts` and `stack.sh` read it when `arms.json` has no twin of that name. No data of the org goes in the repository.
+- **The store.** `flink_pull.py` and `flink_freeze.py` pull and freeze the GitHub records, with the owner, the repositories and the dates of the org. The freeze rules are the same.
+- **The questions.** `mine_github.py` gives T5 candidates only. `taskset.ts` makes the tasks, with `oneSplit`: each task is in `dev`, because nobody tunes on the tasks of a user. With `ANTHROPIC_API_KEY`, the steps send their Claude calls to Anthropic, and not through OpenRouter.
+- **The headroom check.** `tasks` runs `checkout` and `oracle` on each task, and keeps a task when `oracle` is better by 0.2 or more. The main run takes these runs from the cache.
+- **The arm `ctx`** reads the bench stack, with the backend of the clone. The hosted ctxpipe would read the live GitHub org, so it could see the records from after T.
+- **The arm `tools`** has the GitHub MCP server on the store twin. With no Jira and no Confluence in the store, it has no Atlassian server.
+- **The report.** `analyze.py` writes `report.md`, and `report_html.py` writes `report.html`. The smallest difference that a run can find is 2.8 × the standard deviation of the paired differences ÷ √tasks: 80% power at the 5% level.
 
 ## Generations
 

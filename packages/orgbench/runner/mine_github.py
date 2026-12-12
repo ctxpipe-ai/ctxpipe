@@ -66,7 +66,7 @@ def mine(root, twin_name, owner, repos, since, t):
         (repo, node["number"]): (kind, node) for repo, kind, node in nodes
         if (node["author"] or {}).get("__typename") != "Bot" and not BACKPORT.search(node["title"])
     }
-    counts = {"events": len(events), "withLink": 0, "sameAsIssue": 0}
+    counts = {"events": len(events), "withLink": 0, "older": 0, "sameAsIssue": 0}
     texts = {}
 
     def text_of(ref):
@@ -81,6 +81,7 @@ def mine(root, twin_name, owner, repos, since, t):
         named = links(text, repo, owner, repos)
         direct = [ref for ref in named if ref in paths]
         if not direct:
+            counts["older"] += any(ref not in events and ref != key for ref in named)
             continue
         counts["withLink"] += 1
         trail = list(direct)

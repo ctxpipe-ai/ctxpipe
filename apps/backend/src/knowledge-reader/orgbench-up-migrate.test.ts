@@ -5,6 +5,8 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -111,3 +113,30 @@ exit 0`,
     ])
   },
 )
+
+it("keeps the keys in files of mode 0600 on a host with no keychain (Linux)", () => {
+  const bin = join(dir, "bin")
+  mkdirSync(bin)
+  // A PATH with the tools of the functions, and no `security`.
+  for (const tool of ["cat", "mkdir", "mv", "node"])
+    symlinkSync(
+      execFileSync("which", [tool], { encoding: "utf8" }).trim(),
+      join(bin, tool),
+    )
+  writeFileSync(join(dir, "minted"), "the-key", { mode: 0o600 })
+  const key = execFileSync(
+    "/bin/bash",
+    [
+      "-c",
+      `source "${STACK}"
+      PATH="${bin}"
+      keep_key an-item "${join(dir, "minted")}"
+      keychain an-item bench`,
+    ],
+    { env: { PATH: process.env.PATH, HOME: dir, USER: "bench" } },
+  )
+  expect(key.toString()).toBe("the-key")
+  expect(statSync(join(dir, ".config/orgbench/an-item")).mode & 0o777).toBe(
+    0o600,
+  )
+})
