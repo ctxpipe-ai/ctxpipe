@@ -41,10 +41,10 @@ from corpus import ORGS
 from flink_freeze import Freeze, write
 from flink_pull import gh_token, graphql, pull_github, pull_github_extra
 from mine_github import mine
-from record import read_json, run_cost, run_key
+from record import read_json, run_key
 from report_html import write_html
 from rovo_load import read_env
-from run import STACK, check_compose
+from run import STACK, check_compose, folder_spent
 
 RUNNER = Path(__file__).resolve().parent
 REPO = RUNNER.parents[2]
@@ -336,15 +336,15 @@ def mine_stage(args):
 def spent(run_folder):
     """The spend of a run folder."""
     path = run_folder / "runs.jsonl"
-    return sum(run_cost(run) for run in map(json.loads, path.read_text().splitlines()) if not run.get("cached")) if path.is_file() else 0.0
+    runs = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+    return folder_spent(run_folder, read_json(RUNNER / "arms.json"), runs)
 
 
 def bench(root, name, arms, trials, cap_usd, *more, env=None):
     """One run.py of the org in the folder runs/NAME, with `cap_usd` more to spend."""
     out = root / "runs" / name
-    # The reserve of a run: of 1,161 published Sonnet runs (receipts/), the dearest cost $0.48 with its judges. The caps of
-    # its parts are $1.80: a small cap would stop with most of its money left.
-    command = [sys.executable, str(RUNNER / "run.py"), "--twin", root.name, "--out", str(out), "--models", "sonnet", "--arms", arms, "--trials", str(trials), "--concurrency", "4", "--run-reserve-usd", "0.6", "--cap-usd", f"{spent(out) + cap_usd:.2f}", *more]
+    # The caps of the parts of a run are $1.80 and more, and a run costs about $0.15: with them, a small cap stops with most of its money left.
+    command = [sys.executable, str(RUNNER / "run.py"), "--twin", root.name, "--out", str(out), "--models", "sonnet", "--arms", arms, "--trials", str(trials), "--concurrency", "4", "--run-total-usd", "1", "--cap-usd", f"{spent(out) + cap_usd:.2f}", *more]
     host = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "OPENROUTER_", "MODEL_PROVIDER_", "CTXPIPE_"))}
     code = subprocess.run(command, env={**host, **model_env(), **(env or {})}, check=False).returncode
     # Exit code 1 also names an infrastructure error whose retry was good: `gate` reads the records.
@@ -531,7 +531,7 @@ def main():
         if stage is mine_stage:
             command.add_argument("--drafts", type=int, default=100, help="how many trails the drafter reads (default: 100)")
         if stage in (tasks_stage, dry_run, run_stage):
-            command.add_argument("--cap-usd", type=float, required=True, help="stop before the spend of this call passes this amount (a run in flight can cost more than its reserve: YOUR-ORG.md)")
+            command.add_argument("--cap-usd", type=float, required=True, help="the most that this call can spend")
     args = parser.parse_args()
     return args.stage(args)
 

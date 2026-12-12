@@ -1,5 +1,12 @@
-import { execFile, execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { execFile, execFileSync, spawnSync } from "node:child_process"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -314,31 +321,6 @@ describe("a generation", () => {
     ).toBe(1.92)
   })
 
-  it("holds the caps of the parts of a run, or with --run-reserve-usd the floor, then the cost of the dearest run", () => {
-    const run = (usd: number, extra: object = {}) => ({
-      gatewayCostUsd: usd,
-      claudeCodeCostUsd: null,
-      runCapUsd: 1,
-      server: {},
-      panelCostUsd: 0.05,
-      ...extra,
-    })
-    const reserve = (floor: number | null, ...runs: object[]) =>
-      Number(
-        python(
-          "import run; print(run.run_reserve(1.8, *json.loads(sys.argv[2])))",
-          JSON.stringify([floor, runs]),
-        ),
-      )
-    expect(reserve(null, run(0.1))).toBe(1.8)
-    expect(reserve(0.6)).toBe(0.6)
-    expect(reserve(0.6, run(0.1))).toBe(0.6)
-    // A run from the cache cost nothing in this folder.
-    expect(reserve(0.6, run(0.9, { cached: true }))).toBe(0.6)
-    expect(reserve(0.6, run(0.1), run(0.9))).toBeCloseTo(0.95)
-    expect(reserve(0.6, run(2))).toBe(1.8)
-  })
-
   it("gives each CTX arm its turn to run first, task by task", () => {
     const arms = ["b1plus", "ctx:kept", "ctx:c1", "ctx:c2"]
     const order = JSON.parse(
@@ -508,5 +490,179 @@ describe("a generation", () => {
     expect(markdown).toContain(
       "- ctx:c4: no counted run: each run is invalid or has an unresolved infrastructure error.",
     )
+  })
+})
+
+describe("the spend cap of an invocation with --run-total-usd", () => {
+  /**
+   * Runs `run.py` on the arm checkout of Flink tasks. Only the environment
+   * is fake: `harbor` spends `agentUsd` of the gateway budget of its run (or
+   * all of it, and then the gateway refuses a request), and `node` is a judge
+   * that spends `judgeUsd`, or all of its cap. The corpus is empty folders.
+   */
+  function invocation(scenario: {
+    capUsd: number
+    agentUsd: number
+    judgeUsd: number
+    /** The task whose agent wants more than any budget. */
+    greedy?: string
+    tasks: string[]
+  }) {
+    const home = mkdtempSync(join(tmpdir(), "orgbench-cap-"))
+    const bin = join(home, "bin")
+    mkdirSync(bin)
+    const script = (name: string, text: string) =>
+      writeFileSync(join(bin, name), text, { mode: 0o755 })
+    const python3 = execFileSync(
+      "python3",
+      ["-c", "import sys; print(sys.executable)"],
+      { encoding: "utf8" },
+    ).trim()
+    // run.py finds harbor beside its Python.
+    script("docker", "#!/bin/sh\nexit 0\n")
+    script("kingfisher", "#!/bin/sh\ncat >/dev/null\n")
+    script(
+      "harbor",
+      `#!${python3}
+import json, os, sys, time
+from pathlib import Path
+config = json.loads(Path(sys.argv[sys.argv.index("--config") + 1]).read_text())
+budget, out = float(os.environ["MODEL_GATEWAY_BUDGET_USD"]), Path(os.environ["MODEL_GATEWAY_OUT"])
+greedy = ${JSON.stringify(scenario.greedy ?? "no task")} in config["job_name"]
+want = 9 if greedy else ${scenario.agentUsd}
+(out / "spend.json").write_text(json.dumps({"usd": min(want, budget), "requests": 3, "refused": int(want > budget)}))
+(out / "strict").write_text(os.environ["MODEL_GATEWAY_STRICT"])
+trial = Path(config["jobs_dir"]) / config["job_name"] / "trial"
+(trial / "agent").mkdir(parents=True)
+(trial / "verifier").mkdir()
+(trial / "agent" / "claude-code.txt").write_text(json.dumps({"type": "result", "subtype": "success", "num_turns": 3}))
+(trial / "verifier" / "reward.txt").write_text("0")
+(trial / "verifier" / "facts.json").write_text(json.dumps({"needsPanel": True, "answer": "So."}))
+time.sleep(1.1)
+`,
+    )
+    script(
+      "node",
+      `#!${python3}
+import json, sys
+arg = lambda name: sys.argv[sys.argv.index(name) + 1]
+open(arg("--out"), "w").write(json.dumps({"spentUsd": min(${scenario.judgeUsd}, float(arg("--cap-usd"))), "reward": 0.5, "claims": [0.5], "citation": 0.5}))
+`,
+    )
+    const out = join(home, "out")
+    const code = `import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+sys.executable = "${join(bin, "python3")}"
+import corpus, run
+run.version = lambda name: "1.0"
+twin = corpus.load_twin("flink-v1")
+for r in corpus.plan_repositories(twin) + [{"source": twin["context"]["repo"], "sha": twin["context"]["sha"]}]:
+    (corpus.CACHE / "trees" / f"{r['source'].replace('/', '__')}@{r['sha']}").mkdir(parents=True)
+sys.exit(run.main())`
+    const result = spawnSync(
+      python3,
+      [
+        "-c",
+        code,
+        BENCH,
+        ...["--twin", "flink-v1", "--models", "sonnet", "--arms", "checkout"],
+        ...["--tasks", scenario.tasks.join(","), "--concurrency", "4"],
+        ...["--run-total-usd", "1", "--cap-usd", String(scenario.capUsd)],
+        ...["--out", out],
+      ],
+      {
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          HOME: home,
+          ANTHROPIC_API_KEY: "direct-key",
+          OPENROUTER_API_KEY: "openrouter-key",
+          MODEL_PROVIDER_ALLOWLIST: "azure",
+        },
+        encoding: "utf8",
+      },
+    )
+    const runs = existsSync(join(out, "runs.jsonl"))
+      ? readFileSync(join(out, "runs.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+      : []
+    const spent = runs.reduce(
+      (sum, run) => sum + run.gatewayCostUsd + (run.panelCostUsd ?? 0),
+      0,
+    )
+    return { ...result, runs, spent }
+  }
+  const TASKS = readdirSync(
+    new URL("../tasks/flink-v1/", import.meta.url),
+  ).filter((name) => name.startsWith("flink-t5"))
+  const dev = TASKS.filter((name) =>
+    readFileSync(
+      new URL(`../tasks/flink-v1/${name}/task.toml`, import.meta.url),
+      "utf8",
+    ).includes('split = "dev"'),
+  )
+
+  it("never spends more than the cap, also when each agent and each judge spends all that it may", () => {
+    const { runs, spent, status, stdout, stderr } = invocation({
+      capUsd: 3.5,
+      agentUsd: 9,
+      judgeUsd: 9,
+      tasks: dev.slice(0, 4),
+    })
+    expect(stderr).toBe("")
+    expect(stdout).toContain("stop: $")
+    expect(status).toBe(3)
+    expect(runs.length).toBeGreaterThanOrEqual(3)
+    expect(spent).toBeGreaterThan(2.5)
+    expect(spent).toBeLessThanOrEqual(3.5)
+  })
+
+  it("uses a small cap for many runs of the usual cost, and stops when no full run fits", () => {
+    const { runs, spent, status } = invocation({
+      capUsd: 1.5,
+      agentUsd: 0.1,
+      judgeUsd: 0.05,
+      tasks: dev.slice(0, 8),
+    })
+    expect(status).toBe(3)
+    // At the sum of the caps ($1.80), not one run would start.
+    expect(runs.length).toBeGreaterThanOrEqual(4)
+    expect(runs.every((run) => run.valid)).toBe(true)
+    expect(1.5 - spent).toBeLessThan(1)
+  })
+
+  it("runs a run that its smaller cap stopped again with the full caps, and counts both costs", () => {
+    const [first = "", greedy = ""] = dev
+    const { runs, status } = invocation({
+      capUsd: 10,
+      agentUsd: 0.1,
+      judgeUsd: 0.05,
+      greedy,
+      tasks: [first, greedy],
+    })
+    expect(status).toBe(0)
+    const of = (task: string) =>
+      runs
+        .filter((run) => run.task === task)
+        .map(({ valid, gatewayCostUsd, invalidReasons }) => ({
+          valid,
+          gatewayCostUsd,
+          invalidReasons,
+        }))
+    expect(of(first)).toEqual([
+      { valid: true, gatewayCostUsd: 0.1, invalidReasons: [] },
+    ])
+    // The second attempt stops at the cap of the published runs: it counts.
+    expect(of(greedy)).toEqual([
+      {
+        valid: false,
+        gatewayCostUsd: 1,
+        invalidReasons: [
+          "the smaller cap of the run (--run-total-usd) stopped it",
+        ],
+      },
+      { valid: true, gatewayCostUsd: 1, invalidReasons: [] },
+    ])
   })
 })
