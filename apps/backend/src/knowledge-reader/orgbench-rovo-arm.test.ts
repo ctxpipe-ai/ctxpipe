@@ -1586,6 +1586,18 @@ describe("the probe of the hosted server", () => {
 describe("the plan of the load", () => {
   it("counts the records and finds none after T", () => {
     const store = smallStore()
+    // A sub-task with no parent: FLINK-2 with no parent and no links.
+    const issues = join(store, "jira", "issues", "FLINK")
+    const orphan = JSON.parse(
+      readFileSync(join(issues, "FLINK-2.json"), "utf8"),
+    )
+    delete orphan.fields.parent
+    orphan.fields.issuelinks = []
+    write(join(issues, "FLINK-5.json"), {
+      ...orphan,
+      key: "FLINK-5",
+      id: "105",
+    })
     const out = mkdtempSync(join(tmpdir(), "orgbench-rovo-plan-"))
     python(
       "import rovo_load; rovo_load.main(['plan', '--store', sys.argv[2], '--out', sys.argv[3]])",
@@ -1597,10 +1609,11 @@ describe("the plan of the load", () => {
     expect(plan).toMatchObject({
       recordsAfterT: 0,
       jira: {
-        issues: 4,
+        issues: 5,
         linksInStore: 1,
         linkSidesOutsideStore: 1,
-        subtasksWithNoParentInStore: 1,
+        // FLINK-3 (its parent is not in the store) and FLINK-5 (no parent).
+        subtasksWithNoParentInStore: 2,
         otherTypesWithParent: 1,
         epicFields: 0,
         attachments: 0,
