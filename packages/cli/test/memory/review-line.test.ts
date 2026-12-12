@@ -25,13 +25,14 @@ function setup() {
   return repo
 }
 
-/** The session-start hook of a host, with its payload: its stdout. */
+/** A hook of a host, with its payload, started in `cwd`: its stdout. */
 function start(
   repo: string,
   host: string,
   event: string,
   payload: Record<string, unknown>,
   env: Record<string, string> = {},
+  cwd = repo,
 ): string {
   return spawnSync(
     process.execPath,
@@ -40,7 +41,7 @@ function start(
       ...["memory", "capture", "observe", "--host", host, "--event", event],
     ],
     {
-      cwd: repo,
+      cwd,
       encoding: "utf8",
       input: JSON.stringify(payload),
       env: { ...process.env, ...env },
@@ -271,5 +272,53 @@ describe("memory/review line", () => {
           "1 memory candidate waits. Review them only when the person asks for it.",
       })
     }
+  })
+
+  it("makes one cue candidate of an Antigravity prompt for all model calls of its turn, and adds the review line", () => {
+    const repo = setup()
+    const payload = (event: string, extra: Record<string, unknown> = {}) => ({
+      conversationId: "a-1",
+      workspacePaths: [repo],
+      // Empty when the conversation has no workspace: capture finds the
+      // repository from `workspacePaths`.
+      cwd: "",
+      hookEventName: event,
+      ...extra,
+    })
+    const turn = {
+      lastUserInput: "From now on, keep each module under 400 lines.",
+    }
+    // PreInvocation runs before each model call of the turn.
+    for (let call = 0; call < 3; call += 1)
+      expect(
+        JSON.parse(
+          start(
+            repo,
+            "antigravity",
+            "PreInvocation",
+            payload("PreInvocation", { ...turn, invocationNum: call }),
+            {},
+            tmpdir(),
+          ),
+        ),
+      ).toEqual({})
+    expect(candidateHosts(repo)).toEqual(["antigravity"])
+    expect(judgeRouteAfterInit(repo, "antigravity")).toContain(
+      "Antigravity uses the cues: it has no proven runner",
+    )
+    expect(
+      JSON.parse(
+        start(repo, "antigravity", "SessionStart", payload("SessionStart")),
+      ),
+    ).toEqual({
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage:
+              "1 memory candidate waits. Review them only when the person asks for it.",
+          },
+        },
+      ],
+    })
   })
 })

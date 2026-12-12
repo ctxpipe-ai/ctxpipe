@@ -48,9 +48,9 @@ export async function runMemoryCaptureObserve(opts: {
   host: string
   event: string
 }): Promise<void> {
-  // Gemini CLI parses the stdout of each hook as JSON, so its hooks answer
-  // with an object, also when capture fails.
-  const answersJson = opts.host === "gemini"
+  // Gemini CLI and Antigravity parse the stdout of each hook as JSON, so
+  // their hooks answer with an object, also when capture fails.
+  const answersJson = opts.host === "gemini" || opts.host === "antigravity"
   try {
     const payload = await readStdinJson()
     const host = hostFor(opts.host, payload)
@@ -59,8 +59,8 @@ export async function runMemoryCaptureObserve(opts: {
       // Cursor reads `additional_context` of a JSON object, the Copilot CLI
       // `additionalContext` and VS Code its `hookSpecificOutput`, Devin
       // (through the Claude Code hook) and Gemini CLI a `hookSpecificOutput`,
-      // Cline `contextModification`; Claude Code and Codex read plain text on
-      // stdout as context.
+      // Cline `contextModification`, Antigravity `injectSteps`; Claude Code and
+      // Codex read plain text on stdout as context.
       if (!line) {
         if (answersJson) await writeStdoutJson({})
         return
@@ -76,6 +76,10 @@ export async function runMemoryCaptureObserve(opts: {
         })
       else if (host === "cline")
         await writeStdoutJson({ contextModification: line })
+      else if (host === "antigravity")
+        await writeStdoutJson({
+          injectSteps: [{ systemMessage: { systemMessage: line } }],
+        })
       else process.stdout.write(`${line}\n`)
       return
     }

@@ -81,8 +81,8 @@ describe("an agent CLI that does not answer --version", () => {
   }, 40_000)
 })
 
-describe("an agent that is only an editor extension", () => {
-  it("doctor lists Cline and GitHub Copilot from their extension folders, with no command on the PATH", () => {
+describe("an agent with no command on the PATH", () => {
+  it("doctor lists Cline and GitHub Copilot by their extension folders, and Antigravity by its data folder", () => {
     const home = mkdtempSync(join(tmpdir(), "ctxpipe-ext-home-"))
     const empty = mkdtempSync(join(tmpdir(), "ctxpipe-no-agents-"))
     try {
@@ -94,6 +94,8 @@ describe("an agent that is only an editor extension", () => {
           recursive: true,
         },
       )
+      // Antigravity by the data folder of its app.
+      mkdirSync(join(home, ".gemini", "antigravity"), { recursive: true })
       mkdirSync(
         join(home, ".vscode", "extensions", "github.copilot-chat-0.31.0"),
         {
@@ -113,7 +115,38 @@ describe("an agent that is only an editor extension", () => {
       }
       expect(detectedClients.cline).toBe(true)
       expect(detectedClients.vscode).toBe(true)
+      expect(detectedClients.antigravity).toBe(true)
+      expect(detectedClients.gemini).toBe(false)
       expect(detectedClients.cursor).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(empty, { recursive: true, force: true })
+    }
+  }, 40_000)
+})
+
+describe("the Antigravity extension for VS Code", () => {
+  it("doctor lists Antigravity from its extension folder alone", () => {
+    const home = mkdtempSync(join(tmpdir(), "ctxpipe-ext-home-"))
+    const empty = mkdtempSync(join(tmpdir(), "ctxpipe-no-agents-"))
+    try {
+      mkdirSync(
+        join(home, ".vscode", "extensions", "google.google-antigravity-1.2.0"),
+        { recursive: true },
+      )
+      const env: NodeJS.ProcessEnv = { ...process.env, PATH: empty, HOME: home }
+      delete env.VSCODE_EXTENSIONS
+      const out = execFileSync(process.execPath, [bin, "doctor", "--json"], {
+        encoding: "utf8",
+        cwd: pkgRoot,
+        env,
+        timeout: 30_000,
+      })
+      const { detectedClients } = JSON.parse(out) as {
+        detectedClients: Record<string, boolean>
+      }
+      expect(detectedClients.antigravity).toBe(true)
+      expect(detectedClients.vscode).toBe(false)
     } finally {
       rmSync(home, { recursive: true, force: true })
       rmSync(empty, { recursive: true, force: true })

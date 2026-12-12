@@ -10,6 +10,7 @@ export const CLIENTS = [
   "vscode",
   "gemini",
   "cline",
+  "antigravity",
 ] as const
 
 export type Client = (typeof CLIENTS)[number]
@@ -30,6 +31,7 @@ export const CLIENT_LABELS: Record<Client, string> = {
   vscode: "VS Code / Copilot",
   gemini: "Gemini CLI",
   cline: "Cline",
+  antigravity: "Antigravity",
 }
 
 /**
@@ -42,6 +44,12 @@ export const CLIENT_EXTENSIONS: Partial<
   // GitHub Copilot Chat gives agent mode in VS Code.
   vscode: {
     id: "GitHub.copilot-chat",
+    editors: [".vscode", ".vscode-insiders"],
+  },
+  // The Antigravity extension for VS Code: its docs name no data folder, so
+  // a check of the data folders alone can miss it.
+  antigravity: {
+    id: "Google.google-antigravity",
     editors: [".vscode", ".vscode-insiders"],
   },
   cline: {
@@ -64,4 +72,5 @@ export const CLIENT_COMMANDS: Record<Client, string> = {
   vscode: "code",
   gemini: "gemini",
   cline: "cline",
+  antigravity: "agy",
 }

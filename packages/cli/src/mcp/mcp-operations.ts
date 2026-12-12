@@ -416,6 +416,7 @@ function interpolateApiKeyEnv(client: Client): string {
       return `{env:${API_KEY_ENV}}`
     case "codex":
     case "cline":
+    case "antigravity":
       return API_KEY_ENV
     case "cursor":
     case "vscode":
@@ -479,6 +480,36 @@ export function buildClientOperations({
   const url = mcpUrl({ baseUrl })
   const headerValue = mcpHeaderValue(client, auth)
   switch (client) {
+    case "antigravity": {
+      const path =
+        scope === "user"
+          ? join(context.homeDir, ".gemini", "config", "mcp_config.json")
+          : join(context.cwd, ".agents", "mcp_config.json")
+      // The docs of Antigravity name no syntax for a variable in a header, so
+      // the key itself goes, by hand, into the user file: never into a file
+      // of the repository.
+      if (headerValue) {
+        return [
+          {
+            type: "manual",
+            description: "show the Antigravity MCP steps",
+            detail: [
+              "In Antigravity, add to mcpServers in ~/.gemini/config/mcp_config.json (not in a file of the repository):",
+              `"ctxpipe": { "serverUrl": "${url}", "headers": { "x-api-key": "<the value of ${headerValue}>" } }`,
+            ].join("\n"),
+          },
+        ]
+      }
+      return [
+        writeMcpServersOperation({
+          path,
+          url,
+          label: "Antigravity",
+          cwd: context.cwd,
+          urlKey: "serverUrl",
+        }),
+      ]
+    }
     case "cline":
       // Cline keeps its MCP servers in the storage of its host, not in a
       // file of the repository or the home directory.
@@ -510,7 +541,7 @@ export function buildClientOperations({
           label: "Gemini CLI",
           cwd: context.cwd,
           apiKeyHeaderValue: headerValue,
-          httpUrl: true,
+          urlKey: "httpUrl",
         }),
       ]
     case "cursor":
@@ -646,15 +677,18 @@ function writeMcpServersOperation({
   label,
   cwd,
   apiKeyHeaderValue,
-  httpUrl = false,
+  urlKey,
 }: {
   path: string
   url: string
   label: string
   cwd: string
   apiKeyHeaderValue?: string
-  /** Gemini CLI names the streamable HTTP transport `httpUrl`. */
-  httpUrl?: boolean
+  /**
+   * The key of the server URL in a client that names it its own way: Gemini
+   * CLI `httpUrl`, Antigravity `serverUrl`. Both take streamable HTTP.
+   */
+  urlKey?: "httpUrl" | "serverUrl"
 }): WriteJsonOperation {
   return {
     type: "write-json",
@@ -665,7 +699,7 @@ function writeMcpServersOperation({
         ...(isObject(existing.mcpServers) ? existing.mcpServers : {}),
       }
       servers.ctxpipe = {
-        ...(httpUrl ? { httpUrl: url } : { type: "http", url }),
+        ...(urlKey ? { [urlKey]: url } : { type: "http", url }),
         ...optionalApiKeyHeaders(apiKeyHeaderValue),
       }
       return {

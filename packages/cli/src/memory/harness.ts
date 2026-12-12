@@ -54,6 +54,12 @@ const KIT_FILES: Record<
       user: [".copilot", "instructions", "ctxpipe-memory.instructions.md"],
     },
   },
+  antigravity: {
+    hooks: {
+      repo: [[".agents", "hooks.json"]],
+      user: [[".gemini", "config", "hooks.json"]],
+    },
+  },
   cline: {
     hooks: {
       repo: [[".clinerules", "hooks", "UserPromptSubmit"]],
@@ -144,7 +150,12 @@ function activeHookCommands(path: string): string[] {
     return []
   }
   if (!isObject(parsed) || parsed.disableAllHooks === true) return []
-  return hookCommands(parsed.hooks)
+  // An Antigravity hooks.json holds named groups of hooks at the top.
+  const antigravity = [
+    join(".agents", "hooks.json"),
+    join(".gemini", "config", "hooks.json"),
+  ].some((file) => path.endsWith(file))
+  return hookCommands(antigravity ? parsed : parsed.hooks)
 }
 
 export function hasCaptureHook(path: string): boolean {

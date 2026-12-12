@@ -31,6 +31,7 @@ export type CaptureHost =
   | "devin"
   | "gemini"
   | "cline"
+  | "antigravity"
   | "unknown"
 
 type ClassificationKind = "lesson" | "decision" | "glossary" | "personal"
@@ -290,6 +291,8 @@ export function extractWorkspaceCwd(
     "workspaceRoots",
     "workspaceRoot",
     "workspace_root",
+    // Antigravity; its `cwd` is empty when the conversation has no workspace.
+    "workspacePaths",
     "cwd",
     "project_dir",
     "projectDir",
@@ -321,6 +324,8 @@ function extractPrompt(payload: Record<string, unknown>): string {
   if (isObject(cline) && typeof cline.prompt === "string") return cline.prompt
   const keys = [
     "prompt",
+    // Antigravity.
+    "lastUserInput",
     "userPrompt",
     "user_prompt",
     "message",
@@ -358,7 +363,9 @@ function extractTextish(value: unknown, depth = 0): string {
 
 function isUserPromptEvent(eventType: string): boolean {
   // Gemini CLI: `BeforeAgent` runs after the person submits a prompt.
-  return /^(beforeSubmitPrompt|UserPromptSubmit|BeforeAgent)$/i.test(
+  // Antigravity: `PreInvocation` runs before each model call, with the
+  // latest prompt of the person.
+  return /^(beforeSubmitPrompt|UserPromptSubmit|BeforeAgent|PreInvocation)$/i.test(
     eventType.trim(),
   )
 }
@@ -453,6 +460,7 @@ export function personalDestination(host: CaptureHost): string {
   if (host === "opencode") return "~/.config/opencode/AGENTS.md"
   if (host === "gemini") return "~/.gemini/GEMINI.md"
   if (host === "cline") return "~/Documents/Cline/Rules/ctxpipe-memory.md"
+  if (host === "antigravity") return "~/.gemini/GEMINI.md"
   return "the user instructions of your agent host"
 }
 
@@ -481,8 +489,10 @@ export function observeCapture(opts: {
     (typeof opts.payload.session_id === "string" && opts.payload.session_id) ||
     (typeof opts.payload.conversation_id === "string" &&
       opts.payload.conversation_id) ||
-    // Cline names a task.
+    // Cline names a task, and Antigravity a conversation.
     (typeof opts.payload.taskId === "string" && opts.payload.taskId) ||
+    (typeof opts.payload.conversationId === "string" &&
+      opts.payload.conversationId) ||
     "unknown"
   // The id of the prompt: Claude Code `prompt_id`, Codex `turn_id`, Cursor
   // `generation_id`. Two copies of the hook record a prompt once.
@@ -915,7 +925,8 @@ export function parseHost(value: string | undefined): CaptureHost {
     v === "opencode" ||
     v === "vscode" ||
     v === "gemini" ||
-    v === "cline"
+    v === "cline" ||
+    v === "antigravity"
   ) {
     return v
   }

@@ -84,14 +84,14 @@ memory keeps those lessons:
    file. No hook interrupts a turn to ask for this. Hooks never write lasting
    memory themselves.
    - **At the start of a session** in Claude Code, Codex, Cursor, GitHub
-     Copilot, Devin, Gemini CLI and Cline, a hook adds one line when candidates
-     of that agent and login wait: "N memory candidates wait: run `memory
-     capture digest --host … --route …`". The command of the line shows only
-     those candidates. Thus that review sends your words only to the provider
-     and the account that already had them. A session that is not on the judge,
-     such as each Cursor, GitHub Copilot, Devin, Gemini CLI or Cline session,
-     gets only the count, and the agent reviews the candidates only when you
-     ask. The hook never blocks the session.
+     Copilot, Devin, Gemini CLI, Cline and Antigravity, a hook adds one line
+     when candidates of that agent and login wait: "N memory candidates wait:
+     run `memory capture digest --host … --route …`". The command of the line
+     shows only those candidates. Thus that review sends your words only to the
+     provider and the account that already had them. A session that is not on
+     the judge, such as each Cursor, GitHub Copilot, Devin, Gemini CLI, Cline or
+     Antigravity session, gets only the count, and the agent reviews the
+     candidates only when you ask. The hook never blocks the session.
    - **A candidate of another agent or login waits until you ask for a
      review.** Then the agent runs `memory capture digest`, which shows each
      open candidate.
@@ -123,6 +123,7 @@ home directory.
 | VS Code (Copilot) | Hooks in `.github/hooks/ctxpipe-memory.json` | `.github/copilot-instructions.md` and `.github/instructions/ctxpipe-memory.instructions.md` |
 | OpenCode | Plugin in `.opencode/plugins/ctxpipe-memory.js` (OpenCode 1.x and 2.x) | `.opencode/memory-capture.md`, `AGENTS.md`, and an `instructions` entry in `opencode.json` |
 | Gemini CLI | Hooks in `.gemini/settings.json` | A block in `GEMINI.md` |
+| Antigravity | A hook group in `.agents/hooks.json` | A block in `AGENTS.md` |
 | Cline | Hook programs in `.clinerules/hooks/` (macOS and Linux; keep **Enable Hooks** on, and trust the workspace) | `.clinerules/ctxpipe-memory.md` |
 
 `memory init` always writes the Cursor rule and skills in the repository, for
@@ -239,10 +240,11 @@ npx ctxpipe init --org acme --agents cursor,claude --scope repo --memory --non-i
 ```
 
 `--agents` takes any of `cursor`, `claude`, `codex`, `opencode`, `vscode`,
-`gemini`, and `cline`. The wizard selects each agent that it finds: its
-command on the `PATH`, or for Cline and GitHub Copilot Chat, its extension in
-VS Code, VS Code Insiders, Cursor, Windsurf or VSCodium (Copilot Chat only in
-VS Code).
+`gemini`, `cline`, and `antigravity`. The wizard selects each agent that it
+finds: its command on the `PATH`, or for Cline and GitHub Copilot Chat, its
+extension in VS Code, VS Code Insiders, Cursor, Windsurf or VSCodium (Copilot
+Chat only in VS Code). It finds Antigravity also by its VS Code extension, or
+by the data folder of its app, CLI or IDE in `~/.gemini/`.
 `--scope` is `repo`, `user`, or `both`. Without prompts, the default is `repo`.
 The interactive wizard asks.
 

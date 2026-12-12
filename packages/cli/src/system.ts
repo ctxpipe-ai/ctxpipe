@@ -66,7 +66,7 @@ export function commandExists(command: string): boolean {
  * extension in a folder `<publisher>.<name>-<version>` of its extensions
  * folder; `VSCODE_EXTENSIONS` moves that folder of VS Code.
  */
-export function extensionInstalled(client: Client): boolean {
+function extensionInstalled(client: Client): boolean {
   const extension = CLIENT_EXTENSIONS[client]
   if (!extension) return false
   const prefix = `${extension.id.toLowerCase()}-`
@@ -85,9 +85,26 @@ export function extensionInstalled(client: Client): boolean {
   })
 }
 
-/** True when the agent is installed: its command, or its editor extension. */
+/**
+ * True when an agent is installed with no command on the PATH: its editor
+ * extension, or the data folder of the Antigravity app, CLI or IDE. The CLI
+ * installer puts `agy` in ~/.local/bin, which is often not on the PATH.
+ */
+export function installedWithoutCommand(client: Client): boolean {
+  if (extensionInstalled(client)) return true
+  return (
+    client === "antigravity" &&
+    ["antigravity", "antigravity-cli", "antigravity-ide"].some((folder) =>
+      existsSync(join(homedir(), ".gemini", folder)),
+    )
+  )
+}
+
+/** True when the agent is installed: its command, its extension or its folder. */
 export function clientInstalled(client: Client): boolean {
-  return commandExists(CLIENT_COMMANDS[client]) || extensionInstalled(client)
+  return (
+    commandExists(CLIENT_COMMANDS[client]) || installedWithoutCommand(client)
+  )
 }
 
 /**
