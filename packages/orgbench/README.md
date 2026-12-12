@@ -100,6 +100,12 @@ The vendor tools read a local copy of the sources at T. The agent has no web acc
 
 A receipt is the public record of one run: the answer, the score, the verdict of the judges for each claim, the cost, the tokens, the turns and the count of each tool call. `configs` of a file holds the model, the version of the harness and the commits of the code, the data and the ctxpipe builds. The claims of a task are in `tests/gold.json` of its folder, in the same order. We do not publish the transcripts.
 
+Three results need more than the records of the runs, so [summary.json](receipts/summary.json) holds their counts. Each part gives its method:
+
+- **`goldListedAndOpened`:** how many gold sources each `ctx:kept` and `tools` run of step 23 listed and opened. In that step, the lists `goldListed` and `goldOpened` of a `tools` run are empty, because the runner does not know the Jira, Confluence and mail ids of the Flink tools. Thus the numbers for `tools` come from a count over the transcripts.
+- **`searchReplay`:** the searches of the `tools` runs of step 23, sent again to the real public services and to our frozen copies.
+- **`earlyRounds`:** the mean scores of steps 0 to 20, which compared ctxpipe with the same records as files.
+
 ## More
 
 - [DATASET.md](DATASET.md): where the data comes from, how we made the tasks, and the limits.
