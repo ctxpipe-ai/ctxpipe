@@ -416,6 +416,7 @@ function interpolateApiKeyEnv(client: Client): string {
       return `{env:${API_KEY_ENV}}`
     case "codex":
     case "cline":
+    case "antigravity":
       return API_KEY_ENV
     case "cursor":
     case "vscode":
@@ -479,6 +480,21 @@ export function buildClientOperations({
   const url = mcpUrl({ baseUrl })
   const headerValue = mcpHeaderValue(client, auth)
   switch (client) {
+    case "antigravity":
+      // The docs of Antigravity do not give the schema of mcp_config.json.
+      return [
+        {
+          type: "manual",
+          description: "show the Antigravity MCP steps",
+          detail: [
+            "In Antigravity, add a remote MCP server (Customizations > MCP servers):",
+            `Server name: ctxpipe; Server URL: ${url}`,
+            ...(headerValue
+              ? [`Header: x-api-key = the value of ${headerValue}`]
+              : []),
+          ].join("\n"),
+        },
+      ]
     case "cline":
       // Cline keeps its MCP servers in the storage of its host, not in a
       // file of the repository or the home directory.

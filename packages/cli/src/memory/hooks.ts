@@ -28,9 +28,10 @@ import {
 // Capture observes the prompts of a person. Claude Code and Codex also get a
 // reply hook (`Stop`), which only records the agent's last reply for the
 // capture event of the next prompt. Claude Code, Codex, Cursor, GitHub
-// Copilot and Gemini CLI get a session-start hook, and Cline a task-start
-// hook, which adds one line of context when candidates wait (ADR-024). Init
-// strips our hooks of other events, which older versions installed.
+// Copilot, Gemini CLI and Antigravity get a session-start hook, and Cline a
+// task-start hook, which adds one line of context when candidates wait
+// (ADR-024). Init strips our hooks of other events, which older versions
+// installed.
 const observe = (script: string | null, host: Client, event: string) =>
   `${captureRunner(script, host)} memory capture observe --host ${host} --event ${event}`
 
@@ -52,6 +53,44 @@ function hookGroups(script: string | null, host: Client, events: string[]) {
       [{ hooks: [{ type: "command", command: observe(script, host, event) }] }],
     ]),
   )
+}
+
+/**
+ * The Antigravity hooks (`.agents/hooks.json`, `~/.gemini/config/hooks.json`):
+ * one named group. `PreInvocation` runs before each model call, with the
+ * latest prompt of the person. Antigravity has no runner, so no reply hook
+ * (ADR-024).
+ */
+function buildAntigravityHooksOperation({
+  path,
+  context,
+}: {
+  path: string
+  context: OperationContext
+}): WriteJsonOperation {
+  const script = context.captureScript
+  const hook = (event: string) => [
+    { type: "command", command: observe(script, "antigravity", event) },
+  ]
+  return {
+    type: "write-json",
+    path,
+    description: `install Antigravity capture hooks at ${relativePath(path, context.cwd)}`,
+    content(existing = {}) {
+      // Our group of an older init goes; a capture hook of another tool stays.
+      const groups = Object.fromEntries(
+        Object.entries(existing).filter(([name]) => name !== "ctxpipe-memory"),
+      )
+      if (hasForeignCaptureHook(groups, script)) return groups
+      return {
+        ...groups,
+        "ctxpipe-memory": {
+          PreInvocation: hook("PreInvocation"),
+          SessionStart: hook("SessionStart"),
+        },
+      }
+    },
+  }
 }
 
 /**
@@ -778,6 +817,30 @@ export function buildMemoryHookOperations({
 }): Operation[] {
   const ops: Operation[] = []
   const scopes = scopesFor(scope)
+
+  if (clients.includes("antigravity")) {
+    for (const s of scopes) {
+      const ctx = scopeContext(context, s)
+      ops.push(
+        buildAntigravityHooksOperation({
+          path:
+            s === "repo"
+              ? join(ctx.cwd, ".agents", "hooks.json")
+              : join(ctx.homeDir, ".gemini", "config", "hooks.json"),
+          context: ctx,
+        }),
+        buildInstructionFileOperation({
+          path:
+            s === "repo"
+              ? join(ctx.cwd, "AGENTS.md")
+              : join(ctx.homeDir, ".gemini", "AGENTS.md"),
+          context: ctx,
+          label: s === "repo" ? "Antigravity" : "Antigravity user",
+          scope: s,
+        }),
+      )
+    }
+  }
 
   if (clients.includes("cline")) {
     for (const s of scopes) {

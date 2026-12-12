@@ -34,6 +34,41 @@ function runMemoryInit(cwd: string, args: string[], home?: string): string {
 }
 
 describe("memory init (end-to-end)", () => {
+  it("installs the Antigravity hook group and AGENTS.md, and keeps the other groups", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-agy-"))
+    execFileSync("git", ["init", "-q", cwd])
+    mkdirSync(join(cwd, ".agents"))
+    writeFileSync(
+      join(cwd, ".agents", "hooks.json"),
+      JSON.stringify({
+        lint: { PostToolUse: [{ type: "command", command: "lint" }] },
+      }),
+    )
+    runMemoryInit(cwd, ["--agents", "antigravity", "--non-interactive"])
+    const hooks = JSON.parse(
+      readFileSync(join(cwd, ".agents", "hooks.json"), "utf8"),
+    ) as Record<string, Record<string, Array<{ command: string }>>>
+    expect(hooks.lint?.PostToolUse?.[0]?.command).toBe("lint")
+    expect(hooks["ctxpipe-memory"]?.PreInvocation?.[0]?.command).toMatch(
+      /memory capture observe --host antigravity --event PreInvocation$/,
+    )
+    expect(hooks["ctxpipe-memory"]?.SessionStart?.[0]?.command).toMatch(
+      /memory capture observe --host antigravity --event SessionStart$/,
+    )
+    // No reply hook: Antigravity has no runner (ADR-024).
+    expect(hooks["ctxpipe-memory"]?.Stop).toBeUndefined()
+    expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
+      "`.agents/rules/ai-memory.md`",
+    )
+    // memory doctor finds the hook in the group file.
+    const doctor = execFileSync(
+      process.execPath,
+      [BIN, "memory", "doctor", "--json"],
+      { cwd, encoding: "utf8" },
+    )
+    expect(doctor).toContain("Antigravity")
+  })
+
   it("installs the Cline hook programs and rule, and keeps a Cline hook of the person", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-"))
     execFileSync("git", ["init", "-q", cwd])

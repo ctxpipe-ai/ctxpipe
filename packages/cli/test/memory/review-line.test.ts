@@ -272,4 +272,48 @@ describe("memory/review line", () => {
       })
     }
   })
+
+  it("makes one cue candidate of an Antigravity prompt for all model calls of its turn, and adds the review line", () => {
+    const repo = setup()
+    const payload = (event: string, extra: Record<string, unknown> = {}) => ({
+      conversationId: "a-1",
+      workspacePaths: [repo],
+      cwd: repo,
+      hookEventName: event,
+      ...extra,
+    })
+    const turn = {
+      lastUserInput: "From now on, keep each module under 400 lines.",
+    }
+    // PreInvocation runs before each model call of the turn.
+    for (let call = 0; call < 3; call += 1)
+      expect(
+        JSON.parse(
+          start(
+            repo,
+            "antigravity",
+            "PreInvocation",
+            payload("PreInvocation", { ...turn, invocationNum: call }),
+          ),
+        ),
+      ).toEqual({})
+    expect(candidateHosts(repo)).toEqual(["antigravity"])
+    expect(judgeRouteAfterInit(repo, "antigravity")).toContain(
+      "Antigravity uses the cues: it has no proven runner",
+    )
+    expect(
+      JSON.parse(
+        start(repo, "antigravity", "SessionStart", payload("SessionStart")),
+      ),
+    ).toEqual({
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage:
+              "1 memory candidate waits. Review them only when the person asks for it.",
+          },
+        },
+      ],
+    })
+  })
 })

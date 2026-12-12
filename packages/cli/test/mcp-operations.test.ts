@@ -104,6 +104,21 @@ describe("MCP operation builders", () => {
     })
   })
 
+  it("shows the Antigravity MCP steps", () => {
+    const [operation] = buildClientOperations({
+      client: "antigravity",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "user",
+      context,
+    })
+    expect(operation).toEqual({
+      type: "manual",
+      description: "show the Antigravity MCP steps",
+      detail:
+        "In Antigravity, add a remote MCP server (Customizations > MCP servers):\nServer name: ctxpipe; Server URL: https://app.ctxpipe.ai/mcp",
+    })
+  })
+
   it("shows the Cline MCP steps: Cline keeps its servers in the storage of its host", () => {
     const [operation] = buildClientOperations({
       client: "cline",
