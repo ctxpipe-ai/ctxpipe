@@ -2316,6 +2316,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # The read-only role of the result store: the selector reads the
+      # answer that an agent host stored for the same prompt (ADR-064).
+      id-token: write
     outputs:
       artifact-id: ${{ steps.preserve.outputs.artifact-id }}
     steps:
@@ -2358,9 +2361,19 @@ jobs:
           echo "$sha256  $RUNNER_TEMP/release/factory.tar.gz" | sha256sum --check --strict
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/release/factory.tar.gz" -C "$RUNNER_TEMP/bin" factory
+      # The stored answers of agent hosts (factory ADR-003): the LLM stage
+      # takes the answer that the author's `factory check` stored for the
+      # same prompt, so that both select the same checks.
+      - name: Next cause
+        run: echo "the read-only role of the result store was not assumed" > "$RUNNER_TEMP/out/llm-cause.txt"
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: arn:aws:iam::134416647419:role/check-results-gate-reader
+          aws-region: us-west-2
       # A slow model call delays every check job, so the selector has 170
-      # seconds (150 for the model). The plan keeps the deterministic selection when this step
-      # fails or times out.
+      # seconds (150 for the model). When this step fails or times out, the
+      # plan runs the deterministic selection and the gate fails with the
+      # cause: a missing key or a failed model call is a failure.
       # When the select job looked up the passes of the PR head (main-delta
       # carry, scripts/checks/README.md), the same release selects on main's
       # delta beside it: the merge revision against the PR head, with the LLM
@@ -2401,13 +2414,15 @@ jobs:
           timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
             --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
             --include-stochastic --llm-provider openrouter \
-            --dry-run --json > "$RUNNER_TEMP/raw.json" || code=$?
+            --dry-run --json > "$RUNNER_TEMP/raw.json" 2> "$RUNNER_TEMP/llm.err" || code=$?
+          cat "$RUNNER_TEMP/llm.err" >&2
           if [ "$code" = 124 ]; then
             echo "the selector did not finish in 170 seconds" > "$out/llm-cause.txt"
             exit 1
           fi
           if [ "$code" -gt 1 ]; then
-            echo "the selector failed with exit code $code" > "$out/llm-cause.txt"
+            # The last line names the missing key or the failed model call.
+            echo "the selector failed with exit code $code: $(tail -n 1 "$RUNNER_TEMP/llm.err" | tr -cd '[:print:]' | cut -c1-300)" > "$out/llm-cause.txt"
             exit 1
           fi
           # The audit field is a path on this runner.

@@ -236,7 +236,11 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
       part === "node_modules" ? [parts.slice(0, i + 1).join("/")] : [],
     )
     if (!folders.length) return false
-    if (gateFolders.includes(parts.slice(0, parts.indexOf("node_modules")).join("/")))
+    if (
+      gateFolders.includes(
+        parts.slice(0, parts.indexOf("node_modules")).join("/"),
+      )
+    )
       return true
     return folders.some((folder) => {
       if (!known.has(folder)) {
@@ -251,19 +255,20 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
       return known.get(folder)
     })
   }
-  let inputs = changed.filter((path) =>
-    [
-      /^\.github\/workflows\/ci\.yaml$/,
-      /^\.github\/actions\//,
-      /^\.github\/merge-gate\.json$/,
-      /^scripts\/checks\/(?:schema\/[^/]+\.json|prerequisites\/[^/]+\.mjs|[^/]+\.(?:mjs|json))$/,
-      /^scripts\/ci\/(?:vitest-launch|test-suite|prerequisites|storybook-play|check-pins)\.mjs$/,
-      /^scripts\/ci\/(?!(?:module-scope-values-baseline|page-story-exemptions|component-descriptions-allowlist)\.json$)[^/]+\.json$/,
-      /^\.npmrc$/,
-      /^patches\//,
-      /^apps\/ui\/\.storybook\/(?:check-modules\.mjs|main\.ts)$/,
-      /^apps\/codesearch\/scripts\/run-vitest-contracts\.mjs$/,
-    ].some((input) => input.test(path)) || packageInput(path),
+  let inputs = changed.filter(
+    (path) =>
+      [
+        /^\.github\/workflows\/ci\.yaml$/,
+        /^\.github\/actions\//,
+        /^\.github\/merge-gate\.json$/,
+        /^scripts\/checks\/(?:schema\/[^/]+\.json|prerequisites\/[^/]+\.mjs|[^/]+\.(?:mjs|json))$/,
+        /^scripts\/ci\/(?:vitest-launch|test-suite|prerequisites|storybook-play|check-pins)\.mjs$/,
+        /^scripts\/ci\/(?!(?:module-scope-values-baseline|page-story-exemptions|component-descriptions-allowlist)\.json$)[^/]+\.json$/,
+        /^\.npmrc$/,
+        /^patches\//,
+        /^apps\/ui\/\.storybook\/(?:check-modules\.mjs|main\.ts)$/,
+        /^apps\/codesearch\/scripts\/run-vitest-contracts\.mjs$/,
+      ].some((input) => input.test(path)) || packageInput(path),
   )
   // The gate inputs whose PR version no job of a PR run executes: the gate
   // jobs of ci.yaml run the gate code and read the pin of the base revision
@@ -408,12 +413,7 @@ export function fullVerdict(needs) {
 // What a gated run would decide on the same results. Each selected check needs
 // one accepted result: an accepted hit, or its result in the full run (the
 // gated run would run it).
-export function gatedVerdict({
-  selection,
-  config,
-  result,
-  needs,
-}) {
+export function gatedVerdict({ selection, config, result, needs }) {
   const hits = new Map(
     (selection.cache?.hits ?? []).map((hit) => [hit.id, hit]),
   )
@@ -438,11 +438,9 @@ export function gatedVerdict({
       })
   }
   // The jobs that run whatever the selection is.
-  const failedAlwaysRun = [
-    "production-builds",
-    "packages",
-    "migrate",
-  ].filter((job) => ["failure", "cancelled"].includes(needs[job]?.result))
+  const failedAlwaysRun = ["production-builds", "packages", "migrate"].filter(
+    (job) => ["failure", "cancelled"].includes(needs[job]?.result),
+  )
   const failedChecks = ran.some(
     (item) =>
       ["failed", "error"].includes(item.result) ||
@@ -903,15 +901,7 @@ export function flakyJobs(jobs, earlier) {
   ].sort()
 }
 
-export function shadow({
-  config,
-  inputs,
-  records,
-  needs,
-  jobs,
-  earlier,
-  run,
-}) {
+export function shadow({ config, inputs, records, needs, jobs, earlier, run }) {
   const full = fullVerdict(needs)
   const steps = stepResults(jobs)
   const result = fullRunResults(records, needs, steps)
@@ -1118,9 +1108,13 @@ export function gateDecision({
       run,
       gatedRun: {
         verdict:
-          failedChecks.length || failedAlwaysRun.length ? "fail" : "pass",
+          failedChecks.length || failedAlwaysRun.length || selection.llmFailure
+            ? "fail"
+            : "pass",
         failedChecks: failedChecks.map((item) => item.id),
         failedAlwaysRun,
+        // The LLM stage had to decide and did not (combine in plan.mjs).
+        ...(selection.llmFailure && { llmFailure: selection.llmFailure }),
       },
       selection: {
         variant: selection.variant,
@@ -1302,6 +1296,11 @@ export function gateText(decision, runUrl) {
     lines.push(
       "",
       `**Shards:** ${shards.map(([job, item]) => `${code(job)} ${item.shards} of ${item.fullShards} (about ${item.minutes} min of tests, longest shard ${item.longestMinutes} min)`).join("; ")}.`,
+    )
+  if (decision.gatedRun?.llmFailure)
+    lines.push(
+      "",
+      `**LLM stage failed:** ${decision.gatedRun.llmFailure}. The gate fails, also when each check passes: run the failed jobs again once the model key or the provider works.`,
     )
   const llm = s.llm
   if (llm)

@@ -102,8 +102,8 @@ const selectRecord = () => ({
 // backend test and added a latency check.
 const llmRecord = () => ({
   ...selectRecord(),
-  selected: [ui, contract, story, lint, image, latency, addedLatency].map((id) =>
-    check(id),
+  selected: [ui, contract, story, lint, image, latency, addedLatency].map(
+    (id) => check(id),
   ),
   omitted: [
     { id: omitted, lane: "backend", reason: "not reached" },
@@ -175,7 +175,7 @@ test("the plan takes the LLM selection with the cache lookup of the select job",
   assert.equal(planned.selection.llm.change, "renames a UI prop")
 })
 
-test("a failed LLM job, an invalid LLM record or a provider fallback keeps the deterministic selection", () => {
+test("a failed LLM job, an invalid LLM record or a provider fallback runs the deterministic selection and fails the gate", () => {
   for (const [files, cause] of [
     [
       {
@@ -199,13 +199,40 @@ test("a failed LLM job, an invalid LLM record or a provider fallback keeps the d
     ],
   ]) {
     const kept = planOf({ files })
-    // The run stays gated, with the selection of the select job.
+    // The run stays gated, with the selection of the select job, so that its
+    // checks run.
     assert.equal(kept.mode, "gate", cause)
     assert.ok(kept.ran.includes(backend), cause)
     assert.ok(!kept.ran.includes(addedLatency), cause)
     assert.ok(
       kept.selection.notes.includes(
         `llm job: ${cause}; the deterministic selection stays`,
+      ),
+      cause,
+    )
+    // A missing model key or a failed model call is a failure (CTO,
+    // 2026-12-12): the gate fails with the cause, also when each check passes.
+    const { decision } = gateDecision({
+      config: config(),
+      planned: kept,
+      records: kept.ran.map((id) => ({
+        schemaVersion: 1,
+        id,
+        status: "passed",
+        durationMs: 1,
+        cases: [],
+      })),
+      needs,
+      jobs: { jobs: [] },
+      run: { id: "42", attempt: 1, pr: 7, sha: sha(9) },
+      store: store(),
+      now: new Date("2026-12-12T00:00:00Z"),
+    })
+    assert.equal(decision.gatedRun.verdict, "fail", cause)
+    assert.equal(decision.gatedRun.llmFailure, cause)
+    assert.ok(
+      gateText(decision, "https://example.com/run").includes(
+        `**LLM stage failed:** ${cause}.`,
       ),
       cause,
     )
@@ -885,7 +912,10 @@ test("a change to the gate code or its pin runs every test of the CI scripts, an
       "selection.json": {
         ...select,
         selected: [...select.selected, check(kept)],
-        cache: { ...select.cache, hits: [...select.cache.hits, hit(kept, "ci", 9)] },
+        cache: {
+          ...select.cache,
+          hits: [...select.cache.hits, hit(kept, "ci", 9)],
+        },
       },
       "llm-selection.json": {
         ...llm,
@@ -979,8 +1009,16 @@ test("a change to a runner file runs every test of the CI scripts and a canary w
       ],
     },
   })
-  writeFileSync(join(directory, "trace.json.gz"), gzipSync(JSON.stringify(trace)))
-  const planned = plan({ config: config(), inputs: directory, needs, store: store() })
+  writeFileSync(
+    join(directory, "trace.json.gz"),
+    gzipSync(JSON.stringify(trace)),
+  )
+  const planned = plan({
+    config: config(),
+    inputs: directory,
+    needs,
+    store: store(),
+  })
   assert.equal(planned.mode, "gate")
   assert.match(
     planned.reason,
@@ -1005,7 +1043,8 @@ test("a change to a runner file runs every test of the CI scripts and a canary w
     inputs: runnerInputs,
     canaries: [typecheckCli, story, shot],
   })
-  for (const id of [typecheckCli, story, shot]) assert.ok(planned.ran.includes(id), id)
+  for (const id of [typecheckCli, story, shot])
+    assert.ok(planned.ran.includes(id), id)
   assert.ok(!planned.ran.includes(typecheckUi))
   assert.ok(!planned.ran.includes(play))
   assert.deepEqual(
@@ -1051,11 +1090,14 @@ test("on a pull request the upgrade job runs its planned checks with the previou
     readFileSync(join(root, ".github/workflows/ci.yaml"), "utf8"),
   )
   const steps = jobs["upgrade-from-previous-release"].steps
-  const gated = "needs.merge-gate-plan.outputs.mode == 'gate' && github.event_name == 'pull_request'"
+  const gated =
+    "needs.merge-gate-plan.outputs.mode == 'gate' && github.event_name == 'pull_request'"
   const [step] = steps.filter((item) => /selected\.mjs/.test(item.run ?? ""))
   assert.equal(step.if, gated)
   assert.equal(step.env.RELEASE_TREE, "${{ runner.temp }}/previous-release")
-  for (const other of steps.filter((item) => /scripts\/checks\/run\.mjs/.test(item.run ?? "")))
+  for (const other of steps.filter((item) =>
+    /scripts\/checks\/run\.mjs/.test(item.run ?? ""),
+  ))
     assert.equal(other.if, `!(${gated})`)
 })
 
@@ -1067,7 +1109,9 @@ test("the runner jobs are the jobs of a pull_request run whose steps call the ru
     .filter(([name]) => !offPullRequestJobs.has(name))
     .filter(([, job]) =>
       (job.steps ?? []).some((step) =>
-        /scripts\/checks\/(?:selected|run)\.mjs|checks:run\b/.test(step.run ?? ""),
+        /scripts\/checks\/(?:selected|run)\.mjs|checks:run\b/.test(
+          step.run ?? "",
+        ),
       ),
     )
     .map(([name]) => name)
@@ -1106,7 +1150,11 @@ const listed = () =>
   [ui, backend, contract, story, lint, image, omitted].map((id) => entry(id))
 
 test("a change to a definition of checks reuses each stored pass whose definition the base revision gives too", () => {
-  const definitions = { mode: "select", reason: "gate", definitions: ["scripts/checks/lanes.mjs"] }
+  const definitions = {
+    mode: "select",
+    reason: "gate",
+    definitions: ["scripts/checks/lanes.mjs"],
+  }
   const planned = planOf({
     files: {
       "mode.json": definitions,
@@ -1127,7 +1175,10 @@ test("a change to a definition of checks reuses each stored pass whose definitio
     inputs: ["scripts/checks/lanes.mjs"],
     changed: [],
   })
-  assert.match(planned.reason, /definitions of checks changed \(scripts\/checks\/lanes\.mjs\)/)
+  assert.match(
+    planned.reason,
+    /definitions of checks changed \(scripts\/checks\/lanes\.mjs\)/,
+  )
   // The gate report says why.
   const { decision } = gateDecision({
     config: config(),
@@ -1163,7 +1214,11 @@ test("a change to a definition of checks reuses each stored pass whose definitio
 })
 
 test("a PR cannot redefine a check to reuse a pass of the old definition", () => {
-  const definitions = { mode: "select", reason: "gate", definitions: ["scripts/checks/storybook.mjs"] }
+  const definitions = {
+    mode: "select",
+    reason: "gate",
+    definitions: ["scripts/checks/storybook.mjs"],
+  }
   // The PR listing gives the story check fewer inputs, makes the lint check
   // portable, and adds a check that the base listing does not give.
   const added = "storybook:plays:apps/ui/src/f.stories.tsx#f--one"
@@ -1184,7 +1239,10 @@ test("a PR cannot redefine a check to reuse a pass of the old definition", () =>
       "selection.json": {
         ...select,
         selected: [...select.selected, check(added)],
-        cache: { ...select.cache, hits: [...select.cache.hits, hit(added, "agent", 7)] },
+        cache: {
+          ...select.cache,
+          hits: [...select.cache.hits, hit(added, "agent", 7)],
+        },
       },
       "manifest.json": manifestOf(redefined),
       "base-manifest.json": manifestOf(listed()),
@@ -1214,7 +1272,9 @@ test("a PR cannot redefine a check to reuse a pass of the old definition", () =>
   const dropped = planOf({
     files: {
       "mode.json": definitions,
-      "manifest.json": manifestOf(listed().filter((item) => item.id !== omitted)),
+      "manifest.json": manifestOf(
+        listed().filter((item) => item.id !== omitted),
+      ),
       "base-manifest.json": manifestOf(listed()),
     },
   })
@@ -1295,7 +1355,10 @@ test("a PR cannot redefine a check to reuse a pass of the old definition", () =>
     },
   })
   assert.equal(droppedStochastic.mode, "full")
-  assert.match(droppedStochastic.reason, /drops 1 check that the base revision lists/)
+  assert.match(
+    droppedStochastic.reason,
+    /drops 1 check that the base revision lists/,
+  )
   // Without a valid listing of the base revision, the run is full.
   for (const base of [undefined, { schemaVersion: 1, checks: "all" }])
     assert.equal(
@@ -1403,7 +1466,10 @@ test("a PR that changes the gate code cannot reduce its own selection: the base 
     readFileSync(join(manifest, "output"), "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+      .map((line) => [
+        line.slice(0, line.indexOf("=")),
+        line.slice(line.indexOf("=") + 1),
+      ]),
   )
   assert.deepEqual(JSON.parse(outputs.record), {
     mode: "select",
@@ -1435,7 +1501,10 @@ test("a PR that changes the gate code cannot reduce its own selection: the base 
     readFileSync(join(planJob, "plan/plan.json"), "utf8"),
   )
   assert.equal(planned.mode, "gate")
-  assert.match(planned.reason, /gate inputs changed \(scripts\/checks\/plan\.mjs\)/)
+  assert.match(
+    planned.reason,
+    /gate inputs changed \(scripts\/checks\/plan\.mjs\)/,
+  )
   assert.deepEqual(planned.ran, [ui, contract, image, latency, addedLatency])
   // The gate code of the PR would plan no check, so the test proves the
   // base revision.
@@ -1684,8 +1753,9 @@ test("the summary counts by family the selected checks that no store had a pass 
   })
   const one = decide({ store: store([prPass(ui, 5)]) }).decision
   assert.deepEqual(one.noStoredPass, { vitest: 1 })
-  const none = decide({ store: store([prPass(ui, 5), prPass(contract, 8)]) })
-    .decision
+  const none = decide({
+    store: store([prPass(ui, 5), prPass(contract, 8)]),
+  }).decision
   assert.deepEqual(none.noStoredPass, {})
   assert.ok(!text(none).includes("No stored pass"), text(none))
   // Without the shared store, the author's run is not the cause.
