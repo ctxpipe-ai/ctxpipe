@@ -488,9 +488,7 @@ function providerRoute(host: JudgeHost): Route | Cues {
   const login = Object.keys(userEnv).find(
     (name) =>
       userEnv[name] &&
-      /^(ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
-        name,
-      ),
+      /^(ANTHROPIC_\w+|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/.test(name),
   )
   if (login)
     return {
@@ -502,7 +500,9 @@ function providerRoute(host: JudgeHost): Route | Cues {
   // change from one session to the next, and they do not change the account.
   const vars = Object.entries(process.env)
     .filter(([name]) =>
-      /^(ANTHROPIC_\w+|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/.test(name),
+      /^(ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
+        name,
+      ),
     )
     .sort(([a], [b]) => a.localeCompare(b))
   const id = `${account.accountUuid}/${String(account.organizationUuid ?? "")}`

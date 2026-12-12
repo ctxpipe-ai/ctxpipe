@@ -646,6 +646,8 @@ describe("memory/judge capture events", () => {
     expect(start()).toBe(line)
     // A variable that changes from one session to the next keeps the route.
     expect(start({ CLAUDE_CODE_SSE_PORT: "41234" })).toBe(line)
+    // A variable that can hold a credential gives another route.
+    expect(start({ CLAUDE_CODE_TEAM_KEY: "k-2" })).toBe("")
     // The command of the line shows only the candidates of the session's
     // host and route. The digest that the person asks for shows each one.
     const digest = (args: string[]) =>
