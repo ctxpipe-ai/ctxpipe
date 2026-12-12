@@ -481,6 +481,18 @@ function providerRoute(host: JudgeHost): Route | Cues {
     return {
       cues: `the Claude Code session sets ${billing[0]}, so it can bill tokens, not the subscription`,
     }
+  // The judge's call loads no user settings. A login or config variable in
+  // their env can put the session on another account than the judge's.
+  const userEnv = isObject(settings.env) ? settings.env : {}
+  const login = Object.keys(userEnv).find(
+    (name) =>
+      userEnv[name] &&
+      /^(ANTHROPIC_\w+|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/.test(name),
+  )
+  if (login)
+    return {
+      cues: `the Claude Code user settings set ${login}, which the judge's call does not load, so the judge can reach another account`,
+    }
   // The login variables of the session process are part of the route too,
   // such as CLAUDE_CODE_OAUTH_TOKEN.
   const vars = Object.entries(process.env)

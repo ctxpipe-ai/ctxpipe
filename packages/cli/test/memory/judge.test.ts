@@ -758,6 +758,20 @@ describe("memory/judge capture events", () => {
     expect(reason()).toBe(
       "the Claude Code session sets apiKeyHelper, so it can bill tokens, not the subscription",
     )
+    // A login variable in the user settings: the judge's call does not load them.
+    writeFileSync(
+      join(t.config, "settings.json"),
+      line({ env: { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-fake" } }),
+    )
+    expect(
+      observeUnderHost(t, {
+        ...payload,
+        prompt: "From now on, never use the old pod.",
+      }),
+    ).toEqual(cues)
+    expect(reason()).toBe(
+      "the Claude Code user settings set CLAUDE_CODE_OAUTH_TOKEN, which the judge's call does not load, so the judge can reach another account",
+    )
     writeFileSync(join(t.config, "settings.json"), line({ env: { FOO: "1" } }))
     // Clear the project settings file.
     writeFileSync(join(t.repo, ".claude", "settings.local.json"), "{}")
