@@ -1388,9 +1388,7 @@ describe("projectKnowledgePlane", () => {
       ).toBeGreaterThan(textEmbeddingConfig.maxBatchBytes)
       // Each input is the chunk text after its context line.
       expect(embeddings.inputs.flat()).toContainEqual(
-        expect.stringMatching(
-          /^Note 7 \(part 1 of 1\)\n\n[^]*Text of note 7\./,
-        ),
+        expect.stringMatching(/^Note 7\n\n[^]*Text of note 7\./),
       )
     } finally {
       await remote.remove()
