@@ -18,6 +18,7 @@ import {
   indexRunReportSchema,
   shardTarballEntry,
 } from "./contract.js"
+import { shardsLoad } from "./shardLoadTest.js"
 
 /**
  * The size limits of a shard tarball. The limit of a file is the limit of a
@@ -47,6 +48,7 @@ export class OutputRefusedError extends Error {
       | "duplicate_entry"
       | "trailing_data"
       | "zoekt_shard"
+      | "zoekt_load"
       | "report_format"
       | "read_failed",
   ) {
@@ -159,7 +161,7 @@ export type ShardTarballFiles = {
  * and for the whole tarball, and only zero bytes after the two end blocks.
  * It writes each Zoekt shard under its real name and checks the repository
  * id and the name in its metadata against `zoekt` (never against a value of
- * the run). When a check fails, it removes `targetDir`, so nothing stays.
+ * the run), and then that each shard loads (`shardsLoad`). When a check fails, it removes `targetDir`, so nothing stays.
  */
 export async function readShardTarball(input: {
   source: AsyncIterable<Uint8Array>
@@ -221,6 +223,10 @@ export async function readShardTarball(input: {
     await checkStagedShards(zoektDir, input.zoekt).catch(() => {
       throw new OutputRefusedError("zoekt_shard")
     })
+    // A shard that crashes its load would stop zoekt-webserver for all
+    // organizations (shardLoadTest.ts).
+    if (!(await shardsLoad(files.zoektShards, join(input.targetDir, "load"))))
+      throw new OutputRefusedError("zoekt_load")
     files.zoektShards.sort()
     return files
   } catch (error) {

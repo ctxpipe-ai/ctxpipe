@@ -801,45 +801,95 @@ describe("the runner of an index run", () => {
   })
 
   it(
-    "hides the env and the memory of the runner from a process of its uid",
-    { timeout: 60_000 },
+    "hides the env, the memory and the config URL of the runner from a job of the run, and refuses a trace of it",
+    { timeout: 300_000 },
     async () => {
-      const module = fileURLToPath(new URL("./notDumpable.ts", import.meta.url))
-      const read = async (notDumpable: boolean) => {
-        // The runner holds the config URL in its env.
-        const holder = spawn(
-          "bun",
-          [
-            "-e",
-            `${notDumpable ? `(await import(${JSON.stringify(module)})).restrictRunnerProcess();` : ""} console.log("ready"); setTimeout(() => {}, 30_000)`,
-          ],
-          {
-            uid: RUNNER_UID,
-            gid: RUNNER_UID,
-            env: { PATH: process.env.PATH, RUNNER_MARK: "config-url-mark" },
-            stdio: ["ignore", "pipe", "inherit"],
-          },
-        )
-        try {
-          await new Promise<void>((ready) =>
-            holder.stdout.once("data", () => ready()),
-          )
-          // A job: another process of the same uid.
-          return ["environ", "mem"].map(
-            (file) =>
-              spawnSync(
-                "sh",
-                ["-c", `head -c 1 /proc/${holder.pid}/${file} > /dev/null`],
-                { uid: RUNNER_UID, gid: RUNNER_UID },
-              ).status,
-          )
-        } finally {
-          holder.kill("SIGKILL")
-        }
+      // A job of the real runner (the Gradle wrapper of the checkout, which
+      // scip-java runs) looks for the runner among its parents. Then it reads
+      // the /proc files of the runner, and traces it. It does the same to a
+      // process of its own that is dumpable, the control: the probe can read
+      // and trace a process of the same uid that permits it. The environ of
+      // the runner still holds the config URL of its start. The kernel checks
+      // `environ` in read mode, where only "not dumpable" refuses a process
+      // of the same uid. It checks `mem` and a trace in attach mode, where
+      // Yama (if the kernel has it on) also refuses a process that is not a
+      // child: the runner is always a parent of a job.
+      const probe = `/tmp/index-run-probe-${randomBytes(8).toString("hex")}`
+      const bun = spawnSync("sh", ["-c", "command -v bun"], {
+        encoding: "utf8",
+      }).stdout.trim()
+      const trace = [
+        'import { dlopen, FFIType } from "bun:ffi"',
+        'const libc = dlopen("libc.so.6", { ptrace: { args: [FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i64 } })',
+        // The control is a child of the tracer.
+        'const child = process.env.TRACE === "child" ? Bun.spawn(["sleep", "30"]) : undefined',
+        "const pid = child ? child.pid : Number(process.env.TRACE)",
+        // PTRACE_ATTACH: 0 when the kernel permits the trace.
+        "const attached = Number(libc.symbols.ptrace(16, pid, null, null)) === 0",
+        "child?.kill(9)",
+        "process.exit(attached ? 0 : 1)",
+      ].join("; ")
+      const dir = join(scratch, "proc-probe")
+      mkdirSync(join(dir, "src", "main", "java"), { recursive: true })
+      writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'p'\n")
+      writeFileSync(join(dir, "build.gradle"), "apply plugin: 'java'\n")
+      writeFileSync(join(dir, "src", "main", "java", "A.java"), "class A {}\n")
+      writeFileSync(
+        join(dir, "gradlew"),
+        [
+          "#!/bin/sh",
+          `P=${probe}`,
+          // The runner: the first parent whose command line names its entry.
+          "pid=$$; R=",
+          'while [ "$pid" -gt 1 ]; do',
+          '  if tr "\\0" " " < /proc/$pid/cmdline | grep -q indexRunChild.ts; then R=$pid; break; fi',
+          "  pid=$(awk '/^PPid:/ { print $2 }' /proc/$pid/status)",
+          "done",
+          'echo "runner=${R:+found}" >> $P',
+          'printf "cmdline=%s\\n" "$(tr "\\0" " " < /proc/$R/cmdline)" >> $P',
+          "probe() {",
+          '  if head -c 1 /proc/$2/environ > /dev/null 2>&1; then echo "$1 environ=read"; else echo "$1 environ=refused"; fi',
+          // The shell opens the file itself (a builtin, no fork): the
+          // control is its child.
+          '  if true 3< /proc/$2/mem 2> /dev/null; then echo "$1 mem=open"; else echo "$1 mem=refused"; fi',
+          `  if TRACE=$3 ${bun} -e '${trace}' 2> /dev/null; then echo "$1 ptrace=attached"; else echo "$1 ptrace=refused"; fi`,
+          "}",
+          "sleep 30 & C=$!",
+          "probe runner $R $R >> $P",
+          "probe control $C child >> $P",
+          "kill $C",
+          "exit 1",
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      )
+      const tarball = join(scratch, "proc-probe.tar")
+      expect(spawnSync("tar", ["-cf", tarball, "-C", dir, "."]).status).toBe(0)
+
+      const server = await startServer({ checkout: tarball })
+      try {
+        const run = await runEntry({ configUrl: server.configUrl })
+        expect(run.code, run.output).toBe(INDEX_SANDBOX_EXIT_CODE.ok)
+        const seen = readFileSync(probe, "utf8").trim().split("\n")
+        const cmdline = seen.find((line) => line.startsWith("cmdline="))
+        // The command line of a process is open to each process (the
+        // kernel): the runner's holds no URL.
+        expect(cmdline).toMatch(/indexRunChild\.ts/)
+        expect(cmdline).not.toMatch(/https?:|X-Amz|config\.json/)
+        expect(seen.filter((line) => line !== cmdline)).toEqual([
+          "runner=found",
+          "runner environ=refused",
+          "runner mem=refused",
+          "runner ptrace=refused",
+          "control environ=read",
+          "control mem=open",
+          "control ptrace=attached",
+        ])
+      } finally {
+        await server.stop()
+        spawnSync("kill", ["-9", "-1"], { uid: RUNNER_UID, gid: RUNNER_UID })
+        spawnSync("rm", ["-f", probe], { uid: RUNNER_UID, gid: RUNNER_UID })
       }
-      // The control: a dumpable process gives its env to the same uid.
-      expect((await read(false))[0]).toBe(0)
-      expect(await read(true)).toEqual([1, 1])
     },
   )
 })
