@@ -24,7 +24,7 @@ const design = "apps/ui/DESIGN.md"
 /**
  * The rubric with the definitions and the sources of `design` (ADR-063 rule
  * 15). The first paragraph below a heading `Rubric: <name>` is the definition
- * of the entry with that name, as one line with no Markdown. An entry with
+ * of the entry with that name, as one line. An entry with
  * more than one such heading joins the paragraphs in the order of the file,
  * and each section that holds one is a source. The entries are in the order of
  * their first heading, so the qualities follow the priority order of the file.
@@ -41,6 +41,7 @@ function rubricFromDesign(rubric: Rubric): Rubric {
       section = heading
       continue
     }
+    if (!section) throw new Error(`"${heading}" is in no section.`)
     const name = heading.slice("Rubric: ".length)
     const [paragraph = ""] = text
       .slice(index + line.length)
@@ -49,14 +50,7 @@ function rubricFromDesign(rubric: Rubric): Rubric {
     if (!paragraph || paragraph.startsWith("#"))
       throw new Error(`${design} has no text below "${heading}".`)
     const definition = definitions.get(name) ?? { parts: [], sections: [] }
-    definition.parts.push(
-      paragraph
-        .replace(/^- /gm, "")
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-        .replace(/\*\*|`/g, "")
-        .replace(/\s+/g, " ")
-        .trim(),
-    )
+    definition.parts.push(paragraph.replace(/\s+/g, " ").trim())
     if (!definition.sections.includes(section))
       definition.sections.push(section)
     definitions.set(name, definition)
@@ -72,14 +66,13 @@ function rubricFromDesign(rubric: Rubric): Rubric {
         const definition = definitions.get(entry.name)
         if (!definition)
           throw new Error(`${design} has no heading "Rubric: ${entry.name}".`)
-        return {
-          ...entry,
-          definition: definition.parts.join(" "),
-          sources: definition.sections.map((section) => ({
-            file: design,
-            section,
-          })) as Rubric["areas"][number]["sources"],
-        }
+        const [first, ...rest] = definition.sections.map((section) => ({
+          file: design,
+          section,
+        }))
+        if (!first) throw new Error(`The entry ${entry.id} has no source.`)
+        const sources: Rubric["areas"][number]["sources"] = [first, ...rest]
+        return { ...entry, definition: definition.parts.join(" "), sources }
       })
       .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))
   return { areas: fill(rubric.areas), qualities: fill(rubric.qualities) }

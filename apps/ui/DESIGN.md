@@ -118,7 +118,7 @@ Decorative icons: `aria-hidden`, `text-muted-foreground`, intended size (~16–2
 
 ## Rules, in priority order
 
-Apply these rules on new or touched UI. Each rule is in one place. The first paragraph below a heading `Rubric: <name>` is also the definition of that entry of the visual critic rubric (see **The visual critic**).
+Apply these rules on new or touched UI. Each rule is in one place. A heading `Rubric: <name>` marks a definition of the visual critic rubric (see **The visual critic**).
 
 ### Accessibility (the floor)
 
@@ -296,7 +296,7 @@ These ctxpipe signatures are not tells: the mono uppercase .ctx-label as a secti
 
 ## The visual critic
 
-The visual critic of the factory judges screenshots with the rubric in [`packages/visual-review/rubric.json`](../../packages/visual-review/rubric.json). That file comes from this one: the definition of each entry is the first paragraph below each of its `Rubric: <name>` headings, in the order of this file, and its sources are the sections that hold those headings. The name is the `name` of the entry in `rubric.json`. Write a definition so that a reviewer can judge it from a screenshot, and put build details (class names, files) in the paragraphs after it.
+The visual critic of the factory judges screenshots with the rubric in [`packages/visual-review/rubric.json`](../../packages/visual-review/rubric.json). That file comes from this one: the definition of each entry is the first paragraph below each of its `Rubric: <name>` headings, in the order of this file, and its sources are the sections that hold those headings. The name is the `name` of the entry in `rubric.json`. Write a definition as plain text with no Markdown, so that a reviewer can judge it from a screenshot, and put build details (class names, files) in the paragraphs after it.
 
 - After you edit a definition, run `pnpm --filter @ctxpipe/visual-review rubric` to write `rubric.json`. A test fails while the two differ.
 - A changed definition changes the critic. [ADR-063](../../.ai/memory/decisions/ADR-063-visual-critic-decides-with-jev.md) rule 7 asks for a bake-off of the change (`factory eval visual:bakeoff`, on the host). Rule 7 says when the after run can run.
