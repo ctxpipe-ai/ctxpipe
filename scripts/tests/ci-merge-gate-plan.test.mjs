@@ -195,7 +195,20 @@ test("a failed LLM job, an invalid LLM record or a provider fallback runs the de
           llm: { ...llmRecord().llm, fallback: "provider error 503" },
         },
       },
-      "provider fallback (provider error 503)",
+      "LLM fallback (provider error 503)",
+    ],
+    [
+      { "llm-selection.json": { ...llmRecord(), llm: undefined } },
+      "the LLM stage did not run",
+    ],
+    [
+      {
+        "llm-selection.json": {
+          ...llmRecord(),
+          packageIntent: { fallback: "timeout", groups: 2 },
+        },
+      },
+      "package intent fallback (timeout)",
     ],
   ]) {
     const kept = planOf({ files })

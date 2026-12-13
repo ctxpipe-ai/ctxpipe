@@ -272,8 +272,8 @@ function withDefinitionChecks(selection, changed, inputs) {
 // (the deterministic layers, then the LLM stage), with the cache lookup of
 // the select job. A check that only the LLM job selected (the LLM added it,
 // or the package intent step widened to it) has no lookup, so it runs.
-// A failed LLM job, an invalid LLM record or a provider fallback (the LLM
-// stage did not decide) keeps the selection of the select job, with a note
+// A failed LLM job, an invalid LLM record, or a record whose model steps did
+// not decide (stageCause) keeps the selection of the select job, with a note
 // that says why, so that its checks run. When the stage must decide
 // (`required`: no definition of checks changed), the selection also holds
 // `llmFailure`, and the gate fails with it (ADR-064; the CTO, 2026-12-12:
@@ -284,9 +284,7 @@ export function combine(select, llm, llmCause, required = false) {
     ? llmCause || "no valid selection record"
     : schemaErrors(llm, "selection.v1", 1).length
       ? "no valid selection record"
-      : llm.llm?.fallback
-        ? `provider fallback (${llm.llm.fallback})`
-        : undefined
+      : stageCause(llm)
   if (cause)
     return {
       ...select,
@@ -488,11 +486,17 @@ function carryCause(selection, lookup, delta, deltaCause) {
   if (!delta) return deltaCause || "no selection of main's delta"
   if (schemaErrors(delta, "selection.v1", 1).length)
     return "no valid selection of main's delta"
-  if (!delta.llm) return "the LLM stage did not run on main's delta"
-  if (delta.llm.fallback)
-    return `LLM fallback on main's delta (${delta.llm.fallback})`
-  if (delta.packageIntent?.fallback && delta.packageIntent.groups > 0)
-    return `package intent fallback on main's delta (${delta.packageIntent.fallback})`
+  return stageCause(delta, " on main's delta")
+}
+
+// Why the model steps of a selection record did not decide: the LLM stage did
+// not run or fell back, or the package intent step fell back on some groups.
+// Undefined when they decided.
+function stageCause(record, on = "") {
+  if (!record.llm) return `the LLM stage did not run${on}`
+  if (record.llm.fallback) return `LLM fallback${on} (${record.llm.fallback})`
+  if (record.packageIntent?.fallback && record.packageIntent.groups > 0)
+    return `package intent fallback${on} (${record.packageIntent.fallback})`
   return undefined
 }
 
