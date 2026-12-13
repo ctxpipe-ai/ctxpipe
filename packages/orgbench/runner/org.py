@@ -259,11 +259,13 @@ def pins(org):
 
 def commit_context(context, bare, t):
     """Commit the context tree, dated at T, and put it in the git folder of the bench stack. A file with no time of its own takes the time of its commit."""
-    env = {**os.environ, "GIT_AUTHOR_DATE": t, "GIT_COMMITTER_DATE": t, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    # Each value is fixed, also the names that the environment of a user can hold: the same records give the same commit.
+    who = {f"GIT_{role}_{field}": value for role in ("AUTHOR", "COMMITTER") for field, value in (("NAME", "OrgBench"), ("EMAIL", "orgbench@localhost"), ("DATE", t))}
+    env = {**os.environ, **who, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
     def git(*command):
         # With its automatic maintenance, git moves the objects in the background while the clone copies them.
-        return subprocess.run(["git", "-C", str(context), "-c", "maintenance.auto=false", "-c", "user.name=OrgBench", "-c", "user.email=orgbench@localhost", *command], env=env, check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-C", str(context), "-c", "maintenance.auto=false", *command], env=env, check=True, capture_output=True, text=True).stdout.strip()
 
     shutil.rmtree(context / ".git", ignore_errors=True)
     git("init", "-q", "-b", "main")

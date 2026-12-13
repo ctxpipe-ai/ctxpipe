@@ -7,7 +7,7 @@
       "context": {
         "repo": "ctxpipe-ai/orgbench-zulip-context",
         "sha": "18730e9806c0d0645d6dab63413144bc9f1fce68",
-        "publicSha": "d5fb4078d7a0c6c540a2b0077092e560bd60095f",
+        "publicSha": "76eee2f044666ab44284547048b8b176e3c49898",
         "paths": ["github", "chat"]
       },
       "sealed": "~/.cache/ctxpipe-bench/sealed/zulip-v2",
@@ -64,7 +64,7 @@
       "context": {
         "repo": "ctxpipe-ai/orgbench-flink-context",
         "sha": "b8c6ebb7b3fdd0578fdc34168a08644915ab1445",
-        "publicSha": "9098f79fe131bee1d22701d0e89ad0b19e572e07",
+        "publicSha": "80777488291caa00bf16ed8f1a53fa8bc8dcb0c0",
         "paths": ["github", "linear", "confluence", "slack"]
       },
       "store": "~/.cache/ctxpipe-bench/flink/store",
@@ -165,7 +165,7 @@
       "context": {
         "repo": "ctxpipe-ai/orgbench-gitlab-context",
         "sha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",
-        "publicSha": "9413d320ee358d952a73a6360d22c38124f26863",
+        "publicSha": "ebf36c5bdba0fff027bcb837dcd6acf1d7ec356c",
         "paths": ["github", "linear", "confluence"]
       },
       "store": "~/.cache/ctxpipe-bench/gitlab/store",
@@ -363,7 +363,7 @@
       "context": {
         "repo": "local/orgbench-pytest-dev-v1-context",
         "sha": "4b599e5ac5d7e4726f0a67bb79c03103c78e3c0d",
-        "publicSha": "ab79ceed8fbecc71c37b8a8c141439af03df46c1",
+        "publicSha": "1ec58b1e63577f636e580c5286953f47e07de179",
         "paths": ["github"]
       },
       "store": "~/.cache/ctxpipe-bench/pytest-dev/store",
@@ -394,7 +394,7 @@
       "context": {
         "repo": "local/orgbench-openmrs-v1-context",
         "sha": "8ca3dba193787de31818bef46bbe8c43919c2ae4",
-        "publicSha": "696584665bcff49fc5fdf3a2fd0d3af4551a719c",
+        "publicSha": "d94074b844dbb7114ee18f58b76f732341a76f7d",
         "paths": ["github", "linear", "confluence"]
       },
       "store": "~/.cache/ctxpipe-bench/openmrs/store",

@@ -32,7 +32,7 @@ let tree: string
 let remote: string
 let calls: string
 
-const ingest = (...args: string[]) =>
+const ingest = (args: string[], more: Record<string, string> = {}) =>
   spawnSync(
     "python3",
     [join(copy, "packages/orgbench/runner/ingest.py"), ...args],
@@ -41,6 +41,7 @@ const ingest = (...args: string[]) =>
         PATH: `${join(home, "bin")}:${process.env.PATH}`,
         HOME: home,
         USER: "bench",
+        ...more,
       },
       encoding: "utf8",
     },
@@ -101,7 +102,7 @@ beforeAll(() => {
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
 it("makes no repository of records that are not the published ones", () => {
-  const { status, stderr } = ingest(NAME)
+  const { status, stderr } = ingest([NAME])
   expect(status).toBe(1)
   expect(stderr).toContain(`not ${context().publicSha}`)
   expect(existsSync(remote)).toBe(false)
@@ -114,7 +115,13 @@ it("makes no repository of records that are not the published ones", () => {
 })
 
 it("makes the repository at the published commit, shows the cost, and spends nothing without a cap", () => {
-  const { status, stdout } = ingest(NAME)
+  // The name of a user in the environment does not change the commit.
+  const { status, stdout } = ingest([NAME], {
+    GIT_AUTHOR_NAME: "ann",
+    GIT_AUTHOR_EMAIL: "ann@acme.test",
+    GIT_COMMITTER_NAME: "ann",
+    GIT_COMMITTER_EMAIL: "ann@acme.test",
+  })
   expect(status).toBe(0)
   expect(stdout).toContain("costs about $1.00")
   expect(stdout).toContain("a cap of $1.20")
@@ -134,7 +141,7 @@ it("makes the repository at the published commit, shows the cost, and spends not
 
 it("stops before the stack starts when the cap is below the cost", () => {
   rmSync(calls, { force: true })
-  const { status, stderr } = ingest(NAME, "--cap-usd", "1.1")
+  const { status, stderr } = ingest([NAME, "--cap-usd", "1.1"])
   expect(status).toBe(1)
   expect(stderr).toContain("this call spent nothing")
   // Only reads of the volumes: no build, and no start of a container.
