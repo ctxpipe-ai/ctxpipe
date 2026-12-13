@@ -52,41 +52,22 @@ def without_keys(texts):
     return json.loads(done.stdout)
 
 
-def strings(value):
-    """Each string of a JSON value, the keys too."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, list):
-        for item in value:
-            yield from strings(item)
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            yield key
-            yield from strings(item)
+# A string of a JSON text, with its quotes.
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 
 
 def clean_files(files):
     """The texts of `files` ({name: text}) after the secret scan, in the same order.
 
-    A quote in a string of a JSON file is `\\"`, and that hides a key value from
-    the rules. Thus a first scan reads each such string with no escapes, and a
-    second one reads the JSON text itself.
+    A string of a JSON file can hide a key value from the rules, because it has
+    escapes (`\\"`, `\\n`, `\\u0041`). Thus the scan reads each such string in its
+    decoded form too, and a string that changes goes back in its own place. The
+    other bytes of the file stay. The scan of the JSON text itself comes last.
     """
-    texts = {name: text for name, text in files.items() if not name.endswith(".json")}
-    raw = {name: text for name, text in files.items() if name.endswith(".json")}
-    # The forms of a string in a JSON text: with each character as it is, or as \\uXXXX.
-    forms = {}
-    for text in raw.values():
-        for string in strings(json.loads(text)):
-            encoded = {ascii: json.dumps(string, ensure_ascii=ascii)[1:-1] for ascii in (True, False)}
-            if {*encoded.values()} != {string}:
-                forms[string] = encoded
-    clean = without_keys([*texts.values(), *forms])
-    done = dict(zip(texts, clean))
-    masked = [(form, json.dumps(new, ensure_ascii=ascii)[1:-1]) for (string, encoded), new in zip(forms.items(), clean[len(texts) :]) if new != string for ascii, form in encoded.items()]
-    for name, text in raw.items():
-        for form, new in masked:
-            text = text.replace(form, new)
-        raw[name] = text
-    done |= zip(raw, without_keys(list(raw.values())))
-    return [done[name] for name in files]
+    names = [name for name in files if name.endswith(".json")]
+    escaped = {token: json.loads(token, strict=False) for name in names for token in JSON_STRING.findall(files[name]) if "\\" in token}
+    values = sorted({*escaped.values()})
+    clean = dict(zip(values, without_keys(values)))
+    changed = {token: json.dumps(clean[value], ensure_ascii=token.isascii()) for token, value in escaped.items() if clean[value] != value}
+    texts = [JSON_STRING.sub(lambda m: changed.get(m[0], m[0]), text) if name in names else text for name, text in files.items()]
+    return without_keys(texts)

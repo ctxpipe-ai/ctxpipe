@@ -60,6 +60,6 @@
     "title": "ctxpipe against the source tools and the checkout (pytest-dev, dev, a new data set)",
     "twin": "pytest-dev-v1",
     "split": "dev",
-    "folders": ["pytest-dev-step28"]
+    "folders": ["../orgs/pytest-dev/runs/main"]
   }
 }

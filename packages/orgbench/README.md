@@ -1,6 +1,6 @@
 # OrgBench
 
-OrgBench measures how well a coding agent answers questions about a whole engineering organization. Each question needs a decision trail: records in two or more sources, such as a Jira issue, a design page, a mail thread, a pull request and the code.
+OrgBench measures how well a coding agent answers questions about a whole engineering organization. Each question needs a decision trail: linked records of two or more kinds, such as a Jira issue, a design page, a mail thread, a pull request and the code.
 
 The agent is a real harness (Claude Code) in a container. Only the context tools change between two arms. So the difference of the scores shows what the context tools are worth.
 
@@ -116,7 +116,7 @@ The vendor tools read a local copy of the sources at T. The agent has no web acc
 
 ## The receipts
 
-A receipt is the public record of one run: the answer, the score, the verdict of the judges for each claim, the cost, the tokens, the turns and the count of each tool call. `configs` of a file holds the model, the version of the harness and the commits of the code, the data and the ctxpipe builds. The claims of a task are in `tests/gold.json` of its folder, in the same order. We do not publish the transcripts.
+A receipt is the public record of one run: the answer, the score, the verdict of the judges for each claim, the cost, the tokens, the turns and the count of each tool call. `configs` of a file holds the model, the version of the harness and the commits of the code, the data and the ctxpipe builds. The run folder of Step 28 did not record the build: its commit is in the [results](#results). The claims of a task are in `tests/gold.json` of its folder, in the same order. We do not publish the transcripts.
 
 Three results need more than the records of the runs, so [summary.json](receipts/summary.json) holds their counts. Each part gives its method:
 

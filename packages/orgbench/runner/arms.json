@@ -358,13 +358,13 @@
       "about": "the software of the GitHub organization pytest-dev",
       "plan": "../plans/orgbench-pytest-dev-v1.plan.json",
       "context": {
-        "repo": "local/orgbench-pytest-dev-context",
+        "repo": "local/orgbench-pytest-dev-v1-context",
         "sha": "4b599e5ac5d7e4726f0a67bb79c03103c78e3c0d",
         "paths": ["github"]
       },
       "store": "~/.cache/ctxpipe-bench/pytest-dev/store",
-      "ctxOrg": "orgbench-pytest-dev",
-      "ctxWorkspace": "pytest-dev",
+      "ctxOrg": "orgbench-pytest-dev-v1",
+      "ctxWorkspace": "pytest-dev-v1",
       "workspaceSha": "4b599e5ac5d7e4726f0a67bb79c03103c78e3c0d",
       "codesearchPort": 7701,
       "codesearchImage": "ctxpipe-bench-codesearch:46dc4722c",
@@ -388,13 +388,13 @@
       "about": "the software of the GitHub organization openmrs",
       "plan": "../plans/orgbench-openmrs-v1.plan.json",
       "context": {
-        "repo": "local/orgbench-openmrs-context",
+        "repo": "local/orgbench-openmrs-v1-context",
         "sha": "8ca3dba193787de31818bef46bbe8c43919c2ae4",
         "paths": ["github", "linear", "confluence"]
       },
       "store": "~/.cache/ctxpipe-bench/openmrs/store",
-      "ctxOrg": "orgbench-openmrs",
-      "ctxWorkspace": "openmrs",
+      "ctxOrg": "orgbench-openmrs-v1",
+      "ctxWorkspace": "openmrs-v1",
       "workspaceSha": "8ca3dba193787de31818bef46bbe8c43919c2ae4",
       "codesearchPort": 7702,
       "codesearchImage": "ctxpipe-bench-codesearch:a3a7bc2cb",

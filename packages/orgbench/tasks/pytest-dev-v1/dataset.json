@@ -3,7 +3,7 @@
   "twin": "pytest-dev-v1",
   "snapshot": "2026-09-01T00:00:00Z",
   "contextRepo": {
-    "repo": "local/orgbench-pytest-dev-context",
+    "repo": "local/orgbench-pytest-dev-v1-context",
     "sha": "4b599e5ac5d7e4726f0a67bb79c03103c78e3c0d"
   },
   "repositories": {

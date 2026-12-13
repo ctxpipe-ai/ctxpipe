@@ -116,10 +116,16 @@ describe("the receipts of OrgBench", () => {
 
   it("are committed only with no key value: the scan changes no file", () => {
     const folder = join(RUNNER, "../receipts")
-    const files = readdirSync(folder).map((name) =>
-      readFileSync(join(folder, name), "utf8"),
+    const steps = JSON.parse(
+      readFileSync(join(RUNNER, "receipts.json"), "utf8"),
     )
-    expect(files).toHaveLength(9)
+    const names = readdirSync(folder)
+    expect(names.toSorted()).toEqual(
+      [...Object.keys(steps), "summary"]
+        .map((name) => `${name}.json`)
+        .toSorted(),
+    )
+    const files = names.map((name) => readFileSync(join(folder, name), "utf8"))
     const scan = spawnSync(
       "python3",
       [

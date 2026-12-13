@@ -3,7 +3,7 @@
   "twin": "openmrs-v1",
   "snapshot": "2026-09-01T00:00:00Z",
   "contextRepo": {
-    "repo": "local/orgbench-openmrs-context",
+    "repo": "local/orgbench-openmrs-v1-context",
     "sha": "8ca3dba193787de31818bef46bbe8c43919c2ae4"
   },
   "repositories": {

@@ -36,7 +36,7 @@ from tiers import split_of
 BENCH = Path(__file__).resolve().parent
 MANIFEST = BENCH.parent / "data" / "manifest.json"
 CACHE = Path.home() / ".cache" / "ctxpipe-bench"
-TWINS = ("flink-v1", "gitlab-v1", "zulip-v2", "pytest-dev-v1", "openmrs-v1")
+TWINS = tuple(json.loads((BENCH / "arms.json").read_text())["twins"])
 
 
 def canary_line(guid):

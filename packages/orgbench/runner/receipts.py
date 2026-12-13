@@ -21,7 +21,7 @@ import json
 import re
 from pathlib import Path
 
-from publish import strings, without_keys
+from publish import without_keys
 from record import read_json, read_trial_json, read_trial_text
 from rovo_load import vendor_citations
 from tiers import split_of
@@ -90,6 +90,19 @@ def folder_config(folder):
         "context": invocation["corpus"]["context"],
         "builds": builds,
     }
+
+
+def strings(value):
+    """Each string of a JSON value, the keys too."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from strings(item)
 
 
 def replaced(value, change):

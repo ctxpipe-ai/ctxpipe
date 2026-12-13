@@ -23,9 +23,6 @@ import { RUNNER } from "./twin.ts"
 
 // In parts, so that no secret scan of this repository finds it.
 const KEY_ID = ["AKIA", "Q3VTKMXALWRZBNCY"].join("")
-const BOT_TOKEN = ["7391846205", "AAHq3vTkMxAlWrZbNcY8dFgJ2pLs5uEoIw1"].join(
-  ":",
-)
 type Twin = {
   context: { repo: string; sha: string; paths: string[] }
   store?: string
@@ -69,20 +66,28 @@ beforeAll(() => {
       write(join(home, treeOf(twin), part, "a/1.md"), `# ${name} ${part}`)
     // A file of the ingest: it is not in the paths of the twin.
     write(join(home, treeOf(twin), "knowledge/note.md"), "Not published.")
-    if (twin.store)
-      write(join(home, inHome(twin.store), "manifest.json"), '{"a":1}\n')
-    if (twin.store)
+    if (twin.store) {
+      const store = join(home, inHome(twin.store))
+      write(join(store, "manifest.json"), '{"a":1}\n')
       write(
-        join(home, inHome(twin.store), "jira/issues/A-1.json"),
+        join(store, "jira/issues/A-1.json"),
         JSON.stringify({
           text: `See https://lists.apache.org/list.html?dev@flink.apache.org and Credential=${KEY_ID}%2F2022, postgres://app:ma/de@up@db.example.test/app, http://localhost:9991/static@v1`,
         }),
       )
-    if (twin.store)
-      write(
-        join(home, inHome(twin.store), "jira/issues/A-2.json"),
-        JSON.stringify({ text: `Run:\nTELEGRAM_TOKEN = "${BOT_TOKEN}"\n` }),
+      // Each key value is behind an escape. The second string holds the first
+      // one, and one more value.
+      const [first, second] = [
+        "AAHq3vTkMxAlWrZbNcY8dFgJ2pLs5uEoIw1",
+        "AAGt7pLmQzXcVbNr4sWdYh9kJf2uEoTi6R8",
+      ].map(
+        (rest) => `\\nTELEGRAM_TOKEN = \\"${["7391846205", rest].join(":")}\\"`,
       )
+      write(
+        join(store, "jira/issues/A-2.json"),
+        `{"a": "Run:${first}", "b": "Run:${first} then${second}", "c": "\\u0041${KEY_ID.slice(1)}", "d": "a\\/b é \\u00e9"}\n`,
+      )
+    }
     if (twin.taskset.refs)
       write(join(home, inHome(twin.taskset.refs.file)), "{}")
   }
@@ -168,12 +173,17 @@ describe("the data release", () => {
     })
   })
 
-  it("masks a key value that the escaped quotes of a JSON file hide from the rules", () => {
+  it("masks a key value behind an escape of a JSON file, and changes no other byte", () => {
     fetch()
-    const { text } = JSON.parse(
-      readFileSync(join(user, STORE, "jira/issues/A-2.json"), "utf8"),
+    const line = '\\nTELEGRAM_TOKEN = \\"[REDACTED]\\"'
+    expect(
+      readFileSync(
+        join(user, STORE, "jira/issues/A-2.json"),
+        "utf8",
+      ).replaceAll(/\[REDACTED:[^\]]+\]/g, "[REDACTED]"),
+    ).toBe(
+      `{"a": "Run:${line}", "b": "Run:${line} then${line}", "c": "[REDACTED]", "d": "a\\/b é \\u00e9"}\n`,
     )
-    expect(text).toMatch(/^Run:\nTELEGRAM_TOKEN = "\[REDACTED:[^\]]+\]"\n$/)
   })
 
   it("keeps a folder that exists", () => {

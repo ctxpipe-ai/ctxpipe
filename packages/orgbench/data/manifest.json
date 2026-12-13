@@ -33,15 +33,15 @@
       "tag": "orgbench-data-v2",
       "file": "orgbench-pytest-dev-v1.tar.gz",
       "files": 7077,
-      "bytes": 8419522,
-      "sha256": "c62af08bd034232c71dd00096f7403daf95f7cf90f6b5c4799580591e1d42c70"
+      "bytes": 8419426,
+      "sha256": "542da1123114553cb16e6dcf7904f875082ed8427907e2964ee103d4e04ebe76"
     },
     "openmrs-v1": {
       "tag": "orgbench-data-v2",
       "file": "orgbench-openmrs-v1.tar.gz",
       "files": 13006,
-      "bytes": 65459501,
-      "sha256": "9dc22fdecca29ae73763cde2119ec9cb5b9a6677eeff15c53b5552b6627ee841"
+      "bytes": 65468341,
+      "sha256": "cae216d6528f65f397e8546e0deaf6f676ed93f56b468754d6f5519b159e0335"
     }
   }
 }

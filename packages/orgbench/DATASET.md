@@ -34,7 +34,7 @@ We made OrgBench to measure if a context tool helps a coding agent with question
 | `openmrs-v1` | 2026-09-01 | 2,283 Jira issues, 1,196 wiki pages, 3,097 GitHub issues and pull requests | 8 / 0 |
 
 - **The store** holds the JSON of each vendor API: GitHub, Jira, Confluence and the mailing list archive. The arm `tools` reads it. Zulip has no store: we kept only the Markdown.
-- **The context tree** holds the same records as Markdown. The arms `b1plus` and `oracle` read it, and it is the repository that ctxpipe ingests for the arm `ctx`.
+- **The context tree** holds the same records as Markdown, without the pull requests that were open at T (see [Known limits](#known-limits)). The arms `b1plus` and `oracle` read it, and it is the repository that ctxpipe ingests for the arm `ctx`.
 - **The refs map** (Flink) gives the context path of each record of the store.
 - **Code is not in the archives.** The [plans](plans/) name each repository with its commit.
 - **GitLab is translated.** Its issues and epics have the shape of Jira, its handbook pages the shape of Confluence, and its merge requests the shape of GitHub pull requests.
@@ -49,9 +49,9 @@ A third split, `sealed`, is private. The files `dataset.json` name each sealed t
 
 **People.** The records of each twin but Zulip hold the public names and logins of people, and the mail addresses that they posted in public. The Zulip records have pseudonyms (`person-0138`) in place of names.
 
-**Masked keys.** In the first release, 48 public records (66 files) held a value with the shape of a key: an S3 key pair, cloud key ids, API keys, test tokens, and signed links to images that are no longer valid. The archives have a marker, `[REDACTED:…]`, in place of each value, so that this release does not spread a key that a person posted by mistake. No such record is gold of a task. A placeholder such as `user:password@host` stays in this release; we looked at each value of that form. The scan of a later release masks `scheme://user:password@` too. The published results come from runs on the records with no mask.
+**Masked keys.** In the first release, 48 public records (66 files) held a value with the shape of a key: an S3 key pair, cloud key ids, API keys, test tokens, and signed links to images that are no longer valid. The archives have a marker, `[REDACTED:…]`, in place of each value, so that the release does not spread a key that a person posted by mistake. No such record is gold of a task. A placeholder such as `user:password@host` stays in the first release; we looked at each value of that form. The scan of a later release masks `scheme://user:password@` too. The published results come from runs on the records with no mask.
 
-In the second release, the scan masked 59 files: 7 records of pytest-dev and 24 of OpenMRS. Most values are signed links to images. No such record is gold of a task. For this release the scan also reads each string of a JSON file with no escapes, because an escaped quote can hide a value from a rule. The OpenMRS wiki also documents default and demo passwords of its software. They have no shape of a key, so they stay.
+In the second release, the scan masked 59 files: 7 records of pytest-dev and 24 of OpenMRS. Most values are signed links to images. No such record is gold of a task. The scan now also reads each string of a JSON file with no escapes, because an escape can hide a value from a rule. The OpenMRS wiki also documents default and demo passwords of its software. They have no shape of a key, so they stay.
 
 ## Collection
 
@@ -94,6 +94,7 @@ Report a broken task with the form [OrgBench: broken task](https://github.com/ct
 ## Known limits
 
 - **The copy of the vendor tools helps the baseline.** On the searches of the agents, the local copy showed as much gold as the real APIs, or more (Flink: 230 records against 217). So a gain of ctxpipe can only look smaller than it is.
+- **The arm `ctx` has no open pull request.** ctxpipe keeps only closed pull requests, so the context tree leaves out those that were open at T: 580 in Flink, 196 in GitLab, 183 in pytest-dev and 201 in OpenMRS. The arm `tools` sees them. The gold of a task never has one.
 - **The tasks come from links.** A question exists only when people linked the records. Work with no links is not in the set.
 - **The sets are small.** With 7 to 39 tasks, the intervals are wide. With its 8 tasks, `pytest-dev-v1` finds a difference of about 0.04 or more (80% power), and only for one org.
 - **`pytest-dev-v1` has one kind of source.** Its records are all on GitHub, so it does not test an org that also has a tracker, a wiki or a mailing list.
