@@ -218,6 +218,8 @@ const lanes = {
       "packages/cli/package.json",
       "packages/cli/tsconfig.json",
       "packages/cli/tsconfig.build.json",
+      "packages/cli/vitest.config.ts",
+      "packages/cli/vitest.setup.ts",
       // Tests run the built bin/ctxpipe.js, so imports do not show this source.
       "packages/cli/src/**",
       "packages/cli/bin/**",
