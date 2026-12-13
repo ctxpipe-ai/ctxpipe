@@ -17,19 +17,24 @@ export type GithubPrFileChange = {
   previousPath?: string
 }
 
+/** The model summary of a long bot comment, and the hash of what it read. */
+export type BotSummary = { hash: string; text: string }
+
 export type GithubPrReview = {
   id: number
   author: GithubActor
   state: string
   body: string
+  summary?: BotSummary
   submittedAt: string | null
 }
 
-type GithubPrComment = {
+export type GithubPrComment = {
   id: number
   kind: "conversation" | "review"
   author: GithubActor
   body: string
+  summary?: BotSummary
   createdAt: string
   path?: string
   line?: number | null

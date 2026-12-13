@@ -5,10 +5,12 @@ import { githubSourcePathOf } from "../domain/workspace-sources/github-sources.j
 import { stampMirrorFiles } from "../domain/workspace-sources/stamp-sources.js"
 import { readWorkspaceBlobs } from "../domain/workspace-sources/write-slice.js"
 import { resolveWorkspaceReadRevision } from "../domain/workspaces/resolve-revision.js"
+import { workspaceRootPath } from "../domain/workspaces/root-path.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "../domain/workspaces/write-status.js"
 import { findRepositoriesByNormalizedGitUrls } from "../models/repositories.js"
 import { listWorkspaceSourceRows } from "../models/workspace-sources.js"
 import { getLogger } from "../observability/logger.js"
+import { readGitFiles, readGitPackFromRemote } from "../services/git/pack.js"
 import type { GithubMirrorFile } from "../services/github/github-mirror.js"
 import {
   type RepositoryIngestionChildStep,
@@ -64,6 +66,40 @@ export async function captureGithubMirrorTarget(input: {
       /** The Workspace repository's org row, re-indexed after a mirror commit. */
       workspaceRepositoryId: workspaceRepository?.id ?? null,
     }
+  })
+}
+
+/** The content of the mirror files `paths` at the Workspace head, by path. */
+export async function readGithubMirrorFiles(input: {
+  orgId: string
+  workspaceId: string
+  paths: string[]
+}): Promise<Map<string, string>> {
+  const org = await getSystemDb().query.organizations.findFirst({
+    where: { id: { eq: input.orgId } },
+  })
+  if (!org) throw new Error("Organization not found")
+  return withOrgIdContext(org, async () => {
+    const resolved = await resolveWorkspaceReadRevision({
+      orgId: input.orgId,
+      workspaceId: input.workspaceId,
+      env: parseEnv(process.env),
+      refresh: true,
+    })
+    if (!resolved) return new Map()
+    const pack = await readGitPackFromRemote({
+      url: resolved.revision.remote.url,
+      sha: resolved.revision.sha,
+      token: resolved.token,
+      root: workspaceRootPath(resolved.revision),
+    })
+    const files = await readGitFiles(
+      pack,
+      (path) => input.paths.includes(path),
+      undefined,
+      null,
+    )
+    return new Map(files.map((file) => [file.path, file.content]))
   })
 }
 
