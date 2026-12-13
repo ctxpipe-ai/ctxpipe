@@ -64,8 +64,10 @@
 //   apply.
 //   It may add a worktree of HEAD^2, the PR head (untrustedOf below).
 // - The merge gate LLM job (ci.yaml merge-gate-llm) holds the model key of
-//   `workbench` and no cloud role. It runs only the selector release that
-//   the select job downloaded, after it checks the pinned SHA-256 again.
+//   `workbench` and the read-only OIDC role of the result store, which trusts
+//   only a pull request run of ci.yaml in `workbench`. It runs only the
+//   selector release that the select job downloaded, after it checks the
+//   pinned SHA-256 again.
 // - A step that lists the checks holds no secret and is in no job with an
 //   OIDC token: list.mjs or
 //   `checks:list`; run.mjs or `checks:run` without `--manifest`; and

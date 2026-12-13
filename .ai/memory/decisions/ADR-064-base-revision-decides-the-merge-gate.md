@@ -151,3 +151,17 @@ Node loads a bare import only from the `node_modules` folder of the folder of th
 - A replay through `decideMode` of the CI runs of the two scip-tsrs PRs gives the selector for the 4 runs of #1263, where the fixtures were the only reason. The 5 runs of #1258 stay full: that PR made the fixture folder, and it also changed `ci.yaml` outside the steps of check jobs, and `families.mjs`.
 - The test finds the checks that can load a package folder by their file: each check whose file is below the parent folder of the package folder. A check elsewhere that imports code from below that parent folder is not found. Today the only committed package folder holds test fixtures that no code imports.
 - The CI runners are Linux, where the file system is case-sensitive. A folder named `Node_Modules` is no `node_modules` folder there.
+
+## Revision 2026-12-12: a failed LLM stage fails the gate, and the gate takes the answer of the author's host
+
+This revision is [CTX-2100](https://linear.app/ctxpipe/issue/CTX-2100). On 5 PRs of December 2026, the author's `factory check` and the LLM job of the gate kept different checks in 5 of 5, with the same prompt version and the same candidates. CI then ran the 14 checks that the host had dropped (13 % of the CI minutes of those runs). Two model calls on one prompt can give two answers. The CTO (2026-12-12): "that's wrong, we should be running the LLM in CI as well", and about the silent fallback: "that sounds like quite failure, can we make it loud one instead. Not having the model key is a failure". About fork PRs: "Fail it when it's our own PR, but fallback when it's from fork", and later "that's fine, I don't really care about forks".
+
+- **One answer for each prompt.** The pinned factory release reads the answer that an agent host stored for the same prompt in the result store before it calls the model, and an agent host stores its answer there (factory ADR-003). The LLM job holds the read-only role of the result store for this, through the `workbench` subject of the repository.
+- **A failed LLM stage fails the gate.** A failed LLM job, an invalid LLM record or a provider fallback keeps the selection of the select job, so that its checks run, and the gated verdict fails with the cause (`llmFailure`). The cause names the missing key or the failed model call. This replaces the fallback rule of the original decision for a same-repo PR whose plan uses the LLM job.
+- **A fork PR keeps the full run.** A fork PR gets no OIDC token, so the select job cannot download the selector release from the result store, and `decideMode` gives the full run, as before. The full run runs each check that the static selection would run. The CTO (2026-12-12): "that's fine, I don't really care about forks".
+
+### Consequences of the LLM revision
+
+- A host selection and the gate's selection of the same change agree when their prompts are equal: the same diff, manifest and trace. A change to `main` since the merge base can change the diff of the gate, and then the gate asks the model again.
+- An outage of the model provider, or a missing key, fails each same-repo PR whose plan uses the LLM job, until a new run.
+- The selection of main's delta is not part of this rule: when it fails, no pass carries, and the checks run.

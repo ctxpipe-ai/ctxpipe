@@ -2296,12 +2296,14 @@ jobs:
 
   # The LLM stage of the selection (`factory check` with a model, Claude
   # Haiku 5.5 through OpenRouter) for the select job's run. It holds the
-  # model key of the workbench environment and no cloud role. It runs only
-  # the selector release of the select job, after it checks the pinned
-  # SHA-256 again, on a checkout without credentials. It runs no package
-  # manager and no repository script. It makes no cache lookup (the select
-  # job did that), so a check that only it selects runs. When it fails, the
-  # deterministic selection of the select job stays, and the plan says why.
+  # model key of the workbench environment and the read-only role of the
+  # result store, from which the selector takes the answer that an agent host
+  # stored for the same prompt. It runs only the selector release of the
+  # select job, after it checks the pinned SHA-256 again, on a checkout
+  # without credentials. It runs no package manager and no repository script.
+  # It makes no cache lookup of passes (the select job did that), so a check
+  # that only it selects runs. When it fails, the job fails, the plan keeps
+  # the deterministic selection, and the gate fails with the cause (ADR-064).
   merge-gate-llm:
     timeout-minutes: 5
     name: Merge gate LLM selection
@@ -2313,12 +2315,14 @@ jobs:
       !cancelled() &&
       needs.merge-gate-select.result == 'success' &&
       needs.merge-gate-manifest.outputs.definitions != 'true'
-    continue-on-error: true
     environment: workbench
     runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
+      # The read-only role of the result store: the selector reads the
+      # answer that an agent host stored for the same prompt (ADR-064).
+      id-token: write
     outputs:
       artifact-id: ${{ steps.preserve.outputs.artifact-id }}
     steps:
@@ -2361,9 +2365,15 @@ jobs:
           echo "$sha256  $RUNNER_TEMP/release/factory.tar.gz" | sha256sum --check --strict
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/release/factory.tar.gz" -C "$RUNNER_TEMP/bin" factory
+      - name: Next cause
+        run: echo "the read-only role of the result store was not assumed" > "$RUNNER_TEMP/out/llm-cause.txt"
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: arn:aws:iam::134416647419:role/check-results-gate-reader
+          aws-region: us-west-2
       # A slow model call delays every check job, so the selector has 170
-      # seconds (150 for the model). The plan keeps the deterministic selection when this step
-      # fails or times out.
+      # seconds (150 for the model). A missing key or a failed model call is
+      # a failure: the gate fails with the cause.
       # When the select job looked up the passes of the PR head (main-delta
       # carry, scripts/checks/README.md), the same release selects on main's
       # delta beside it: the merge revision against the PR head, with the LLM
@@ -2376,6 +2386,19 @@ jobs:
           XDG_CACHE_HOME: ${{ runner.temp }}/cache
         run: |
           out="$RUNNER_TEMP/out"
+          # No URL or credential-like text of the stderr reaches the log or the
+          # gate report: the same function as the critics job (a test checks
+          # that both are equal).
+          redact() {
+            local name='["'\'']?[A-Za-z_]*([Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])[A-Za-z_]*["'\'']?[[:space:]]*[=:][[:space:]]*'
+            sed -E \
+              -e "s#(${name})(\"([^\"\\\\]|\\\\.)*\\\\?(\"|\$)|'([^'\\\\]|\\\\.)*\\\\?('|\$))#\\1[REDACTED]#g" \
+              -e 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]+#[REDACTED-URL]#g' \
+              -e 's#(^|[^A-Za-z0-9_])(Basic|basic|Bearer|bearer|token|Token)[[:space:]]+[^[:space:]]+#\1\2 [REDACTED]#g' \
+              -e 's#(AKIA|ASIA|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|sk-|xox[abpr]-|AIza|eyJ)[A-Za-z0-9._/+=-]*#[REDACTED]#g' \
+              -e "s#(${name})[^[:space:]\"',}]+#\\1[REDACTED]#g" \
+              -e 's#[A-Za-z0-9/+_=-]{32,}#[REDACTED]#g'
+          }
           echo "the selector did not finish in 3 minutes" > "$out/llm-cause.txt"
           trace=()
           [ ! -f "$RUNNER_TEMP/selection/trace.json.gz" ] || trace=(--trace "$RUNNER_TEMP/selection/trace.json.gz")
@@ -2404,13 +2427,15 @@ jobs:
           timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
             --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
             --include-stochastic --llm-provider openrouter \
-            --dry-run --json > "$RUNNER_TEMP/raw.json" || code=$?
+            --dry-run --json > "$RUNNER_TEMP/raw.json" 2> "$RUNNER_TEMP/llm.err" || code=$?
+          redact < "$RUNNER_TEMP/llm.err" >&2
           if [ "$code" = 124 ]; then
             echo "the selector did not finish in 170 seconds" > "$out/llm-cause.txt"
             exit 1
           fi
           if [ "$code" -gt 1 ]; then
-            echo "the selector failed with exit code $code" > "$out/llm-cause.txt"
+            # The last line names the missing key or the failed model call.
+            echo "the selector failed with exit code $code: $(tail -n 1 "$RUNNER_TEMP/llm.err" | redact | tr -cd '[:print:]' | cut -c1-300)" > "$out/llm-cause.txt"
             exit 1
           fi
           # The audit field is a path on this runner.
@@ -2427,6 +2452,16 @@ jobs:
           name: merge-gate-llm
           path: ${{ runner.temp }}/out/
           if-no-files-found: ignore
+      # A model step that did not decide fails the job too (the plan says why), so
+      # that a rerun of the failed jobs runs this job, the plan and the gate
+      # again.
+      - name: The LLM stage decided
+        run: |
+          sel="$RUNNER_TEMP/out/llm-selection.json"
+          if [ -f "$RUNNER_TEMP/out/llm-cause.txt" ] || ! jq -e '.llm and (.llm.fallback == null) and ((.packageIntent.fallback == null) or ((.packageIntent.groups // 0) == 0))' "$sel" > /dev/null; then
+            echo "::error::The LLM stage did not decide (the Merge gate report says why). Rerun the failed jobs when the key or the provider works."
+            exit 1
+          fi
 
   # What the nightly run of main runs (CTX-1246, scripts/checks/README.md,
   # Traces): `factory nightly plan` gives the checks whose inputs changed

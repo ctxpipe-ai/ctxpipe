@@ -130,7 +130,11 @@ function hitsAndRuns(selection, config) {
   const selected = new Set(selection.selected.map((check) => check.id))
   const hits = new Map()
   for (const hit of selection.cache?.hits ?? [])
-    if (selected.has(hit.id) && !hits.has(hit.id) && accepted(hit.source, config))
+    if (
+      selected.has(hit.id) &&
+      !hits.has(hit.id) &&
+      accepted(hit.source, config)
+    )
       hits.set(hit.id, hit)
   const ran = selection.selected
     .filter((check) => !hits.has(check.id))
@@ -206,7 +210,12 @@ export function definitionChanges(base, manifest) {
   const keyed = (check) => !check.stochastic
   // The entry with its object keys in order, so that two entries with the
   // same fields compare equal.
-  const rest = ({ intent: _intent, inputs: _inputs, ownInputs: _own, ...item }) =>
+  const rest = ({
+    intent: _intent,
+    inputs: _inputs,
+    ownInputs: _own,
+    ...item
+  }) =>
     JSON.stringify(item, (_, value) =>
       value && typeof value === "object" && !Array.isArray(value)
         ? Object.fromEntries(
@@ -219,7 +228,8 @@ export function definitionChanges(base, manifest) {
       .map((check) => check.id)
       .filter((id, index, ids) => ids.indexOf(id) !== index),
   )
-  const covers = (some = [], all = []) => some.every((item) => all.includes(item))
+  const covers = (some = [], all = []) =>
+    some.every((item) => all.includes(item))
   const same = (a = [], b = []) => covers(a, b) && covers(b, a)
   const pr = new Map(manifest.checks.map((check) => [check.id, check]))
   const listed = new Map(base.checks.map((check) => [check.id, check]))
@@ -262,19 +272,19 @@ function withDefinitionChecks(selection, changed, inputs) {
 // (the deterministic layers, then the LLM stage), with the cache lookup of
 // the select job. A check that only the LLM job selected (the LLM added it,
 // or the package intent step widened to it) has no lookup, so it runs.
-// A failed LLM job, an invalid LLM record or a provider fallback (the LLM
-// stage did not decide) keeps the selection of the select job, with a note
-// that says why. That selection is a superset of what the LLM stage keeps,
-// so the run stays gated. Only a failed select job or plan job gives a full
-// run.
-export function combine(select, llm, llmCause) {
+// A failed LLM job, an invalid LLM record, or a record whose model steps did
+// not decide (stageCause) keeps the selection of the select job, with a note
+// that says why, so that its checks run. When the stage must decide
+// (`required`: no definition of checks changed), the selection also holds
+// `llmFailure`, and the gate fails with it (ADR-064; the CTO, 2026-12-12:
+// "Not having the model key is a failure"). Only a failed select job or plan
+// job gives a full run.
+export function combine(select, llm, llmCause, required = false) {
   const cause = !llm
     ? llmCause || "no valid selection record"
     : schemaErrors(llm, "selection.v1", 1).length
       ? "no valid selection record"
-      : llm.llm?.fallback
-        ? `provider fallback (${llm.llm.fallback})`
-        : undefined
+      : stageCause(llm)
   if (cause)
     return {
       ...select,
@@ -282,6 +292,7 @@ export function combine(select, llm, llmCause) {
         ...select.notes,
         `llm job: ${cause}; the deterministic selection stays`,
       ],
+      ...(required && { llmFailure: cause }),
     }
   const chosen = new Set(llm.selected.map((check) => check.id))
   const keep = (list) => (list ?? []).filter((item) => chosen.has(item.id))
@@ -475,11 +486,17 @@ function carryCause(selection, lookup, delta, deltaCause) {
   if (!delta) return deltaCause || "no selection of main's delta"
   if (schemaErrors(delta, "selection.v1", 1).length)
     return "no valid selection of main's delta"
-  if (!delta.llm) return "the LLM stage did not run on main's delta"
-  if (delta.llm.fallback)
-    return `LLM fallback on main's delta (${delta.llm.fallback})`
-  if (delta.packageIntent?.fallback && delta.packageIntent.groups > 0)
-    return `package intent fallback on main's delta (${delta.packageIntent.fallback})`
+  return stageCause(delta, " on main's delta")
+}
+
+// Why the model steps of a selection record did not decide: the LLM stage did
+// not run or fell back, or the package intent step fell back on some groups.
+// Undefined when they decided.
+function stageCause(record, on = "") {
+  if (!record.llm) return `the LLM stage did not run${on}`
+  if (record.llm.fallback) return `LLM fallback${on} (${record.llm.fallback})`
+  if (record.packageIntent?.fallback && record.packageIntent.groups > 0)
+    return `package intent fallback${on} (${record.packageIntent.fallback})`
   return undefined
 }
 
@@ -705,7 +722,9 @@ export function plan({ config, inputs, needs, store }) {
     changes = definitionChanges(base, manifest)
     const { dropped, twice, owned } = changes
     if (twice.length)
-      return fullFor(`a listing gives a check id twice: ${twice.slice(0, 3).join(", ")}`)
+      return fullFor(
+        `a listing gives a check id twice: ${twice.slice(0, 3).join(", ")}`,
+      )
     if (owned.length)
       return fullFor(
         `the own inputs of a check changed: ${owned.slice(0, 3).join(", ")}${owned.length > 3 ? " and more" : ""}`,
@@ -717,10 +736,13 @@ export function plan({ config, inputs, needs, store }) {
   }
   let selection = combine(
     select,
-    definitions.length ? undefined : readJson(join(inputs, "llm-selection.json")),
+    definitions.length
+      ? undefined
+      : readJson(join(inputs, "llm-selection.json")),
     definitions.length
       ? "a definition of checks changed, so the LLM stage does not decide"
       : readText(join(inputs, "llm-cause.txt")),
+    !definitions.length,
   )
   // The PR store first: a check of a job-scoped ci.yaml change then loses
   // its `pr` hit too. Then the carry: a later rule that runs a check takes
