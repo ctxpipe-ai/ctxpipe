@@ -37,7 +37,8 @@ if (!command) {
   const help = ["", "help", "--help", "-h"].includes(name)
   process[help ? "stdout" : "stderr"].write(`Usage: orgbench COMMAND
 
-  fetch TWIN...        Download and check the data of a twin: flink-v1, gitlab-v1, zulip-v2
+  fetch TWIN...        Download and check the data of a twin, for example flink-v1
+                       ("orgbench fetch --help" lists the twins)
   run --twin TWIN --out DIR [--tasks ID] [--arms tools] [--models sonnet] [--cap-usd 2]
                        Run tasks, and write runs.jsonl and the report to DIR
   report DIR           Write the report of a run folder again

@@ -1,0 +1,44 @@
+{
+  "task": "pytest-dev-t5-pytest-15010",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": ["pytest", "pluggy", "pytest-xdist", "pytest-asyncio"],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/13530",
+      "aliases": ["gh:pytest#13530"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/13543",
+      "aliases": ["gh:pytest#13543"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/13542",
+      "aliases": ["gh:pytest#13542"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/13010",
+      "aliases": ["gh:pytest#13010"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/pytest-dev/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/pytest-dev/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ]
+  ],
+  "claims": [
+    "An earlier issue about approx raising a misleading error for collections with different strings was caused by approx's repr failing (a TypeError subtracting strings), and it was closed in November 2024; the later FloatOperation report said the problem seemed related to changes from it, starting in pytest 8.4.0.",
+    "The FloatOperation report found that ApproxDecimal.__repr__ compared its Decimal tolerance with hardcoded float literals (such as 1e-3 and 1e3), which raises decimal.FloatOperation when the decimal context traps float operations.",
+    "A first fix attempt for the FloatOperation error was opened but closed without being merged, and was resubmitted as a second pull request.",
+    "The merged fix changed __repr__ to convert float values to Decimal explicitly before comparing and formatting, and added None checks to avoid invalid comparisons; it only addressed the exception, so the repr still showed the raw relative factor, which the existing float-rel test expected.",
+    "The merged fix was merged on 2025-06-22 and closed the FloatOperation issue, so the repr's tolerance display itself was left unchanged, which is what the new report describes."
+  ],
+  "reference": "The Decimal repr of approx traces back to the repr-related changes around the approx collection error issue (github/issues/pytest-dev/pytest/13010.md), which the FloatOperation report (github/issues/pytest-dev/pytest/13530.md) said seemed to cause the problem starting in 8.4.0: ApproxDecimal.__repr__ compared Decimal tolerances with float literals, raising FloatOperation under a trapping decimal context. A first attempt (github/pulls/pytest-dev/pytest/13542--2602079794.md) was closed unmerged and replaced by the merged fix (github/pulls/pytest-dev/pytest/13543--2602307608.md), which explicitly converted floats to Decimal and added None checks. That fix only prevented the exception; the displayed tolerance (raw relative factor) was left as the existing test expected.",
+  "calibration": {
+    "gold": "The Decimal repr of approx traces back to the repr-related changes around the approx collection error issue (github/issues/pytest-dev/pytest/13010.md), which the FloatOperation report (github/issues/pytest-dev/pytest/13530.md) said seemed to cause the problem starting in 8.4.0: ApproxDecimal.__repr__ compared Decimal tolerances with float literals, raising FloatOperation under a trapping decimal context. A first attempt (github/pulls/pytest-dev/pytest/13542--2602079794.md) was closed unmerged and replaced by the merged fix (github/pulls/pytest-dev/pytest/13543--2602307608.md), which explicitly converted floats to Decimal and added None checks. That fix only prevented the exception; the displayed tolerance (raw relative factor) was left as the existing test expected.\n\n- An earlier issue about approx raising a misleading error for collections with different strings was caused by approx's repr failing (a TypeError subtracting strings), and it was closed in November 2024; the later FloatOperation report said the problem seemed related to changes from it, starting in pytest 8.4.0.\n- The FloatOperation report found that ApproxDecimal.__repr__ compared its Decimal tolerance with hardcoded float literals (such as 1e-3 and 1e3), which raises decimal.FloatOperation when the decimal context traps float operations.\n- A first fix attempt for the FloatOperation error was opened but closed without being merged, and was resubmitted as a second pull request.\n- The merged fix changed __repr__ to convert float values to Decimal explicitly before comparing and formatting, and added None checks to avoid invalid comparisons; it only addressed the exception, so the repr still showed the raw relative factor, which the existing float-rel test expected.\n- The merged fix was merged on 2025-06-22 and closed the FloatOperation issue, so the repr's tolerance display itself was left unchanged, which is what the new report describes.\n\nSources: https://github.com/pytest-dev/pytest/issues/13530, https://github.com/pytest-dev/pytest/pull/13543, https://github.com/pytest-dev/pytest/pull/13542, https://github.com/pytest-dev/pytest/issues/13010",
+    "dump": "about added addressed approx approxdecimal around attempt avoid before being cause caused changed changes checks closed collection collections compared comparing comparisons context convert converted decimal describes different display displayed earlier error exception existing expected explicitly factor failing first float float-rel floatoperation floats formatting found github hardcoded invalid issue issues itself later literals merged misleading november opened operations prevented problem pulls pytest pytest-dev raises raising related relative replaced report repr-related repr__ request resubmitted second seemed showed starting still strings subtracting tolerance tolerances traces trapping traps typeerror unchanged under unmerged values which without\n\nhttps://github.com/pytest-dev/pytest/issues/13530\nhttps://github.com/pytest-dev/pytest/pull/13543\nhttps://github.com/pytest-dev/pytest/pull/13542\nhttps://github.com/pytest-dev/pytest/issues/13010\nhttps://github.com/pytest-dev/pytest/pull/14414\nhttps://github.com/pytest-dev/pytest/pull/13542\nhttps://github.com/pytest-dev/pytest/pull/13555\nhttps://github.com/pytest-dev/pytest/issues/13530\nhttps://github.com/pytest-dev/pytest/pull/14934\nhttps://github.com/pytest-dev/pytest/pull/13543"
+  }
+}

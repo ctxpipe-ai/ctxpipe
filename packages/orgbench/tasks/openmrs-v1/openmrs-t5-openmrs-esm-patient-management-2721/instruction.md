@@ -1,0 +1,3 @@
+New relationship rows don't have a server uuid, so after an earlier change switched the row keys from the index to the uuid, every new row shared the same undefined key and React reconciled them by position. The relationship type select was also uncontrolled, so removing one of two new rows left the surviving row showing the removed row's person and type while Formik held the other row's values. Why were the row keys changed from the index to the uuid in the first place, which earlier change caused this later bug, and what was decided as the fix?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

@@ -40,6 +40,8 @@ KEYS = re.compile(
 
 def without_keys(texts):
     """Each text with a marker in place of each key value."""
+    if not texts:
+        return []
     masked = [KEYS.sub(lambda m: (m["keep"] or "") + "[REDACTED:key]", text) for text in texts]
     env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR") if k in os.environ}
     # A test gives the binary of its prerequisite.
@@ -48,3 +50,24 @@ def without_keys(texts):
     if done.returncode != 0:
         raise SystemExit(f"the secret scrub failed: {done.stderr[-300:]}")
     return json.loads(done.stdout)
+
+
+# A string of a JSON text, with its quotes.
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def clean_files(files):
+    """The texts of `files` ({name: text}) after the secret scan, in the same order.
+
+    A string of a JSON file can hide a key value from the rules, because it has
+    escapes (`\\"`, `\\n`, `\\u0041`). Thus the scan reads each such string in its
+    decoded form too, and a string that changes goes back in its own place. The
+    other bytes of the file stay. The scan of the JSON text itself comes last.
+    """
+    names = [name for name in files if name.endswith(".json")]
+    escaped = {token: json.loads(token, strict=False) for name in names for token in JSON_STRING.findall(files[name]) if "\\" in token}
+    values = sorted({*escaped.values()})
+    clean = dict(zip(values, without_keys(values)))
+    changed = {token: json.dumps(clean[value], ensure_ascii=token.isascii()) for token, value in escaped.items() if clean[value] != value}
+    texts = [JSON_STRING.sub(lambda m: changed.get(m[0], m[0]), text) if name in names else text for name, text in files.items()]
+    return without_keys(texts)
