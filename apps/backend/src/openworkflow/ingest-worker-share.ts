@@ -22,7 +22,9 @@ export function ingestWorkerShare(
 }
 
 /**
- * Keep the ingestion shards of this worker process in its worker share.
+ * Keep the ingestion shards of this worker process in its worker share, and
+ * end each poll of the process at its first empty claim.
+ *
  * While the slots of the process run `share` shards, a claim of the process
  * does not take a shard run (the claim counts them in the OpenWorkflow runs
  * table, with a live lease). A shard that has no place stays in the queue: `WorkerQueueDepth`
@@ -31,6 +33,11 @@ export function ingestWorkerShare(
  * (CTX-1707), and in that org to the shard that waits longest (CTX-1634).
  * The claims of one process run one at a time, so
  * the claims of one poll cannot take more places than are free.
+ *
+ * When a claim finds no run, the other free slots would ask Postgres the same
+ * question. Thus an idle process sends one claim for each poll, not one for
+ * each slot (CTX-2129). A run that arrives after that claim starts at the
+ * next poll.
  */
 export function limitIngestShardClaims(backend: BackendPostgres): void {
   const share = ingestWorkerShare()
@@ -38,18 +45,31 @@ export function limitIngestShardClaims(backend: BackendPostgres): void {
   // OpenWorkflow gives each slot of a worker one fixed id.
   const slots = new Set<string>()
   let previous: Promise<unknown> = Promise.resolve()
+  // The claims that did not end yet. OpenWorkflow waits for the claims of a
+  // poll before the next poll, so these are claims of the same poll. Only
+  // after a failed claim can the next poll start while a claim is open. It
+  // can then end early, and the poll after it claims again.
+  let open = 0
   backend.claimWorkflowRun = (params) => {
     slots.add(params.workerId)
-    const claimed = previous.then(() =>
-      claim({
-        ...params,
-        workflowSlotLimit: {
-          workflowName: INGESTION_SHARD_WORKFLOW_NAME,
-          workerIds: [...slots],
-          max: share,
-        },
-      }),
-    )
+    const samePoll = open > 0
+    open += 1
+    const claimed = previous
+      .then((last) =>
+        samePoll && last === null
+          ? null
+          : claim({
+              ...params,
+              workflowSlotLimit: {
+                workflowName: INGESTION_SHARD_WORKFLOW_NAME,
+                workerIds: [...slots],
+                max: share,
+              },
+            }),
+      )
+      .finally(() => {
+        open -= 1
+      })
     previous = claimed.catch(() => undefined)
     return claimed
   }
