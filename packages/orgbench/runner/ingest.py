@@ -16,11 +16,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 
 import corpus
 from data import TWINS, targets
-from org import STACK_STATE, build_codesearch, commit_context, has_image, ingest_left, say, stack, stack_lock
+from org import STACK_STATE, build_codesearch, commit_context, ingest_left, say, stack, stack_lock
 
 
 def source_files(twin, t):
@@ -40,6 +41,9 @@ def make_remote(name, twin, tree):
     """The git repository of the twin in the git folder of the stack. One that exists stays as it is."""
     remote = STACK_STATE / "git" / f"{twin['context']['repo'].split('/')[-1]}.git"
     if remote.exists():
+        commits = (twin["context"]["publicSha"], twin["workspaceSha"])
+        if not any(subprocess.run(["git", "-C", str(remote), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True, check=False).returncode == 0 for sha in commits):
+            raise SystemExit(f"{remote} is from other records: it has neither the commit {commits[0]} nor {commits[1]}. Remove that folder, and run the command again.")
         say(f"kept {remote}: it exists")
         return
     t = json.loads((corpus.BENCH / twin["plan"]).read_text())["cutoff"]
@@ -78,12 +82,11 @@ def main():
         return 0
     if args.cap_usd < needed:
         raise SystemExit("the cap is too small, and this call spent nothing")
-    image = twin.get("codesearchImage")
-    if image and not has_image(image):
-        say("Build the code index image (some minutes) …")
+    # The stack builds the image of the default twin.
+    if image := twin.get("codesearchImage"):
         build_codesearch(image, image.split(":")[1].removeprefix("main-"))
-    key = {k: os.environ[k] for k in ("MODEL_PROVIDER_API_KEY",) if k in os.environ}
-    stack(key, "up", name, f"--cap-usd={args.cap_usd:.2f}")
+    key = os.environ.get("MODEL_PROVIDER_API_KEY")
+    stack({"MODEL_PROVIDER_API_KEY": key} if key else {}, "up", name, f"--cap-usd={args.cap_usd:.2f}")
     say(f"The stack holds {name}. Next: the runs of the arm ctx (README.md, \"Run the arm ctx\")")
     return 0
 

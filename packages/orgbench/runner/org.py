@@ -265,7 +265,7 @@ def commit_context(context, bare, t):
 
     def git(*command):
         # With its automatic maintenance, git moves the objects in the background while the clone copies them.
-        return subprocess.run(["git", "-C", str(context), "-c", "maintenance.auto=false", *command], env=env, check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-C", str(context), "-c", "maintenance.auto=false", "-c", "core.excludesFile=/dev/null", "-c", "core.attributesFile=/dev/null", *command], env=env, check=True, capture_output=True, text=True).stdout.strip()
 
     shutil.rmtree(context / ".git", ignore_errors=True)
     git("init", "-q", "-b", "main")
@@ -579,21 +579,25 @@ def stack(env, *command):
     return (done.stdout.strip().splitlines() or [""])[-1]
 
 
-def build_codesearch(image, commit=None):
-    """Build the code index image of this checkout, or of a commit of it, in a builder of its own.
+def build_codesearch(image, commit="HEAD"):
+    """Build the code index image from the files of a commit, in a builder of its own, when this host does not have it.
 
     The builder of the Docker daemon can finish an image and never end the
     build (CTX-1467). Then each later build on the same base images waits too.
     docker-build-image.sh of codesearch keeps its builder for the next build.
     A user needs one build, so this one leaves no builder and no cache.
     """
+    if subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode == 0:
+        return
+    if subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True, check=False).returncode != 0:
+        raise SystemExit(f"this clone has no commit {commit}, which the code index image needs. In a shallow clone, run `git fetch --unshallow`.")
+    say("Build the code index image (some minutes) …")
     builder = "orgbench"
     # The builder exists already when an earlier build was killed.
     subprocess.run(["docker", "buildx", "create", "--name", builder, "--driver", "docker-container"], capture_output=True, check=False)
     try:
-        # The files of a commit go to the build as a tar stream.
-        source = subprocess.Popen(["git", "-C", str(REPO), "archive", commit], stdout=subprocess.PIPE) if commit else None
-        if subprocess.run(["docker", "buildx", "build", "--builder", builder, "--load", "-f", "apps/codesearch/Dockerfile", "-t", image, "-" if source else "."], cwd=REPO, stdin=source and source.stdout, check=False).returncode != 0:
+        files = subprocess.Popen(["git", "-C", str(REPO), "archive", commit], stdout=subprocess.PIPE)
+        if subprocess.run(["docker", "buildx", "build", "--builder", builder, "--load", "-f", "apps/codesearch/Dockerfile", "-t", image, "-"], stdin=files.stdout, check=False).returncode != 0:
             raise SystemExit("the build of the code index image failed: read its last lines, and run the stage again")
     finally:
         subprocess.run(["docker", "buildx", "rm", builder], capture_output=True, check=False)
@@ -610,10 +614,6 @@ def stack_lock():
     return lock
 
 
-def has_image(image):
-    return subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode == 0
-
-
 def main_batch(root, trials, cap_usd, *more):
     """The arms of the main batch on the bench stack, with the backend of this checkout. The cap is over the ingest and the runs. Returns the spend of the ingest."""
     lock = stack_lock()  # noqa: F841 (held until this call ends)
@@ -622,9 +622,7 @@ def main_batch(root, trials, cap_usd, *more):
         raise SystemExit(f"the cap is too small, and this call spent nothing: the ingest of the records needs about ${left:.2f} before the runs start. Ask the user for a cap of ${needed:.2f}.")
     env = {"MODEL_PROVIDER_API_KEY": model_env()["OPENROUTER_API_KEY"]}
     twin = load(root, "twin.json", "freeze")
-    if not has_image(twin["codesearchImage"]):
-        say("Build the code index image (some minutes) …")
-        build_codesearch(twin["codesearchImage"])
+    build_codesearch(twin["codesearchImage"])
     token = {"ORGBENCH_GITHUB_TOKEN": gh_token()} if load(root, "org.json", "assess")["private"] else {}
     before = float(stack(env, "spent", root.name))
     ingest = lambda: float(stack(env, "spent", root.name)) - before

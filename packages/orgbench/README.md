@@ -156,7 +156,7 @@ You need all that [Run it](#run-it) names, and also [Bun](https://bun.sh), [Rust
      --tasks flink-t5-jira-flink-40708 --cap-usd 2 --out ~/orgbench/first-ctx-run
    ```
 
-   `--kept` names the commit of the ctxpipe build. The builds of our runs are in `configs` of the [receipts](receipts/). A build whose knowledge plane is not that of your clone ingests all records again, with a cap of its own ($6).
+   `--kept` names the commit of the ctxpipe build. The builds of our runs are in `configs` of the [receipts](receipts/). A build whose knowledge plane is not that of your clone ingests all records again, with a cap of its own ($6). That cap is too small for `openmrs-v1`: use `HEAD` for that twin.
 
 To stop the local ctxpipe, run `apps/backend/evals/bench/stack.sh down`. It keeps the data.
 

@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -115,7 +116,9 @@ it("makes no repository of records that are not the published ones", () => {
 })
 
 it("makes the repository at the published commit, shows the cost, and spends nothing without a cap", () => {
-  // The name of a user in the environment does not change the commit.
+  // The Git names and the ignore file of a user do not change the commit.
+  mkdirSync(join(home, ".config/git"), { recursive: true })
+  writeFileSync(join(home, ".config/git/ignore"), "*.md\n")
   const { status, stdout } = ingest([NAME], {
     GIT_AUTHOR_NAME: "ann",
     GIT_AUTHOR_EMAIL: "ann@acme.test",
@@ -147,6 +150,17 @@ it("stops before the stack starts when the cap is below the cost", () => {
   // Only reads of the volumes: no build, and no start of a container.
   const made = readFileSync(calls, "utf8").trim().split("\n")
   expect(made.filter((call) => !call.startsWith("volume inspect"))).toEqual([])
+})
+
+it("stops when the repository on the host is from other records", () => {
+  const kept = `${remote}.kept`
+  renameSync(remote, kept)
+  execFileSync("git", ["init", "-q", "--bare", remote])
+  const { status, stderr } = ingest([NAME])
+  expect(status).toBe(1)
+  expect(stderr).toContain("is from other records")
+  rmSync(remote, { recursive: true })
+  renameSync(kept, remote)
 })
 
 it("serves the published commit of a mirror that has it, and else the commit of the receipts", () => {

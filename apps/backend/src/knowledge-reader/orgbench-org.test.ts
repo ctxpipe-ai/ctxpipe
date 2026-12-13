@@ -415,7 +415,7 @@ describe("the stages after mine", () => {
       join(bin, "docker"),
       `#!/bin/sh
 echo "$*" >>"${home}/docker-calls"
-[ "$2" != build ]
+[ "$2" != build ] && [ "$2" != inspect ]
 `,
     )
     chmodSync(join(bin, "docker"), 0o755)
@@ -432,8 +432,9 @@ echo "$*" >>"${home}/docker-calls"
     expect(
       readFileSync(join(home, "docker-calls"), "utf8").trim().split("\n"),
     ).toEqual([
+      "image inspect an-image",
       "buildx create --name orgbench --driver docker-container",
-      "buildx build --builder orgbench --load -f apps/codesearch/Dockerfile -t an-image .",
+      "buildx build --builder orgbench --load -f apps/codesearch/Dockerfile -t an-image -",
       "buildx rm orgbench",
     ])
   })
@@ -445,7 +446,7 @@ echo "$*" >>"${home}/docker-calls"
       join(bin, "docker"),
       `#!/bin/sh
 [ "$2" = build ] && echo "$*" && tar -t
-exit 0
+[ "$2" != inspect ]
 `,
     )
     chmodSync(join(bin, "docker"), 0o755)
@@ -459,7 +460,7 @@ exit 0
         maxBuffer: 64e6,
       },
     ).split("\n")
-    expect(out[0]).toMatch(/-t an-image -$/)
+    expect(out.some((line) => line.endsWith("-t an-image -"))).toBe(true)
     expect(out).toContain("apps/codesearch/Dockerfile")
   })
 

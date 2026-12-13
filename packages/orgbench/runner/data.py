@@ -39,8 +39,8 @@ BENCH = Path(__file__).resolve().parent
 MANIFEST = BENCH.parent / "data" / "manifest.json"
 CACHE = Path.home() / ".cache" / "ctxpipe-bench"
 TWINS = tuple(json.loads((BENCH / "arms.json").read_text())["twins"])
-# The suffix of the archive with the pages of a twin that ctxpipe wrote.
-KNOWLEDGE = "-knowledge"
+# The archive with the pages that ctxpipe wrote: only the twin zulip-v2 has them.
+KNOWLEDGE = "zulip-v2-knowledge"
 
 
 def canary_line(guid):
@@ -49,10 +49,10 @@ def canary_line(guid):
 
 def targets(name):
     """The files and folders of an archive, each below CACHE: the places that the runner reads."""
-    twin = json.loads((BENCH / "arms.json").read_text())["twins"][name.removesuffix(KNOWLEDGE)]
+    twin = json.loads((BENCH / "arms.json").read_text())["twins"]["zulip-v2" if name == KNOWLEDGE else name]
     context = twin["context"]
     tree = CORPUS / "trees" / f"{context['repo'].replace('/', '__')}@{context['sha']}"
-    if name.endswith(KNOWLEDGE):
+    if name == KNOWLEDGE:
         return [tree / "knowledge"], [tree / "knowledge"]
     places = [tree]
     if twin.get("store"):
@@ -109,7 +109,7 @@ def pack(out, tag, twins, manifest_file):
             if not place.exists():
                 raise SystemExit(f"{name}: no {place}")
         archives[name] = {str(f.relative_to(CACHE)): f for place in sources for f in files_below(place)}
-        if name.endswith(KNOWLEDGE):
+        if name == KNOWLEDGE:
             continue
         folder = BENCH.parent / "tasks" / name
         for task in (p for p in folder.iterdir() if p.is_dir()):
@@ -189,7 +189,7 @@ if __name__ == "__main__":
     command.add_argument("--from", dest="source", type=Path, help="a folder that has the archives already: no download")
     command = commands.add_parser("pack", help="write the archives of twins, and their entries in data/manifest.json")
     command.add_argument("out", type=Path)
-    command.add_argument("twins", nargs="+", choices=(*TWINS, f"zulip-v2{KNOWLEDGE}"), metavar="TWIN", help=f"{', '.join(TWINS)}, zulip-v2{KNOWLEDGE}")
+    command.add_argument("twins", nargs="+", choices=(*TWINS, KNOWLEDGE), metavar="TWIN", help=", ".join((*TWINS, KNOWLEDGE)))
     command.add_argument("--tag", required=True, help="the GitHub release of the archives: never give one that has an archive of the same name, because a published archive never changes")
     for command in commands.choices.values():
         command.add_argument("--manifest", type=Path, default=MANIFEST, help="the sums of the archives (default: data/manifest.json)")
@@ -197,9 +197,8 @@ if __name__ == "__main__":
     if args.command == "pack":
         pack(args.out, args.tag, args.twins, args.manifest)
     else:
-        published = json.loads(args.manifest.read_text())["archives"]
         for twin_name in args.twins:
             fetch(twin_name, args.manifest, args.source)
             # After the tree, because the pages go into it.
-            if f"{twin_name}{KNOWLEDGE}" in published:
-                fetch(f"{twin_name}{KNOWLEDGE}", args.manifest, args.source)
+            if twin_name == "zulip-v2":
+                fetch(KNOWLEDGE, args.manifest, args.source)
