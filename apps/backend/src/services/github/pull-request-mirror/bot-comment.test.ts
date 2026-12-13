@@ -143,6 +143,43 @@ describe("the signal of a bot comment", () => {
     expect(text).toContain("(200 rows with no large change left out)")
   })
 
+  it.each([
+    ["a count in a row", "| Passed | 118 |", "| Failed | 3 |"],
+    ["a severity in a row", "| Critical | 0 |", "| High | 2 |"],
+    ["a mark before the name", "| ✅ unit | 3 s |", "| ❌ e2e | 94 s |"],
+  ])("keeps the failure when %s names it", (_, quiet, failed) => {
+    const text = mirrored(
+      [
+        "| Name | Value |",
+        "| --- | --- |",
+        failed,
+        ...Array(40).fill(quiet),
+      ].join("\n"),
+    )
+    expect(text).toContain(failed)
+    expect(text).toContain("(40 rows with no large change left out)")
+  })
+
+  it("keeps a row with a count in a failure column, and not a row with zero", () => {
+    const text = mirrored(
+      [
+        "| Suite | Passed | Failed |",
+        "| --- | --- | --- |",
+        "| api | 118 | 2 |",
+        ...Array(40).fill("| ui | 50 | 0 |"),
+      ].join("\n"),
+    )
+    expect(text).toContain("| api | 118 | 2 |")
+    expect(text).toContain("(40 rows with no large change left out)")
+  })
+
+  it("keeps a finding that uses a word of the bot help", () => {
+    const finding = "This effect will retrigger the fetch on each render."
+    expect(mirrored(`${finding}\n${"<!-- x -->".repeat(20)}`)).toContain(
+      finding,
+    )
+  })
+
   it("reads an HTML table as a table", () => {
     const row = (name: string, change: string) =>
       `<tr><td>${name}</td>\n<td>${change}</td></tr>`

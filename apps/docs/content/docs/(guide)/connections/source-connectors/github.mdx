@@ -79,6 +79,12 @@ paths, but not the diff. It records `merged` and `mergedAt`.
 - **When you unlink**, new pull requests stop. The mirrored files stay until
   you delete them.
 
+- **Bot comments** are shortened. A failed check, a large change, a finding or
+  a release note stays, and a long table of unchanged rows becomes one count.
+  ctxpipe uses the fast model tier only for a comment that is still long. Each
+  shortened comment has a link to the original on GitHub. Comments from people
+  do not change.
+
 Draft and open pull requests are not mirrored. There is no setting for this.
 
 ## Issues

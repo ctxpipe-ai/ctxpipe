@@ -1,6 +1,33 @@
 # ADR-031: GitHub pull-request scoped mirror
 
-**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29, 2026-12-13) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+
+## Revision (2026-12-13): a bot comment keeps only its signal
+
+The mirror kept each bot comment in full, and ingest embeds all of it. In one
+public org, the bundle-size tables of one bot were 177 MB of the 193 MB of all
+pull request text. Decision of the CTO (2026-12-13,
+[CTX-2134](https://linear.app/ctxpipe/issue/CTX-2134)): summarize a bot
+comment. Do not skip it, and do not cut it to its first lines.
+
+- **Deterministic pass first:** it works on the structure of a comment, not on
+  the name of the bot. It keeps failures, large changes, findings and
+  releases. The other table rows become one count, and hidden markup and bot
+  help go. It calls no model, because a model that reads all of this text costs
+  more than its embedding.
+- **A model for the rest:** a comment that is still longer than 4,000 bytes
+  gets a summary of the fast model tier, from at most 16,000 bytes of input.
+  With no model, or when the call fails, the result of the first pass stays in
+  full. The model never stops the mirror.
+- **The mirror file is the cache:** `botSummaries` in the front matter holds
+  the hash of each summarized comment, and the body holds the summary. The next
+  sync reuses it when the hash is the same. There is no table for it. Each
+  Workspace has its own mirror, so two Workspaces that link one repository
+  each make the summary one time.
+- **The original:** each shorter comment ends with a link to the comment on
+  GitHub. The text of a person never changes.
+- **Earlier mirrors:** a file gets the new form at the next sync of its pull
+  request. There is no backfill.
 
 ## Revision (2026-11-29): a repository rename moves the mirrors
 

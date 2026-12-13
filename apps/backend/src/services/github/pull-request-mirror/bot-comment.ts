@@ -19,9 +19,12 @@ const BOILERPLATE_TITLE =
 
 /** A line that tells the reader how to use the bot. */
 const BOILERPLATE_LINE =
-  /\b(?:click here|not sure what this means|learn more|learn how to get started|last reviewed commit|re-?trigger|my source is open|i'm built with|custom instructions)\b|^latest commit:|^compressed-size-action$|🤖 @|^\s*--\s*$/i
+  /^\W*(?:click here|learn more|latest commit:|compressed-size-action$)|\b(?:not sure what this means|learn how to get started|last reviewed commit|my source is open|i'm built with|copilot custom instructions)\b|🤖 @|^\s*--\s*$/i
 
-/** A word or a mark of a failure, a warning or a risk. */
+/** A mark of a failure, a warning or a risk. */
+const ALERT_MARK = /❌|⚠|🔴|🚨|💔|⛔|:x:|:warning:|:rotating_light:/
+
+/** A mark or a word of a failure, a warning or a risk. */
 export const ALERT =
   /❌|⚠|🔴|🚨|💔|⛔|:x:|:warning:|:rotating_light:|\b(?:fail(?:ed|ing|ures?|s)?|errors?|critical|high|severe|vulnerab\w*|timed out|missing|exceed\w*|over budget|regress\w*)\b/i
 
@@ -70,9 +73,10 @@ export function keepWithin<T extends { text: string; rank: number }>(
 }
 
 /**
- * The rows of a table that carry signal. A row stays when a cell after the
- * name has words or an alert, or when its change is large: 10 kB, or 5% (of
- * at least 1 kB when the row has a size). The largest changes stay first
+ * The rows of a table that carry signal. A row stays when it has an alert (in
+ * a cell, or as the name or the column of a count that is not zero), when a
+ * cell after the name has words, or when its change is large: 10 kB, or 5%
+ * (of at least 1 kB when the row has a size). The largest changes stay first
  * when the rows do not fit.
  */
 function reduceTable(
@@ -87,14 +91,28 @@ function reduceTable(
       .split("|")
       .map((cell) => cell.trim())
   const head = /^[\s|:-]+$/.test(lines[1] ?? "") ? 2 : 0
+  const titles = head ? cellsOf(lines[0] ?? "") : []
   const rows = lines.slice(head).map((line) => {
-    const all = cellsOf(line)
+    const all = cellsOf(line).map((cell) =>
+      cell.replace(/\b0 (?:fail\w*|errors?|critical|high|vulnerab\w*)/gi, "0"),
+    )
     // The name is the first cell with words: a status mark can come before it.
     const at = all.findIndex((cell) => !QUIET_CELL.test(cell))
     const name = all[at] ?? ""
     const cells = all.filter((_, index) => index !== at)
     const { bytes, percent } = changeOf(cells)
-    const alert = cells.some((cell) => ALERT.test(cell))
+    // A path can hold an alert word, for example `error-page.js`.
+    const words = name.replace(/\S*[\uE000/._-]\S*/g, "")
+    const alert =
+      ALERT_MARK.test(name) ||
+      cells.some((cell) => ALERT.test(cell)) ||
+      (ALERT.test(words) && cells.some((cell) => /[1-9]/.test(cell))) ||
+      // A coverage report has a column of the missing lines of each file.
+      all.some(
+        (cell, index) =>
+          /[1-9]/.test(cell) &&
+          ALERT.test(titles[index]?.replace(/missing/i, "") ?? ""),
+      )
     const signal =
       alert ||
       bytes >= 10_000 ||
