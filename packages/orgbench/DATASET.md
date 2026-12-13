@@ -4,7 +4,7 @@ This card answers the questions of [Datasheets for Datasets](https://arxiv.org/a
 
 | | |
 | --- | --- |
-| Releases | [`orgbench-data-v1`](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/orgbench-data-v1): Flink, GitLab and Zulip. [`orgbench-data-v2`](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/orgbench-data-v2): pytest-dev and OpenMRS. |
+| Releases | [`orgbench-data-v1`](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/orgbench-data-v1): Flink, GitLab and Zulip. [`orgbench-data-v2`](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/orgbench-data-v2): pytest-dev and OpenMRS, and the ctxpipe pages of Zulip. |
 | Sums | [`data/manifest.json`](data/manifest.json) (release, size and SHA-256 of each archive) |
 | Canary | The GUID `canary` in `data/manifest.json` |
 
@@ -13,6 +13,7 @@ This card answers the questions of [Datasheets for Datasets](https://arxiv.org/a
 | `orgbench-flink-v1.tar.gz` | The vendor-JSON store and the context tree of Apache Flink, and its refs map |
 | `orgbench-gitlab-v1.tar.gz` | The vendor-JSON store and the context tree of GitLab |
 | `orgbench-zulip-v2.tar.gz` | The context tree of Zulip |
+| `orgbench-zulip-v2-knowledge.tar.gz` | 36 pages that ctxpipe wrote about the Zulip repositories. `orgbench fetch zulip-v2` puts them into the context tree. |
 | `orgbench-tasks.tar.gz` | The dev and holdout tasks of these three twins. A clone has them in [`tasks/`](tasks/). |
 | `orgbench-pytest-dev-v1.tar.gz` | The vendor-JSON store, the context tree and the tasks of pytest-dev |
 | `orgbench-openmrs-v1.tar.gz` | The vendor-JSON store, the context tree and the tasks of OpenMRS |
@@ -34,7 +35,7 @@ We made OrgBench to measure if a context tool helps a coding agent with question
 | `openmrs-v1` | 2026-09-01 | 2,283 Jira issues, 1,196 wiki pages, 3,097 GitHub issues and pull requests | 8 / 0 |
 
 - **The store** holds the JSON of each vendor API: GitHub, Jira, Confluence and the mailing list archive. The arm `tools` reads it. Zulip has no store: we kept only the Markdown.
-- **The context tree** holds the same records as Markdown, without the pull requests that were open at T (see [Known limits](#known-limits)). The arms `b1plus` and `oracle` read it, and it is the repository that ctxpipe ingests for the arm `ctx`.
+- **The context tree** holds the same records as Markdown, without the pull requests that were open at T (see [Known limits](#known-limits)). The arms `b1plus` and `oracle` read it, and ctxpipe ingests it for the arm `ctx` ([how](README.md#run-the-arm-ctx)).
 - **The refs map** (Flink) gives the context path of each record of the store.
 - **Code is not in the archives.** The [plans](plans/) name each repository with its commit.
 - **GitLab is translated.** Its issues and epics have the shape of Jira, its handbook pages the shape of Confluence, and its merge requests the shape of GitHub pull requests.
@@ -87,7 +88,7 @@ To ask for the removal of a record, [open an issue](https://github.com/ctxpipe-a
 
 ## Maintenance
 
-ctxpipe maintains the data. A release never changes: a correction makes a new tag and a new entry in `data/manifest.json`. The tasks get older as models train on newer text, so a new set will have a later T.
+ctxpipe maintains the data. A published archive never changes: a correction makes a new tag and a new entry in `data/manifest.json`. The tasks get older as models train on newer text, so a new set will have a later T.
 
 Report a broken task with the form [OrgBench: broken task](https://github.com/ctxpipe-ai/ctxpipe/issues/new?template=orgbench-broken-task.yml).
 

@@ -63,6 +63,20 @@ twin_value() {
   node -p "const t = require('$runner/arms.json').twins['$1'] ?? require('$HOME/.cache/ctxpipe-bench/orgs/$1/twin.json'); $2"
 }
 
+# The commit of the context repo that the stack serves for the twin $1. The
+# mirror that `orgbench ingest` makes from the published data has only the
+# commit `publicSha`. Each other mirror has the commit `workspaceSha`.
+twin_sha() {
+  local source public
+  source="$(twin_value "$1" t.context.repo)"
+  public="$(twin_value "$1" "t.context.publicSha || ''")"
+  if [ -n "$public" ] && git -C "$state/git/${source##*/}.git" cat-file -e "$public^{commit}" 2>/dev/null; then
+    echo "$public"
+  else
+    twin_value "$1" t.workspaceSha
+  fi
+}
+
 # The key files of a host with no keychain.
 key_files="$HOME/.config/orgbench"
 keychain() {
@@ -248,7 +262,7 @@ hydrate_spent() {
 # or `TWIN@PLANE` for the plane of a build), the context repo and SHA of the
 # twin $2, and the volumes.
 hydrate_target() {
-  echo "$1 $(twin_value "$2" t.context.repo) $(twin_value "$2" t.workspaceSha) $(hydrate_volumes)"
+  echo "$1 $(twin_value "$2" t.context.repo) $(twin_sha "$2") $(hydrate_volumes)"
 }
 
 # What the stack holds of the twin $1 for the projection of this checkout:
@@ -266,7 +280,7 @@ ingested() {
     echo all
   else
     # A new volume holds nothing of the earlier attempts.
-    hydrate_spent "$label $(twin_value "$twin" t.context.repo) $(twin_value "$twin" t.workspaceSha) $(volume postgres)"
+    hydrate_spent "$label $(twin_value "$twin" t.context.repo) $(twin_sha "$twin") $(volume postgres)"
   fi
 }
 
@@ -278,7 +292,7 @@ hydrate() {
   local key="$1" label="$2" twin="$3" checkout="$4" database="$5" ch="$6"
   local source sha org workspace name target cap out
   source="$(twin_value "$twin" t.context.repo)"
-  sha="$(twin_value "$twin" t.workspaceSha)"
+  sha="$(twin_sha "$twin")"
   org="$(twin_value "$twin" t.ctxOrg)"
   workspace="$(twin_value "$twin" t.ctxWorkspace)"
   name="${source##*/}.git"
@@ -476,7 +490,7 @@ up() {
   mkdir -p "$state/git" "$state/otel"
   local source sha name
   source="$(twin_value "$twin" t.context.repo)"
-  sha="$(twin_value "$twin" t.workspaceSha)"
+  sha="$(twin_sha "$twin")"
   name="${source##*/}.git"
 
   # The mirror of the context repo, read with the GitHub login of this host.
@@ -585,7 +599,7 @@ serve_twin() {
 status() {
   local twin="${1:-$default_twin}" source sha org workspace served running
   source="$(twin_value "$twin" t.context.repo)"
-  sha="$(twin_value "$twin" t.workspaceSha)"
+  sha="$(twin_sha "$twin")"
   org="$(twin_value "$twin" t.ctxOrg)"
   workspace="$(twin_value "$twin" t.ctxWorkspace)"
   local fix="run: apps/backend/evals/bench/stack.sh up $twin"

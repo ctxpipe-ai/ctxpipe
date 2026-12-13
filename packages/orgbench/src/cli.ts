@@ -14,6 +14,7 @@ import { RUNNER } from "./twin.ts"
 /** The Python command of each CLI command. */
 const COMMANDS: Record<string, string[]> = {
   fetch: ["data.py", "fetch"],
+  ingest: ["ingest.py"],
   run: ["run.py"],
   report: ["analyze.py"],
   org: ["org.py"],
@@ -39,6 +40,8 @@ if (!command) {
 
   fetch TWIN...        Download and check the data of a twin, for example flink-v1
                        ("orgbench fetch --help" lists the twins)
+  ingest TWIN [--cap-usd USD]
+                       Show the cost of the ctxpipe arm's ingest, or do it with that cap
   run --twin TWIN --out DIR [--tasks ID] [--arms tools] [--models sonnet] [--cap-usd 2]
                        Run tasks, and write runs.jsonl and the report to DIR
   report DIR           Write the report of a run folder again
