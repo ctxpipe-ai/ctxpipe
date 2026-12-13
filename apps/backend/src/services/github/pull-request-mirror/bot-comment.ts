@@ -7,9 +7,6 @@
  * not on the name of the bot, and it calls no model.
  */
 
-/** The largest size of the kept table rows of one comment. */
-const TABLE_BYTES = 2_000
-
 /**
  * A titled block (a heading or a `<details>`) that bots add to each comment:
  * help, configuration, the list of the read files, a poem.
@@ -32,7 +29,7 @@ export const ALERT = new RegExp(
 
 /** What a table cell with no signal holds: numbers, units, and "it passed". */
 const QUIET_CELL =
-  /^(?:[\s\d.,:%+\-−±<>()/~*_ø→✅✔🟢🎉🏆👏🔍ℹ️\u{1F000}-\u{1FAFF}\u{FE0F}]|\b(?:[kmg]?i?b|bytes?|m?s|µs|ns|min|removed|new file|unchanged|no change|pass(?:ed|ing)?|success(?:ful)?|ok|n\/a|none)\b)*$/iu
+  /^(?:[\s\d.,:%+\-−±<>()/~*_ø→✅✔🟢🎉🏆👏🔍ℹ\u{1F000}-\u{1FAFF}]|\b(?:[kmg]?i?b|bytes?|m?s|µs|ns|min|removed|new file|unchanged|no change|pass(?:ed|ing)?|success(?:ful)?|ok|n\/a|none)\b)*$/iu
 
 /** The first number of a cell with its unit, in bytes when it is a size. */
 function amountOf(cell = ""): number {
@@ -85,6 +82,8 @@ type Table = { head: string[]; rows: Row[] }
 function readTable(lines: string[], withCode: (text: string) => string): Table {
   const cellsOf = (line: string) =>
     line
+      // The mark that shows a character as an emoji.
+      .replaceAll("\uFE0F", "")
       .replace(/^\s*\|/, "")
       .replace(/\|\s*$/, "")
       .split("|")
@@ -235,13 +234,14 @@ export function reduceBotComment(body: string): string {
     while (isRow(lines[at + 1])) table.push(lines[++at] ?? "")
     out.push(readTable(table, withCode))
   }
-  // One budget for all tables, so that an alert of the last one has a place.
+  // One budget of 2,000 bytes for all tables, so that an alert of the last one
+  // has a place.
   const kept = new Set(
     keepWithin(
       out.flatMap((part) =>
         typeof part === "string" ? [] : part.rows.filter((row) => row.signal),
       ),
-      TABLE_BYTES,
+      2_000,
     ),
   )
   const reduced = withCode(

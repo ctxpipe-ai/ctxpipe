@@ -337,7 +337,7 @@ it("reads hostile markup in linear time", () => {
     " ",
   ]) {
     const start = performance.now()
-    mirrored(part.repeat(65_536 / part.length) + "x")
+    mirrored(`${part.repeat(65_536 / part.length)}x`)
     expect(performance.now() - start, part).toBeLessThan(1_000)
   }
 })

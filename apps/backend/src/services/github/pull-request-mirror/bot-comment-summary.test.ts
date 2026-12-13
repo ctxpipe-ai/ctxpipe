@@ -189,12 +189,82 @@ it("gives each of two comments of one second its own summary, also after more sy
   expect(first.content.match(/^- Summary \d$/gm)).toHaveLength(2)
 })
 
-it("summarizes the comment again when the earlier mirror cannot be read", async () => {
+it("sends nothing to the model when the earlier mirror cannot be read, as after an unlink", async () => {
   const pull = snapshot(comments.reviewSummary.body)
   await withLogger(createLogger({}), () =>
-    summarizeBotComments([pull], () => Promise.reject(new Error("no remote"))),
+    summarizeBotComments([pull], () => Promise.reject(new Error("unlinked"))),
   )
-  expect(renderGithubPullRequest(pull).content).toContain(SUMMARY)
+  expect(requests).toHaveLength(0)
+  expect(renderGithubPullRequest(pull).content).toContain(
+    "Default localStorage getter errors escape canAccessStorage",
+  )
+})
+
+it("does not ask again for a comment whose summary is not shorter", async () => {
+  modelAnswers("- A long answer.\n".repeat(1_000))
+  const first = await sync(snapshot(comments.reviewSummary.body))
+  const second = await sync(
+    snapshot(comments.reviewSummary.body),
+    new Map([[first.path, first.content]]),
+  )
+  expect(requests).toHaveLength(1)
+  expect(second.content).toBe(first.content)
+  expect(second.content).toContain(
+    "Default localStorage getter errors escape canAccessStorage",
+  )
+})
+
+it.each([400, 429])(
+  "keeps the text of a %i answer of the provider out of the logs",
+  async (status) => {
+    let calls = 0
+    server.use(
+      http.post("https://models.test/v1/chat/completions", () => {
+        calls++
+        return calls === 1
+          ? HttpResponse.json(
+              {
+                error: {
+                  message: "you sent PRIVATE-COMMENT",
+                  code: "bad_input",
+                },
+              },
+              { status },
+            )
+          : HttpResponse.json(
+              { error: { message: "you sent PRIVATE-COMMENT" } },
+              { status: 400 },
+            )
+      }),
+    )
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map(
+      (method) => vi.spyOn(console, method),
+    )
+    await sync(snapshot(comments.reviewSummary.body))
+    const logged = JSON.stringify(
+      spies.flatMap((spy) =>
+        spy.mock.calls.map((call) =>
+          call.map((part) =>
+            part instanceof Error ? `${part.message} ${part.stack}` : part,
+          ),
+        ),
+      ),
+    )
+    for (const spy of spies) spy.mockRestore()
+    expect(calls).toBeGreaterThan(0)
+    expect(logged).not.toContain("PRIVATE-COMMENT")
+  },
+)
+
+it("removes a secret of a short comment before its first line goes", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs1", format: "pem" },
+    publicKeyEncoding: { type: "pkcs1", format: "pem" },
+  })
+  const { content } = await sync(snapshot(`Click here: ${privateKey}\nDone.`))
+  expect(content).toContain("Done.")
+  expect(content).not.toContain(privateKey.split("\n")[3])
 })
 
 it("scrubs a secret before the help line that holds its start goes", async () => {

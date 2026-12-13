@@ -16,16 +16,14 @@ import {
   githubPullRequestMarkdownPath,
   storedBotSummaries,
 } from "./converter.js"
-import type { GithubPullRequestSnapshot } from "./types.js"
-
-/** A reduced comment up to this size stays as it is: a summary saves little. */
-const SUMMARY_FROM_BYTES = 4_000
+import type {
+  GithubPrComment,
+  GithubPrReview,
+  GithubPullRequestSnapshot,
+} from "./types.js"
 
 /** The most that the model reads of one comment. */
 const INPUT_BYTES = 16_000
-
-/** The time for the summaries of one page of pull requests. */
-const PAGE_MS = 120_000
 
 const INSTRUCTIONS = [
   "You summarize one comment that a bot posted on a GitHub pull request.",
@@ -63,44 +61,55 @@ const isAlert = (part: { rank: number }) => part.rank === 2
 /**
  * Shorten the bot comments of one page of pull requests (CTX-2134): the
  * deterministic pass for each one, and a model summary for one that is still
- * long. `readMirrorFiles` gives the mirror files of the last sync, by path.
- * A summary in them is used again when the comment did not change. The page
- * waits at most `PAGE_MS` on the model. With no model, after a failed call,
- * or after that time, the comment keeps its reduced text in full.
+ * longer than 4,000 bytes. `readMirrorFiles` gives the mirror files of the
+ * last sync, by path. A summary in them is used again when the comment did
+ * not change. It throws when the repository is not linked any more, and then
+ * no text goes to the model. The page waits at most two minutes on the
+ * model. Without a summary, the comment keeps its reduced text in full.
  */
 export async function summarizeBotComments(
   snapshots: readonly GithubPullRequestSnapshot[],
   readMirrorFiles: (paths: string[]) => Promise<Map<string, string>>,
 ): Promise<void> {
-  const long = snapshots.flatMap((snapshot) =>
-    [...snapshot.reviews, ...snapshot.comments].flatMap((entry) => {
-      if (entry.author.type !== "bot") return []
-      entry.shortened = reduceBotComment(entry.body)
-      if (Buffer.byteLength(entry.shortened) <= SUMMARY_FROM_BYTES) return []
+  const long: Array<{
+    snapshot: GithubPullRequestSnapshot
+    entry: GithubPrReview | GithubPrComment
+    path: string
+    hash: string
+    reduced: string
+  }> = []
+  for (const snapshot of snapshots)
+    for (const entry of [...snapshot.reviews, ...snapshot.comments]) {
+      if (entry.author.type !== "bot") continue
+      const reduced = await reduceScrubbed(entry.body)
+      entry.shortened = reduced ?? entry.body
+      if (reduced === null) continue
+      if (Buffer.byteLength(reduced) <= 4_000) continue
       const path = githubPullRequestMarkdownPath(
         snapshot.repository,
         snapshot.number,
         snapshot.id,
       )
       const hash = createHash("sha256").update(entry.body).digest("hex")
-      return [{ snapshot, entry, path, hash, reduced: entry.shortened }]
-    }),
-  )
+      long.push({ snapshot, entry, path, hash, reduced })
+    }
   if (!long.length || !modelProviderConfigured()) return
 
-  const files = await readMirrorFiles([
-    ...new Set(long.map((comment) => comment.path)),
-  ]).catch((error: unknown) => {
-    // The earlier summaries only save model calls.
-    getLogger().warn("github_bot_comment_summaries_not_read", {
+  let files: Map<string, string>
+  try {
+    files = await readMirrorFiles([
+      ...new Set(long.map((comment) => comment.path)),
+    ])
+  } catch (error) {
+    getLogger().warn("github_bot_comment_summaries_skipped", {
       error: error instanceof Error ? error.message : String(error),
     })
-    return new Map<string, string>()
-  })
+    return
+  }
   const stored = new Map(
     [...files].map(([path, content]) => [path, storedBotSummaries(content)]),
   )
-  const stopAt = Date.now() + PAGE_MS
+  const stopAt = Date.now() + 120_000
   let modelCalls = 0
   let notSummarized = 0
   await mapPool(long, 4, async ({ snapshot, entry, path, hash, reduced }) => {
@@ -108,9 +117,12 @@ export async function summarizeBotComments(
     const left = stopAt - Date.now()
     if (!summary && left > 0) {
       modelCalls++
-      summary = await summarize(entry.body, Math.min(60_000, left))
+      summary = await summarize(reduced, Math.min(60_000, left))
+      // An answer that saves nothing counts as made: the next sync does not
+      // ask again.
+      if (summary && summary.length >= reduced.length) summary = reduced
     }
-    if (!summary || summary.length >= reduced.length) {
+    if (!summary) {
       notSummarized++
       return
     }
@@ -124,15 +136,29 @@ export async function summarizeBotComments(
   })
 }
 
+/**
+ * The deterministic pass of `body` without its secrets. The scrubber reads
+ * the full text first: the pass can remove a part of a secret, and then no
+ * later scrub finds the rest (ADR-072). Null when the scrubber fails: the
+ * comment then stays as it is.
+ */
+async function reduceScrubbed(body: string): Promise<string | null> {
+  try {
+    return reduceBotComment(await scrubForModel(body))
+  } catch (error) {
+    getLogger().warn("github_bot_comment_not_scrubbed", {
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return null
+  }
+}
+
 /** The model summary of a bot comment, or undefined when the call fails. */
 async function summarize(
-  body: string,
+  text: string,
   timeoutMs: number,
 ): Promise<string | undefined> {
   try {
-    // Scrubbed before the reduction and the cut: each can remove a part of a
-    // secret, and then no rule finds the rest (ADR-072).
-    const text = reduceBotComment(await scrubForModel(body))
     const reply = await chat({
       adapter: getModel("fast", {
         effort: "low",
@@ -143,6 +169,8 @@ async function summarize(
       messages: [{ role: "user", content: modelInput(text) }],
       abortController: abortAfter(timeoutMs),
       stream: false,
+      // No log of the SDK: an error can hold the text of the answer.
+      debug: false,
     })
     return reply.text.trim()
   } catch (error) {

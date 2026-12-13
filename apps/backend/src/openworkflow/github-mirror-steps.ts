@@ -1,11 +1,20 @@
 import { withOrgIdContext } from "../auth/withAuth.js"
 import { parseEnv } from "../config/env.js"
 import { getSystemDb } from "../db/client.js"
-import { githubSourcePathOf } from "../domain/workspace-sources/github-sources.js"
+import {
+  githubSourcePathOf,
+  githubSourceRepositories,
+} from "../domain/workspace-sources/github-sources.js"
+import {
+  SOURCES_FOLDER_PREFIX,
+  SOURCES_TREE_READ,
+  splitSourcesTree,
+} from "../domain/workspace-sources/source-tree.js"
 import { stampMirrorFiles } from "../domain/workspace-sources/stamp-sources.js"
 import { readWorkspaceBlobs } from "../domain/workspace-sources/write-slice.js"
 import { resolveWorkspaceReadRevision } from "../domain/workspaces/resolve-revision.js"
 import { workspaceRootPath } from "../domain/workspaces/root-path.js"
+import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "../domain/workspaces/write-status.js"
 import { findRepositoriesByNormalizedGitUrls } from "../models/repositories.js"
 import { listWorkspaceSourceRows } from "../models/workspace-sources.js"
@@ -18,6 +27,29 @@ import {
 } from "./enqueue-repository-ingestion.js"
 import { workspaceConnectorMirror } from "./workflows/workspace-connector-mirror.js"
 
+/** Run `use` in the org, with the newest revision of the Workspace (null: none). */
+async function withWorkspaceHead<T>(
+  input: { orgId: string; workspaceId: string },
+  use: (
+    resolved: Awaited<ReturnType<typeof resolveWorkspaceReadRevision>>,
+  ) => Promise<T>,
+): Promise<T> {
+  const org = await getSystemDb().query.organizations.findFirst({
+    where: { id: { eq: input.orgId } },
+  })
+  if (!org) throw new Error("Organization not found")
+  return withOrgIdContext(org, async () =>
+    use(
+      await resolveWorkspaceReadRevision({
+        orgId: input.orgId,
+        workspaceId: input.workspaceId,
+        env: parseEnv(process.env),
+        refresh: true,
+      }),
+    ),
+  )
+}
+
 /** Revision to write, the connection that reads the repository, and the row to re-index. */
 export async function captureGithubMirrorTarget(input: {
   orgId: string
@@ -25,17 +57,7 @@ export async function captureGithubMirrorTarget(input: {
   gitUrl: string
   connectionId?: string
 }) {
-  const org = await getSystemDb().query.organizations.findFirst({
-    where: { id: { eq: input.orgId } },
-  })
-  if (!org) throw new Error("Organization not found")
-  return withOrgIdContext(org, async () => {
-    const resolved = await resolveWorkspaceReadRevision({
-      orgId: input.orgId,
-      workspaceId: input.workspaceId,
-      env: parseEnv(process.env),
-      refresh: true,
-    })
+  return withWorkspaceHead(input, async (resolved) => {
     if (!resolved) return { skipped: "no_revision" as const }
     const revision = { ...resolved.revision, access: "write-default" as const }
     const connectionId = input.connectionId ?? revision.remote.connectionId
@@ -69,32 +91,38 @@ export async function captureGithubMirrorTarget(input: {
   })
 }
 
-/** The content of the mirror files `paths` at the Workspace head, by path. */
+/**
+ * The content of the mirror files `paths` at the Workspace head, by path. It
+ * throws when the sources at that head do not have the repository `gitUrl`:
+ * after an unlink, the mirror sends no text of the repository to a model.
+ */
 export async function readGithubMirrorFiles(input: {
   orgId: string
   workspaceId: string
+  gitUrl: string
   paths: string[]
 }): Promise<Map<string, string>> {
-  const org = await getSystemDb().query.organizations.findFirst({
-    where: { id: { eq: input.orgId } },
-  })
-  if (!org) throw new Error("Organization not found")
-  return withOrgIdContext(org, async () => {
-    const resolved = await resolveWorkspaceReadRevision({
-      orgId: input.orgId,
-      workspaceId: input.workspaceId,
-      env: parseEnv(process.env),
-      refresh: true,
-    })
-    if (!resolved) return new Map()
-    const files = await listMarkdownFilesAtGitSha({
+  return withWorkspaceHead(input, async (resolved) => {
+    if (!resolved) throw new Error("The Workspace has no revision to read")
+    const tree = await listMarkdownFilesAtGitSha({
       url: resolved.revision.remote.url,
       sha: resolved.revision.sha,
       token: resolved.token,
       root: workspaceRootPath(resolved.revision),
-      readPaths: input.paths,
+      prefix: SOURCES_FOLDER_PREFIX,
+      extraFolders: SOURCES_TREE_READ.extraFolders,
+      extraFolderMaxBytes: SOURCES_TREE_READ.extraFolderMaxBytes,
+      readPaths: [...SOURCES_TREE_READ.extraPaths, ...input.paths],
     })
-    return new Map(files.map((file) => [file.path, file.content]))
+    const { sourcesFile, sourceFiles } = splitSourcesTree(tree)
+    const gitUrl = normalizeWorkspaceRepositoryUrl(input.gitUrl)
+    if (
+      !githubSourceRepositories(sourcesFile, null, sourceFiles).some(
+        (linked) => linked.gitUrl === gitUrl,
+      )
+    )
+      throw new Error("The repository is not linked to this Workspace")
+    return new Map(tree.map((file) => [file.path, file.content]))
   })
 }
 

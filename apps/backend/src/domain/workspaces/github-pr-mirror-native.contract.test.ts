@@ -17,6 +17,7 @@ import { upsertConnectionDirectory } from "../../models/connection-directory.js"
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { listOrgLinkedRepositories } from "../../models/workspaces.js"
 import { enqueueWorkspaceTipCheck } from "../../openworkflow/enqueue-workspace-tip-check.js"
+import { readGithubMirrorFiles } from "../../openworkflow/github-mirror-steps.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { githubSyncPullRequest } from "../../openworkflow/workflows/github-sync-pull-request.js"
 import { workspaceConnectorMirror } from "../../openworkflow/workflows/workspace-connector-mirror.js"
@@ -678,6 +679,20 @@ it(
           expect(second).toContain("Fixed in the last commit.")
           expect(second).toContain("- Summary 1")
           expect(summaryRequests).toHaveLength(1)
+          // After an unlink, the read stops the sync before a model call.
+          const read = (gitUrl: string) =>
+            readGithubMirrorFiles({
+              orgId: f.org.id,
+              workspaceId: f.workspaceId,
+              gitUrl,
+              paths: [pullPath(7)],
+            })
+          expect((await read(SOURCE_URL)).get(pullPath(7))).toContain(
+            "- Summary 1",
+          )
+          await expect(
+            read("https://github.com/fixture/unlinked-app"),
+          ).rejects.toThrow("not linked to this Workspace")
         } finally {
           for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
             .data) {
