@@ -11,7 +11,7 @@ import { expect, it } from "vitest"
 const BENCH = new URL("../runner/", import.meta.url).pathname
 
 it("carries a request and its answer between a Unix socket and the backend, and closes a connection with no backend", () => {
-  const script = `import http.server, socket, sys, tempfile, threading
+  const script = `import contextlib, http.server, socket, sys, tempfile, threading
 sys.path.insert(0, sys.argv[1])
 import host_relay
 
@@ -30,10 +30,12 @@ def ask(port):
         client = socket.socket(socket.AF_UNIX)
         client.settimeout(10)
         client.connect(folder + "/s")
-        client.sendall(b"POST /mcp HTTP/1.0\\r\\ncontent-length: 4\\r\\n\\r\\nping")
         answer = b""
-        while data := client.recv(65536):
-            answer += data
+        # A close before the relay reads the request resets the connection: the proxy handles it as an end with no answer.
+        with contextlib.suppress(ConnectionError):
+            client.sendall(b"POST /mcp HTTP/1.0\\r\\ncontent-length: 4\\r\\n\\r\\nping")
+            while data := client.recv(65536):
+                answer += data
         relay.shutdown()
         return answer
 
