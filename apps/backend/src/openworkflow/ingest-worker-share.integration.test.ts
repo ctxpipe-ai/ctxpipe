@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto"
 
 import { sql } from "drizzle-orm"
-import type { BackendPostgres } from "openworkflow/postgres"
-import { afterAll, beforeAll, expect, it, vi } from "vitest"
+import { BackendPostgres } from "openworkflow/postgres"
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest"
 
 import { closeDb, getSystemDb, initDb } from "../db/client.js"
 import { INGESTION_SHARD_WORKFLOW_NAME } from "../domain/ingestion/ingestion-run.js"
+import { cancelWorkflowRunIfOpen } from "../test/open-workflow-runs.js"
+import { limitIngestShardClaims } from "./ingest-worker-share.js"
 import { startQueueDepthReports } from "./queue-depth.js"
 import { connectOpenWorkflowBackend } from "./storable-backend.js"
 
@@ -15,12 +17,15 @@ const lease = { leaseDurationMs: 30_000 }
 const backends: BackendPostgres[] = []
 
 /** One worker process: a backend and the ids of its 4 slots. */
-async function workerProcess() {
+async function workerProcess(
+  connect: (url: string) => Promise<BackendPostgres> = (url) =>
+    connectOpenWorkflowBackend(url),
+) {
   const url = process.env.DATABASE_URL
   if (!url) throw new Error("DATABASE_URL is required")
   // A worker process of 4 slots has a share of 2 shards.
   vi.stubEnv("OPENWORKFLOW_CONCURRENCY", "4")
-  const backend = await connectOpenWorkflowBackend(url)
+  const backend = await connect(url)
   vi.unstubAllEnvs()
   backends.push(backend)
   const slots = Array.from({ length: 4 }, () => randomUUID())
@@ -150,4 +155,38 @@ it("does not count a shard whose lease ended as a shard that the process runs", 
   `)
   const [next] = await worker.poll([c])
   expect(next).not.toBeNull()
+})
+
+it("ends a poll at the first claim that finds no run, and the next poll claims again", async () => {
+  // Count the claims that go to Postgres.
+  let claims = 0
+  const { backend, poll } = await workerProcess(async (url) => {
+    // Its own namespace: the other tests of this file leave runs that wait.
+    const counted = await BackendPostgres.connect(url, {
+      runMigrations: false,
+      namespaceId: randomUUID(),
+    })
+    const claim = counted.claimWorkflowRun.bind(counted)
+    counted.claimWorkflowRun = (params) => {
+      claims += 1
+      return claim(params)
+    }
+    limitIngestShardClaims(counted)
+    return counted
+  })
+
+  expect(await poll()).toEqual([null, null, null, null])
+  expect(claims).toBe(1)
+
+  // A run that comes after an empty poll starts at the next poll.
+  claims = 0
+  const sync = await queue(backend, "connector-content-sync", 0)
+  onTestFinished(() => cancelWorkflowRunIfOpen(backend, sync))
+  expect((await poll()).map((run) => run?.id ?? null)).toEqual([
+    sync,
+    null,
+    null,
+    null,
+  ])
+  expect(claims).toBe(2)
 })
