@@ -96,18 +96,18 @@ def estimate(drafts):
     return {"tasks": kept, "tasksUsd": round(drafts * 0.10 + tasks * 3 * 0.10, 2), "runUsd": run_usd(kept)}
 
 
-def ingest_left(root):
-    """The expected spend of the ingest that this host still needs for the records of the last freeze.
+def ingest_left(twin, context):
+    """The expected spend of the ingest that this host still needs for the records of a twin (`context`, its context tree).
 
     The embeddings cost by the size of the text, not by the count of the
     records: one bot can post a long table on each pull request. Two orgs cost
     $0.04 and $0.05 for each MB.
     """
     # An attempt that the cap stopped leaves what it ingested.
-    paid = stack({}, "ingested", root.name)
+    paid = stack({}, "ingested", twin)
     if paid == "all":
         return 0.0
-    size = sum(path.stat().st_size for path in (root / "context").rglob("*.md"))
+    size = sum(path.stat().st_size for path in context.rglob("*.md"))
     return max(0.0, round(size * 0.05 / 1e6 - float(paid), 2))
 
 
@@ -448,7 +448,7 @@ def mine_stage(args):
     say(f"{counts['events']} issues and pull requests of people after T{' (GitHub and Jira)' if atlassian['jira'] else ''}; {counts['withLink']} link a record from before T; {counts['candidates']} have a decision trail.")
     if counts["older"]:
         say(f"{counts['older']} link only records that the store does not hold: from before {org['since']}, or open at T. An earlier start (assess --since) can give more trails.")
-    say(f"{drafts} drafts give about {e['tasks']} tasks. Expected: ${e['tasksUsd']:.2f} to make the tasks, ${ingest_left(root):.2f} to ingest, ${e['runUsd']:.2f} to run.")
+    say(f"{drafts} drafts give about {e['tasks']} tasks. Expected: ${e['tasksUsd']:.2f} to make the tasks, ${ingest_left(root.name, root / 'context'):.2f} to ingest, ${e['runUsd']:.2f} to run.")
     if not counts["candidates"]:
         say("No decision trail: take more repositories, an earlier T (--t) or an earlier start (--since).")
         return 1
@@ -561,7 +561,7 @@ def tasks_stage(args):
     say(f"\n{kept} of {len(delta)} tasks stay: the gold records beat the code alone by {HEADROOM} or more. Spent ${start - left + spent(root / 'runs' / 'headroom') - before:.2f}.")
     if not kept:
         return 1
-    say(f"Expected for the rest: ${ingest_left(root) + run_usd(kept):.2f}. Next: orgbench org dry-run")
+    say(f"Expected for the rest: ${ingest_left(root.name, root / 'context') + run_usd(kept):.2f}. Next: orgbench org dry-run")
     return 0
 
 
@@ -577,8 +577,8 @@ def stack(env, *command):
     return (done.stdout.strip().splitlines() or [""])[-1]
 
 
-def build_codesearch(image):
-    """Build the code index image in a builder of its own.
+def build_codesearch(image, commit=None):
+    """Build the code index image of this checkout, or of a commit of it, in a builder of its own.
 
     The builder of the Docker daemon can finish an image and never end the
     build (CTX-1467). Then each later build on the same base images waits too.
@@ -589,27 +589,38 @@ def build_codesearch(image):
     # The builder exists already when an earlier build was killed.
     subprocess.run(["docker", "buildx", "create", "--name", builder, "--driver", "docker-container"], capture_output=True, check=False)
     try:
-        if subprocess.run(["docker", "buildx", "build", "--builder", builder, "--load", "-f", "apps/codesearch/Dockerfile", "-t", image, "."], cwd=REPO, check=False).returncode != 0:
+        # The files of a commit go to the build as a tar stream.
+        source = subprocess.Popen(["git", "-C", str(REPO), "archive", commit], stdout=subprocess.PIPE) if commit else None
+        if subprocess.run(["docker", "buildx", "build", "--builder", builder, "--load", "-f", "apps/codesearch/Dockerfile", "-t", image, "-" if source else "."], cwd=REPO, stdin=source and source.stdout, check=False).returncode != 0:
             raise SystemExit("the build of the code index image failed: read its last lines, and run the stage again")
     finally:
         subprocess.run(["docker", "buildx", "rm", builder], capture_output=True, check=False)
 
 
-def main_batch(root, trials, cap_usd, *more):
-    """The arms of the main batch on the bench stack, with the backend of this checkout. The cap is over the ingest and the runs. Returns the spend of the ingest."""
-    # The orgs share the stores and the port of the backend. The system frees the lock when this process ends.
+def stack_lock():
+    """The lock of the bench stack: the orgs share the stores and the port of the backend. The system frees it when this process ends."""
     STACK_STATE.mkdir(parents=True, exist_ok=True)
     lock = (STACK_STATE / "org.lock").open("w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        raise SystemExit("another `dry-run` or `run` is in progress on this host, and one org runs at a time: wait until it ends") from None
+        raise SystemExit("another `dry-run`, `run` or `ingest` is in progress on this host, and one org runs at a time: wait until it ends") from None
+    return lock
+
+
+def has_image(image):
+    return subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode == 0
+
+
+def main_batch(root, trials, cap_usd, *more):
+    """The arms of the main batch on the bench stack, with the backend of this checkout. The cap is over the ingest and the runs. Returns the spend of the ingest."""
+    lock = stack_lock()  # noqa: F841 (held until this call ends)
     # A margin for the ingest, and then a run starts only when $1 of the cap is free.
-    if (left := ingest_left(root)) and cap_usd < (needed := left * 1.2 + 1.5):
+    if (left := ingest_left(root.name, root / "context")) and cap_usd < (needed := left * 1.2 + 1.5):
         raise SystemExit(f"the cap is too small, and this call spent nothing: the ingest of the records needs about ${left:.2f} before the runs start. Ask the user for a cap of ${needed:.2f}.")
     env = {"MODEL_PROVIDER_API_KEY": model_env()["OPENROUTER_API_KEY"]}
     twin = load(root, "twin.json", "freeze")
-    if subprocess.run(["docker", "image", "inspect", twin["codesearchImage"]], capture_output=True, check=False).returncode != 0:
+    if not has_image(twin["codesearchImage"]):
         say("Build the code index image (some minutes) …")
         build_codesearch(twin["codesearchImage"])
     token = {"ORGBENCH_GITHUB_TOKEN": gh_token()} if load(root, "org.json", "assess")["private"] else {}

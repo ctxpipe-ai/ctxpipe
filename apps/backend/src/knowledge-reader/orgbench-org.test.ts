@@ -438,6 +438,31 @@ echo "$*" >>"${home}/docker-calls"
     ])
   })
 
+  it("builds the code index image of a commit from the files of that commit", () => {
+    const bin = join(home, "commit-bin")
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/bin/sh
+[ "$2" = build ] && echo "$*" && tar -t
+exit 0
+`,
+    )
+    chmodSync(join(bin, "docker"), 0o755)
+    const out = execFileSync(
+      "python3",
+      ["-c", 'import org\norg.build_codesearch("an-image", "HEAD")'],
+      {
+        cwd: RUNNER,
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: home },
+        encoding: "utf8",
+        maxBuffer: 64e6,
+      },
+    ).split("\n")
+    expect(out[0]).toMatch(/-t an-image -$/)
+    expect(out).toContain("apps/codesearch/Dockerfile")
+  })
+
   it("runs no task of an earlier store after a new freeze", () => {
     writeFileSync(join(root, "runs/main/dry-run.json"), "{}")
     org("freeze", "--org", "acme", "--confirmed")

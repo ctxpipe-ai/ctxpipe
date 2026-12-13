@@ -42,6 +42,13 @@
       "files": 13006,
       "bytes": 65468341,
       "sha256": "cae216d6528f65f397e8546e0deaf6f676ed93f56b468754d6f5519b159e0335"
+    },
+    "zulip-v2-knowledge": {
+      "tag": "orgbench-data-v2",
+      "file": "orgbench-zulip-v2-knowledge.tar.gz",
+      "files": 36,
+      "bytes": 9636,
+      "sha256": "4f4867393f8e8272c8b00252cee20fa571537afbfd0acf8a2bc9b7dce11cc815"
     }
   }
 }
