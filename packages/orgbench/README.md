@@ -148,7 +148,7 @@ You need all that [Run it](#run-it) names, and also [Bun](https://bun.sh), [Rust
 
    The estimate is $0.05 for each MB of text. Our own ingests cost between $0.04 and $0.05 for each MB.
 
-4. Run a task with the ctxpipe of your clone. The model keys are those of [Run it](#run-it):
+4. Run a task with the ctxpipe of your clone. It needs the model keys of [Run it](#run-it) and the `MODEL_PROVIDER_API_KEY` of step 3:
 
    ```sh
    export CTXPIPE_API_KEY="$(apps/backend/evals/bench/stack.sh key flink-v1)"
