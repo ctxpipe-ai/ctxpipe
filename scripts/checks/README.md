@@ -420,6 +420,7 @@ The critics job removes each URL and each credential-like string from the stderr
 **The gated verdict** (`gatedVerdict` in `gate.mjs`). Each selected check needs one accepted result:
 
 - A hit of the `ci` class is accepted. A hit of the `agent` class is accepted when `acceptAgentResults` is true.
+- The LLM job takes the selection answer that an agent host stored for the same prompt only when `acceptAgentResults` of the base revision is true. Else it gives `--no-stored-answers`, and the stage asks the model.
 - The selector does not accept a quarantined key, or an agent entry of a quarantined writer (see Result store). It says so in a cache note.
 - A hit of the `pr` class (the PR store) is accepted when `acceptPrResults` is true.
 - A hit of the `carry` class is accepted. The plan makes it only from a pass whose own class is accepted (see Main-delta carry).

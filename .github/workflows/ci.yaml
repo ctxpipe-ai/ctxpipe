@@ -2402,13 +2402,17 @@ jobs:
           echo "the selector did not finish in 3 minutes" > "$out/llm-cause.txt"
           trace=()
           [ ! -f "$RUNNER_TEMP/selection/trace.json.gz" ] || trace=(--trace "$RUNNER_TEMP/selection/trace.json.gz")
+          # The stage takes the answer that an agent host stored for the same prompt only when
+          # the pin of the base revision accepts agent results; else it asks the model.
+          stored=()
+          jq -e '.acceptAgentResults == true' "$RUNNER_TEMP/gate/.github/merge-gate.json" > /dev/null || stored=(--no-stored-answers)
           if [ -f "$RUNNER_TEMP/selection/head-lookup.json" ]; then
             (
               echo "the selection of main's delta did not finish in 170 seconds" > "$out/main-delta-cause.txt"
               code=0
               timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^2 --k 3 \
                 --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
-                --include-stochastic --llm-provider openrouter \
+                --include-stochastic --llm-provider openrouter "${stored[@]}" \
                 --dry-run --json > "$RUNNER_TEMP/main-delta-raw.json" || code=$?
               [ "$code" != 124 ] || exit 1
               if [ "$code" -gt 1 ]; then
@@ -2426,7 +2430,7 @@ jobs:
           code=0
           timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
             --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
-            --include-stochastic --llm-provider openrouter \
+            --include-stochastic --llm-provider openrouter "${stored[@]}" \
             --dry-run --json > "$RUNNER_TEMP/raw.json" 2> "$RUNNER_TEMP/llm.err" || code=$?
           redact < "$RUNNER_TEMP/llm.err" >&2
           if [ "$code" = 124 ]; then
