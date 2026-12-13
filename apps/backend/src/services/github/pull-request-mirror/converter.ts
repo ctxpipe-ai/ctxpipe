@@ -1,14 +1,18 @@
 import { parse as parseYaml, stringify } from "yaml"
 
+import { splitFrontmatter } from "../../../domain/codeIngestion/connectorFrontmatter.js"
 import {
   actorLine,
   type GithubActor,
   type GithubMirrorFile,
   splitRepository,
 } from "../github-mirror.js"
+import { reduceBotComment } from "./bot-comment.js"
 import type {
+  GithubPrComment,
   GithubPrFileChange,
   GithubPrRequiredCheck,
+  GithubPrReview,
   GithubPullRequestSnapshot,
 } from "./types.js"
 import { GITHUB_PR_FILE_STATUSES } from "./types.js"
@@ -31,6 +35,28 @@ function frontmatter(metadata: Record<string, unknown>): string {
 function heading(title: string): string {
   const trimmed = title.trim() || "Untitled pull request"
   return `# ${trimmed}`
+}
+
+/**
+ * The text of a review or a comment. A bot comment is reduced to its signal
+ * (CTX-2134), with a link to the original. The text of a person never
+ * changes.
+ */
+function entryText(entry: GithubPrReview | GithubPrComment): string {
+  if (entry.author.type !== "bot") return entry.body
+  const shortened = entry.shortened ?? reduceBotComment(entry.body)
+  const text = `${shortened}\n\n[Original comment](${entry.url})`
+  return text.length < entry.body.length ? text : entry.body
+}
+
+/** The model summaries that a mirror file holds, by the hash of the comment. */
+export function storedBotSummaries(content: string): Record<string, string> {
+  const stored = splitFrontmatter(content)?.data.botSummaries
+  return Object.fromEntries(
+    Object.entries(asRecord(stored) ?? {}).flatMap(([hash, text]) =>
+      typeof text === "string" ? [[hash, text]] : [],
+    ),
+  )
 }
 
 export function renderGithubPullRequest(
@@ -60,6 +86,7 @@ export function renderGithubPullRequest(
       mergedAt: snapshot.mergedAt,
       files: snapshot.files,
       requiredChecks: snapshot.requiredChecks,
+      ...(snapshot.botSummaries ? { botSummaries: snapshot.botSummaries } : {}),
     }),
     heading(snapshot.title),
     snapshot.body.trim() || "_No description._",
@@ -70,7 +97,7 @@ export function renderGithubPullRequest(
       "## Reviews",
       ...snapshot.reviews.map((review) => {
         const when = review.submittedAt ?? "unknown time"
-        const body = review.body.trim() || "_No review body._"
+        const body = entryText(review).trim() || "_No review body._"
         return `### ${actorLine(review.author)} — ${review.state}\n\n${when}\n\n${body}`
       }),
     )
@@ -84,7 +111,7 @@ export function renderGithubPullRequest(
           comment.path != null
             ? `\n\n\`${comment.path}${comment.line != null ? `:${comment.line}` : ""}\``
             : ""
-        return `### ${comment.createdAt} · ${actorLine(comment.author)}${loc}\n\n${comment.body}`
+        return `### ${comment.createdAt} · ${actorLine(comment.author)}${loc}\n\n${entryText(comment)}`
       }),
     )
   }

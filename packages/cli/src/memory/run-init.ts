@@ -16,10 +16,7 @@ import {
   validateCaptureScript,
 } from "./capture-runner.js"
 import { planClaudeInstructionFiles } from "./claude-instruction-files.js"
-import {
-  buildMemoryHookOperations,
-  codexHookApprovalOperations,
-} from "./hooks.js"
+import { buildMemoryHookOperations, hookApprovalOperations } from "./hooks.js"
 import { planHostMemory } from "./host-memory.js"
 import { buildLegacyRecordMove, describeRecordMove } from "./records.js"
 import { buildMemoryUpgradeOperations } from "./upgrade.js"
@@ -169,7 +166,7 @@ export function planMemoryKit({
         ]
       : []),
     ...hookOps,
-    ...codexHookApprovalOperations(hookOps),
+    ...hookApprovalOperations(hookOps),
   ]
 }
 

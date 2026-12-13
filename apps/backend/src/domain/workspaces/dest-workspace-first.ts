@@ -84,7 +84,10 @@ export function parseUnkeyedCollisionReply(
 async function invokeUnkeyedCollisionModel(prompt: string): Promise<string> {
   const { getModel } = await import("../../retrieval/services/modelProvider.js")
   const { decision } = await chat({
-    adapter: getModel("fast", { name: "workspace.unkeyed-collision" }),
+    adapter: getModel("fast", {
+      effort: "low",
+      name: "workspace.unkeyed-collision",
+    }),
     threadId: oneShotThreadId("workspace.unkeyed-collision"),
     messages: [{ role: "user", content: prompt }],
     outputSchema: z.object({ decision: z.enum(["merge", "new_name"]) }),

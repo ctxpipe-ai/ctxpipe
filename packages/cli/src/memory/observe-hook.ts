@@ -16,7 +16,6 @@ const { values, positionals } = parseArgs({
     host: { type: "string" },
     event: { type: "string" },
     session: { type: "string" },
-    transcript: { type: "string" },
   },
   strict: false,
   allowPositionals: true,
@@ -28,7 +27,6 @@ if (positionals.join(" ") === "memory capture judge") {
   await runMemoryCaptureJudge({
     host: text(values.host),
     session: text(values.session),
-    transcript: text(values.transcript),
   })
 } else {
   await runMemoryCaptureObserve({

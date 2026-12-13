@@ -1,0 +1,44 @@
+{
+  "task": "pytest-dev-t5-pytest-15203",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": ["pytest", "pluggy", "pytest-xdist", "pytest-asyncio"],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/14071",
+      "aliases": ["gh:pytest#14071"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/14774",
+      "aliases": ["gh:pytest#14774"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/14808",
+      "aliases": ["gh:pytest#14808"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/14811",
+      "aliases": ["gh:pytest#14811"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/pytest-dev/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/pytest-dev/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ]
+  ],
+  "claims": [
+    "The instance-method fixture deprecation began with an earlier change that deprecated `self` in class-scoped fixtures on base classes; in that review Ronny noted that class-scope fixtures should get a class, never an instance.",
+    "A later change extended that deprecation to module/package/session-scoped fixtures because the same issue exists when those are implemented as instance methods; the reviewer said they are less common, which is why they were not considered at first.",
+    "The string-typed ini option deprecation came from an issue noting that `_getini_ini` silently returns a non-str value (such as a TOML array as a list) for type \"string\", while `_getini_toml` raises TypeError.",
+    "That lax behaviour dates back to 2010 and the strict TOML side is the newer one; `addini(type=None)` normalizes to \"string\" and plugins rely on that default, so raising immediately was not an option and a deprecation path was needed.",
+    "The fixing PR emitted a PytestRemovedIn10Warning for a non-str value on a string-typed option, still returned the value for backward compatibility, and planned a TypeError in pytest 10."
+  ],
+  "reference": "The instance-method fixture deprecation started with the class-scoped fixture change (github/pulls/pytest-dev/pytest/14071--3133032245.md), where Ronny pointed out that class-scope fixtures should get a class and not an instance. It was then extended to module/package/session scopes because the same problem applies there and those cases are rarer and had been overlooked (github/pulls/pytest-dev/pytest/14774--4123146025.md). The string-ini deprecation came from an issue showing that `_getini_ini` silently returns a non-str value for a \"string\" option while `_getini_toml` raises TypeError. That laxness dates from 2010, and since `addini(type=None)` normalizes to \"string\" and plugins rely on it, a deprecation path was needed (github/issues/pytest-dev/pytest/14808.md). The fix warns with PytestRemovedIn10Warning, still returns the value, and plans a TypeError in pytest 10 (github/pulls/pytest-dev/pytest/14811--4178592542.md).",
+  "calibration": {
+    "gold": "The instance-method fixture deprecation started with the class-scoped fixture change (github/pulls/pytest-dev/pytest/14071--3133032245.md), where Ronny pointed out that class-scope fixtures should get a class and not an instance. It was then extended to module/package/session scopes because the same problem applies there and those cases are rarer and had been overlooked (github/pulls/pytest-dev/pytest/14774--4123146025.md). The string-ini deprecation came from an issue showing that `_getini_ini` silently returns a non-str value for a \"string\" option while `_getini_toml` raises TypeError. That laxness dates from 2010, and since `addini(type=None)` normalizes to \"string\" and plugins rely on it, a deprecation path was needed (github/issues/pytest-dev/pytest/14808.md). The fix warns with PytestRemovedIn10Warning, still returns the value, and plans a TypeError in pytest 10 (github/pulls/pytest-dev/pytest/14811--4178592542.md).\n\n- The instance-method fixture deprecation began with an earlier change that deprecated `self` in class-scoped fixtures on base classes; in that review Ronny noted that class-scope fixtures should get a class, never an instance.\n- A later change extended that deprecation to module/package/session-scoped fixtures because the same issue exists when those are implemented as instance methods; the reviewer said they are less common, which is why they were not considered at first.\n- The string-typed ini option deprecation came from an issue noting that `_getini_ini` silently returns a non-str value (such as a TOML array as a list) for type \"string\", while `_getini_toml` raises TypeError.\n- That lax behaviour dates back to 2010 and the strict TOML side is the newer one; `addini(type=None)` normalizes to \"string\" and plugins rely on that default, so raising immediately was not an option and a deprecation path was needed.\n- The fixing PR emitted a PytestRemovedIn10Warning for a non-str value on a string-typed option, still returned the value for backward compatibility, and planned a TypeError in pytest 10.\n\nSources: https://github.com/pytest-dev/pytest/pull/14071, https://github.com/pytest-dev/pytest/pull/14774, https://github.com/pytest-dev/pytest/issues/14808, https://github.com/pytest-dev/pytest/pull/14811",
+    "dump": "addini applies array backward because began behaviour cases change class class-scope class-scoped classes common compatibility considered dates default deprecated deprecation earlier emitted exists extended first fixing fixture fixtures getini_ini getini_toml github immediately implemented instance instance-method issue issues later laxness methods module needed never newer non-str normalizes noted noting option overlooked package planned plans plugins pointed problem pulls pytest pytest-dev pytestremovedin10warning raises raising rarer returned returns review reviewer ronny scopes session session-scoped should showing silently since started still strict string string-ini string-typed there those typeerror value warns where which while\n\nhttps://github.com/pytest-dev/pytest/pull/14071\nhttps://github.com/pytest-dev/pytest/pull/14774\nhttps://github.com/pytest-dev/pytest/issues/14808\nhttps://github.com/pytest-dev/pytest/pull/14811\nhttps://github.com/pytest-dev/pytest/pull/14807\nhttps://github.com/pytest-dev/pytest/pull/14071\nhttps://github.com/pytest-dev/pytest/pull/14923\nhttps://github.com/pytest-dev/pytest/pull/14914"
+  }
+}

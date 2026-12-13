@@ -74,7 +74,7 @@ function service(name: string): string {
   return `---\n${stringify({ kind: "Service", name })}---\n# ${name}\n\nThe ${name} service.\n`
 }
 
-/** A sole-owned file at the pinned revision, with a human section. */
+/** A sole-owned file at the pinned revision. */
 const RUNBOOK = `---\n${stringify({
   kind: "Service",
   name: "Runbook",
@@ -83,7 +83,7 @@ const RUNBOOK = `---\n${stringify({
   source_sha: "1".repeat(40),
   skill: "apis",
   bundle: "bundle-1",
-})}---\n# Runbook\n\nThe Runbook service.\n\n<!-- ctxpipe:human -->\nPage the on-call engineer first.\n<!-- /ctxpipe:human -->\n`
+})}---\n# Runbook\n\nThe Runbook service.\n\nPage the on-call engineer first.\n`
 
 function blobAtPinned(path: string): string | null {
   try {
@@ -737,37 +737,6 @@ describe("pushIngestAssemble", () => {
       semanticMerge: { ...MERGE_CHECK, resolve },
     })
   }
-
-  it("refuses a semantic merge that changes the human section and pushes nothing", async () => {
-    const tips = await shards([
-      {
-        "knowledge/services/runbook.md": RUNBOOK.replace(
-          "The Runbook service.",
-          "The Runbook service.\n\nIt pages by region.",
-        ),
-      },
-      {
-        "knowledge/services/runbook.md": RUNBOOK.replace(
-          "The Runbook service.",
-          "The Runbook service.\n\nIt keeps a log.",
-        ),
-      },
-    ])
-    const merged = assembleMerged(tips, async (conflicts) =>
-      conflicts.map((c) => ({
-        path: c.path,
-        content: (c.incoming ?? "").replace(
-          "Page the on-call engineer first.",
-          "Page nobody.",
-        ),
-      })),
-    )
-    await expect(merged).rejects.toThrow(IngestRefRefusedError)
-    await expect(merged).rejects.toThrow(
-      /knowledge\/services\/runbook\.md: human_section/,
-    )
-    expect(remoteRefs(remote).has(ASSEMBLED)).toBe(false)
-  })
 
   it("refuses a semantic merge that adds an instruction to an agent and pushes nothing", async () => {
     const tips = await shards([

@@ -1,0 +1,55 @@
+{
+  "task": "openmrs-t5-jira-o3-6430",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "openmrs-esm-patient-chart",
+    "openmrs-esm-core",
+    "openmrs-esm-patient-management"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5085",
+      "aliases": ["jira:O3-5085"]
+    },
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5929",
+      "aliases": ["jira:O3-5929"]
+    },
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5928",
+      "aliases": ["jira:O3-5928"]
+    },
+    {
+      "ref": "https://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=913113089",
+      "aliases": ["wiki:913113089"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/openmrs/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/openmrs/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\b((?:O3)-\\d+)\\b", "jira:$1"],
+    ["linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md", "jira:$1-$2"],
+    ["(?:pageId=|/spaces/(?:docs)/pages/)(\\d+)", "wiki:$1"],
+    [
+      "confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ]
+  ],
+  "claims": [
+    "The epic moves O3's shared frontend runtime, shared libraries and supported Reference Application frontend modules to React 19, and it is labeled with fix version RefApp 3.8.0 (the task text says 3.9.0, so there is a release discrepancy).",
+    "The epic says React is a Module Federation singleton, so apps cannot move independently: the fleet is rebuilt first, the production app shell is flipped last, and a tested React 18 rollback shell is retained.",
+    "The fleet-rebuild task moves dev dependencies and types to the pinned React 19 line and prepares 18.x || 19.x peers, applying only compiler, test or dependency compatibility changes, with exact candidates tested against the React 18 shell. It must not start until the tooling canaries and scaffolding canaries pass.",
+    "The inventory task records, for each package, the owning repository, owner, exact candidate version, React peer range, tooling version, commands and React 18/19 validation status. It requires refreshing the current count of 46, excludes archived donor repositories and openmrs-esm-user-dashboard-widgets, and the inventory serves as release evidence.",
+    "The Release Notes 3.8.0 ideas wiki page, attached to the epic, is the release planning page for 3.8.0 and gives a release date of 30 September 2026."
+  ],
+  "reference": "The epic (O3-5085) sets the goal of moving O3 and the supported RefApp fleet to React 19 under the RefApp 3.8.0 fix version, with a rebuild-the-fleet-first, flip-the-shell-last rollout and a React 18 rollback shell; it is attached to the Release Notes 3.8.0 wiki page (pageId 913113089), which gives a 30 September 2026 release date. O3-5929 rebuilds the supported fleet with React 19 dev dependencies and types and 18.x || 19.x peers, gated on the O3-5927 tooling canaries and O3-5930 scaffolding canaries. O3-5928 builds the pinned inventory (refresh the count of 46, exclude archived donor repos and openmrs-esm-user-dashboard-widgets) that serves as release evidence.",
+  "calibration": {
+    "gold": "The epic (O3-5085) sets the goal of moving O3 and the supported RefApp fleet to React 19 under the RefApp 3.8.0 fix version, with a rebuild-the-fleet-first, flip-the-shell-last rollout and a React 18 rollback shell; it is attached to the Release Notes 3.8.0 wiki page (pageId 913113089), which gives a 30 September 2026 release date. O3-5929 rebuilds the supported fleet with React 19 dev dependencies and types and 18.x || 19.x peers, gated on the O3-5927 tooling canaries and O3-5930 scaffolding canaries. O3-5928 builds the pinned inventory (refresh the count of 46, exclude archived donor repos and openmrs-esm-user-dashboard-widgets) that serves as release evidence.\n\n- The epic moves O3's shared frontend runtime, shared libraries and supported Reference Application frontend modules to React 19, and it is labeled with fix version RefApp 3.8.0 (the task text says 3.9.0, so there is a release discrepancy).\n- The epic says React is a Module Federation singleton, so apps cannot move independently: the fleet is rebuilt first, the production app shell is flipped last, and a tested React 18 rollback shell is retained.\n- The fleet-rebuild task moves dev dependencies and types to the pinned React 19 line and prepares 18.x || 19.x peers, applying only compiler, test or dependency compatibility changes, with exact candidates tested against the React 18 shell. It must not start until the tooling canaries and scaffolding canaries pass.\n- The inventory task records, for each package, the owning repository, owner, exact candidate version, React peer range, tooling version, commands and React 18/19 validation status. It requires refreshing the current count of 46, excludes archived donor repositories and openmrs-esm-user-dashboard-widgets, and the inventory serves as release evidence.\n- The Release Notes 3.8.0 ideas wiki page, attached to the epic, is the release planning page for 3.8.0 and gives a release date of 30 September 2026.\n\nSources: https://openmrs.atlassian.net/browse/O3-5085, https://openmrs.atlassian.net/browse/O3-5929, https://openmrs.atlassian.net/browse/O3-5928, https://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=913113089",
+    "dump": "against application applying archived attached builds canaries candidate candidates cannot changes commands compatibility compiler count current dependencies dependency discrepancy donor evidence exact exclude excludes federation first fleet fleet-rebuild flip-the-shell-last flipped frontend gated gives ideas independently inventory labeled libraries module modules moves moving notes o3-5085 o3-5927 o3-5928 o3-5929 o3-5930 openmrs-esm-user-dashboard-widgets owner owning package pageid peers pinned planning prepares production range react rebuild-the-fleet-first rebuilds rebuilt records refapp reference refresh refreshing release repos repositories repository requires retained rollback rollout runtime scaffolding september serves shared shell singleton start status supported tested there tooling types under until validation version which\n\nhttps://openmrs.atlassian.net/browse/O3-5085\nhttps://openmrs.atlassian.net/browse/O3-5929\nhttps://openmrs.atlassian.net/browse/O3-5928\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=913113089\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=26274878\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=320241665\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3408"
+  }
+}

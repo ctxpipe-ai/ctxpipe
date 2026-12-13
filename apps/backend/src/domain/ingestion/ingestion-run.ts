@@ -74,6 +74,12 @@ export const ingestionV2InputSchema = z.object({
    * it is not set, each Workspace that declares the source is a candidate.
    */
   destinations: z.array(z.string().min(1)).min(1).optional(),
+  /**
+   * A full run (the manual re-index): every skill runs on every root, also
+   * when its input did not change since the last run (CTX-2110), and also
+   * when each input of the step is done (CTX-1801).
+   */
+  fullReingest: z.boolean().optional(),
 })
 
 export type IngestionV2Input = z.infer<typeof ingestionV2InputSchema>

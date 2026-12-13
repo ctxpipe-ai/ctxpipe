@@ -7,6 +7,7 @@ This file holds repo-wide rules. In an app or package, also read that folder's `
 - **apps/codesearch**: [apps/codesearch/AGENTS.md](apps/codesearch/AGENTS.md) — Zoekt/SCIP orchestration, read-only DB, OpenAPI + Zod, and the manual Kubernetes ingest memory gate.
 - **apps/ui**: [apps/ui/AGENTS.md](apps/ui/AGENTS.md) — TanStack Start frontend, React Aria, Tailwind, Storybook, Vitest; **[React skill](.agents/skills/react/)** when building or editing components; **[product-ui skill](.agents/skills/product-ui/)** and [DESIGN.md](apps/ui/DESIGN.md) when building or restyling product screens.
 - **apps/docs**: [apps/docs/AGENTS.md](apps/docs/AGENTS.md) — Fumadocs documentation site (Next.js 15, Shiki, forced-dark, deploys to docs.ctxpipe.ai).
+- **packages/orgbench**: OrgBench, the public benchmark (Python runner, TypeScript judge); it imports no `apps/backend` source. Read [RUNNER.md](packages/orgbench/RUNNER.md). Its backend parts are in `apps/backend/evals/bench/`.
 - **packages/scip-tsrs**, **packages/scip-diff**, **packages/checkout-sandbox**: each has an `AGENTS.md`.
 - **examples/**: runnable consumer examples for ctxpipe packages (manual e2e tests against real infra). See [examples/README.md](examples/README.md).
 - **ops/observability**: [USING.md](ops/observability/USING.md) and `cost-telemetry`. The stack runs on AWS (factory `machines/observability`).
@@ -182,11 +183,10 @@ Test through the module's public interface with its real collaborators. Fake the
 - The `@ctxpipe/aws-cdk` build stamps the image tag into `lib/pinned-service-image-tag.js` with `packages/aws-cdk/scripts/stamp-image-tag.mjs` (`IMAGE_TAG`, `GITHUB_SHA`, the `main` SHA, then `latest`).
 - Keep package changes buildable with `pnpm turbo build --filter @ctxpipe/aws-cdk`.
 
-<!-- BEGIN ctxpipe-memory-capture -->
 ## Local memory (ctxpipe)
 
 Before a non-trivial task, list the rules of this repository with
 `grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.
 Read `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,
-promote, or dismiss a memory candidate. It holds the memory instructions of this repository.
-<!-- END ctxpipe-memory-capture -->
+promote, or dismiss a memory candidate. It holds the memory instructions.
+When the person states a lasting rule of this repository, write it in that turn with its capture skill. It is a normal change and goes through the usual review. Do not write a personal rule in this way.

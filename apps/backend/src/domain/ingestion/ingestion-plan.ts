@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { gunzipSync, gzipSync } from "node:zlib"
 
+import type { ReasoningEffort } from "../../retrieval/services/modelParams.js"
 import { ORG_INGEST_SANDBOX_LIMIT } from "../workspaces/chat-lifecycle.js"
 import { isDependencyListPart } from "../workspaces/layout.js"
 import type { RootFile } from "./context-index.js"
@@ -59,6 +60,13 @@ export type IngestSkillPlan = {
   run: "script" | "model"
   tier?: IngestModelTier
   /**
+   * The reasoning effort of the model calls of the skill, below the effort
+   * of its tier (`ingestStepEffort`). A skill that picks one value from a
+   * short list and writes at most two sentences needs little reasoning
+   * (CTX-2112).
+   */
+  effort?: ReasoningEffort
+  /**
    * The skill pages by a cursor over its finite input (CTX-1487). Before
    * each page, the host runs the finder script of the skill
    * (`<skill>/scripts/<finder> <arguments> --count`): its count is the
@@ -66,6 +74,25 @@ export type IngestSkillPlan = {
    * A skill with no cursor has one page.
    */
   cursor?: { finder: string }
+  /**
+   * The finder of the cursor also decides if a model step starts its model
+   * (CTX-1083, CTX-1801). Before the model, the host runs
+   * `<skill>/scripts/<finder> <arguments> --gate`. When its last line is
+   * `{"needsModel": false}`, the step makes no model call: the script has
+   * written its counts to `patch.json`. A gate that fails starts the model.
+   * `always`: no input can give the model work (no candidate). `push`: each
+   * input is done already; a full run (`full` of the shard) runs the model,
+   * so that it checks the done inputs again.
+   */
+  gate?: "always" | "push"
+  /**
+   * The input of the skill, for the skip of a push run (CTX-2110,
+   * CTX-1101): `root`, the files of its root; `instructions`, the practice
+   * documents of the repository (`documentClass` of instruction-areas). A
+   * push run skips the step when that input did not change since its base
+   * (`ingestChanges`). A full run, and a run with no base, runs each step.
+   */
+  reads?: "root" | "instructions"
 }
 
 /**
@@ -86,13 +113,21 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "script",
     cursor: { finder: "repository.mjs" },
   },
-  { name: "classify-kind", scope: "root", run: "model", tier: "fast" },
+  {
+    name: "classify-kind",
+    scope: "root",
+    run: "model",
+    tier: "fast",
+    effort: "low",
+    reads: "root",
+  },
   {
     name: "apis",
     scope: "root",
     run: "model",
     tier: "medium",
     cursor: { finder: "find-apis.mjs" },
+    gate: "push",
   },
   {
     name: "dependencies",
@@ -100,6 +135,8 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "scan.mjs" },
+    gate: "always",
+    reads: "root",
   },
   // `libraries` writes shared files, so it runs on the assembled ref.
   {
@@ -126,6 +163,7 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "scan.mjs" },
+    gate: "always",
   },
   {
     name: "datasources-infra",
@@ -147,8 +185,17 @@ const INGEST_SKILLS: readonly IngestSkillPlan[] = [
     run: "model",
     tier: "medium",
     cursor: { finder: "documents.mjs" },
+    reads: "instructions",
   },
 ]
+
+/**
+ * True when a step of `skill` runs the gate of its finder before the model:
+ * a gate of `always`, and a gate of `push` in a run that is not full.
+ */
+export function runsGate(skill: IngestSkillPlan, full: boolean): boolean {
+  return skill.gate === "always" || (skill.gate === "push" && !full)
+}
 
 const DISCOVER_ROOTS_SKILL = "discover-roots"
 
@@ -215,6 +262,27 @@ export function skillStepName(
 ): string {
   const key = root === null ? "repository" : skillStepRootKey(root)
   return `skill:${key}:${skill}${page > 1 ? `.${page}` : ""}:${workspaceId}`
+}
+
+/**
+ * The reasoning effort that the plan gives to the model calls of a step
+ * (`skillStepName`), or undefined for the effort of the tier.
+ */
+export function ingestStepEffort(step: string): ReasoningEffort | undefined {
+  const skill = parseSkillStepName(step)?.skill
+  return INGEST_SKILLS.find((plan) => plan.name === skill)?.effort
+}
+
+/**
+ * The root key (`repository` for a repository-wide skill) and the skill of a
+ * step name (`skillStepName`), with no page; undefined for another step.
+ */
+export function parseSkillStepName(
+  step: string,
+): { key: string; skill: string } | undefined {
+  const [prefix, key, skill] = step.split(":")
+  if (prefix !== "skill" || !key || !skill) return undefined
+  return { key, skill: skill.replace(/\.\d+$/, "") }
 }
 
 /**

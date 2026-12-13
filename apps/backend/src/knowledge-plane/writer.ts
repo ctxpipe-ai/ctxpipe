@@ -1165,16 +1165,9 @@ async function embedDocuments(
   // The key hashes the scrubbed text, which is the text that the model gets.
   const inputs = await scrubForModel(
     documents.flatMap(({ document, chunks }) =>
-      chunks.flatMap((chunk, index) =>
+      chunks.flatMap((chunk) =>
         chunk.text.trim()
-          ? [
-              {
-                text: chunk.text,
-                documentTitle: document.title,
-                chunkIndex: index,
-                chunkCount: chunks.length,
-              },
-            ]
+          ? [{ text: chunk.text, documentTitle: document.title }]
           : [],
       ),
     ),

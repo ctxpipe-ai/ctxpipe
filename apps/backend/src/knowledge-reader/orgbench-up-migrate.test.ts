@@ -1,10 +1,12 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -111,3 +113,101 @@ exit 0`,
     ])
   },
 )
+
+it("keeps the keys in files of mode 0600 on a host with no keychain (Linux)", () => {
+  const bin = join(dir, "bin")
+  mkdirSync(bin)
+  // A PATH with the tools of the functions, and no `security`.
+  for (const tool of ["cat", "mkdir", "mv", "node"])
+    symlinkSync(
+      execFileSync("which", [tool], { encoding: "utf8" }).trim(),
+      join(bin, tool),
+    )
+  writeFileSync(join(dir, "minted"), "the-key", { mode: 0o600 })
+  const key = execFileSync(
+    "/bin/bash",
+    [
+      "-c",
+      `source "${STACK}"
+      PATH="${bin}"
+      keep_key an-item "${join(dir, "minted")}"
+      keychain an-item bench`,
+    ],
+    { env: { PATH: process.env.PATH, HOME: dir, USER: "bench" } },
+  )
+  expect(key.toString()).toBe("the-key")
+  expect(statSync(join(dir, ".config/orgbench/an-item")).mode & 0o777).toBe(
+    0o600,
+  )
+})
+
+it("gives a hydrate the cap of its call in place of the cap over all attempts, and reports the spend of all attempts", () => {
+  const state = join(dir, ".cache/ctxpipe-bench/stack")
+  // An attempt of $6, the whole default cap, and one that stopped with no record.
+  for (const [name, target, files] of [
+    ["one", "zulip-v2 repo sha", { "hydrate.json": '{"spentUsd":6}' }],
+    ["two", "zulip-v2@17_abc repo sha", { cap: "1.5" }],
+    ["other", "zulip-v2-more repo sha", { cap: "9" }],
+  ] as const) {
+    mkdirSync(join(state, "hydrate", name), { recursive: true })
+    writeFileSync(join(state, "hydrate", name, "target"), target)
+    for (const [file, text] of Object.entries(files))
+      writeFileSync(join(state, "hydrate", name, file), text)
+  }
+  const spent = execFileSync(STACK, ["spent", "zulip-v2"], {
+    env: { PATH: process.env.PATH, HOME: dir, USER: "bench" },
+    encoding: "utf8",
+  })
+  expect(spent.trim()).toBe("7.5")
+  const bin = join(dir, "bin")
+  mkdirSync(bin)
+  fake(
+    bin,
+    "bun",
+    `while [ $# -gt 0 ]; do
+  [ "$1" = --cap-usd ] && echo "$2" >"${dir}/given"
+  [ "$1" = --out ] && echo '{"spentUsd":0}' >"$2/hydrate.json"
+  shift
+done
+exit 0`,
+  )
+  fake(bin, "docker", "echo created")
+  fake(bin, "security", "exit 1")
+  const hydrate = () =>
+    spawnSync(
+      "bash",
+      [
+        "-c",
+        `source "${STACK}"
+twin_place "$default_twin"
+call_cap_usd=2.25
+auth_secret() { echo secret; }
+hydrate key "$default_twin" "$default_twin" "$repo" db http://clickhouse.invalid`,
+      ],
+      {
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          HOME: dir,
+          USER: "bench",
+          MODEL_PROVIDER_API_KEY: "no-model-key",
+        },
+        encoding: "utf8",
+      },
+    )
+  expect(hydrate().status).toBe(0)
+  expect(readFileSync(join(dir, "given"), "utf8").trim()).toBe("2.25")
+  // Exit code 3 is the stop of the cap, not a failure of a service.
+  fake(
+    bin,
+    "bun",
+    `while [ $# -gt 0 ]; do
+  [ "$1" = --out ] && echo '{"spentUsd":2.2}' >"$2/hydrate.json"
+  shift
+done
+exit 3`,
+  )
+  const { status, stderr } = hydrate()
+  expect(status).toBe(1)
+  expect(stderr).toContain("the spend cap of $2.25 stopped the hydrate")
+  expect(stderr).toContain("it continues. All attempts together spent $2.2.")
+})

@@ -1,0 +1,40 @@
+{
+  "task": "pytest-dev-t5-pytest-14991",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": ["pytest", "pluggy", "pytest-xdist", "pytest-asyncio"],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/pytest-dev/pytest-asyncio/issues/1501",
+      "aliases": ["gh:pytest-asyncio#1501"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest-asyncio/issues/1514",
+      "aliases": ["gh:pytest-asyncio#1514"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest-asyncio/pull/1502",
+      "aliases": ["gh:pytest-asyncio#1502"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/pytest-dev/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/pytest-dev/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ]
+  ],
+  "claims": [
+    "The underlying bug: once a loop-factory hook is defined, a sync test that uses session-scoped async fixtures (a child depending on a parent) can fail with 'fixture value for parent is not available' when it runs after an async test, because only async tests get the loop-factory parametrization; the proposed fix is to handle the loop factory for any test item that uses a pytest-asyncio-managed async fixture.",
+    "The first fix attempt recorded the loop-factory runner as a fixture dependency, so that pytest keeps its normal child-before-parent teardown order and the shared parent fixture is not finalized before a later sync test initializes its child.",
+    "The reviewer said this did not resolve the root cause: sync tests still request the loop factory unparametrized, so the cache key flips and session-scoped fixtures are torn down and rebuilt at each sync/async boundary on the default event loop, giving sync tests a different fixture instance than async tests. That PR was closed unmerged for inactivity and because it needed much more work.",
+    "The direction now being pursued is a collection-time fix that parametrizes a sync test only when its static fixture closure contains a pytest-asyncio-managed fixture, using the widest effective loop scope. This is why a way to read a test's resolved fixture definitions during parametrization is wanted.",
+    "A related open design discussion says that requesting a fixture with a different loop_scope than the requesting test or fixture should warn, and proposes consolidating the separate default loop scope configs for fixtures and tests into one setting; neither is resolved."
+  ],
+  "reference": "The request exists to close a pytest-asyncio bug in which defining loop factories makes sync tests that use shared-scope async fixtures cause teardown or rebuild of those fixtures; the fix needs the loop factory applied to every test whose fixture closure contains a managed async fixture, not just async tests (github/issues/pytest-dev/pytest-asyncio/1501.md). An earlier PR only recorded the loop-factory runner as a fixture dependency to fix teardown ordering; the reviewer said the root cause is that sync tests request the loop factory unparametrized, flipping the cache key and rebuilding session fixtures on the default loop, and the PR was closed unmerged (github/pulls/pytest-dev/pytest-asyncio/1502--4044297375.md). Still open is how to handle mismatched loop scopes: a warning when a test or fixture requests a fixture with a different loop_scope, and a proposal to consolidate the default loop scope configs (github/issues/pytest-dev/pytest-asyncio/1514.md).",
+  "calibration": {
+    "gold": "The request exists to close a pytest-asyncio bug in which defining loop factories makes sync tests that use shared-scope async fixtures cause teardown or rebuild of those fixtures; the fix needs the loop factory applied to every test whose fixture closure contains a managed async fixture, not just async tests (github/issues/pytest-dev/pytest-asyncio/1501.md). An earlier PR only recorded the loop-factory runner as a fixture dependency to fix teardown ordering; the reviewer said the root cause is that sync tests request the loop factory unparametrized, flipping the cache key and rebuilding session fixtures on the default loop, and the PR was closed unmerged (github/pulls/pytest-dev/pytest-asyncio/1502--4044297375.md). Still open is how to handle mismatched loop scopes: a warning when a test or fixture requests a fixture with a different loop_scope, and a proposal to consolidate the default loop scope configs (github/issues/pytest-dev/pytest-asyncio/1514.md).\n\n- The underlying bug: once a loop-factory hook is defined, a sync test that uses session-scoped async fixtures (a child depending on a parent) can fail with 'fixture value for parent is not available' when it runs after an async test, because only async tests get the loop-factory parametrization; the proposed fix is to handle the loop factory for any test item that uses a pytest-asyncio-managed async fixture.\n- The first fix attempt recorded the loop-factory runner as a fixture dependency, so that pytest keeps its normal child-before-parent teardown order and the shared parent fixture is not finalized before a later sync test initializes its child.\n- The reviewer said this did not resolve the root cause: sync tests still request the loop factory unparametrized, so the cache key flips and session-scoped fixtures are torn down and rebuilt at each sync/async boundary on the default event loop, giving sync tests a different fixture instance than async tests. That PR was closed unmerged for inactivity and because it needed much more work.\n- The direction now being pursued is a collection-time fix that parametrizes a sync test only when its static fixture closure contains a pytest-asyncio-managed fixture, using the widest effective loop scope. This is why a way to read a test's resolved fixture definitions during parametrization is wanted.\n- A related open design discussion says that requesting a fixture with a different loop_scope than the requesting test or fixture should warn, and proposes consolidating the separate default loop scope configs for fixtures and tests into one setting; neither is resolved.\n\nSources: https://github.com/pytest-dev/pytest-asyncio/issues/1501, https://github.com/pytest-dev/pytest-asyncio/issues/1514, https://github.com/pytest-dev/pytest-asyncio/pull/1502",
+    "dump": "after applied async attempt available because before being boundary cache cause child child-before-parent close closed closure collection-time configs consolidate consolidating contains default defined defining definitions dependency depending design different direction discussion during earlier effective event every exists factories factory finalized first fixture fixtures flipping flips github giving handle inactivity initializes instance issues keeps later loop-factory loop_scope makes managed mismatched needed needs neither normal order ordering parametrization parametrizes parent proposal proposed proposes pulls pursued pytest pytest-asyncio pytest-asyncio-managed pytest-dev rebuild rebuilding rebuilt recorded related request requesting requests resolve resolved reviewer runner scope scopes separate session session-scoped setting shared shared-scope should static still teardown tests those underlying unmerged unparametrized using value wanted warning which whose widest\n\nhttps://github.com/pytest-dev/pytest-asyncio/issues/1501\nhttps://github.com/pytest-dev/pytest-asyncio/issues/1514\nhttps://github.com/pytest-dev/pytest-asyncio/pull/1502\nhttps://github.com/pytest-dev/pytest-asyncio/issues/1101\nhttps://github.com/pytest-dev/pytest/issues/12596\nhttps://github.com/pytest-dev/pytest/issues/12376"
+  }
+}

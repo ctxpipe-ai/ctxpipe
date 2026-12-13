@@ -8,10 +8,14 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
+import { isObject } from "../mcp/json.js"
 import {
+  appendPersonal,
+  deleteOldSessions,
   isJudgeHost,
-  type JudgeSession,
   judgeRoute,
+  type JudgeStart,
+  personalCandidates,
   stopJudge,
 } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
@@ -24,6 +28,10 @@ export type CaptureHost =
   | "codex"
   | "opencode"
   | "vscode"
+  | "devin"
+  | "gemini"
+  | "cline"
+  | "antigravity"
   | "unknown"
 
 type ClassificationKind = "lesson" | "decision" | "glossary" | "personal"
@@ -283,6 +291,8 @@ export function extractWorkspaceCwd(
     "workspaceRoots",
     "workspaceRoot",
     "workspace_root",
+    // Antigravity; its `cwd` is empty when the conversation has no workspace.
+    "workspacePaths",
     "cwd",
     "project_dir",
     "projectDir",
@@ -296,7 +306,7 @@ export function extractWorkspaceCwd(
   return undefined
 }
 
-export function ensureEventsDir(repoRoot: string): string {
+function ensureEventsDir(repoRoot: string): string {
   const root = resolveEventsRoot(repoRoot)
   mkdirSync(root, { recursive: true })
   const keep = join(root, ".gitkeep")
@@ -309,8 +319,13 @@ export function ensureEventsDir(repoRoot: string): string {
 }
 
 function extractPrompt(payload: Record<string, unknown>): string {
+  // Cline: `userPromptSubmit.prompt`.
+  const cline = payload.userPromptSubmit
+  if (isObject(cline) && typeof cline.prompt === "string") return cline.prompt
   const keys = [
     "prompt",
+    // Antigravity.
+    "lastUserInput",
     "userPrompt",
     "user_prompt",
     "message",
@@ -347,7 +362,12 @@ function extractTextish(value: unknown, depth = 0): string {
 }
 
 function isUserPromptEvent(eventType: string): boolean {
-  return /^(beforeSubmitPrompt|UserPromptSubmit)$/i.test(eventType.trim())
+  // Gemini CLI: `BeforeAgent` runs after the person submits a prompt.
+  // Antigravity: `PreInvocation` runs before each model call, with the
+  // latest prompt of the person.
+  return /^(beforeSubmitPrompt|UserPromptSubmit|BeforeAgent|PreInvocation)$/i.test(
+    eventType.trim(),
+  )
 }
 
 /**
@@ -381,7 +401,7 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
 type ObserveResult = {
   wrote: boolean
   /** The session whose judge the hook starts, instead of the cues. */
-  judge?: JudgeSession & { prompt: string }
+  judge?: JudgeStart
 }
 
 function isJsonObject(text: string): boolean {
@@ -395,7 +415,7 @@ function isJsonObject(text: string): boolean {
 }
 
 /** Text of a person's prompt that no capture takes: an envelope, or memory upkeep. */
-export function isMachineText(prompt: string): boolean {
+function isMachineText(prompt: string): boolean {
   return (
     // An orchestrator or harness envelope (`<paseo-system …>`,
     // `<task-notification>`, `<system-reminder>`, slash-command output) starts
@@ -438,6 +458,9 @@ export function personalDestination(host: CaptureHost): string {
   if (host === "codex")
     return `${process.env.CODEX_HOME || "~/.codex"}/AGENTS.md`
   if (host === "opencode") return "~/.config/opencode/AGENTS.md"
+  if (host === "gemini") return "~/.gemini/GEMINI.md"
+  if (host === "cline") return "~/Documents/Cline/Rules/ctxpipe-memory.md"
+  if (host === "antigravity") return "~/.gemini/GEMINI.md"
   return "the user instructions of your agent host"
 }
 
@@ -452,32 +475,65 @@ export function observeCapture(opts: {
   eventType: string
   payload: Record<string, unknown>
   cwd?: string
+  /** The host of the hook command (`--host`), before capture finds the host that runs it. */
+  hookHost?: CaptureHost
 }): ObserveResult {
   const none: ObserveResult = { wrote: false }
   if (!isUserPromptEvent(opts.eventType)) return none
   const prompt = extractPrompt(opts.payload)
-  if (!prompt.trim() || isMachineText(prompt)) return none
-
   const repoRoot = resolveRepoRoot(
     opts.cwd ?? extractWorkspaceCwd(opts.payload) ?? process.cwd(),
   )
   const sessionId =
     (typeof opts.payload.sessionId === "string" && opts.payload.sessionId) ||
     (typeof opts.payload.session_id === "string" && opts.payload.session_id) ||
+    (typeof opts.payload.conversation_id === "string" &&
+      opts.payload.conversation_id) ||
+    // Cline names a task, and Antigravity a conversation.
+    (typeof opts.payload.taskId === "string" && opts.payload.taskId) ||
+    (typeof opts.payload.conversationId === "string" &&
+      opts.payload.conversationId) ||
     "unknown"
+  // The id of the prompt: Claude Code `prompt_id`, Codex `turn_id`, Cursor
+  // `generation_id`. Two copies of the hook record a prompt once.
+  const promptId = ["prompt_id", "turn_id", "generation_id"]
+    .map((key) => opts.payload[key])
+    .find((value): value is string => typeof value === "string" && !!value)
+  // The events of a session go 30 days after their last change (ADR-024).
+  deleteOldSessions()
+  if (!prompt.trim() || isMachineText(prompt)) return none
+  // The Claude Code hook in another host: that host has no runner, so the
+  // session uses the cues, and memory doctor names the reason (ADR-024 item 8).
+  const runsIn: Partial<Record<CaptureHost, string>> = {
+    cursor: "Cursor",
+    vscode: "GitHub Copilot",
+    devin: "Devin",
+  }
+  const other = runsIn[opts.host]
+  if (opts.hookHost === "claude" && other) {
+    try {
+      stopJudge(
+        { sessionId, cwd: repoRoot },
+        `the Claude Code hook runs in ${other}, which has no runner`,
+      )
+    } catch {
+      // The record is only for memory doctor: the prompt still counts.
+    }
+  }
   // A host whose CLI can judge the session after the turn gets no cue
-  // candidate: the judge reads this prompt from the transcript (ADR-024).
+  // candidate: the prompt goes to the judge as a capture event (ADR-024).
   if (isJudgeHost(opts.host)) {
     const route = judgeRoute(opts.host, opts.payload, repoRoot)
-    if ("transcript" in route) {
+    if (!("cues" in route)) {
       return {
         wrote: false,
         judge: {
           host: opts.host,
           sessionId,
-          transcript: route.transcript,
           cwd: repoRoot,
           prompt,
+          promptId,
+          route: route.id,
         },
       }
     }
@@ -517,6 +573,8 @@ export function appendCandidate(
     host: CaptureHost
     /** The prompt event of the host; the judge reads `UserPromptSubmit` prompts. */
     eventType?: string
+    /** The provider route of the session; empty on the cues or with no runner. */
+    route?: string
   },
 ): boolean {
   if (existingExcerptKeys(repoRoot).has(excerptDedupKey(c.kind, c.excerpt)))
@@ -534,12 +592,16 @@ export function appendCandidate(
     createdAt: new Date().toISOString(),
     sourceHost: c.host,
     sourceEventType: c.eventType ?? "UserPromptSubmit",
+    sourceRoute: c.route ?? "",
   }
-  appendFileSync(
-    join(eventsDir, "candidates.jsonl"),
-    `${JSON.stringify(candidate)}\n`,
-    "utf8",
-  )
+  // A personal candidate goes only to the private inbox (ADR-024).
+  if (c.kind === "personal") appendPersonal(repoRoot, candidate)
+  else
+    appendFileSync(
+      join(eventsDir, "candidates.jsonl"),
+      `${JSON.stringify(candidate)}\n`,
+      "utf8",
+    )
   return true
 }
 
@@ -571,7 +633,8 @@ function readCandidates(repoRoot: string): {
   parseErrors: number
 } {
   const path = join(resolveEventsRoot(repoRoot), "candidates.jsonl")
-  if (!existsSync(path)) return { candidates: [], parseErrors: 0 }
+  if (!existsSync(path))
+    return { candidates: personalCandidates(repoRoot), parseErrors: 0 }
   let parseErrors = 0
   const candidates = readFileSync(path, "utf8")
     .split("\n")
@@ -585,7 +648,26 @@ function readCandidates(repoRoot: string): {
       }
     })
     .filter((x): x is Record<string, unknown> => x !== null)
-  return { candidates, parseErrors }
+    // A personal line of the repository inbox is not capture's: an agent in
+    // the checkout wrote it. The personal candidates are private (ADR-024).
+    .filter((c) => c.kind !== "personal")
+    // An agent in the checkout can also write an id that holds a newline and
+    // a fake digest line. Such a line counts as malformed.
+    .filter((c) => {
+      const ok =
+        isId(c.candidateId) && (c.sessionId === undefined || isId(c.sessionId))
+      if (!ok) parseErrors += 1
+      return ok
+    })
+  return {
+    candidates: [...candidates, ...personalCandidates(repoRoot)],
+    parseErrors,
+  }
+}
+
+/** True for the id of a candidate or a session: letters, digits, `_` and `-`. */
+function isId(value: unknown): boolean {
+  return typeof value === "string" && /^[\w-]{1,128}$/.test(value)
 }
 
 /** Terminal states of a candidate. A candidate in neither list is open. */
@@ -675,6 +757,25 @@ export function openCandidates(repoRoot: string): {
   }
 }
 
+/** The host and the provider route of a session on the judge. */
+type SessionRoute = { host: CaptureHost; route: string }
+
+/**
+ * A test for the candidates that came through this host and this provider
+ * route (ADR-024, item 11): a review sends a quote only to the vendor and
+ * the account that received it. An empty route (no runner, or the cues)
+ * matches no candidate: such a candidate waits for a review that the person
+ * asks for.
+ */
+export function sameRoute(
+  session: SessionRoute,
+): (c: Record<string, unknown>) => boolean {
+  return (c) =>
+    !!session.route &&
+    c.sourceHost === session.host &&
+    c.sourceRoute === session.route
+}
+
 /** The capture skill for each repository kind of a candidate. */
 function captureSkill(kind: string): string {
   if (kind === "decision") return "the capture-adr skill"
@@ -706,26 +807,50 @@ const DIGEST_CLASS = {
  * memory (ADR-024). A judged candidate holds a rule and a quote; a cue
  * candidate shows its excerpt as both.
  */
-export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
-  const { candidates: open, parseErrors } = openCandidates(
+export function digestCapture(
+  opts: {
+    cwd?: string
+    /** Only the candidates of this host and route (ADR-024, the review line). */
+    session?: SessionRoute
+  } = {},
+): CaptureDigest {
+  const { candidates: all, parseErrors } = openCandidates(
     resolveRepoRoot(opts.cwd),
   )
+  const { session } = opts
+  const open = session ? all.filter(sameRoute(session)) : all
   const parseWarnings =
     parseErrors > 0
       ? [`Warning: skipped ${parseErrors} malformed candidates.jsonl line(s).`]
       : []
+  const others = all.length - open.length
+  // The candidates of another agent or login wait for the person's request.
+  const otherLines =
+    others > 0
+      ? [
+          `${others} more candidate(s) came through another agent or login. Review them only when the person asks for them: \`memory capture digest\`.`,
+        ]
+      : []
   if (open.length === 0) {
     return {
-      message: ["No open memory candidates.", ...parseWarnings].join("\n"),
+      message: [
+        session
+          ? "No open memory candidates of this agent and login."
+          : "No open memory candidates.",
+        ...otherLines,
+        ...parseWarnings,
+      ].join("\n"),
       lines: [],
       parseErrors,
     }
   }
+  // A quote or a rule cannot end its field or its line in the digest.
   const oneLine = (value: unknown, max: number) =>
     String(value ?? "")
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, max)
+      .replace(/["|\\]/g, "\\$&")
   const lines: DigestLine[] = open.map((c) => {
     const cls = c.kind === "personal" ? "personal" : "repo"
     // The whole quote: the promoted text comes from it.
@@ -753,6 +878,7 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
     "Review each line yourself. Never ask the person about a line.",
     "Promote a line only when its quote states a lasting rule by the repository's ADRs and the person's earlier answers. Otherwise dismiss it.",
     "Write the promoted text from the quote, not from the rule: the rule is only a hint.",
+    'In a quote or a rule, a backslash before ", | or \\ is an escape: leave it out of the promoted text.',
     ...(lines.some((l) => l.class === "repo")
       ? [
           "A repo line goes to .ai/memory with the skill that it names. Update the matching index.md.",
@@ -764,6 +890,7 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
         ]
       : []),
     "Then run `memory capture promote <id>` for each promoted line, and `memory capture dismiss <id>` for the rest.",
+    ...otherLines,
     ...parseWarnings,
   ].join("\n")
   return { message, lines, parseErrors }
@@ -796,7 +923,10 @@ export function parseHost(value: string | undefined): CaptureHost {
     v === "claude" ||
     v === "codex" ||
     v === "opencode" ||
-    v === "vscode"
+    v === "vscode" ||
+    v === "gemini" ||
+    v === "cline" ||
+    v === "antigravity"
   ) {
     return v
   }

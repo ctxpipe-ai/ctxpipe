@@ -1,0 +1,47 @@
+{
+  "canary": "b89d8b84-0ba0-4511-a265-7fe7cf0cf590",
+  "archives": {
+    "flink-v1": {
+      "tag": "orgbench-data-v1",
+      "file": "orgbench-flink-v1.tar.gz",
+      "files": 32861,
+      "bytes": 56307830,
+      "sha256": "9cd87841b49c098c0816491e150345fcb69bee20a1910ab191f11c7b57c662e3"
+    },
+    "gitlab-v1": {
+      "tag": "orgbench-data-v1",
+      "file": "orgbench-gitlab-v1.tar.gz",
+      "files": 6724,
+      "bytes": 22388634,
+      "sha256": "20a2fbcfdb68be21cf288de8699ff2c8be2d23abd4ca60a546555d1b274e9d51"
+    },
+    "zulip-v2": {
+      "tag": "orgbench-data-v1",
+      "file": "orgbench-zulip-v2.tar.gz",
+      "files": 13386,
+      "bytes": 15723188,
+      "sha256": "5a79a2415dbe6327541be131cc914ad155159c7fddfc6ab6868d06cf0e5c1848"
+    },
+    "tasks": {
+      "tag": "orgbench-data-v1",
+      "file": "orgbench-tasks.tar.gz",
+      "files": 873,
+      "bytes": 287528,
+      "sha256": "f7cddb0f49a3fc7c003b0afb13717881bd5bc7558a3e65269c4063f3213b2eee"
+    },
+    "pytest-dev-v1": {
+      "tag": "orgbench-data-v2",
+      "file": "orgbench-pytest-dev-v1.tar.gz",
+      "files": 7077,
+      "bytes": 8419426,
+      "sha256": "542da1123114553cb16e6dcf7904f875082ed8427907e2964ee103d4e04ebe76"
+    },
+    "openmrs-v1": {
+      "tag": "orgbench-data-v2",
+      "file": "orgbench-openmrs-v1.tar.gz",
+      "files": 13006,
+      "bytes": 65468341,
+      "sha256": "cae216d6528f65f397e8546e0deaf6f676ed93f56b468754d6f5519b159e0335"
+    }
+  }
+}

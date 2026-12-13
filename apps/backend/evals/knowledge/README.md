@@ -349,7 +349,7 @@ bun --no-env-file evals/knowledge/cli.ts corpus chat --plan PLAN.json --out "$TM
 
 #### The twin v2
 
-`fixtures/orgbench-zulip-v2.plan.json` is the second snapshot of the same twin (CTX-1661, the lead, 2026-11-28): T = 2026-08-01T00:00:00Z, so that the window of the task events, (T, 2026-11-28], is four months long. The v1 set had only 9 tasks.
+[`orgbench-zulip-v2.plan.json`](../../../../packages/orgbench/plans/orgbench-zulip-v2.plan.json) is the second snapshot of the same twin (CTX-1661, the lead, 2026-11-28): T = 2026-08-01T00:00:00Z, so that the window of the task events, (T, 2026-11-28], is four months long. The v1 set had only 9 tasks.
 
 - **T and an accepted risk:** T is after the June 2026 cutoff of the Claude 5.5 models that OrgBench tests. The ingest and hydrate models above were released up to 2026-10-26, after T, so their training data can hold Zulip activity after T. The risk is accepted for v2 ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-11-28).
 - **Repositories:** the same 8 repositories at their last commit up to T, with the same counts of issues and pull requests. The pins of `zulip-mobile`, `python-zulip-api` and `zulip-architecture` did not change.

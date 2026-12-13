@@ -360,7 +360,10 @@ export async function judgeChatToolWithFastModel(
   try {
     const { getModel } =
       await import("../../retrieval/services/modelProvider.js")
-    const model = getModel("fast", { name: "workspace.chat-tool-judge" })
+    const model = getModel("fast", {
+      effort: "low",
+      name: "workspace.chat-tool-judge",
+    })
     // The handler stops waiting after 10 s. This abort also stops the call.
     const cancellation = new AbortController()
     deadline = setTimeout(() => cancellation.abort(), 10_000)

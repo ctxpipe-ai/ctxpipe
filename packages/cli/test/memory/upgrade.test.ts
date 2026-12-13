@@ -179,7 +179,171 @@ describe("memory init upgrades the layout of an older CLI", () => {
   )
 })
 
+// Init also turns off the host's own memory in the Codex config (CTX-1851).
+const HOST_MEMORY_OFF = "\n[features]\nmemories = false\n"
+
 describe("the upgrade keeps what a person changed", () => {
+  it.each(["0.3.0-repo", "0.5.1-repo"])(
+    "%s: replaces the fenced Codex hook block with our plain entries, and keeps each other line",
+    (name) => {
+      const old = setUp(`codex-fence-${name}`, layoutOf(name))
+      const config = join(old.cwd, ".codex", "config.toml")
+      const block = readFileSync(config, "utf8").trimEnd()
+      const before = 'model = "gpt"\n\n'
+      const after =
+        '\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "our-own-stop"\n'
+      writeFileSync(config, `${before}${block}${after}`)
+      commitAll(old.cwd, "own config around the block")
+
+      init(old.cwd, old.home, "repo")
+
+      expect(readFileSync(config, "utf8")).toBe(
+        `${before}[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"${after}${HOST_MEMORY_OFF}`,
+      )
+    },
+  )
+
+  it("finds our Codex entry by its command, rewrites only that line, adds the missing reply and session-start hooks, and a second run changes nothing", () => {
+    const repo = freshRoots("codex-rerun")
+    const config = join(repo.cwd, ".codex", "config.toml")
+    mkdirSync(dirname(config), { recursive: true })
+    const own =
+      '[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "our-own-hook"\n'
+    // A pinned version of our command, with a key that the person added.
+    writeFileSync(
+      config,
+      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe@0.5.1 memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n`,
+    )
+    init(repo.cwd, repo.home, "repo")
+    const once = readFileSync(config, "utf8")
+    init(repo.cwd, repo.home, "repo")
+
+    expect(once).toBe(
+      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"\n${HOST_MEMORY_OFF}`,
+    )
+    expect(readFileSync(config, "utf8")).toBe(once)
+  })
+
+  it.each(["0.3.0-repo", "0.5.1-repo"])(
+    "%s: replaces the fenced AGENTS.md block with the plain section, and keeps each other line",
+    (name) => {
+      const old = setUp(`fence-${name}`, layoutOf(name))
+      const agentsMd = join(old.cwd, "AGENTS.md")
+      const block = readFileSync(agentsMd, "utf8").trimEnd()
+      const before = "# Our repo\n\nOur rule.\n\n"
+      const after = "\nOur text after the block.\n\n## Our section\n\nMore.\n"
+      writeFileSync(agentsMd, `${before}${block}${after}`)
+      commitAll(old.cwd, "own text around the block")
+      const fresh = freshRoots(`fence-${name}-fresh`)
+      init(fresh.cwd, fresh.home, "repo")
+      const section = readFileSync(
+        join(fresh.cwd, "AGENTS.md"),
+        "utf8",
+      ).trimEnd()
+
+      init(old.cwd, old.home, "repo")
+
+      // The line right after the fence gets a blank line before it, so that
+      // it does not join the paragraph of the section.
+      expect(readFileSync(agentsMd, "utf8")).toBe(
+        `${before}${section}\n${after}`,
+      )
+    },
+  )
+
+  it("rewrites only the heading and the paragraph of the section, and a second run changes nothing", () => {
+    const repo = freshRoots("section-rerun")
+    const agentsMd = join(repo.cwd, "AGENTS.md")
+    writeFileSync(
+      agentsMd,
+      "# Our repo\n\n## Local memory (ctxpipe)\n\nBefore a non-trivial task, list the rules of this repository with\nan old second line.\n\nOur own paragraph.\n",
+    )
+    init(repo.cwd, repo.home, "repo")
+    const once = readFileSync(agentsMd, "utf8")
+    init(repo.cwd, repo.home, "repo")
+
+    expect(once).toMatch(
+      /^# Our repo\n\n## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions\.\nWhen the person states a lasting rule[^]*Do not write a personal rule in this way\.\n\nOur own paragraph\.\n$/,
+    )
+    expect(readFileSync(agentsMd, "utf8")).toBe(once)
+  })
+
+  it("keeps one section when an older CLI added a fenced block next to the plain one", () => {
+    const repo = freshRoots("two-sections")
+    init(repo.cwd, repo.home, "repo")
+    const agentsMd = join(repo.cwd, "AGENTS.md")
+    const current = readFileSync(agentsMd, "utf8")
+    const fenced = layoutOf("0.5.1-repo").files["repo/AGENTS.md"]
+    writeFileSync(agentsMd, `# Our repo\n\n${current}\n${fenced}`)
+
+    init(repo.cwd, repo.home, "repo")
+
+    expect(readFileSync(agentsMd, "utf8")).toBe(`# Our repo\n\n${current}`)
+  })
+
+  it("removes a lone old comment line, and keeps the text around it", () => {
+    const repo = freshRoots("lone-marker")
+    const agentsMd = join(repo.cwd, "AGENTS.md")
+    const fenced = layoutOf("0.5.1-repo").files["repo/AGENTS.md"] ?? ""
+    const withoutEnd = fenced.replace(
+      "<!-- END ctxpipe-memory-capture -->\n",
+      "",
+    )
+    writeFileSync(
+      agentsMd,
+      `# Our repo\n\n${withoutEnd}\n## Ours\n\nOur text.\n`,
+    )
+
+    init(repo.cwd, repo.home, "repo")
+
+    const text = readFileSync(agentsMd, "utf8")
+    expect(text).not.toContain("<!--")
+    expect(text.startsWith("# Our repo\n\n## Local memory (ctxpipe)\n")).toBe(
+      true,
+    )
+    expect(text.endsWith("\n## Ours\n\nOur text.\n")).toBe(true)
+  })
+
+  it("keeps a person's text under the heading when the pointer is gone", () => {
+    const repo = freshRoots("no-pointer")
+    const agentsMd = join(repo.cwd, "AGENTS.md")
+    writeFileSync(agentsMd, "## Local memory (ctxpipe)\n\nOur own note.\n")
+
+    init(repo.cwd, repo.home, "repo")
+
+    const text = readFileSync(agentsMd, "utf8")
+    expect(text).toMatch(
+      /^## Local memory \(ctxpipe\)\n\nBefore a non-trivial task[^]*It holds the memory instructions\.\nWhen the person states a lasting rule[^]*Do not write a personal rule in this way\.\n\nOur own note\.\n$/,
+    )
+  })
+
+  it("writes no HTML comment into an instruction file, at repo or user scope", () => {
+    const fresh = freshRoots("no-comments")
+    init(fresh.cwd, fresh.home, "both")
+    const files = tree(fresh.root)
+    const instructions = [
+      "repo/AGENTS.md",
+      "repo/.opencode/memory-capture.md",
+      "repo/.github/copilot-instructions.md",
+      "repo/.github/instructions/ctxpipe-memory.instructions.md",
+      "home/.codex/AGENTS.md",
+      "home/.config/opencode/AGENTS.md",
+      "home/.config/opencode/memory-capture.md",
+      "home/.copilot/copilot-instructions.md",
+      "home/.copilot/instructions/ctxpipe-memory.instructions.md",
+    ]
+    for (const path of instructions) {
+      expect(files[path], path).toContain("## Local memory (ctxpipe)")
+      expect(files[path], path).not.toContain("<!--")
+    }
+    expect(files["home/.codex/AGENTS.md"]).toContain(
+      "Read `~/.agents/rules/ai-memory.md`",
+    )
+    expect(files["home/.agents/rules/ai-memory.md"]).toContain(
+      "## Write / promote",
+    )
+  })
+
   it("keeps an edited seed file, the person's own skill and a private log", () => {
     const old = setUp("kept", layoutOf("0.3.0-repo"))
     const readme = join(old.cwd, ".ai", "memory", "README.md")
@@ -258,6 +422,24 @@ describe("memory doctor finds no older setup in a current one", () => {
     commitAll(home, "memory")
 
     const setup = doctorChecks(home, home).find(
+      (check) => check.name === "setup",
+    )
+    expect(setup?.status).toBe("ok")
+  })
+
+  it("a current install beside a person's own GEMINI.md files", () => {
+    const { cwd, home } = freshRoots("own-gemini-md")
+    init(cwd, home, "repo")
+    commitAll(cwd, "memory")
+    // GEMINI.md is a file that people write: it does not mark the kit.
+    writeFileSync(join(cwd, "GEMINI.md"), "# Our build\n\nRun the tests.\n")
+    mkdirSync(join(home, ".gemini"))
+    writeFileSync(
+      join(home, ".gemini", "GEMINI.md"),
+      "- I like short replies.\n",
+    )
+
+    const setup = doctorChecks(cwd, home).find(
       (check) => check.name === "setup",
     )
     expect(setup?.status).toBe("ok")

@@ -22,11 +22,7 @@ import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import { type AreaFile, checkAreaChange, parseAreaBody } from "./area-file.js"
 import { parseYamlObject, splitFrontMatter } from "./front-matter.js"
 import { GitOutputTooLargeError, runGit as git } from "./run-git.js"
-import {
-  findSuspectedSecret,
-  type WorkMeter,
-  withoutHumanText,
-} from "./secret-scan.js"
+import { findSuspectedSecret, type WorkMeter } from "./secret-scan.js"
 
 export { findSuspectedSecret } from "./secret-scan.js"
 
@@ -44,7 +40,6 @@ export type PatchRule =
   | "ownership"
   | "additive_only"
   | "shared_file"
-  | "human_section"
   | "front_matter"
   | "evidence"
   | "link"
@@ -159,8 +154,6 @@ const MAX_SOURCE_READS = 200
 const MAX_SOURCE_READ_TOTAL_BYTES = 16 * 1024 * 1024
 /** Quotes and inferred-rule patterns that one step compares with source text. */
 const MAX_SOURCE_COMPARES = 200
-const HUMAN_OPEN = "<!-- ctxpipe:human -->"
-const HUMAN_CLOSE = "<!-- /ctxpipe:human -->"
 
 const EvidenceSchema = z
   .object({
@@ -621,14 +614,6 @@ export async function validatePatchStep(
         )
         continue
       }
-      if (humanBlocks(before ?? "").length > 0) {
-        reject(
-          op.path,
-          "human_section",
-          "A file with a human section can not be deleted",
-        )
-        continue
-      }
       candidates.push({
         op: "delete",
         path: op.path,
@@ -870,31 +855,13 @@ async function checkAreaWrite(
   if (!isDeepStrictEqual(raw.claims, baseAttributes.claims))
     return { rule: "front_matter", reason: "An area file has no claims" }
 
-  const human = humanSectionProblem(front, before)
-  if (human) return human
-  const content = contentProblem(text)
+  const content = contentProblem(text, before)
   if (content) return content
-  // The script writes human sections at the end of an area file. A human
-  // section that moves into a rule or the summary would change what its
-  // text means, so it must stay there.
-  const firstHuman = text.indexOf(HUMAN_OPEN)
-  if (
-    firstHuman !== -1 &&
-    text.slice(firstHuman).replace(HUMAN_BLOCK, "").trim() !== ""
-  )
-    return {
-      rule: "human_section",
-      reason: "A human section of an area file stays at the end of the file",
-    }
-  // A human section is the same as at the base, so the heading and
-  // injection rules read only the text that the model wrote.
-  const heading = deniedHeading(withoutHumanText(front.body, context.meter))
+  const heading = deniedHeading(front.body)
   if (heading) return heading
   // An area file has no place for a quote, so the scan reads all of its
   // text: code spans, fenced blocks, and block quotes too.
-  const injection = injectionProblem(withoutHumanText(text, context.meter), {
-    everywhere: true,
-  })
+  const injection = injectionProblem(text, { everywhere: true })
   if (injection) return injection
 
   const beforeSources = fileSources(before ?? "")
@@ -906,12 +873,11 @@ async function checkAreaWrite(
       "Only the source that owns the file alone can change the summary",
     )
 
-  const withoutHuman = (body: string) => body.replace(HUMAN_BLOCK, "")
-  const after = parseAreaBody(withoutHuman(front.body))
+  const after = parseAreaBody(front.body)
   if ("error" in after) return shared(after.error)
   let beforeArea: AreaFile | null = null
   if (before && baseFront) {
-    const read = parseAreaBody(withoutHuman(baseFront.body))
+    const read = parseAreaBody(baseFront.body)
     beforeArea = "error" in read ? null : read
   }
   const change = checkAreaChange({
@@ -998,20 +964,15 @@ async function checkFullWrite(
       return { rule: "front_matter", reason: `Only the host sets ${field}` }
   }
 
-  const human = humanSectionProblem(front, before)
-  if (human) return human
-
-  const content = contentProblem(text)
+  const content = contentProblem(text, before)
   if (content) return content
-  // A human section is the same as at the base, so the heading, injection,
-  // and quote rules read only the text that the model wrote.
-  const body = withoutHumanText(front.body, context.meter)
-  const heading = deniedHeading(body)
+  const heading = deniedHeading(front.body)
   if (heading) return heading
   const injection =
-    injectionProblem(front.yaml, { everywhere: true }) ?? injectionProblem(body)
+    injectionProblem(front.yaml, { everywhere: true }) ??
+    injectionProblem(front.body)
   if (injection) return injection
-  const quote = await unsourcedQuoteProblem(body, context)
+  const quote = await unsourcedQuoteProblem(front.body, context)
   if (quote) return quote
 
   const claims = attributes.claims ?? []
@@ -1144,11 +1105,6 @@ async function checkAdditiveWrite(
     )
 
   const addedText = [related, ...added.map((c) => JSON.stringify(c))].join("\n")
-  if (markerCount(addedText) > 0)
-    return {
-      rule: "human_section",
-      reason: "Only a human can add a human section",
-    }
   const content = contentProblem(addedText)
   if (content) return content
   // A Related line has no place for a Source line, so the scan reads the
@@ -1299,59 +1255,12 @@ function addedRelatedLines(base: string, next: string): string | null {
   return lines.trim()
 }
 
-const HUMAN_BLOCK = new RegExp(
-  `${escapeRegExp(HUMAN_OPEN)}[\\s\\S]*?${escapeRegExp(HUMAN_CLOSE)}`,
-  "g",
-)
-const HUMAN_MARKER = new RegExp(
-  `${escapeRegExp(HUMAN_OPEN)}|${escapeRegExp(HUMAN_CLOSE)}`,
-  "g",
-)
-
 /**
- * Each human section of the base stays byte for byte in the body. The
- * host writes new front matter, so a section in the front matter or in a
- * YAML comment would not be in the stored file.
+ * `before` is the base text of the file. An HTML comment that it already
+ * holds is not text of the step, so the file can keep it (for example the
+ * old human-section markers, CTX-2103). The step cannot add one.
  */
-function humanSectionProblem(
-  front: { yaml: string; body: string },
-  before: string | undefined,
-): CheckFailure | null {
-  if (
-    markerCount(front.yaml) > 0 ||
-    !isDeepStrictEqual(humanBlocks(front.body), humanBlocks(before ?? "")) ||
-    markerCount(front.body) !== markerCount(before ?? "")
-  )
-    return {
-      rule: "human_section",
-      reason: "The human section must not change",
-    }
-  return null
-}
-
-/**
- * True when `after` has front matter and keeps each human section of
- * `before` byte for byte in its body (the check of a staged write). A host
- * edit outside a patch step uses it.
- */
-export function humanSectionsKept(before: string, after: string): boolean {
-  const front = splitFrontMatter(after)
-  return front !== null && humanSectionProblem(front, before) === null
-}
-
-export function humanBlocks(text: string): string[] {
-  return [...text.matchAll(HUMAN_BLOCK)].map((m) => m[0])
-}
-
-function markerCount(text: string): number {
-  return [...text.matchAll(HUMAN_MARKER)].length
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
-function contentProblem(text: string): CheckFailure | null {
+function contentProblem(text: string, before = ""): CheckFailure | null {
   const fail = (reason: string): CheckFailure => ({ rule: "content", reason })
   if (text.includes("\u0000")) return fail("The file has a NUL character")
   if (/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/.test(text))
@@ -1361,24 +1270,22 @@ function contentProblem(text: string): CheckFailure | null {
   // oxlint-disable-next-line no-control-regex -- the check finds control characters
   if (/[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text))
     return fail("The file has a control character")
-  const tokens = [...text.matchAll(HUMAN_MARKER)].map((m) =>
-    m[0] === HUMAN_OPEN ? "" : "/",
+  // The raw comments are compared, so a change in a code span of a base
+  // comment makes a new comment.
+  const known = new Set(before.match(HTML_COMMENT))
+  const prose = withoutCode(
+    text.replace(HTML_COMMENT, (comment) =>
+      known.has(comment) ? "" : comment,
+    ),
+    false,
   )
-  if (
-    tokens.some((t, i) => t !== (i % 2 === 0 ? "" : "/")) ||
-    tokens.length % 2
-  )
-    return fail("The human-section markers are not in pairs")
-  const prose = withoutCode(text, false)
-    .split(HUMAN_OPEN)
-    .join("")
-    .split(HUMAN_CLOSE)
-    .join("")
   if (prose.includes("<!--")) return fail("HTML comments are not allowed")
   if (/<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>|<[!?][a-z]/i.test(prose))
     return fail("Raw HTML is not allowed")
   return null
 }
+
+const HTML_COMMENT = /<!--[\s\S]*?-->/g
 
 const DENIED_HEADINGS = [
   /\bsystem\s+prompts?\b/i,

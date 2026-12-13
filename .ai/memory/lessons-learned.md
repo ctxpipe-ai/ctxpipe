@@ -14,7 +14,7 @@ These lessons moved to the instructions that agents always read. Do not add them
 | `pnpm dev`, `pnpm dev:infra`, `pnpm start`, portless | Root [AGENTS.md](../../AGENTS.md) Local development |
 | Tests fake the environment, not our modules; proof uses a real collaborator | Root [AGENTS.md](../../AGENTS.md) Testing and the [tdd skill](../../.agents/skills/tdd/SKILL.md) |
 | Markdown-only memory with capture skills | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) and [`.agents/rules/ai-memory.md`](../../.agents/rules/ai-memory.md) |
-| Memory capture hooks observe a person's prompt, and a reply hook after the agent's reply only records that reply; no capture hook continues a turn, and `finalize` is a retired no-op that prints `{}` | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) Consequences, the two 2026-12-01 amendments and the capture-event amendment of 2026-12-12 |
+| Memory capture hooks observe a person's prompt, a reply hook after the agent's reply only records that reply, and a session-start hook only adds the review line; no capture hook continues a turn, and `finalize` is a retired no-op that prints `{}` | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) Consequences, the two 2026-12-01 amendments and the capture-event amendment of 2026-12-12 |
 | `@hono/zod-openapi` routes, `/:orgSlug/api/v1`, `/.docs/openapi`, `@hono/mcp`, collocated Zod schemas, transactions, `db:generate` migrations | [apps/backend/AGENTS.md](../../apps/backend/AGENTS.md) |
 | Codesearch Kubernetes memory gate | [apps/codesearch/AGENTS.md](../../apps/codesearch/AGENTS.md) |
 | `rounded-md`, React Aria first, CSS-first responsive layout, selected chrome on the click, no shell remount | [apps/ui/AGENTS.md](../../apps/ui/AGENTS.md) |
@@ -571,7 +571,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Source:** CTO correction during the README update for PR 280
 
 ### A critic fix must not give up a requirement the owner chose
-- **Rule:** Sometimes a fix for a review finding would give up a requirement that the owner chose, for example continuous deployment, speed, or a simple workflow. Do not make that trade alone. Find a fix that keeps the requirement. If no such fix exists, state the trade-off and ask the owner. Example: a broad token that starts any workflow was first "fixed" with a cron job for deploys. The fix that kept continuous deployment was an ECR push event. It starts the workflow through an EventBridge API destination, and AWS holds the token as a guard.
+- **Rule:** Sometimes a fix for a review finding would give up a requirement that the owner chose, for example continuous deployment, speed, or a simple workflow. Do not make that trade alone. Find a fix that keeps the requirement. If no such fix exists, state the trade-off and ask the owner. Code with no caller is not such a requirement: remove it (see "Remove code that has no caller, also when a brief names it"). Example: a broad token that starts any workflow was first "fixed" with a cron job for deploys. The fix that kept continuous deployment was an ECR push event. It starts the workflow through an EventBridge API destination, and AWS holds the token as a guard.
 - **Category:** workflow
 - **Date:** 2026-11-10
 - **Source:** CTO correction during the ADR-061 review rounds
@@ -738,3 +738,15 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** tooling
 - **Date:** 2026-12-11
 - **Source:** CTX-1912: on 2026-12-08, the end of an agent session killed the OrgBench gold replay loop and its local store twin, both started with `nohup … &`, with no log line; the restart with a double fork and `setsid()` ran to the end. Lead request to record the rule for each bench agent.
+
+### Never use HTML comments as markers or a machine protocol
+- **Rule:** Do not put `<!-- ... -->` markers or tags in a file that people read or edit, or in agent output, to find, fence or signal something for a program. Use a structure that people can see and edit: a heading or an exact line that the program owns, a file of its own, or structured data (JSON, YAML, TOML). People read Markdown as plain text, so they see the comment. A person or a tool can change or remove a comment, and then the program breaks with no visible sign.
+- **Category:** convention
+- **Date:** 2026-12-12
+- **Source:** CTO, 2026-12-12: markers such as `<!-- ctxpipe-memory: repo -->` are ugly and fragile; "We don't want to ever use comments like this" (CTX-1849)
+
+### Remove code that has no caller, also when a brief names it; do not escalate a finding about it
+- **Rule:** Code that no caller uses is not needed. Remove it, also when a brief names it. When a review finding asks you to remove code that has no caller, remove it. Do not escalate the finding to the CTO. Code with no caller is not a requirement of the owner, so the lesson "A critic fix must not give up a requirement the owner chose" does not apply to it.
+- **Category:** workflow
+- **Date:** 2026-12-12
+- **Source:** CTX-2075: the probe of the OrgBench arm `tools-rovo` read a second answer shape that only its brief named. The dispute "the brief requires both shapes" escalated, and the CTO decided: "if we don't call it we don't need it." The lead added: "going forward: code with no caller is removed even if a brief names it; do not escalate those."

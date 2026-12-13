@@ -5,6 +5,11 @@
       {
         "command": "bash .agents/hooks/memory-capture.sh memory capture observe --host cursor --event beforeSubmitPrompt"
       }
+    ],
+    "sessionStart": [
+      {
+        "command": "bash .agents/hooks/memory-capture.sh memory capture observe --host cursor --event sessionStart"
+      }
     ]
   }
 }

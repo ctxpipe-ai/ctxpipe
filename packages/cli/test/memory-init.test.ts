@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  statSync,
   readFileSync,
   readdirSync,
   readlinkSync,
@@ -33,6 +34,144 @@ function runMemoryInit(cwd: string, args: string[], home?: string): string {
 }
 
 describe("memory init (end-to-end)", () => {
+  it("installs the Antigravity hook group and AGENTS.md, and keeps the other groups", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-agy-"))
+    execFileSync("git", ["init", "-q", cwd])
+    mkdirSync(join(cwd, ".agents"))
+    writeFileSync(
+      join(cwd, ".agents", "hooks.json"),
+      JSON.stringify({
+        lint: { PostToolUse: [{ type: "command", command: "lint" }] },
+      }),
+    )
+    runMemoryInit(cwd, ["--agents", "antigravity", "--non-interactive"])
+    const hooks = JSON.parse(
+      readFileSync(join(cwd, ".agents", "hooks.json"), "utf8"),
+    ) as Record<string, Record<string, Array<{ command: string }>>>
+    expect(hooks.lint?.PostToolUse?.[0]?.command).toBe("lint")
+    expect(hooks["ctxpipe-memory"]?.PreInvocation?.[0]?.command).toMatch(
+      /memory capture observe --host antigravity --event PreInvocation$/,
+    )
+    expect(hooks["ctxpipe-memory"]?.SessionStart?.[0]?.command).toMatch(
+      /memory capture observe --host antigravity --event SessionStart$/,
+    )
+    // No reply hook: Antigravity has no runner (ADR-024).
+    expect(hooks["ctxpipe-memory"]?.Stop).toBeUndefined()
+    expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
+      "`.agents/rules/ai-memory.md`",
+    )
+    // memory doctor finds the hook in the group file.
+    const doctor = execFileSync(
+      process.execPath,
+      [BIN, "memory", "doctor", "--json"],
+      { cwd, encoding: "utf8" },
+    )
+    expect(doctor).toContain("Antigravity")
+  })
+
+  it("installs the Cline hook programs and rule, and keeps a Cline hook of the person", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-"))
+    execFileSync("git", ["init", "-q", cwd])
+    const hooks = join(cwd, ".clinerules", "hooks")
+    mkdirSync(hooks, { recursive: true })
+    // A hook of the person that runs capture its own way, beside other steps.
+    const own = "#!/bin/sh\n./lint.sh\nexec ./wrap.sh memory capture observe\n"
+    writeFileSync(join(hooks, "TaskStart"), own)
+    // A hook of the person with no capture.
+    writeFileSync(join(hooks, "TaskResume"), "#!/bin/sh\necho resumed\n")
+    const home = mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-home-"))
+    const output = runMemoryInit(
+      cwd,
+      ["--agents", "cline", "--non-interactive"],
+      home,
+    )
+    const prompt = join(hooks, "UserPromptSubmit")
+    expect(readFileSync(prompt, "utf8")).toMatch(
+      /^#!\/bin\/sh\n[\s\S]*exec npx -y ctxpipe memory capture observe --host cline --event UserPromptSubmit\n$/,
+    )
+    // Cline runs the file as a program; no one else can change it.
+    expect(statSync(prompt).mode & 0o777).toBe(0o755)
+    expect(readFileSync(join(hooks, "TaskStart"), "utf8")).toBe(own)
+    expect(readFileSync(join(hooks, "TaskResume"), "utf8")).toBe(
+      "#!/bin/sh\necho resumed\n",
+    )
+    // Init names the command to add only to the kept hook with no capture,
+    // and it names the Cline setting.
+    expect(output).toContain(
+      "Cline: .clinerules/hooks/TaskResume is your own hook, so init did not change it. For memory capture, add this command to it: npx -y ctxpipe memory capture observe --host cline --event SessionStart",
+    )
+    expect(output).not.toContain(".clinerules/hooks/TaskStart is your own hook")
+    expect(output).toContain(
+      "keep Enable Hooks on in the Cline feature settings",
+    )
+    // A second init changes no file of ours.
+    const before = readFileSync(prompt, "utf8")
+    runMemoryInit(cwd, ["--agents", "cline", "--non-interactive"], home)
+    expect(readFileSync(prompt, "utf8")).toBe(before)
+    expect(readFileSync(join(hooks, "TaskStart"), "utf8")).toBe(own)
+    // No reply hook: Cline has no runner (ADR-024).
+    expect(existsSync(join(hooks, "TaskComplete"))).toBe(false)
+    expect(
+      readFileSync(join(cwd, ".clinerules", "ctxpipe-memory.md"), "utf8"),
+    ).toContain("`.agents/rules/ai-memory.md`")
+  })
+
+  it("keeps a single legacy .clinerules file, and names the step to move it", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-file-"))
+    execFileSync("git", ["init", "-q", cwd])
+    writeFileSync(join(cwd, ".clinerules"), "- Use pnpm.\n")
+    const output = runMemoryInit(
+      cwd,
+      ["--agents", "cline", "--non-interactive"],
+      mkdtempSync(join(tmpdir(), "ctxpipe-mem-cline-home-")),
+    )
+    expect(readFileSync(join(cwd, ".clinerules"), "utf8")).toBe("- Use pnpm.\n")
+    expect(output).toContain(
+      "Cline: .clinerules is a file, but Cline keeps its hooks and rules in a folder of that name.",
+    )
+  })
+
+  it("installs the Gemini CLI capture hooks and GEMINI.md, and keeps the other settings", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-gemini-"))
+    execFileSync("git", ["init", "-q", cwd])
+    mkdirSync(join(cwd, ".gemini"))
+    writeFileSync(
+      join(cwd, ".gemini", "settings.json"),
+      JSON.stringify({
+        theme: "dark",
+        hooks: {
+          AfterTool: [{ hooks: [{ type: "command", command: "lint" }] }],
+        },
+      }),
+    )
+    runMemoryInit(cwd, ["--agents", "gemini", "--non-interactive"])
+    const settings = JSON.parse(
+      readFileSync(join(cwd, ".gemini", "settings.json"), "utf8"),
+    ) as {
+      theme: string
+      hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>
+    }
+    expect(settings.theme).toBe("dark")
+    expect(settings.hooks.AfterTool?.[0]?.hooks?.[0]?.command).toBe("lint")
+    expect(settings.hooks.BeforeAgent?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host gemini --event BeforeAgent$/,
+    )
+    expect(settings.hooks.SessionStart?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host gemini --event SessionStart$/,
+    )
+    // No reply hook: Gemini CLI has no runner (ADR-024).
+    expect(settings.hooks.AfterAgent).toBeUndefined()
+    expect(readFileSync(join(cwd, "GEMINI.md"), "utf8")).toContain(
+      "`.agents/rules/ai-memory.md`",
+    )
+    // A second init changes nothing.
+    const before = readFileSync(join(cwd, ".gemini", "settings.json"), "utf8")
+    runMemoryInit(cwd, ["--agents", "gemini", "--non-interactive"])
+    expect(readFileSync(join(cwd, ".gemini", "settings.json"), "utf8")).toBe(
+      before,
+    )
+  })
+
   it("seeds Markdown layout, rule, skills, and Cursor hooks without MCP", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-init-"))
     runMemoryInit(cwd, ["--agents", "cursor", "--non-interactive"])
@@ -85,6 +224,11 @@ describe("memory init (end-to-end)", () => {
     expect(hooks.hooks?.beforeSubmitPrompt?.[0]?.command).toMatch(
       /memory capture observe --host cursor/,
     )
+    // The review line; no reply hook, as Cursor has no runner (ADR-024).
+    expect(hooks.hooks?.sessionStart?.[0]?.command).toMatch(
+      /memory capture observe --host cursor --event sessionStart/,
+    )
+    expect(hooks.hooks?.afterAgentResponse).toBeUndefined()
     expect(hooks.hooks?.stop).toBeUndefined()
     expect(hooks.hooks?.afterFileEdit).toBeUndefined()
     expect(hooks.hooks?.postToolUse).toBeUndefined()
@@ -109,7 +253,13 @@ describe("memory init (end-to-end)", () => {
     expect(settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.command).toMatch(
       /memory capture observe --host claude/,
     )
-    expect(settings.hooks?.Stop).toBeUndefined()
+    // The reply hook only records the agent's last reply (ADR-024).
+    expect(settings.hooks?.Stop?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host claude --event Stop/,
+    )
+    expect(settings.hooks?.SessionStart?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host claude --event SessionStart/,
+    )
     expect(settings.hooks?.PostToolUse).toBeUndefined()
   })
 
@@ -180,9 +330,18 @@ describe("memory init (end-to-end)", () => {
     expect(settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.command).toMatch(
       /memory capture observe --host claude/,
     )
-    expect(settings.hooks?.Stop).toBeUndefined()
+    // The reply hook only records the agent's last reply (ADR-024).
+    expect(settings.hooks?.Stop?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host claude --event Stop/,
+    )
+    expect(settings.hooks?.SessionStart?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host claude --event SessionStart/,
+    )
     expect(
       readFileSync(join(home, ".claude", "rules", "ai-memory.md"), "utf8"),
+    ).toBe("@~/.agents/rules/ai-memory.md\n")
+    expect(
+      readFileSync(join(home, ".agents", "rules", "ai-memory.md"), "utf8"),
     ).toContain("## Commit and share")
     expect(
       existsSync(join(home, ".claude", "skills", "capture-lesson", "SKILL.md")),
@@ -239,10 +398,16 @@ describe("memory init (end-to-end)", () => {
     expect(codexToml).toMatch(
       /memory capture observe --host codex --event UserPromptSubmit/,
     )
-    expect(codexToml).not.toContain("[[hooks.Stop]]")
+    expect(codexToml).toMatch(
+      /memory capture observe --host codex --event Stop/,
+    )
+    // The review line at the start of a session (ADR-024).
+    expect(codexToml).toMatch(
+      /memory capture observe --host codex --event SessionStart/,
+    )
     expect(codexToml).not.toContain("[[hooks.PostToolUse]]")
     expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
-      "ctxpipe-memory-capture",
+      "## Local memory (ctxpipe)",
     )
 
     expect(existsSync(join(cwd, ".opencode", "memory-capture.md"))).toBe(true)
@@ -272,6 +437,10 @@ describe("memory init (end-to-end)", () => {
     expect(vscodeHooks.hooks.UserPromptSubmit?.[0]?.command).toMatch(
       /memory capture observe --host vscode --event UserPromptSubmit/,
     )
+    // The review line; no reply hook, as GitHub Copilot has no runner.
+    expect(vscodeHooks.hooks.SessionStart?.[0]?.command).toMatch(
+      /memory capture observe --host vscode --event SessionStart/,
+    )
     expect(vscodeHooks.hooks.Stop).toBeUndefined()
 
     expect(
@@ -295,6 +464,9 @@ describe("memory init (end-to-end)", () => {
     )
     expect(
       readFileSync(join(home, ".copilot", "copilot-instructions.md"), "utf8"),
+    ).toContain("Read `~/.agents/rules/ai-memory.md`")
+    expect(
+      readFileSync(join(home, ".agents", "rules", "ai-memory.md"), "utf8"),
     ).toContain("## Read order")
     const vscodeUserInstructions = join(
       home,
@@ -307,7 +479,7 @@ describe("memory init (end-to-end)", () => {
       /applyTo:\s*"\*\*"/,
     )
     expect(readFileSync(vscodeUserInstructions, "utf8")).toContain(
-      "## Read order",
+      "## Local memory (ctxpipe)",
     )
     expect(
       existsSync(join(home, ".config", "opencode", "memory-capture.md")),
@@ -716,6 +888,27 @@ describe("generated memory hooks run the newest CLI", () => {
           ],
         },
       ],
+      // The retired `finalize` hook gives way to the reply hook.
+      Stop: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: `${unpinned} observe --host claude --event Stop`,
+            },
+          ],
+        },
+      ],
+      SessionStart: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: `${unpinned} observe --host claude --event SessionStart`,
+            },
+          ],
+        },
+      ],
     })
     const cursor = JSON.parse(
       readFileSync(join(cwd, ".cursor", "hooks.json"), "utf8"),
@@ -725,6 +918,9 @@ describe("generated memory hooks run the newest CLI", () => {
         {
           command: `${unpinned} observe --host cursor --event beforeSubmitPrompt`,
         },
+      ],
+      sessionStart: [
+        { command: `${unpinned} observe --host cursor --event sessionStart` },
       ],
     })
   })
@@ -965,9 +1161,9 @@ if (args[0] === "mcp" && args[1] === "remove") {
       }
       const codex = readFileSync(join(cwd, ".codex", "config.toml"), "utf8")
       expect(codex).toMatch(
-        /^model = "gpt"\n\n# BEGIN ctxpipe-memory-capture\n/,
+        /^model = "gpt"\n\n\[\[hooks\.UserPromptSubmit\]\]\n/,
       )
-      expect(codex).toContain("# END ctxpipe-memory-capture")
+      expect(codex).not.toContain("ctxpipe-memory-capture")
       expect(existsSync(join(cwd, ".ai", "memory", "index.md"))).toBe(true)
 
       const before = snapshot(cwd, home)

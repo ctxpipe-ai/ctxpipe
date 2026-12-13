@@ -165,6 +165,7 @@ export async function selectSlackMentionIntent(input: {
     const { capture } = await chat({
       adapter: getModel("fast", {
         name: "slack.mention-intent",
+        effort: "low",
         outputName: "mention_intent",
         temperature: 0,
       }),

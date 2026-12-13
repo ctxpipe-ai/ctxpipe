@@ -434,6 +434,37 @@ describe("libraries skill", () => {
       )
   })
 
+  it("adds claims to an owned file that still holds the old human-section markers, and the validator accepts it", async () => {
+    // The markers of the old human sections (removed by CTX-2103) are plain
+    // HTML comments of the base file now. The step keeps them; it adds none.
+    const body =
+      "# API\n\nThe API.\n\n<!-- ctxpipe:human -->\nA note that a human wrote.\n<!-- /ctxpipe:human -->\n"
+    const s = step(PNPM_SHOP, {
+      "knowledge/services/api.md": front(
+        {
+          kind: "Service",
+          name: "API",
+          generated_by: "ctxpipe-extract",
+          sources: [SOURCE_PATH],
+        },
+        body,
+      ),
+    })
+    s.mapFiles({ "apps/api": ["knowledge/services/api.md"] })
+    const out = s.run("libraries")
+    expect(out.ops).toContainEqual({
+      op: "update",
+      path: "knowledge/services/api.md",
+    })
+    const result = await s.validate("libraries")
+    expect(result.rejections).toEqual([])
+    const api = s.show(result.tree, "knowledge/services/api.md")
+    expect(api).toContain(body.trimEnd())
+    expect(api).toMatch(
+      /- to: \.\.\/libraries\/hono\.md\n\s+predicate: USES_LIBRARY/,
+    )
+  })
+
   // CTX-1083: on a later ingest no root step writes the Service file again.
   // The host map gives the root its file from the front matter `root`.
   it("adds USES_LIBRARY to the Service file that an earlier ingest wrote for the root", async () => {

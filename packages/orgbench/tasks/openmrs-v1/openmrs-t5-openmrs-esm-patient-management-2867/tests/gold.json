@@ -1,0 +1,51 @@
+{
+  "task": "openmrs-t5-openmrs-esm-patient-management-2867",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "openmrs-esm-patient-chart",
+    "openmrs-esm-core",
+    "openmrs-esm-patient-management"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-3299",
+      "aliases": ["jira:O3-3299"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-management/pull/1515",
+      "aliases": ["gh:openmrs-esm-patient-management#1515"]
+    },
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5480",
+      "aliases": ["jira:O3-5480"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/openmrs/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/openmrs/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\b((?:O3)-\\d+)\\b", "jira:$1"],
+    ["linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md", "jira:$1-$2"],
+    ["(?:pageId=|/spaces/(?:docs)/pages/)(\\d+)", "wiki:$1"],
+    [
+      "confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ]
+  ],
+  "claims": [
+    "The ticket proposed applying OpenMRS NameTemplates to the registration form, so that the chosen template defines which name fields appear and in which order, with a preferred name and an optional alternate name.",
+    "The ticket planned five steps: a REST API to fetch a name template by code name (RESTWS-938), a new config protected by a feature flag, layout for the preferred name only, layout for the alternate name, and finally making it the default and removing the flag.",
+    "The earlier PR that implemented the template-based layout (opened March 2025 by xprl-gjf, right after the step 1 REST PR was submitted) was closed without being merged, so the layout work was never landed.",
+    "The ticket is still in To Do and unassigned, so the template-based layout remains open work.",
+    "The ticket sits under the epic for reviving inactive esm-patient-management issues, which says old PRs may be outdated or abandoned and that a fresh PR based on the current codebase is the right approach."
+  ],
+  "reference": "The ticket O3-3299 proposed laying out registration name fields from NameTemplates, with a preferred and an alternate name, in five steps starting with the REST API (RESTWS-938) and a feature-flagged config. Its first step PR was submitted in Feb 2025, and the ticket is still To Do and unassigned (linear/teams/O3/issues/o3-3299--57037.md). The frontend PR #1515 implemented the template layout, but it was closed without merging (github/pulls/openmrs/openmrs-esm-patient-management/1515--2377688865.md). The ticket's parent epic O3-5480 collects long-inactive issues for revival and says abandoned PRs should be replaced by a new PR based on the current codebase (linear/teams/O3/issues/o3-5480--121414.md).",
+  "calibration": {
+    "gold": "The ticket O3-3299 proposed laying out registration name fields from NameTemplates, with a preferred and an alternate name, in five steps starting with the REST API (RESTWS-938) and a feature-flagged config. Its first step PR was submitted in Feb 2025, and the ticket is still To Do and unassigned (linear/teams/O3/issues/o3-3299--57037.md). The frontend PR #1515 implemented the template layout, but it was closed without merging (github/pulls/openmrs/openmrs-esm-patient-management/1515--2377688865.md). The ticket's parent epic O3-5480 collects long-inactive issues for revival and says abandoned PRs should be replaced by a new PR based on the current codebase (linear/teams/O3/issues/o3-5480--121414.md).\n\n- The ticket proposed applying OpenMRS NameTemplates to the registration form, so that the chosen template defines which name fields appear and in which order, with a preferred name and an optional alternate name.\n- The ticket planned five steps: a REST API to fetch a name template by code name (RESTWS-938), a new config protected by a feature flag, layout for the preferred name only, layout for the alternate name, and finally making it the default and removing the flag.\n- The earlier PR that implemented the template-based layout (opened March 2025 by xprl-gjf, right after the step 1 REST PR was submitted) was closed without being merged, so the layout work was never landed.\n- The ticket is still in To Do and unassigned, so the template-based layout remains open work.\n- The ticket sits under the epic for reviving inactive esm-patient-management issues, which says old PRs may be outdated or abandoned and that a fresh PR based on the current codebase is the right approach.\n\nSources: https://openmrs.atlassian.net/browse/O3-3299, https://github.com/openmrs/openmrs-esm-patient-management/pull/1515, https://openmrs.atlassian.net/browse/O3-5480",
+    "dump": "abandoned after alternate appear applying approach based being chosen closed codebase collects config current default defines earlier esm-patient-management feature feature-flagged fetch fields finally first fresh frontend github implemented inactive issues landed laying layout linear long-inactive making march merged merging nametemplates never o3-3299 o3-3299--57037 o3-5480 o3-5480--121414 opened openmrs openmrs-esm-patient-management optional order outdated parent planned preferred proposed protected pulls registration remains removing replaced restws-938 revival reviving right should starting steps still submitted teams template template-based ticket unassigned under which without xprl-gjf\n\nhttps://openmrs.atlassian.net/browse/O3-3299\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/1515\nhttps://openmrs.atlassian.net/browse/O3-5480\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/1515\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=26274878\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=25476979\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=1293090819"
+  }
+}

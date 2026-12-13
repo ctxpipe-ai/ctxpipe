@@ -2,13 +2,14 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   classifyText,
   observeCapture,
   digestCapture,
 } from "../../src/memory/capture.js"
+import { stubCueEnv } from "./cue-env.js"
 
 describe("memory/capture recall", () => {
   it("keeps the rule forms that a person states without an imperative cue", () => {
@@ -106,6 +107,7 @@ describe("memory/capture recall", () => {
 })
 
 describe("memory/capture personal destination", () => {
+  beforeEach(stubCueEnv)
   afterEach(() => vi.unstubAllEnvs())
 
   const capture = (host: "claude" | "codex" | "cursor") => {

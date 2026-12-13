@@ -43,8 +43,9 @@ export const INDEX_RUN_CONFIG_URL_ENV = "INDEX_RUN_CONFIG_URL"
 
 /**
  * The exit codes of the runner. The broker reads the outputs only after
- * `ok`. `startMarkerTaken`: the start marker was already there (HTTP 412),
- * so another party read the config first, and no indexer ran.
+ * `ok`. `startMarkerTaken`: the start marker or the Zoekt object was
+ * already there (HTTP 412), so another party read the config first, and no
+ * job ran.
  * `configMissing`: the runner did not get a valid config, and no indexer
  * ran. The broker raises the alarm on this code only when the start marker
  * of the run is there.
@@ -133,6 +134,14 @@ export function indexRunConfigSchemaWith(options: {
      */
     startMarker: z.strictObject({ putUrl: url }),
     outputs: z.strictObject({
+      /**
+       * The shards of `zoekt-index`, which runs before any job of the run:
+       * a PUT with `If-None-Match: *`, which the broker signs into the URL.
+       * So a second PUT gives 412, and the broker installs shards only from
+       * this object.
+       */
+      zoekt: z.strictObject({ putUrl: url }),
+      /** The SCIP indexes of the jobs. */
       shards: z.strictObject({ putUrl: url }),
       report: z.strictObject({ putUrl: url }),
     }),

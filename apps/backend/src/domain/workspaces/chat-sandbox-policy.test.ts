@@ -462,6 +462,47 @@ describe("judgeChatToolWithFastModel", () => {
     }
   })
 
+  it("asks the fast model at low reasoning effort (CTX-2112)", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-key")
+    vi.stubEnv("MODEL_PROVIDER_URL", "https://judge.test/v1")
+    vi.stubEnv("MODEL_FAST_NAME", "fast?reasoning.effort=high")
+    let body: Record<string, unknown> | undefined
+    server.use(
+      http.post(
+        "https://judge.test/v1/chat/completions",
+        async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({
+            id: "judge",
+            model: "fast",
+            choices: [
+              {
+                message: { role: "assistant", content: "allow" },
+                finish_reason: "stop",
+              },
+            ],
+          })
+        },
+      ),
+    )
+
+    await expect(judgeChatToolWithFastModel("doom_loop", "ls")).resolves.toBe(
+      "allow",
+    )
+    expect(body).toMatchObject({ model: "fast", reasoning_effort: "low" })
+
+    // A spec with no effort gets none: a model with no reasoning can refuse
+    // the field.
+    vi.stubEnv("MODEL_FAST_NAME", "fast")
+    await judgeChatToolWithFastModel("doom_loop", "ls")
+    expect(body).not.toHaveProperty("reasoning_effort")
+    // The effort only goes down: a lower spec effort stays.
+    vi.stubEnv("MODEL_FAST_NAME", "fast?reasoning.effort=none")
+    await judgeChatToolWithFastModel("doom_loop", "ls")
+    expect(body).toMatchObject({ reasoning_effort: "none" })
+  })
+
   it("answers deny for a request over the cap without a model request", async () => {
     // An unhandled request fails the test (MSW onUnhandledFrame: error).
     await expect(

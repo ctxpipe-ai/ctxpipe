@@ -23,7 +23,8 @@ FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e13857
 RUN export GOTOOLCHAIN=auto GOBIN=/zoekt-bin GOPROXY='https://proxy.golang.org|direct' && \
     for attempt in 1 2 3 4 5; do \
       go install github.com/sourcegraph/zoekt/cmd/zoekt-index@596c362fcf1388fe0082acfcfc80c4d172efb7c1 && \
-      go install github.com/sourcegraph/zoekt/cmd/zoekt-webserver@596c362fcf1388fe0082acfcfc80c4d172efb7c1 && exit 0; \
+      go install github.com/sourcegraph/zoekt/cmd/zoekt-webserver@596c362fcf1388fe0082acfcfc80c4d172efb7c1 && \
+      go install github.com/sourcegraph/zoekt/cmd/zoekt@596c362fcf1388fe0082acfcfc80c4d172efb7c1 && exit 0; \
       echo "go install failed (attempt $attempt of 5)" >&2; \
       sleep $((attempt * 5)); \
     done; \
@@ -133,7 +134,6 @@ COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
 ENV BUN_INSTALL=/usr/local
 
 # Runtime build tools let indexers resolve and compile real-world projects.
-# universal-ctags lets zoekt-index record symbol metadata for sym: queries.
 # The Maven wrapper (mvnw) needs unzip and curl (CTX-1921). Without unzip, it
 # gets the .tar.gz distribution, which fails a hash pinned for the .zip. Without
 # curl or wget, it cannot get a wrapper jar that the repository does not commit.
@@ -158,13 +158,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ruby \
     ruby-dev \
     ruby-bundler \
-    universal-ctags \
     unzip \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=go-tools /usr/local/go /usr/local/go
 COPY --from=go-tools /zoekt-bin/zoekt-index /usr/local/bin/zoekt-index
 COPY --from=go-tools /zoekt-bin/zoekt-webserver /usr/local/bin/zoekt-webserver
+# The broker loads each Zoekt shard of an index run with it before it serves
+# the shard (ADR-081, decision 2): a shard that crashes the load is refused.
+COPY --from=go-tools /zoekt-bin/zoekt /usr/local/bin/zoekt
 COPY --from=node-tools /usr/local/ /usr/local/
 COPY --from=rust-tools /usr/local/cargo /usr/local/cargo
 COPY --from=rust-tools /usr/local/rustup /usr/local/rustup

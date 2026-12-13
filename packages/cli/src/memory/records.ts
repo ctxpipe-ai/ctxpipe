@@ -69,8 +69,9 @@ export function legacyRecordCounts(cwd: string): Record<string, number> {
 
 /**
  * The operations that move the 0.2.0 lesson and decision records into the
- * ADR-024 layout. Each moved record gets a marker comment with its old path.
- * A record whose marker is already in the target is not written again, so a
+ * ADR-024 layout. Each moved record gets a visible "Moved from" line with its
+ * old path (an older CLI wrote an HTML comment, which counts too). A record
+ * whose line is already in the target is not written again, so a
  * run that stopped before it removed the old files does not add a record
  * twice. The old file goes after the write. A record that does not fit stays
  * where it is and is in `kept`. Throws when a target path goes through a
@@ -114,7 +115,10 @@ export function buildLegacyRecordMove(
         join(memoryRoot, "lessons-learned.md"),
         LESSONS_SEED,
         "move the 0.2.0 lesson records into lessons-learned.md",
-        lessons.map((r) => ({ marker: marker(r.rel), text: lessonEntry(r) })),
+        lessons.map((r) => ({
+          markers: [movedFrom(r.rel), legacyMarker(r.rel)],
+          text: lessonEntry(r),
+        })),
       ),
     )
   }
@@ -129,14 +133,17 @@ export function buildLegacyRecordMove(
     const moved = new Map<string, string>()
     for (const name of existing) {
       const text = readFileSync(join(decisionsDir, name), "utf8")
-      const found = text.match(/<!-- ctxpipe: moved from (\S+)/)
+      // CLI 0.5.x and older wrote the path in an HTML comment.
+      const found = text.match(
+        /(?:\*\*Moved from:\*\*|<!-- ctxpipe: moved from) (\S+)/,
+      )
       if (found?.[1]) moved.set(found[1], name)
     }
     let next = Math.max(
       0,
       ...existing.map((name) => Number(/^ADR-(\d+)/.exec(name)?.[1] ?? 0)),
     )
-    const rows: Array<{ marker: string; text: string }> = []
+    const rows: Array<{ markers: string[]; text: string }> = []
     for (const record of decisions) {
       let file = moved.get(record.rel)
       if (!file) {
@@ -158,7 +165,7 @@ export function buildLegacyRecordMove(
       }
       const number = file.replace(/^(ADR-\d+).*$/, "$1")
       rows.push({
-        marker: `](${file})`,
+        markers: [`](${file})`],
         text: `| [${number}](${file}) | ${record.title.replace(/\|/g, "\\|")} | ${status(record)} |\n`,
       })
     }
@@ -194,12 +201,12 @@ export function buildLegacyRecordMove(
   return result
 }
 
-/** Appends each part whose marker is not in the file yet. */
+/** Appends each part that has none of its markers in the file yet. */
 function appendOperation(
   path: string,
   seed: string,
   description: string,
-  parts: Array<{ marker: string; text: string }>,
+  parts: Array<{ markers: string[]; text: string }>,
 ): WriteTextOperation {
   return {
     type: "write-text",
@@ -207,7 +214,9 @@ function appendOperation(
     description,
     content(existing) {
       const base = existing ?? seed
-      const add = parts.filter(({ marker }) => !base.includes(marker))
+      const add = parts.filter(
+        ({ markers }) => !markers.some((marker) => base.includes(marker)),
+      )
       if (add.length === 0) return base
       const glue = base.endsWith("\n") ? "" : "\n"
       return `${base}${glue}${add.map(({ text }) => text).join("")}`
@@ -215,7 +224,13 @@ function appendOperation(
   }
 }
 
-function marker(rel: string): string {
+/** The visible line that names the 0.2.0 record of a moved entry. */
+function movedFrom(rel: string): string {
+  return `**Moved from:** ${rel.split("\\").join("/")}`
+}
+
+/** CLI 0.5.x and older named the record in an HTML comment: found, never written. */
+function legacyMarker(rel: string): string {
   return `<!-- ctxpipe: moved from ${rel.split("\\").join("/")}`
 }
 
@@ -223,7 +238,7 @@ function lessonEntry(record: LegacyRecord): string {
   const lines = [
     "",
     `### ${record.title}`,
-    `${marker(record.rel)} -->`,
+    `- ${movedFrom(record.rel)}`,
     ...fieldLines(record).map(([key, value]) => `- **${key}:** ${value}`),
   ]
   const body = shiftHeadings(record.body, 3)
@@ -244,7 +259,7 @@ function decisionFile(number: string, record: LegacyRecord): string {
     head.join(" | "),
     ...(files ? ["", `**Files:** ${files}`] : []),
     "",
-    `${marker(record.rel)} (CLI 0.2.0 record \`${record.id}\`) -->`,
+    `${movedFrom(record.rel)} (CLI 0.2.0 record \`${record.id}\`)`,
     ...(body ? ["", body] : []),
   ].join("\n")}\n`
 }
