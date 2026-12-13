@@ -65,7 +65,7 @@ beforeAll(() => {
     for (const part of twin.context.paths)
       write(join(home, treeOf(twin), part, "a/1.md"), `# ${name} ${part}`)
     // A file of the ingest: it is not in the paths of the twin.
-    write(join(home, treeOf(twin), "knowledge/note.md"), "Not published.")
+    write(join(home, treeOf(twin), "knowledge/note.md"), "A page of ctxpipe.")
     if (twin.store) {
       const store = join(home, inHome(twin.store))
       write(join(store, "manifest.json"), '{"a":1}\n')
@@ -94,7 +94,7 @@ beforeAll(() => {
   // Two releases: the second one adds a twin, and the first one stays.
   for (const [tag, ...twinsOfTag] of [
     ["v1", "flink-v1", "gitlab-v1"],
-    ["v2", "zulip-v2"],
+    ["v2", "zulip-v2", "zulip-v2-knowledge"],
   ] as [string, ...string[]][]) {
     const packed = data(
       home,
@@ -130,6 +130,21 @@ describe("the data release", () => {
     expect(existsSync(join(tree, "knowledge"))).toBe(false)
   })
 
+  it("puts the pages that ctxpipe wrote into the context tree of Zulip, also when the tree is there", () => {
+    const tree = join(user, treeOf(twins["zulip-v2"] as Twin))
+    const zulip = () =>
+      data(user, "fetch", "zulip-v2", "--from", release, "--manifest", manifest)
+    expect(zulip().stderr).toBe("")
+    rmSync(join(tree, "knowledge"), { recursive: true })
+    expect(zulip().stderr).toBe("")
+    expect(readFileSync(join(tree, "knowledge/note.md"), "utf8")).toBe(
+      "A page of ctxpipe.",
+    )
+    expect(readFileSync(join(tree, "chat/a/1.md"), "utf8")).toBe(
+      "# zulip-v2 chat",
+    )
+  })
+
   it("ends each published file with the canary, and publishes no sealed task", () => {
     const { canary, archives } = JSON.parse(readFileSync(manifest, "utf8"))
     expect(canary).toMatch(/^[0-9a-f-]{36}$/)
@@ -137,6 +152,7 @@ describe("the data release", () => {
       "flink-v1": { tag: "v1" },
       "gitlab-v1": { tag: "v1" },
       "zulip-v2": { tag: "v2" },
+      "zulip-v2-knowledge": { tag: "v2", files: 1 },
     })
     for (const name of Object.keys(archives)) {
       const out = join(work, "out", name)

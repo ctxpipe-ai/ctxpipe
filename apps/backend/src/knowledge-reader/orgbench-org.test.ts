@@ -415,7 +415,7 @@ describe("the stages after mine", () => {
       join(bin, "docker"),
       `#!/bin/sh
 echo "$*" >>"${home}/docker-calls"
-[ "$2" != build ]
+[ "$2" != build ] && [ "$2" != inspect ]
 `,
     )
     chmodSync(join(bin, "docker"), 0o755)
@@ -432,10 +432,36 @@ echo "$*" >>"${home}/docker-calls"
     expect(
       readFileSync(join(home, "docker-calls"), "utf8").trim().split("\n"),
     ).toEqual([
+      "image inspect an-image",
       "buildx create --name orgbench --driver docker-container",
-      "buildx build --builder orgbench --load -f apps/codesearch/Dockerfile -t an-image .",
+      "buildx build --builder orgbench --load -f apps/codesearch/Dockerfile -t an-image -",
       "buildx rm orgbench",
     ])
+  })
+
+  it("builds the code index image of a commit from the files of that commit", () => {
+    const bin = join(home, "commit-bin")
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/bin/sh
+[ "$2" = build ] && echo "$*" && tar -t
+[ "$2" != inspect ]
+`,
+    )
+    chmodSync(join(bin, "docker"), 0o755)
+    const out = execFileSync(
+      "python3",
+      ["-c", 'import org\norg.build_codesearch("an-image", "HEAD")'],
+      {
+        cwd: RUNNER,
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: home },
+        encoding: "utf8",
+        maxBuffer: 64e6,
+      },
+    ).split("\n")
+    expect(out.some((line) => line.endsWith("-t an-image -"))).toBe(true)
+    expect(out).toContain("apps/codesearch/Dockerfile")
   })
 
   it("runs no task of an earlier store after a new freeze", () => {

@@ -7,6 +7,7 @@
       "context": {
         "repo": "ctxpipe-ai/orgbench-zulip-context",
         "sha": "18730e9806c0d0645d6dab63413144bc9f1fce68",
+        "publicSha": "76eee2f044666ab44284547048b8b176e3c49898",
         "paths": ["github", "chat"]
       },
       "sealed": "~/.cache/ctxpipe-bench/sealed/zulip-v2",
@@ -63,6 +64,7 @@
       "context": {
         "repo": "ctxpipe-ai/orgbench-flink-context",
         "sha": "b8c6ebb7b3fdd0578fdc34168a08644915ab1445",
+        "publicSha": "80777488291caa00bf16ed8f1a53fa8bc8dcb0c0",
         "paths": ["github", "linear", "confluence", "slack"]
       },
       "store": "~/.cache/ctxpipe-bench/flink/store",
@@ -163,6 +165,7 @@
       "context": {
         "repo": "ctxpipe-ai/orgbench-gitlab-context",
         "sha": "c3d2ff8f4a01cdbd67d1b0d0641eb7d0e4453b01",
+        "publicSha": "ebf36c5bdba0fff027bcb837dcd6acf1d7ec356c",
         "paths": ["github", "linear", "confluence"]
       },
       "store": "~/.cache/ctxpipe-bench/gitlab/store",
@@ -360,6 +363,7 @@
       "context": {
         "repo": "local/orgbench-pytest-dev-v1-context",
         "sha": "4b599e5ac5d7e4726f0a67bb79c03103c78e3c0d",
+        "publicSha": "1ec58b1e63577f636e580c5286953f47e07de179",
         "paths": ["github"]
       },
       "store": "~/.cache/ctxpipe-bench/pytest-dev/store",
@@ -367,7 +371,7 @@
       "ctxWorkspace": "pytest-dev-v1",
       "workspaceSha": "4b599e5ac5d7e4726f0a67bb79c03103c78e3c0d",
       "codesearchPort": 7701,
-      "codesearchImage": "ctxpipe-bench-codesearch:46dc4722c",
+      "codesearchImage": "ctxpipe-bench-codesearch:f4d0ca4b2",
       "where": {
         "tools": "{checkout} The issues and pull requests of the organization are on GitHub (owner pytest-dev): use the GitHub MCP tools.",
         "ctx": "{checkout} The issues, the pull requests and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
@@ -390,6 +394,7 @@
       "context": {
         "repo": "local/orgbench-openmrs-v1-context",
         "sha": "8ca3dba193787de31818bef46bbe8c43919c2ae4",
+        "publicSha": "d94074b844dbb7114ee18f58b76f732341a76f7d",
         "paths": ["github", "linear", "confluence"]
       },
       "store": "~/.cache/ctxpipe-bench/openmrs/store",

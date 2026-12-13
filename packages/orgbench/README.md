@@ -112,7 +112,65 @@ To run each dev task, remove `--tasks` and set a higher cap. To run the holdout,
 | `b1plus` | Each repository and each record as files |
 | `oracle` | Only the records that hold the answer |
 
-The vendor tools read a local copy of the sources at T. The agent has no web access. The arm `ctx` needs a ctxpipe organization that holds the context repository of the twin, and its server spans. The archives have the files of that repository, but not the Git repository. The repositories of Flink, GitLab and Zulip are private, and those of pytest-dev and OpenMRS are on no server. So you can run each other arm from the published data, but not `ctx`. [RUNNER.md](RUNNER.md#the-ctx-arm) explains it.
+The vendor tools read a local copy of the sources at T. The agent has no web access. The arm `ctx` reads a ctxpipe that runs on your host, and you must first give it the records of the twin.
+
+### Run the arm ctx
+
+You need all that [Run it](#run-it) names, and also [Bun](https://bun.sh), [Rust](https://rustup.rs) and 12 GB of memory for Docker.
+
+1. Install the packages of the repository:
+
+   ```sh
+   pnpm install
+   ```
+
+2. See what the ingest costs. This step makes no model call:
+
+   ```sh
+   pnpm --filter @ctxpipe/orgbench orgbench fetch flink-v1
+   pnpm --filter @ctxpipe/orgbench orgbench ingest flink-v1
+   ```
+
+3. Ingest the records, with a cap. The cost is mostly embeddings, and the ingest stops at the cap. It can take some hours. When it stops, run the command again: it continues.
+
+   ```sh
+   export MODEL_PROVIDER_API_KEY=…   # your OpenRouter key
+   pnpm --filter @ctxpipe/orgbench orgbench ingest flink-v1 --cap-usd 5
+   ```
+
+   | Twin | Expected cost | Smallest cap |
+   | --- | --- | --- |
+   | `flink-v1` | $3.99 | $4.79 |
+   | `gitlab-v1` | $2.03 | $2.44 |
+   | `zulip-v2` | $2.89 | $3.47 |
+   | `pytest-dev-v1` | $0.85 | $1.02 |
+   | `openmrs-v1` | $10.34 | $12.41 |
+
+   The estimate is $0.05 for each MB of text. Our own ingests cost between $0.04 and $0.05 for each MB.
+
+4. Run a task with the ctxpipe of your clone. It needs the model keys of [Run it](#run-it) and the `MODEL_PROVIDER_API_KEY` of step 3:
+
+   ```sh
+   export CTXPIPE_API_KEY="$(apps/backend/evals/bench/stack.sh key flink-v1)"
+   pnpm --filter @ctxpipe/orgbench orgbench run --twin flink-v1 --arms ctx --models sonnet --kept HEAD \
+     --tasks flink-t5-jira-flink-40708 --cap-usd 2 --out ~/orgbench/first-ctx-run
+   ```
+
+   `--kept` names the commit of the ctxpipe build. The builds of our runs are in `configs` of the [receipts](receipts/). A build whose knowledge plane is not that of your clone ingests all records again, with a cap of its own ($6). That cap is too small for `openmrs-v1`: use `HEAD` for that twin.
+
+To stop the local ctxpipe, run `apps/backend/evals/bench/stack.sh down`. It keeps the data.
+
+**The commit of your run is not the commit of the receipts.** The archives have a marker in place of each [key value](DATASET.md#composition), and the SHA of a commit changes with each byte. So the same records have the commit `publicSha` of [arms.json](runner/arms.json). `ingest` stops when your records give another commit. These are all the differences:
+
+| Twin | Record files with a marker | All record files |
+| --- | --- | --- |
+| `flink-v1` | 14 | 14,301 |
+| `gitlab-v1` | 4 | 3,253 |
+| `zulip-v2` | 26 | 13,386 |
+| `pytest-dev-v1` | 7 | 3,421 |
+| `openmrs-v1` | 21 | 6,375 |
+
+Each other record file has the same bytes. The README of the context repository is also not there, and for Zulip two files with instructions for agents (`AGENTS.md` and a skill).
 
 ## The receipts
 
