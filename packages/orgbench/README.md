@@ -112,7 +112,7 @@ To run each dev task, remove `--tasks` and set a higher cap. To run the holdout,
 | `b1plus` | Each repository and each record as files |
 | `oracle` | Only the records that hold the answer |
 
-The vendor tools read a local copy of the sources at T. The agent has no web access. The arm `ctx` needs a ctxpipe organization that holds the context repository of the twin, and its server spans. [RUNNER.md](RUNNER.md#the-ctx-arm) explains it.
+The vendor tools read a local copy of the sources at T. The agent has no web access. The arm `ctx` needs a ctxpipe organization that holds the context repository of the twin, and its server spans. The archives have the files of that repository, but not the Git repository. The repositories of Flink, GitLab and Zulip are private, and those of pytest-dev and OpenMRS are on no server. So you can run each other arm from the published data, but not `ctx`. [RUNNER.md](RUNNER.md#the-ctx-arm) explains it.
 
 ## The receipts
 
