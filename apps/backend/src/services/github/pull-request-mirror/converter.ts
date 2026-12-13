@@ -1,5 +1,6 @@
 import { parse as parseYaml, stringify } from "yaml"
 
+import { splitFrontmatter } from "../../../domain/codeIngestion/connectorFrontmatter.js"
 import {
   actorLine,
   type GithubActor,
@@ -8,7 +9,6 @@ import {
 } from "../github-mirror.js"
 import { reduceBotComment } from "./bot-comment.js"
 import type {
-  BotSummary,
   GithubPrComment,
   GithubPrFileChange,
   GithubPrRequiredCheck,
@@ -37,78 +37,31 @@ function heading(title: string): string {
   return `# ${trimmed}`
 }
 
-type Entry = GithubPrReview | GithubPrComment
-
-/** The fragment of the GitHub URL of a review or a comment. */
-function entryAnchor(entry: Entry): string {
-  if ("state" in entry) return `pullrequestreview-${entry.id}`
-  return entry.kind === "review"
-    ? `discussion_r${entry.id}`
-    : `issuecomment-${entry.id}`
-}
-
-/** The lines of a review or a comment before its text. */
-function entryHead(entry: Entry): string {
-  if ("state" in entry)
-    return `### ${actorLine(entry.author)} — ${entry.state}\n\n${entry.submittedAt ?? "unknown time"}\n\n`
-  const loc =
-    entry.path != null
-      ? `\n\n\`${entry.path}${entry.line != null ? `:${entry.line}` : ""}\``
-      : ""
-  return `### ${entry.createdAt} · ${actorLine(entry.author)}${loc}\n\n`
-}
-
-/** The line after a reduced text: the full text stays on GitHub. */
-function originalLink(url: string, entry: Entry): string {
-  return `\n\n[Original comment](${url}#${entryAnchor(entry)})`
-}
-
 /**
  * The text of a review or a comment. A bot comment is reduced to its signal
  * (CTX-2134), with a link to the original. The text of a person never
  * changes.
  */
-function entryText(url: string, entry: Entry): string {
+function entryText(entry: GithubPrReview | GithubPrComment): string {
   if (entry.author.type !== "bot") return entry.body
-  const text = `${entry.summary?.text ?? reduceBotComment(entry.body)}${originalLink(url, entry)}`
+  const shortened = entry.shortened ?? reduceBotComment(entry.body)
+  const text = `${shortened}\n\n[Original comment](${entry.url})`
   return text.length < entry.body.length ? text : entry.body
 }
 
-/**
- * The model summary of `entry` in an earlier mirror file of its pull request
- * at `url`, or null when the file has none for `hash`. The front matter
- * holds the hash. The text is between the two exact parts that the renderer
- * writes: the head of the entry and the link to the original.
- */
-export function storedBotSummary(
-  content: string,
-  url: string,
-  entry: Entry,
-  hash: string,
-): BotSummary | null {
-  let data: unknown
-  try {
-    data = parseYaml(/^---\n([\s\S]*?)\n---/.exec(content)?.[1] ?? "")
-  } catch {
-    return null
-  }
-  if (asRecord(asRecord(data)?.botSummaries)?.[entryAnchor(entry)] !== hash)
-    return null
-  const head = entryHead(entry)
-  const start = content.indexOf(head)
-  const end = content.indexOf(originalLink(url, entry), start)
-  return start < 0 || end < 0
-    ? null
-    : { hash, text: content.slice(start + head.length, end) }
+/** The model summaries that a mirror file holds, by the hash of the comment. */
+export function storedBotSummaries(content: string): Record<string, string> {
+  const stored = splitFrontmatter(content)?.data.botSummaries
+  return Object.fromEntries(
+    Object.entries(asRecord(stored) ?? {}).flatMap(([hash, text]) =>
+      typeof text === "string" ? [[hash, text]] : [],
+    ),
+  )
 }
 
 export function renderGithubPullRequest(
   snapshot: GithubPullRequestSnapshot,
 ): GithubMirrorFile {
-  const summaries = [...snapshot.reviews, ...snapshot.comments].flatMap(
-    (entry) =>
-      entry.summary ? [[entryAnchor(entry), entry.summary.hash]] : [],
-  )
   const sections = [
     frontmatter({
       source: "github",
@@ -133,9 +86,7 @@ export function renderGithubPullRequest(
       mergedAt: snapshot.mergedAt,
       files: snapshot.files,
       requiredChecks: snapshot.requiredChecks,
-      ...(summaries.length
-        ? { botSummaries: Object.fromEntries(summaries) }
-        : {}),
+      ...(snapshot.botSummaries ? { botSummaries: snapshot.botSummaries } : {}),
     }),
     heading(snapshot.title),
     snapshot.body.trim() || "_No description._",
@@ -144,19 +95,24 @@ export function renderGithubPullRequest(
   if (snapshot.reviews.length > 0) {
     sections.push(
       "## Reviews",
-      ...snapshot.reviews.map(
-        (review) =>
-          `${entryHead(review)}${entryText(snapshot.url, review).trim() || "_No review body._"}`,
-      ),
+      ...snapshot.reviews.map((review) => {
+        const when = review.submittedAt ?? "unknown time"
+        const body = entryText(review).trim() || "_No review body._"
+        return `### ${actorLine(review.author)} — ${review.state}\n\n${when}\n\n${body}`
+      }),
     )
   }
 
   if (snapshot.comments.length > 0) {
     sections.push(
       "## Conversation",
-      ...snapshot.comments.map(
-        (comment) => `${entryHead(comment)}${entryText(snapshot.url, comment)}`,
-      ),
+      ...snapshot.comments.map((comment) => {
+        const loc =
+          comment.path != null
+            ? `\n\n\`${comment.path}${comment.line != null ? `:${comment.line}` : ""}\``
+            : ""
+        return `### ${comment.createdAt} · ${actorLine(comment.author)}${loc}\n\n${entryText(comment)}`
+      }),
     )
   }
 

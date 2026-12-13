@@ -17,15 +17,15 @@ export type GithubPrFileChange = {
   previousPath?: string
 }
 
-/** The model summary of a long bot comment, and the hash of what it read. */
-export type BotSummary = { hash: string; text: string }
-
 export type GithubPrReview = {
   id: number
   author: GithubActor
   state: string
   body: string
-  summary?: BotSummary
+  /** The page of the review on GitHub. */
+  url: string
+  /** The text of a bot review in the mirror (`reduceBotComment` when absent). */
+  shortened?: string
   submittedAt: string | null
 }
 
@@ -34,7 +34,10 @@ export type GithubPrComment = {
   kind: "conversation" | "review"
   author: GithubActor
   body: string
-  summary?: BotSummary
+  /** The page of the comment on GitHub. */
+  url: string
+  /** The text of a bot comment in the mirror (`reduceBotComment` when absent). */
+  shortened?: string
   createdAt: string
   path?: string
   line?: number | null
@@ -68,4 +71,6 @@ export type GithubPullRequestSnapshot = {
   reviews: GithubPrReview[]
   comments: GithubPrComment[]
   requiredChecks: GithubPrRequiredCheck[]
+  /** The model summaries of its long bot comments, by the hash of the comment. */
+  botSummaries?: Record<string, string>
 }

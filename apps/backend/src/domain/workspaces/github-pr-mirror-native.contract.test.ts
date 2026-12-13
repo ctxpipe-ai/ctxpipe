@@ -604,6 +604,7 @@ it(
         await f.runner.cancelWorkflowRun(f.handle.workflowRun.id)
         const comment = (databaseId: number, login: string, body: string) => ({
           databaseId,
+          url: `${SOURCE_URL}/pull/7#issuecomment-${databaseId}`,
           author: { login, __typename: login === "alice" ? "User" : "Bot" },
           body,
           createdAt: `2026-03-01T00:00:${databaseId}Z`,

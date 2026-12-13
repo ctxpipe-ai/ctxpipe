@@ -10,7 +10,7 @@ import { githubRepoFullNameFromWorkspaceUrl } from "../domain/workspaces/write-s
 import { findRepositoriesByNormalizedGitUrls } from "../models/repositories.js"
 import { listWorkspaceSourceRows } from "../models/workspace-sources.js"
 import { getLogger } from "../observability/logger.js"
-import { readGitFiles, readGitPackFromRemote } from "../services/git/pack.js"
+import { listMarkdownFilesAtGitSha } from "../services/git/clone-tree.js"
 import type { GithubMirrorFile } from "../services/github/github-mirror.js"
 import {
   type RepositoryIngestionChildStep,
@@ -87,18 +87,13 @@ export async function readGithubMirrorFiles(input: {
       refresh: true,
     })
     if (!resolved) return new Map()
-    const pack = await readGitPackFromRemote({
+    const files = await listMarkdownFilesAtGitSha({
       url: resolved.revision.remote.url,
       sha: resolved.revision.sha,
       token: resolved.token,
       root: workspaceRootPath(resolved.revision),
+      readPaths: input.paths,
     })
-    const files = await readGitFiles(
-      pack,
-      (path) => input.paths.includes(path),
-      undefined,
-      null,
-    )
     return new Map(files.map((file) => [file.path, file.content]))
   })
 }

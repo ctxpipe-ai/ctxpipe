@@ -20,10 +20,11 @@ comment. Do not skip it, and do not cut it to its first lines.
   With no model, or when the call fails, the result of the first pass stays in
   full. The model never stops the mirror.
 - **The mirror file is the cache:** `botSummaries` in the front matter holds
-  the hash of each summarized comment, and the body holds the summary. The next
-  sync reuses it when the hash is the same. There is no table for it. Each
-  Workspace has its own mirror, so two Workspaces that link one repository
-  each make the summary one time.
+  each summary by the hash of the full comment. The next sync reuses it when
+  the hash is the same. A sync never reads a summary back from the body,
+  because a person can write there. There is no table for it. Each Workspace
+  has its own mirror, so two Workspaces that link one repository each make the
+  summary one time.
 - **The original:** each shorter comment ends with a link to the comment on
   GitHub. The text of a person never changes.
 - **Earlier mirrors:** a file gets the new form at the next sync of its pull

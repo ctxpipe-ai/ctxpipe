@@ -25,74 +25,76 @@ const BOILERPLATE_LINE =
 const ALERT_MARK = /❌|⚠|🔴|🚨|💔|⛔|:x:|:warning:|:rotating_light:/
 
 /** A mark or a word of a failure, a warning or a risk. */
-export const ALERT =
-  /❌|⚠|🔴|🚨|💔|⛔|:x:|:warning:|:rotating_light:|\b(?:fail(?:ed|ing|ures?|s)?|errors?|critical|high|severe|vulnerab\w*|timed out|missing|exceed\w*|over budget|regress\w*)\b/i
+export const ALERT = new RegExp(
+  `${ALERT_MARK.source}|${/\b(?:fail(?:ed|ing|ures?|s)?|errors?|critical|high|severe|vulnerab\w*|timed out|missing|exceed\w*|over budget|regress\w*)\b/.source}`,
+  "i",
+)
 
 /** What a table cell with no signal holds: numbers, units, and "it passed". */
 const QUIET_CELL =
   /^(?:[\s\d.,:%+\-−±<>()/~*_ø→✅✔🟢🎉🏆👏🔍ℹ️\u{1F000}-\u{1FAFF}\u{FE0F}]|\b(?:[kmg]?i?b|bytes?|m?s|µs|ns|min|removed|new file|unchanged|no change|pass(?:ed|ing)?|success(?:ful)?|ok|n\/a|none)\b)*$/iu
 
-const UNITS: Record<string, number> = { b: 1, k: 1e3, m: 1e6, g: 1e9 }
+/** The first number of a cell with its unit, in bytes when it is a size. */
+function amountOf(cell = ""): number {
+  const [, value = "", unit = ""] =
+    /([\d.,]+)\s*(?:([kmg])i?b\b)?/i.exec(cell) ?? []
+  const factor = { k: 1e3, m: 1e6, g: 1e9 }[unit.toLowerCase()] ?? 1
+  return Number(value.replaceAll(",", "")) * factor
+}
 
 /** The largest signed size (in bytes) and the largest signed percentage. */
 function changeOf(cells: string[]): { bytes: number; percent: number } {
   const text = cells.join(" ").replaceAll("−", "-")
-  const largest = (values: number[]) => Math.max(0, ...values)
+  const largest = (pattern: RegExp) =>
+    Math.max(0, ...[...text.matchAll(pattern)].map(([part]) => amountOf(part)))
   return {
-    bytes: largest(
-      [...text.matchAll(/[+-]\s?([\d.,]+)\s*([kmg]?)i?b\b/gi)].map(
-        ([, value = "", unit = ""]) =>
-          Number(value.replaceAll(",", "")) *
-          (UNITS[unit.toLowerCase() || "b"] ?? 1),
-      ),
-    ),
-    percent: largest(
-      [...text.matchAll(/[+-]\s?([\d.,]+)\s*%/g)].map(([, value = ""]) =>
-        Number(value.replaceAll(",", "")),
-      ),
-    ),
+    bytes: largest(/[+-]\s?[\d.,]+\s*[kmg]?i?b\b/gi),
+    percent: largest(/[+-]\s?[\d.,]+\s*%/g),
   }
 }
 
 /**
- * The items that fit in `budget`, in their order: the highest rank first,
- * then the earliest. The budget is for lines, and it goes down.
+ * The items that fit in `budget` bytes, one on each line, in their order. The
+ * highest rank goes first, then the earliest.
  */
 export function keepWithin<T extends { text: string; rank: number }>(
   items: readonly T[],
-  budget: { bytes: number },
+  budget: number,
 ): T[] {
+  let left = budget
   const kept = new Set<T>()
   for (const item of [...items].sort((a, b) => b.rank - a.rank)) {
     const bytes = Buffer.byteLength(item.text) + 1
-    if (bytes > budget.bytes) continue
-    budget.bytes -= bytes
+    if (bytes > left) continue
+    left -= bytes
     kept.add(item)
   }
   return items.filter((item) => kept.has(item))
 }
 
+type Row = { text: string; rank: number; signal: boolean }
+type Table = { head: string[]; rows: Row[] }
+
 /**
- * The rows of a table that carry signal. A row stays when it has an alert (in
- * a cell, or as the name or the column of a count that is not zero), when a
- * cell after the name has words, or when its change is large: 10 kB, or 5%
- * (of at least 1 kB when the row has a size). The largest changes stay first
- * when the rows do not fit.
+ * A table with the signal of each row. A row has signal when it has an alert
+ * (in a cell, or as the name or the column of a count that is not zero), when
+ * its size is over its budget, when a cell after the name has words or a
+ * version, or when its change is large: 10 kB, or 5% (of at least 1 kB when
+ * the row has a size).
  */
-function reduceTable(
-  lines: string[],
-  budget: { bytes: number },
-  withCode: (text: string) => string,
-): string[] {
+function readTable(lines: string[], withCode: (text: string) => string): Table {
   const cellsOf = (line: string) =>
     line
       .replace(/^\s*\|/, "")
       .replace(/\|\s*$/, "")
       .split("|")
       .map((cell) => cell.trim())
-  const head = /^[\s|:-]+$/.test(lines[1] ?? "") ? 2 : 0
-  const titles = head ? cellsOf(lines[0] ?? "") : []
-  const rows = lines.slice(head).map((line) => {
+  const head = lines.slice(0, isSeparator(lines[1]) ? 2 : 0)
+  const titles = head.length ? cellsOf(head[0] ?? "") : []
+  const column = (title: RegExp) => titles.findIndex((item) => title.test(item))
+  const budget = column(/\b(?:budget|limit)\b/i)
+  const size = column(/\b(?:size|actual|current)\b/i)
+  const rows = lines.slice(head.length).map((line) => {
     const all = cellsOf(line).map((cell) =>
       cell.replace(/\b0 (?:fail\w*|errors?|critical|high|vulnerab\w*)/gi, "0"),
     )
@@ -112,28 +114,41 @@ function reduceTable(
         (cell, index) =>
           /[1-9]/.test(cell) &&
           ALERT.test(titles[index]?.replace(/missing/i, "") ?? ""),
-      )
+      ) ||
+      (budget >= 0 &&
+        size >= 0 &&
+        amountOf(all[budget]) > 0 &&
+        amountOf(all[size]) > amountOf(all[budget]))
     const signal =
       alert ||
       bytes >= 10_000 ||
       (percent >= 5 && (!bytes || bytes >= 1_000)) ||
       /^\W*(?:all files|total)\b/i.test(name) ||
+      all.some((cell) => /\d\.\d+\.\d/.test(cell)) ||
       cells.some((cell) => !QUIET_CELL.test(cell))
     // An alert before each change, then the size, then the percentage.
     const rank = (alert ? 1e15 : 0) + bytes + percent / 1e6
     return { text: withCode(line), rank, signal }
   })
-  const signals = rows.filter((row) => row.signal)
-  const kept = keepWithin(signals, budget)
-  const quiet = rows.length - signals.length
-  const cut = signals.length - kept.length
+  return { head, rows }
+}
+
+/** The line between the titles and the rows of a Markdown table. */
+const isSeparator = (line = "") =>
+  /^[\s|:-]+$/.test(line) && line.includes("|") && line.includes("-")
+
+/** The kept rows of a table, and the count of the rows that go. */
+function tableText({ head, rows }: Table, kept: ReadonlySet<Row>): string[] {
+  const keptRows = rows.filter((row) => kept.has(row))
+  const quiet = rows.filter((row) => !row.signal).length
+  const cut = rows.length - quiet - keptRows.length
   const rest = [
     cut ? `${cut} more rows` : "",
     quiet ? `${quiet} rows with no large change` : "",
   ].filter(Boolean)
   return [
-    ...(kept.length ? lines.slice(0, head) : []),
-    ...kept.map((row) => row.text),
+    ...(keptRows.length ? head : []),
+    ...keptRows.map((row) => row.text),
     ...(rest.length ? ["", `(${rest.join(" and ")} left out)`, ""] : []),
   ]
 }
@@ -144,8 +159,11 @@ const htmlRows = (text: string) =>
     .replace(/<\/?(?:thead|tbody|tfoot)\b[^<>]*>/gi, "")
     .replace(
       /<tr\b[^<>]*>((?:(?!<tr\b)[\s\S])*?)<\/tr>\s*/gi,
-      (_, row: string) =>
-        `\n|${row.replace(/\s+/g, " ").replace(/<\/t[dh]>/gi, "|")}`,
+      (_, row: string) => {
+        const line = `\n|${row.replace(/\s+/g, " ").replace(/<\/t[dh]>/gi, "|")}`
+        // A row of only `<th>` cells has the titles.
+        return /<td\b/i.test(row) ? line : `${line}\n|---|`
+      },
     )
     .replace(/<\/table>/gi, "\n")
 
@@ -194,8 +212,7 @@ export function reduceBotComment(body: string): string {
     )
   }
   const lines = plainProse(htmlRows(text)).split("\n")
-  const out: string[] = []
-  const budget = { bytes: TABLE_BYTES }
+  const out: Array<string | Table> = []
   let skipLevel = 0
   for (let at = 0; at < lines.length; at++) {
     const line = (lines[at] ?? "").trimEnd()
@@ -206,18 +223,37 @@ export function reduceBotComment(body: string): string {
     }
     if (skipLevel || (BOILERPLATE_LINE.test(line) && !ALERT.test(line)))
       continue
-    if (!/^\s*\|/.test(line)) {
+    // The outer pipes of a Markdown table are optional below its titles.
+    const titled = line.includes("|") && isSeparator(lines[at + 1])
+    const isRow = (next = "") =>
+      titled ? next.includes("|") : /^\s*\|/.test(next)
+    if (!isRow(line)) {
       out.push(line)
       continue
     }
     const table = [line]
-    while (/^\s*\|/.test(lines[at + 1] ?? "")) table.push(lines[++at] ?? "")
-    out.push(...reduceTable(table, budget, withCode))
+    while (isRow(lines[at + 1])) table.push(lines[++at] ?? "")
+    out.push(readTable(table, withCode))
   }
-  const reduced = withCode(out.join("\n"))
+  // One budget for all tables, so that an alert of the last one has a place.
+  const kept = new Set(
+    keepWithin(
+      out.flatMap((part) =>
+        typeof part === "string" ? [] : part.rows.filter((row) => row.signal),
+      ),
+      TABLE_BYTES,
+    ),
+  )
+  const reduced = withCode(
+    out
+      .flatMap((part) =>
+        typeof part === "string" ? [part] : tableText(part, kept),
+      )
+      .join("\n"),
+  )
     .replace(/\n\s*\n+/g, "\n\n")
     .trim()
-  return reduced.length <= 300 && !/^\s*\||```/m.test(reduced)
+  return reduced.length <= 300 && !kept.size && !reduced.includes("```")
     ? reduced.replace(/^#+\s*/gm, "").replace(/\s*\n\s*/g, " · ")
     : reduced
 }

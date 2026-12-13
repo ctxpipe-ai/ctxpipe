@@ -99,12 +99,14 @@ type GithubRecord = {
   } | null
   comments: Array<{
     id: number
+    html_url: string
     user: StoreUser
     body: string
     created_at: string
   }>
   reviews: Array<{
     id: number
+    html_url: string
     user: StoreUser
     state: string
     body: string
@@ -112,6 +114,7 @@ type GithubRecord = {
   }>
   review_comments: Array<{
     id: number
+    html_url: string
     user: StoreUser
     body: string
     created_at: string
@@ -424,6 +427,7 @@ for (const owner of list(join(store, "github")))
           })),
           reviews: record.reviews.map((review) => ({
             id: review.id,
+            url: review.html_url,
             author: actor(review.user),
             state: review.state,
             body: rewrite(review.body),
@@ -432,6 +436,7 @@ for (const owner of list(join(store, "github")))
           comments: [
             ...record.comments.map((comment) => ({
               id: comment.id,
+              url: comment.html_url,
               kind: "conversation" as const,
               author: actor(comment.user),
               body: rewrite(comment.body),
@@ -439,6 +444,7 @@ for (const owner of list(join(store, "github")))
             })),
             ...record.review_comments.map((comment) => ({
               id: comment.id,
+              url: comment.html_url,
               kind: "review" as const,
               author: actor(comment.user),
               body: rewrite(comment.body),

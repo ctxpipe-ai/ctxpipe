@@ -45,6 +45,7 @@ function mirrored(body: string, type: "bot" | "human" = "bot"): string {
     comments: [
       {
         id: 11,
+        url: `${URL}#issuecomment-11`,
         kind: "conversation",
         author: { login: "reporter", type },
         body,
@@ -173,6 +174,80 @@ describe("the signal of a bot comment", () => {
     expect(text).toContain("(40 rows with no large change left out)")
   })
 
+  it("keeps the versions of a release table", () => {
+    const text = mirrored(
+      [
+        "| Package | Version |",
+        "| --- | --- |",
+        "| @acme/core | 2.3.0 |",
+        "| lodash | 4.17.20 → 4.17.21 |",
+        "<!-- x -->".repeat(20),
+      ].join("\n"),
+    )
+    expect(text).toContain("| @acme/core | 2.3.0 |")
+    expect(text).toContain("| lodash | 4.17.20 → 4.17.21 |")
+  })
+
+  it("keeps a small change that crosses the budget", () => {
+    const text = mirrored(
+      [
+        "| File | Size | Budget | Change |",
+        "| --- | --- | --- | --- |",
+        "| app.js | 101 kB | 100 kB | +1 kB |",
+        ...Array(40).fill("| ok.js | 90 kB | 100 kB | +1 kB |"),
+      ].join("\n"),
+    )
+    expect(text).toContain("| app.js | 101 kB | 100 kB | +1 kB |")
+    expect(text).toContain("(40 rows with no large change left out)")
+  })
+
+  it("keeps the failed check of a later table when an earlier table has many large changes", () => {
+    const text = mirrored(
+      [
+        "| File | Change |",
+        "| --- | --- |",
+        ...Array.from(
+          { length: 200 },
+          (_, i) => `| c${i}.js | +${900 + i} kB |`,
+        ),
+        "",
+        "| Check | Result |",
+        "| --- | --- |",
+        "| deploy | failed: no quota |",
+      ].join("\n"),
+    )
+    expect(text).toContain("| deploy | failed: no quota |")
+    expect(text).toContain("c199.js")
+    expect(text.indexOf("c199.js")).toBeLessThan(text.indexOf("| deploy"))
+  })
+
+  it("reads a table with no outer pipes", () => {
+    const text = mirrored(
+      [
+        "File | Size | Change",
+        "--- | --- | ---",
+        ...Array(40).fill("a.js | 12 kB | 0 B"),
+        "b.js | 90 kB | +60 kB",
+        "",
+        "Run `a | b` again.",
+      ].join("\n"),
+    )
+    expect(text).toContain("b.js | 90 kB | +60 kB")
+    expect(text).not.toContain("a.js")
+    expect(text).toContain("(40 rows with no large change left out)")
+    expect(text).toContain("Run `a | b` again.")
+  })
+
+  it("reads the titles of an HTML table", () => {
+    const row = (...cells: string[]) =>
+      `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>\n`
+    const text = mirrored(
+      `<table><thead><tr><th>Suite</th><th>Passed</th><th>Failed</th></tr></thead>\n<tbody>${row("ui", "50", "0").repeat(20)}${row("api", "118", "2")}</tbody></table>`,
+    )
+    expect(text).toContain("|api|118|2|")
+    expect(text).toContain("(20 rows with no large change left out)")
+  })
+
   it("keeps a finding that uses a word of the bot help", () => {
     const finding = "This effect will retrigger the fetch on each render."
     expect(mirrored(`${finding}\n${"<!-- x -->".repeat(20)}`)).toContain(
@@ -234,6 +309,7 @@ it("links a bot review to the review", () => {
     reviews: [
       {
         id: 21,
+        url: `${URL}#pullrequestreview-21`,
         author: { login: "reviewer", type: "bot" },
         state: "COMMENTED",
         body: comments.reviewNitpick.body,
