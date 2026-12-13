@@ -2443,7 +2443,9 @@ jobs:
           head -n 1 "$RUNNER_TEMP/raw.json" | jq -c 'del(.llm.audit)' > "$RUNNER_TEMP/llm-selection.json"
           mv "$RUNNER_TEMP/llm-selection.json" "$out/llm-selection.json"
           rm "$out/llm-cause.txt"
-          jq -c '.llm | {fallback, cached, latencyMs, usage, kept: (.kept | length), dropped: (.dropped | length), added: (.added | length)}' "$out/llm-selection.json"
+          # provider: the model, or `stored:<writer>,...` when the stage took the answer that an
+          # agent host stored for the same prompt (risk register R-94d6bbee).
+          jq -c '.llm | {provider, fallback, cached, latencyMs, usage, kept: (.kept | length), dropped: (.dropped | length), added: (.added | length)}' "$out/llm-selection.json"
       - name: Preserve the LLM selection
         id: preserve
         if: always()
