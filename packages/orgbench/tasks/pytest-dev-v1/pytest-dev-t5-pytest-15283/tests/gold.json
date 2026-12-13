@@ -1,0 +1,40 @@
+{
+  "task": "pytest-dev-t5-pytest-15283",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": ["pytest", "pluggy", "pytest-xdist", "pytest-asyncio"],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/13745",
+      "aliases": ["gh:pytest#13745"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/13564",
+      "aliases": ["gh:pytest#13564"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/13507",
+      "aliases": ["gh:pytest#13507"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/pytest-dev/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/pytest-dev/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ]
+  ],
+  "claims": [
+    "In pytest 8.4.0, a fixture wrapped by another decorator, such as `@classmethod` placed above `@fixture`, was no longer discovered and failed with \"fixture not found\". That was a regression from earlier versions.",
+    "The 8.4.0 regression report was closed as a duplicate of an earlier related report. The maintainer noted that a warning or error needed to be introduced for wrapped fixtures, and a workaround is to put the other decorator below the fixture decorator.",
+    "A separate report said that since 8.4.0 the fixture check in `parsefactories` requires the exact type `FixtureFunctionDefinition`, which breaks plugins such as pytest_lambda that return their own wrapper objects. The reporter asked for subclasses to be allowed or for the type to be exposed; it was closed as not planned.",
+    "The pull request that closed that second report chose to warn when fixtures get wrapped with a decorator rather than support wrapping. Its warning code walks the `__wrapped__` chain (`_find_wrapped_fixture_def`) with loop detection and special-object handling to find the hidden fixture definition.",
+    "That wrapper-chain walk used `inspect.unwrap`, so a `mock.call` object, which fabricates a new `__wrapped__` for every attribute, could be followed up to the recursion limit. The later fix therefore stops unwrapping at mock-like objects."
+  ],
+  "reference": "The wrapper-chain unwrapping comes from the 8.4.0 fixture-discovery problems. In the first issue (github/issues/pytest-dev/pytest/13507.md), a `classmethod` above `fixture` made the fixture vanish after 8.4.0 with \"fixture not found\". It was closed as a duplicate, Ronny said a warning or error was needed, and a workaround is to put `@classmethod` below `@pytest.fixture`. In the second issue (github/issues/pytest-dev/pytest/13564.md), the exact-type `FixtureFunctionDefinition` check in `parsefactories` broke plugins like pytest_lambda that wrap or replace fixtures. It was closed as not planned and closed by the pull request. That pull request (github/pulls/pytest-dev/pytest/13745--2849400853.md) added a warning when fixtures get wrapped in a decorator, using `_find_wrapped_fixture_def` to traverse the wrapper chain safely with loop detection. Because that traversal calls `inspect.unwrap`, objects like `mock.call`, which invent `__wrapped__` endlessly, led to the later fix of stopping at mock-like objects.",
+  "calibration": {
+    "gold": "The wrapper-chain unwrapping comes from the 8.4.0 fixture-discovery problems. In the first issue (github/issues/pytest-dev/pytest/13507.md), a `classmethod` above `fixture` made the fixture vanish after 8.4.0 with \"fixture not found\". It was closed as a duplicate, Ronny said a warning or error was needed, and a workaround is to put `@classmethod` below `@pytest.fixture`. In the second issue (github/issues/pytest-dev/pytest/13564.md), the exact-type `FixtureFunctionDefinition` check in `parsefactories` broke plugins like pytest_lambda that wrap or replace fixtures. It was closed as not planned and closed by the pull request. That pull request (github/pulls/pytest-dev/pytest/13745--2849400853.md) added a warning when fixtures get wrapped in a decorator, using `_find_wrapped_fixture_def` to traverse the wrapper chain safely with loop detection. Because that traversal calls `inspect.unwrap`, objects like `mock.call`, which invent `__wrapped__` endlessly, led to the later fix of stopping at mock-like objects.\n\n- In pytest 8.4.0, a fixture wrapped by another decorator, such as `@classmethod` placed above `@fixture`, was no longer discovered and failed with \"fixture not found\". That was a regression from earlier versions.\n- The 8.4.0 regression report was closed as a duplicate of an earlier related report. The maintainer noted that a warning or error needed to be introduced for wrapped fixtures, and a workaround is to put the other decorator below the fixture decorator.\n- A separate report said that since 8.4.0 the fixture check in `parsefactories` requires the exact type `FixtureFunctionDefinition`, which breaks plugins such as pytest_lambda that return their own wrapper objects. The reporter asked for subclasses to be allowed or for the type to be exposed; it was closed as not planned.\n- The pull request that closed that second report chose to warn when fixtures get wrapped with a decorator rather than support wrapping. Its warning code walks the `__wrapped__` chain (`_find_wrapped_fixture_def`) with loop detection and special-object handling to find the hidden fixture definition.\n- That wrapper-chain walk used `inspect.unwrap`, so a `mock.call` object, which fabricates a new `__wrapped__` for every attribute, could be followed up to the recursion limit. The later fix therefore stops unwrapping at mock-like objects.\n\nSources: https://github.com/pytest-dev/pytest/pull/13745, https://github.com/pytest-dev/pytest/issues/13564, https://github.com/pytest-dev/pytest/issues/13507",
+    "dump": "above added after allowed another asked attribute because below breaks broke calls chain check chose classmethod closed comes could decorator definition detection discovered duplicate earlier endlessly error every exact exact-type exposed fabricates failed find_wrapped_fixture_def first fixture fixture-discovery fixturefunctiondefinition fixtures followed found github handling hidden inspect introduced invent issue issues later limit longer maintainer mock-like needed noted object objects other parsefactories placed planned plugins problems pulls pytest pytest-dev pytest_lambda rather recursion regression related replace report reporter request requires return ronny safely second separate since special-object stopping stops subclasses support their therefore traversal traverse unwrap unwrapping using vanish versions walks warning which workaround wrapped wrapped__ wrapper wrapper-chain wrapping\n\nhttps://github.com/pytest-dev/pytest/pull/13745\nhttps://github.com/pytest-dev/pytest/issues/13564\nhttps://github.com/pytest-dev/pytest/issues/13507\nhttps://github.com/pytest-dev/pytest/pull/14918\nhttps://github.com/pytest-dev/pytest/pull/14896\nhttps://github.com/pytest-dev/pytest/issues/14942"
+  }
+}

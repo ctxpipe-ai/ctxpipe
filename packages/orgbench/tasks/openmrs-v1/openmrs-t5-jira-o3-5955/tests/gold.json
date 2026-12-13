@@ -1,0 +1,55 @@
+{
+  "task": "openmrs-t5-jira-o3-5955",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "openmrs-esm-patient-chart",
+    "openmrs-esm-core",
+    "openmrs-esm-patient-management"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-4416",
+      "aliases": ["jira:O3-4416"]
+    },
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5459",
+      "aliases": ["jira:O3-5459"]
+    },
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5461",
+      "aliases": ["jira:O3-5461"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3427",
+      "aliases": ["gh:openmrs-esm-patient-chart#3427"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/openmrs/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/openmrs/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\b((?:O3)-\\d+)\\b", "jira:$1"],
+    ["linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md", "jira:$1-$2"],
+    ["(?:pageId=|/spaces/(?:docs)/pages/)(\\d+)", "wiki:$1"],
+    [
+      "confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ]
+  ],
+  "claims": [
+    "An earlier bug asked that queue entries be voided when their visit is voided; at that time the O3 frontend worked around it with extra requests that ended the queue entries when a visit was cancelled, and the intended fix was to change the queue module's visit save handler.",
+    "A later bug reported against 3.6.0 showed a patient still in the service queue after their active visit was deleted, so the earlier handler fix was not working in practice; a tester first said it was fixed on test3/dev3, but the reporter said it was not fixed.",
+    "The root cause given on that bug is a backend one in the queue module: the void branch of the save handler is guarded by visit.getVoided(), which is only set if core's BaseVoidHandler runs first, and both handlers use the default handler order.",
+    "A related bug reports that the patient summary banner keeps showing the stale queue stage and priority after the visit is deleted; it was reproduced on dev3 (call, serve patient, then delete the active visit) and links to the persisting-in-queue bug.",
+    "A frontend pull request tried to fix the persisting-in-queue bug by having the visit-delete hook fetch the visit's queue entry and void it via REST, with a try/catch so visit deletion still succeeds; it was closed without merging, consistent with the problem being in the backend."
+  ],
+  "reference": "The queue-entry voiding on visit void was first requested in linear/teams/O3/issues/o3-4416--68240.md (frontend workaround, plan to change the visit save handler). The regression where the patient persists in the queue after visit deletion is in linear/teams/O3/issues/o3-5459--120460.md, which was reopened as not fixed and where the root cause is the void branch guarded by visit.getVoided() depending on handler order with core's BaseVoidHandler. The stale banner stage and priority symptom is in linear/teams/O3/issues/o3-5461--120462.md. The frontend attempt that voids the queue entry in the delete-visit hook, closed unmerged, is github/pulls/openmrs/openmrs-esm-patient-chart/3427--3949081546.md.",
+  "calibration": {
+    "gold": "The queue-entry voiding on visit void was first requested in linear/teams/O3/issues/o3-4416--68240.md (frontend workaround, plan to change the visit save handler). The regression where the patient persists in the queue after visit deletion is in linear/teams/O3/issues/o3-5459--120460.md, which was reopened as not fixed and where the root cause is the void branch guarded by visit.getVoided() depending on handler order with core's BaseVoidHandler. The stale banner stage and priority symptom is in linear/teams/O3/issues/o3-5461--120462.md. The frontend attempt that voids the queue entry in the delete-visit hook, closed unmerged, is github/pulls/openmrs/openmrs-esm-patient-chart/3427--3949081546.md.\n\n- An earlier bug asked that queue entries be voided when their visit is voided; at that time the O3 frontend worked around it with extra requests that ended the queue entries when a visit was cancelled, and the intended fix was to change the queue module's visit save handler.\n- A later bug reported against 3.6.0 showed a patient still in the service queue after their active visit was deleted, so the earlier handler fix was not working in practice; a tester first said it was fixed on test3/dev3, but the reporter said it was not fixed.\n- The root cause given on that bug is a backend one in the queue module: the void branch of the save handler is guarded by visit.getVoided(), which is only set if core's BaseVoidHandler runs first, and both handlers use the default handler order.\n- A related bug reports that the patient summary banner keeps showing the stale queue stage and priority after the visit is deleted; it was reproduced on dev3 (call, serve patient, then delete the active visit) and links to the persisting-in-queue bug.\n- A frontend pull request tried to fix the persisting-in-queue bug by having the visit-delete hook fetch the visit's queue entry and void it via REST, with a try/catch so visit deletion still succeeds; it was closed without merging, consistent with the problem being in the backend.\n\nSources: https://openmrs.atlassian.net/browse/O3-4416, https://openmrs.atlassian.net/browse/O3-5459, https://openmrs.atlassian.net/browse/O3-5461, https://github.com/openmrs/openmrs-esm-patient-chart/pull/3427",
+    "dump": "active after against around asked attempt backend banner basevoidhandler being branch cancelled catch cause change closed consistent default delete delete-visit deleted deletion depending earlier ended entries entry extra fetch first fixed frontend getvoided github given guarded handler handlers having intended issues keeps later linear links merging module o3-4416--68240 o3-5459--120460 o3-5461--120462 openmrs openmrs-esm-patient-chart order patient persisting-in-queue persists practice priority problem pulls queue queue-entry regression related reopened reported reporter reports reproduced request requested requests serve service showed showing stage stale still succeeds summary symptom teams test3 tester their tried unmerged visit visit-delete voided voiding voids where which without workaround worked working\n\nhttps://openmrs.atlassian.net/browse/O3-4416\nhttps://openmrs.atlassian.net/browse/O3-5459\nhttps://openmrs.atlassian.net/browse/O3-5461\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3427\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3427\nhttps://openmrs.atlassian.net/browse/O3-5459\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/2615\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=26274878\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3408"
+  }
+}

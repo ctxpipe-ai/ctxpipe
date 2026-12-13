@@ -23,6 +23,9 @@ import { RUNNER } from "./twin.ts"
 
 // In parts, so that no secret scan of this repository finds it.
 const KEY_ID = ["AKIA", "Q3VTKMXALWRZBNCY"].join("")
+const BOT_TOKEN = ["7391846205", "AAHq3vTkMxAlWrZbNcY8dFgJ2pLs5uEoIw1"].join(
+  ":",
+)
 type Twin = {
   context: { repo: string; sha: string; paths: string[] }
   store?: string
@@ -75,19 +78,31 @@ beforeAll(() => {
           text: `See https://lists.apache.org/list.html?dev@flink.apache.org and Credential=${KEY_ID}%2F2022, postgres://app:ma/de@up@db.example.test/app, http://localhost:9991/static@v1`,
         }),
       )
+    if (twin.store)
+      write(
+        join(home, inHome(twin.store), "jira/issues/A-2.json"),
+        JSON.stringify({ text: `Run:\nTELEGRAM_TOKEN = "${BOT_TOKEN}"\n` }),
+      )
     if (twin.taskset.refs)
       write(join(home, inHome(twin.taskset.refs.file)), "{}")
   }
-  const packed = data(
-    home,
-    "pack",
-    release,
-    "--tag",
-    "v",
-    "--manifest",
-    manifest,
-  )
-  expect(packed.stderr).toBe("")
+  // Two releases: the second one adds a twin, and the first one stays.
+  for (const [tag, ...twinsOfTag] of [
+    ["v1", "flink-v1", "gitlab-v1"],
+    ["v2", "zulip-v2"],
+  ] as [string, ...string[]][]) {
+    const packed = data(
+      home,
+      "pack",
+      release,
+      ...twinsOfTag,
+      "--tag",
+      tag,
+      "--manifest",
+      manifest,
+    )
+    expect(packed.stderr).toBe("")
+  }
 }, 120_000)
 beforeEach(() => {
   user = mkdtempSync(join(work, "user-"))
@@ -113,6 +128,11 @@ describe("the data release", () => {
   it("ends each published file with the canary, and publishes no sealed task", () => {
     const { canary, archives } = JSON.parse(readFileSync(manifest, "utf8"))
     expect(canary).toMatch(/^[0-9a-f-]{36}$/)
+    expect(archives).toMatchObject({
+      "flink-v1": { tag: "v1" },
+      "gitlab-v1": { tag: "v1" },
+      "zulip-v2": { tag: "v2" },
+    })
     for (const name of Object.keys(archives)) {
       const out = join(work, "out", name)
       mkdirSync(out, { recursive: true })
@@ -129,7 +149,7 @@ describe("the data release", () => {
     }
     const splits = execFileSync(
       "grep",
-      ["-rhE", "^split = ", join(work, "out", "tasks")],
+      ["-rhE", "^split = ", "--include=task.toml", join(work, "out")],
       { encoding: "utf8" },
     )
     expect(new Set(splits.trim().split("\n"))).toEqual(
@@ -146,6 +166,14 @@ describe("the data release", () => {
     ).toEqual({
       text: "See https://lists.apache.org/list.html?dev@flink.apache.org and Credential=[REDACTED:key]%2F2022, [REDACTED:key]db.example.test/app, http://localhost:9991/static@v1",
     })
+  })
+
+  it("masks a key value that the escaped quotes of a JSON file hide from the rules", () => {
+    fetch()
+    const { text } = JSON.parse(
+      readFileSync(join(user, STORE, "jira/issues/A-2.json"), "utf8"),
+    )
+    expect(text).toMatch(/^Run:\nTELEGRAM_TOKEN = "\[REDACTED:[^\]]+\]"\n$/)
   })
 
   it("keeps a folder that exists", () => {

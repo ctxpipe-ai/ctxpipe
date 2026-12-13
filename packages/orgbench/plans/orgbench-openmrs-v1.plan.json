@@ -1,0 +1,23 @@
+{
+  "version": "orgbench-openmrs-v1",
+  "cutoff": "2026-09-01T00:00:00Z",
+  "corpora": [
+    {
+      "id": "openmrs",
+      "repositories": [
+        {
+          "source": "openmrs/openmrs-esm-patient-chart",
+          "sha": "2ef3f9eaee8f5c9e63fca29d48ea95b193261059"
+        },
+        {
+          "source": "openmrs/openmrs-esm-core",
+          "sha": "da70f7fd6691df7db8c5739f073b08f271278381"
+        },
+        {
+          "source": "openmrs/openmrs-esm-patient-management",
+          "sha": "d6f95a5460e3b7fe4b1a22080124aa6382f192ad"
+        }
+      ]
+    }
+  ]
+}

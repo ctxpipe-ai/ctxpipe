@@ -1,0 +1,55 @@
+{
+  "task": "openmrs-t5-openmrs-esm-patient-management-2790",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "openmrs-esm-patient-chart",
+    "openmrs-esm-core",
+    "openmrs-esm-patient-management"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5154",
+      "aliases": ["jira:O3-5154"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-management/pull/2146",
+      "aliases": ["gh:openmrs-esm-patient-management#2146"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-management/pull/2154",
+      "aliases": ["gh:openmrs-esm-patient-management#2154"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-management/pull/2216",
+      "aliases": ["gh:openmrs-esm-patient-management#2216"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/openmrs/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/openmrs/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\b((?:O3)-\\d+)\\b", "jira:$1"],
+    ["linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md", "jira:$1-$2"],
+    ["(?:pageId=|/spaces/(?:docs)/pages/)(\\d+)", "wiki:$1"],
+    [
+      "confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ]
+  ],
+  "claims": [
+    "The work was part of the O3-5154 effort to migrate the O3 patient management apps to the new workspace system, split into per-app sub-tasks such as O3-5220 (appointments), O3-5222 (bed management) and O3-5223 (patient lists).",
+    "The appointments app was migrated to workspace v2 in a PR merged on 2025-12-08. It added an exported appointments form workspace and removed the v1 patient-appointments base component and patient-search component.",
+    "The bed management app was migrated to the v2 API in a PR merged on 2025-12-09, following the pattern established for the patient list app. Its routes.json workspace type changed to 'bed-form' with narrow width.",
+    "The patient-list app was migrated to v2 again in January 2026 to fix a start-visit TypeError (reading 'patientUuid' of null). The cause was that the deprecated v1 pattern relied on external extensions expecting a global patient context that does not exist in search results.",
+    "The v2 pattern fixes this by configuring the workspace chain to pass patient context through workspace props, as the service-queues, appointments and ward apps already do."
+  ],
+  "reference": "The apps were migrated as sub-tasks of the O3-5154 epic (linear/teams/O3/issues/o3-5154--99804.md). Appointments moved to v2 in openmrs-esm-patient-management PR 2146 (github/pulls/openmrs/openmrs-esm-patient-management/2146--3067474024.md), which added an exported appointments form workspace and removed the v1 base and patient-search components. Bed management followed in PR 2154, using the same pattern as the patient-list migration and changing the workspace type to 'bed-form' with narrow width (github/pulls/openmrs/openmrs-esm-patient-management/2154--3082696135.md). PR 2216 (github/pulls/openmrs/openmrs-esm-patient-management/2216--3192726050.md) migrated patient-list to v2 to fix a start-visit TypeError caused by v1's reliance on a global patient context, passing patient context via workspace props instead. With all of these on v2, the app shell renders workspaces itself, so the v1 containers became leftovers.",
+  "calibration": {
+    "gold": "The apps were migrated as sub-tasks of the O3-5154 epic (linear/teams/O3/issues/o3-5154--99804.md). Appointments moved to v2 in openmrs-esm-patient-management PR 2146 (github/pulls/openmrs/openmrs-esm-patient-management/2146--3067474024.md), which added an exported appointments form workspace and removed the v1 base and patient-search components. Bed management followed in PR 2154, using the same pattern as the patient-list migration and changing the workspace type to 'bed-form' with narrow width (github/pulls/openmrs/openmrs-esm-patient-management/2154--3082696135.md). PR 2216 (github/pulls/openmrs/openmrs-esm-patient-management/2216--3192726050.md) migrated patient-list to v2 to fix a start-visit TypeError caused by v1's reliance on a global patient context, passing patient context via workspace props instead. With all of these on v2, the app shell renders workspaces itself, so the v1 containers became leftovers.\n\n- The work was part of the O3-5154 effort to migrate the O3 patient management apps to the new workspace system, split into per-app sub-tasks such as O3-5220 (appointments), O3-5222 (bed management) and O3-5223 (patient lists).\n- The appointments app was migrated to workspace v2 in a PR merged on 2025-12-08. It added an exported appointments form workspace and removed the v1 patient-appointments base component and patient-search component.\n- The bed management app was migrated to the v2 API in a PR merged on 2025-12-09, following the pattern established for the patient list app. Its routes.json workspace type changed to 'bed-form' with narrow width.\n- The patient-list app was migrated to v2 again in January 2026 to fix a start-visit TypeError (reading 'patientUuid' of null). The cause was that the deprecated v1 pattern relied on external extensions expecting a global patient context that does not exist in search results.\n- The v2 pattern fixes this by configuring the workspace chain to pass patient context through workspace props, as the service-queues, appointments and ward apps already do.\n\nSources: https://openmrs.atlassian.net/browse/O3-5154, https://github.com/openmrs/openmrs-esm-patient-management/pull/2146, https://github.com/openmrs/openmrs-esm-patient-management/pull/2154, https://github.com/openmrs/openmrs-esm-patient-management/pull/2216",
+    "dump": "added again already appointments became bed-form cause caused chain changed changing component components configuring containers context deprecated effort established exist expecting exported extensions external fixes followed following github global instead issues itself january leftovers linear lists management merged migrate migrated migration moved narrow o3-5154 o3-5154--99804 o3-5220 o3-5222 o3-5223 openmrs openmrs-esm-patient-management passing patient patient-appointments patient-list patient-search patientuuid pattern per-app props pulls reading reliance relied removed renders results routes search service-queues shell split start-visit sub-tasks system teams these through typeerror using which width workspace workspaces\n\nhttps://openmrs.atlassian.net/browse/O3-5154\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/2146\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/2154\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/2216\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/2615\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3521\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/2943"
+  }
+}

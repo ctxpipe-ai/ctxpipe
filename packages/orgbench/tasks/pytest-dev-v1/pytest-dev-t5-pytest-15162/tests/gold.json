@@ -1,0 +1,41 @@
+{
+  "task": "pytest-dev-t5-pytest-15162",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": ["pytest", "pluggy", "pytest-xdist", "pytest-asyncio"],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/13676",
+      "aliases": ["gh:pytest#13676"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/13680",
+      "aliases": ["gh:pytest#13680"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/13550",
+      "aliases": ["gh:pytest#13550"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/pytest-dev/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/pytest-dev/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ]
+  ],
+  "claims": [
+    "The original feature request asked for fixture return types in `--fixtures`/`--fixtures-per-test` (e.g. `answer -> int -- test_x.py:4`) and was unsure whether to use `typing.get_type_hints`, `inspect.get_annotations` or `annotationlib.get_annotations`.",
+    "An earlier pull request by kianelbo tried to implement this (touching fixtures code and adding tests) but went through several change-request reviews and was closed without being merged, so the later PR continues from it.",
+    "An earlier merged change deferred annotation evaluation on Python 3.14 by using `inspect.signature` with `annotation_format=Format.STRING`, through a dedicated helper in `_pytest.compat` used from the fixtures and nodes code.",
+    "Because of that change, `getfuncargnames` on 3.14 already reads the string form of the annotations during collection, so a fixture whose annotations cannot be read fails collection before `--fixtures` runs.",
+    "Consequently the end-to-end test for unreadable annotations only runs below 3.14, while a unit test covers the helper on 3.14.",
+    "The agreed approach for display on 3.14+ is to read annotations as strings with `annotationlib` (nothing is evaluated), matching the deferral approach already adopted for collection."
+  ],
+  "reference": "The feature was requested in issue 13676 (show return types such as `answer -> int` in `--fixtures`, with the open question of which annotation API to use). The first implementation attempt, PR 13680 by kianelbo, was closed unmerged after repeated review requests, and the new PR continues it. PR 13550 (merged) made pytest read annotations as strings on Python 3.14 via `inspect.signature(..., annotation_format=Format.STRING)` in a compat helper used by fixtures and nodes. As a result, on 3.14 `getfuncargnames` already reads the string annotations at collection time, so fixtures with unreadable annotations fail collection before `--fixtures` runs. This is why the end-to-end test only runs below 3.14 and a unit test covers 3.14.",
+  "calibration": {
+    "gold": "The feature was requested in issue 13676 (show return types such as `answer -> int` in `--fixtures`, with the open question of which annotation API to use). The first implementation attempt, PR 13680 by kianelbo, was closed unmerged after repeated review requests, and the new PR continues it. PR 13550 (merged) made pytest read annotations as strings on Python 3.14 via `inspect.signature(..., annotation_format=Format.STRING)` in a compat helper used by fixtures and nodes. As a result, on 3.14 `getfuncargnames` already reads the string annotations at collection time, so fixtures with unreadable annotations fail collection before `--fixtures` runs. This is why the end-to-end test only runs below 3.14 and a unit test covers 3.14.\n\n- The original feature request asked for fixture return types in `--fixtures`/`--fixtures-per-test` (e.g. `answer -> int -- test_x.py:4`) and was unsure whether to use `typing.get_type_hints`, `inspect.get_annotations` or `annotationlib.get_annotations`.\n- An earlier pull request by kianelbo tried to implement this (touching fixtures code and adding tests) but went through several change-request reviews and was closed without being merged, so the later PR continues from it.\n- An earlier merged change deferred annotation evaluation on Python 3.14 by using `inspect.signature` with `annotation_format=Format.STRING`, through a dedicated helper in `_pytest.compat` used from the fixtures and nodes code.\n- Because of that change, `getfuncargnames` on 3.14 already reads the string form of the annotations during collection, so a fixture whose annotations cannot be read fails collection before `--fixtures` runs.\n- Consequently the end-to-end test for unreadable annotations only runs below 3.14, while a unit test covers the helper on 3.14.\n- The agreed approach for display on 3.14+ is to read annotations as strings with `annotationlib` (nothing is evaluated), matching the deferral approach already adopted for collection.\n\nSources: https://github.com/pytest-dev/pytest/issues/13676, https://github.com/pytest-dev/pytest/pull/13680, https://github.com/pytest-dev/pytest/pull/13550",
+    "dump": "adding adopted after agreed already annotation annotation_format annotationlib annotations answer approach asked attempt because before being below cannot change change-request closed collection compat consequently continues covers dedicated deferral deferred display during earlier end-to-end evaluated evaluation fails feature first fixture fixtures fixtures-per-test format get_annotations get_type_hints getfuncargnames helper implement implementation inspect issue kianelbo later matching merged nodes nothing original pytest python question reads repeated request requested requests result return review reviews several signature string strings test_x tests through touching tried types typing unmerged unreadable unsure using whether which while whose without\n\nhttps://github.com/pytest-dev/pytest/issues/13676\nhttps://github.com/pytest-dev/pytest/pull/13680\nhttps://github.com/pytest-dev/pytest/pull/13550\nhttps://github.com/pytest-dev/pytest/pull/13680\nhttps://github.com/pytest-dev/pytest/issues/13409\nhttps://github.com/pytest-dev/pytest/pull/14914\nhttps://github.com/pytest-dev/pytest/pull/13180"
+  }
+}

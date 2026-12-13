@@ -40,6 +40,8 @@ KEYS = re.compile(
 
 def without_keys(texts):
     """Each text with a marker in place of each key value."""
+    if not texts:
+        return []
     masked = [KEYS.sub(lambda m: (m["keep"] or "") + "[REDACTED:key]", text) for text in texts]
     env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR") if k in os.environ}
     # A test gives the binary of its prerequisite.
@@ -48,3 +50,43 @@ def without_keys(texts):
     if done.returncode != 0:
         raise SystemExit(f"the secret scrub failed: {done.stderr[-300:]}")
     return json.loads(done.stdout)
+
+
+def strings(value):
+    """Each string of a JSON value, the keys too."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from strings(item)
+
+
+def clean_files(files):
+    """The texts of `files` ({name: text}) after the secret scan, in the same order.
+
+    A quote in a string of a JSON file is `\\"`, and that hides a key value from
+    the rules. Thus a first scan reads each such string with no escapes, and a
+    second one reads the JSON text itself.
+    """
+    texts = {name: text for name, text in files.items() if not name.endswith(".json")}
+    raw = {name: text for name, text in files.items() if name.endswith(".json")}
+    # The forms of a string in a JSON text: with each character as it is, or as \\uXXXX.
+    forms = {}
+    for text in raw.values():
+        for string in strings(json.loads(text)):
+            encoded = {ascii: json.dumps(string, ensure_ascii=ascii)[1:-1] for ascii in (True, False)}
+            if {*encoded.values()} != {string}:
+                forms[string] = encoded
+    clean = without_keys([*texts.values(), *forms])
+    done = dict(zip(texts, clean))
+    masked = [(form, json.dumps(new, ensure_ascii=ascii)[1:-1]) for (string, encoded), new in zip(forms.items(), clean[len(texts) :]) if new != string for ascii, form in encoded.items()]
+    for name, text in raw.items():
+        for form, new in masked:
+            text = text.replace(form, new)
+        raw[name] = text
+    done |= zip(raw, without_keys(list(raw.values())))
+    return [done[name] for name in files]

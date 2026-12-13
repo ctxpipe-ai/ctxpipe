@@ -353,6 +353,115 @@
           "T5": 100
         }
       }
+    },
+    "pytest-dev-v1": {
+      "about": "the software of the GitHub organization pytest-dev",
+      "plan": "../plans/orgbench-pytest-dev-v1.plan.json",
+      "context": {
+        "repo": "local/orgbench-pytest-dev-context",
+        "sha": "4b599e5ac5d7e4726f0a67bb79c03103c78e3c0d",
+        "paths": ["github"]
+      },
+      "store": "~/.cache/ctxpipe-bench/pytest-dev/store",
+      "ctxOrg": "orgbench-pytest-dev",
+      "ctxWorkspace": "pytest-dev",
+      "workspaceSha": "4b599e5ac5d7e4726f0a67bb79c03103c78e3c0d",
+      "codesearchPort": 7701,
+      "codesearchImage": "ctxpipe-bench-codesearch:46dc4722c",
+      "where": {
+        "tools": "{checkout} The issues and pull requests of the organization are on GitHub (owner pytest-dev): use the GitHub MCP tools.",
+        "ctx": "{checkout} The issues, the pull requests and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
+      },
+      "taskset": {
+        "org": "pytest-dev",
+        "product": "pytest-dev",
+        "sources": "repositories, issues and pull requests",
+        "records": "issue, pull request",
+        "urls": [],
+        "leak": "#\\d{2,}|https?://|github\\.com",
+        "citations": [],
+        "publicLogins": true,
+        "oneSplit": true
+      }
+    },
+    "openmrs-v1": {
+      "about": "the software of the GitHub organization openmrs",
+      "plan": "../plans/orgbench-openmrs-v1.plan.json",
+      "context": {
+        "repo": "local/orgbench-openmrs-context",
+        "sha": "8ca3dba193787de31818bef46bbe8c43919c2ae4",
+        "paths": ["github", "linear", "confluence"]
+      },
+      "store": "~/.cache/ctxpipe-bench/openmrs/store",
+      "ctxOrg": "orgbench-openmrs",
+      "ctxWorkspace": "openmrs",
+      "workspaceSha": "8ca3dba193787de31818bef46bbe8c43919c2ae4",
+      "codesearchPort": 7702,
+      "codesearchImage": "ctxpipe-bench-codesearch:a3a7bc2cb",
+      "where": {
+        "tools": "{checkout} The issues and pull requests of the organization are on GitHub (owner openmrs): use the GitHub MCP tools. The organization also has Jira (project O3) and Confluence (space docs): use the Atlassian MCP tools.",
+        "ctx": "{checkout} The issues, the pull requests, the Jira issues (in the Linear shape), the wiki pages and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
+      },
+      "taskset": {
+        "org": "openmrs",
+        "product": "openmrs",
+        "sources": "repositories, GitHub issues and pull requests, Jira issues, wiki pages",
+        "records": "issue, pull request, Jira issue, wiki page",
+        "urls": [
+          [
+            "(?:[\\w./-]*/)?linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+            "https://openmrs.atlassian.net/browse/$1-$2"
+          ],
+          [
+            "https?://linear\\.app/[\\w-]+/issue/((?:O3)-\\d+)(?:/[\\w-]*)?",
+            "https://openmrs.atlassian.net/browse/$1"
+          ],
+          [
+            "https?://(?:atlassian-snapshot|localhost)/jira\\b",
+            "https://openmrs.atlassian.net"
+          ],
+          [
+            "(?:[\\w./-]*/)?confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "https://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=$1"
+          ],
+          [
+            "https?://(?:atlassian-snapshot|localhost)/confluence\\b",
+            "https://openmrs.atlassian.net/wiki"
+          ]
+        ],
+        "leak": "#\\d{2,}|https?://|github\\.com|atlassian\\.net|\\b(?:O3)-\\d+",
+        "citations": [
+          ["\\b((?:O3)-\\d+)\\b", "jira:$1"],
+          [
+            "linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+            "jira:$1-$2"
+          ],
+          ["(?:pageId=|/spaces/(?:docs)/pages/)(\\d+)", "wiki:$1"],
+          [
+            "confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "wiki:$1"
+          ]
+        ],
+        "tools": [
+          "jira_search",
+          "jira_get_issue",
+          "jira_get_project_issues",
+          "jira_get_all_projects",
+          "jira_get_project_versions",
+          "jira_get_project_components",
+          "jira_get_link_types",
+          "jira_search_fields",
+          "jira_get_user_profile",
+          "jira_get_issue_dates",
+          "confluence_search",
+          "confluence_get_page",
+          "confluence_get_page_children",
+          "confluence_get_space_page_tree",
+          "confluence_get_labels"
+        ],
+        "publicLogins": true,
+        "oneSplit": true
+      }
     }
   },
   "arms": {

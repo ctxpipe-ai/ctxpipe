@@ -1,0 +1,51 @@
+{
+  "task": "openmrs-t5-jira-o3-6140",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "openmrs-esm-patient-chart",
+    "openmrs-esm-core",
+    "openmrs-esm-patient-management"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=913113089",
+      "aliases": ["wiki:913113089"]
+    },
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5667",
+      "aliases": ["jira:O3-5667"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3484",
+      "aliases": ["gh:openmrs-esm-patient-chart#3484"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/openmrs/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/openmrs/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\b((?:O3)-\\d+)\\b", "jira:$1"],
+    ["linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md", "jira:$1-$2"],
+    ["(?:pageId=|/spaces/(?:docs)/pages/)(\\d+)", "wiki:$1"],
+    [
+      "confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ]
+  ],
+  "claims": [
+    "The visit summary PDF export was planned as an epic to add a configurable, pluggable visit summary PDF export to the openmrs-module-patientdocuments backend module, with sections such as vitals, diagnoses, conditions, allergies, medications, lab results and visit notes.",
+    "The epic says each section is activated by an Initializer config key, and that other modules can add sections by implementing the VisitSummarySection interface without changing patientdocuments core. Diagnoses is one of the built-in sections.",
+    "The epic was marked done by Jira automation once the patientdocuments pull request was merged, and it carries the fix version RefApp 3.8.0.",
+    "The patient chart frontend change added a 'Print visit summary' button to each visit row in the Visits tab. It opens a modal that previews the PDF inline, with a Download button as a fallback. It lives in the label-printing app, which already depends on the patientdocuments backend module.",
+    "The 3.8.0 release notes track this work as a Google Summer of Code 2026 key feature. They record that the admin tools and patient chart PRs were merged and that the work was done, with the release planned for 30 September 2026."
+  ],
+  "reference": "The visit summary PDF comes from the Patient Visit Summary Printing epic (linear/teams/O3/issues/o3-5667--124249.md). It added a configurable, pluggable visit summary PDF export to the patientdocuments module. Each section, including Diagnoses, is switched on by an Initializer config key, and external modules can add sections through the VisitSummarySection interface. The epic was closed when the patientdocuments PR merged, with fix version RefApp 3.8.0. The patient chart side was added by a PR that put a 'Print visit summary' button in the visit history row actions, opening a modal with an inline PDF preview and a Download fallback, and it relies on the patientdocuments backend (github/pulls/openmrs/openmrs-esm-patient-chart/3484--4067632733.md). The 3.8.0 release notes list this as a GSoC 2026 feature, say the admin tools and patient chart PRs were merged, and target a 30 September 2026 release (confluence/docs/page--260472906/page--26249097/page--203030542/page--498303384/release-notes-3-8-0-ideas--913113089.md).",
+  "calibration": {
+    "gold": "The visit summary PDF comes from the Patient Visit Summary Printing epic (linear/teams/O3/issues/o3-5667--124249.md). It added a configurable, pluggable visit summary PDF export to the patientdocuments module. Each section, including Diagnoses, is switched on by an Initializer config key, and external modules can add sections through the VisitSummarySection interface. The epic was closed when the patientdocuments PR merged, with fix version RefApp 3.8.0. The patient chart side was added by a PR that put a 'Print visit summary' button in the visit history row actions, opening a modal with an inline PDF preview and a Download fallback, and it relies on the patientdocuments backend (github/pulls/openmrs/openmrs-esm-patient-chart/3484--4067632733.md). The 3.8.0 release notes list this as a GSoC 2026 feature, say the admin tools and patient chart PRs were merged, and target a 30 September 2026 release (confluence/docs/page--260472906/page--26249097/page--203030542/page--498303384/release-notes-3-8-0-ideas--913113089.md).\n\n- The visit summary PDF export was planned as an epic to add a configurable, pluggable visit summary PDF export to the openmrs-module-patientdocuments backend module, with sections such as vitals, diagnoses, conditions, allergies, medications, lab results and visit notes.\n- The epic says each section is activated by an Initializer config key, and that other modules can add sections by implementing the VisitSummarySection interface without changing patientdocuments core. Diagnoses is one of the built-in sections.\n- The epic was marked done by Jira automation once the patientdocuments pull request was merged, and it carries the fix version RefApp 3.8.0.\n- The patient chart frontend change added a 'Print visit summary' button to each visit row in the Visits tab. It opens a modal that previews the PDF inline, with a Download button as a fallback. It lives in the label-printing app, which already depends on the patientdocuments backend module.\n- The 3.8.0 release notes track this work as a Google Summer of Code 2026 key feature. They record that the admin tools and patient chart PRs were merged and that the work was done, with the release planned for 30 September 2026.\n\nSources: https://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=913113089, https://openmrs.atlassian.net/browse/O3-5667, https://github.com/openmrs/openmrs-esm-patient-chart/pull/3484",
+    "dump": "actions activated added admin allergies already automation backend built-in button carries change changing chart closed comes conditions config configurable confluence depends diagnoses download export external fallback feature frontend github google history implementing including initializer inline interface issues label-printing linear lives marked medications merged modal module modules notes o3-5667--124249 opening openmrs openmrs-esm-patient-chart openmrs-module-patientdocuments opens other page--203030542 page--260472906 page--26249097 page--498303384 patient patientdocuments planned pluggable preview previews print printing pulls record refapp release release-notes-3-8-0-ideas--913113089 relies request results section sections september summary summer switched target teams through tools track version visit visits visitsummarysection vitals which without\n\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=913113089\nhttps://openmrs.atlassian.net/browse/O3-5667\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3484\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=1293090819\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=25469766\nhttps://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=25473097"
+  }
+}

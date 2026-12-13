@@ -1,0 +1,337 @@
+{
+  "version": "orgbench-openmrs-v1",
+  "twin": "openmrs-v1",
+  "snapshot": "2026-09-01T00:00:00Z",
+  "contextRepo": {
+    "repo": "local/orgbench-openmrs-context",
+    "sha": "8ca3dba193787de31818bef46bbe8c43919c2ae4"
+  },
+  "repositories": {
+    "openmrs/openmrs-esm-patient-chart": "2ef3f9eaee8f5c9e63fca29d48ea95b193261059",
+    "openmrs/openmrs-esm-core": "da70f7fd6691df7db8c5739f073b08f271278381",
+    "openmrs/openmrs-esm-patient-management": "d6f95a5460e3b7fe4b1a22080124aa6382f192ad"
+  },
+  "models": {
+    "drafter": "anthropic/claude-sonnet-5.5",
+    "panel": [
+      "anthropic/claude-sonnet-5.5",
+      "openai/gpt-6.1-terra",
+      "google/gemini-3.8-flash"
+    ],
+    "probe": "anthropic/claude-sonnet-5.5"
+  },
+  "spentUsd": {
+    "draft": 0.6055280000000001,
+    "label": 0.479268,
+    "probe": 0.042234,
+    "build": 0.15507725000000003,
+    "total": 1.2821072500000001
+  },
+  "counts": {
+    "family": {
+      "T5": 8
+    },
+    "split": {
+      "dev": 8
+    }
+  },
+  "dropped": {
+    "panel": 4
+  },
+  "tasks": [
+    {
+      "id": "openmrs-t5-openmrs-esm-patient-chart-3863",
+      "path": "openmrs-t5-openmrs-esm-patient-chart-3863",
+      "twin": "openmrs-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-06T06:40:37Z",
+      "sources_needed": ["jira", "tracker:openmrs-esm-patient-chart"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["openmrs/openmrs-esm-patient-chart"],
+      "gold_context": [
+        "linear/teams/O3/issues/o3-5444--119408.md",
+        "github/pulls/openmrs/openmrs-esm-patient-chart/3055--3319093955.md",
+        "github/pulls/openmrs/openmrs-esm-patient-chart/3227--3527436835.md"
+      ],
+      "gold_urls": [
+        "https://openmrs.atlassian.net/browse/O3-5444",
+        "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3055",
+        "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3227"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3863"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "openmrs-t5-jira-o3-5955",
+      "path": "openmrs-t5-jira-o3-5955",
+      "twin": "openmrs-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-09-03T19:18:37Z",
+      "sources_needed": ["jira", "tracker:openmrs-esm-patient-chart"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["openmrs/openmrs-esm-patient-chart"],
+      "gold_context": [
+        "linear/teams/O3/issues/o3-4416--68240.md",
+        "linear/teams/O3/issues/o3-5459--120460.md",
+        "linear/teams/O3/issues/o3-5461--120462.md",
+        "github/pulls/openmrs/openmrs-esm-patient-chart/3427--3949081546.md"
+      ],
+      "gold_urls": [
+        "https://openmrs.atlassian.net/browse/O3-4416",
+        "https://openmrs.atlassian.net/browse/O3-5459",
+        "https://openmrs.atlassian.net/browse/O3-5461",
+        "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3427"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://openmrs.atlassian.net/browse/O3-5955"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "openmrs-t5-openmrs-esm-patient-management-2867",
+      "path": "openmrs-t5-openmrs-esm-patient-management-2867",
+      "twin": "openmrs-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-13T11:40:00Z",
+      "sources_needed": ["jira", "tracker:openmrs-esm-patient-management"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["openmrs/openmrs-esm-patient-management"],
+      "gold_context": [
+        "linear/teams/O3/issues/o3-3299--57037.md",
+        "github/pulls/openmrs/openmrs-esm-patient-management/1515--2377688865.md",
+        "linear/teams/O3/issues/o3-5480--121414.md"
+      ],
+      "gold_urls": [
+        "https://openmrs.atlassian.net/browse/O3-3299",
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/1515",
+        "https://openmrs.atlassian.net/browse/O3-5480"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/2867"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "openmrs-t5-openmrs-esm-patient-management-2721",
+      "path": "openmrs-t5-openmrs-esm-patient-management-2721",
+      "twin": "openmrs-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-09-03T20:06:34Z",
+      "sources_needed": ["jira", "tracker:openmrs-esm-patient-management"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 2,
+      "repos": ["openmrs/openmrs-esm-patient-management"],
+      "gold_context": [
+        "linear/teams/O3/issues/o3-5917--126018.md",
+        "github/pulls/openmrs/openmrs-esm-patient-management/2383--3430959811.md"
+      ],
+      "gold_urls": [
+        "https://openmrs.atlassian.net/browse/O3-5917",
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/2383"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/2721"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "openmrs-t5-openmrs-esm-patient-management-2790",
+      "path": "openmrs-t5-openmrs-esm-patient-management-2790",
+      "twin": "openmrs-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-09-29T21:42:35Z",
+      "sources_needed": ["jira", "tracker:openmrs-esm-patient-management"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 4,
+      "repos": ["openmrs/openmrs-esm-patient-management"],
+      "gold_context": [
+        "linear/teams/O3/issues/o3-5154--99804.md",
+        "github/pulls/openmrs/openmrs-esm-patient-management/2146--3067474024.md",
+        "github/pulls/openmrs/openmrs-esm-patient-management/2154--3082696135.md",
+        "github/pulls/openmrs/openmrs-esm-patient-management/2216--3192726050.md"
+      ],
+      "gold_urls": [
+        "https://openmrs.atlassian.net/browse/O3-5154",
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/2146",
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/2154",
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/2216"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/2790"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "openmrs-t5-jira-o3-6430",
+      "path": "openmrs-t5-jira-o3-6430",
+      "twin": "openmrs-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-12-03T22:05:57Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["openmrs/openmrs-esm-patient-chart"],
+      "gold_context": [
+        "linear/teams/O3/issues/o3-5085--97629.md",
+        "linear/teams/O3/issues/o3-5929--126081.md",
+        "linear/teams/O3/issues/o3-5928--126080.md",
+        "confluence/docs/page--260472906/page--26249097/page--203030542/page--498303384/release-notes-3-8-0-ideas--913113089.md"
+      ],
+      "gold_urls": [
+        "https://openmrs.atlassian.net/browse/O3-5085",
+        "https://openmrs.atlassian.net/browse/O3-5929",
+        "https://openmrs.atlassian.net/browse/O3-5928",
+        "https://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=913113089"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://openmrs.atlassian.net/browse/O3-6430"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "openmrs-t5-openmrs-esm-patient-management-2917",
+      "path": "openmrs-t5-openmrs-esm-patient-management-2917",
+      "twin": "openmrs-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-27T19:13:22Z",
+      "sources_needed": ["jira", "tracker:openmrs-esm-patient-management"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["openmrs/openmrs-esm-patient-management"],
+      "gold_context": [
+        "linear/teams/O3/issues/o3-5912--126002.md",
+        "linear/teams/O3/issues/o3-1754--35825.md",
+        "github/pulls/openmrs/openmrs-esm-patient-management/2695--4347879365.md"
+      ],
+      "gold_urls": [
+        "https://openmrs.atlassian.net/browse/O3-5912",
+        "https://openmrs.atlassian.net/browse/O3-1754",
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/2695"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://github.com/openmrs/openmrs-esm-patient-management/pull/2917"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "openmrs-t5-jira-o3-6140",
+      "path": "openmrs-t5-jira-o3-6140",
+      "twin": "openmrs-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-21T09:57:46Z",
+      "sources_needed": ["jira", "tracker:openmrs-esm-patient-chart", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["openmrs/openmrs-esm-patient-chart"],
+      "gold_context": [
+        "confluence/docs/page--260472906/page--26249097/page--203030542/page--498303384/release-notes-3-8-0-ideas--913113089.md",
+        "linear/teams/O3/issues/o3-5667--124249.md",
+        "github/pulls/openmrs/openmrs-esm-patient-chart/3484--4067632733.md"
+      ],
+      "gold_urls": [
+        "https://openmrs.atlassian.net/wiki/pages/viewpage.action?pageId=913113089",
+        "https://openmrs.atlassian.net/browse/O3-5667",
+        "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3484"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://openmrs.atlassian.net/browse/O3-6140"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    }
+  ]
+}

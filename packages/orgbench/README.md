@@ -5,7 +5,7 @@ OrgBench measures how well a coding agent answers questions about a whole engine
 The agent is a real harness (Claude Code) in a container. Only the context tools change between two arms. So the difference of the scores shows what the context tools are worth.
 
 - **Real questions.** Each question comes from what people wrote after a date T. The agent sees only the records from before T.
-- **Real organizations.** The data comes from three public open-source organizations: Apache Flink, GitLab and Zulip.
+- **Real organizations.** The main data comes from three public open-source organizations: Apache Flink, GitLab and Zulip. Two small data sets come from pytest-dev and OpenMRS.
 - **A strong baseline.** The main comparison is with the code checkouts and the MCP tools of each vendor, not with "no context".
 
 ## Results
@@ -20,13 +20,16 @@ The score of a run is from 0 to 1. Half of it is the share of the needed records
 | 25 | GitLab, holdout (7) | 0.720 | 0.678 | +0.042 [−0.048, +0.133] | [step-25](receipts/step-25.json) |
 | 26 | Flink, holdout (10) | 0.793 | 0.581 | +0.212 [+0.135, +0.297] | [step-26](receipts/step-26.json) |
 | 25 + 26 | Both holdouts (17) | 0.763 | 0.621 | +0.142 [+0.069, +0.215] | |
+| 28 | pytest-dev, a new data set: one org, GitHub only (8) | 0.734 | 0.722 | +0.011 [−0.016, +0.036] | [step-28](receipts/step-28.json) |
 
 - **Read the holdout rows first.** We used the dev tasks while we worked on ctxpipe. The holdout tasks ran only at the end.
 - **Steps 21 and 22** ran the 9 Zulip tasks of the tier `multi-source` ([tiers.json](runner/tiers.json)), not each of the 27 dev tasks. Each of these tasks needs several sources.
-- **Step 22** compared two builds of ctxpipe. The table shows the candidate build (`ctx:c1` in the receipts). The earlier build (`ctx:kept`) scored 0.666. Each other step ran one build, `ctx:kept`.
+- **Step 22** compared two builds of ctxpipe. The table shows the candidate build (`ctx:c1` in the receipts). The earlier build (`ctx:kept`) scored 0.666. Each other step ran one build: `ctx:kept`, or `ctx` in Step 28.
 - **Step 21** ([receipts](receipts/step-21.json)) compared two builds of ctxpipe on the Zulip tasks. Step 22 is the same comparison after fixes of the bench.
 - **Step 27** ([receipts](receipts/step-27.json)) ran the Flink dev tasks with the hosted Rovo MCP server of Atlassian in place of the open-source Atlassian server. Its score is 0.581. The difference to the open-source server is −0.013 [−0.055, +0.027].
-- With the checkout and no context tool, the score is about 0.05.
+- **Step 28** found no difference on pytest-dev, where all records are on GitHub. ctxpipe took 8.0 turns for an answer, and the vendor tools took 16.6. With 8 tasks of one org, it is a check of the stages of [YOUR-ORG.md](YOUR-ORG.md) and not a claim about other orgs. The ctxpipe build is the commit [`46dc472`](https://github.com/ctxpipe-ai/ctxpipe/commit/46dc4722c670c6c43701bef5d447ab478619fe0f).
+- **OpenMRS** has tasks and data, but no full run yet, so it has no score.
+- With the checkout and no context tool, the score is about 0.05 (0.17 on pytest-dev).
 
 We make ctxpipe, so read these results as the results of a vendor. The receipts and the tasks are here so that you can check them. The limits are in [DATASET.md](DATASET.md#known-limits).
 

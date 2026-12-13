@@ -1,0 +1,3 @@
+Removes the v1 `WorkspaceContainer` from the appointments patient overview, bed management, home, patient lists and patient search apps. These apps moved to workspace v2 earlier, and the app shell renders v2 workspaces on its own, so these containers don't render anything anymore. The home app's container is the only one here that other apps can still launch v1 workspaces into. Why did these apps move to workspace v2, and what earlier changes left these v1 containers behind?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.
