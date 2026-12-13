@@ -19,6 +19,7 @@ import { defineWorkflow } from "../defineObservedWorkflow.js"
 import {
   captureGithubMirrorTarget,
   commitGithubMirror,
+  readGithubMirrorFiles,
 } from "../github-mirror-steps.js"
 
 const GithubSyncPullRequestCandidateSchema = z.object({
@@ -72,6 +73,8 @@ export const githubSyncPullRequest = defineWorkflow(
       env: parseEnv(process.env),
       connectionId: target.connectionId,
       repository: target.repository,
+      readMirrorFiles: (paths: string[]) =>
+        readGithubMirrorFiles({ ...input, paths }),
     }
     const files: GithubMirrorFile[] = []
     if (input.numbers) {

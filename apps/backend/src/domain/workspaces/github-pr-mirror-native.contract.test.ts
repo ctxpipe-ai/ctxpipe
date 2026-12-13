@@ -17,12 +17,14 @@ import { upsertConnectionDirectory } from "../../models/connection-directory.js"
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { listOrgLinkedRepositories } from "../../models/workspaces.js"
 import { enqueueWorkspaceTipCheck } from "../../openworkflow/enqueue-workspace-tip-check.js"
+import { readGithubMirrorFiles } from "../../openworkflow/github-mirror-steps.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { githubSyncPullRequest } from "../../openworkflow/workflows/github-sync-pull-request.js"
 import { workspaceConnectorMirror } from "../../openworkflow/workflows/workspace-connector-mirror.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { workspaceTipCheck } from "../../openworkflow/workflows/workspace-tip-check.js"
 import { maybeEnqueueGithubPrMirror } from "../../routes/webhooks/github/github-pr-mirror-events.js"
+import botComments from "../../services/github/pull-request-mirror/fixtures/bot-comments.json" with { type: "json" }
 import {
   type NativeHydrationFixture,
   withNativeHydrationFixture,
@@ -86,6 +88,8 @@ function serveSourceGraphql(
     unmerged?: number[]
     pageSize: number
     failOnce?: (request: GraphqlRequest) => boolean
+    /** Fields of the pull requests that are read by number. */
+    fields?: Record<string, unknown>
   },
 ) {
   const requests: GraphqlRequest[] = []
@@ -128,12 +132,12 @@ function serveSourceGraphql(
           repository: Object.fromEntries(
             numbers.map((number) => [
               `pr${number}`,
-              graphqlPull(
-                number,
-                input.unmerged?.includes(number)
+              graphqlPull(number, {
+                ...(input.unmerged?.includes(number)
                   ? { state: "CLOSED", merged: false, mergedAt: null }
-                  : {},
-              ),
+                  : {}),
+                ...input.fields,
+              }),
             ]),
           ),
         },
@@ -572,6 +576,123 @@ it(
           expect(mirrored).toContain("state: closed")
           expect(mirrored).toContain("merged: false")
           expect(mirrored).toContain("mergedAt: null")
+        } finally {
+          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
+            .data) {
+            if (!["completed", "failed", "canceled"].includes(run.status))
+              await cancelWorkflowRunIfOpen(f.backend, run.id)
+          }
+          await worker.stop()
+        }
+      },
+    )
+  },
+)
+
+it(
+  "summarizes a long bot comment one time, and the next sync reuses the summary in the mirror (CTX-2134)",
+  { timeout: 120_000 },
+  async () => {
+    await withNativeHydrationFixture(
+      {
+        namespaceId: openWorkflowNamespaceId(),
+        github: true,
+        githubWriteView: "writable",
+        writeStatus: "writable",
+        files: FILES,
+      },
+      async (f) => {
+        await f.runner.cancelWorkflowRun(f.handle.workflowRun.id)
+        const comment = (databaseId: number, login: string, body: string) => ({
+          databaseId,
+          url: `${SOURCE_URL}/pull/7#issuecomment-${databaseId}`,
+          author: { login, __typename: login === "alice" ? "User" : "Bot" },
+          body,
+          createdAt: `2026-03-01T00:00:${databaseId}Z`,
+        })
+        const review = comment(11, "reviewer", botComments.reviewSummary.body)
+        const fields = { comments: connection([review]) }
+        serveSourceGraphql(f, { merged: [], pageSize: 20, fields })
+        // The commit subject of the mirror uses the same endpoint.
+        const summaryRequests: string[] = []
+        f.server.use(
+          http.post(
+            "https://hydrate-model.test/v1/chat/completions",
+            async ({ request }) => {
+              const body = await request.text()
+              if (!body.includes("You summarize one comment")) return
+              summaryRequests.push(body)
+              return HttpResponse.json({
+                id: "summary",
+                model: "fixture",
+                choices: [
+                  {
+                    message: {
+                      role: "assistant",
+                      content: `- Summary ${summaryRequests.length}`,
+                    },
+                    finish_reason: "stop",
+                  },
+                ],
+              })
+            },
+          ),
+        )
+        const runner = new OpenWorkflow({ backend: f.backend })
+        runner.implementWorkflow(
+          githubSyncPullRequest.spec,
+          githubSyncPullRequest.fn,
+        )
+        runner.implementWorkflow(
+          workspaceConnectorMirror.spec,
+          workspaceConnectorMirror.fn,
+        )
+        const worker = runner.newWorker({ concurrency: 1 })
+        const mirror = async () => {
+          const handle = await runner.runWorkflow(githubSyncPullRequest.spec, {
+            orgId: f.org.id,
+            workspaceId: f.workspaceId,
+            gitUrl: SOURCE_URL,
+            numbers: [7],
+          })
+          await expect(handle.result({ timeoutMs: 60_000 })).resolves.toEqual({
+            written: 1,
+          })
+          return f.git(
+            "--git-dir",
+            f.remote,
+            "show",
+            `refs/heads/main:${pullPath(7)}`,
+          )
+        }
+        try {
+          await worker.start()
+          expect(await mirror()).toContain(
+            `- Summary 1\n\n[Original comment](${SOURCE_URL}/pull/7#issuecomment-11)`,
+          )
+          // A person adds a comment. The bot comment did not change.
+          fields.comments = connection([
+            review,
+            comment(12, "alice", "Fixed in the last commit."),
+          ])
+          const second = await mirror()
+          expect(second).toContain("Fixed in the last commit.")
+          expect(second).toContain("- Summary 1")
+          expect(summaryRequests).toHaveLength(1)
+          // After an unlink, the read stops the sync before a model call.
+          const read = (gitUrl: string) =>
+            readGithubMirrorFiles({
+              orgId: f.org.id,
+              workspaceId: f.workspaceId,
+              gitUrl,
+              paths: [pullPath(7)],
+            })
+          expect((await read(SOURCE_URL)).get(pullPath(7))).toContain(
+            "- Summary 1",
+          )
+          await expect(
+            read("https://github.com/fixture/unlinked-app"),
+          ).rejects.toThrow("not linked to this Workspace")
         } finally {
           for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
             .data) {

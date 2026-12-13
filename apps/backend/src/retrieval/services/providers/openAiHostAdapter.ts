@@ -1,3 +1,6 @@
+import { z } from "zod"
+
+import { parseJson } from "../../../lib/parseJson.js"
 import {
   TransientHttpError,
   withTransientHttpRetry,
@@ -74,7 +77,14 @@ export function openAiHostAdapter(
           },
         )
         if (!response.ok) {
-          const message = `Model request failed: ${response.status} ${await response.text()}`
+          // Only the error code: the text of a provider can quote the prompt,
+          // and the retry log and the span keep this message.
+          const answer = z
+            .object({
+              error: z.object({ code: z.string().regex(/^[\w.-]{1,64}$/) }),
+            })
+            .safeParse(parseJson(await response.text()))
+          const message = `Model request failed: ${response.status}${answer.success ? ` ${answer.data.error.code}` : ""}`
           if (
             [408, 409, 429].includes(response.status) ||
             response.status >= 500

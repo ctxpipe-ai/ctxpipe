@@ -1,6 +1,7 @@
 import type { Env } from "../../../config/env.js"
 import { getInstallationOctokitForOrg } from "../../../models/github-installation.js"
 import { type GithubMirrorFile, splitRepository } from "../github-mirror.js"
+import { summarizeBotComments } from "./bot-comment-summary.js"
 import {
   fetchClosedPullRequestPage,
   fetchPullRequestsByNumber,
@@ -52,6 +53,8 @@ type GithubPrSource = {
   connectionId: string
   /** `owner/repo`. */
   repository: string
+  /** The mirror files of the last sync, for the summaries that they hold. */
+  readMirrorFiles: (paths: string[]) => Promise<Map<string, string>>
 }
 
 async function clientFor(input: GithubPrSource) {
@@ -74,11 +77,15 @@ async function clientFor(input: GithubPrSource) {
   return { octokit, owner, repo }
 }
 
-function render(snapshots: GithubPullRequestSnapshot[]): GithubMirrorFile[] {
-  return snapshots.flatMap((snapshot) => {
-    if (!shouldMirrorGithubPullRequest(snapshot)) return []
+async function render(
+  input: GithubPrSource,
+  snapshots: GithubPullRequestSnapshot[],
+): Promise<GithubMirrorFile[]> {
+  const mirrored = snapshots.filter(shouldMirrorGithubPullRequest)
+  await summarizeBotComments(mirrored, input.readMirrorFiles)
+  return mirrored.map((snapshot) => {
     snapshot.reviewDecision = reviewDecisionFromReviews(snapshot.reviews)
-    return [renderGithubPullRequest(snapshot)]
+    return renderGithubPullRequest(snapshot)
   })
 }
 
@@ -87,7 +94,8 @@ export async function captureGithubPullRequests(
   input: GithubPrSource & { numbers: number[] },
 ): Promise<{ files: GithubMirrorFile[] }> {
   return {
-    files: render(
+    files: await render(
+      input,
       await fetchPullRequestsByNumber({
         ...(await clientFor(input)),
         numbers: input.numbers,
@@ -110,7 +118,7 @@ export async function captureClosedGithubPullRequestPage(
     after: input.after,
   })
   return {
-    files: render(page.snapshots),
+    files: await render(input, page.snapshots),
     pulls: page.snapshots.length,
     nextAfter: page.nextAfter,
   }
