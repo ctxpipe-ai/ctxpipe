@@ -34,6 +34,11 @@ const GIT_ENV = {
   GIT_AUTHOR_EMAIL: "fixture@example.com",
   GIT_COMMITTER_NAME: "Fixture",
   GIT_COMMITTER_EMAIL: "fixture@example.com",
+  // Fixed dates give the same commit ids on each run. With the time of the
+  // run, an id such as `source_sha` could contain a value that a test
+  // forbids in the written files (for example the port 6379).
+  GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+  GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
 }
