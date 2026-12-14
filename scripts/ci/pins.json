@@ -48,7 +48,7 @@
       "files": [
         "apps/backend/package.json"
       ],
-      "reason": "Patched: patches/@tanstack__ai-opencode@1.0.1.patch is keyed by this version (pnpm-workspace.yaml patchedDependencies). A range lets the weekly batch's fresh lockfile resolve move past the patch, which pnpm then rejects (ERR_PNPM_UNUSED_PATCH). Bump the version and port the patch together."
+      "reason": "Patched: patches/@tanstack__ai-opencode@1.0.1.patch is keyed by this version (pnpm-workspace.yaml patchedDependencies). A range lets the weekly batch's fresh lockfile resolve move past the patch, which pnpm then rejects (ERR_PNPM_UNUSED_PATCH). Bump the version and port the patch together. Held at 1.0.1 (CTX-2147): 1.1.0 imports approvalDecisionActivities of @tanstack/ai-sandbox 1.7 and declares @tanstack/ai ^1.10.1 and @tanstack/ai-sandbox ^1.7.0 as peers, so it moves with the TanStack AI family. The hold ends when that family move lands."
     },
     {
       "package": "openworkflow",
