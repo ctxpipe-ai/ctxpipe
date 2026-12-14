@@ -320,6 +320,14 @@ Decided by the CTO, 2026-11-25.
 - **Each step runs** in a full run (the manual re-index, `fullReingest`, and a re-ingestion), in a run with no base, and when the diff is not available (the remote does not give the base commit, or the list of paths is larger than 1 MiB). The step `since` records the reason on the run span as a fixed code: `full_reingest`, `reingestion`, `no_version`, `no_base`, `bases_differ`, `no_roots`, `diff_unavailable`, or `diff_too_large`.
 - **What the skip can miss.** A change outside a root that changes what a root step finds: for example an HTTP target that a new service adds for an unchanged caller. A rule that `instruction-areas` reads from code and not from a document. The next full run finds them.
 
+## Revision 2026-12-12: a root with no store does not wait (CTX-2109)
+
+- **Why.** `datasources-infra` wrote no file in 48% of its steps. The finder counted each pair of a store and a root as waiting until the root claims the store, also the pairs of a root that does not use the store. So the model loop started on each run.
+- **What waits.** A pair that is not done waits when the tree has the line of its root in a store file of the id (its claim is missing), or when its root has evidence of the store (the finder found the store in the root) and the root is new or changed since the base of a push run (revision 2026-12-12, CTX-2110). The evidence of a root that did not change gives the model no work: the model decided on it in an earlier run, also when it planned no store for it. `find-stores.mjs` lists the pairs that wait, and `waiting` counts them. The root-to-file map marks an unchanged root with `unchanged`. When `datasources-infra` failed in the base run, the repository-wide steps get no `unchanged` mark.
+- **The cursor stays.** The cursor still counts each pair of a store and a root, and a pair is done only when the root claims the store. So the pages of the claims of the roots that use a store of a shared library go on as before (CTX-1487).
+- **The gate of `datasources-infra` (`push`).** `find-stores.mjs --gate` starts no model when no pair waits, and writes `gate.no_stores`. A `push` gate runs only on the first page of a skill: a later page goes on with the work that the page before it said `more` for.
+- **What the gate can miss.** A root that starts to use a store only through a shared library, when no store and no root with evidence waits. The model did not see such a root in the list before either. The next full run runs the model.
+
 ## Amendment 2026-11-12: no Vercel ingest path (CTX-1220)
 
 Ingest shards run only on Docker and AgentCore. Both use the shard's vault in Agent Vault. The Vercel ingest provider, its firewall policy, and the backend egress proxy (`/api/v1/sandbox-egress`) are removed. The Vercel parts of this ADR above are history.

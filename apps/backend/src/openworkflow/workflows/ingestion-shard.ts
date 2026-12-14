@@ -666,7 +666,7 @@ export async function runSkillPages(ctx: SkillPages): Promise<void> {
     )
     const oldTip = state.tip
     const result = await ctx.step(name, () =>
-      runSkillStep({ ...ctx, name, oldTip, seen, cursorAt }),
+      runSkillStep({ ...ctx, name, page, oldTip, seen, cursorAt }),
     )
     if (result.partial) {
       failed()
@@ -759,6 +759,7 @@ type SkillStep = SkillPages & {
   seen: { executionAttempt?: number }
   /** The inputs of a cursor skill that the earlier pages did (CTX-1570). */
   cursorAt: number
+  page: number
 }
 
 /**
@@ -971,7 +972,7 @@ async function attemptSkillStep(
           ? { cursor: { ...ctx.skill.cursor, at: ctx.cursorAt } }
           : {}),
         // A full run checks the done inputs again (CTX-1801).
-        ...(runsGate(ctx.skill, ctx.run.full === true)
+        ...(runsGate(ctx.skill, { full: ctx.run.full === true, page: ctx.page })
           ? { gate: true as const }
           : {}),
         ...(fetchRef ? { fetchRef } : {}),

@@ -162,6 +162,17 @@ describe("ingestion v2 plan", () => {
 })
 
 describe("ingestRootMap", () => {
+  it("marks a root whose files did not change since the base of a push run (CTX-2109)", () => {
+    const map = ingestRootMap(
+      [root("."), { ...root("services/api"), unchanged: true }],
+      [],
+    )
+    expect(map.roots.map((r) => [r.path, r.unchanged])).toEqual([
+      [".", undefined],
+      ["services/api", true],
+    ])
+  })
+
   it("gives each root the files that its root steps wrote, and ignores repository steps", () => {
     const roots = [root("."), root("services/api")]
     const map = ingestRootMap(roots, [
