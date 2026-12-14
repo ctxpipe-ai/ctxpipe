@@ -19,7 +19,7 @@
       "files": [
         "apps/ui/package.json"
       ],
-      "reason": "Each release depends on exactly the same version of @cosmograph/cosmograph, and that version is patched (patches/@cosmograph__cosmograph@<version>.patch, keyed by version). A newer @cosmograph/react needs the patch rebased to the new core version first."
+      "reason": "Each release depends on exactly the same version of @cosmograph/cosmograph, and that version is patched (patches/@cosmograph__cosmograph@<version>.patch, keyed by version). A newer @cosmograph/react needs the patch rebased to the new core version first. Held at 2.2.1 (CTX-1986): on 2.6.1 the knowledge graph stories are unstable and the timeline story sees an extra selection; 2.6.1 needs no patch. The hold ends when those stories are stable on 2.6.x and their baselines are updated."
     },
     {
       "package": "knip",
