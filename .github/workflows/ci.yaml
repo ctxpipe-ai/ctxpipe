@@ -2298,7 +2298,8 @@ jobs:
   # Haiku 5.5 through OpenRouter) for the select job's run. It holds the
   # model key of the workbench environment and the read-only role of the
   # result store, from which the selector takes the answer that an agent host
-  # stored for the same prompt. It runs only the selector release of the
+  # stored for the same prompt (only when the base revision accepts agent
+  # results). It runs only the selector release of the
   # select job, after it checks the pinned SHA-256 again, on a checkout
   # without credentials. It runs no package manager and no repository script.
   # It makes no cache lookup of passes (the select job did that), so a check
