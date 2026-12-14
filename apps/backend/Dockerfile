@@ -10,7 +10,7 @@ RUN npm install -g opencode-ai@1.19.6
 # source rebuilds only the converter crate. g++ gives the static C++ runtime
 # that vectorscan links; curl downloads the vectorscan prebuilt, which its
 # build script checks by SHA-256.
-FROM rust:1.99.1-alpine3.22@sha256:9a744dc47d1ac2a7d17fc3cedfc8b4928b1696dfcba3274ab25bfb40988a9ff0 AS converter
+FROM rust:1.100.1-alpine3.22@sha256:419cec9d3164c20ff947f01dc63ac3f0c826d8dadb04946099353b05526ebfb5 AS converter
 RUN apk add --no-cache musl-dev g++ curl
 WORKDIR /converter
 COPY apps/backend/converter/Cargo.toml apps/backend/converter/Cargo.lock apps/backend/converter/rust-toolchain.toml ./

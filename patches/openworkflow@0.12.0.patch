@@ -1,5 +1,5 @@
 diff --git a/dist/core/backend.d.ts b/dist/core/backend.d.ts
-index 0b63e767614022f27c786d78e245b2f7a450316c..eb9ca679b34dc367efb38d5d137e2c87f0979a10 100644
+index 0b63e76..eb9ca67 100644
 --- a/dist/core/backend.d.ts
 +++ b/dist/core/backend.d.ts
 @@ -74,6 +74,15 @@ export interface ListWorkflowRunsParams extends PaginationOptions {
@@ -19,7 +19,7 @@ index 0b63e767614022f27c786d78e245b2f7a450316c..eb9ca679b34dc367efb38d5d137e2c87
  export interface ExtendWorkflowRunLeaseParams {
      workflowRunId: string;
 diff --git a/dist/postgres/backend.js b/dist/postgres/backend.js
-index 32c4d35e4031aeb539045a4000a55a8f6a997c81..b1be24739565282b02c5372713eee8c51b9eb22b 100644
+index 691152b..acddfa2 100644
 --- a/dist/postgres/backend.js
 +++ b/dist/postgres/backend.js
 @@ -313,7 +313,27 @@ export class BackendPostgres {

@@ -3,7 +3,7 @@
 # Install Forge CLI here so npm/layout matches official Node layout; copying/npm in the Bun
 # stage and then RUN npm caused "Cannot find module '../lib/cli.js'" when invoking /usr/local/bin/npm.
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS nodeforge
-RUN npm install -g @forge/cli@16.0.0
+RUN npm install -g @forge/cli@15.1.0
 
 # The converter of the knowledge plane (apps/backend/converter, CTX-1433),
 # also the secret scrubber of each model call (`--scrub`, ADR-072): one
@@ -13,7 +13,7 @@ RUN npm install -g @forge/cli@16.0.0
 # source rebuilds only the converter crate. g++ gives the static C++ runtime
 # that vectorscan links; curl downloads the vectorscan prebuilt, which its
 # build script checks by SHA-256.
-FROM rust:1.99.1-alpine3.22@sha256:9a744dc47d1ac2a7d17fc3cedfc8b4928b1696dfcba3274ab25bfb40988a9ff0 AS converter
+FROM rust:1.100.1-alpine3.22@sha256:419cec9d3164c20ff947f01dc63ac3f0c826d8dadb04946099353b05526ebfb5 AS converter
 RUN apk add --no-cache musl-dev g++ curl
 WORKDIR /converter
 COPY apps/backend/converter/Cargo.toml apps/backend/converter/Cargo.lock apps/backend/converter/rust-toolchain.toml ./
