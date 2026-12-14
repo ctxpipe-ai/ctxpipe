@@ -57,7 +57,7 @@ The UI server and the browser both send as `ui`. Use `telemetry.sdk.language` to
 
 HTTP on logs matches spans: `http.request.method`, `url.path` (no query string), `http.response.status_code`. A call this service made uses `upstream.status_code`. Wide-event `duration` is milliseconds.
 
-A model call span has the model, the tokens and the cost (`gen_ai.request.model`, `gen_ai.usage.*`, `gen_ai.usage.cost` in USD) and keeps its prompt and completion text (`gen_ai.input.messages`, `gen_ai.output.messages`): HyperDX has them for 30 days.
+A model call span has the model, the tokens and the cost (`gen_ai.request.model`, `gen_ai.usage.*`, `gen_ai.usage.cost` in USD) and keeps its prompt and completion text (`gen_ai.input.messages`, `gen_ai.output.messages`): HyperDX has them for 30 days. An `ingestion.model_call` span keeps no prompt or answer, because the checkout is customer source.
 
 Rows already stored may still use `requestId`, `userId`, or `environment`. New writes use the table above.
 

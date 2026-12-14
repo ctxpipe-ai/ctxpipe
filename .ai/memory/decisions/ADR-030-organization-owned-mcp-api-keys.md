@@ -1,6 +1,6 @@
 # ADR-030: Organization-owned MCP API keys
 
-**Status:** Accepted (amended 2026-09-27: OpenCode HOME hashing; amended 2026-10-13 by [ADR-051](ADR-051-mcp-read-surface.md): `org` argument, personal-key org sets, `ctx_advisor` removed) | **Date:** 2026-09-14 | **Tags:** mcp, auth, api-keys, better-auth, organizations
+**Status:** Accepted (amended 2026-09-27: OpenCode HOME hashing; amended 2026-10-13 by [ADR-051](ADR-051-mcp-read-surface.md): `org` argument, personal-key org sets, `ctx_advisor` removed; amended by ADR-061: Langfuse removed) | **Date:** 2026-09-14 | **Tags:** mcp, auth, api-keys, better-auth, organizations
 
 ## Context
 
