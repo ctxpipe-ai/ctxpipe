@@ -2298,7 +2298,8 @@ jobs:
   # Haiku 5.5 through OpenRouter) for the select job's run. It holds the
   # model key of the workbench environment and the read-only role of the
   # result store, from which the selector takes the answer that an agent host
-  # stored for the same prompt. It runs only the selector release of the
+  # stored for the same prompt (only when the base revision accepts agent
+  # results). It runs only the selector release of the
   # select job, after it checks the pinned SHA-256 again, on a checkout
   # without credentials. It runs no package manager and no repository script.
   # It makes no cache lookup of passes (the select job did that), so a check
@@ -2402,13 +2403,17 @@ jobs:
           echo "the selector did not finish in 3 minutes" > "$out/llm-cause.txt"
           trace=()
           [ ! -f "$RUNNER_TEMP/selection/trace.json.gz" ] || trace=(--trace "$RUNNER_TEMP/selection/trace.json.gz")
+          # The stage takes the answer that an agent host stored for the same prompt only when
+          # the pin of the base revision accepts agent results; else it asks the model.
+          stored=()
+          jq -e '.acceptAgentResults == true' "$RUNNER_TEMP/gate/.github/merge-gate.json" > /dev/null || stored=(--no-stored-answers)
           if [ -f "$RUNNER_TEMP/selection/head-lookup.json" ]; then
             (
               echo "the selection of main's delta did not finish in 170 seconds" > "$out/main-delta-cause.txt"
               code=0
               timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^2 --k 3 \
                 --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
-                --include-stochastic --llm-provider openrouter \
+                --include-stochastic --llm-provider openrouter "${stored[@]}" \
                 --dry-run --json > "$RUNNER_TEMP/main-delta-raw.json" || code=$?
               [ "$code" != 124 ] || exit 1
               if [ "$code" -gt 1 ]; then
@@ -2426,7 +2431,7 @@ jobs:
           code=0
           timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
             --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
-            --include-stochastic --llm-provider openrouter \
+            --include-stochastic --llm-provider openrouter "${stored[@]}" \
             --dry-run --json > "$RUNNER_TEMP/raw.json" 2> "$RUNNER_TEMP/llm.err" || code=$?
           redact < "$RUNNER_TEMP/llm.err" >&2
           if [ "$code" = 124 ]; then
@@ -2443,7 +2448,10 @@ jobs:
           head -n 1 "$RUNNER_TEMP/raw.json" | jq -c 'del(.llm.audit)' > "$RUNNER_TEMP/llm-selection.json"
           mv "$RUNNER_TEMP/llm-selection.json" "$out/llm-selection.json"
           rm "$out/llm-cause.txt"
-          jq -c '.llm | {fallback, cached, latencyMs, usage, kept: (.kept | length), dropped: (.dropped | length), added: (.added | length)}' "$out/llm-selection.json"
+          # provider: the model, or `stored:<writer>,...` when the stage took the answer that an
+          # agent host stored for the same prompt. Each writer is the first 16 hex characters of
+          # the SHA-256 of its `aws:userid` (factory store.rs `writer_hash`), never the raw name.
+          jq -c '.llm | {provider, fallback, cached, latencyMs, usage, kept: (.kept | length), dropped: (.dropped | length), added: (.added | length)}' "$out/llm-selection.json"
       - name: Preserve the LLM selection
         id: preserve
         if: always()

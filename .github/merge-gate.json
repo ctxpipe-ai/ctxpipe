@@ -2,8 +2,8 @@
   "$comment": "The merge gate (scripts/checks/README.md, Merge gate). mode: gate (a same-repo PR runs only the selected checks, and the Merge gate job is the verdict) or shadow (the full run gates; the gated verdict is published beside it). factory: the pinned selector release (the factory commit and the SHA-256 of factory-linux-arm64.tar.gz); null until the first release. acceptAgentResults: a pass that an agent or a person stored satisfies the gate. acceptPrResults: a pass of an earlier CI run of the same PR (the PR store) satisfies the gate.",
   "mode": "gate",
   "factory": {
-    "version": "0690e0f24f5534a0228842914d3171241b84f72b",
-    "sha256": "473affa06bb8ee0bc241385a011d8572afe1c2e7590109ceee344a147a427de6"
+    "version": "ffff604ef1b6aefa80dfe6bb793d1350f2b18c0b",
+    "sha256": "0334466f3261dd1f603b56dd1543310f95dc90d4ef436ba4a4dca8fc6f5c9d8a"
   },
   "acceptAgentResults": true,
   "acceptPrResults": true
