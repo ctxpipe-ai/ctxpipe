@@ -890,12 +890,10 @@ export const githubInstallationRoutes = new OpenAPIHono<AppEnv>()
             )
           } catch (e) {
             // A revoked token, or one GitHub will not list installations for.
-            if (
-              !(
-                e instanceof RequestError &&
-                (e.status === 401 || e.status === 403)
-              )
-            )
+            if (!(
+              e instanceof RequestError &&
+              (e.status === 401 || e.status === 403)
+            ))
               throw e
           }
         }

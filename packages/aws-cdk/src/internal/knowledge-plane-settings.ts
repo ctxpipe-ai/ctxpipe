@@ -122,13 +122,11 @@ export function knowledgePlaneSettingsProblem(
   const kind = env.MODEL_PROVIDER?.trim() || "openai-like"
   let openRouter = false
   if (kind === "bedrock") {
-    if (
-      !(
-        env.MODEL_BEDROCK_AWS_REGION?.trim() ||
-        env.AWS_REGION?.trim() ||
-        env.AWS_DEFAULT_REGION?.trim()
-      )
-    )
+    if (!(
+      env.MODEL_BEDROCK_AWS_REGION?.trim() ||
+      env.AWS_REGION?.trim() ||
+      env.AWS_DEFAULT_REGION?.trim()
+    ))
       return "no-region"
   } else if (kind === "openrouter" || kind === "openai-like") {
     const url = env.MODEL_PROVIDER_URL?.trim() || OPENROUTER_DEFAULT_URL

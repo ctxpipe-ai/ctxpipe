@@ -49,13 +49,14 @@ verifyDepsBeforeRun: false
 
 overrides:
   '@daveyplate/better-auth-ui>better-call': 1.4.6
-  '@luma.gl/core': 9.3.6
-  '@luma.gl/engine': 9.3.6
-  '@luma.gl/webgl': 9.3.6
-  '@luma.gl/shadertools': 9.3.6
-  '@luma.gl/constants': 9.3.6
+  '@luma.gl/core': 9.2.6
+  '@luma.gl/engine': 9.2.6
+  '@luma.gl/webgl': 9.2.6
+  '@luma.gl/shadertools': 9.2.6
+  '@luma.gl/constants': 9.2.6
 
 patchedDependencies:
+  '@cosmograph/cosmograph@2.2.1': patches/@cosmograph__cosmograph@2.2.1.patch
   # CTX-2014. AuthView gets an optional `defaultEmail` prop, which it gives to SignUpForm as the first value of its
   # email field. The invite page fills the invited address from the link, and the person can change it. Upstream 3.4.0
   # has no way to set it. Apply it again on each version bump: the play of the story Pages/Invite > Prefilled Email
