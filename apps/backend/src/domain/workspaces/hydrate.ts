@@ -36,9 +36,9 @@ export function servingIdForKnowledgePath(
   workspaceId: string,
   path: string,
 ): string {
-  const normalised = path.replace(/^\/+/, "").replaceAll("\\", "/")
+  const normalized = path.replace(/^\/+/, "").replaceAll("\\", "/")
   const digest = createHash("sha256")
-    .update(`${workspaceId}\0${normalised}`)
+    .update(`${workspaceId}\0${normalized}`)
     .digest()
     .subarray(0, 16)
   return `kn_${base32nopad.encode(digest).toLowerCase()}`
