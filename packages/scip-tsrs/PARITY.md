@@ -4,6 +4,8 @@ This report compares the indexes of scip-tsrs with the indexes of `@sourcegraph/
 
 The values are from 2026-12-01: `bench/run.sh --parity` on the scip-tsrs of this pull request, after the merge of `main` with CTX-1881. The host check of the final commit passes with the baseline of this report, so it gives the same differences. The raw results are in the folder `20261201-171923-7774079f2e73` of `~/.cache/ctxpipe-scip-tsrs/parity` on the agent host.
 
+Since 2026-12-14 the two tanstack-query class 7 rows of `bench/parity-baseline.tsv` have other digests: the differences name svelte 5.61.0, the version that scip-typescript reports now, in place of 5.59.2. They are otherwise the same 3,149 differences as in this report (CTX-2051).
+
 ## Summary
 
 - **All six repositories index with both indexers.** They have the same documents, except the 50 `.svelte` files of tanstack-query, which scip-tsrs does not index (decision 6).
