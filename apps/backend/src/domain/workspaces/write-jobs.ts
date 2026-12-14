@@ -42,10 +42,10 @@ export function isWorkspaceWriteJobKind(
 }
 
 export function isBootstrapAllowedPath(path: string): boolean {
-  const normalised = path.replace(/^\/+/, "")
+  const normalized = path.replace(/^\/+/, "")
   return (
-    normalised === BOOTSTRAP_AGENTS_MD ||
-    normalised.startsWith(BOOTSTRAP_KNOWLEDGE_SKILL_PREFIX)
+    normalized === BOOTSTRAP_AGENTS_MD ||
+    normalized.startsWith(BOOTSTRAP_KNOWLEDGE_SKILL_PREFIX)
   )
 }
 
