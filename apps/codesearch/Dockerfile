@@ -70,7 +70,7 @@ RUN cargo build --release --locked \
   && ! ldd /checkout-sandbox 2>/dev/null | grep -q '=>'
 
 # ── Stage 4: Dart SDK and scip_dart ─────────────────────────────────────────
-FROM dart:3.14.1@sha256:03af67a8d531455f8389a37a5cc58db468406d85e4cbb14d320aa4dabb030c70 AS dart-tools
+FROM dart:3.14.2@sha256:5785392039a40391f13e9c437676e9801b2457e9345d62d262e00b4ac6c4b591 AS dart-tools
 # renovate: datasource=dart depName=scip_dart
 ARG SCIP_DART_VERSION=1.8.1
 ENV PUB_CACHE=/opt/pub-cache
@@ -120,7 +120,7 @@ FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS deps
 WORKDIR /app
 ENV CI=true
-RUN npm install -g --allow-scripts=pnpm pnpm@12.25.1
+RUN npm install -g --allow-scripts=pnpm pnpm@12.27.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/codesearch/package.json apps/codesearch/package.json
@@ -287,7 +287,7 @@ RUN cd /tmp/maven-seed \
   && JAVA_TOOL_OPTIONS=-Duser.home=/opt/maven-seed scip-java index --output /tmp/maven-seed.scip \
   && test -d /opt/maven-seed/.m2/repository \
   && rm -rf /tmp/maven-seed /tmp/maven-seed.scip
-RUN npm install -g --allow-scripts=pnpm pnpm@12.25.1
+RUN npm install -g --allow-scripts=pnpm pnpm@12.27.0
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches

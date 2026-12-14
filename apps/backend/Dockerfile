@@ -28,7 +28,7 @@ ENV CI=true
 RUN apk add --no-cache nodejs
 # pnpm 12 is a native binary. --trust lets its install script link that binary,
 # so neither Bun nor Node runs pnpm itself.
-RUN bun install -g --trust pnpm@12.25.1
+RUN bun install -g --trust pnpm@12.27.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/backend/package.json apps/backend/package.json

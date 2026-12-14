@@ -2,7 +2,7 @@
 # https://cursor.com/docs/cloud-agent/setup — "Running Docker" / recommended Dockerfile).
 # Paths in environment.json `build` are relative to `.cursor`.
 
-FROM ubuntu:noble-20261110.1@sha256:882e1e56091c9ffbc70c026ff5935fe85d3c91ad155917865ba2ffa23ede1560
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -24,7 +24,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
   && rm -rf /var/lib/apt/lists/*
 
 # Node 25 and later do not bundle Corepack, so install the pnpm of packageManager with npm.
-RUN npm install --global --allow-scripts=pnpm pnpm@12.25.1
+RUN npm install --global --allow-scripts=pnpm pnpm@12.27.0
 
 ########################################################
 # BUN (repo engines + backend/codesearch dev scripts use `bun`)
