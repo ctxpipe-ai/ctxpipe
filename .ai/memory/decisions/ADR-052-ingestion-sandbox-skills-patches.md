@@ -1,6 +1,6 @@
 # ADR-052: Ingestion as sandbox skills that write patches
 
-**Status:** Accepted (revised 2026-12-12) | **Date:** 2026-10-13 | **Tags:** ingestion, sandbox, opencode, tanstack, git, openworkflow, security
+**Status:** Accepted (revised 2026-12-12; amended by ADR-061: Langfuse removed) | **Date:** 2026-10-13 | **Tags:** ingestion, sandbox, opencode, tanstack, git, openworkflow, security
 
 ## Context
 
@@ -88,6 +88,7 @@ Source text must go through to the files, so injection cannot be fully prevented
 - **Capability and egress:** capability purpose `workspace-ingest-model`, bound to org, run, shard, and lock owner. Read-only git tokens for the source and destination repositories, revoked at destroy. A plain git source has no token (revision 2026-10-18).
 - **Codesearch:** no index in the sandbox. TanStack server tools go through the tool bridge, bound read-only to the run's checkout keys, with a run-scoped token. [ADR-027](ADR-027-codesearch-openworkflow-concurrency.md) budgets limit the load. These budgets are the only limit on the tool bridge for each shard; the bridge has no rate limit of its own.
 - **Shared with chat:** providers, stores, model proxy, credential rules, `opencodeText`, the bridge, and OTel. **Different from chat:** one non-interactive `chat()` call for each step, no persistence, closed egress, and no idle stop. Tracing: one span for each step and one Langfuse session for each run.
+  **Superseded (Langfuse):** Langfuse is gone. In HyperDX, each `ingestion.model_call` span keeps the usage and the cost, but no prompt text, and `ctxpipe.ingest.run.id` groups the spans of a run ([ADR-061](ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md), decision 25).
 
 ## Supersedes
 

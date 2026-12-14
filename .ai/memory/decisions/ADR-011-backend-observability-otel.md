@@ -1,6 +1,8 @@
 # ADR-011: Backend Observability via OpenTelemetry and evlog
 
-**Status:** Accepted | **Date:** 2026-03-12 | **Updated:** 2026-09-28 | **Tags:** backend, observability, opentelemetry, evlog
+**Status:** Accepted (amended by ADR-061: Langfuse removed) | **Date:** 2026-03-12 | **Updated:** 2026-09-28 | **Tags:** backend, observability, opentelemetry, evlog
+
+> **Superseded (Langfuse).** Each Langfuse part of this ADR is superseded. Langfuse is gone. HyperDX spans keep the prompt text ([ADR-061](ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md), decision 25).
 
 ### Context
 
