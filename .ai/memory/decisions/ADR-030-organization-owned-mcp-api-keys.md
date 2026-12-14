@@ -73,6 +73,7 @@ credentials or allowing an API key to shadow a valid OAuth access token.
    may filter **MCP service** (`source=mcp` AND `userId IS NULL`). Langfuse
    tags include `mcp-org-key`. The persisted string is also the workspace-chat
    conversation id, Langfuse `sessionId`, and `ctxpipe.conversation.id`.
+   **Superseded (Langfuse):** Langfuse is gone. HyperDX spans keep the prompt text and `ctxpipe.conversation.id` ([ADR-061](ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md), decision 25).
 
    **Amendment (2026-09-27):** OpenCode HOME is a separate runtime mapping,
    not a new persisted identity. `workspaceChatOpenCodeHomeSlug` keeps a short

@@ -30,7 +30,7 @@ What to fake: [root AGENTS.md → Testing](../../AGENTS.md#testing). Name Postgr
 
 ### Public MCP tools
 
-`/mcp` exposes the seven read tools of [ADR-051](../../.ai/memory/decisions/ADR-051-mcp-read-surface.md) and the `ctxpipe://{org}/{workspace}/{+ref}` resource template. [`src/mcp/tools.ts`](src/mcp/tools.ts) registers them in one place. Each tool call and each resource read has an `mcp.tool <name>` or `mcp.resource <name>` span with a call id. The MCP runs no LLM, so it has no Langfuse trace.
+`/mcp` exposes the seven read tools of [ADR-051](../../.ai/memory/decisions/ADR-051-mcp-read-surface.md) and the `ctxpipe://{org}/{workspace}/{+ref}` resource template. [`src/mcp/tools.ts`](src/mcp/tools.ts) registers them in one place. Each tool call and each resource read has an `mcp.tool <name>` or `mcp.resource <name>` span with a call id. The MCP runs no LLM, so it has no model call span.
 
 ## Local development
 
