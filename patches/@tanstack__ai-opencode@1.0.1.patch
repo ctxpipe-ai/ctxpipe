@@ -1,5 +1,5 @@
 diff --git a/dist/esm/adapters/text.d.ts b/dist/esm/adapters/text.d.ts
-index 51211d6..99974b0 100644
+index 51211d6a3fc57f02e2b238e115fe51bdb959c8f0..99974b034d44c14cd2181b3f2e5e6aa906b26e9c 100644
 --- a/dist/esm/adapters/text.d.ts
 +++ b/dist/esm/adapters/text.d.ts
 @@ -23,6 +23,12 @@ export interface OpencodeTextConfig {
@@ -16,14 +16,14 @@ index 51211d6..99974b0 100644
  /** The reasoning levels of a model, for `chat({ reasoning })`. `never`: none. */
  type ResolveReasoning<TModel extends string> = TModel extends keyof OpenCodeModelReasoningByName ? OpenCodeModelReasoningByName[TModel] : never;
 diff --git a/dist/esm/adapters/text.js b/dist/esm/adapters/text.js
-index 15892c5..3763da7 100644
+index 4f026e08d8447498f642b88fc15df2a622d2ff01..ef43ad5e270235ca7b3cdb2c28b436e1139d8fad 100644
 --- a/dist/esm/adapters/text.js
 +++ b/dist/esm/adapters/text.js
-@@ -204,7 +204,17 @@ var OpencodeTextAdapter = class extends BaseTextAdapter {
+@@ -200,7 +200,17 @@ var OpencodeTextAdapter = class extends BaseTextAdapter {
  				kind: "session",
  				sessionId: session.sessionId
  			});
--			let promptText = this.applySystemPrompts(options, session.resumed || sessionId === void 0 ? resumePrompt : buildPrompt(messages, void 0).prompt);
+-			let promptText = this.applySystemPrompts(options, session.resumed || sessionId === void 0 ? resumePrompt : buildPrompt(options.messages, void 0).prompt);
 +			// ctxpipe patch (CTX-1322, upstream issue: to be opened): the caller's
 +			// setup that runs during the server start ends here, before the
 +			// prompt, and can add system prompts. A stop during the wait sends no
@@ -34,28 +34,15 @@ index 15892c5..3763da7 100644
 +				...options,
 +				systemPrompts: [...normalizeSystemPrompts(options.systemPrompts), ...late.systemPrompts]
 +			} : options;
-+			let promptText = this.applySystemPrompts(promptOptions, session.resumed || sessionId === void 0 ? resumePrompt : buildPrompt(messages, void 0).prompt);
++			let promptText = this.applySystemPrompts(promptOptions, session.resumed || sessionId === void 0 ? resumePrompt : buildPrompt(options.messages, void 0).prompt);
  			if (options.outputSchema) promptText = appendOutputSchemaInstruction(promptText, options.outputSchema);
  			let lastAssistantText = "";
  			session.prompt(promptText).then(({ message, text }) => {
 diff --git a/dist/esm/process/server.js b/dist/esm/process/server.js
-index 3a82ccb..fda58c2 100644
+index c3f62754a7a2e2dbf6cc4482e188b4bf5d10b37d..b208f69b3c045b3c6cdb39f217885b481763acff 100644
 --- a/dist/esm/process/server.js
 +++ b/dist/esm/process/server.js
-@@ -17,12 +17,6 @@ function askedRequest(type, properties) {
- 		...tool?.callID !== void 0 && { callID: tool.callID }
- 	};
- }
--/**
--* The longest wait, after the prompt response, for the `session.idle` that
--* comes after the last parts of a turn.
--* ponytail: a fixed bound for a server that sends no `session.idle`.
--*/
--var IDLE_WAIT_MS = 2e3;
- /** Locate the session id an OpenCode event belongs to, when it carries one. */
- function sessionIdOf(event) {
- 	const props = event.properties;
-@@ -77,6 +71,35 @@ async function startOpencodeSession(options) {
+@@ -54,6 +54,35 @@ async function startOpencodeSession(options) {
  		ownedServer = result.server;
  	}
  	const lifecycle = { disposed: false };
@@ -91,28 +78,32 @@ index 3a82ccb..fda58c2 100644
  	const teardown = async () => {
  		if (lifecycle.disposed) return;
  		lifecycle.disposed = true;
-@@ -101,9 +124,15 @@ async function startOpencodeSession(options) {
+@@ -78,16 +107,18 @@ async function startOpencodeSession(options) {
  			throwOnError: true
  		})).data.id;
  		const resolvedSessionId = sessionId;
--		const handlePermission = async (request) => {
-+		const handlePermission = async (request, replyTo) => {
+-		const handlePermission = async (permission) => {
++		const handlePermission = async (permission, reply) => {
  			try {
- 				const response = await options.onPermissionRequest(request);
-+				// ctxpipe patch (upstream issue: to be opened): OpenCode 1.x takes the
-+				// answer to permission.asked at its own route.
-+				if (replyTo) {
-+					await replyTo(response);
-+					return;
-+				}
- 				const reply = await client.postSessionIdPermissionsPermissionId({
+ 				const response = await options.onPermissionRequest({
+ 					id: permission.id,
+ 					sessionID: permission.sessionID,
+ 					type: permission.type,
+ 					title: permission.title,
+-					...permission.callID !== void 0 && { callID: permission.callID }
++					...permission.callID !== void 0 && { callID: permission.callID },
++					...permission.patterns !== void 0 && { patterns: permission.patterns, metadata: permission.metadata }
+ 				});
+-				await client.postSessionIdPermissionsPermissionId({
++				if (reply) await reply(response);
++				else await client.postSessionIdPermissionsPermissionId({
  					path: {
- 						id: request.sessionID,
-@@ -117,14 +146,26 @@ async function startOpencodeSession(options) {
+ 						id: permission.sessionID,
+ 						permissionID: permission.id
+@@ -100,23 +131,61 @@ async function startOpencodeSession(options) {
  				if (!lifecycle.disposed) options.onError?.(error);
  			}
  		};
--		let onIdle;
 -		const stream = (await client.event.subscribe()).stream;
 +		const stream = (await client.event.subscribe({ sseMaxRetryAttempts: 1 })).stream;
 +		let connected;
@@ -135,22 +126,21 @@ index 3a82ccb..fda58c2 100644
 +						finishedAwaitingIdle.clear();
 +					}
  					if (event.type === "permission.updated") {
- 						const permission = event.properties;
- 						handlePermission({
-@@ -139,23 +180,38 @@ async function startOpencodeSession(options) {
- 					const type = event.type;
- 					const asked = askedRequest(type, event.properties);
- 					if (asked !== void 0) {
--						handlePermission(asked);
-+						// ctxpipe patch: the title names the permission before its
-+						// patterns, the request keeps the patterns and the metadata,
-+						// and the answer goes to OpenCode 1.x's reply route.
-+						const { permission, patterns, metadata } = event.properties;
+ 						handlePermission(event.properties);
+ 						continue;
+ 					}
++					// ctxpipe patch (upstream issue: to be opened): OpenCode 1.x asks
++					// with permission.asked and takes the answer at its own route.
++					if (event.type === "permission.asked") {
++						const asked = event.properties;
 +						handlePermission({
-+							...asked,
-+							title: [permission, ...patterns ?? []].join(" "),
-+							patterns: patterns ?? [],
-+							metadata: metadata ?? {}
++							id: asked.id,
++							sessionID: asked.sessionID,
++							type: asked.permission,
++							title: [asked.permission, ...asked.patterns ?? []].join(" "),
++							callID: asked.tool?.callID,
++							patterns: asked.patterns ?? [],
++							metadata: asked.metadata ?? {}
 +						}, (response) => client._client.post({
 +							url: "/permission/{requestID}/reply",
 +							path: { requestID: asked.id },
@@ -159,9 +149,8 @@ index 3a82ccb..fda58c2 100644
 +							headers: { "Content-Type": "application/json" },
 +							throwOnError: true
 +						}));
- 						continue;
- 					}
--					if (type === "session.idle") onIdle?.();
++						continue;
++					}
  					options.onEvent(event);
  				}
  			} catch (error) {
@@ -174,25 +163,10 @@ index 3a82ccb..fda58c2 100644
  		return {
  			sessionId: resolvedSessionId,
  			resumed,
- 			prompt: async (text) => {
--				const idle = new Promise((resolve) => {
--					onIdle = resolve;
--				});
- 				const result = await client.session.prompt({
- 					path: { id: resolvedSessionId },
- 					query: dirQuery,
-@@ -171,12 +227,16 @@ async function startOpencodeSession(options) {
+@@ -136,6 +205,13 @@ async function startOpencodeSession(options) {
  					},
  					throwOnError: true
- 				});
--				let timer;
--				await Promise.race([idle, new Promise((resolve) => {
--					timer = setTimeout(resolve, IDLE_WAIT_MS);
--				})]);
--				clearTimeout(timer);
-+				// ctxpipe patch: the wait for the idle after the finished reply
-+				// below replaces upstream's 2 s race for a `session.idle`.
- 				const data = result.data;
+ 				})).data;
 +				if (subscriptionFailure) throw subscriptionFailure;
 +				try {
 +					if (!readyToResolve.has(data.info.id)) await waitFor(new Promise((resolve) => replyWaiters.set(data.info.id, resolve)), "assistant completion");
@@ -203,7 +177,7 @@ index 3a82ccb..fda58c2 100644
  				return {
  					message: data.info,
  					text: data.parts.filter((part) => part.type === "text").map((part) => part.text).join("")
-@@ -192,9 +252,7 @@ async function startOpencodeSession(options) {
+@@ -151,9 +227,7 @@ async function startOpencodeSession(options) {
  			},
  			dispose: async () => {
  				lifecycle.disposed = true;
@@ -214,3 +188,53 @@ index 3a82ccb..fda58c2 100644
  				ownedServer?.close();
  			}
  		};
+diff --git a/dist/esm/stream/translate.js b/dist/esm/stream/translate.js
+index 9b9d5d352b9161d8a9d47446240138a76178de73..d14a92df03374dd0ffa05905936a2694b6900c17 100644
+--- a/dist/esm/stream/translate.js
++++ b/dist/esm/stream/translate.js
+@@ -81,6 +81,10 @@ async function* translateOpencodeStream(events, ctx) {
+ 	const messageRoles = /* @__PURE__ */ new Map();
+ 	/** Parts held until their parent message role arrives. */
+ 	const pendingParts = /* @__PURE__ */ new Map();
++	// ctxpipe patch (upstream issue: to be opened): OpenCode 1.x streams text
++	// and reasoning as message.part.delta events. Keep each part by id so that
++	// its deltas go out as they arrive, or wait with the part for the role.
++	const streamedParts = /* @__PURE__ */ new Map();
+ 	/** Accumulated text per text-part id, for delta derivation. */
+ 	const textAccumulators = /* @__PURE__ */ new Map();
+ 	let openTextId = null;
+@@ -316,6 +320,7 @@ async function* translateOpencodeStream(events, ctx) {
+ 		if (event.type === "message.updated") yield* setMessageRole(event.properties.info.id, event.properties.info.role);
+ 		else if (event.type === "message.part.updated") {
+ 			const { part, delta } = event.properties;
++			streamedParts.set(part.id, part);
+ 			const role = messageRoles.get(part.messageID);
+ 			if (role === void 0) {
+ 				const parts = pendingParts.get(part.messageID) ?? [];
+@@ -324,7 +329,25 @@ async function* translateOpencodeStream(events, ctx) {
+ 					part,
+ 					delta
+ 				});
+-				else parts[index] = { part };
++				else {
++					// ctxpipe patch: the snapshot holds the deltas queued before it.
++					parts[index] = { part };
++					for (let later = parts.length - 1; later > index; later--) if (parts[later].part.id === part.id) parts.splice(later, 1);
++				}
++				pendingParts.set(part.messageID, parts);
++			} else if (role === "assistant") yield* handlePart(part, delta);
++		} else if (event.type === "message.part.delta") {
++			const { partID, field, delta } = event.properties;
++			const part = streamedParts.get(partID);
++			if (part === void 0 || field !== "text" || !delta) return;
++			if (!isTextPart(part) && !isReasoningPart(part)) return;
++			const role = messageRoles.get(part.messageID);
++			if (role === void 0) {
++				const parts = pendingParts.get(part.messageID) ?? [];
++				parts.push({
++					part,
++					delta
++				});
+ 				pendingParts.set(part.messageID, parts);
+ 			} else if (role === "assistant") yield* handlePart(part, delta);
+ 		} else if (event.type === "todo.updated") yield {

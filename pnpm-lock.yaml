@@ -194,7 +194,7 @@ patchedDependencies:
   '@daveyplate/better-auth-ui@3.4.0': 27ea09d8c94096c10d2d9db0a4c72d64b5f016e990f70d70cbaf8a81f0dbfc28
   '@hono/zod-openapi@1.6.4': 8246276b45da70e15d9e4e2cfd146a8437f4212177fff104f02f42d0b8568812
   '@tanstack/ai-openai@1.2.0': b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409
-  '@tanstack/ai-opencode@1.1.0': aacd9b4aecdde5bc698f61ab7521768101e747b3ceb96e7189996819e9745f25
+  '@tanstack/ai-opencode@1.0.1': 9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b
   '@tanstack/ai-openrouter@1.1.2': 61839a1dcdc338124d0245a24b3cd5b1ad412059cd316ba4012e61957eca9851
   fast-json-patch@3.1.1: 25ebefa74813316903ca26f95ca6582cd57b4433beab190214c8bcfae78b265e
   opencode-ai@1.19.6: fbd7620d4152b3a7a000c2155af5372fb864fca5340d609c0ed34f9bce14c2d1
@@ -376,8 +376,8 @@ importers:
         specifier: ^1.2.0
         version: 1.2.0(patch_hash=b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409)(@aws-sdk/credential-provider-node@3.972.99)(@smithy/signature-v4@5.7.5)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(google-auth-library@10.9.1(supports-color@10.2.2))(undici@8.14.0)(ws@8.23.1)(zod@4.6.7)
       '@tanstack/ai-opencode':
-        specifier: 1.1.0
-        version: 1.1.0(patch_hash=aacd9b4aecdde5bc698f61ab7521768101e747b3ceb96e7189996819e9745f25)(@tanstack/ai-sandbox@1.5.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
+        specifier: 1.0.1
+        version: 1.0.1(patch_hash=9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b)(@tanstack/ai-sandbox@1.5.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
       '@tanstack/ai-openrouter':
         specifier: ^1.1.2
         version: 1.1.2(patch_hash=61839a1dcdc338124d0245a24b3cd5b1ad412059cd316ba4012e61957eca9851)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
@@ -6903,11 +6903,11 @@ packages:
     peerDependencies:
       '@tanstack/ai': ^1.7.0
 
-  '@tanstack/ai-opencode@1.1.0':
-    resolution: {integrity: sha512-PdjVvw9C5oD+fPKsws2iTycJnzeaKFe3GnCmLaXydYaBexw4XWkCkaU/Bi2c1X/mazI3/5yI91Uw6NMg01C4OQ==}
+  '@tanstack/ai-opencode@1.0.1':
+    resolution: {integrity: sha512-h9FjxCCrUXrqi7nMbki3YIOTo6/QwpYWO5PyGhxYu/sSglCJ3uCmOhAmxEyuaa4MWp3lhB6mBW3VgTP3tl/K8w==}
     peerDependencies:
-      '@tanstack/ai': ^1.10.1
-      '@tanstack/ai-sandbox': ^1.7.0
+      '@tanstack/ai': ^1.1.0
+      '@tanstack/ai-sandbox': ^1.1.0
 
   '@tanstack/ai-openrouter@1.1.2':
     resolution: {integrity: sha512-x/6xLvdRDUNUYv9OcUs8pZxozZp+8PAJX14GBZxuolKowP31tDMiw+yoQ9U7MGMfh60l4v7N3J8nk7KSiz10fQ==}
@@ -20073,7 +20073,7 @@ snapshots:
       - ws
       - zod
 
-  '@tanstack/ai-opencode@1.1.0(patch_hash=aacd9b4aecdde5bc698f61ab7521768101e747b3ceb96e7189996819e9745f25)(@tanstack/ai-sandbox@1.5.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))':
+  '@tanstack/ai-opencode@1.0.1(patch_hash=9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b)(@tanstack/ai-sandbox@1.5.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))':
     dependencies:
       '@opencode-ai/sdk': 1.19.6
       '@tanstack/ai': 1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7)
