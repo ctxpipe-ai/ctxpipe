@@ -3,6 +3,8 @@
 # Install Forge CLI here so npm/layout matches official Node layout; copying/npm in the Bun
 # stage and then RUN npm caused "Cannot find module '../lib/cli.js'" when invoking /usr/local/bin/npm.
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS nodeforge
+# Held at 15.1.0 (CTX-1975): @forge/cli 16 needs @vercel/detect-agent 1.2.7, which fails pnpm's trust policy (no
+# provenance). The hold ends when the CTO excuses that version, or a release of it or of @forge/cli resolves.
 RUN npm install -g @forge/cli@15.1.0
 
 # The converter of the knowledge plane (apps/backend/converter, CTX-1433),

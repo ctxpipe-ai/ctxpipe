@@ -39,10 +39,23 @@ index 15892c5..3763da7 100644
  			let lastAssistantText = "";
  			session.prompt(promptText).then(({ message, text }) => {
 diff --git a/dist/esm/process/server.js b/dist/esm/process/server.js
-index 3a82ccb..619e792 100644
+index 3a82ccb..fda58c2 100644
 --- a/dist/esm/process/server.js
 +++ b/dist/esm/process/server.js
-@@ -77,6 +77,35 @@ async function startOpencodeSession(options) {
+@@ -17,12 +17,6 @@ function askedRequest(type, properties) {
+ 		...tool?.callID !== void 0 && { callID: tool.callID }
+ 	};
+ }
+-/**
+-* The longest wait, after the prompt response, for the `session.idle` that
+-* comes after the last parts of a turn.
+-* ponytail: a fixed bound for a server that sends no `session.idle`.
+-*/
+-var IDLE_WAIT_MS = 2e3;
+ /** Locate the session id an OpenCode event belongs to, when it carries one. */
+ function sessionIdOf(event) {
+ 	const props = event.properties;
+@@ -77,6 +71,35 @@ async function startOpencodeSession(options) {
  		ownedServer = result.server;
  	}
  	const lifecycle = { disposed: false };
@@ -78,7 +91,7 @@ index 3a82ccb..619e792 100644
  	const teardown = async () => {
  		if (lifecycle.disposed) return;
  		lifecycle.disposed = true;
-@@ -101,9 +130,15 @@ async function startOpencodeSession(options) {
+@@ -101,9 +124,15 @@ async function startOpencodeSession(options) {
  			throwOnError: true
  		})).data.id;
  		const resolvedSessionId = sessionId;
@@ -95,10 +108,11 @@ index 3a82ccb..619e792 100644
  				const reply = await client.postSessionIdPermissionsPermissionId({
  					path: {
  						id: request.sessionID,
-@@ -118,13 +153,26 @@ async function startOpencodeSession(options) {
+@@ -117,14 +146,26 @@ async function startOpencodeSession(options) {
+ 				if (!lifecycle.disposed) options.onError?.(error);
  			}
  		};
- 		let onIdle;
+-		let onIdle;
 -		const stream = (await client.event.subscribe()).stream;
 +		const stream = (await client.event.subscribe({ sseMaxRetryAttempts: 1 })).stream;
 +		let connected;
@@ -123,7 +137,7 @@ index 3a82ccb..619e792 100644
  					if (event.type === "permission.updated") {
  						const permission = event.properties;
  						handlePermission({
-@@ -139,16 +187,35 @@ async function startOpencodeSession(options) {
+@@ -139,23 +180,38 @@ async function startOpencodeSession(options) {
  					const type = event.type;
  					const asked = askedRequest(type, event.properties);
  					if (asked !== void 0) {
@@ -147,7 +161,7 @@ index 3a82ccb..619e792 100644
 +						}));
  						continue;
  					}
- 					if (type === "session.idle") onIdle?.();
+-					if (type === "session.idle") onIdle?.();
  					options.onEvent(event);
  				}
  			} catch (error) {
@@ -160,9 +174,24 @@ index 3a82ccb..619e792 100644
  		return {
  			sessionId: resolvedSessionId,
  			resumed,
-@@ -177,6 +244,13 @@ async function startOpencodeSession(options) {
- 				})]);
- 				clearTimeout(timer);
+ 			prompt: async (text) => {
+-				const idle = new Promise((resolve) => {
+-					onIdle = resolve;
+-				});
+ 				const result = await client.session.prompt({
+ 					path: { id: resolvedSessionId },
+ 					query: dirQuery,
+@@ -171,12 +227,16 @@ async function startOpencodeSession(options) {
+ 					},
+ 					throwOnError: true
+ 				});
+-				let timer;
+-				await Promise.race([idle, new Promise((resolve) => {
+-					timer = setTimeout(resolve, IDLE_WAIT_MS);
+-				})]);
+-				clearTimeout(timer);
++				// ctxpipe patch: the wait for the idle after the finished reply
++				// below replaces upstream's 2 s race for a `session.idle`.
  				const data = result.data;
 +				if (subscriptionFailure) throw subscriptionFailure;
 +				try {
@@ -174,7 +203,7 @@ index 3a82ccb..619e792 100644
  				return {
  					message: data.info,
  					text: data.parts.filter((part) => part.type === "text").map((part) => part.text).join("")
-@@ -192,9 +266,7 @@ async function startOpencodeSession(options) {
+@@ -192,9 +252,7 @@ async function startOpencodeSession(options) {
  			},
  			dispose: async () => {
  				lifecycle.disposed = true;
