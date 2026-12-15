@@ -163,14 +163,13 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     expect(smtp.mails).toHaveLength(2)
   })
 
-  it("counts a resend to the active organization of a bearer session", async () => {
+  it("counts a resend of a bearer session", async () => {
     const org = await newOrg()
     await sendUpTo(org, 50, "bearer@example.com")
     const [session] = await getSystemDb()
-      .update(sessions)
-      .set({ activeOrganizationId: org })
+      .select({ token: sessions.token })
+      .from(sessions)
       .where(eq(sessions.userId, owner.userId))
-      .returning({ token: sessions.token })
     const response = await getAuth().handler(
       new Request(`${base}/.auth/api/v1/auth/organization/invite-member`, {
         method: "POST",
@@ -180,6 +179,7 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
           authorization: `Bearer ${session?.token}`,
         },
         body: JSON.stringify({
+          organizationId: org,
           email: "bearer@example.com",
           role: "member",
           resend: true,
@@ -187,6 +187,19 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
       }),
     )
     await expectRefused(response)
+  })
+
+  it("refuses a resend that does not name its organization", async () => {
+    const org = await newOrg()
+    await sendUpTo(org, 49, "unnamed@example.com")
+    // The new organization is the active one of the session.
+    const response = await post("/organization/invite-member", {
+      email: "unnamed@example.com",
+      role: "member",
+      resend: true,
+    })
+    expect(response.status).toBe(400)
+    expect(smtp.mails).toHaveLength(1)
   })
 
   it("counts one email for a resend without an open invitation", async () => {

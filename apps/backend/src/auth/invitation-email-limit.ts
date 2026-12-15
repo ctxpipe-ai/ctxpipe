@@ -82,14 +82,15 @@ export async function countResentInvitation(ctx: {
   headers?: Headers
 }): Promise<void> {
   if (ctx.path !== "/organization/invite-member" || !ctx.body?.resend) return
-  const headers = ctx.headers ?? new Headers()
-  const organizationId =
-    ctx.body.organizationId ||
-    (await getAuth().api.getSession({ headers }))?.session.activeOrganizationId
-  // Better Auth refuses a request without an organization itself.
-  if (!organizationId) return
+  const { organizationId } = ctx.body
+  // Better Auth then uses the active organization of the session. It reads the
+  // session again, and the organization can be another one by then.
+  if (!organizationId)
+    throw new APIError("BAD_REQUEST", {
+      message: "A resend of an invitation needs the organizationId.",
+    })
   const { success } = await getAuth().api.hasPermission({
-    headers,
+    headers: ctx.headers ?? new Headers(),
     body: { organizationId, permissions: { invitation: ["create"] } },
   })
   if (!success) return
