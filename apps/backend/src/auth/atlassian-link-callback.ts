@@ -219,12 +219,9 @@ export async function atlassianLinkCallbackFirst(c: Context) {
     return redirect302(withErrorQuery(errorBase, "unable_to_get_user_info"))
   }
 
-  if (!bCtx.trustedProviders.includes("atlassian") && !userInfo.emailVerified) {
-    await bCtx.internalAdapter.deleteVerificationByIdentifier(stateId)
-    setCookieLines.length = 0
-    expireStateCookie()
-    return redirect302(withErrorQuery(errorBase, "unable_to_link_account"))
-  }
+  // This link needs no verified email: the session above and the sign-in at
+  // Atlassian show that one person holds both accounts. Atlassian does not
+  // document an "email verified" value.
 
   // The provider gives the account id from its raw profile, not in `user`.
   const accountId = String(

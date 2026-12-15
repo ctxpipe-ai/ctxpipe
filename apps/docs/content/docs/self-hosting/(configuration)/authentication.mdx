@@ -67,6 +67,22 @@ On AWS CDK, only GitHub has props (`connectorSecrets.githubClientId` and
 Register each provider callback under `AUTH_BASE_URL`. Test sign-in through the
 same public origin that users use in production.
 
+### When a user already has an account
+
+A user can have a ctxpipe account before the first social sign-in. ctxpipe then
+links the provider to that account only when both of these conditions are true:
+
+- The provider says that the email is verified.
+- The email of the ctxpipe account is verified.
+
+If not, ctxpipe does not sign the user in. The browser goes back to the sign-in
+page, and the page shows no message. The user must sign in with the method that
+they used before, for example email and password.
+
+Microsoft does not send a verified email value by default. Thus a Microsoft
+sign-in usually does not link to an account that the user made with another
+method. A provider that is already linked to the account continues to work.
+
 ## Passkeys and two-factor authentication
 
 Passkeys are available on compatible browsers and platforms. Users can also

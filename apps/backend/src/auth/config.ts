@@ -351,7 +351,8 @@ export function createBetterAuth() {
     },
     account: {
       accountLinking: {
-        trustedProviders: ["atlassian", "github", "google", "microsoft"],
+        // No `trustedProviders`: a social sign-in links to the user with the same
+        // email only when the provider says that the email is verified.
         allowDifferentEmails: true,
       },
     },
@@ -393,6 +394,13 @@ export function createBetterAuth() {
                 "read:me",
                 "read:account",
               ],
+              // Better Auth reports each Atlassian email as not verified.
+              mapProfileToUser: (profile: {
+                account_id: string
+                email_verified?: unknown
+              }) => ({
+                emailVerified: profile.email_verified === true,
+              }),
             }
           : undefined,
     },
