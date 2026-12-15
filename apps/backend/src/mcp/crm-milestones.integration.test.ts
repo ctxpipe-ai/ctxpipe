@@ -16,14 +16,14 @@ import {
   type CrmMilestone,
   crmIntakeOutbox,
 } from "../db/schema/crm_intake_outbox.js"
-import { mcpQueryPlaces as mcpQueryPlacesTable } from "../db/schema/mcp_query_places.js"
+import { mcpQueryPlaces } from "../db/schema/mcp_query_places.js"
 import { workspaces } from "../db/schema/workspaces.js"
 import type { WorkspaceRevision } from "../domain/workspaces/revision.js"
 import { migrateKnowledgeStore } from "../knowledge-store/migrate.js"
 import { generateObjectId } from "../lib/id.js"
 import { startClickHouse, userUrl } from "../test/clickhouse.js"
 import { gitRepository, servePlaneHead } from "../test/knowledge-plane.js"
-import { mcpQueryPlaces } from "./query-places.js"
+import { mcpQueryCounter } from "./query-places.js"
 import { registerMcpTools } from "./tools.js"
 import { handleMcpTransportRequest } from "./transport.js"
 
@@ -117,8 +117,8 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
   afterAll(async () => {
     vi.unstubAllEnvs()
     await getSystemDb()
-      .delete(mcpQueryPlacesTable)
-      .where(eq(mcpQueryPlacesTable.city, city))
+      .delete(mcpQueryPlaces)
+      .where(eq(mcpQueryPlaces.city, city))
     if (seed) {
       await withOrgDbContext(seed.orgId, (db) =>
         db.delete(workspaces).where(eq(workspaces.orgId, seed.orgId)),
@@ -213,11 +213,11 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
     // The same condition counts each call at its place: the read above and
     // this one, and none of the other calls.
     await tool("read_file", { ref: "knowledge/runbooks/deploy.md" })
-    await mcpQueryPlaces.write()
+    await mcpQueryCounter.write()
     const places = await getSystemDb()
       .select()
-      .from(mcpQueryPlacesTable)
-      .where(eq(mcpQueryPlacesTable.city, city))
+      .from(mcpQueryPlaces)
+      .where(eq(mcpQueryPlaces.city, city))
     expect(places.map((place) => place.country)).toContain("NZ")
     // Two rows when the hour ends between the two reads.
     expect(places.reduce((sum, place) => sum + place.queries, 0)).toBe(2)

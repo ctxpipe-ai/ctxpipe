@@ -4,11 +4,12 @@ import type {
   ToolAnnotations,
 } from "@modelcontextprotocol/sdk/types.js"
 import { trace } from "@opentelemetry/api"
-import { getContext } from "hono/context-storage"
 import { z } from "zod"
 
-import type { AppEnv } from "../../app/env.js"
-import { currentMcpActor } from "../../auth/context.js"
+import {
+  currentMcpActor,
+  currentMcpRequestHeaders,
+} from "../../auth/context.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import type { CrmMilestone } from "../../db/schema/crm_intake_outbox.js"
 import {
@@ -18,7 +19,7 @@ import {
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger } from "../../observability/logger.js"
 import { runMcpToolCall, setMcpOrgSlugHash } from "../correlation.js"
-import { mcpQueryPlaces } from "../query-places.js"
+import { mcpQueryCounter } from "../query-places.js"
 import { withInFlightLimit } from "./in-flight.js"
 import { McpToolError } from "./tool-errors.js"
 import { type CallOrg, onlyToolOrgSlug, requireToolOrg } from "./tool-org.js"
@@ -222,7 +223,7 @@ export function defineMcpReadTool<
       })
       if (definition.workspaceContent) {
         recordMcpMilestone("first-mcp-query")
-        mcpQueryPlaces.count(getContext<AppEnv>().req.raw.headers)
+        mcpQueryCounter.count(currentMcpRequestHeaders())
       }
       const result = definition.describeResult?.(output)
       if (result)

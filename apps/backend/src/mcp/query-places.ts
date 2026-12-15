@@ -3,7 +3,7 @@ import { lt, sql } from "drizzle-orm"
 import { deploymentEnvironment } from "../../../../shared/deployment-environment.js"
 import { placeFromHeaders } from "../auth/last-sign-in.js"
 import { getSystemDb } from "../db/client.js"
-import { mcpQueryPlaces as table } from "../db/schema/mcp_query_places.js"
+import { mcpQueryPlaces } from "../db/schema/mcp_query_places.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
 
@@ -20,7 +20,7 @@ import { log } from "../observability/logger.js"
 const HOUR_MS = 60 * 60_000
 const DAY_MS = 24 * HOUR_MS
 
-type Row = typeof table.$inferInsert
+type Row = typeof mcpQueryPlaces.$inferInsert
 
 /** The hour and the place of a row. A missing part and null give the same key. */
 function key({ hour, country, city, latitude, longitude }: Row): string {
@@ -28,7 +28,7 @@ function key({ hour, country, city, latitude, longitude }: Row): string {
 }
 
 /** The counts of one task. */
-export class McpQueryPlaces {
+export class McpQueryCounter {
   #counts = new Map<string, Row>()
   #lastWrite: Promise<void> = Promise.resolve()
   #cleanedOn: number | undefined
@@ -49,7 +49,7 @@ export class McpQueryPlaces {
   #add(row: Row): void {
     // A new place above the limit of 1,000 in memory counts as no place.
     const full = this.#counts.size >= 1_000 && !this.#counts.has(key(row))
-    const kept = full ? { hour: row.hour, queries: row.queries } : { ...row }
+    const kept = full ? { hour: row.hour, queries: row.queries } : row
     const known = this.#counts.get(key(kept))
     if (known) known.queries += kept.queries
     else this.#counts.set(key(kept), kept)
@@ -69,22 +69,22 @@ export class McpQueryPlaces {
       const today = Math.floor(Date.now() / DAY_MS)
       if (this.#cleanedOn !== today) {
         await getSystemDb()
-          .delete(table)
-          .where(lt(table.hour, new Date(Date.now() - 35 * DAY_MS)))
+          .delete(mcpQueryPlaces)
+          .where(lt(mcpQueryPlaces.hour, new Date(Date.now() - 35 * DAY_MS)))
         this.#cleanedOn = today
       }
       await getSystemDb()
-        .insert(table)
+        .insert(mcpQueryPlaces)
         .values(rows)
         .onConflictDoUpdate({
           target: [
-            table.hour,
-            table.country,
-            table.city,
-            table.latitude,
-            table.longitude,
+            mcpQueryPlaces.hour,
+            mcpQueryPlaces.country,
+            mcpQueryPlaces.city,
+            mcpQueryPlaces.latitude,
+            mcpQueryPlaces.longitude,
           ],
-          set: { queries: sql`${table.queries} + excluded.queries` },
+          set: { queries: sql`${mcpQueryPlaces.queries} + excluded.queries` },
         })
     } catch (error) {
       // The next write has them. The log names no place.
@@ -98,10 +98,5 @@ export class McpQueryPlaces {
   }
 }
 
-/** The counts of this task. */
-export const mcpQueryPlaces = new McpQueryPlaces()
-
-/** Writes the counts each minute. The timer does not keep the process alive. */
-export function startMcpQueryPlaces(): void {
-  setInterval(() => void mcpQueryPlaces.write(), 60_000).unref()
-}
+/** The counts of this task. `server.ts` writes them. */
+export const mcpQueryCounter = new McpQueryCounter()

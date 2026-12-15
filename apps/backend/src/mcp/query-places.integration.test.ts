@@ -14,7 +14,7 @@ import {
 import { getSystemDb, initDb } from "../db/client.js"
 import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
 import { mcpQueryPlaces } from "../db/schema/mcp_query_places.js"
-import { McpQueryPlaces } from "./query-places.js"
+import { McpQueryCounter } from "./query-places.js"
 
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const failing = `mcp_query_places_fail_${suffix}`
@@ -94,7 +94,7 @@ describe("MCP queries per hour and place (Postgres)", () => {
   })
 
   it("adds the calls up in memory, and writes the hour, the place and the count only", async () => {
-    const task = new McpQueryPlaces()
+    const task = new McpQueryCounter()
     for (let i = 0; i < 3; i++) task.count(from("Wellington"))
     expect(await rowsOf("Wellington")).toEqual([])
     await task.write()
@@ -118,7 +118,7 @@ describe("MCP queries per hour and place (Postgres)", () => {
   })
 
   it("adds the writes of two tasks at the same time to one row for each place", async () => {
-    const [one, two] = [new McpQueryPlaces(), new McpQueryPlaces()]
+    const [one, two] = [new McpQueryCounter(), new McpQueryCounter()]
     for (let round = 0; round < 10; round++) {
       // The other order in each task: an insert in this order can deadlock.
       one.count(from("Suva"))
@@ -137,7 +137,7 @@ describe("MCP queries per hour and place (Postgres)", () => {
     vi.setSystemTime(new Date(Date.UTC(2090, 0, 1) + (Date.now() % 1e10)))
     const hour = new Date()
     hour.setUTCMinutes(0, 0, 0)
-    const task = new McpQueryPlaces()
+    const task = new McpQueryCounter()
     task.count(new Headers())
     task.count(new Headers({ "cf-ipcountry": "XX" }))
     for (let i = 0; i < 1_001; i++)
@@ -168,7 +168,7 @@ describe("MCP queries per hour and place (Postgres)", () => {
   })
 
   it("keeps the counts of a failed write for the next one, and logs no place", async () => {
-    const task = new McpQueryPlaces()
+    const task = new McpQueryCounter()
     task.count(from("Nuku'alofa"))
     await asOwner(
       `CREATE FUNCTION ${failing}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = 'P0001'; END $$;
@@ -205,7 +205,7 @@ describe("MCP queries per hour and place (Postgres)", () => {
         { hour: ago(36), city: city("Old"), queries: 1 },
         { hour: ago(34), city: city("Kept"), queries: 1 },
       ])
-    const task = new McpQueryPlaces()
+    const task = new McpQueryCounter()
     // No query, no write: not the delete either.
     await task.write()
     expect(await rowsOf("Old")).toHaveLength(1)
@@ -221,7 +221,7 @@ describe("MCP queries per hour and place (Postgres)", () => {
     async (name) => {
       vi.stubEnv("DEPLOYMENT_ENVIRONMENT", name)
       const before = await rowsOf("Wellington")
-      const task = new McpQueryPlaces()
+      const task = new McpQueryCounter()
       task.count(from("Wellington"))
       await task.write()
       expect(await rowsOf("Wellington")).toEqual(before)
