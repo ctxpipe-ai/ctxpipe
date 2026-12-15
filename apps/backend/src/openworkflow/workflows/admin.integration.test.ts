@@ -20,6 +20,7 @@ import {
   users,
 } from "../../db/schema/auth.js"
 import { crmIntakeOutbox } from "../../db/schema/crm_intake_outbox.js"
+import { earlyAccessInviteRedemptions } from "../../db/schema/early_access_invite_redemptions.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
@@ -830,6 +831,59 @@ describe("admin.delete-user", () => {
     } finally {
       await removeTestRows([soleOrganizationId, sharedOrganizationId], userId)
     }
+  })
+})
+
+describe("admin.revoke-invite", () => {
+  const inviteIds: string[] = []
+  function newInviteId() {
+    const inviteId = randomUUID()
+    inviteIds.push(inviteId)
+    return inviteId
+  }
+  const invite = async (inviteId: string) =>
+    (
+      await getSystemDb()
+        .select({ userId: earlyAccessInviteRedemptions.userId })
+        .from(earlyAccessInviteRedemptions)
+        .where(eq(earlyAccessInviteRedemptions.inviteId, inviteId))
+    )[0]
+
+  afterAll(async () => {
+    await getSystemDb()
+      .delete(earlyAccessInviteRedemptions)
+      .where(inArray(earlyAccessInviteRedemptions.inviteId, inviteIds))
+  })
+
+  it("revokes an invite, also in capitals and a second time", async () => {
+    const inviteId = newInviteId()
+    for (const typed of [inviteId.toUpperCase(), inviteId])
+      expect(
+        await runAsConsole("admin.revoke-invite", request({ inviteId: typed })),
+      ).toEqual({ ok: true, inviteId })
+    expect(await invite(inviteId)).toEqual({ userId: null })
+  })
+
+  it("refuses an invite that an account used, and keeps its user", async () => {
+    const inviteId = newInviteId()
+    const userId = generateObjectId("user")
+    await getSystemDb()
+      .insert(earlyAccessInviteRedemptions)
+      .values({ inviteId, userId })
+    const refusal = await runAsConsole(
+      "admin.revoke-invite",
+      request({ inviteId }),
+    ).catch((error: unknown) => String(error))
+    expect(refusal).toContain(`Invite ${inviteId} already made an account`)
+    // The console role cannot read which account used an invite.
+    expect(refusal).not.toContain(userId)
+    expect(await invite(inviteId)).toEqual({ userId })
+  })
+
+  it("refuses an id that is not a UUID", async () => {
+    await expect(
+      runAsConsole("admin.revoke-invite", request({ inviteId: "invite-1" })),
+    ).rejects.toThrow(/UUID/)
   })
 })
 
