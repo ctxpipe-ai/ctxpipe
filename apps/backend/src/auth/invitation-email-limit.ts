@@ -24,10 +24,11 @@ import { getAuth } from "./config.js"
  * Better Auth makes or extends the invitation before it sends. So that a
  * refusal changes nothing, the count comes earlier where a hook exists: in
  * `beforeCreateInvitation` for a new invitation, and in the before hook of the
- * endpoint for a resend.
+ * endpoint for a resend. The Better Auth dashboard has its own resend endpoint
+ * with no such hook, so it is off on hosted (`config.ts`).
  */
 
-/** The organization whose email this request counted. */
+/** The organization and the UTC day whose email this request counted. */
 const countedFor = defineRequestState<string | undefined>(() => undefined)
 /** True when this request was over the limit. */
 const overLimit = defineRequestState(() => false)
@@ -41,21 +42,23 @@ function refusal(): APIError {
 /**
  * Counts the email of this request in the current UTC day of the organization,
  * or refuses the request when the day is full. A second call in the request for
- * the same organization counts nothing. One upsert counts and checks, so concurrent
+ * the same organization and day counts nothing. One upsert counts and checks, so concurrent
  * requests of all backend tasks cannot go above the limit. The day only moves
  * forward: a task with a late clock counts in the newer day.
  */
 export async function countInvitationEmail(
   organizationId: string,
 ): Promise<void> {
-  if ((await countedFor.get()) === organizationId) return
+  const day = new Date().toISOString().slice(0, 10)
+  const key = `${organizationId} ${day}`
+  if ((await countedFor.get()) === key) return
   const t = invitationEmailDays
   const newDay = sql`${t.day} < excluded.day`
   const [counted] = await getSystemDb()
     .insert(t)
     .values({
       organizationId,
-      day: new Date().toISOString().slice(0, 10),
+      day,
       emailCount: 1,
     })
     .onConflictDoUpdate({
@@ -68,7 +71,7 @@ export async function countInvitationEmail(
     })
     .returning({ organizationId: t.organizationId })
   if (counted) {
-    await countedFor.set(organizationId)
+    await countedFor.set(key)
     return
   }
   await overLimit.set(true)

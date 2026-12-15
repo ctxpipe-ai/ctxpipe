@@ -117,9 +117,9 @@ export async function setPersonalApiKeyOrganizations(input: {
 }
 
 /**
- * The part of the Better Auth after hook for `POST /api-key/create`. It writes the org set of
- * a new personal key before the response gives the secret to the client, and
- * the maker of a new organization key.
+ * The part of the Better Auth after hook for `POST /api-key/create`. It writes
+ * the org set of a new personal key before the response gives the secret to the
+ * client, and the maker of a new organization key.
  *
  * An HTTP request must send the set in
  * {@link PERSONAL_API_KEY_ORGANIZATIONS_HEADER}. A server-side call without

@@ -64,8 +64,8 @@ import {
   selectOAuthOrganizationBinding,
 } from "./oauth-organization.js"
 import {
-  guardApiKeySession,
   finishNewApiKey,
+  guardApiKeySession,
 } from "./personal-api-key-organizations.js"
 import {
   clearUnverifiedSessionCookie,
@@ -222,6 +222,11 @@ export function createBetterAuth() {
         await finishNewApiKey(ctx)
       }),
     },
+    // This resend of the Better Auth dashboard extends an invitation before the
+    // daily limit can refuse it. An operator cancels and invites again there.
+    disabledPaths: limitInvitationEmails
+      ? ["/dash/organization/resend-invitation"]
+      : [],
     trustedOrigins: trustedOrigins.length > 0 ? trustedOrigins : undefined,
     database: drizzleAdapter(db, {
       provider: "pg",

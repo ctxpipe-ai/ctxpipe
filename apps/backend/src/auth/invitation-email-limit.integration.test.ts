@@ -1,8 +1,5 @@
-import { createHash, generateKeyPairSync } from "node:crypto"
-
+import { runWithRequestState } from "@better-auth/core/context"
 import { eq, inArray } from "drizzle-orm"
-import { SignJWT } from "jose"
-import { HttpResponse, http } from "msw"
 import {
   afterAll,
   beforeAll,
@@ -15,7 +12,6 @@ import {
 
 import { INVITATION_EMAIL_LIMIT_MESSAGE } from "../../../../shared/invitation-email-limit.js"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
-import { useMswServer } from "../../test/msw.js"
 import { getSystemDb } from "../db/client.js"
 import {
   invitations,
@@ -26,6 +22,10 @@ import {
 import { invitationEmailDays } from "../db/schema/invitation_email_days.js"
 import { type FakeSmtp, startFakeSmtp } from "../test/fake-smtp.js"
 import { getAuth, resetBetterAuthForTests } from "./config.js"
+import {
+  countInvitationEmail,
+  refuseOverLimit,
+} from "./invitation-email-limit.js"
 
 // The daily limit of invitation emails (CTX-2159) through Better Auth's real
 // endpoints, Postgres and an SMTP server: what counts is the mail that the
@@ -34,30 +34,9 @@ import { getAuth, resetBetterAuthForTests } from "./config.js"
 const base = "http://localhost:3000"
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const orgIds: string[] = []
-const dashApiKey = `dash-${suffix}`
-const dashKeys = generateKeyPairSync("ed25519")
 let smtp: FakeSmtp
 let owner: SeededOrg
 let outsider: SeededOrg | undefined
-
-useMswServer(
-  http.get("https://dash.better-auth.com/api/auth/jwks", () =>
-    HttpResponse.json({
-      keys: [
-        {
-          ...dashKeys.publicKey.export({ format: "jwk" }),
-          alg: "EdDSA",
-          kid: "dash-test",
-        },
-      ],
-    }),
-  ),
-  // The events that the dashboard plugin sends.
-  http.post(
-    "https://dash.better-auth.com/*",
-    () => new HttpResponse(null, { status: 204 }),
-  ),
-)
 
 function post(
   path: string,
@@ -236,47 +215,58 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     expect(smtp.mails).toHaveLength(1)
   })
 
-  it("counts a resend from the Better Auth dashboard, which has no early count", async () => {
-    const org = await newOrg()
-    await sendUpTo(org, 49, "dash@example.com")
-    const [invitation] = await getSystemDb()
-      .select({ id: invitations.id })
-      .from(invitations)
-      .where(eq(invitations.organizationId, org))
-    vi.stubEnv("BETTER_AUTH_API_KEY", dashApiKey)
+  it("has no resend from the Better Auth dashboard", async () => {
+    vi.stubEnv("BETTER_AUTH_API_KEY", "dash-test")
     resetBetterAuthForTests()
-    const resend = async () => {
-      const token = await new SignJWT({
-        apiKeyHash: createHash("sha256").update(dashApiKey).digest("hex"),
-        organizationId: org,
-        invitationId: invitation?.id,
-      })
-        .setProtectedHeader({ alg: "EdDSA", kid: "dash-test" })
-        .setIssuedAt()
-        .setExpirationTime("1m")
-        .sign(dashKeys.privateKey)
-      return getAuth().handler(
-        new Request(
-          `${base}/.auth/api/v1/auth/dash/organization/resend-invitation`,
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ invitationId: invitation?.id }),
-          },
-        ),
-      )
-    }
+    const resend = () =>
+      post("/dash/organization/resend-invitation", { invitationId: "inv_x" })
     try {
-      expect((await resend()).status).toBe(200)
-      expect(smtp.mails).toHaveLength(2)
-      await expectRefused(await resend())
-      expect(smtp.mails).toHaveLength(2)
+      expect((await resend()).status).toBe(404)
+      // The endpoint exists on self-host, and refuses a request with no token.
+      useDeployment("")
+      expect((await resend()).status).toBe(401)
     } finally {
       vi.stubEnv("BETTER_AUTH_API_KEY", "")
     }
+  })
+
+  it("counts once in a request, and again when the day changes before the send", async () => {
+    const org = await newOrg()
+    const count = async () => {
+      const [row] = await getSystemDb()
+        .select({
+          day: invitationEmailDays.day,
+          emailCount: invitationEmailDays.emailCount,
+        })
+        .from(invitationEmailDays)
+        .where(eq(invitationEmailDays.organizationId, org))
+      return row
+    }
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime("2026-12-15T23:59:59Z")
+      await runWithRequestState(new WeakMap(), async () => {
+        await countInvitationEmail(org)
+        await countInvitationEmail(org)
+        expect(await count()).toEqual({ day: "2026-12-15", emailCount: 1 })
+        vi.setSystemTime("2026-12-16T00:00:00Z")
+        await countInvitationEmail(org)
+        expect(await count()).toEqual({ day: "2026-12-16", emailCount: 1 })
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("gives the refusal of the send to the client in the after hook", async () => {
+    const org = await newOrg()
+    await sendUpTo(org, 50, "send@example.com")
+    await runWithRequestState(new WeakMap(), async () => {
+      await refuseOverLimit()
+      const refused = { status: "TOO_MANY_REQUESTS" }
+      await expect(countInvitationEmail(org)).rejects.toMatchObject(refused)
+      await expect(refuseOverLimit()).rejects.toMatchObject(refused)
+    })
   })
 
   it("counts one email for a resend without an open invitation", async () => {
