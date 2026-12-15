@@ -408,11 +408,10 @@ export function createBetterAuth() {
               ],
               // Better Auth reports each Atlassian email as not verified, and
               // Atlassian does not document this field.
-              mapProfileToUser: (profile: {
-                account_id: string
-                email_verified?: unknown
-              }) => ({
-                emailVerified: profile.email_verified === true,
+              mapProfileToUser: (profile) => ({
+                emailVerified:
+                  "email_verified" in profile &&
+                  profile.email_verified === true,
               }),
             }
           : undefined,

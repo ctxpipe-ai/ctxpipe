@@ -22,9 +22,13 @@ const providers = ["atlassian", "github", "microsoft"] as const
 type Provider = (typeof providers)[number]
 
 /** The identity that the msw providers answer with. */
-let identity = { id: 0, email: "", verified: false as boolean | undefined }
-/** Claims that replace the "email verified" claims of the Microsoft token. */
-let microsoftClaims: object | undefined
+let identity: {
+  id: number
+  email: string
+  verified?: boolean
+  /** The `email_verified` claim of the Microsoft token. */
+  microsoftEmailVerified?: boolean
+} = { id: 0, email: "" }
 
 function microsoftIdToken() {
   const part = (value: object) =>
@@ -37,9 +41,8 @@ function microsoftIdToken() {
     sub: String(identity.id),
     oid: String(identity.id),
     email: identity.email,
-    ...(microsoftClaims ?? {
-      verified_primary_email: identity.verified ? [identity.email] : [],
-    }),
+    email_verified: identity.microsoftEmailVerified,
+    verified_primary_email: identity.verified ? [identity.email] : [],
     name: "Social Test",
     iat: now,
     exp: now + 3600,
@@ -144,7 +147,6 @@ async function seedUserAndIdentity() {
     .insert(users)
     .values({ id, email, name: "Existing user", emailVerified: true })
   identity = { id: Date.now() * 100 + count, email, verified: false }
-  microsoftClaims = undefined
   return id
 }
 
@@ -207,7 +209,7 @@ describe("a social sign-in with the email of an existing user (Postgres)", () =>
 
   it("microsoft: the claim email_verified alone gets no session", async () => {
     await seedUserAndIdentity()
-    microsoftClaims = { email_verified: true }
+    identity.microsoftEmailVerified = true
 
     const res = await roundTrip("sign-in/social", "microsoft")
 

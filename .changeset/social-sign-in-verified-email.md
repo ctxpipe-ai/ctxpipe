@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-fix: A social sign-in links to an existing user only when the provider says that the email is verified. For Microsoft, this needs the optional claim `verified_primary_email` or `verified_secondary_email` in the ID token. A provider that is already linked continues to work.
+fix!: A social sign-in links to an existing user only when the provider says that the email is verified. If you use Microsoft sign-in, add the optional claims `verified_primary_email` and `verified_secondary_email` to the ID token in the Microsoft app registration. A provider that is already linked continues to work.
