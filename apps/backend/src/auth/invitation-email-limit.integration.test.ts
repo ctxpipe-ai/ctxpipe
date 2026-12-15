@@ -23,6 +23,7 @@ import { invitationEmailDays } from "../db/schema/invitation_email_days.js"
 import { type FakeSmtp, startFakeSmtp } from "../test/fake-smtp.js"
 import { getAuth, resetBetterAuthForTests } from "./config.js"
 import {
+  countAtSend,
   countInvitationEmail,
   refuseOverLimit,
 } from "./invitation-email-limit.js"
@@ -258,15 +259,52 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     }
   })
 
-  it("gives the refusal of the send to the client in the after hook", async () => {
+  it("cancels the invitation of an email that the send refuses, and tells the client", async () => {
     const org = await newOrg()
     await sendUpTo(org, 50, "send@example.com")
+    const [invitation] = await getSystemDb()
+      .select()
+      .from(invitations)
+      .where(eq(invitations.organizationId, org))
+    if (!invitation) throw new Error("no invitation")
     await runWithRequestState(new WeakMap(), async () => {
       await refuseOverLimit()
       const refused = { status: "TOO_MANY_REQUESTS" }
-      await expect(countInvitationEmail(org)).rejects.toMatchObject(refused)
+      await expect(countAtSend(invitation)).rejects.toMatchObject(refused)
       await expect(refuseOverLimit()).rejects.toMatchObject(refused)
     })
+    const [after] = await getSystemDb()
+      .select({ status: invitations.status })
+      .from(invitations)
+      .where(eq(invitations.id, invitation.id))
+    expect(after).toEqual({ status: "canceled" })
+  })
+
+  it("does not change an invitation over the limit when the active organization changes", async () => {
+    const full = await newOrg()
+    await sendUpTo(full, 50, "switch@example.com")
+    const other = await newOrg()
+    const rows = () =>
+      getSystemDb()
+        .select({
+          status: invitations.status,
+          expiresAt: invitations.expiresAt,
+        })
+        .from(invitations)
+        .where(eq(invitations.organizationId, full))
+    const before = await rows()
+    for (let i = 0; i < 10; i++)
+      await Promise.all([
+        post("/organization/invite-member", {
+          email: "switch@example.com",
+          role: "member",
+          resend: true,
+        }),
+        post("/organization/set-active", {
+          organizationId: i % 2 === 0 ? full : other,
+        }),
+      ])
+    expect(await rows()).toEqual(before)
   })
 
   it("counts one email for a resend without an open invitation", async () => {

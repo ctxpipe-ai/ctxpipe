@@ -47,6 +47,7 @@ import {
 } from "./early-access.js"
 import { githubOAuthUrls } from "./github-oauth-urls.js"
 import {
+  countAtSend,
   countInvitationEmail,
   countResentInvitation,
   refuseOverLimit,
@@ -215,7 +216,11 @@ export function createBetterAuth() {
         if (ctx.path === "/sign-up/email")
           assertNameLength("user", ctx.body?.name)
         if (inviteKeys) await guardEmailSignUp(ctx, inviteKeys)
-        if (limitInvitationEmails) await countResentInvitation(ctx)
+        const organizationId =
+          limitInvitationEmails && (await countResentInvitation(ctx))
+        return organizationId
+          ? { context: { body: { ...ctx.body, organizationId } } }
+          : undefined
       }),
       after: createAuthMiddleware(async (ctx) => {
         await refuseOverLimit()
@@ -481,8 +486,7 @@ export function createBetterAuth() {
           },
         },
         async sendInvitationEmail(data) {
-          if (limitInvitationEmails)
-            await countInvitationEmail(data.organization.id)
+          if (limitInvitationEmails) await countAtSend(data.invitation)
           const inviteLink = invitationEmailLink(
             env.AUTH_BASE_URL,
             data.id,
