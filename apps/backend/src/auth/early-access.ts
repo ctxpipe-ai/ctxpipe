@@ -148,8 +148,8 @@ function refusal(): APIError {
 }
 
 /** Adds a refused person to the CRM waitlist, on the deployment that records for the CRM. */
-async function addToWaitlist(email: string, name: string | undefined) {
-  if (crmIntakeRecords(process.env)) await recordWaitlistForCrm({ email, name })
+async function addToWaitlist(email: string) {
+  if (crmIntakeRecords(process.env)) await recordWaitlistForCrm(email)
 }
 
 /**
@@ -188,7 +188,7 @@ export async function keepGoogleHostedDomain(profile: {
  */
 export function earlyAccessUserCreateBefore(keys: KeyObject[]) {
   return async (
-    user: { email: string; name?: string | null; emailVerified?: boolean },
+    user: { email: string; emailVerified?: boolean },
     ctx: GenericEndpointContext | null,
   ): Promise<{ data: { id: string } } | undefined> => {
     if (ctx?.path?.startsWith("/dash/")) return undefined
@@ -217,7 +217,7 @@ export function earlyAccessUserCreateBefore(keys: KeyObject[]) {
       if (redeemed) return { data: { id } }
     }
     if (await hasPendingInvitation(user.email)) return undefined
-    await addToWaitlist(user.email, user.name ?? undefined)
+    await addToWaitlist(user.email)
     if (ctx?.path?.startsWith("/callback/"))
       throw ctx.redirect(
         new URL("/.auth/early-access", ctx.context.baseURL).href,
@@ -243,20 +243,17 @@ export async function guardEmailSignUp(
   keys: KeyObject[],
 ): Promise<void> {
   if (ctx.path !== "/sign-up/email") return
-  const { email, name } = (ctx.body ?? {}) as {
-    email?: unknown
-    name?: unknown
-  }
-  // Better Auth refuses the body without an email itself.
-  if (typeof email !== "string") return
+  // Better Auth refuses a body without a valid email address itself.
+  const body = z.object({ email: z.email() }).safeParse(ctx.body)
+  if (!body.success) return
+  const { email } = body.data
   if (await usableInvite(ctx.getCookie(INVITE_COOKIE), keys)) return
   if (await hasPendingInvitation(email)) return
   const [existing] = await getSystemDb()
     .select({ id: users.id })
     .from(users)
     .where(eq(users.email, email.toLowerCase()))
-  if (!existing)
-    await addToWaitlist(email, typeof name === "string" ? name : undefined)
+  if (!existing) await addToWaitlist(email)
   throw refusal()
 }
 

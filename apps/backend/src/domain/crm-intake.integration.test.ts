@@ -442,14 +442,13 @@ describe("CRM intake outbox (Postgres)", () => {
 
     it("sends a waitlist row, which has no user, as app-waitlist at once", async () => {
       const email = `waitlist-${suffix}@${emailDomain}`
-      await recordWaitlistForCrm({ email, name: personName })
+      await recordWaitlistForCrm(email)
       const now = new Date()
       await sendDueCrmRows(target, now)
 
       expect(posted.find((p) => p.body.email === email)?.body).toEqual({
         source: "app-waitlist",
         email,
-        name: personName,
         occurredAt: expect.any(String),
       })
       const [sent] = await getSystemDb()
