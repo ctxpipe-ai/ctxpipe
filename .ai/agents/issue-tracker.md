@@ -10,7 +10,7 @@ Issues, plans, and specs (you may know a spec as a PRD) for this repo live in Li
 - **Dependencies** are Linear relations (`blockedBy`, `blocks`, `relatedTo`), not text.
 - **No duplicates.** Before you create an issue, search Linear by title words and by the CTX ids that the work names (include archived issues).
 - **Status.** Use the workflow states below. Closed states `Canceled` and `Duplicate` also exist.
-  - `Backlog`: an idea that is not ready to work on. Humans and agents explore it together first. Work that only waits for another issue is also here, blocked by that issue (`blockedBy`). Whoever closes the blocker moves that work to `Todo`.
+  - `Backlog`: an idea that is not ready to work on. Humans and agents explore it together first. Work that only waits for another issue is also here, blocked by that issue (`blockedBy`). Whoever closes its last open blocker moves it to `Todo`, if its plan is approved.
   - `Todo`: ready for an agent to pick up.
   - `In Progress`: an agent works on it now. Review agents count as work. A ticket with an open PR that asks nothing of a person stays here.
   - `Waiting for human`: blocked. A person must act before the work can continue: a decision, an approval, a login, a check. (This state was named `In Review` before 2026-10-18.)

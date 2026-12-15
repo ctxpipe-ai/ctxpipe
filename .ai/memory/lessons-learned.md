@@ -559,7 +559,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Source:** CTO decision for the PR preview secrets work; `workbench-main`: CTO decision of 2026-11-23 for CTX-1540
 
 ### Linear has five statuses; "Waiting for human" means that a person must act, with a "Needs:" line
-- **Rule:** Team CTX uses five statuses: `Backlog`, `Todo`, `In Progress`, `Waiting for human` and `Done`. An agent moves a ticket to `Waiting for human` only when a person must act before the work can continue, with a last comment that starts with the line `Needs: <the action>` and a link. `.ai/agents/issue-tracker.md` (Status) says when to use each status. A ticket that no agent works on and that waits for an event, not for a person or another issue, goes to `Todo`, with a comment that says when to pick it up.
+- **Rule:** Team CTX uses five statuses: `Backlog`, `Todo`, `In Progress`, `Waiting for human` and `Done`. An agent moves a ticket to `Waiting for human` only when a person must act before the work can continue, with a last comment that starts with the line `Needs: <the action>` and a link. `.ai/agents/issue-tracker.md` (Status) says when to use each status. A ticket with no agent and no open PR that waits for an event outside the work (for example a date) goes to `Todo`, with a comment that says when to pick it up.
 - **Category:** workflow
 - **Date:** 2026-10-18
 - **Source:** CTO decision that changed the Linear workflow; the `Needs:` line and `Backlog` for a blocked ticket: CTO, 2026-12-10 (CTX-2055)
