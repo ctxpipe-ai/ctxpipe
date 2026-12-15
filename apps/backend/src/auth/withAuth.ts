@@ -29,7 +29,11 @@ import { limitApiKey } from "./api-key-rate-limit.js"
 import { isBanned, isOrgApiKeyMakerBanned, isTokenRevoked } from "./ban.js"
 import { callPrincipalFromContext, resolveCallOrg } from "./call-org.js"
 import { type AuthSession, type AuthUser, getAuth } from "./config.js"
-import { MCP_READ_SCOPE, quoteHeaderValue } from "./mcp-scopes.js"
+import {
+  isMcpRequestPath,
+  MCP_READ_SCOPE,
+  quoteHeaderValue,
+} from "./mcp-scopes.js"
 import {
   OAUTH_GRANT_CLAIM,
   OAUTH_ORGANIZATION_CLAIM,
@@ -71,10 +75,6 @@ export function mcpOAuthProtectedResourceMetadataUrl(
 ): string {
   const base = authBaseUrl.replace(/\/$/, "")
   return `${base}/.well-known/oauth-protected-resource/mcp`
-}
-
-function isMcpRequestPath(pathname: string): boolean {
-  return pathname === "/mcp" || pathname.startsWith("/mcp/")
 }
 
 function wwwAuthenticateInvalidToken(

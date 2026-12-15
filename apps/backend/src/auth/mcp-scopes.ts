@@ -10,6 +10,10 @@ export const MCP_READ_SCOPE = "ctxpipe:read"
 export const MCP_WRITE_SCOPE = "ctxpipe:write"
 type McpScope = typeof MCP_READ_SCOPE | typeof MCP_WRITE_SCOPE
 
+export function isMcpRequestPath(pathname: string): boolean {
+  return pathname === "/mcp" || pathname.startsWith("/mcp/")
+}
+
 /** Scopes that `/mcp` advertises in its protected resource metadata. */
 export const MCP_SCOPES: readonly McpScope[] = [MCP_READ_SCOPE, MCP_WRITE_SCOPE]
 

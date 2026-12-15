@@ -1,6 +1,5 @@
 import { eq, inArray } from "drizzle-orm"
 import { initLogger } from "evlog"
-import pg from "pg"
 import {
   afterAll,
   beforeAll,
@@ -12,8 +11,8 @@ import {
 } from "vitest"
 
 import { getSystemDb, initDb } from "../db/client.js"
-import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
 import { mcpQueryPlaces } from "../db/schema/mcp_query_places.js"
+import { asOwner } from "../test/as-owner.js"
 import { McpQueryCounter } from "./query-places.js"
 
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
@@ -41,19 +40,6 @@ const rowsOf = (name: string) =>
     .select()
     .from(mcpQueryPlaces)
     .where(eq(mcpQueryPlaces.city, city(name)))
-
-/** Run SQL as the table owner: the app role may not make a trigger. */
-async function asOwner(query: string) {
-  const owner = new pg.Client({
-    connectionString: ownerUrlForMigrate(process.env.DATABASE_URL ?? ""),
-  })
-  await owner.connect()
-  try {
-    return await owner.query(query)
-  } finally {
-    await owner.end()
-  }
-}
 
 describe("MCP queries per hour and place (Postgres)", () => {
   const events: Record<string, unknown>[] = []
