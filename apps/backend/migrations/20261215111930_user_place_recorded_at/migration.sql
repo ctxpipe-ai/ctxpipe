@@ -1,0 +1,2 @@
+ALTER TABLE "user_last_sign_in" ADD COLUMN "place_recorded_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
+ALTER TABLE "user_last_sign_in" ALTER COLUMN "signed_in_at" DROP NOT NULL;

@@ -6,7 +6,8 @@ import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
 
 /*
- * The place of each user's last sign-in, for the map of the operator console
+ * The place of each user's last sign-in, or of the last day that the user's
+ * session was extended, for the map of the operator console
  * (`console_read.user_places`). It is only what Cloudflare adds to the
  * request: `cf-ipcountry` (IP geolocation, on by default), and `cf-ipcity`,
  * `cf-iplatitude` and `cf-iplongitude` (the zone's managed transform "Add
@@ -61,30 +62,61 @@ export function placeFromHeaders(headers: Headers | undefined): Place {
   }
 }
 
-/**
- * Better Auth `databaseHooks.session.create.after`: replace the user's last
- * sign-in with this session's time and place. A failure does not fail the
- * sign-in: the log names the user and the SQLSTATE, never the place.
- */
-export async function recordLastSignIn(
-  session: { userId: string; createdAt: Date },
-  context: GenericEndpointContext | null,
+/** Replaces these columns of the user's row. A failure only logs the user and the SQLSTATE, never the place. */
+async function record(
+  row: typeof userLastSignIn.$inferInsert & Place,
 ): Promise<void> {
-  const row = {
-    signedInAt: session.createdAt,
-    ...placeFromHeaders(context?.headers),
-  }
   try {
     await getSystemDb()
       .insert(userLastSignIn)
-      .values({ userId: session.userId, ...row })
+      .values(row)
       .onConflictDoUpdate({ target: userLastSignIn.userId, set: row })
   } catch (error) {
     log.error({
       step: "auth.last-sign-in",
       message: "Last sign-in: recording the place failed",
-      userId: session.userId,
+      userId: row.userId,
       sqlState: sqlState(error),
     })
   }
+}
+
+/**
+ * Better Auth `databaseHooks.session.create.after`: replace the user's last
+ * sign-in with this session's time and place. A failure does not fail the
+ * sign-in.
+ */
+export async function recordLastSignIn(
+  session: { userId: string; createdAt: Date },
+  context: GenericEndpointContext | null,
+): Promise<void> {
+  await record({
+    userId: session.userId,
+    signedInAt: session.createdAt,
+    placeRecordedAt: session.createdAt,
+    ...placeFromHeaders(context?.headers),
+  })
+}
+
+/**
+ * Better Auth `databaseHooks.session.update.after`: replace the user's place,
+ * not the sign-in time, when Better Auth extends a session (`updateAge`, once
+ * a day of use). Else a user who stays signed in keeps the place of an old
+ * sign-in, or has none. Better Auth keeps the session as it was before the
+ * update in the context, and only an extension moves `expiresAt`: a change of
+ * the active organization does not. A request with no place changes nothing.
+ */
+export async function recordExtendedSessionPlace(
+  session: { userId: string; expiresAt: Date; updatedAt: Date },
+  context: GenericEndpointContext | null,
+): Promise<void> {
+  const before = context?.context.session?.session
+  if (!before || session.expiresAt <= before.expiresAt) return
+  const place = placeFromHeaders(context.headers)
+  if (Object.values(place).every((part) => part === null)) return
+  await record({
+    userId: session.userId,
+    placeRecordedAt: session.updatedAt,
+    ...place,
+  })
 }

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import { getSystemDb } from "../db/client.js"
 import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
+import { sessions } from "../db/schema/auth.js"
 import { userLastSignIn } from "../db/schema/user_last_sign_in.js"
 import { getAuth } from "./config.js"
 import { recordLastSignIn } from "./last-sign-in.js"
@@ -46,7 +47,18 @@ describe("the last sign-in place (Postgres)", () => {
       }),
     )
     expect(response.status).toBe(200)
+    return response.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(";")[0])
+      .join("; ")
   }
+
+  /** The user's sessions, as they are 2 days after the last extension: the next read extends them. */
+  const ageSessions = () =>
+    getSystemDb()
+      .update(sessions)
+      .set({ expiresAt: new Date(Date.now() + 28 * 86_400_000) })
+      .where(eq(sessions.userId, seed.userId))
 
   const place = () =>
     getSystemDb()
@@ -92,7 +104,8 @@ describe("the last sign-in place (Postgres)", () => {
       latitude: -23.6,
       longitude: -46.6,
     })
-    expect(row?.signedInAt.getTime()).toBeGreaterThanOrEqual(before - 1000)
+    expect(row?.signedInAt?.getTime()).toBeGreaterThanOrEqual(before - 1000)
+    expect(row?.placeRecordedAt).toEqual(row?.signedInAt)
   })
 
   it("replaces the place with nulls when the next sign-in has no headers", async () => {
@@ -107,8 +120,8 @@ describe("the last sign-in place (Postgres)", () => {
       latitude: null,
       longitude: null,
     })
-    expect(rows[0]?.signedInAt.getTime()).toBeGreaterThanOrEqual(
-      first?.signedInAt.getTime() ?? 0,
+    expect(rows[0]?.signedInAt?.getTime()).toBeGreaterThanOrEqual(
+      first?.signedInAt?.getTime() ?? 0,
     )
   })
 
@@ -120,6 +133,87 @@ describe("the last sign-in place (Postgres)", () => {
         city: "Somewhere",
       })
     }
+  })
+
+  it("replaces the place, not the sign-in time, when a session is extended", async () => {
+    const cookie = await signIn({ "cf-ipcountry": "NZ", "cf-ipcity": "Napier" })
+    const [signedIn] = await place()
+    const read = (city: string) =>
+      getAuth().api.getSession({
+        headers: new Headers({
+          cookie,
+          "cf-ipcountry": "FJ",
+          "cf-ipcity": city,
+          "cf-iplatitude": "-18.14161",
+          "cf-iplongitude": "178.44149",
+        }),
+      })
+
+    // Not a day since the last extension: no write.
+    await read("Nadi")
+    expect(await place()).toEqual([signedIn])
+
+    await ageSessions()
+    const before = Date.now()
+    await read("Suva")
+    const [extended] = await place()
+    expect(extended).toEqual({
+      userId: seed.userId,
+      signedInAt: signedIn?.signedInAt,
+      country: "FJ",
+      city: "Suva",
+      latitude: -18.1,
+      longitude: 178.4,
+      placeRecordedAt: expect.any(Date),
+    })
+    expect(extended?.placeRecordedAt.getTime()).toBeGreaterThanOrEqual(
+      before - 1000,
+    )
+    // One write for the day.
+    await read("Nadi")
+    expect(await place()).toEqual([extended])
+
+    // A change of the active organization updates the session too.
+    const changed = await getAuth().handler(
+      new Request(`${base}/.auth/api/v1/auth/organization/set-active`, {
+        method: "POST",
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/json",
+          "cf-ipcountry": "AU",
+        },
+        body: JSON.stringify({ organizationId: seed.orgId }),
+      }),
+    )
+    expect(changed.status).toBe(200)
+    expect(await place()).toEqual([extended])
+  })
+
+  it("keeps the place when the request that extends the session has none", async () => {
+    const cookie = await signIn({ "cf-ipcountry": "NZ", "cf-ipcity": "Napier" })
+    const rows = await place()
+    await ageSessions()
+    const session = await getAuth().api.getSession({
+      headers: new Headers({ cookie, "cf-ipcountry": "XX" }),
+    })
+    // The session is extended.
+    expect(session?.session.expiresAt.getTime()).toBeGreaterThan(
+      Date.now() + 29 * 86_400_000,
+    )
+    expect(await place()).toEqual(rows)
+  })
+
+  it("gives a place to a user with no recorded sign-in", async () => {
+    const cookie = await signIn({})
+    await getSystemDb()
+      .delete(userLastSignIn)
+      .where(eq(userLastSignIn.userId, seed.userId))
+    await ageSessions()
+    await getAuth().api.getSession({
+      headers: new Headers({ cookie, "cf-ipcountry": "FJ" }),
+    })
+    expect(await place()).toMatchObject([{ signedInAt: null, country: "FJ" }])
   })
 
   it("signs the user in when the write fails, and logs no place", async () => {

@@ -53,7 +53,7 @@ import {
   refuseOverLimit,
 } from "./invitation-email-limit.js"
 import { invitationEmailLink } from "./invitation-email-url.js"
-import { recordLastSignIn } from "./last-sign-in.js"
+import { recordExtendedSessionPlace, recordLastSignIn } from "./last-sign-in.js"
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-scopes.js"
 import { assertNameLength, newUserName } from "./name-limit.js"
 import { resolveOAuthGrantReference } from "./oauth-grants.js"
@@ -267,6 +267,7 @@ export function createBetterAuth() {
             await recordLastSignIn(session, context)
           },
         },
+        update: { after: recordExtendedSessionPlace },
       },
       // Only hosted production records each sign-up for the CRM
       // (src/domain/crm-intake.ts) and gates new accounts.

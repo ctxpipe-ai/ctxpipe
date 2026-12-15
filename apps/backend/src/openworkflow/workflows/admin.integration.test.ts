@@ -270,6 +270,7 @@ describe("the console role on workflow_runs", () => {
         "city",
         "latitude",
         "longitude",
+        "place_recorded_at",
       ],
       users: [
         "id",

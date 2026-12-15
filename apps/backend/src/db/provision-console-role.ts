@@ -22,7 +22,7 @@ const READ_VIEWS: Record<string, string> = {
   invitations: `SELECT id, organization_id, email, role, status, expires_at, inviter_id, created_at FROM public.invitations`,
   sessions: `SELECT id, user_id, active_organization_id, ip_address, user_agent, created_at, expires_at FROM public.sessions`,
   // The place stays out of `users`: an agent's read of a user gets no place.
-  user_places: `SELECT user_id, signed_in_at, country, city, latitude, longitude FROM public.user_last_sign_in`,
+  user_places: `SELECT user_id, signed_in_at, country, city, latitude, longitude, place_recorded_at FROM public.user_last_sign_in`,
   // The milestone rows of the CRM outbox (CTX-1991), never `payload`. A
   // unique index keeps one row for each user and milestone. Each milestone
   // row has `occurred_at`: only a sign-up row of an earlier release has none.
