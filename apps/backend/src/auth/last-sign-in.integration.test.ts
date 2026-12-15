@@ -1,14 +1,18 @@
-import { eq } from "drizzle-orm"
+import { desc, eq } from "drizzle-orm"
 import { initLogger } from "evlog"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
+import { createApp } from "../app/app.js"
 import { getSystemDb } from "../db/client.js"
 import { sessions } from "../db/schema/auth.js"
 import { userLastSignIn } from "../db/schema/user_last_sign_in.js"
 import { asOwner } from "../test/as-owner.js"
 import { getAuth } from "./config.js"
 import { recordLastSignIn } from "./last-sign-in.js"
+
+// The app loads the conversation graph, which builds its model at import time.
+vi.hoisted(() => vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key"))
 
 const PASSWORD = "integration-seed-password"
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
@@ -188,6 +192,43 @@ describe("the last sign-in place (Postgres)", () => {
       Date.now() + 29 * 86_400_000,
     )
     expect(await place()).toEqual(rows)
+  })
+
+  it("takes the place of a page request with the session cookie, and of no other request that extends the session", async () => {
+    const cookie = await signIn({ "cf-ipcountry": "NZ", "cf-ipcity": "Napier" })
+    const rows = await place()
+    const token = async () => {
+      const [session] = await getSystemDb()
+        .select()
+        .from(sessions)
+        .where(eq(sessions.userId, seed.userId))
+        .orderBy(desc(sessions.createdAt))
+        .limit(1)
+      return session
+    }
+    const bearer = { authorization: `Bearer ${(await token())?.token}` }
+    const app = createApp()
+    /** A request from a data center, at a time when the session is due. */
+    const request = async (path: string, headers: Record<string, string>) => {
+      await ageSessions()
+      await app.request(`${base}${path}`, {
+        headers: { ...headers, "cf-ipcountry": "FJ", "cf-ipcity": "Suva" },
+      })
+      // The session is extended each time: only the place differs.
+      expect((await token())?.expiresAt.getTime()).toBeGreaterThan(
+        Date.now() + 29 * 86_400_000,
+      )
+    }
+
+    await request("/mcp", bearer)
+    expect(await place()).toEqual(rows)
+    await request("/.auth/api/v1/auth/get-session", bearer)
+    expect(await place()).toEqual(rows)
+    await request("/mcp", { cookie })
+    expect(await place()).toEqual(rows)
+
+    await request(`/${seed.orgSlug}`, { cookie })
+    expect(await place()).toMatchObject([{ country: "FJ", city: "Suva" }])
   })
 
   it("gives a place to a user with no recorded sign-in", async () => {

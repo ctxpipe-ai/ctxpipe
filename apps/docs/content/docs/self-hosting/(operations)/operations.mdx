@@ -70,9 +70,10 @@ The view `console_read.user_places` shows the last place of each user, for the
 map of an operator console. At each new session, the backend replaces one row
 per user in the table `user_last_sign_in`. The row holds the time of the
 sign-in (`signed_in_at`), the country, the city, and the latitude and
-longitude rounded to 0.1 degree (about 11 km). When a session is extended (at
-most once a day for each session), the backend replaces only the place and its
-time (`place_recorded_at`). `signed_in_at` is null for a user with no recorded
+longitude rounded to 0.1 degree (about 11 km). When a browser request extends
+a session (at most once a day for each session), the backend replaces only the
+place and its time (`place_recorded_at`). A request to `/mcp`, or one with a
+Bearer token, does not change the place: its client can run in a data center. `signed_in_at` is null for a user with no recorded
 sign-in. These values come only from Cloudflare's request
 headers: `cf-ipcountry`, and `cf-ipcity`, `cf-iplatitude` and `cf-iplongitude`
 when the zone has the managed transform "Add visitor location headers".

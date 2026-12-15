@@ -1,9 +1,12 @@
 import type { GenericEndpointContext } from "better-auth"
+import { tryGetContext } from "hono/context-storage"
 
+import type { AppEnv } from "../app/env.js"
 import { getSystemDb } from "../db/client.js"
 import { userLastSignIn } from "../db/schema/user_last_sign_in.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
+import { isMcpRequestPath } from "./mcp-scopes.js"
 
 /*
  * The place of each user's last sign-in, or of the last day that the user's
@@ -105,6 +108,11 @@ export async function recordLastSignIn(
  * sign-in, or has none. Better Auth keeps the session as it was before the
  * update in the context, and only an extension moves `expiresAt`: a change of
  * the active organization does not. A request with no place changes nothing.
+ *
+ * Only a request with the session cookie counts, and not one to `/mcp`. A
+ * session token as a Bearer token extends the session too, but its client can
+ * be hosted, and then the place is a data center, not the user's. Better Auth
+ * turns that token into a cookie and keeps the `Authorization` header.
  */
 export async function recordExtendedSessionPlace(
   session: { userId: string; expiresAt: Date; updatedAt: Date },
@@ -112,6 +120,8 @@ export async function recordExtendedSessionPlace(
 ): Promise<void> {
   const before = context?.context.session?.session
   if (!before || session.expiresAt <= before.expiresAt) return
+  if (context.headers?.has("authorization")) return
+  if (isMcpRequestPath(tryGetContext<AppEnv>()?.req.path ?? "")) return
   const place = placeFromHeaders(context.headers)
   if (Object.values(place).every((part) => part === null)) return
   await record({
