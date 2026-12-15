@@ -150,14 +150,12 @@ export async function recordSignupForCrm(user: {
 /**
  * Records a sign-up that the early-access gate refused, as `app-waitlist`,
  * due now. It has no user. One email has at most one unsent row: a second
- * try before the send adds none. A failure does not change the refusal, and
- * the log names the SQLSTATE only.
+ * try before the send adds none. The row holds no name: nobody verified the
+ * person, and the name is free text (CTX-2161). The sign-up row brings the
+ * name later. A failure does not change the refusal, and the log names the
+ * SQLSTATE only.
  */
-export async function recordWaitlistForCrm(contact: {
-  email: string
-  name?: string
-}): Promise<void> {
-  const name = contact.name === undefined ? undefined : shortName(contact.name)
+export async function recordWaitlistForCrm(email: string): Promise<void> {
   const occurredAt = new Date()
   try {
     await getSystemDb()
@@ -167,8 +165,7 @@ export async function recordWaitlistForCrm(contact: {
         source: "app-waitlist",
         occurredAt,
         payload: {
-          email: contact.email.toLowerCase(),
-          ...(name ? { name } : {}),
+          email: email.toLowerCase(),
           occurredAt: occurredAt.toISOString(),
         },
         nextAttemptAt: new Date(),

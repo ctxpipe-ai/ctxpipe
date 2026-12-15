@@ -394,9 +394,20 @@ describe("the early-access gate (Postgres)", () => {
         source: "app-waitlist",
         userId: null,
         sentAt: null,
-        payload: { email, name: "Gate Test" },
+      })
+      // The name is free text of a stranger: it does not go to the CRM.
+      expect(rows[0]?.payload).toEqual({
+        email,
+        occurredAt: expect.any(String),
       })
       expect(rows[0]?.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now())
+    })
+
+    it("with a value that is not an email address is refused, and does not go to the waitlist", async () => {
+      const email = `not an address ${suffix}`
+      const response = await signUpEmail(email)
+      expect(response.status).toBe(400)
+      expect(await outboxRows(email)).toEqual([])
     })
 
     it("with the address of an account and no invite is refused alike, and does not go to the waitlist", async () => {
@@ -458,9 +469,12 @@ describe("the early-access gate (Postgres)", () => {
       const response = await signUpOAuth(provider, email)
       expect(response.status).toBe(302)
       await expectOAuthRefused(response, email)
-      expect(await outboxRows(email)).toMatchObject([
-        { source: "app-waitlist", payload: { email } },
-      ])
+      const rows = await outboxRows(email)
+      expect(rows).toMatchObject([{ source: "app-waitlist" }])
+      expect(rows[0]?.payload).toEqual({
+        email,
+        occurredAt: expect.any(String),
+      })
     })
 
     it("with a used invite is refused", async () => {
