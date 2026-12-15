@@ -220,8 +220,7 @@ export async function atlassianLinkCallbackFirst(c: Context) {
   }
 
   // This link needs no verified email: the session above and the sign-in at
-  // Atlassian show that one person holds both accounts. Atlassian does not
-  // document an "email verified" value.
+  // Atlassian show that one person holds both accounts.
 
   // The provider gives the account id from its raw profile, not in `user`.
   const accountId = String(

@@ -380,20 +380,17 @@ export function createBetterAuth() {
           ? {
               clientId: env.MICROSOFT_CLIENT_ID,
               clientSecret: env.MICROSOFT_CLIENT_SECRET,
-              // Microsoft issues these two claims itself. It does not issue
+              // Microsoft issues these two optional claims. It does not issue
               // `email_verified`, and a tenant can add a claim with that name.
               // The link that a signed-in user starts needs no verified email.
-              mapProfileToUser: async (profile: {
-                email: string
-                verified_primary_email?: string[]
-                verified_secondary_email?: string[]
-              }) => ({
+              mapProfileToUser: async (profile) => ({
                 emailVerified:
                   Boolean((await getOAuthState())?.link) ||
-                  [
-                    ...(profile.verified_primary_email ?? []),
-                    ...(profile.verified_secondary_email ?? []),
-                  ].includes(profile.email),
+                  (profile.email !== undefined &&
+                    [
+                      ...(profile.verified_primary_email ?? []),
+                      ...(profile.verified_secondary_email ?? []),
+                    ].includes(profile.email)),
               }),
             }
           : undefined,
@@ -409,7 +406,8 @@ export function createBetterAuth() {
                 "read:me",
                 "read:account",
               ],
-              // Better Auth reports each Atlassian email as not verified.
+              // Better Auth reports each Atlassian email as not verified, and
+              // Atlassian does not document this field.
               mapProfileToUser: (profile: {
                 account_id: string
                 email_verified?: unknown
