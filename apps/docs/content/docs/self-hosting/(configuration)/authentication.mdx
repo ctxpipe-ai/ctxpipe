@@ -79,9 +79,15 @@ If not, ctxpipe does not sign the user in. The browser goes back to the sign-in
 page, and the page shows no message. The user must sign in with the method that
 they used before, for example email and password.
 
-Microsoft does not send a verified email value by default. Thus a Microsoft
-sign-in usually does not link to an account that the user made with another
-method. A provider that is already linked to the account continues to work.
+Microsoft does not send verified emails by default. ctxpipe reads them from the
+optional claims `verified_primary_email` and `verified_secondary_email`, which
+you can add to the ID token in the Microsoft app registration. Without them, a
+Microsoft sign-in does not link to an account that the user made with another
+method. The same applies to an Atlassian sign-in when Atlassian does not say
+that the email is verified.
+
+A signed-in user can always link a Microsoft or Atlassian account. A provider
+that is already linked to the account continues to work.
 
 ## Passkeys and two-factor authentication
 

@@ -18,10 +18,13 @@ const authPath = `${base}/.auth/api/v1/auth`
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const emailDomain = `social-${suffix}.example.com`
 
-type Provider = "atlassian" | "github" | "microsoft"
+const providers = ["atlassian", "github", "microsoft"] as const
+type Provider = (typeof providers)[number]
 
 /** The identity that the msw providers answer with. */
 let identity = { id: 0, email: "", verified: false as boolean | undefined }
+/** Claims that replace the "email verified" claims of the Microsoft token. */
+let microsoftClaims: object | undefined
 
 function microsoftIdToken() {
   const part = (value: object) =>
@@ -34,7 +37,9 @@ function microsoftIdToken() {
     sub: String(identity.id),
     oid: String(identity.id),
     email: identity.email,
-    email_verified: identity.verified,
+    ...(microsoftClaims ?? {
+      verified_primary_email: identity.verified ? [identity.email] : [],
+    }),
     name: "Social Test",
     iat: now,
     exp: now + 3600,
@@ -97,8 +102,12 @@ useMswServer(
 
 const app = new Hono<AppEnv>()
 
+/** The cookies that a browser keeps: an empty value is a cleared cookie. */
 function cookiePairs(response: Response): string[] {
-  return response.headers.getSetCookie().map((part) => part.split(";")[0] ?? "")
+  return response.headers
+    .getSetCookie()
+    .map((part) => part.split(";")[0] ?? "")
+    .filter((pair) => !pair.endsWith("="))
 }
 
 /** Starts at `path`, then returns from the provider to the callback. */
@@ -126,7 +135,8 @@ async function sessionUserId(response: Response) {
 }
 
 let count = 0
-async function existingUser() {
+/** Adds a user, and gives the providers a new, unverified identity with the same email. */
+async function seedUserAndIdentity() {
   count++
   const id = `user_social_${suffix}_${count}`
   const email = `user-${count}@${emailDomain}`
@@ -134,7 +144,8 @@ async function existingUser() {
     .insert(users)
     .values({ id, email, name: "Existing user", emailVerified: true })
   identity = { id: Date.now() * 100 + count, email, verified: false }
-  return { id, email }
+  microsoftClaims = undefined
+  return id
 }
 
 function linkedAccounts(userId: string, provider: Provider) {
@@ -150,13 +161,12 @@ describe("a social sign-in with the email of an existing user (Postgres)", () =>
       throw new Error("DATABASE_URL is required: run pnpm db:migrate first")
     vi.stubEnv("AUTH_BASE_URL", base)
     vi.stubEnv("AUTH_SECRET", "social-sign-in-test-secret-of-32-chars-min")
-    // No email transport: a sign-up needs no verification.
-    vi.stubEnv("EMAIL_FROM_ADDRESS", "")
     vi.stubEnv("GITHUB_WEB_URL", "")
     vi.stubEnv("GITHUB_REDIRECT_URI", "")
-    for (const name of ["ATLASSIAN", "GITHUB", "MICROSOFT"]) {
-      vi.stubEnv(`${name}_CLIENT_ID`, `${name.toLowerCase()}-client`)
-      vi.stubEnv(`${name}_CLIENT_SECRET`, `${name.toLowerCase()}-secret`)
+    for (const provider of providers) {
+      const name = provider.toUpperCase()
+      vi.stubEnv(`${name}_CLIENT_ID`, `${provider}-client`)
+      vi.stubEnv(`${name}_CLIENT_SECRET`, `${provider}-secret`)
     }
     resetBetterAuthForTests()
     initDb(process.env.DATABASE_URL)
@@ -172,23 +182,21 @@ describe("a social sign-in with the email of an existing user (Postgres)", () =>
     resetBetterAuthForTests()
   })
 
-  const providers: Provider[] = ["atlassian", "github", "microsoft"]
-
   it.each(providers)(
     "%s: an email that is not verified gets no session and no link",
     async (provider) => {
-      const user = await existingUser()
+      const userId = await seedUserAndIdentity()
 
       const res = await roundTrip("sign-in/social", provider)
 
       expect(res.headers.get("location")).toContain("error=account_not_linked")
       expect(await sessionUserId(res)).toBeUndefined()
-      expect(await linkedAccounts(user.id, provider)).toEqual([])
+      expect(await linkedAccounts(userId, provider)).toEqual([])
     },
   )
 
   it("atlassian: a profile without email_verified gets no session", async () => {
-    await existingUser()
+    await seedUserAndIdentity()
     identity.verified = undefined
 
     const res = await roundTrip("sign-in/social", "atlassian")
@@ -197,56 +205,69 @@ describe("a social sign-in with the email of an existing user (Postgres)", () =>
     expect(await sessionUserId(res)).toBeUndefined()
   })
 
+  it("microsoft: the claim email_verified alone gets no session", async () => {
+    await seedUserAndIdentity()
+    microsoftClaims = { email_verified: true }
+
+    const res = await roundTrip("sign-in/social", "microsoft")
+
+    expect(res.headers.get("location")).toContain("error=account_not_linked")
+    expect(await sessionUserId(res)).toBeUndefined()
+  })
+
   it.each(providers)(
     "%s: a verified email links and signs in as the user",
     async (provider) => {
-      const user = await existingUser()
+      const userId = await seedUserAndIdentity()
       identity.verified = true
 
       const res = await roundTrip("sign-in/social", provider)
 
       expect(res.headers.get("location")).toBe(`${base}/done`)
-      expect(await sessionUserId(res)).toBe(user.id)
-      expect(await linkedAccounts(user.id, provider)).toHaveLength(1)
+      expect(await sessionUserId(res)).toBe(userId)
+      expect(await linkedAccounts(userId, provider)).toHaveLength(1)
     },
   )
 
   it.each(providers)(
     "%s: an account that is already linked signs in without a verified email",
     async (provider) => {
-      const user = await existingUser()
+      const userId = await seedUserAndIdentity()
       await getSystemDb()
         .insert(accounts)
         .values({
           id: `acc_social_${suffix}_${count}`,
           accountId: String(identity.id),
           providerId: provider,
-          userId: user.id,
+          userId,
         })
 
       const res = await roundTrip("sign-in/social", provider)
 
       expect(res.headers.get("location")).toBe(`${base}/done`)
-      expect(await sessionUserId(res)).toBe(user.id)
+      expect(await sessionUserId(res)).toBe(userId)
     },
   )
 
-  it("a signed-in user links an Atlassian account whose email is not verified", async () => {
-    const user = await existingUser()
-    identity.verified = true
-    const signedIn = await roundTrip("sign-in/social", "github")
-    expect(await sessionUserId(signedIn)).toBe(user.id)
-    identity.verified = undefined
+  it.each(["atlassian", "microsoft"] as const)(
+    "%s: a signed-in user links an account whose email is not verified",
+    async (provider) => {
+      const userId = await seedUserAndIdentity()
+      identity.verified = true
+      const signedIn = await roundTrip("sign-in/social", "github")
+      expect(await sessionUserId(signedIn)).toBe(userId)
+      identity.verified = undefined
 
-    const res = await roundTrip(
-      "link-social",
-      "atlassian",
-      cookiePairs(signedIn).join("; "),
-    )
+      const res = await roundTrip(
+        "link-social",
+        provider,
+        cookiePairs(signedIn).join("; "),
+      )
 
-    expect(res.headers.get("location")).toBe(`${base}/done`)
-    expect(await linkedAccounts(user.id, "atlassian")).toEqual([
-      { accountId: String(identity.id) },
-    ])
-  })
+      expect(res.headers.get("location")).toBe(`${base}/done`)
+      expect(await linkedAccounts(userId, provider)).toEqual([
+        { accountId: String(identity.id) },
+      ])
+    },
+  )
 })
