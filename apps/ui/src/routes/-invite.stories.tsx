@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { delay, HttpResponse, http } from "msw"
+import { useState } from "react"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import {
@@ -107,8 +109,8 @@ export const PrefilledEmail = meta.story({
 })
 
 /**
- * Invite page of an invite link that expired, was used for an account, or is
- * not valid: the page says that the invite is no longer valid and why. The
+ * Invite page of an invite link that expired, was used for an account, was
+ * revoked, or is not valid: the page says that the invite is no longer valid and why. The
  * action is to contact the ctxpipe team for a new link, and a person who
  * already has an account can sign in.
  */
@@ -133,6 +135,51 @@ export const NoLongerValid = meta.story({
     // The fragment of the link goes, also when the invite is no longer valid.
     await expect(window.location.hash).toBe("")
     await expect(canvasElement).not.toHaveTextContent(invitedEmail)
+  },
+})
+
+/**
+ * Invite page that a person leaves and opens again after an operator revoked
+ * the invite: the second visit checks the invite again and says that it is no
+ * longer valid (CTX-2160).
+ */
+export const RevokedBetweenVisits = meta.story({
+  render: function Visits() {
+    const [open, setOpen] = useState(true)
+    // The app's cache: the client of Storybook keeps nothing after a visit.
+    const [client] = useState(() => new QueryClient())
+    return (
+      <QueryClientProvider client={client}>
+        <button type="button" onClick={() => setOpen(!open)}>
+          {open ? "Leave" : "Come back"}
+        </button>
+        {open && <InvitePage token={token} />}
+      </QueryClientProvider>
+    )
+  },
+  beforeEach: ({ msw }) => {
+    let checks = 0
+    msw.use(
+      http.post(inviteCheck, () =>
+        HttpResponse.json({ valid: checks++ === 0 }),
+      ),
+    )
+  },
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as NoLongerValid.",
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(canvas.getByText("You're invited")).toBeVisible(),
+    )
+    await userEvent.click(canvas.getByRole("button", { name: "Leave" }))
+    await userEvent.click(canvas.getByRole("button", { name: "Come back" }))
+    await waitFor(() =>
+      expect(canvas.getByText("This invite is no longer valid")).toBeVisible(),
+    )
   },
 })
 

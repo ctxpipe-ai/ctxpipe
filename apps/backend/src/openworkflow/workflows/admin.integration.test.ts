@@ -870,11 +870,13 @@ describe("admin.revoke-invite", () => {
     await getSystemDb()
       .insert(earlyAccessInviteRedemptions)
       .values({ inviteId, userId })
-    await expect(
-      runAsConsole("admin.revoke-invite", request({ inviteId })),
-    ).rejects.toThrow(
-      `Invite ${inviteId} was already used: it made the account ${userId}`,
-    )
+    const refusal = await runAsConsole(
+      "admin.revoke-invite",
+      request({ inviteId }),
+    ).catch((error: unknown) => String(error))
+    expect(refusal).toContain(`Invite ${inviteId} already made an account`)
+    // The console role cannot read which account used an invite.
+    expect(refusal).not.toContain(userId)
     expect(await invite(inviteId)).toEqual({ userId })
   })
 

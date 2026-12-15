@@ -217,10 +217,14 @@ export const adminDeleteUser = defineAdminWorkflow(
  */
 export const adminRevokeInvite = defineAdminWorkflow(
   "admin.revoke-invite",
-  // Lower case, as the CRM signs the id: the gate compares the text.
+  // Lower case, as the gate reads the id of a token.
   { inviteId: z.uuid().toLowerCase() },
   async ({ inviteId }, run) => {
-    await run("revoke", () => revokeInvite(inviteId))
+    await run("revoke", async () => {
+      // Not which account: the console role cannot read that (ADR-074).
+      if (!(await revokeInvite(inviteId)))
+        throw new AdminRefusal(`Invite ${inviteId} already made an account`)
+    })
     return { ok: true as const, inviteId }
   },
 )

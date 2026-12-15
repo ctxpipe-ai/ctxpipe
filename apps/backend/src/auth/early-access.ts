@@ -17,7 +17,6 @@ import { getSystemDb } from "../db/client.js"
 import { invitations, members, users } from "../db/schema/auth.js"
 import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
 import { crmIntakeRecords, recordWaitlistForCrm } from "../domain/crm-intake.js"
-import { AdminRefusal } from "../domain/organization-admin.js"
 import { generateObjectId } from "../lib/id.js"
 
 /*
@@ -42,7 +41,7 @@ export const INVITE_COOKIE = "ctxpipe_early_access_invite"
 const BASE64URL = /^[A-Za-z0-9_-]+$/
 
 /** The signed claims of an invite. The CRM makes each id as a UUID (version 5, one per person). */
-const inviteClaims = z.object({ id: z.uuid(), exp: z.number() })
+const inviteClaims = z.object({ id: z.uuid().toLowerCase(), exp: z.number() })
 
 /**
  * The public keys of `EARLY_ACCESS_INVITE_PUBLIC_KEYS`, or undefined when the
@@ -121,20 +120,16 @@ async function inviteRedemption(
 /**
  * Revokes an invite for the operator job `admin.revoke-invite`. Its row takes
  * the place of a redemption, so no sign-up can use the invite after it. It
- * refuses an invite that an account used. A second revoke changes nothing.
- * The app does not know the invites that the CRM sent, so it cannot refuse an
- * id that no invite has.
+ * answers false, and changes nothing, when an account used the invite. A
+ * second revoke changes nothing. The app does not know the invites that the
+ * CRM sent, so it cannot refuse an id that no invite has.
  */
-export async function revokeInvite(inviteId: string): Promise<void> {
+export async function revokeInvite(inviteId: string): Promise<boolean> {
   await getSystemDb()
     .insert(earlyAccessInviteRedemptions)
     .values({ inviteId })
     .onConflictDoNothing()
-  const userId = (await inviteRedemption(inviteId))?.userId
-  if (userId)
-    throw new AdminRefusal(
-      `Invite ${inviteId} was already used: it made the account ${userId}`,
-    )
+  return (await inviteRedemption(inviteId))?.userId === null
 }
 
 /** The invite of a token that can still make an account: valid, not expired, not used, not revoked. */

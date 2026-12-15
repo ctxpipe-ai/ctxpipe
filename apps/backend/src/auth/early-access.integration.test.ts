@@ -533,12 +533,11 @@ describe("the early-access gate (Postgres)", () => {
     it("at the same time as a sign-up: one of the two wins", async () => {
       const { id, token } = inviteToken()
       const email = newEmail("revoke-race")
-      const [signUp, revoke] = await Promise.allSettled([
+      const [signUp, revoked] = await Promise.all([
         signUpEmail(email, inviteCookie(token)),
         revokeInvite(id),
       ])
-      if (signUp.status === "rejected") throw signUp.reason
-      expect(signUp.value.status).toBe(revoke.status === "rejected" ? 200 : 403)
+      expect(signUp.status).toBe(revoked ? 403 : 200)
     })
   })
 
