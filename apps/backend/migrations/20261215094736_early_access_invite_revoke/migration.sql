@@ -1,0 +1,1 @@
+ALTER TABLE "early_access_invite_redemptions" ALTER COLUMN "user_id" DROP NOT NULL;
