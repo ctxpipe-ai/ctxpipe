@@ -27,6 +27,9 @@ const READ_VIEWS: Record<string, string> = {
   // unique index keeps one row for each user and milestone. Each milestone
   // row has `occurred_at`: only a sign-up row of an earlier release has none.
   milestones: `SELECT user_id, source AS milestone, occurred_at FROM public.crm_intake_outbox WHERE source IN (${CRM_MILESTONES.map((m) => `'${m}'`).join(", ")})`,
+  // Where the MCP queries come from (CTX-2167): a count for each hour and
+  // place, with no user and no organization.
+  mcp_query_places: `SELECT hour, country, city, latitude, longitude, queries FROM public.mcp_query_places`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */

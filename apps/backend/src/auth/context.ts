@@ -61,6 +61,11 @@ export function currentMcpActor(): McpActor {
   return { type: "user", userId }
 }
 
+/** The headers of the HTTP request that carries the MCP call. */
+export function currentMcpRequestHeaders(): Headers {
+  return getContext<AppEnv>().req.raw.headers
+}
+
 export function currentOrgApiKey(): AppEnv["Variables"]["orgApiKey"] {
   return getContext<AppEnv>().var.orgApiKey ?? null
 }

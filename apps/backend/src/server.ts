@@ -8,6 +8,7 @@ import {
   refuseVercelSandboxRows,
   warnIfUnsandboxed,
 } from "./domain/workspaces/sandbox-provider.js"
+import { mcpQueryCounter } from "./mcp/query-places.js"
 import { flushEvlog, log } from "./observability/logger.js"
 import { shutdownOtel } from "./observability/otel.js"
 import { scrubForModel } from "./retrieval/services/scrubForModel.js"
@@ -43,12 +44,21 @@ scrubForModel("").catch((error: unknown) => {
   })
   void flushEvlog().finally(() => process.exit(1))
 })
+// The counts of MCP queries, once a minute. The timer does not keep the
+// process alive.
+setInterval(() => void mcpQueryCounter.write(), 60_000).unref()
 let shuttingDown = false
 
 async function shutdownResources() {
   if (shuttingDown) return
   shuttingDown = true
-  await Promise.all([flushEvlog(), shutdownOtel()])
+  // The telemetry does not wait for the last MCP counts: the database can be
+  // slow to answer. The second flush sends the log of a failed write.
+  await Promise.all([
+    mcpQueryCounter.write().then(flushEvlog),
+    flushEvlog(),
+    shutdownOtel(),
+  ])
   await closeDb()
 }
 
