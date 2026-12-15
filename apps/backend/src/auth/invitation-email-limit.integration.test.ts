@@ -9,9 +9,15 @@ import {
   vi,
 } from "vitest"
 
+import { INVITATION_EMAIL_LIMIT_MESSAGE } from "../../../../shared/invitation-email-limit.js"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import { getSystemDb } from "../db/client.js"
-import { invitations, organizations } from "../db/schema/auth.js"
+import {
+  invitations,
+  organizations,
+  sessions,
+  users,
+} from "../db/schema/auth.js"
 import { invitationEmailDays } from "../db/schema/invitation_email_days.js"
 import { type FakeSmtp, startFakeSmtp } from "../test/fake-smtp.js"
 import { getAuth, resetBetterAuthForTests } from "./config.js"
@@ -23,19 +29,21 @@ import { getAuth, resetBetterAuthForTests } from "./config.js"
 const base = "http://localhost:3000"
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const orgIds: string[] = []
-const refusalText =
-  "Your organization has reached the limit of 50 invitation emails a day. Try again after midnight UTC."
 let smtp: FakeSmtp
 let owner: SeededOrg
 
-function post(path: string, body: Record<string, unknown>) {
+function post(
+  path: string,
+  body: Record<string, unknown>,
+  cookie = owner.cookie,
+) {
   return getAuth().handler(
     new Request(`${base}/.auth/api/v1/auth${path}`, {
       method: "POST",
       headers: {
         origin: base,
         "content-type": "application/json",
-        cookie: owner.cookie,
+        cookie,
       },
       body: JSON.stringify(body),
     }),
@@ -53,13 +61,17 @@ async function newOrg(): Promise<string> {
   return id
 }
 
-function invite(organizationId: string, email: string, resend = false) {
-  return post("/organization/invite-member", {
-    organizationId,
-    email,
-    role: "member",
-    resend,
-  })
+function invite(
+  organizationId: string,
+  email: string,
+  resend = false,
+  cookie = owner.cookie,
+) {
+  return post(
+    "/organization/invite-member",
+    { organizationId, email, role: "member", resend },
+    cookie,
+  )
 }
 
 /** The organization already sent `count` emails today, the last of them by the real endpoint. */
@@ -76,7 +88,9 @@ async function sendUpTo(organizationId: string, count: number, email: string) {
 
 async function expectRefused(response: Response) {
   expect(response.status).toBe(429)
-  expect(await response.json()).toMatchObject({ message: refusalText })
+  expect(await response.json()).toMatchObject({
+    message: INVITATION_EMAIL_LIMIT_MESSAGE,
+  })
 }
 
 function useDeployment(name: string) {
@@ -132,14 +146,73 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     ).toBe(50)
   })
 
-  it("counts a resend, and refuses a resend over the limit", async () => {
+  it("counts a resend, and refuses a resend over the limit with no change of the invitation", async () => {
     const org = await newOrg()
     await sendUpTo(org, 49, "again@example.com")
     expect((await invite(org, "again@example.com", true)).status).toBe(200)
     expect(smtp.mails).toHaveLength(2)
+    const expiry = () =>
+      getSystemDb()
+        .select({ expiresAt: invitations.expiresAt })
+        .from(invitations)
+        .where(eq(invitations.organizationId, org))
+    const before = await expiry()
     await expectRefused(await invite(org, "again@example.com", true))
+    expect(await expiry()).toEqual(before)
     await expectRefused(await invite(org, "other@example.com"))
     expect(smtp.mails).toHaveLength(2)
+  })
+
+  it("counts a resend to the active organization of a bearer session", async () => {
+    const org = await newOrg()
+    await sendUpTo(org, 50, "bearer@example.com")
+    const [session] = await getSystemDb()
+      .update(sessions)
+      .set({ activeOrganizationId: org })
+      .where(eq(sessions.userId, owner.userId))
+      .returning({ token: sessions.token })
+    const response = await getAuth().handler(
+      new Request(`${base}/.auth/api/v1/auth/organization/invite-member`, {
+        method: "POST",
+        headers: {
+          origin: base,
+          "content-type": "application/json",
+          authorization: `Bearer ${session?.token}`,
+        },
+        body: JSON.stringify({
+          email: "bearer@example.com",
+          role: "member",
+          resend: true,
+        }),
+      }),
+    )
+    await expectRefused(response)
+  })
+
+  it("counts one email for a resend without an open invitation", async () => {
+    const org = await newOrg()
+    await sendUpTo(org, 49, "first@example.com")
+    expect((await invite(org, "new@example.com", true)).status).toBe(200)
+    expect(smtp.mails).toHaveLength(2)
+    await expectRefused(await invite(org, "next@example.com"))
+  })
+
+  it("counts no resend of a person who is not in the organization", async () => {
+    const org = await newOrg()
+    await sendUpTo(org, 49, "member@example.com")
+    useDeployment("pr-1")
+    vi.stubEnv("SMTP_CONNECTION_URL", "")
+    resetBetterAuthForTests()
+    const outsider = await seedOrg()
+    const refused = await invite(org, "x@example.com", true, outsider.cookie)
+    expect(refused.status).toBe(401)
+    await getSystemDb()
+      .delete(organizations)
+      .where(eq(organizations.id, outsider.orgId))
+    await getSystemDb().delete(users).where(eq(users.id, outsider.userId))
+    vi.stubEnv("SMTP_CONNECTION_URL", `smtp://127.0.0.1:${smtp.port}`)
+    useDeployment("production")
+    expect((await invite(org, "last@example.com")).status).toBe(200)
   })
 
   it("counts an invitation that was canceled, and its new one", async () => {

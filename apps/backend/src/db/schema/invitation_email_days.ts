@@ -5,7 +5,9 @@ import { organizations } from "./auth.js"
 /**
  * The invitation emails of each organization on its last UTC day with one
  * (CTX-2159). `src/auth/invitation-email-limit.ts` writes it. An organization
- * that sent no invitation email since this table came has no row.
+ * that sent no invitation email since this table came has no row. A Better
+ * Auth hook writes it with no org context, so it has no row-level security, as
+ * `invitations`.
  */
 export const invitationEmailDays = pgTable("invitation_email_days", {
   organizationId: text("organization_id")

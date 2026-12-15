@@ -21,10 +21,7 @@ import {
 } from "better-auth/plugins/organization/access"
 import { eq } from "drizzle-orm"
 
-import {
-  deploymentEnvironment,
-  isPreviewDeployment,
-} from "../../../../shared/deployment-environment.js"
+import { isPreviewDeployment } from "../../../../shared/deployment-environment.js"
 import { parseEnv } from "../config/env.js"
 import { type Db, initDb } from "../db/client.js"
 import { schema } from "../db/schema.js"
@@ -51,13 +48,12 @@ import {
 import { githubOAuthUrls } from "./github-oauth-urls.js"
 import {
   countNewInvitation,
-  invitationEmailAllowed,
-  refuseResendOverLimit,
+  countResentInvitation,
 } from "./invitation-email-limit.js"
 import { invitationEmailLink } from "./invitation-email-url.js"
 import { recordLastSignIn } from "./last-sign-in.js"
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-scopes.js"
-import { assertNameLength, shortenName } from "./name-limit.js"
+import { assertNameLength, newUserName } from "./name-limit.js"
 import { resolveOAuthGrantReference } from "./oauth-grants.js"
 import {
   getOAuthConsentOrganizationIds,
@@ -188,8 +184,10 @@ export function createBetterAuth() {
   // The early-access gate of hosted production (src/auth/early-access.ts).
   const inviteKeys = earlyAccessKeys(env)
   const gateNewUser = inviteKeys && earlyAccessUserCreateBefore(inviteKeys)
-  // Only a hosted deployment has a name.
-  const limitInvitationEmails = deploymentEnvironment(process.env) !== undefined
+  // Only a hosted deployment sets its name. Self-host has no limit.
+  const limitInvitationEmails = Boolean(
+    process.env.DEPLOYMENT_ENVIRONMENT?.trim(),
+  )
   if (!canSendEmail && !isPreviewDeployment(process.env)) {
     log.warn({
       step: "auth.email_verification",
@@ -216,11 +214,9 @@ export function createBetterAuth() {
         if (ctx.path === "/sign-up/email")
           assertNameLength("user", ctx.body?.name)
         if (inviteKeys) await guardEmailSignUp(ctx, inviteKeys)
+        if (limitInvitationEmails) await countResentInvitation(ctx)
       }),
-      after: createAuthMiddleware(async (ctx) => {
-        await refuseResendOverLimit()
-        await personalApiKeyOrganizationsHook(ctx)
-      }),
+      after: personalApiKeyOrganizationsHook,
     },
     trustedOrigins: trustedOrigins.length > 0 ? trustedOrigins : undefined,
     database: drizzleAdapter(db, {
@@ -263,8 +259,9 @@ export function createBetterAuth() {
       user: {
         create: {
           before: async (user, context) => {
+            const name = newUserName(user.name, context?.path)
             const gated = await gateNewUser?.(user, context)
-            return { data: { ...gated?.data, name: shortenName(user.name) } }
+            return { data: { ...gated?.data, name } }
           },
           after: crmIntakeRecords(process.env) ? recordSignupForCrm : undefined,
         },
@@ -454,11 +451,6 @@ export function createBetterAuth() {
           },
         },
         async sendInvitationEmail(data) {
-          if (
-            limitInvitationEmails &&
-            !(await invitationEmailAllowed(data.organization.id))
-          )
-            return
           const inviteLink = invitationEmailLink(
             env.AUTH_BASE_URL,
             data.id,

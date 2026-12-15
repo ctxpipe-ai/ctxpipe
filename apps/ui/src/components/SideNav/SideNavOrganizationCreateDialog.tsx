@@ -52,19 +52,14 @@ export function SideNavOrganizationCreateDialog({
 
   const createOrg = useMutation({
     mutationFn: async (input: { name: string; slug: string }) => {
-      const organization = await authClient.organization.create({
-        ...input,
-        fetchOptions: { throw: true },
-      })
-      if (
-        !organization ||
-        typeof organization !== "object" ||
-        !("slug" in organization) ||
-        typeof organization.slug !== "string"
-      ) {
+      const result = await authClient.organization.create(input)
+      if (result.error) {
+        throw new Error(result.error.message ?? "Failed to create organization")
+      }
+      if (!result.data?.slug) {
         throw new Error("Failed to create organization")
       }
-      return organization as { id: string; slug: string; name: string }
+      return result.data
     },
     onSuccess: async (organization) => {
       await authClient.organization.setActive({
@@ -87,15 +82,6 @@ export function SideNavOrganizationCreateDialog({
         params: { orgSlug: organization.slug },
         replace: true,
       })
-    },
-    onError: (error) => {
-      // The thrown error's message is the HTTP status text; the message for
-      // the user is in its body.
-      const body =
-        "error" in error
-          ? (error.error as { message?: string } | undefined)
-          : undefined
-      setValidationError(body?.message ?? error.message)
     },
   })
 

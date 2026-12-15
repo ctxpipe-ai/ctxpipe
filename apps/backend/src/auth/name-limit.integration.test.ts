@@ -61,7 +61,7 @@ function post(path: string, body: Record<string, unknown>, cookie = "") {
 async function expectRefused(response: Response, kind: string) {
   expect(response.status).toBe(400)
   expect(await response.json()).toMatchObject({
-    message: `The ${kind} name can have at most 100 characters.`,
+    message: `The ${kind} name must be text of at most 100 characters.`,
   })
 }
 
@@ -129,6 +129,8 @@ describe("the length limit of names (Postgres)", () => {
     const update = (body: Record<string, unknown>) =>
       post("/update-user", body, owner.cookie)
     await expectRefused(await update({ name: tooLong }), "user")
+    await expectRefused(await update({ name: [tooLong] }), "user")
+    await expectRefused(await update({ name: { first: tooLong } }), "user")
 
     await getSystemDb()
       .update(users)
@@ -140,6 +142,16 @@ describe("the length limit of names (Postgres)", () => {
     expect(await userName(owner.email)).toBe(tooLong)
     expect((await update({ name: longest })).status).toBe(200)
     expect(await userName(owner.email)).toBe(longest)
+  })
+
+  it("refuses a long user name that the server creates outside a sign-in", async () => {
+    const { internalAdapter } = await getAuth().$context
+    await expect(
+      internalAdapter.createUser(
+        { name: tooLong, email: signUpEmail, emailVerified: true },
+        { method: "admin" },
+      ),
+    ).rejects.toMatchObject({ status: "BAD_REQUEST" })
   })
 
   it("shortens a long name from a social provider", async () => {

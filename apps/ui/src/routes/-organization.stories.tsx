@@ -18,6 +18,7 @@ import {
 import { sideNavHandlers } from "@/mocks/workspace-handlers"
 import { workspaceIngestionHandlers } from "@/mocks/workspace-ingestion-handlers"
 
+import { INVITATION_EMAIL_LIMIT_MESSAGE } from "../../../../shared/invitation-email-limit.js"
 import type { StoryRouteParams } from "../../.storybook/decorators/with-story-route"
 import preview from "../../.storybook/preview"
 import {
@@ -289,8 +290,7 @@ export const InvitationEmailLimit = meta.story({
       http.post("*/.auth/api/v1/auth/organization/invite-member", () =>
         HttpResponse.json(
           {
-            message:
-              "Your organization has reached the limit of 50 invitation emails a day. Try again after midnight UTC.",
+            message: INVITATION_EMAIL_LIMIT_MESSAGE,
           },
           { status: 429 },
         ),
@@ -306,15 +306,11 @@ export const InvitationEmailLimit = meta.story({
     const dialog = within(await body.findByRole("dialog"))
     await userEvent.type(
       dialog.getByRole("textbox", { name: "Email" }),
-      "jordan.lee@example.com",
-    )
-    await userEvent.click(
-      dialog.getByRole("button", { name: "Send Invitation" }),
+      // Enter keeps the focus in the field, so the screenshot is stable.
+      "jordan.lee@example.com{Enter}",
     )
     await waitFor(() =>
-      expect(
-        body.getByText(/limit of 50 invitation emails a day/),
-      ).toBeVisible(),
+      expect(body.getByText(INVITATION_EMAIL_LIMIT_MESSAGE)).toBeVisible(),
     )
   },
 })
