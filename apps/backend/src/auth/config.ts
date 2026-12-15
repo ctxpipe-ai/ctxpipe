@@ -46,9 +46,16 @@ import {
   limitOrganizationsPerUser,
 } from "./early-access.js"
 import { githubOAuthUrls } from "./github-oauth-urls.js"
+import {
+  countAtSend,
+  countInvitationEmail,
+  countResentInvitation,
+  refuseOverLimit,
+} from "./invitation-email-limit.js"
 import { invitationEmailLink } from "./invitation-email-url.js"
 import { recordLastSignIn } from "./last-sign-in.js"
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-scopes.js"
+import { assertNameLength, newUserName } from "./name-limit.js"
 import { resolveOAuthGrantReference } from "./oauth-grants.js"
 import {
   getOAuthConsentOrganizationIds,
@@ -58,8 +65,8 @@ import {
   selectOAuthOrganizationBinding,
 } from "./oauth-organization.js"
 import {
+  finishNewApiKey,
   guardApiKeySession,
-  personalApiKeyOrganizationsHook,
 } from "./personal-api-key-organizations.js"
 import {
   clearUnverifiedSessionCookie,
@@ -178,6 +185,11 @@ export function createBetterAuth() {
     canSendEmail && !isPreviewDeployment(process.env)
   // The early-access gate of hosted production (src/auth/early-access.ts).
   const inviteKeys = earlyAccessKeys(env)
+  const gateNewUser = inviteKeys && earlyAccessUserCreateBefore(inviteKeys)
+  // Only a hosted deployment sets its name. Self-host has no limit.
+  const limitInvitationEmails = Boolean(
+    process.env.DEPLOYMENT_ENVIRONMENT?.trim(),
+  )
   if (!canSendEmail && !isPreviewDeployment(process.env)) {
     log.warn({
       step: "auth.email_verification",
@@ -199,10 +211,27 @@ export function createBetterAuth() {
       before: createAuthMiddleware(async (ctx) => {
         guardApiKeySession(ctx)
         await limitApiKeyHeader(ctx)
+        // Before Better Auth looks for the account, so that the answer is the
+        // same for an address that has one.
+        if (ctx.path === "/sign-up/email")
+          assertNameLength("user", ctx.body?.name)
         if (inviteKeys) await guardEmailSignUp(ctx, inviteKeys)
+        const organizationId =
+          limitInvitationEmails && (await countResentInvitation(ctx))
+        return organizationId
+          ? { context: { body: { ...ctx.body, organizationId } } }
+          : undefined
       }),
-      after: personalApiKeyOrganizationsHook,
+      after: createAuthMiddleware(async (ctx) => {
+        await refuseOverLimit()
+        await finishNewApiKey(ctx)
+      }),
     },
+    // This resend of the Better Auth dashboard extends an invitation before the
+    // daily limit can refuse it. An operator cancels and invites again there.
+    disabledPaths: limitInvitationEmails
+      ? ["/dash/organization/resend-invitation"]
+      : [],
     trustedOrigins: trustedOrigins.length > 0 ? trustedOrigins : undefined,
     database: drizzleAdapter(db, {
       provider: "pg",
@@ -243,10 +272,15 @@ export function createBetterAuth() {
       // (src/domain/crm-intake.ts) and gates new accounts.
       user: {
         create: {
-          before: inviteKeys
-            ? earlyAccessUserCreateBefore(inviteKeys)
-            : undefined,
+          before: async (user, context) => {
+            const name = newUserName(user.name, context?.path)
+            const gated = await gateNewUser?.(user, context)
+            return { data: { ...gated?.data, name } }
+          },
           after: crmIntakeRecords(process.env) ? recordSignupForCrm : undefined,
+        },
+        update: {
+          before: async (user) => assertNameLength("user", user.name),
         },
       },
     },
@@ -434,10 +468,16 @@ export function createBetterAuth() {
           // slug must not carry line breaks or other text (ADR-051 §5).
           async beforeCreateOrganization({ organization, user }) {
             assertOrganizationSlug(organization.slug)
+            assertNameLength("organization", organization.name)
             if (inviteKeys) await limitOrganizationsPerUser(user.id)
           },
           async beforeUpdateOrganization({ organization }) {
             assertOrganizationSlug(organization.slug)
+            assertNameLength("organization", organization.name)
+          },
+          async beforeCreateInvitation({ organization }) {
+            if (limitInvitationEmails)
+              await countInvitationEmail(organization.id)
           },
           async beforeDeleteOrganization({ organization }) {
             const { purgeOrgDataBeforeAuthDelete } =
@@ -446,6 +486,7 @@ export function createBetterAuth() {
           },
         },
         async sendInvitationEmail(data) {
+          if (limitInvitationEmails) await countAtSend(data.invitation)
           const inviteLink = invitationEmailLink(
             env.AUTH_BASE_URL,
             data.id,

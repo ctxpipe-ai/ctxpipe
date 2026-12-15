@@ -15,7 +15,6 @@ import { cn } from "@/lib/utils"
 
 import {
   EARLY_ACCESS_CONTACT_EMAIL,
-  EARLY_ACCESS_ORGANIZATION_LIMIT,
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
 } from "../../../../../shared/early-access.js"
 import { orgSlugError, orgSlugFromName } from "../onboarding/org-name"
@@ -53,19 +52,14 @@ export function SideNavOrganizationCreateDialog({
 
   const createOrg = useMutation({
     mutationFn: async (input: { name: string; slug: string }) => {
-      const organization = await authClient.organization.create({
-        ...input,
-        fetchOptions: { throw: true },
-      })
-      if (
-        !organization ||
-        typeof organization !== "object" ||
-        !("slug" in organization) ||
-        typeof organization.slug !== "string"
-      ) {
+      const result = await authClient.organization.create(input)
+      if (result.error) {
+        throw new Error(result.error.message ?? "Failed to create organization")
+      }
+      if (!result.data?.slug) {
         throw new Error("Failed to create organization")
       }
-      return organization as { id: string; slug: string; name: string }
+      return result.data
     },
     onSuccess: async (organization) => {
       await authClient.organization.setActive({
@@ -88,21 +82,6 @@ export function SideNavOrganizationCreateDialog({
         params: { orgSlug: organization.slug },
         replace: true,
       })
-    },
-    onError: (error) => {
-      // The early-access limit of hosted ctxpipe (CTX-1989). The thrown
-      // error's message is the HTTP status text; the code is in its body.
-      const code =
-        "error" in error
-          ? (error.error as { code?: string } | undefined)?.code
-          : undefined
-      setValidationError(
-        code === EARLY_ACCESS_ORGANIZATION_LIMIT
-          ? EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE
-          : error instanceof Error
-            ? error.message
-            : "Failed to create organization",
-      )
     },
   })
 

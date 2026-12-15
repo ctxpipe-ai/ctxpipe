@@ -224,8 +224,11 @@ export function organizationMembersHandler(count: MockState<number>) {
           createdAt: "2026-10-01T00:00:00.000Z",
           user: {
             id: index === 0 ? "user_storybook" : `user_story_${index}`,
-            name: "Storybook User",
-            email: `member${index}@story.example`,
+            name: index === 0 ? "Alex Morgan" : "Sam Rivera",
+            email:
+              index === 0
+                ? "alex.morgan@example.com"
+                : `sam.rivera${index}@example.com`,
             image: null,
           },
         })),
