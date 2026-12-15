@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import { banUser, revokeUserSessions, unbanUser } from "../../auth/ban.js"
+import { revokeInvite } from "../../auth/early-access.js"
 import { type AdminRequest, adminRequest } from "../../domain/admin-request.js"
 import {
   AdminRefusal,
@@ -207,6 +208,20 @@ export const adminDeleteUser = defineAdminWorkflow(
       userId,
       deletedOrganizationIds,
     }
+  },
+)
+
+/**
+ * Revoke an early-access invite that the CRM sent (CTX-2160): its link makes
+ * no account. The id is the "Invite id" of the CRM.
+ */
+export const adminRevokeInvite = defineAdminWorkflow(
+  "admin.revoke-invite",
+  // Lower case, as the CRM signs the id: the gate compares the text.
+  { inviteId: z.uuid().toLowerCase() },
+  async ({ inviteId }, run) => {
+    await run("revoke", () => revokeInvite(inviteId))
+    return { ok: true as const, inviteId }
   },
 )
 

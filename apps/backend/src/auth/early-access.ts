@@ -17,13 +17,14 @@ import { getSystemDb } from "../db/client.js"
 import { invitations, members, users } from "../db/schema/auth.js"
 import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
 import { crmIntakeRecords, recordWaitlistForCrm } from "../domain/crm-intake.js"
+import { AdminRefusal } from "../domain/organization-admin.js"
 import { generateObjectId } from "../lib/id.js"
 
 /*
  * The early-access gate of hosted ctxpipe (CTX-1989). The CRM of the ctxpipe
  * team signs each invite link with Ed25519; the app holds only the public
  * keys, in `EARLY_ACCESS_INVITE_PUBLIC_KEYS`. When that variable is set, a new
- * account needs a valid invite that no account used yet, a pending
+ * account needs a valid invite that no account used and no operator revoked, a pending
  * organization invitation for its email, or a staff address of the Google
  * Workspace of the ctxpipe team (CTX-2009). Each other sign-up is refused with
  * `EARLY_ACCESS_REQUIRED` and goes to the CRM as `app-waitlist`. Each user can
@@ -106,22 +107,44 @@ export function readInviteToken(
   return { ok: true, inviteId: claims.data.id }
 }
 
-async function inviteRedeemed(inviteId: string): Promise<boolean> {
+/** The row of an invite that an account used (`userId`) or an operator revoked (no `userId`). */
+async function inviteRedemption(
+  inviteId: string,
+): Promise<{ userId: string | null } | undefined> {
   const [row] = await getSystemDb()
-    .select({ inviteId: earlyAccessInviteRedemptions.inviteId })
+    .select({ userId: earlyAccessInviteRedemptions.userId })
     .from(earlyAccessInviteRedemptions)
     .where(eq(earlyAccessInviteRedemptions.inviteId, inviteId))
-  return row !== undefined
+  return row
 }
 
-/** The invite of a token that can still make an account: valid, not expired, not used. */
+/**
+ * Revokes an invite for the operator job `admin.revoke-invite`. Its row takes
+ * the place of a redemption, so no sign-up can use the invite after it. It
+ * refuses an invite that an account used. A second revoke changes nothing.
+ * The app does not know the invites that the CRM sent, so it cannot refuse an
+ * id that no invite has.
+ */
+export async function revokeInvite(inviteId: string): Promise<void> {
+  await getSystemDb()
+    .insert(earlyAccessInviteRedemptions)
+    .values({ inviteId })
+    .onConflictDoNothing()
+  const userId = (await inviteRedemption(inviteId))?.userId
+  if (userId)
+    throw new AdminRefusal(
+      `Invite ${inviteId} was already used: it made the account ${userId}`,
+    )
+}
+
+/** The invite of a token that can still make an account: valid, not expired, not used, not revoked. */
 async function usableInvite(
   token: string | null | undefined,
   keys: KeyObject[],
 ): Promise<string | undefined> {
   if (!token) return undefined
   const invite = readInviteToken(token, keys)
-  if (!invite.ok || (await inviteRedeemed(invite.inviteId))) return undefined
+  if (!invite.ok || (await inviteRedemption(invite.inviteId))) return undefined
   return invite.inviteId
 }
 
@@ -282,7 +305,8 @@ export async function limitOrganizationsPerUser(userId: string): Promise<void> {
 
 /**
  * The answer of the invite page's check, and the cookie that keeps a usable
- * token for the sign-up. An expired, used or invalid token gets no cookie.
+ * token for the sign-up. An expired, used, revoked or invalid token gets no
+ * cookie.
  */
 export async function checkInvitePage(
   token: string,
