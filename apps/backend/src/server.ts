@@ -8,6 +8,7 @@ import {
   refuseVercelSandboxRows,
   warnIfUnsandboxed,
 } from "./domain/workspaces/sandbox-provider.js"
+import { mcpQueryPlaces, startMcpQueryPlaces } from "./mcp/query-places.js"
 import { flushEvlog, log } from "./observability/logger.js"
 import { shutdownOtel } from "./observability/otel.js"
 import { scrubForModel } from "./retrieval/services/scrubForModel.js"
@@ -43,12 +44,15 @@ scrubForModel("").catch((error: unknown) => {
   })
   void flushEvlog().finally(() => process.exit(1))
 })
+startMcpQueryPlaces()
 let shuttingDown = false
 
 async function shutdownResources() {
   if (shuttingDown) return
   shuttingDown = true
-  await Promise.all([flushEvlog(), shutdownOtel()])
+  // The last MCP counts go with the telemetry, not before it: a database that
+  // does not answer must not hold the telemetry back.
+  await Promise.all([mcpQueryPlaces.write(), flushEvlog(), shutdownOtel()])
   await closeDb()
 }
 

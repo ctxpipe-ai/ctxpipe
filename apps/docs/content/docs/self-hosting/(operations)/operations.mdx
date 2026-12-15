@@ -89,6 +89,16 @@ of each owner of the organization. Only a deployment that sends its sign-ups to
 a CRM (hosted production with `CRM_INTAKE_URL`) writes these rows. In a
 self-hosted deployment, the view is empty.
 
+The view `console_read.mcp_query_places` (`hour`, `country`, `city`,
+`latitude`, `longitude`, `queries`) shows where the MCP queries come from, for
+the map of an operator console. It counts the successful calls of the tools
+that read Workspace content, for each hour and place. It holds no user, no
+organization, no address and no query text. The place comes from the same
+Cloudflare headers as above, and it is null when a request has none. A hosted
+MCP client calls from the servers of its provider, so its place is a data
+center of the provider. The rows stay for 35 days. Only hosted production
+writes them. In a self-hosted deployment, the view is empty.
+
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
 `BEFORE INSERT` triggers on `repository_checkouts`, `confluence_spaces`, and

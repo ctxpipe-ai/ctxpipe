@@ -4,8 +4,10 @@ import type {
   ToolAnnotations,
 } from "@modelcontextprotocol/sdk/types.js"
 import { trace } from "@opentelemetry/api"
+import { getContext } from "hono/context-storage"
 import { z } from "zod"
 
+import type { AppEnv } from "../../app/env.js"
 import { currentMcpActor } from "../../auth/context.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import type { CrmMilestone } from "../../db/schema/crm_intake_outbox.js"
@@ -16,6 +18,7 @@ import {
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger } from "../../observability/logger.js"
 import { runMcpToolCall, setMcpOrgSlugHash } from "../correlation.js"
+import { mcpQueryPlaces } from "../query-places.js"
 import { withInFlightLimit } from "./in-flight.js"
 import { McpToolError } from "./tool-errors.js"
 import { type CallOrg, onlyToolOrgSlug, requireToolOrg } from "./tool-org.js"
@@ -74,7 +77,8 @@ type McpReadToolDefinition<
    * True when the tool answers from the content of a Workspace: its
    * knowledge, or the code of the repositories that it links. The first
    * successful call of such a tool is the user's `first-mcp-query` for the
-   * CRM, the moment the user is Active (CTX-1991). A discovery or meta tool
+   * CRM, the moment the user is Active (CTX-1991), and each successful call
+   * counts at its place (`query-places.ts`). A discovery or meta tool
    * (`list_workspaces`, `list_files`) leaves it unset.
    */
   workspaceContent?: true
@@ -216,7 +220,10 @@ export function defineMcpReadTool<
         const context = { org } as ToolContext<Mode>
         return definition.run(input, context)
       })
-      if (definition.workspaceContent) recordMcpMilestone("first-mcp-query")
+      if (definition.workspaceContent) {
+        recordMcpMilestone("first-mcp-query")
+        mcpQueryPlaces.count(getContext<AppEnv>().req.raw.headers)
+      }
       const result = definition.describeResult?.(output)
       if (result)
         span?.setAttributes({
