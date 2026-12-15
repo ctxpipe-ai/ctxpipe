@@ -17,12 +17,8 @@ import { log } from "../observability/logger.js"
  * a user's place from an MCP call.
  */
 
-const WRITE_INTERVAL_MS = 60_000
 const HOUR_MS = 60 * 60_000
 const DAY_MS = 24 * HOUR_MS
-const KEEP_DAYS = 35
-/** The most places in memory. A query above it counts with no place. */
-const MAX_PLACES = 1_000
 
 type Row = typeof table.$inferInsert
 
@@ -51,7 +47,8 @@ export class McpQueryPlaces {
   }
 
   #add(row: Row): void {
-    const full = this.#counts.size >= MAX_PLACES && !this.#counts.has(key(row))
+    // A new place above the limit of 1,000 in memory counts as no place.
+    const full = this.#counts.size >= 1_000 && !this.#counts.has(key(row))
     const kept = full ? { hour: row.hour, queries: row.queries } : { ...row }
     const known = this.#counts.get(key(kept))
     if (known) known.queries += kept.queries
@@ -68,12 +65,12 @@ export class McpQueryPlaces {
     this.#counts = new Map()
     try {
       // The backend has no general scheduled job, so the first write of a task
-      // on each day deletes the old rows.
+      // on each day deletes the rows older than 35 days.
       const today = Math.floor(Date.now() / DAY_MS)
       if (this.#cleanedOn !== today) {
         await getSystemDb()
           .delete(table)
-          .where(lt(table.hour, new Date(Date.now() - KEEP_DAYS * DAY_MS)))
+          .where(lt(table.hour, new Date(Date.now() - 35 * DAY_MS)))
         this.#cleanedOn = today
       }
       await getSystemDb()
@@ -106,5 +103,5 @@ export const mcpQueryPlaces = new McpQueryPlaces()
 
 /** Writes the counts each minute. The timer does not keep the process alive. */
 export function startMcpQueryPlaces(): void {
-  setInterval(() => void mcpQueryPlaces.write(), WRITE_INTERVAL_MS).unref()
+  setInterval(() => void mcpQueryPlaces.write(), 60_000).unref()
 }
