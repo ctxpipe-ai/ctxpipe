@@ -1,32 +1,18 @@
 import { eq } from "drizzle-orm"
 import { initLogger } from "evlog"
-import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import { getSystemDb } from "../db/client.js"
-import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
 import { sessions } from "../db/schema/auth.js"
 import { userLastSignIn } from "../db/schema/user_last_sign_in.js"
+import { asOwner } from "../test/as-owner.js"
 import { getAuth } from "./config.js"
 import { recordLastSignIn } from "./last-sign-in.js"
 
 const PASSWORD = "integration-seed-password"
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const failing = `last_sign_in_fails_${suffix}`
-
-/** Run SQL as the table owner: the app role may not make a trigger. */
-async function asOwner(query: string) {
-  const owner = new pg.Client({
-    connectionString: ownerUrlForMigrate(process.env.DATABASE_URL ?? ""),
-  })
-  await owner.connect()
-  try {
-    await owner.query(query)
-  } finally {
-    await owner.end()
-  }
-}
 
 describe("the last sign-in place (Postgres)", () => {
   let seed: SeededOrg
