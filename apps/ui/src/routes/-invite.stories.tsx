@@ -3,6 +3,7 @@ import { delay, HttpResponse, http } from "msw"
 import { useState } from "react"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
+import { Button } from "@/components/ui/Button"
 import {
   organizationListEmptyHandler,
   sessionSignedOutHandler,
@@ -150,9 +151,9 @@ export const RevokedBetweenVisits = meta.story({
     const [client] = useState(() => new QueryClient())
     return (
       <QueryClientProvider client={client}>
-        <button type="button" onClick={() => setOpen(!open)}>
+        <Button onPress={() => setOpen(!open)}>
           {open ? "Leave" : "Come back"}
-        </button>
+        </Button>
         {open && <InvitePage token={token} />}
       </QueryClientProvider>
     )

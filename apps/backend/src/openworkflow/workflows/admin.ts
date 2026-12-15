@@ -221,7 +221,8 @@ export const adminRevokeInvite = defineAdminWorkflow(
   { inviteId: z.uuid().toLowerCase() },
   async ({ inviteId }, run) => {
     await run("revoke", async () => {
-      // Not which account: the console role cannot read that (ADR-074).
+      // The refusal does not name the account: the console role cannot read
+      // it (ADR-074).
       if (!(await revokeInvite(inviteId)))
         throw new AdminRefusal(`Invite ${inviteId} already made an account`)
     })
