@@ -40,8 +40,8 @@ export const INVITE_COOKIE = "ctxpipe_early_access_invite"
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/
 
-/** The signed claims of an invite. The CRM makes each id as a UUID (version 5, one per person). */
-const inviteClaims = z.object({ id: z.uuid().toLowerCase(), exp: z.number() })
+/** The signed claims of an invite. The CRM makes each id as a UUID (version 5, in lower case, a new one for each new invite). */
+const inviteClaims = z.object({ id: z.uuid(), exp: z.number() })
 
 /**
  * The public keys of `EARLY_ACCESS_INVITE_PUBLIC_KEYS`, or undefined when the

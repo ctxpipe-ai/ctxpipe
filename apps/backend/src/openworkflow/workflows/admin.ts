@@ -217,7 +217,7 @@ export const adminDeleteUser = defineAdminWorkflow(
  */
 export const adminRevokeInvite = defineAdminWorkflow(
   "admin.revoke-invite",
-  // Lower case, as the gate reads the id of a token.
+  // The CRM signs each id in lower case, and the gate compares the text.
   { inviteId: z.uuid().toLowerCase() },
   async ({ inviteId }, run) => {
     await run("revoke", async () => {
