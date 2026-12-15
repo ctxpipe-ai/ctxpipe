@@ -1,4 +1,8 @@
+import { createHash, generateKeyPairSync } from "node:crypto"
+
 import { eq, inArray } from "drizzle-orm"
+import { SignJWT } from "jose"
+import { HttpResponse, http } from "msw"
 import {
   afterAll,
   beforeAll,
@@ -11,6 +15,7 @@ import {
 
 import { INVITATION_EMAIL_LIMIT_MESSAGE } from "../../../../shared/invitation-email-limit.js"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
+import { useMswServer } from "../../test/msw.js"
 import { getSystemDb } from "../db/client.js"
 import {
   invitations,
@@ -29,8 +34,30 @@ import { getAuth, resetBetterAuthForTests } from "./config.js"
 const base = "http://localhost:3000"
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const orgIds: string[] = []
+const dashApiKey = `dash-${suffix}`
+const dashKeys = generateKeyPairSync("ed25519")
 let smtp: FakeSmtp
 let owner: SeededOrg
+let outsider: SeededOrg | undefined
+
+useMswServer(
+  http.get("https://dash.better-auth.com/api/auth/jwks", () =>
+    HttpResponse.json({
+      keys: [
+        {
+          ...dashKeys.publicKey.export({ format: "jwk" }),
+          alg: "EdDSA",
+          kid: "dash-test",
+        },
+      ],
+    }),
+  ),
+  // The events that the dashboard plugin sends.
+  http.post(
+    "https://dash.better-auth.com/*",
+    () => new HttpResponse(null, { status: 204 }),
+  ),
+)
 
 function post(
   path: string,
@@ -121,6 +148,12 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
       await getSystemDb()
         .delete(organizations)
         .where(inArray(organizations.id, orgIds))
+    if (outsider) {
+      await getSystemDb()
+        .delete(organizations)
+        .where(eq(organizations.id, outsider.orgId))
+      await getSystemDb().delete(users).where(eq(users.id, outsider.userId))
+    }
     if (owner) await cleanupSeededOrg(owner)
     vi.unstubAllEnvs()
     resetBetterAuthForTests()
@@ -189,17 +222,61 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     await expectRefused(response)
   })
 
-  it("refuses a resend that does not name its organization", async () => {
+  it("counts a resend to the active organization of the session", async () => {
     const org = await newOrg()
-    await sendUpTo(org, 49, "unnamed@example.com")
+    await sendUpTo(org, 50, "active@example.com")
     // The new organization is the active one of the session.
-    const response = await post("/organization/invite-member", {
-      email: "unnamed@example.com",
-      role: "member",
-      resend: true,
-    })
-    expect(response.status).toBe(400)
+    await expectRefused(
+      await post("/organization/invite-member", {
+        email: "active@example.com",
+        role: "member",
+        resend: true,
+      }),
+    )
     expect(smtp.mails).toHaveLength(1)
+  })
+
+  it("counts a resend from the Better Auth dashboard, which has no early count", async () => {
+    const org = await newOrg()
+    await sendUpTo(org, 49, "dash@example.com")
+    const [invitation] = await getSystemDb()
+      .select({ id: invitations.id })
+      .from(invitations)
+      .where(eq(invitations.organizationId, org))
+    vi.stubEnv("BETTER_AUTH_API_KEY", dashApiKey)
+    resetBetterAuthForTests()
+    const resend = async () => {
+      const token = await new SignJWT({
+        apiKeyHash: createHash("sha256").update(dashApiKey).digest("hex"),
+        organizationId: org,
+        invitationId: invitation?.id,
+      })
+        .setProtectedHeader({ alg: "EdDSA", kid: "dash-test" })
+        .setIssuedAt()
+        .setExpirationTime("1m")
+        .sign(dashKeys.privateKey)
+      return getAuth().handler(
+        new Request(
+          `${base}/.auth/api/v1/auth/dash/organization/resend-invitation`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ invitationId: invitation?.id }),
+          },
+        ),
+      )
+    }
+    try {
+      expect((await resend()).status).toBe(200)
+      expect(smtp.mails).toHaveLength(2)
+      await expectRefused(await resend())
+      expect(smtp.mails).toHaveLength(2)
+    } finally {
+      vi.stubEnv("BETTER_AUTH_API_KEY", "")
+    }
   })
 
   it("counts one email for a resend without an open invitation", async () => {
@@ -216,13 +293,9 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     useDeployment("pr-1")
     vi.stubEnv("SMTP_CONNECTION_URL", "")
     resetBetterAuthForTests()
-    const outsider = await seedOrg()
+    outsider = await seedOrg()
     const refused = await invite(org, "x@example.com", true, outsider.cookie)
     expect(refused.status).toBe(401)
-    await getSystemDb()
-      .delete(organizations)
-      .where(eq(organizations.id, outsider.orgId))
-    await getSystemDb().delete(users).where(eq(users.id, outsider.userId))
     vi.stubEnv("SMTP_CONNECTION_URL", `smtp://127.0.0.1:${smtp.port}`)
     useDeployment("production")
     expect((await invite(org, "last@example.com")).status).toBe(200)

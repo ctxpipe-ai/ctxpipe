@@ -17,22 +17,38 @@ import { getAuth } from "./config.js"
  * the count is of emails and not of `invitations` rows. Self-host has no
  * limit.
  *
- * A new invitation counts in `beforeCreateInvitation`, after all checks of
- * Better Auth. Better Auth has no such hook for a resend: it extends the
- * invitation and sends the email. Thus a resend counts in the before hook of
- * the endpoint, and a refused resend changes nothing.
+ * `sendInvitationEmail` holds the limit for every path: an email that nothing
+ * counted before counts there, or it does not go out. Better Auth ignores an
+ * error of that function, so the after hook gives the refusal to the client.
+ *
+ * Better Auth makes or extends the invitation before it sends. So that a
+ * refusal changes nothing, the count comes earlier where a hook exists: in
+ * `beforeCreateInvitation` for a new invitation, and in the before hook of the
+ * endpoint for a resend.
  */
 
-/** True when the before hook counted the email of this request. */
-const countedAsResend = defineRequestState(() => false)
+/** The organization whose email this request counted. */
+const countedFor = defineRequestState<string | undefined>(() => undefined)
+/** True when this request was over the limit. */
+const overLimit = defineRequestState(() => false)
+
+function refusal(): APIError {
+  return new APIError("TOO_MANY_REQUESTS", {
+    message: INVITATION_EMAIL_LIMIT_MESSAGE,
+  })
+}
 
 /**
- * Counts one email of the organization in the current UTC day, or refuses the
- * request when the day is full. One upsert counts and checks, so concurrent
+ * Counts the email of this request in the current UTC day of the organization,
+ * or refuses the request when the day is full. A second call in the request for
+ * the same organization counts nothing. One upsert counts and checks, so concurrent
  * requests of all backend tasks cannot go above the limit. The day only moves
  * forward: a task with a late clock counts in the newer day.
  */
-async function countInvitationEmail(organizationId: string): Promise<void> {
+export async function countInvitationEmail(
+  organizationId: string,
+): Promise<void> {
+  if ((await countedFor.get()) === organizationId) return
   const t = invitationEmailDays
   const newDay = sql`${t.day} < excluded.day`
   const [counted] = await getSystemDb()
@@ -51,23 +67,22 @@ async function countInvitationEmail(organizationId: string): Promise<void> {
       setWhere: sql`${newDay} OR ${t.emailCount} < ${INVITATION_EMAILS_PER_DAY}`,
     })
     .returning({ organizationId: t.organizationId })
-  if (counted) return
+  if (counted) {
+    await countedFor.set(organizationId)
+    return
+  }
+  await overLimit.set(true)
   log.warn({
     step: "auth.invitation_email_limit",
     message: "An organization is at its daily limit of invitation emails",
     organizationId,
   })
-  throw new APIError("TOO_MANY_REQUESTS", {
-    message: INVITATION_EMAIL_LIMIT_MESSAGE,
-  })
+  throw refusal()
 }
 
-/** `beforeCreateInvitation`: counts the email of a new invitation. */
-export async function countNewInvitation(
-  organizationId: string,
-): Promise<void> {
-  if (await countedAsResend.get()) return
-  await countInvitationEmail(organizationId)
+/** The after hook: gives the refusal of an email that the send did not count. */
+export async function refuseOverLimit(): Promise<void> {
+  if (await overLimit.get()) throw refusal()
 }
 
 /**
@@ -82,18 +97,17 @@ export async function countResentInvitation(ctx: {
   headers?: Headers
 }): Promise<void> {
   if (ctx.path !== "/organization/invite-member" || !ctx.body?.resend) return
-  const { organizationId } = ctx.body
-  // Better Auth then uses the active organization of the session. It reads the
-  // session again, and the organization can be another one by then.
-  if (!organizationId)
-    throw new APIError("BAD_REQUEST", {
-      message: "A resend of an invitation needs the organizationId.",
-    })
-  const { success } = await getAuth().api.hasPermission({
-    headers: ctx.headers ?? new Headers(),
+  const headers = ctx.headers ?? new Headers()
+  // `config.ts` imports this module, so `getAuth` runs only in a request.
+  const auth = getAuth()
+  const organizationId =
+    ctx.body.organizationId ||
+    (await auth.api.getSession({ headers }))?.session.activeOrganizationId
+  // Better Auth refuses a request without an organization itself.
+  if (!organizationId) return
+  const { success } = await auth.api.hasPermission({
+    headers,
     body: { organizationId, permissions: { invitation: ["create"] } },
   })
-  if (!success) return
-  await countInvitationEmail(organizationId)
-  await countedAsResend.set(true)
+  if (success) await countInvitationEmail(organizationId)
 }

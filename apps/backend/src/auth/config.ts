@@ -47,8 +47,9 @@ import {
 } from "./early-access.js"
 import { githubOAuthUrls } from "./github-oauth-urls.js"
 import {
-  countNewInvitation,
+  countInvitationEmail,
   countResentInvitation,
+  refuseOverLimit,
 } from "./invitation-email-limit.js"
 import { invitationEmailLink } from "./invitation-email-url.js"
 import { recordLastSignIn } from "./last-sign-in.js"
@@ -64,7 +65,7 @@ import {
 } from "./oauth-organization.js"
 import {
   guardApiKeySession,
-  personalApiKeyOrganizationsHook,
+  finishNewApiKey,
 } from "./personal-api-key-organizations.js"
 import {
   clearUnverifiedSessionCookie,
@@ -216,7 +217,10 @@ export function createBetterAuth() {
         if (inviteKeys) await guardEmailSignUp(ctx, inviteKeys)
         if (limitInvitationEmails) await countResentInvitation(ctx)
       }),
-      after: personalApiKeyOrganizationsHook,
+      after: createAuthMiddleware(async (ctx) => {
+        await refuseOverLimit()
+        await finishNewApiKey(ctx)
+      }),
     },
     trustedOrigins: trustedOrigins.length > 0 ? trustedOrigins : undefined,
     database: drizzleAdapter(db, {
@@ -462,7 +466,8 @@ export function createBetterAuth() {
             assertNameLength("organization", organization.name)
           },
           async beforeCreateInvitation({ organization }) {
-            if (limitInvitationEmails) await countNewInvitation(organization.id)
+            if (limitInvitationEmails)
+              await countInvitationEmail(organization.id)
           },
           async beforeDeleteOrganization({ organization }) {
             const { purgeOrgDataBeforeAuthDelete } =
@@ -471,6 +476,8 @@ export function createBetterAuth() {
           },
         },
         async sendInvitationEmail(data) {
+          if (limitInvitationEmails)
+            await countInvitationEmail(data.organization.id)
           const inviteLink = invitationEmailLink(
             env.AUTH_BASE_URL,
             data.id,
