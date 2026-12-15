@@ -15,7 +15,6 @@ import { cn } from "@/lib/utils"
 
 import {
   EARLY_ACCESS_CONTACT_EMAIL,
-  EARLY_ACCESS_ORGANIZATION_LIMIT,
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
 } from "../../../../../shared/early-access.js"
 import { orgSlugError, orgSlugFromName } from "../onboarding/org-name"
@@ -90,19 +89,13 @@ export function SideNavOrganizationCreateDialog({
       })
     },
     onError: (error) => {
-      // The early-access limit of hosted ctxpipe (CTX-1989). The thrown
-      // error's message is the HTTP status text; the code is in its body.
-      const code =
+      // The thrown error's message is the HTTP status text; the message for
+      // the user is in its body.
+      const body =
         "error" in error
-          ? (error.error as { code?: string } | undefined)?.code
+          ? (error.error as { message?: string } | undefined)
           : undefined
-      setValidationError(
-        code === EARLY_ACCESS_ORGANIZATION_LIMIT
-          ? EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE
-          : error instanceof Error
-            ? error.message
-            : "Failed to create organization",
-      )
+      setValidationError(body?.message ?? error.message)
     },
   })
 

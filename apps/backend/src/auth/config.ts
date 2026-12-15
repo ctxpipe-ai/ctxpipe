@@ -21,7 +21,10 @@ import {
 } from "better-auth/plugins/organization/access"
 import { eq } from "drizzle-orm"
 
-import { isPreviewDeployment } from "../../../../shared/deployment-environment.js"
+import {
+  deploymentEnvironment,
+  isPreviewDeployment,
+} from "../../../../shared/deployment-environment.js"
 import { parseEnv } from "../config/env.js"
 import { type Db, initDb } from "../db/client.js"
 import { schema } from "../db/schema.js"
@@ -46,9 +49,15 @@ import {
   limitOrganizationsPerUser,
 } from "./early-access.js"
 import { githubOAuthUrls } from "./github-oauth-urls.js"
+import {
+  countNewInvitation,
+  invitationEmailAllowed,
+  refuseResendOverLimit,
+} from "./invitation-email-limit.js"
 import { invitationEmailLink } from "./invitation-email-url.js"
 import { recordLastSignIn } from "./last-sign-in.js"
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-scopes.js"
+import { assertNameLength, shortenName } from "./name-limit.js"
 import { resolveOAuthGrantReference } from "./oauth-grants.js"
 import {
   getOAuthConsentOrganizationIds,
@@ -178,6 +187,9 @@ export function createBetterAuth() {
     canSendEmail && !isPreviewDeployment(process.env)
   // The early-access gate of hosted production (src/auth/early-access.ts).
   const inviteKeys = earlyAccessKeys(env)
+  const gateNewUser = inviteKeys && earlyAccessUserCreateBefore(inviteKeys)
+  // Only a hosted deployment has a name.
+  const limitInvitationEmails = deploymentEnvironment(process.env) !== undefined
   if (!canSendEmail && !isPreviewDeployment(process.env)) {
     log.warn({
       step: "auth.email_verification",
@@ -199,9 +211,16 @@ export function createBetterAuth() {
       before: createAuthMiddleware(async (ctx) => {
         guardApiKeySession(ctx)
         await limitApiKeyHeader(ctx)
+        // Before Better Auth looks for the account, so that the answer is the
+        // same for an address that has one.
+        if (ctx.path === "/sign-up/email")
+          assertNameLength("user", ctx.body?.name)
         if (inviteKeys) await guardEmailSignUp(ctx, inviteKeys)
       }),
-      after: personalApiKeyOrganizationsHook,
+      after: createAuthMiddleware(async (ctx) => {
+        await refuseResendOverLimit()
+        await personalApiKeyOrganizationsHook(ctx)
+      }),
     },
     trustedOrigins: trustedOrigins.length > 0 ? trustedOrigins : undefined,
     database: drizzleAdapter(db, {
@@ -243,10 +262,14 @@ export function createBetterAuth() {
       // (src/domain/crm-intake.ts) and gates new accounts.
       user: {
         create: {
-          before: inviteKeys
-            ? earlyAccessUserCreateBefore(inviteKeys)
-            : undefined,
+          before: async (user, context) => {
+            const gated = await gateNewUser?.(user, context)
+            return { data: { ...gated?.data, name: shortenName(user.name) } }
+          },
           after: crmIntakeRecords(process.env) ? recordSignupForCrm : undefined,
+        },
+        update: {
+          before: async (user) => assertNameLength("user", user.name),
         },
       },
     },
@@ -414,10 +437,15 @@ export function createBetterAuth() {
           // slug must not carry line breaks or other text (ADR-051 §5).
           async beforeCreateOrganization({ organization, user }) {
             assertOrganizationSlug(organization.slug)
+            assertNameLength("organization", organization.name)
             if (inviteKeys) await limitOrganizationsPerUser(user.id)
           },
           async beforeUpdateOrganization({ organization }) {
             assertOrganizationSlug(organization.slug)
+            assertNameLength("organization", organization.name)
+          },
+          async beforeCreateInvitation({ organization }) {
+            if (limitInvitationEmails) await countNewInvitation(organization.id)
           },
           async beforeDeleteOrganization({ organization }) {
             const { purgeOrgDataBeforeAuthDelete } =
@@ -426,6 +454,11 @@ export function createBetterAuth() {
           },
         },
         async sendInvitationEmail(data) {
+          if (
+            limitInvitationEmails &&
+            !(await invitationEmailAllowed(data.organization.id))
+          )
+            return
           const inviteLink = invitationEmailLink(
             env.AUTH_BASE_URL,
             data.id,
