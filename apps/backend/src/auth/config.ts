@@ -4,7 +4,7 @@ import { oauthProvider } from "@better-auth/oauth-provider"
 import { passkey } from "@better-auth/passkey"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
-import { APIError, createAuthMiddleware } from "better-auth/api"
+import { APIError, createAuthMiddleware, getOAuthState } from "better-auth/api"
 import {
   bearer,
   deviceAuthorization,
@@ -371,7 +371,8 @@ export function createBetterAuth() {
     },
     account: {
       accountLinking: {
-        trustedProviders: ["atlassian", "github", "google", "microsoft"],
+        // No `trustedProviders`: a social sign-in links to the user with the same
+        // email only when the provider says that the email is verified.
         allowDifferentEmails: true,
       },
     },
@@ -399,6 +400,18 @@ export function createBetterAuth() {
           ? {
               clientId: env.MICROSOFT_CLIENT_ID,
               clientSecret: env.MICROSOFT_CLIENT_SECRET,
+              // Microsoft issues these two optional claims. It does not issue
+              // `email_verified`, and a tenant can add a claim with that name.
+              // The link that a signed-in user starts needs no verified email.
+              mapProfileToUser: async (profile) => ({
+                emailVerified:
+                  Boolean((await getOAuthState())?.link) ||
+                  (profile.email !== undefined &&
+                    [
+                      ...(profile.verified_primary_email ?? []),
+                      ...(profile.verified_secondary_email ?? []),
+                    ].includes(profile.email)),
+              }),
             }
           : undefined,
       atlassian:
@@ -413,6 +426,13 @@ export function createBetterAuth() {
                 "read:me",
                 "read:account",
               ],
+              // Better Auth reports each Atlassian email as not verified, and
+              // Atlassian does not document this field.
+              mapProfileToUser: (profile) => ({
+                emailVerified:
+                  "email_verified" in profile &&
+                  profile.email_verified === true,
+              }),
             }
           : undefined,
     },
