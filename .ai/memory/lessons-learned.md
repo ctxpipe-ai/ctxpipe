@@ -558,11 +558,11 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Date:** 2026-10-18
 - **Source:** CTO decision for the PR preview secrets work; `workbench-main`: CTO decision of 2026-11-23 for CTX-1540
 
-### Linear has five statuses; "Waiting for human" needs a named action
-- **Rule:** Team CTX uses five statuses. `Backlog` holds ideas that are not ready and need more exploration by humans and agents. `Todo` is ready for an agent. `In Progress` means an agent works on it now, review agents included. `Waiting for human` means blocked until a human answers a question or does an action. `Done` is complete. This replaces the old `In Review` status. An agent moves a ticket to `Waiting for human` only with a comment that names the human action and who does it (the CTO, or the teammate who retests). A ticket that no agent works on and that waits for an event goes to `Todo`, with a comment that says when to pick it up.
+### Linear has five statuses; "Waiting for human" means that a person must act, with a "Needs:" line
+- **Rule:** Team CTX uses five statuses: `Backlog`, `Todo`, `In Progress`, `Waiting for human` and `Done`. An agent moves a ticket to `Waiting for human` only when a person must act before the work can continue, with a last comment that starts with the line `Needs: <the action>` and a link. `.ai/agents/issue-tracker.md` (Status) says when to use each status. A ticket with no agent and no open PR that waits for an event outside the work (for example a date) goes to `Todo`, with a comment that says when to pick it up.
 - **Category:** workflow
 - **Date:** 2026-10-18
-- **Source:** CTO decision that changed the Linear workflow
+- **Source:** CTO decision that changed the Linear workflow; the `Needs:` line and `Backlog` for a blocked ticket: CTO, 2026-12-10 (CTX-2055)
 
 ### Product descriptions follow the marketing positioning
 - **Rule:** Public text that describes the product (the README, docs introductions, launch text) uses the positioning of the marketing site. The source is `lib/positioning.ts` in the marketing site repository: the category, the problem, the steps, and the shipped and coming lists. Do not describe a coming item as shipped (for example, agents that record what they learn). Keep US English in this repository, although the marketing copy uses Australian English.
@@ -722,7 +722,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Source:** CTO, flow review of 2026-12-09: merged work stayed In Progress in Linear (CTX-2043)
 
 ### After a code owner approves, merge main into the branch only for a conflict or a red gate, and request the review again when a push dismisses it
-- **Rule:** For a PR that needs a code owner's approval (`.github/CODEOWNERS`): after the approval, merge `main` into the branch only for a real conflict or a red gate. When a push dismisses the approval, request the review again in the same step and say so on the issue. When the gate is green and only the approval is missing, move the issue to `Waiting for human` with one line: what to approve, who approves it (a code owner), and the link.
+- **Rule:** For a PR that needs a code owner's approval (`.github/CODEOWNERS`): after the approval, merge `main` into the branch only for a real conflict or a red gate. When a push dismisses the approval, request the review again in the same step and say so on the issue. When the gate is green and only the approval is missing, move the issue to `Waiting for human` with a comment that starts with the line `Needs: approve <repo> #<PR>` and the link.
 - **Category:** workflow
 - **Date:** 2026-12-09
 - **Source:** CTO, flow review of 2026-12-09: a PR's approval was dismissed by merges of `main` and it waited 2.5 days (CTX-2043)

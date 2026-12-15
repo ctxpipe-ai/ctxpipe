@@ -19,5 +19,5 @@ The workflow statuses are the main signal (see [issue-tracker.md](issue-tracker.
 The `Agent` labels add detail and do not replace a status:
 
 - `ready-for-agent` matches status `Todo`. Use the status. Add the label only for an issue that comes from triage.
-- `ready-for-human` and `needs-info` match status `Waiting for human`. Name the human action in a comment.
+- `ready-for-human` and `needs-info` match status `Waiting for human`. The last comment starts with a `Needs:` line ([issue-tracker.md](issue-tracker.md)).
 - `Needs decision` is an extra label for a ticket that waits for the owner's answer. The ticket is in `Waiting for human` when work has started, or in `Backlog` when it has not.
