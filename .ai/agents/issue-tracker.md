@@ -10,12 +10,12 @@ Issues, plans, and specs (you may know a spec as a PRD) for this repo live in Li
 - **Dependencies** are Linear relations (`blockedBy`, `blocks`, `relatedTo`), not text.
 - **No duplicates.** Before you create an issue, search Linear by title words and by the CTX ids that the work names (include archived issues).
 - **Status.** Use the workflow states below. Closed states `Canceled` and `Duplicate` also exist.
-  - `Backlog`: an idea that is not ready to work on. Humans and agents explore it together first.
+  - `Backlog`: an idea that is not ready to work on. Humans and agents explore it together first. Work that only waits for another issue is also here, blocked by that issue (`blockedBy`).
   - `Todo`: ready for an agent to pick up.
-  - `In Progress`: an agent works on it now. Review agents count as work.
-  - `Waiting for human`: blocked. The ticket cannot continue until a human answers a question or does an action. (This state was named `In Review` before 2026-10-18.)
+  - `In Progress`: an agent works on it now. Review agents count as work. A ticket with an open PR that asks nothing of a person stays here.
+  - `Waiting for human`: blocked. A person must act before the work can go on: a decision, an approval, a login, a check. (This state was named `In Review` before 2026-10-18.)
   - `Done`: complete. All work is landed and nothing is open.
-- **Waiting for human.** Before you move a ticket to this state, write a comment that names the human action and who does it (for example the CTO, or the teammate who retests). A ticket that is merged into a long-lived feature branch, and that still waits for a preview or human check, stays here until that branch merges. When the human acts, a ticket with more agent work goes back to `Todo`.
+- **Waiting for human.** Before you move a ticket to this state, write a comment that starts with the line `Needs: <the action>`, with a link, for example `Needs: approve ctxpipe #123`. It stays the last comment while the ticket waits. The state names no person. A ticket that is merged into a long-lived feature branch, and that still waits for a preview or human check, stays here until that branch merges. When the human acts, a ticket with more agent work goes back to `Todo`.
 - **State of a new issue.** Set the state when you create an issue: `Todo` when it is part of the current goal (for example a follow-up that you found in the work), `Triage` when it is not. Never leave it in the default `Backlog`. A new issue in the Factory project at `Todo` starts an agent of its own (a `linear-ctx-<n>` agent), so check for it before you start a builder.
 - **Archived issues.** An archived issue does not show in `list_issues` without `includeArchived: true`, and `save_issue` cannot add a relation to it. Link it in text, or restore it first.
 - **Triage roles** are the `Agent` labels and the `Triage` state (see [triage-labels.md](triage-labels.md)).
