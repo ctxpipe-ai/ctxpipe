@@ -46,6 +46,7 @@ import { ecsTaskId } from "./ecsTask.js"
 import { EvlogSpanExporter } from "./evlog-span-exporter.js"
 import { exportFailureReport } from "./exportFailures.js"
 import { FlushOnDemandMetricReader } from "./flushOnDemandMetricReader.js"
+import { ModelCostSpanProcessor } from "./model-cost-spans.js"
 import { scrubExportedSpan } from "./scrubDbError.js"
 import { redactSecretPath } from "./secretPath.js"
 
@@ -192,7 +193,11 @@ export function initOtel(env: Env): void {
     sdk = new NodeSDK({
       resource: backendResource(),
       resourceDetectors: [processDetector, hostDetector],
-      spanProcessors: [new AttributionUrlSpanProcessor(), evlogProcessor],
+      spanProcessors: [
+        new AttributionUrlSpanProcessor(),
+        new ModelCostSpanProcessor(),
+        evlogProcessor,
+      ],
     })
     sdk.start()
     started = true
@@ -218,6 +223,7 @@ export function initOtel(env: Env): void {
     resourceDetectors: [processDetector, hostDetector],
     spanProcessors: [
       new AttributionUrlSpanProcessor(),
+      new ModelCostSpanProcessor(),
       evlogProcessor,
       spanProcessor,
     ],

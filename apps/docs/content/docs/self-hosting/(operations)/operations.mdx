@@ -89,6 +89,18 @@ of each owner of the organization. Only a deployment that sends its sign-ups to
 a CRM (hosted production with `CRM_INTAKE_URL`) writes these rows. In a
 self-hosted deployment, the view is empty.
 
+The view `console_read.organization_model_costs` (`organization_id`, `hour`,
+`stage`, `cost_usd`) shows the model cost of each organization in USD, for each
+hour and stage. The stages are `ingestion`, `embeddings`, `vision` and `chat`;
+each other kind of model call has the name of its trace span. The backend and
+the worker add up the cost of their model calls in memory, and write it to the
+table `organization_model_costs` each minute and when they stop. A failed
+write does not stop or delay a model call, and the next write tries again. A
+process that crashes loses the costs of its last minute. The costs are the ones
+that the model gateway reports; a gateway that reports no cost gives no row,
+except for ingestion, where ctxpipe then estimates the cost from the tokens.
+When you delete an organization, Postgres deletes its rows too.
+
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
 `BEFORE INSERT` triggers on `repository_checkouts`, `confluence_spaces`, and

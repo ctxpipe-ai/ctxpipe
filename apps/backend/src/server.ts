@@ -5,6 +5,10 @@ import { createApp } from "./app/app.js"
 import { parseEnv } from "./config/env.js"
 import { closeDb } from "./db/client.js"
 import {
+  startModelCostWriter,
+  writeModelCosts,
+} from "./domain/model-cost-writer.js"
+import {
   refuseVercelSandboxRows,
   warnIfUnsandboxed,
 } from "./domain/workspaces/sandbox-provider.js"
@@ -43,12 +47,13 @@ scrubForModel("").catch((error: unknown) => {
   })
   void flushEvlog().finally(() => process.exit(1))
 })
+startModelCostWriter()
 let shuttingDown = false
 
 async function shutdownResources() {
   if (shuttingDown) return
   shuttingDown = true
-  await Promise.all([flushEvlog(), shutdownOtel()])
+  await Promise.all([flushEvlog(), shutdownOtel(), writeModelCosts()])
   await closeDb()
 }
 

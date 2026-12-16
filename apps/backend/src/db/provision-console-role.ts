@@ -27,6 +27,8 @@ const READ_VIEWS: Record<string, string> = {
   // unique index keeps one row for each user and milestone. Each milestone
   // row has `occurred_at`: only a sign-up row of an earlier release has none.
   milestones: `SELECT user_id, source AS milestone, occurred_at FROM public.crm_intake_outbox WHERE source IN (${CRM_MILESTONES.map((m) => `'${m}'`).join(", ")})`,
+  // USD for each organization, hour and stage (CTX-2153). It holds no user.
+  organization_model_costs: `SELECT org_id AS organization_id, hour, stage, cost_usd FROM public.organization_model_costs`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */
