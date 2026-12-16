@@ -408,3 +408,20 @@ describe("workspace chat otel turn summary", () => {
       expect(span.attributes["ctxpipe.gen_ai.summary"], span.name).toBe(true)
   })
 })
+
+it.each([
+  { reasoningEffort: "low", recorded: "low" },
+  { reasoningEffort: "private text", recorded: undefined },
+])(
+  "records only a known reasoning effort ($reasoningEffort)",
+  ({ reasoningEffort, recorded }) => {
+    beginWorkspaceChatProxyGeneration("run_elsewhere", {
+      reasoningEffort,
+    }).end()
+    expect(
+      exporter.getFinishedSpans().at(-1)?.attributes[
+        "gen_ai.request.reasoning_effort"
+      ],
+    ).toBe(recorded)
+  },
+)

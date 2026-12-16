@@ -14,6 +14,7 @@ import {
 } from "../../observability/attribution.js"
 import { llmContent } from "../../observability/llm-spans.js"
 import { log } from "../../observability/logger.js"
+import { isReasoningEffort } from "../../retrieval/services/modelParams.js"
 import type { WorkspaceChatCompletionUsage } from "./workspace-chat-model-proxy.js"
 
 type WorkspaceChatGenerationRecord = {
@@ -229,7 +230,8 @@ export function beginWorkspaceChatProxyGeneration(
     "workspace_chat.turn_id": turnId,
     ...(request?.model ? { "gen_ai.request.model": request.model } : {}),
     // The effort sent upstream: traces then show why an answer reasons long.
-    ...(typeof request?.reasoningEffort === "string"
+    // A sandbox can send any text here, so only a known effort is recorded.
+    ...(isReasoningEffort(request?.reasoningEffort)
       ? {
           "gen_ai.request.reasoning_effort": request.reasoningEffort,
         }
