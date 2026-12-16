@@ -7,8 +7,11 @@
  */
 
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
+import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import type { AppEnv } from "../../app/env.js"
+import { observeWorkspaceChatCompletionStream } from "../../domain/workspaces/workspace-chat-model-proxy.js"
+import { usageAttributes } from "../../domain/workspaces/workspace-chat-otel.js"
 import { convertFileParts } from "../../retrieval/services/convertFileParts.js"
 import { modelSpecBase } from "../../retrieval/services/parseModelSpec.js"
 import {
@@ -204,6 +207,7 @@ export const openaiRoutes = new OpenAPIHono<AppEnv>()
     const body = (await scrubForModel(converted.body)) as {
       model?: unknown
       stream?: unknown
+      stream_options?: Record<string, unknown>
       messages?: unknown[]
       temperature?: number
     }
@@ -213,7 +217,18 @@ export const openaiRoutes = new OpenAPIHono<AppEnv>()
         handleBedrockChatCompletion(env, body, c.req.raw.signal),
       )
     }
-    return forwardToUpstream(c, "/v1/chat/completions", body)
+    return forwardToUpstream(
+      c,
+      "/v1/chat/completions",
+      // A streamed answer then ends with a `usage` chunk, which has the cost.
+      body.stream === true
+        ? {
+            ...body,
+            stream_options: { ...body.stream_options, include_usage: true },
+          }
+        : body,
+      observedModelCall("openai.chat", "chat", body.model),
+    )
   })
   .openapi(embeddingsRoute, async (c) => {
     const auth = ensureAuth(c)
@@ -269,8 +284,45 @@ export const openaiRoutes = new OpenAPIHono<AppEnv>()
     if (env.MODEL_PROVIDER === "bedrock") {
       return handleNativeBedrockResponse(c, handleBedrockEmbedding(env, body))
     }
-    return forwardToUpstream(c, "/v1/embeddings", body)
+    return forwardToUpstream(
+      c,
+      "/v1/embeddings",
+      body,
+      observedModelCall("openai.embeddings", "embeddings", body.model),
+    )
   })
+
+/**
+ * The span of one model call of these routes, with its usage and cost, for
+ * the traces and the model cost of the organization (CTX-2153). It holds no
+ * prompt and no answer.
+ */
+function observedModelCall(
+  name: string,
+  operation: "chat" | "embeddings",
+  model: unknown,
+) {
+  const span = trace.getTracer("ctxpipe-llm").startSpan(name, {
+    kind: SpanKind.CLIENT,
+    attributes: {
+      "gen_ai.operation.name": operation,
+      ...(typeof model === "string" ? { "gen_ai.request.model": model } : {}),
+    },
+  })
+  const observer = observeWorkspaceChatCompletionStream()
+  return {
+    observe: (chunk: Uint8Array) => observer.push(chunk),
+    onObservedComplete: (status: number) => {
+      observer.end()
+      span.setAttributes({
+        "http.response.status_code": status,
+        ...usageAttributes(observer.usage ?? undefined),
+      })
+      if (status >= 400) span.setStatus({ code: SpanStatusCode.ERROR })
+      span.end()
+    },
+  }
+}
 
 function ensureAuth(
   c: Parameters<Parameters<OpenAPIHono<AppEnv>["openapi"]>[1]>[0],

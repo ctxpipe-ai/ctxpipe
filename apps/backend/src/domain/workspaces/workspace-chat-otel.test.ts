@@ -142,6 +142,31 @@ describe("workspace chat turn trace", () => {
 })
 
 describe("workspace chat otel turn summary", () => {
+  it("keeps the cost of a call that a second call and the end of the turn overlap", () => {
+    beginWorkspaceChatTurn("conv_cost", "run_cost")
+    const first = beginWorkspaceChatProxyGeneration("run_cost")
+    const second = beginWorkspaceChatProxyGeneration("run_cost")
+    finishWorkspaceChatTurn("run_cost")
+    for (const [span, cost] of [
+      [first, 0.1],
+      [second, 0.2],
+    ] as const)
+      recordWorkspaceChatProxyGeneration("run_cost", {
+        span,
+        ttfbMs: 1,
+        durationMs: 1,
+        finishReason: "stop",
+        tools: [],
+        usage: { cost },
+      })
+    expect(
+      exporter
+        .getFinishedSpans()
+        .filter((span) => span.name.startsWith("generation"))
+        .map((span) => span.attributes["gen_ai.usage.cost"]),
+    ).toEqual([0.1, 0.2])
+  })
+
   it("records generation loops and the tool gap before the next completion", () => {
     beginWorkspaceChatTurn("conv_otel", "run_otel")
     recordWorkspaceChatProxyGeneration("run_otel", {

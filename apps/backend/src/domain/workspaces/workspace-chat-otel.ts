@@ -48,7 +48,6 @@ type WorkspaceChatTurnState = {
   pendingTools: string[]
   pendingToolSpans: Span[]
   pendingToolsStartedAt: number | null
-  generationSpan: Span | null
   rootSpan: Span
   /** The turn's attribution and root span: the parent of each child span. */
   context: Context
@@ -158,7 +157,6 @@ export function beginWorkspaceChatTurn(
     pendingTools: [],
     pendingToolSpans: [],
     pendingToolsStartedAt: null,
-    generationSpan: null,
     rootSpan,
     context: turnContext,
   })
@@ -214,7 +212,8 @@ export function markWorkspaceChatFirstShownToken(turnId: string): void {
  * `recordWorkspaceChatProxyGeneration`. The turn can be open in another
  * process, or its id can be in use by another organization. The span then
  * starts under the proxy request, whose attribution comes from the verified
- * capability, so that the call keeps its usage and cost.
+ * capability, so that the call keeps its usage and cost. Only the record of
+ * the call ends the span: a second call or the end of the turn does not.
  */
 export function beginWorkspaceChatProxyGeneration(
   turnId: string,
@@ -260,16 +259,10 @@ export function beginWorkspaceChatProxyGeneration(
     state.pendingToolSpans = []
     state.pendingToolsStartedAt = null
   }
-  state.generationSpan?.end()
-  state.generationSpan = startTurnChildSpan(
-    state,
-    `generation #${state.generations.length}`,
-    {
-      ...attributes,
-      "workspace_chat.generation.index": state.generations.length,
-    },
-  )
-  return state.generationSpan
+  return startTurnChildSpan(state, `generation #${state.generations.length}`, {
+    ...attributes,
+    "workspace_chat.generation.index": state.generations.length,
+  })
 }
 
 export function recordWorkspaceChatProxyGeneration(
@@ -324,7 +317,6 @@ export function recordWorkspaceChatProxyGeneration(
   })
   input.span.end()
   if (!state) return
-  state.generationSpan = null
   state.generations.push(generation)
   if (input.tools.length > 0) {
     state.pendingTools = input.tools
@@ -339,7 +331,8 @@ export function recordWorkspaceChatProxyGeneration(
   }
 }
 
-function usageAttributes(
+/** The usage and the cost of a model call, as span attributes. */
+export function usageAttributes(
   usage: WorkspaceChatCompletionUsage | undefined,
 ): Record<string, number> {
   if (!usage) return {}
@@ -378,7 +371,6 @@ export function finishWorkspaceChatTurn(
       ? null
       : state.firstModelCallAt - state.startedAt
   for (const span of state.pendingToolSpans) span.end()
-  state.generationSpan?.end()
   state.rootSpan.setAttributes({
     "tanstack.ai.iterations": state.generations.length,
     ...(ttftMs != null ? { "workspace_chat.ttft_ms": ttftMs } : {}),
