@@ -16,12 +16,14 @@ import {
   type CrmMilestone,
   crmIntakeOutbox,
 } from "../db/schema/crm_intake_outbox.js"
+import { mcpQueryPlaces } from "../db/schema/mcp_query_places.js"
 import { workspaces } from "../db/schema/workspaces.js"
 import type { WorkspaceRevision } from "../domain/workspaces/revision.js"
 import { migrateKnowledgeStore } from "../knowledge-store/migrate.js"
 import { generateObjectId } from "../lib/id.js"
 import { startClickHouse, userUrl } from "../test/clickhouse.js"
 import { gitRepository, servePlaneHead } from "../test/knowledge-plane.js"
+import { mcpQueryCounter } from "./query-places.js"
 import { registerMcpTools } from "./tools.js"
 import { handleMcpTransportRequest } from "./transport.js"
 
@@ -29,7 +31,9 @@ import { handleMcpTransportRequest } from "./transport.js"
 // transport, tool registry and tools: the handshake records `mcp-connected`;
 // the first successful call of a tool that answers from a Workspace's
 // content records `first-mcp-query`, the moment the user is Active. A
-// discovery or meta tool records nothing. Postgres and ClickHouse are real.
+// discovery or meta tool records nothing. Each successful call of such a tool
+// also counts at the place of its request (CTX-2167). Postgres and ClickHouse
+// are real.
 const repository = gitRepository({
   "knowledge/runbooks/deploy.md": "# Deploy\n\nRun the pipeline.\n",
 })
@@ -38,6 +42,7 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
   let seed: SeededOrg
   let app: Hono<AppEnv>
   let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
+  const city = `Testville ${generateObjectId("city")}`
 
   beforeAll(async () => {
     if (!process.env.DATABASE_URL)
@@ -111,6 +116,9 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs()
+    await getSystemDb()
+      .delete(mcpQueryPlaces)
+      .where(eq(mcpQueryPlaces.city, city))
     if (seed) {
       await withOrgDbContext(seed.orgId, (db) =>
         db.delete(workspaces).where(eq(workspaces.orgId, seed.orgId)),
@@ -129,6 +137,9 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
       headers: {
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
+        // As Cloudflare sends them.
+        "cf-ipcountry": "NZ",
+        "cf-ipcity": city,
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     })
@@ -198,5 +209,17 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
     // have an earlier time, and its row would stop this one.
     const row = await milestone("first-mcp-query")
     expect(row?.occurredAt?.getTime()).toBeGreaterThanOrEqual(readAt)
+
+    // The same condition counts each call at its place: the read above and
+    // this one, and none of the other calls.
+    await tool("read_file", { ref: "knowledge/runbooks/deploy.md" })
+    await mcpQueryCounter.write()
+    const places = await getSystemDb()
+      .select()
+      .from(mcpQueryPlaces)
+      .where(eq(mcpQueryPlaces.city, city))
+    expect(places.map((place) => place.country)).toContain("NZ")
+    // Two rows when the hour ends between the two reads.
+    expect(places.reduce((sum, place) => sum + place.queries, 0)).toBe(2)
   })
 })

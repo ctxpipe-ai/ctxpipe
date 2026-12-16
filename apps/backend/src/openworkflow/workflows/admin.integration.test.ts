@@ -20,6 +20,7 @@ import {
   users,
 } from "../../db/schema/auth.js"
 import { crmIntakeOutbox } from "../../db/schema/crm_intake_outbox.js"
+import { earlyAccessInviteRedemptions } from "../../db/schema/early_access_invite_redemptions.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
@@ -241,6 +242,15 @@ describe("the console role on workflow_runs", () => {
         "inviter_id",
         "created_at",
       ],
+      // No user and no organization.
+      mcp_query_places: [
+        "hour",
+        "country",
+        "city",
+        "latitude",
+        "longitude",
+        "queries",
+      ],
       members: ["id", "organization_id", "user_id", "role", "created_at"],
       milestones: ["user_id", "milestone", "occurred_at"],
       organization_model_costs: [
@@ -266,6 +276,7 @@ describe("the console role on workflow_runs", () => {
         "city",
         "latitude",
         "longitude",
+        "place_recorded_at",
       ],
       users: [
         "id",
@@ -292,6 +303,7 @@ describe("the console role on workflow_runs", () => {
       consoleSql`select 1 from public.apikeys limit 1`,
       consoleSql`select 1 from public.accounts limit 1`,
       consoleSql`select 1 from public.user_last_sign_in limit 1`,
+      consoleSql`select 1 from public.mcp_query_places limit 1`,
       consoleSql`select 1 from public.organization_model_costs limit 1`,
       consoleSql`select payload from public.crm_intake_outbox limit 1`,
     ])
@@ -837,6 +849,59 @@ describe("admin.delete-user", () => {
     } finally {
       await removeTestRows([soleOrganizationId, sharedOrganizationId], userId)
     }
+  })
+})
+
+describe("admin.revoke-invite", () => {
+  const inviteIds: string[] = []
+  function newInviteId() {
+    const inviteId = randomUUID()
+    inviteIds.push(inviteId)
+    return inviteId
+  }
+  const invite = async (inviteId: string) =>
+    (
+      await getSystemDb()
+        .select({ userId: earlyAccessInviteRedemptions.userId })
+        .from(earlyAccessInviteRedemptions)
+        .where(eq(earlyAccessInviteRedemptions.inviteId, inviteId))
+    )[0]
+
+  afterAll(async () => {
+    await getSystemDb()
+      .delete(earlyAccessInviteRedemptions)
+      .where(inArray(earlyAccessInviteRedemptions.inviteId, inviteIds))
+  })
+
+  it("revokes an invite, also in capitals and a second time", async () => {
+    const inviteId = newInviteId()
+    for (const typed of [inviteId.toUpperCase(), inviteId])
+      expect(
+        await runAsConsole("admin.revoke-invite", request({ inviteId: typed })),
+      ).toEqual({ ok: true, inviteId })
+    expect(await invite(inviteId)).toEqual({ userId: null })
+  })
+
+  it("refuses an invite that an account used, and keeps its user", async () => {
+    const inviteId = newInviteId()
+    const userId = generateObjectId("user")
+    await getSystemDb()
+      .insert(earlyAccessInviteRedemptions)
+      .values({ inviteId, userId })
+    const refusal = await runAsConsole(
+      "admin.revoke-invite",
+      request({ inviteId }),
+    ).catch((error: unknown) => String(error))
+    expect(refusal).toContain(`Invite ${inviteId} already made an account`)
+    // The console role cannot read which account used an invite.
+    expect(refusal).not.toContain(userId)
+    expect(await invite(inviteId)).toEqual({ userId })
+  })
+
+  it("refuses an id that is not a UUID", async () => {
+    await expect(
+      runAsConsole("admin.revoke-invite", request({ inviteId: "invite-1" })),
+    ).rejects.toThrow(/UUID/)
   })
 })
 

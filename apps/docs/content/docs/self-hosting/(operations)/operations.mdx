@@ -66,15 +66,20 @@ cannot sign in with a password, so you can ignore it when you run no console.
 When the migrate role may not create roles, migrate skips this step with a
 warning.
 
-The view `console_read.user_places` shows the place of each user's last
-sign-in, for the map of an operator console. At each new session, the backend
-replaces one row per user in the table `user_last_sign_in`. The row holds the
-time, the country, the city, and the latitude and longitude rounded to 0.1
-degree (about 11 km). These values come only from Cloudflare's request
+The view `console_read.user_places` shows the last place of each user, for the
+map of an operator console. At each new session, the backend replaces one row
+per user in the table `user_last_sign_in`. The row holds the time of the
+sign-in (`signed_in_at`), the country, the city, and the latitude and
+longitude rounded to 0.1 degree (about 11 km). When a browser request extends
+a session (at most once a day for each session), the backend replaces only the
+place and its time (`place_recorded_at`). A request to `/mcp`, or one with a
+Bearer token, does not change the place: its client can run in a data center. `signed_in_at` is null for a user with no recorded
+sign-in. These values come only from Cloudflare's request
 headers: `cf-ipcountry`, and `cf-ipcity`, `cf-iplatitude` and `cf-iplongitude`
 when the zone has the managed transform "Add visitor location headers".
-ctxpipe does no IP lookup of its own and stores no address. When a request has
-no such header, the row holds only the time. A client can send these headers
+ctxpipe does no IP lookup of its own and stores no address. When a sign-in has
+no such header, the row holds only the times. An extension with no such header
+changes nothing. A client can send these headers
 itself when no Cloudflare proxy is in front of the backend: then it can change
 only the place of its own user. A failure to write the row does not stop the
 sign-in. When you delete a user, Postgres deletes its row too.
@@ -88,6 +93,16 @@ operator console. It reads the milestone rows of the CRM outbox
 of each owner of the organization. Only a deployment that sends its sign-ups to
 a CRM (hosted production with `CRM_INTAKE_URL`) writes these rows. In a
 self-hosted deployment, the view is empty.
+
+The view `console_read.mcp_query_places` (`hour`, `country`, `city`,
+`latitude`, `longitude`, `queries`) shows where the MCP queries come from, for
+the map of an operator console. It counts the successful calls of the tools
+that read Workspace content, for each hour and place. It holds no user, no
+organization, no address and no query text. The place comes from the same
+Cloudflare headers as above, and it is null when a request has none. A hosted
+MCP client calls from the servers of its provider, so its place is a data
+center of the provider. The rows stay for 35 days. Only hosted production
+writes them. In a self-hosted deployment, the view is empty.
 
 The view `console_read.organization_model_costs` (`organization_id`, `hour`,
 `stage`, `cost_usd`) shows the model cost of each organization in USD, for each

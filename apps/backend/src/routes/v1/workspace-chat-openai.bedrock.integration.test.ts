@@ -320,7 +320,9 @@ describe("workspace chat model proxy on Bedrock", () => {
           headers: { "content-type": "text/event-stream" },
         }),
     )
-    beginWorkspaceChatTurn(chat.conversationId)
+    beginWorkspaceChatTurn(chat.conversationId, undefined, {
+      orgId: chat.orgId,
+    })
 
     const res = await chatTurn({
       model: "ctxpipe/anything",

@@ -11,7 +11,6 @@ import { closeDb, initDb, withOrgDbContext } from "../db/client.js"
 import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
 import { workspaceWriteJobs } from "../db/schema/workspaces.js"
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
-import { analyzeAsOwner } from "../test/analyze-as-owner.js"
 import { failJobsWithEndedRun } from "./workspace-write-jobs.js"
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
@@ -106,7 +105,8 @@ describe("index plans of the worker's frequent reads (CTX-1708)", () => {
        FROM generate_series(1, 3000) g`,
       [openWorkflowNamespaceId(), `run_read_plans_${suffix}_`, orgId],
     )
-    await analyzeAsOwner(connectionString ?? "", ["openworkflow.workflow_runs"])
+    // A new bulk load has no planner statistics until autovacuum analyzes it.
+    await owner.query("ANALYZE openworkflow.workflow_runs")
     const plan = await explain(() =>
       failJobsWithEndedRun(
         eq(workspaceWriteJobs.id, `wjob_${suffix}`),

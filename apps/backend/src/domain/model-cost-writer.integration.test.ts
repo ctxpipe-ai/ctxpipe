@@ -106,8 +106,8 @@ describe("writeModelCosts", () => {
     })
     await writeModelCosts()
     span("jev.decide", "2026-12-01T10:30:00Z", call(0.002))
-    await writeModelCosts()
-    // With nothing new, a write adds nothing again.
+    // A stop during a write waits for that write, and adds nothing again.
+    void writeModelCosts()
     await writeModelCosts()
 
     expect(await rows(orgA)).toEqual([

@@ -1,8 +1,8 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "cbb40c97-2f89-4f5f-8c8f-4cadbc799b46",
-  "prevIds": ["7da1733b-7722-486d-817c-00ab95e8c430"],
+  "id": "9b908b38-eadc-45fc-99af-d4b1682ab6dc",
+  "prevIds": ["18cc4b30-1e4d-4d99-bee8-fe999c5f8eb9"],
   "ddl": [
     {
       "values": [
@@ -228,8 +228,8 @@
       "schema": "public"
     },
     {
-      "isRlsEnabled": true,
-      "name": "organization_model_costs",
+      "isRlsEnabled": false,
+      "name": "invitation_email_days",
       "entityType": "tables",
       "schema": "public"
     },
@@ -242,6 +242,12 @@
     {
       "isRlsEnabled": true,
       "name": "knowledge_state",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "mcp_query_places",
       "entityType": "tables",
       "schema": "public"
     },
@@ -4986,7 +4992,7 @@
     {
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -5082,49 +5088,36 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "org_id",
+      "name": "organization_id",
       "entityType": "columns",
       "schema": "public",
-      "table": "organization_model_costs"
+      "table": "invitation_email_days"
     },
     {
-      "type": "timestamp with time zone",
+      "type": "date",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "hour",
+      "name": "day",
       "entityType": "columns",
       "schema": "public",
-      "table": "organization_model_costs"
+      "table": "invitation_email_days"
     },
     {
-      "type": "text",
+      "type": "integer",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "stage",
+      "name": "email_count",
       "entityType": "columns",
       "schema": "public",
-      "table": "organization_model_costs"
-    },
-    {
-      "type": "double precision",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "cost_usd",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_model_costs"
+      "table": "invitation_email_days"
     },
     {
       "type": "text",
@@ -5424,6 +5417,84 @@
       "entityType": "columns",
       "schema": "public",
       "table": "knowledge_state"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "hour",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "mcp_query_places"
+    },
+    {
+      "type": "varchar(2)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "country",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "mcp_query_places"
+    },
+    {
+      "type": "varchar(100)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "city",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "mcp_query_places"
+    },
+    {
+      "type": "numeric(3,1)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "latitude",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "mcp_query_places"
+    },
+    {
+      "type": "numeric(4,1)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "longitude",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "mcp_query_places"
+    },
+    {
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "queries",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "mcp_query_places"
     },
     {
       "type": "text",
@@ -10733,16 +10804,16 @@
     },
     {
       "nameExplicit": false,
-      "columns": ["org_id"],
+      "columns": ["organization_id"],
       "schemaTo": "public",
       "tableTo": "organizations",
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "organization_model_costs_org_id_organizations_id_fkey",
+      "name": "invitation_email_days_organization_id_organizations_id_fkey",
       "entityType": "fks",
       "schema": "public",
-      "table": "organization_model_costs"
+      "table": "invitation_email_days"
     },
     {
       "nameExplicit": false,
@@ -11151,14 +11222,6 @@
       "table": "ingest_model_costs"
     },
     {
-      "columns": ["org_id", "hour", "stage"],
-      "nameExplicit": false,
-      "name": "organization_model_costs_pkey",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "organization_model_costs"
-    },
-    {
       "columns": ["workspace_id", "branch"],
       "nameExplicit": false,
       "name": "knowledge_branch_heads_pkey",
@@ -11485,6 +11548,14 @@
       "entityType": "pks"
     },
     {
+      "columns": ["organization_id"],
+      "nameExplicit": false,
+      "name": "invitation_email_days_pkey",
+      "schema": "public",
+      "table": "invitation_email_days",
+      "entityType": "pks"
+    },
+    {
       "columns": ["workspace_id"],
       "nameExplicit": false,
       "name": "knowledge_state_pkey",
@@ -11669,6 +11740,15 @@
       "entityType": "uniques",
       "schema": "public",
       "table": "conversation_messages"
+    },
+    {
+      "nameExplicit": true,
+      "columns": ["hour", "country", "city", "latitude", "longitude"],
+      "nullsNotDistinct": true,
+      "name": "mcp_query_places_hour_place_key",
+      "entityType": "uniques",
+      "schema": "public",
+      "table": "mcp_query_places"
     },
     {
       "nameExplicit": false,
@@ -11934,17 +12014,6 @@
       "entityType": "policies",
       "schema": "public",
       "table": "ingest_model_costs"
-    },
-    {
-      "as": "PERMISSIVE",
-      "for": "ALL",
-      "roles": ["public"],
-      "using": "\"organization_model_costs\".\"org_id\" = current_setting('app.organization_id', true)",
-      "withCheck": "\"organization_model_costs\".\"org_id\" = current_setting('app.organization_id', true)",
-      "name": "org_isolation",
-      "entityType": "policies",
-      "schema": "public",
-      "table": "organization_model_costs"
     },
     {
       "as": "PERMISSIVE",

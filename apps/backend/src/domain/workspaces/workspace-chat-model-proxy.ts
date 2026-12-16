@@ -1,3 +1,5 @@
+import type { Span } from "@opentelemetry/api"
+
 import { gatewayCost } from "../../observability/gatewayCost.js"
 import { log } from "../../observability/logger.js"
 import { recordWorkspaceChatProxyGeneration } from "./workspace-chat-otel.js"
@@ -171,7 +173,8 @@ function deltaKindsOf(delta: Record<string, unknown>): string[] {
 }
 
 export function recordWorkspaceChatProxyCompletion(
-  turnId: string | undefined,
+  /** The turn and its open span; an ingest step has none. */
+  turn: { id: string; orgId: string; span: Span } | undefined,
   input: {
     ttfbMs: number
     durationMs: number
@@ -200,8 +203,10 @@ export function recordWorkspaceChatProxyCompletion(
     model: input.model,
     message: `workspace chat generation ttfbMs=${input.ttfbMs} durationMs=${input.durationMs} finishReason=${input.finishReason ?? "-"} tools=${input.tools.join(",") || "-"} contentChars=${input.text?.length ?? 0}`,
   })
-  if (!turnId) return
-  recordWorkspaceChatProxyGeneration(turnId, {
+  if (!turn) return
+  recordWorkspaceChatProxyGeneration(turn.id, {
+    span: turn.span,
+    orgId: turn.orgId,
     ttfbMs: input.ttfbMs,
     durationMs: input.durationMs,
     finishReason: input.finishReason,

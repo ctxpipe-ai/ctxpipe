@@ -45,7 +45,7 @@ async function provisioned() {
        has_table_privilege($1, 'console_read.milestones', 'SELECT') AS reads_milestones,
        has_table_privilege($1, 'public.crm_intake_outbox', 'SELECT') AS reads_outbox,
        (SELECT array_agg(column_name::text ORDER BY ordinal_position) FROM information_schema.columns WHERE table_schema = 'console_read' AND table_name = 'user_places') AS place_columns,
-       (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'console_read' AND table_name <> 'user_places' AND column_name IN ('country', 'city', 'latitude', 'longitude')) AS places_elsewhere,
+       (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'console_read' AND table_name NOT IN ('user_places', 'mcp_query_places') AND column_name IN ('country', 'city', 'latitude', 'longitude')) AS places_elsewhere,
        has_table_privilege($1, 'openworkflow.workflow_runs', 'INSERT') AS inserts_runs,
        (SELECT relrowsecurity FROM pg_class WHERE oid = 'openworkflow.workflow_runs'::regclass) AS rls,
        (SELECT count(*)::int FROM pg_policies WHERE policyname = 'console_admin_runs_only') AS policies,
@@ -95,7 +95,8 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       CREATE TABLE public.invitations (id text, organization_id text, email text, role text, status text, expires_at timestamptz, inviter_id text, created_at timestamptz);
       CREATE TABLE public.sessions (id text, user_id text, active_organization_id text, ip_address text, user_agent text, created_at timestamptz, expires_at timestamptz);
       CREATE TABLE public.crm_intake_outbox (id text, source text, user_id text, payload jsonb, occurred_at timestamptz);
-      CREATE TABLE public.user_last_sign_in (user_id text, signed_in_at timestamptz, country varchar(2), city varchar(100), latitude numeric(3,1), longitude numeric(4,1));
+      CREATE TABLE public.user_last_sign_in (user_id text, signed_in_at timestamptz, country varchar(2), city varchar(100), latitude numeric(3,1), longitude numeric(4,1), place_recorded_at timestamptz);
+      CREATE TABLE public.mcp_query_places (hour timestamptz, country varchar(2), city varchar(100), latitude numeric(3,1), longitude numeric(4,1), queries integer);
       CREATE TABLE public.organization_model_costs (org_id text, hour timestamptz, stage text, cost_usd float8);
       CREATE SCHEMA openworkflow;
       CREATE TABLE openworkflow.workflow_runs (id text, workflow_name text, status text, attempts int, worker_id text, parent_step_attempt_id text);
@@ -128,6 +129,7 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       console_acl: `{${CONSOLE_ROLE_NAME}=UC/${CONSOLE_ROLE_NAME}}`,
       views: [
         "invitations",
+        "mcp_query_places",
         "members",
         "milestones",
         "organization_model_costs",
@@ -148,6 +150,7 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
         "city",
         "latitude",
         "longitude",
+        "place_recorded_at",
       ],
       // An agent's read of a user (`users`, `sessions`) holds no place.
       places_elsewhere: 0,

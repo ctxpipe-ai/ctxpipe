@@ -63,7 +63,10 @@ export function InvitePage({ token }: { token: string }) {
         )
     },
     retry: retryQuery,
+    // One check for each visit. A refetch during the sign-up would find the
+    // invite used. A later visit checks again: an operator can revoke it.
     staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
   })
   const checking = useSkeletonHold(invite.isPending || socialPending)
 
@@ -111,7 +114,7 @@ export function InvitePage({ token }: { token: string }) {
     return (
       <AuthNotice
         title="This invite is no longer valid"
-        description="The link has expired or was already used. Ask us for a new one."
+        description="The link has expired, was already used, or was canceled. Ask us for a new one."
       >
         <Button
           variant="primary"

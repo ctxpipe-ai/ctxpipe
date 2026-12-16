@@ -1,4 +1,4 @@
-import { APIError, createAuthMiddleware } from "better-auth/api"
+import { APIError } from "better-auth/api"
 import { and, asc, eq, inArray } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
@@ -117,9 +117,9 @@ export async function setPersonalApiKeyOrganizations(input: {
 }
 
 /**
- * Better Auth after-hook on `POST /api-key/create`. It writes the org set of
- * a new personal key before the response gives the secret to the client, and
- * the maker of a new organization key.
+ * The part of the Better Auth after hook for `POST /api-key/create`. It writes
+ * the org set of a new personal key before the response gives the secret to the
+ * client, and the maker of a new organization key.
  *
  * An HTTP request must send the set in
  * {@link PERSONAL_API_KEY_ORGANIZATIONS_HEADER}. A server-side call without
@@ -128,68 +128,71 @@ export async function setPersonalApiKeyOrganizations(input: {
  * deletes the new key and refuses the request. Thus no client gets a key
  * that has more access than the user selected.
  */
-export const personalApiKeyOrganizationsHook = createAuthMiddleware(
-  async (ctx) => {
-    if (ctx.path !== "/api-key/create") return
-    const created = ctx.context.returned
-    if (!created || typeof created !== "object" || created instanceof Error)
-      return
-    const { id, configId, referenceId } = created as Record<string, unknown>
-    // Better Auth keeps only the organization of an organization key. A ban
-    // of its maker disables it (`ban.ts`).
-    const maker = ctx.context.session?.user.id
-    if (
-      configId === "organization" &&
-      typeof id === "string" &&
-      typeof referenceId === "string" &&
-      maker
-    ) {
-      try {
-        await recordOrgApiKeyCreator({
-          apiKeyId: id,
-          userId: maker,
-          organizationId: referenceId,
-        })
-      } catch (error) {
-        // No key without its maker: a ban could not disable it.
-        await getSystemDb().delete(apikeys).where(eq(apikeys.id, id))
-        throw error
-      }
-      return
-    }
-    if (
-      configId !== "default" ||
-      typeof id !== "string" ||
-      typeof referenceId !== "string"
-    )
-      return
-    const header = ctx.headers?.get(PERSONAL_API_KEY_ORGANIZATIONS_HEADER)
-    if (header == null && !ctx.request) return
-    const organizationIds = (header ?? "")
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean)
-    let result: Awaited<ReturnType<typeof setPersonalApiKeyOrganizations>>
+export async function finishNewApiKey(ctx: {
+  path?: string
+  headers?: Headers
+  request?: Request
+  context: { returned?: unknown; session: { user: { id: string } } | null }
+}): Promise<void> {
+  if (ctx.path !== "/api-key/create") return
+  const created = ctx.context.returned
+  if (!created || typeof created !== "object" || created instanceof Error)
+    return
+  const { id, configId, referenceId } = created as Record<string, unknown>
+  // Better Auth keeps only the organization of an organization key. A ban
+  // of its maker disables it (`ban.ts`).
+  const maker = ctx.context.session?.user.id
+  if (
+    configId === "organization" &&
+    typeof id === "string" &&
+    typeof referenceId === "string" &&
+    maker
+  ) {
     try {
-      result = await setPersonalApiKeyOrganizations({
-        userId: referenceId,
-        keyId: id,
-        organizationIds,
+      await recordOrgApiKeyCreator({
+        apiKeyId: id,
+        userId: maker,
+        organizationId: referenceId,
       })
     } catch (error) {
+      // No key without its maker: a ban could not disable it.
       await getSystemDb().delete(apikeys).where(eq(apikeys.id, id))
       throw error
     }
-    if (result === "ok") return
-    await getSystemDb().delete(apikeys).where(eq(apikeys.id, id))
-    throw new APIError("BAD_REQUEST", {
-      message:
-        result === "not_member"
-          ? "You can select only organizations that you are a member of"
-          : "Select at least one organization for this key",
+    return
+  }
+  if (
+    configId !== "default" ||
+    typeof id !== "string" ||
+    typeof referenceId !== "string"
+  )
+    return
+  const header = ctx.headers?.get(PERSONAL_API_KEY_ORGANIZATIONS_HEADER)
+  if (header == null && !ctx.request) return
+  const organizationIds = (header ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+  let result: Awaited<ReturnType<typeof setPersonalApiKeyOrganizations>>
+  try {
+    result = await setPersonalApiKeyOrganizations({
+      userId: referenceId,
+      keyId: id,
+      organizationIds,
     })
-  },
-)
+  } catch (error) {
+    await getSystemDb().delete(apikeys).where(eq(apikeys.id, id))
+    throw error
+  }
+  if (result === "ok") return
+  await getSystemDb().delete(apikeys).where(eq(apikeys.id, id))
+  throw new APIError("BAD_REQUEST", {
+    message:
+      result === "not_member"
+        ? "You can select only organizations that you are a member of"
+        : "Select at least one organization for this key",
+  })
+}
 
 /**
  * The Better Auth endpoints that a request with `x-api-key` can call. The

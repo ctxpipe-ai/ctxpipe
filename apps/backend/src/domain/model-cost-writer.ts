@@ -10,13 +10,26 @@ import {
   takeModelCosts,
 } from "../observability/model-cost-spans.js"
 
+let lastWrite: Promise<void> = Promise.resolve()
+
 /**
  * Write the model costs that wait (`ModelCostSpanProcessor`) to
- * `organization_model_costs`, in one transaction for each organization. It
- * never throws. The costs of a failed write wait for the next one, except
- * when the organization no longer exists.
+ * `organization_model_costs`, after a write that still runs. The API and the
+ * worker call it each minute, and once more when they stop: a crash loses at
+ * most one minute. With no new cost it sends no SQL, so an idle preview
+ * database can pause. It never rejects.
  */
-export async function writeModelCosts(): Promise<void> {
+export function writeModelCosts(): Promise<void> {
+  lastWrite = lastWrite.then(writeWaitingCosts)
+  return lastWrite
+}
+
+/**
+ * One transaction for each organization. The costs of a failed write wait for
+ * the next one, except when the organization no longer exists.
+ * When only the reply of a commit is lost, the next write counts it again.
+ */
+async function writeWaitingCosts(): Promise<void> {
   const byOrg = Map.groupBy(takeModelCosts(), (cost) => cost.orgId)
   for (const [orgId, costs] of byOrg)
     await writeOrgModelCosts(orgId, costs).catch((error: unknown) => {
@@ -58,20 +71,4 @@ async function writeOrgModelCosts(
         },
       }),
   )
-}
-
-/**
- * Write the model costs each minute. With no new cost, it sends no SQL, so an
- * idle preview database can pause. The process calls `writeModelCosts` when it
- * stops; a crash loses at most the costs of the last minute.
- */
-export function startModelCostWriter(): void {
-  let running = false
-  setInterval(() => {
-    if (running) return
-    running = true
-    void writeModelCosts().finally(() => {
-      running = false
-    })
-  }, 60_000).unref()
 }

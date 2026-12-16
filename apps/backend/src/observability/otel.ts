@@ -28,6 +28,7 @@ import {
 } from "@opentelemetry/sdk-metrics"
 import { NodeSDK } from "@opentelemetry/sdk-node"
 import {
+  AlwaysOnSampler,
   BatchSpanProcessor,
   type ReadableSpan,
   SimpleSpanProcessor,
@@ -187,17 +188,21 @@ export class AttributionUrlSpanProcessor implements SpanProcessor {
 export function initOtel(env: Env): void {
   if (started) return
   const tracesEndpoint = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
-  const evlogProcessor = new SimpleSpanProcessor(new EvlogSpanExporter())
+  // Record each span. The default sampler follows the `traceparent` header of
+  // the client, so a client could turn off the record of its model costs.
+  const sampler = new AlwaysOnSampler()
+  const spanProcessors = [
+    new AttributionUrlSpanProcessor(),
+    new ModelCostSpanProcessor(),
+    new SimpleSpanProcessor(new EvlogSpanExporter()),
+  ]
 
   if (!tracesEndpoint) {
     sdk = new NodeSDK({
       resource: backendResource(),
       resourceDetectors: [processDetector, hostDetector],
-      spanProcessors: [
-        new AttributionUrlSpanProcessor(),
-        new ModelCostSpanProcessor(),
-        evlogProcessor,
-      ],
+      sampler,
+      spanProcessors,
     })
     sdk.start()
     started = true
@@ -221,12 +226,8 @@ export function initOtel(env: Env): void {
   sdk = new NodeSDK({
     resource: backendResource(),
     resourceDetectors: [processDetector, hostDetector],
-    spanProcessors: [
-      new AttributionUrlSpanProcessor(),
-      new ModelCostSpanProcessor(),
-      evlogProcessor,
-      spanProcessor,
-    ],
+    sampler,
+    spanProcessors: [...spanProcessors, spanProcessor],
     instrumentations: [
       new HttpInstrumentation({
         requireParentforOutgoingSpans: true,

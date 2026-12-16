@@ -1,3 +1,4 @@
+import type { AttributeValue } from "@opentelemetry/api"
 import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace-base"
 
 /** The model cost of one organization in one hour and stage. */
@@ -21,9 +22,15 @@ export function addModelCost(cost: ModelCost): void {
   else pending.set(key, { ...cost })
 }
 
-/** Take the costs that wait. The caller writes them, or adds them again. */
+/**
+ * Take the costs that wait. The caller writes them, or adds them again. They
+ * have one order in each process: two processes that write the same rows at
+ * the same time then wait for each other and do not deadlock.
+ */
 export function takeModelCosts(): ModelCost[] {
-  const costs = [...pending.values()]
+  const costs = [...pending]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([, cost]) => cost)
   pending.clear()
   return costs
 }
@@ -41,7 +48,7 @@ function stageOf(spanName: string): string {
   return spanName
 }
 
-function usdOf(value: unknown): number {
+function usdOf(value: AttributeValue | undefined): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
 

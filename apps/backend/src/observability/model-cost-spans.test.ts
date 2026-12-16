@@ -1,0 +1,47 @@
+import { ROOT_CONTEXT, TraceFlags, trace } from "@opentelemetry/api"
+import { afterAll, expect, it } from "vitest"
+
+import { parseEnv } from "../config/env.js"
+import { takeModelCosts } from "./model-cost-spans.js"
+import { initOtel, shutdownOtel } from "./otel.js"
+
+afterAll(async () => {
+  await shutdownOtel()
+  trace.disable()
+})
+
+it("counts the cost of a model call whose client asks for no sampling", () => {
+  trace.disable()
+  initOtel(
+    parseEnv({
+      DATABASE_URL: "postgres://test",
+      AUTH_SECRET: "test-secret-0123456789-0123456789",
+    }),
+  )
+  // The context that a request with `traceparent: 00-…-…-00` gives.
+  const unsampled = trace.setSpanContext(ROOT_CONTEXT, {
+    traceId: "0af7651916cd43dd8448eb211c80319c",
+    spanId: "b7ad6b7169203331",
+    traceFlags: TraceFlags.NONE,
+    isRemote: true,
+  })
+  trace
+    .getTracer("test")
+    .startSpan(
+      "jev.decide",
+      {
+        startTime: new Date("2026-12-01T10:20:00Z"),
+        attributes: { "ctxpipe.org.id": "org_1", "gen_ai.usage.cost": 0.5 },
+      },
+      unsampled,
+    )
+    .end()
+  expect(takeModelCosts()).toEqual([
+    {
+      orgId: "org_1",
+      hour: Date.parse("2026-12-01T10:00:00Z"),
+      stage: "jev.decide",
+      usd: 0.5,
+    },
+  ])
+})
