@@ -60,6 +60,52 @@ function completionUsage(value: unknown): WorkspaceChatCompletionUsage | null {
   }
 }
 
+const USAGE_WINDOW_CHARS = 16_384
+
+/**
+ * Reads only the `usage` of a JSON answer. It keeps the start and the end of
+ * the answer, not the part between them: an embeddings answer can hold many
+ * megabytes of vectors, and `usage` comes before or after them.
+ */
+export function observeCompletionUsage(): {
+  push: (chunk: Uint8Array) => void
+  end: () => void
+  usage: WorkspaceChatCompletionUsage | null
+} {
+  const decoder = new TextDecoder()
+  let text = ""
+  let usage: WorkspaceChatCompletionUsage | null = null
+  return {
+    get usage() {
+      return usage
+    },
+    push(chunk) {
+      text += decoder.decode(chunk, { stream: true })
+      if (text.length > 2 * USAGE_WINDOW_CHARS)
+        text = `${text.slice(0, USAGE_WINDOW_CHARS)}\n${text.slice(-USAGE_WINDOW_CHARS)}`
+    },
+    end() {
+      // In a string of the answer the quotes are escaped, so this is a key.
+      const key = '"usage":'
+      const at = text.lastIndexOf(key)
+      if (at < 0) return
+      const start = at + key.length
+      // The object ends at the first brace that makes it valid JSON.
+      for (
+        let close = text.indexOf("}", start);
+        close >= 0 && !usage;
+        close = text.indexOf("}", close + 1)
+      ) {
+        try {
+          usage = completionUsage(JSON.parse(text.slice(start, close + 1)))
+        } catch {
+          /* a brace of a nested object */
+        }
+      }
+    },
+  }
+}
+
 export function observeWorkspaceChatCompletionStream(): {
   push: (chunk: Uint8Array) => void
   /** Read the last line, which has no newline in a plain JSON response. */
@@ -103,10 +149,15 @@ export function observeWorkspaceChatCompletionStream(): {
       return { ...deltaKinds }
     },
     push(chunk) {
-      buffer += decoder.decode(chunk, { stream: true })
-      const lines = buffer.split("\n")
-      buffer = lines.pop() ?? ""
-      for (const line of lines) noteLine(line)
+      // Only the new part is split: a long line comes in many chunks.
+      const [first = "", ...rest] = decoder
+        .decode(chunk, { stream: true })
+        .split("\n")
+      buffer += first
+      for (const line of rest) {
+        noteLine(buffer)
+        buffer = line
+      }
     },
     end() {
       buffer += decoder.decode()

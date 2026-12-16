@@ -28,7 +28,6 @@ import {
 } from "@opentelemetry/sdk-metrics"
 import { NodeSDK } from "@opentelemetry/sdk-node"
 import {
-  AlwaysOnSampler,
   BatchSpanProcessor,
   type ReadableSpan,
   SimpleSpanProcessor,
@@ -48,6 +47,7 @@ import { EvlogSpanExporter } from "./evlog-span-exporter.js"
 import { exportFailureReport } from "./exportFailures.js"
 import { FlushOnDemandMetricReader } from "./flushOnDemandMetricReader.js"
 import { ModelCostSpanProcessor } from "./model-cost-spans.js"
+import { recordAllSampler } from "./sampler.js"
 import { scrubExportedSpan } from "./scrubDbError.js"
 import { redactSecretPath } from "./secretPath.js"
 
@@ -188,12 +188,7 @@ export class AttributionUrlSpanProcessor implements SpanProcessor {
 export function initOtel(env: Env): void {
   if (started) return
   const tracesEndpoint = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
-  // Record each span. The default sampler follows the `traceparent` header of
-  // the client, so a client could turn off the record of its model costs. An
-  // operator can still set a sampler, and the model costs follow it.
-  const sampler = process.env.OTEL_TRACES_SAMPLER
-    ? undefined
-    : new AlwaysOnSampler()
+  const sampler = recordAllSampler()
   const spanProcessors = [
     new AttributionUrlSpanProcessor(),
     new ModelCostSpanProcessor(),

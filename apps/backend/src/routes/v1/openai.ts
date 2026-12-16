@@ -10,7 +10,10 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import type { AppEnv } from "../../app/env.js"
-import { observeWorkspaceChatCompletionStream } from "../../domain/workspaces/workspace-chat-model-proxy.js"
+import {
+  observeCompletionUsage,
+  observeWorkspaceChatCompletionStream,
+} from "../../domain/workspaces/workspace-chat-model-proxy.js"
 import { usageAttributes } from "../../domain/workspaces/workspace-chat-otel.js"
 import { convertFileParts } from "../../retrieval/services/convertFileParts.js"
 import { modelSpecBase } from "../../retrieval/services/parseModelSpec.js"
@@ -300,10 +303,16 @@ function observedModelCall(
     kind: SpanKind.CLIENT,
     attributes: {
       "gen_ai.operation.name": operation,
-      ...(typeof model === "string" ? { "gen_ai.request.model": model } : {}),
+      // The base model only: a client writes the rest of the string.
+      ...(typeof model === "string"
+        ? { "gen_ai.request.model": modelSpecBase(model).slice(0, 128) }
+        : {}),
     },
   })
-  const observer = observeWorkspaceChatCompletionStream()
+  const observer =
+    operation === "chat"
+      ? observeWorkspaceChatCompletionStream()
+      : observeCompletionUsage()
   return {
     observe: (chunk: Uint8Array) => observer.push(chunk),
     onObservedComplete: (status: number) => {
