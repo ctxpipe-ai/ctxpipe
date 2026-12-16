@@ -65,7 +65,7 @@ patchedDependencies:
   # Route typing: `const` on the route type of `createRoute` and `openapi`, so a handler that returns
   # a union of statuses (publishWhenNoTurnRuns) checks against each response. Upstream 1.6 infers the
   # request and response schemas itself, so the older inference hunks and the zod-to-openapi patch are gone.
-  '@hono/zod-openapi@1.6.3': patches/@hono__zod-openapi@1.6.3.patch
+  '@hono/zod-openapi@1.6.4': patches/@hono__zod-openapi@1.6.4.patch
   # CTX-1733. The embedding adapter reads `usage` of each answer, and an OpenAI-compatible server (for example
   # vLLM or LiteLLM) can send none: then it counts 0 tokens and keeps the vectors, instead of a TypeError.
   '@tanstack/ai-openai@1.2.0': patches/@tanstack__ai-openai@1.2.0.patch
@@ -93,7 +93,7 @@ patchedDependencies:
   # package that the lockfile installed, so the postinstall is not needed.
   'opencode-ai@1.19.6': patches/opencode-ai@1.19.6.patch
   # CTX-1478: claim runs in the order they became available. Upstream (0.10.1
-  # and 0.11.0) claims each pending run first, so a parent that a child woke
+  # to 0.12.0) claims each pending run first, so a parent that a child woke
   # waited for a free slot while newer pending runs took it, for up to 32
   # minutes in production.
-  'openworkflow@0.11.0': patches/openworkflow@0.11.0.patch
+  'openworkflow@0.12.0': patches/openworkflow@0.12.0.patch

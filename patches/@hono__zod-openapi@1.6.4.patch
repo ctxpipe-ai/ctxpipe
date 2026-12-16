@@ -1,0 +1,44 @@
+diff --git a/dist/index.d.cts b/dist/index.d.cts
+index b0c4d19..21cfe01 100644
+--- a/dist/index.d.cts
++++ b/dist/index.d.cts
+@@ -210,7 +210,7 @@ declare class OpenAPIHono<E extends Env = Env, S extends Schema = {}, BasePath e
+    *  }
+    *)
+    */
+-  openapi: <R extends RouteConfig, I extends Input = ComputeInput<R>, P extends string = ConvertPathType<R["path"]>>({ middleware: routeMiddleware, hide, ...route }: R, handler: Handler<R["middleware"] extends MiddlewareHandler[] | MiddlewareHandler ? RouteMiddlewareParams<R>["env"] & E : E, P, I, BoundRouteResponseTypes<R>["handler"]>, hook?: Hook<I, E, P, HookResponse<BoundRouteResponseTypes<R>["handler"]>> | undefined) => OpenAPIHono<E, S & ToSchema<R["method"], MergePath<BasePath, P>, I, BoundRouteResponseTypes<R>["output"]>, BasePath>;
++  openapi: <const R extends RouteConfig, I extends Input = ComputeInput<R>, P extends string = ConvertPathType<R["path"]>>({ middleware: routeMiddleware, hide, ...route }: R, handler: Handler<R["middleware"] extends MiddlewareHandler[] | MiddlewareHandler ? RouteMiddlewareParams<R>["env"] & E : E, P, I, BoundRouteResponseTypes<R>["handler"]>, hook?: Hook<I, E, P, HookResponse<BoundRouteResponseTypes<R>["handler"]>> | undefined) => OpenAPIHono<E, S & ToSchema<R["method"], MergePath<BasePath, P>, I, BoundRouteResponseTypes<R>["output"]>, BasePath>;
+   /**
+    * Register a list of routes with full Type Safety and RPC support.
+    * * @param inputs - An array of objects containing { route, handler, hook }.
+@@ -232,7 +232,7 @@ declare class OpenAPIHono<E extends Env = Env, S extends Schema = {}, BasePath e
+   onError: (handler: ErrorHandler<E>) => OpenAPIHono<E, S, BasePath>;
+   notFound: (handler: NotFoundHandler<E>) => OpenAPIHono<E, S, BasePath>;
+ }
+-declare const createRoute: <P extends string, R extends Omit<RouteConfig, "path"> & {
++declare const createRoute: <P extends string, const R extends Omit<RouteConfig, "path"> & {
+   path: P;
+ }>(routeConfig: R) => R & {
+   getRoutingPath(): ConvertPathType<R["path"]>;
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+index 1531526..3f3ce18 100644
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -210,7 +210,7 @@ declare class OpenAPIHono<E extends Env = Env, S extends Schema = {}, BasePath e
+    *  }
+    *)
+    */
+-  openapi: <R extends RouteConfig, I extends Input = ComputeInput<R>, P extends string = ConvertPathType<R["path"]>>({ middleware: routeMiddleware, hide, ...route }: R, handler: Handler<R["middleware"] extends MiddlewareHandler[] | MiddlewareHandler ? RouteMiddlewareParams<R>["env"] & E : E, P, I, BoundRouteResponseTypes<R>["handler"]>, hook?: Hook<I, E, P, HookResponse<BoundRouteResponseTypes<R>["handler"]>> | undefined) => OpenAPIHono<E, S & ToSchema<R["method"], MergePath<BasePath, P>, I, BoundRouteResponseTypes<R>["output"]>, BasePath>;
++  openapi: <const R extends RouteConfig, I extends Input = ComputeInput<R>, P extends string = ConvertPathType<R["path"]>>({ middleware: routeMiddleware, hide, ...route }: R, handler: Handler<R["middleware"] extends MiddlewareHandler[] | MiddlewareHandler ? RouteMiddlewareParams<R>["env"] & E : E, P, I, BoundRouteResponseTypes<R>["handler"]>, hook?: Hook<I, E, P, HookResponse<BoundRouteResponseTypes<R>["handler"]>> | undefined) => OpenAPIHono<E, S & ToSchema<R["method"], MergePath<BasePath, P>, I, BoundRouteResponseTypes<R>["output"]>, BasePath>;
+   /**
+    * Register a list of routes with full Type Safety and RPC support.
+    * * @param inputs - An array of objects containing { route, handler, hook }.
+@@ -232,7 +232,7 @@ declare class OpenAPIHono<E extends Env = Env, S extends Schema = {}, BasePath e
+   onError: (handler: ErrorHandler<E>) => OpenAPIHono<E, S, BasePath>;
+   notFound: (handler: NotFoundHandler<E>) => OpenAPIHono<E, S, BasePath>;
+ }
+-declare const createRoute: <P extends string, R extends Omit<RouteConfig, "path"> & {
++declare const createRoute: <P extends string, const R extends Omit<RouteConfig, "path"> & {
+   path: P;
+ }>(routeConfig: R) => R & {
+   getRoutingPath(): ConvertPathType<R["path"]>;

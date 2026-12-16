@@ -3,6 +3,8 @@
 # Install Forge CLI here so npm/layout matches official Node layout; copying/npm in the Bun
 # stage and then RUN npm caused "Cannot find module '../lib/cli.js'" when invoking /usr/local/bin/npm.
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS nodeforge
+# Held at 15.1.0 (CTX-1975): @forge/cli 16 needs @vercel/detect-agent 1.2.7, which fails pnpm's trust policy (no
+# provenance). The hold ends when the CTO excuses that version, or a release of it or of @forge/cli resolves.
 RUN npm install -g @forge/cli@15.1.0
 
 # The converter of the knowledge plane (apps/backend/converter, CTX-1433),
@@ -13,7 +15,7 @@ RUN npm install -g @forge/cli@15.1.0
 # source rebuilds only the converter crate. g++ gives the static C++ runtime
 # that vectorscan links; curl downloads the vectorscan prebuilt, which its
 # build script checks by SHA-256.
-FROM rust:1.99.1-alpine3.22@sha256:9a744dc47d1ac2a7d17fc3cedfc8b4928b1696dfcba3274ab25bfb40988a9ff0 AS converter
+FROM rust:1.100.1-alpine3.22@sha256:419cec9d3164c20ff947f01dc63ac3f0c826d8dadb04946099353b05526ebfb5 AS converter
 RUN apk add --no-cache musl-dev g++ curl
 WORKDIR /converter
 COPY apps/backend/converter/Cargo.toml apps/backend/converter/Cargo.lock apps/backend/converter/rust-toolchain.toml ./
@@ -31,7 +33,7 @@ ENV CI=true
 RUN apk add --no-cache nodejs
 # pnpm 12 is a native binary. --trust lets its install script link that binary,
 # so neither Bun nor Node runs pnpm itself.
-RUN bun install -g --trust pnpm@12.25.1
+RUN bun install -g --trust pnpm@12.27.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/backend/package.json apps/backend/package.json

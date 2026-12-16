@@ -2,6 +2,8 @@
 # https://cursor.com/docs/cloud-agent/setup — "Running Docker" / recommended Dockerfile).
 # Paths in environment.json `build` are relative to `.cursor`.
 
+# Held on Ubuntu 24.04 (noble): the docker-ce and docker-ce-cli pins below are noble packages, and Docker publishes
+# 28.5.2 for no later Ubuntu. The hold ends when those pins move to a Docker release built for 26.04 (resolute).
 FROM ubuntu:noble-20261110.1@sha256:882e1e56091c9ffbc70c026ff5935fe85d3c91ad155917865ba2ffa23ede1560
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -24,7 +26,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
   && rm -rf /var/lib/apt/lists/*
 
 # Node 25 and later do not bundle Corepack, so install the pnpm of packageManager with npm.
-RUN npm install --global --allow-scripts=pnpm pnpm@12.25.1
+RUN npm install --global --allow-scripts=pnpm pnpm@12.27.0
 
 ########################################################
 # BUN (repo engines + backend/codesearch dev scripts use `bun`)

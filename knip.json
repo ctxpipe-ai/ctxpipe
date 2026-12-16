@@ -1,5 +1,5 @@
 {
-  "$schema": "https://unpkg.com/knip@6.49.0/schema.json",
+  "$schema": "https://unpkg.com/knip@6.53.0/schema.json",
   "rules": {
     "duplicates": "off"
   },

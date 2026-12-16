@@ -40,7 +40,7 @@ RUN npm install --global \
   && npm cache clean --force
 
 # ── Stage 3: Rust toolchain and debian-lsp ───────────────────────────────────
-FROM rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS rust-tools
+FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS rust-tools
 ARG DEBIAN_LSP_REV=daee711aba7282a6e79344c71dcaf85593c54040
 # The crates.io release predates debian-lsp's SCIP feature, so build that
 # feature from a pinned upstream revision.
@@ -61,7 +61,7 @@ RUN rustup component add rust-src \
 # The wrapper that runs each indexer, zoekt-index and ast-grep job in a
 # sandbox. Alpine links Rust with musl, so the binary is static and needs no
 # library of the runtime image.
-FROM rust:1.100.0-alpine@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS checkout-sandbox
+FROM rust:1.100.1-alpine3.23@sha256:b9b9d6f45c5f82e9e4fa064028381e9fda9092f38dd880f90d5471355b4711ee AS checkout-sandbox
 WORKDIR /build
 COPY packages/checkout-sandbox/Cargo.toml packages/checkout-sandbox/Cargo.lock packages/checkout-sandbox/rust-toolchain.toml ./
 COPY packages/checkout-sandbox/src ./src
@@ -70,7 +70,7 @@ RUN cargo build --release --locked \
   && ! ldd /checkout-sandbox 2>/dev/null | grep -q '=>'
 
 # ── Stage 4: Dart SDK and scip_dart ─────────────────────────────────────────
-FROM dart:3.14.1@sha256:03af67a8d531455f8389a37a5cc58db468406d85e4cbb14d320aa4dabb030c70 AS dart-tools
+FROM dart:3.14.2@sha256:5785392039a40391f13e9c437676e9801b2457e9345d62d262e00b4ac6c4b591 AS dart-tools
 # renovate: datasource=dart depName=scip_dart
 ARG SCIP_DART_VERSION=1.8.1
 ENV PUB_CACHE=/opt/pub-cache
@@ -120,7 +120,7 @@ FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS deps
 WORKDIR /app
 ENV CI=true
-RUN npm install -g --allow-scripts=pnpm pnpm@12.25.1
+RUN npm install -g --allow-scripts=pnpm pnpm@12.27.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/codesearch/package.json apps/codesearch/package.json
@@ -185,7 +185,7 @@ COPY --from=checkout-sandbox /checkout-sandbox /usr/local/bin/checkout-sandbox
 # image together. CTX-1864 tracks the isolation of indexer processes.
 # GOTOOLCHAIN=local: the indexers use the Go toolchain of the image.
 # renovate: datasource=docker depName=rust
-ARG RUST_VERSION=1.99.1
+ARG RUST_VERSION=1.100.1
 ENV CARGO_HOME=/usr/local/cargo \
     COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/opt/composer \
@@ -287,7 +287,7 @@ RUN cd /tmp/maven-seed \
   && JAVA_TOOL_OPTIONS=-Duser.home=/opt/maven-seed scip-java index --output /tmp/maven-seed.scip \
   && test -d /opt/maven-seed/.m2/repository \
   && rm -rf /tmp/maven-seed /tmp/maven-seed.scip
-RUN npm install -g --allow-scripts=pnpm pnpm@12.25.1
+RUN npm install -g --allow-scripts=pnpm pnpm@12.27.0
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
