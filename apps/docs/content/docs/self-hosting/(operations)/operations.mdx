@@ -116,6 +116,9 @@ that the model gateway reports; a gateway that reports no cost gives no row,
 except for ingestion, where ctxpipe then estimates the cost from the tokens.
 The costs come from the trace spans. `OTEL_TRACES_SAMPLER` selects only the spans
 that go to your trace backend: the costs count each model call.
+When a client stops an answer, ctxpipe reads the cost from the generation record
+of OpenRouter. With another gateway, it reads the answer on for up to a minute
+to get the usage, and your provider charges you for that part too.
 When you delete an organization, Postgres deletes its rows too.
 
 After the Drizzle migrations, migrate runs the backfills. The org backfill

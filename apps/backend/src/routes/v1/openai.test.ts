@@ -307,6 +307,29 @@ it("records the cost of a stream that the client stops, from the generation reco
   }
 }, 10_000)
 
+it("puts no model name on the span when no embedding model is configured", async () => {
+  const gateway = await startUpstream(() => ({ status: 400, body: {} }))
+  try {
+    const response = await appWithRoutes({
+      authed: true,
+      orgId: "org_1",
+      upstreamUrl: gateway.origin,
+      apiKey: "upstream-key",
+      allowedEmbeddingModels: [],
+    }).request("/acme/api/v1/openai/v1/embeddings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "private text", input: "text" }),
+    })
+    await response.text()
+  } finally {
+    await gateway.close()
+  }
+  const span = spans.spanNamed("openai.embeddings")
+  expect(span?.attributes["http.response.status_code"]).toBe(400)
+  expect(span?.attributes["gen_ai.request.model"]).toBeUndefined()
+})
+
 describe("v1/openai proxy", () => {
   let upstream: Awaited<ReturnType<typeof startUpstream>> | null = null
 

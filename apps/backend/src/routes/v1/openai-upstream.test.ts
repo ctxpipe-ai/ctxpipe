@@ -1,6 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
 import { HttpResponse, http } from "msw"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
 import type { AppEnv } from "../../app/env.js"
@@ -13,7 +13,7 @@ import { forwardToUpstream } from "./openai-upstream.js"
 
 const origin = "http://provider.test"
 const server = useMswServer()
-function app(statuses: number[]) {
+function app(statuses: number[], seen: string[] = []) {
   const app = new OpenAPIHono<AppEnv>()
   app.use(contextStorage())
   app.use(withTestRequestLogger)
@@ -37,7 +37,9 @@ function app(statuses: number[]) {
       {},
       {
         origin,
-        observe: () => {},
+        observe: (chunk) => {
+          seen.push(new TextDecoder().decode(chunk))
+        },
         onObservedComplete: (status) => {
           statuses.push(status)
         },
@@ -98,7 +100,36 @@ describe("model proxy completion", () => {
     await expect(response.text()).rejects.toThrow()
     expect(statuses).toEqual([502])
   })
-  it("records a client cancellation", async () => {
+  it("reads the usage of a call that the client cancels", async () => {
+    let upstream: ReadableStreamDefaultController<Uint8Array> | undefined
+    const bytes = (text: string) => new TextEncoder().encode(text)
+    server.use(
+      http.post(
+        `${origin}/v1/chat/completions`,
+        () =>
+          new HttpResponse(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                upstream = controller
+                controller.enqueue(bytes("data: first\n\n"))
+              },
+            }),
+          ),
+      ),
+    )
+    const statuses: number[] = []
+    const seen: string[] = []
+    const response = await app(statuses, seen).request("/", { method: "POST" })
+    const reader = response.body?.getReader()
+    await reader?.read()
+    await reader?.cancel()
+    expect(statuses).toEqual([])
+    upstream?.enqueue(bytes("data: usage\n\n"))
+    upstream?.close()
+    await vi.waitFor(() => expect(statuses).toEqual([499]))
+    expect(seen.join("")).toBe("data: first\n\ndata: usage\n\n")
+  })
+  it("stops a cancelled call that does not end in time", async () => {
     let stopped = false
     server.use(
       http.post(
@@ -118,11 +149,18 @@ describe("model proxy completion", () => {
     )
     const statuses: number[] = []
     const response = await app(statuses).request("/", { method: "POST" })
-    if (!response.body) throw new Error("Expected a response body")
-    const reader = response.body.getReader()
-    await reader.read()
-    await reader.cancel()
-    expect(stopped).toBe(true)
+    const reader = response.body?.getReader()
+    await reader?.read()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      await reader?.cancel()
+      await vi.advanceTimersByTimeAsync(59_000)
+      expect(stopped).toBe(false)
+      await vi.advanceTimersByTimeAsync(1_000)
+    } finally {
+      vi.useRealTimers()
+    }
+    await vi.waitFor(() => expect(stopped).toBe(true))
     expect(statuses).toEqual([499])
   })
 })

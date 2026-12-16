@@ -224,7 +224,7 @@ export const openaiRoutes = new OpenAPIHono<AppEnv>()
       c,
       "/v1/chat/completions",
       withStreamUsage(body),
-      observedModelCall("openai.chat", "chat", body.model),
+      observedModelCall("openai.chat", "chat", body.model, allowed),
     )
   })
   .openapi(embeddingsRoute, async (c) => {
@@ -285,7 +285,7 @@ export const openaiRoutes = new OpenAPIHono<AppEnv>()
       c,
       "/v1/embeddings",
       body,
-      observedModelCall("openai.embeddings", "embeddings", body.model),
+      observedModelCall("openai.embeddings", "embeddings", body.model, allowed),
     )
   })
 
@@ -298,15 +298,17 @@ function observedModelCall(
   name: string,
   operation: "chat" | "embeddings",
   model: unknown,
+  allowed: string[],
 ) {
+  // Only a model of the configuration: a client can write any other text.
+  const known = allowed.find(
+    (id) => typeof model === "string" && id === modelSpecBase(model),
+  )
   const span = trace.getTracer("ctxpipe-llm").startSpan(name, {
     kind: SpanKind.CLIENT,
     attributes: {
       "gen_ai.operation.name": operation,
-      // The base model only: a client writes the rest of the string.
-      ...(typeof model === "string"
-        ? { "gen_ai.request.model": modelSpecBase(model).slice(0, 128) }
-        : {}),
+      ...(known ? { "gen_ai.request.model": known } : {}),
     },
   })
   const observer =
