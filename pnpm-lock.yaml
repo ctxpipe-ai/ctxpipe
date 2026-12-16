@@ -198,7 +198,7 @@ patchedDependencies:
   '@tanstack/ai-openrouter@1.1.2': 61839a1dcdc338124d0245a24b3cd5b1ad412059cd316ba4012e61957eca9851
   fast-json-patch@3.1.1: 25ebefa74813316903ca26f95ca6582cd57b4433beab190214c8bcfae78b265e
   opencode-ai@1.19.6: fbd7620d4152b3a7a000c2155af5372fb864fca5340d609c0ed34f9bce14c2d1
-  openworkflow@0.11.0: 2215a56dd8d18c75e2195e63bf5643ac412239dc4a527da42f5ac6e0d820b18a
+  openworkflow@0.11.0: b000b483b3dd3c93e3467736974d30eb643d206d6c9b3ceb7f9a70e7dff5949a
 
 importers:
 
@@ -338,7 +338,7 @@ importers:
         version: 2.12.1(@opentelemetry/api@1.9.1)
       '@openworkflow/cli':
         specifier: ^0.6.0
-        version: 0.6.0(openworkflow@0.11.0(patch_hash=2215a56dd8d18c75e2195e63bf5643ac412239dc4a527da42f5ac6e0d820b18a)(@opentelemetry/api@1.9.1)(postgres@3.4.9))(rxjs@7.8.2)
+        version: 0.6.0(openworkflow@0.11.0(patch_hash=b000b483b3dd3c93e3467736974d30eb643d206d6c9b3ceb7f9a70e7dff5949a)(@opentelemetry/api@1.9.1)(postgres@3.4.9))(rxjs@7.8.2)
       '@react-email/components':
         specifier: ^1.0.12
         version: 1.0.12(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -440,7 +440,7 @@ importers:
         version: 5.0.5
       openworkflow:
         specifier: 0.11.0
-        version: 0.11.0(patch_hash=2215a56dd8d18c75e2195e63bf5643ac412239dc4a527da42f5ac6e0d820b18a)(@opentelemetry/api@1.9.1)(postgres@3.4.9)
+        version: 0.11.0(patch_hash=b000b483b3dd3c93e3467736974d30eb643d206d6c9b3ceb7f9a70e7dff5949a)(@opentelemetry/api@1.9.1)(postgres@3.4.9)
       pg:
         specifier: ^8.18.0
         version: 8.23.1
@@ -18174,7 +18174,7 @@ snapshots:
 
   '@opentelemetry/semantic-conventions@1.45.0': {}
 
-  '@openworkflow/cli@0.6.0(openworkflow@0.11.0(patch_hash=2215a56dd8d18c75e2195e63bf5643ac412239dc4a527da42f5ac6e0d820b18a)(@opentelemetry/api@1.9.1)(postgres@3.4.9))(rxjs@7.8.2)':
+  '@openworkflow/cli@0.6.0(openworkflow@0.11.0(patch_hash=b000b483b3dd3c93e3467736974d30eb643d206d6c9b3ceb7f9a70e7dff5949a)(@opentelemetry/api@1.9.1)(postgres@3.4.9))(rxjs@7.8.2)':
     dependencies:
       '@clack/prompts': 1.9.0
       commander: 15.1.0
@@ -18182,7 +18182,7 @@ snapshots:
       dotenv: 18.0.10
       jiti: 2.7.0
       nypm: 0.6.12
-      openworkflow: 0.11.0(patch_hash=2215a56dd8d18c75e2195e63bf5643ac412239dc4a527da42f5ac6e0d820b18a)(@opentelemetry/api@1.9.1)(postgres@3.4.9)
+      openworkflow: 0.11.0(patch_hash=b000b483b3dd3c93e3467736974d30eb643d206d6c9b3ceb7f9a70e7dff5949a)(@opentelemetry/api@1.9.1)(postgres@3.4.9)
       posthog-node: 5.55.3(rxjs@7.8.2)
     transitivePeerDependencies:
       - rxjs
@@ -25942,7 +25942,7 @@ snapshots:
 
   opener@1.5.2: {}
 
-  openworkflow@0.11.0(patch_hash=2215a56dd8d18c75e2195e63bf5643ac412239dc4a527da42f5ac6e0d820b18a)(@opentelemetry/api@1.9.1)(postgres@3.4.9):
+  openworkflow@0.11.0(patch_hash=b000b483b3dd3c93e3467736974d30eb643d206d6c9b3ceb7f9a70e7dff5949a)(@opentelemetry/api@1.9.1)(postgres@3.4.9):
     dependencies:
       cron-parser: 5.10.1
     optionalDependencies:
