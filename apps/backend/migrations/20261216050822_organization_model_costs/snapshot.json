@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "2cb74799-4e6c-42ff-aec2-e6e7ceba11d3",
+  "id": "6a943407-e0dd-4663-b580-b43776bf09b9",
   "prevIds": ["255c2ee1-003b-4d7b-a9ac-559335268236"],
   "ddl": [
     {
@@ -5654,6 +5654,19 @@
       "generated": null,
       "identity": null,
       "name": "stage",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "organization_model_costs"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "writer",
       "entityType": "columns",
       "schema": "public",
       "table": "organization_model_costs"
@@ -11314,7 +11327,7 @@
       "table": "knowledge_branch_heads"
     },
     {
-      "columns": ["org_id", "hour", "stage"],
+      "columns": ["org_id", "hour", "stage", "writer"],
       "nameExplicit": false,
       "name": "organization_model_costs_pkey",
       "entityType": "pks",

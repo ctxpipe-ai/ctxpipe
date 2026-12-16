@@ -44,6 +44,7 @@ import {
   hasUpstreamAuth,
   unavailableResponse,
   upstreamAuthUnavailableMessage,
+  withStreamUsage,
 } from "./openai-upstream.js"
 
 const ErrorResponseSchema = z
@@ -266,23 +267,14 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
           token.ingest && ingestStepEffort(token.ingest.step),
         ),
       ) ?? {}
-    const forwarded = {
+    const forwarded = withStreamUsage({
       ...body,
       ...extras,
       model: contract.modelBase,
       // gpt-oss on Bedrock writes its reasoning into the answer text unless
       // the request turns it off.
       ...(contract.provider === "bedrock" ? { include_reasoning: false } : {}),
-      // A streamed answer then ends with a `usage` chunk for the span.
-      ...(body.stream === true
-        ? {
-            stream_options: {
-              ...(body.stream_options as Record<string, unknown> | undefined),
-              include_usage: true,
-            },
-          }
-        : {}),
-    }
+    })
     // An ingest step has no chat turn to add a generation to.
     const turnId = token.conversationId
       ? workspaceChatTurnId({

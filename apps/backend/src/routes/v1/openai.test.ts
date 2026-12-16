@@ -227,6 +227,73 @@ describe("the model cost of the generic routes", () => {
   )
 })
 
+it("records the cost of a stream that the client stops, from the generation record", async () => {
+  let lookups = 0
+  const gateway = createServer((req, res) => {
+    if (req.url === "/v1/generation?id=gen-1") {
+      lookups += 1
+      // The record comes after the first lookup.
+      res.statusCode = lookups > 1 ? 200 : 404
+      res.end(
+        JSON.stringify({
+          data: {
+            total_cost: 0.25,
+            is_byok: true,
+            upstream_inference_cost: 0.5,
+            native_tokens_prompt: 7,
+            native_tokens_completion: 3,
+          },
+        }),
+      )
+      return
+    }
+    res.setHeader("content-type", "text/event-stream")
+    res.setHeader("x-generation-id", "gen-1")
+    // The stream stays open after this part of a line.
+    res.write('data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: {"cho')
+  })
+  await new Promise<void>((resolve) =>
+    gateway.listen(0, "127.0.0.1", () => resolve()),
+  )
+  const address = gateway.address()
+  if (!address || typeof address === "string") throw new Error("no port")
+  try {
+    const response = await appWithRoutes({
+      authed: true,
+      orgId: "org_1",
+      upstreamUrl: `http://127.0.0.1:${address.port}`,
+      apiKey: "upstream-key",
+      modelProvider: "openrouter",
+    }).request("/acme/api/v1/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-5.4-nano",
+        stream: true,
+        // Not an object: it is left out.
+        stream_options: "x",
+        messages: [{ role: "user", content: "Hi" }],
+      }),
+    })
+    const reader = response.body?.getReader()
+    await reader?.read()
+    await reader?.cancel()
+    await vi.waitFor(
+      () =>
+        expect(spans.spanNamed("openai.chat")?.attributes).toMatchObject({
+          "http.response.status_code": 499,
+          "gen_ai.usage.input_tokens": 7,
+          "gen_ai.usage.output_tokens": 3,
+          "gen_ai.usage.cost": 0.75,
+        }),
+      { timeout: 5_000 },
+    )
+  } finally {
+    gateway.closeAllConnections()
+    await new Promise((resolve) => gateway.close(resolve))
+  }
+}, 10_000)
+
 describe("v1/openai proxy", () => {
   let upstream: Awaited<ReturnType<typeof startUpstream>> | null = null
 

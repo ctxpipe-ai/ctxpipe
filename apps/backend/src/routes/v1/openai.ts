@@ -28,6 +28,7 @@ import {
   hasUpstreamAuth,
   unavailableResponse,
   upstreamAuthUnavailableMessage,
+  withStreamUsage,
 } from "./openai-upstream.js"
 
 const ErrorResponseSchema = z
@@ -207,7 +208,6 @@ export const openaiRoutes = new OpenAPIHono<AppEnv>()
     const body = (await scrubForModel(converted.body)) as {
       model?: unknown
       stream?: unknown
-      stream_options?: Record<string, unknown>
       messages?: unknown[]
       temperature?: number
     }
@@ -220,13 +220,7 @@ export const openaiRoutes = new OpenAPIHono<AppEnv>()
     return forwardToUpstream(
       c,
       "/v1/chat/completions",
-      // A streamed answer then ends with a `usage` chunk, which has the cost.
-      body.stream === true
-        ? {
-            ...body,
-            stream_options: { ...body.stream_options, include_usage: true },
-          }
-        : body,
+      withStreamUsage(body),
       observedModelCall("openai.chat", "chat", body.model),
     )
   })

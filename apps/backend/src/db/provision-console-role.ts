@@ -31,7 +31,7 @@ const READ_VIEWS: Record<string, string> = {
   // place, with no user and no organization.
   mcp_query_places: `SELECT hour, country, city, latitude, longitude, queries FROM public.mcp_query_places`,
   // USD for each organization, hour and stage (CTX-2153). It holds no user.
-  organization_model_costs: `SELECT org_id AS organization_id, hour, stage, cost_usd FROM public.organization_model_costs`,
+  organization_model_costs: `SELECT org_id AS organization_id, hour, stage, sum(cost_usd) AS cost_usd FROM public.organization_model_costs GROUP BY org_id, hour, stage`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */

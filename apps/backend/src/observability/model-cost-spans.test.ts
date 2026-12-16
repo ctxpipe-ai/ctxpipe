@@ -2,7 +2,7 @@ import { ROOT_CONTEXT, TraceFlags, trace } from "@opentelemetry/api"
 import { afterAll, expect, it } from "vitest"
 
 import { parseEnv } from "../config/env.js"
-import { takeModelCosts } from "./model-cost-spans.js"
+import { modelCosts } from "./model-cost-spans.js"
 import { initOtel, shutdownOtel } from "./otel.js"
 
 afterAll(async () => {
@@ -36,12 +36,13 @@ it("counts the cost of a model call whose client asks for no sampling", () => {
       unsampled,
     )
     .end()
-  expect(takeModelCosts()).toEqual([
+  expect([...modelCosts.values()]).toEqual([
     {
       orgId: "org_1",
       hour: Date.parse("2026-12-01T10:00:00Z"),
       stage: "jev.decide",
       usd: 0.5,
+      writtenUsd: 0,
     },
   ])
 })

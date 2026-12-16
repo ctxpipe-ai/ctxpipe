@@ -2,8 +2,9 @@ CREATE TABLE "organization_model_costs" (
 	"org_id" text,
 	"hour" timestamp with time zone,
 	"stage" text,
+	"writer" text,
 	"cost_usd" double precision NOT NULL,
-	CONSTRAINT "organization_model_costs_pkey" PRIMARY KEY("org_id","hour","stage")
+	CONSTRAINT "organization_model_costs_pkey" PRIMARY KEY("org_id","hour","stage","writer")
 );
 --> statement-breakpoint
 ALTER TABLE "organization_model_costs" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint

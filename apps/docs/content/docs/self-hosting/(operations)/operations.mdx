@@ -114,6 +114,8 @@ write does not stop or delay a model call, and the next write tries again. A
 process that crashes loses the costs of its last minute. The costs are the ones
 that the model gateway reports; a gateway that reports no cost gives no row,
 except for ingestion, where ctxpipe then estimates the cost from the tokens.
+The costs come from the trace spans, so they follow `OTEL_TRACES_SAMPLER` when
+you set it.
 When you delete an organization, Postgres deletes its rows too.
 
 After the Drizzle migrations, migrate runs the backfills. The org backfill

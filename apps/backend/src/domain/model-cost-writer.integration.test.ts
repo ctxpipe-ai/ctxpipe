@@ -13,7 +13,10 @@ import {
   contextWithAttributionBag,
 } from "../observability/attribution.js"
 import { withLlmGeneration } from "../observability/llm-spans.js"
-import { ModelCostSpanProcessor } from "../observability/model-cost-spans.js"
+import {
+  ModelCostSpanProcessor,
+  modelCosts,
+} from "../observability/model-cost-spans.js"
 import { AttributionUrlSpanProcessor } from "../observability/otel.js"
 import { writeModelCosts } from "./model-cost-writer.js"
 
@@ -148,6 +151,22 @@ describe("writeModelCosts", () => {
     expect(after.at(-1)?.slice(1)).toEqual(["workspace.commit-subject", 0.25])
   })
 
+  it("counts a cost one time when a committed write runs again", async () => {
+    span("jev.decide", "2026-12-03T00:00:00Z", {
+      "ctxpipe.org.id": orgB,
+      "gen_ai.usage.cost": 0.5,
+    })
+    await writeModelCosts()
+    // The reply of the commit was lost: the process does not know the write.
+    for (const total of modelCosts.values()) total.writtenUsd = 0
+    await writeModelCosts()
+    expect(await rows(orgB)).toContainEqual([
+      "2026-12-03T00:00:00.000Z",
+      "jev.decide",
+      0.5,
+    ])
+  })
+
   it("drops the cost of a deleted organization and writes the others", async () => {
     const gone = `org_${randomUUID()}`
     for (const orgId of [gone, orgA])
@@ -161,7 +180,7 @@ describe("writeModelCosts", () => {
       "jev.decide",
       0.7,
     ])
-    // Nothing waits for it: the organization now exists, and no row comes.
+    // Its cost is gone: the organization now exists, and no row comes.
     await addOrganization(gone)
     await writeModelCosts()
     expect(await rows(gone)).toEqual([])

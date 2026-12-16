@@ -189,8 +189,11 @@ export function initOtel(env: Env): void {
   if (started) return
   const tracesEndpoint = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
   // Record each span. The default sampler follows the `traceparent` header of
-  // the client, so a client could turn off the record of its model costs.
-  const sampler = new AlwaysOnSampler()
+  // the client, so a client could turn off the record of its model costs. An
+  // operator can still set a sampler, and the model costs follow it.
+  const sampler = process.env.OTEL_TRACES_SAMPLER
+    ? undefined
+    : new AlwaysOnSampler()
   const spanProcessors = [
     new AttributionUrlSpanProcessor(),
     new ModelCostSpanProcessor(),

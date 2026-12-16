@@ -99,7 +99,7 @@ describe("model proxy completion", () => {
     expect(statuses).toEqual([502])
   })
   it("records a client cancellation", async () => {
-    let upstream: ReadableStreamDefaultController<Uint8Array> | undefined
+    let stopped = false
     server.use(
       http.post(
         `${origin}/v1/chat/completions`,
@@ -107,8 +107,10 @@ describe("model proxy completion", () => {
           new HttpResponse(
             new ReadableStream({
               start(controller) {
-                upstream = controller
                 controller.enqueue(new TextEncoder().encode("data: first\n\n"))
+              },
+              cancel() {
+                stopped = true
               },
             }),
           ),
@@ -119,9 +121,8 @@ describe("model proxy completion", () => {
     if (!response.body) throw new Error("Expected a response body")
     const reader = response.body.getReader()
     await reader.read()
-    const canceled = reader.cancel()
-    upstream?.close()
-    await canceled
+    await reader.cancel()
+    expect(stopped).toBe(true)
     expect(statuses).toEqual([499])
   })
 })

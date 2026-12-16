@@ -5,8 +5,15 @@ import { SignatureV4 } from "@smithy/signature-v4"
 
 import type { AppEnv } from "../../app/env.js"
 import { observeWorkspaceChatCompletionStream } from "../../domain/workspaces/workspace-chat-model-proxy.js"
-import { getLogger } from "../../observability/logger.js"
-import { proxiedBody } from "../../retrieval/services/openRouterProvider.js"
+import {
+  TransientHttpError,
+  withTransientHttpRetry,
+} from "../../lib/withTransientHttpRetry.js"
+import { getLogger, log } from "../../observability/logger.js"
+import {
+  isOpenRouterCall,
+  proxiedBody,
+} from "../../retrieval/services/openRouterProvider.js"
 
 type OpenAiProxyContext = Parameters<
   Parameters<OpenAPIHono<AppEnv>["openapi"]>[1]
@@ -117,6 +124,84 @@ async function fetchOpenAiCompatibleUpstream(input: {
   }
 }
 
+/**
+ * The body of a streamed call that asks for the usage, with the cost, in a
+ * last chunk. A client value that is not an object is left out.
+ */
+export function withStreamUsage<T extends Record<string, unknown>>(body: T): T {
+  if (body.stream !== true) return body
+  const options = body.stream_options
+  return {
+    ...body,
+    stream_options: {
+      ...(options && typeof options === "object" && !Array.isArray(options)
+        ? options
+        : {}),
+      include_usage: true,
+    },
+  }
+}
+
+/**
+ * The usage of a generation whose stream stopped before its last chunk, as
+ * an SSE chunk for the observer. OpenRouter keeps a record of each
+ * generation with its cost, also of a cancelled one. The record can come
+ * some seconds later, so this tries for about 15 s. Undefined when there is
+ * no record, or when the gateway is not OpenRouter.
+ */
+async function interruptedUsage(
+  env: AppEnv["Variables"]["env"],
+  target: string,
+  path: string,
+  upstream: Response,
+): Promise<Uint8Array | undefined> {
+  const id = upstream.headers.get("x-generation-id")
+  if (!id || !isOpenRouterCall(env.MODEL_PROVIDER, target)) return undefined
+  const url = `${target.slice(0, -path.length)}/v1/generation?id=${encodeURIComponent(id)}`
+  try {
+    const { data } = await withTransientHttpRetry(
+      async () => {
+        const response = await fetch(url, {
+          headers: {
+            authorization: `Bearer ${env.MODEL_PROVIDER_API_KEY?.trim()}`,
+          },
+          signal: AbortSignal.timeout(5_000),
+        })
+        if (!response.ok)
+          throw new TransientHttpError("no generation record", response.status)
+        return (await response.json()) as {
+          data: {
+            total_cost: number
+            is_byok: boolean
+            upstream_inference_cost: number | null
+            native_tokens_prompt: number | null
+            native_tokens_completion: number | null
+          }
+        }
+      },
+      { retries: 4, baseDelayMs: 1_000 },
+    )
+    const usage = {
+      prompt_tokens: data.native_tokens_prompt,
+      completion_tokens: data.native_tokens_completion,
+      cost: data.total_cost,
+      is_byok: data.is_byok,
+      cost_details: { upstream_inference_cost: data.upstream_inference_cost },
+    }
+    // The first line break ends a line that the stream cut.
+    return new TextEncoder().encode(
+      `\ndata: ${JSON.stringify({ choices: [], usage })}\n\n`,
+    )
+  } catch (error) {
+    log.warn({
+      step: "openai-proxy.interrupted-cost",
+      message: "No cost for an interrupted model call",
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return undefined
+  }
+}
+
 export async function forwardToUpstream(
   c: OpenAiProxyContext,
   path: string,
@@ -204,7 +289,9 @@ export async function forwardToUpstream(
   if (contentType) headers.set("content-type", contentType)
   const status = upstream.status as 200 | 400 | 401 | 404 | 429 | 503
   return c.body(
-    observedBody(upstream, options, c.req.raw.signal),
+    observedBody(upstream, options, c.req.raw.signal, () =>
+      interruptedUsage(env, target, path, upstream),
+    ),
     status,
     Object.fromEntries(headers),
   )
@@ -292,11 +379,16 @@ type CompletionObserver = {
   onObservedComplete?: (status: number) => void | Promise<void>
 }
 
-/** Close the observation on EOF, upstream failure, or client cancellation. */
+/**
+ * Close the observation on EOF, upstream failure, or client cancellation. A
+ * stream that did not end gets its usage from `lateUsage` first. The client
+ * does not wait for that.
+ */
 function observedBody(
   response: Response,
   observer?: CompletionObserver,
   signal?: AbortSignal,
+  lateUsage?: () => Promise<Uint8Array | undefined>,
 ): ReadableStream<Uint8Array> {
   if (!observer?.observe || !response.body) {
     void observer?.onObservedComplete?.(response.status)
@@ -316,8 +408,17 @@ function observedBody(
     signal?.removeEventListener("abort", abort)
     await observer.onObservedComplete?.(status)
   }
+  const interrupt = async (status: number) => {
+    if (ended) return
+    ended = true
+    signal?.removeEventListener("abort", abort)
+    const usage = await lateUsage?.()
+    if (usage) observer.observe?.(usage)
+    await observer.onObservedComplete?.(status)
+  }
   const abort = () => {
-    void finish(499).finally(() => reader.cancel().catch(() => {}))
+    void interrupt(499)
+    void reader.cancel().catch(() => {})
   }
   signal?.addEventListener("abort", abort, { once: true })
   if (signal?.aborted) abort()
@@ -344,12 +445,12 @@ function observedBody(
           }
         }
       } catch (error) {
-        await finish(502)
+        void interrupt(502)
         controller.error(error)
       }
     },
     async cancel(reason) {
-      await finish(499)
+      void interrupt(499)
       await reader.cancel(reason)
     },
   })

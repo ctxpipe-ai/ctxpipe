@@ -1,39 +1,25 @@
 import type { AttributeValue } from "@opentelemetry/api"
 import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace-base"
 
-/** The model cost of one organization in one hour and stage. */
+/** The model cost that this process saw of one organization, hour and stage. */
 export type ModelCost = {
   orgId: string
   /** The start of the hour, in milliseconds since the epoch. */
   hour: number
   stage: string
   usd: number
+  /** The part of `usd` that is in the database. */
+  writtenUsd: number
 }
 
 const HOUR_MS = 60 * 60 * 1000
 
-const pending = new Map<string, ModelCost>()
-
-/** Add a cost to the costs that wait for the writer. */
-export function addModelCost(cost: ModelCost): void {
-  const key = JSON.stringify([cost.orgId, cost.hour, cost.stage])
-  const sum = pending.get(key)
-  if (sum) sum.usd += cost.usd
-  else pending.set(key, { ...cost })
-}
-
 /**
- * Take the costs that wait. The caller writes them, or adds them again. They
- * have one order in each process: two processes that write the same rows at
- * the same time then wait for each other and do not deadlock.
+ * The running totals of this process. The writer writes a total, not an
+ * addition, so a write that runs two times counts one time. It removes a
+ * total when no more calls of its hour can end.
  */
-export function takeModelCosts(): ModelCost[] {
-  const costs = [...pending]
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([, cost]) => cost)
-  pending.clear()
-  return costs
-}
+export const modelCosts = new Map<string, ModelCost>()
 
 /**
  * The stage of a span with a cost. The HyperDX table "Cost by organization"
@@ -74,12 +60,12 @@ export class ModelCostSpanProcessor implements SpanProcessor {
       usdOf(attributes["ctxpipe.knowledge.vision_cost_usd"])
     if (usd <= 0) return
     const startedMs = span.startTime[0] * 1000
-    addModelCost({
-      orgId,
-      hour: startedMs - (startedMs % HOUR_MS),
-      stage: stageOf(span.name),
-      usd,
-    })
+    const hour = startedMs - (startedMs % HOUR_MS)
+    const stage = stageOf(span.name)
+    const key = JSON.stringify([orgId, hour, stage])
+    const total = modelCosts.get(key)
+    if (total) total.usd += usd
+    else modelCosts.set(key, { orgId, hour, stage, usd, writtenUsd: 0 })
   }
 
   shutdown(): Promise<void> {
