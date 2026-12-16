@@ -268,7 +268,7 @@ it("records the cost of a stream that the client stops, from the generation reco
       })
     }),
   )
-  gateway.listen({ onUnhandledRequest: "error" })
+  gateway.listen({ onUnhandledFrame: "error" })
   try {
     const response = await appWithRoutes({
       authed: true,
