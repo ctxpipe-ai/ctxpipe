@@ -75,8 +75,12 @@ describe("workspace chat turn trace", () => {
       /* drain */
     }
     const firstProxy = proxyRequest(() => {
-      beginWorkspaceChatProxyGeneration("run_trace")
+      const span = beginWorkspaceChatProxyGeneration("run_trace", {
+        orgId: "org_1",
+      })
       recordWorkspaceChatProxyGeneration("run_trace", {
+        span,
+        orgId: "org_1",
         ttfbMs: 10,
         durationMs: 20,
         finishReason: "tool_calls",
@@ -84,8 +88,12 @@ describe("workspace chat turn trace", () => {
       })
     })
     proxyRequest(() => {
-      beginWorkspaceChatProxyGeneration("run_trace")
+      const span = beginWorkspaceChatProxyGeneration("run_trace", {
+        orgId: "org_1",
+      })
       recordWorkspaceChatProxyGeneration("run_trace", {
+        span,
+        orgId: "org_1",
         ttfbMs: 10,
         durationMs: 20,
         finishReason: "stop",
@@ -134,16 +142,43 @@ describe("workspace chat turn trace", () => {
 })
 
 describe("workspace chat otel turn summary", () => {
+  it("keeps the cost of a call that a second call and the end of the turn overlap", () => {
+    beginWorkspaceChatTurn("conv_cost", "run_cost")
+    const first = beginWorkspaceChatProxyGeneration("run_cost")
+    const second = beginWorkspaceChatProxyGeneration("run_cost")
+    finishWorkspaceChatTurn("run_cost")
+    for (const [span, cost] of [
+      [first, 0.1],
+      [second, 0.2],
+    ] as const)
+      recordWorkspaceChatProxyGeneration("run_cost", {
+        span,
+        ttfbMs: 1,
+        durationMs: 1,
+        finishReason: "stop",
+        tools: [],
+        usage: { cost },
+      })
+    expect(
+      exporter
+        .getFinishedSpans()
+        .filter((span) => span.name.startsWith("generation"))
+        .map((span) => span.attributes["gen_ai.usage.cost"]),
+    ).toEqual([0.1, 0.2])
+  })
+
   it("records generation loops and the tool gap before the next completion", () => {
     beginWorkspaceChatTurn("conv_otel", "run_otel")
     recordWorkspaceChatProxyGeneration("run_otel", {
+      span: beginWorkspaceChatProxyGeneration("run_otel"),
       ttfbMs: 80,
       durationMs: 200,
       finishReason: "tool_calls",
       tools: ["bash"],
     })
-    beginWorkspaceChatProxyGeneration("run_otel")
+    const span = beginWorkspaceChatProxyGeneration("run_otel")
     recordWorkspaceChatProxyGeneration("run_otel", {
+      span,
       ttfbMs: 40,
       durationMs: 90,
       finishReason: "stop",
@@ -166,16 +201,18 @@ describe("workspace chat otel turn summary", () => {
 
   it("records the content length and the delta kinds of each generation, not its text (CTX-1786)", () => {
     beginWorkspaceChatTurn("conv_kinds", "run_kinds")
-    beginWorkspaceChatProxyGeneration("run_kinds")
+    const span = beginWorkspaceChatProxyGeneration("run_kinds")
     recordWorkspaceChatProxyGeneration("run_kinds", {
+      span,
       ttfbMs: 700,
       durationMs: 1800,
       finishReason: "stop",
       tools: [],
       deltaKinds: { empty: 70 },
     })
-    beginWorkspaceChatProxyGeneration("run_kinds")
+    const second = beginWorkspaceChatProxyGeneration("run_kinds")
     recordWorkspaceChatProxyGeneration("run_kinds", {
+      span: second,
       ttfbMs: 40,
       durationMs: 90,
       finishReason: "stop",
@@ -218,9 +255,10 @@ describe("workspace chat otel turn summary", () => {
     it("measures from the send to the agent's first model request", () => {
       beginWorkspaceChatTurn("conv_first_call", "run_first_call")
       vi.advanceTimersByTime(4_200)
-      beginWorkspaceChatProxyGeneration("run_first_call")
+      const span = beginWorkspaceChatProxyGeneration("run_first_call")
       vi.advanceTimersByTime(900)
       recordWorkspaceChatProxyGeneration("run_first_call", {
+        span,
         ttfbMs: 900,
         durationMs: 900,
         finishReason: "tool_calls",
@@ -254,6 +292,7 @@ describe("workspace chat otel turn summary", () => {
     beginWorkspaceChatTurn("conv_overlap", "run_a")
     beginWorkspaceChatTurn("conv_overlap", "run_b")
     recordWorkspaceChatProxyGeneration("run_a", {
+      span: beginWorkspaceChatProxyGeneration("run_a"),
       ttfbMs: 10,
       durationMs: 20,
       finishReason: "stop",
@@ -261,6 +300,7 @@ describe("workspace chat otel turn summary", () => {
       text: "response-from-run-a",
     })
     recordWorkspaceChatProxyGeneration("run_b", {
+      span: beginWorkspaceChatProxyGeneration("run_b"),
       ttfbMs: 11,
       durationMs: 21,
       finishReason: "stop",
@@ -301,8 +341,9 @@ describe("workspace chat otel turn summary", () => {
       content: `message ${index} ${"x".repeat(1024)}`,
     }))
     beginWorkspaceChatTurn("conv_long", "run_long")
-    beginWorkspaceChatProxyGeneration("run_long", { messages })
+    const span = beginWorkspaceChatProxyGeneration("run_long", { messages })
     recordWorkspaceChatProxyGeneration("run_long", {
+      span,
       ttfbMs: 1,
       durationMs: 1,
       finishReason: "stop",
@@ -367,3 +408,20 @@ describe("workspace chat otel turn summary", () => {
       expect(span.attributes["ctxpipe.gen_ai.summary"], span.name).toBe(true)
   })
 })
+
+it.each([
+  { reasoningEffort: "low", recorded: "low" },
+  { reasoningEffort: "private text", recorded: undefined },
+])(
+  "records only a known reasoning effort ($reasoningEffort)",
+  ({ reasoningEffort, recorded }) => {
+    beginWorkspaceChatProxyGeneration("run_elsewhere", {
+      reasoningEffort,
+    }).end()
+    expect(
+      exporter.getFinishedSpans().at(-1)?.attributes[
+        "gen_ai.request.reasoning_effort"
+      ],
+    ).toBe(recorded)
+  },
+)

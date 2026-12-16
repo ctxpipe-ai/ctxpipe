@@ -253,6 +253,12 @@ describe("the console role on workflow_runs", () => {
       ],
       members: ["id", "organization_id", "user_id", "role", "created_at"],
       milestones: ["user_id", "milestone", "occurred_at"],
+      organization_model_costs: [
+        "organization_id",
+        "hour",
+        "stage",
+        "cost_usd",
+      ],
       organizations: ["id", "name", "slug", "created_at"],
       sessions: [
         "id",
@@ -298,6 +304,7 @@ describe("the console role on workflow_runs", () => {
       consoleSql`select 1 from public.accounts limit 1`,
       consoleSql`select 1 from public.user_last_sign_in limit 1`,
       consoleSql`select 1 from public.mcp_query_places limit 1`,
+      consoleSql`select 1 from public.organization_model_costs limit 1`,
       consoleSql`select payload from public.crm_intake_outbox limit 1`,
     ])
       await expect(statement).rejects.toThrow(/permission denied/)

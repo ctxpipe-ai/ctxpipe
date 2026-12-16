@@ -44,6 +44,7 @@ import {
   hasUpstreamAuth,
   unavailableResponse,
   upstreamAuthUnavailableMessage,
+  withStreamUsage,
 } from "./openai-upstream.js"
 
 const ErrorResponseSchema = z
@@ -266,23 +267,14 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
           token.ingest && ingestStepEffort(token.ingest.step),
         ),
       ) ?? {}
-    const forwarded = {
+    const forwarded = withStreamUsage({
       ...body,
       ...extras,
       model: contract.modelBase,
       // gpt-oss on Bedrock writes its reasoning into the answer text unless
       // the request turns it off.
       ...(contract.provider === "bedrock" ? { include_reasoning: false } : {}),
-      // A streamed answer then ends with a `usage` chunk for the span.
-      ...(body.stream === true
-        ? {
-            stream_options: {
-              ...(body.stream_options as Record<string, unknown> | undefined),
-              include_usage: true,
-            },
-          }
-        : {}),
-    }
+    })
     // An ingest step has no chat turn to add a generation to.
     const turnId = token.conversationId
       ? workspaceChatTurnId({
@@ -295,12 +287,18 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
     // lost generation that the proxy asks again for is a generation too
     // (CTX-1866).
     const beginGeneration = () => {
-      if (turnId)
-        beginWorkspaceChatProxyGeneration(turnId, {
-          model: contract.modelBase,
-          messages: body.messages,
-          reasoningEffort: extras.reasoning_effort ?? body.reasoning_effort,
-        })
+      const turn = turnId
+        ? {
+            id: turnId,
+            orgId: token.orgId,
+            span: beginWorkspaceChatProxyGeneration(turnId, {
+              orgId: token.orgId,
+              model: contract.modelBase,
+              messages: body.messages,
+              reasoningEffort: extras.reasoning_effort ?? body.reasoning_effort,
+            }),
+          }
+        : undefined
       const startedAt = Date.now()
       let ttfbMs: number | null = null
       const observer = observeWorkspaceChatCompletionStream()
@@ -332,7 +330,7 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
             usage: observer.usage,
             ...(cost ? { cost } : {}),
           })
-          recordWorkspaceChatProxyCompletion(turnId, {
+          recordWorkspaceChatProxyCompletion(turn, {
             ttfbMs: ttfbMs ?? Date.now() - startedAt,
             durationMs: Date.now() - startedAt,
             finishReason: observer.finishReason,

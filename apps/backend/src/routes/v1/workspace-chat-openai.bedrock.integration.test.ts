@@ -320,7 +320,9 @@ describe("workspace chat model proxy on Bedrock", () => {
           headers: { "content-type": "text/event-stream" },
         }),
     )
-    beginWorkspaceChatTurn(chat.conversationId)
+    beginWorkspaceChatTurn(chat.conversationId, undefined, {
+      orgId: chat.orgId,
+    })
 
     const res = await chatTurn({
       model: "ctxpipe/anything",
@@ -395,10 +397,18 @@ describe("workspace chat model proxy on Bedrock", () => {
       client.signal,
     )
     await vi.waitFor(() => expect(seen).toHaveLength(1))
-    client.abort()
-    await res.then((response) => response.body?.cancel()).catch(() => {})
-
-    await vi.waitFor(() => expect(cancelled).toBe(true))
+    // The proxy reads on for a minute, for the usage, and then stops.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      client.abort()
+      await vi.advanceTimersByTimeAsync(60_000)
+      await res.then((response) => response.body?.cancel()).catch(() => {})
+      await vi.waitFor(() => expect(cancelled).toBe(true))
+      // The span exporter of the test ends its export on a timer.
+      await vi.runAllTimersAsync()
+    } finally {
+      vi.useRealTimers()
+    }
     expect(seen).toHaveLength(1)
   })
 

@@ -104,6 +104,23 @@ MCP client calls from the servers of its provider, so its place is a data
 center of the provider. The rows stay for 35 days. Only hosted production
 writes them. In a self-hosted deployment, the view is empty.
 
+The view `console_read.organization_model_costs` (`organization_id`, `hour`,
+`stage`, `cost_usd`) shows the model cost of each organization in USD, for each
+hour and stage. The stages are `ingestion`, `embeddings`, `vision` and `chat`;
+each other kind of model call has the name of its trace span. The backend and
+the worker add up the cost of their model calls in memory, and write it to the
+table `organization_model_costs` each minute and when they stop. A failed
+write does not stop or delay a model call, and the next write tries again. A
+process that crashes loses the costs of its last minute. The costs are the ones
+that the model gateway reports; a gateway that reports no cost gives no row,
+except for ingestion, where ctxpipe then estimates the cost from the tokens.
+The costs come from the trace spans. `OTEL_TRACES_SAMPLER` selects only the spans
+that go to your trace backend: the costs count each model call.
+When a client stops an answer, ctxpipe reads the cost from the generation record
+of OpenRouter. With another gateway, it reads the answer on for up to a minute
+to get the usage, and your provider charges you for that part too.
+When you delete an organization, Postgres deletes its rows too.
+
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
 `BEFORE INSERT` triggers on `repository_checkouts`, `confluence_spaces`, and

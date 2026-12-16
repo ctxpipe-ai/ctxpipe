@@ -328,4 +328,46 @@ describeWithDatabase("workspace-chat capability attribution", () => {
       "ctxpipe.conversation.id": conversationId,
     })
   })
+
+  it("keeps the cost of a completion for the capability's organization when no turn of it is open here", async () => {
+    server.use(
+      http.post(`${MODEL_PROVIDER_URL}/chat/completions`, () =>
+        HttpResponse.json({
+          model: "test/model-fast",
+          choices: [{ message: { content: "Hi" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.003 },
+        }),
+      ),
+    )
+    const complete = async () => {
+      exporter.reset()
+      const res = await appWithRoutes().request(
+        `/${orgSlug}/api/v1/workspace-chat/openai/v1/chat/completions`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${await capability()}`,
+          },
+          body: JSON.stringify({ messages: [{ role: "user", content: "Hi" }] }),
+        },
+      )
+      expect(res.status).toBe(200)
+      await res.text()
+      const generations = exporter
+        .getFinishedSpans()
+        .filter((item) => item.name.startsWith("generation"))
+      expect(generations).toHaveLength(1)
+      expect(generations[0]?.attributes).toMatchObject({
+        "ctxpipe.org.id": orgId,
+        "gen_ai.usage.cost": 0.003,
+      })
+    }
+    // Another organization uses the same turn id.
+    beginWorkspaceChatTurn("conv_other", conversationId, { orgId: "org_other" })
+    await complete()
+    expect(finishWorkspaceChatTurn(conversationId)?.generations).toEqual([])
+    // The turn is in another process.
+    await complete()
+  })
 })

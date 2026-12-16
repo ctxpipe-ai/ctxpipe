@@ -4,6 +4,7 @@ import type { Serve } from "bun"
 import { createApp } from "./app/app.js"
 import { parseEnv } from "./config/env.js"
 import { closeDb } from "./db/client.js"
+import { writeModelCosts } from "./domain/model-cost-writer.js"
 import {
   refuseVercelSandboxRows,
   warnIfUnsandboxed,
@@ -47,15 +48,17 @@ scrubForModel("").catch((error: unknown) => {
 // The counts of MCP queries, once a minute. The timer does not keep the
 // process alive.
 setInterval(() => void mcpQueryCounter.write(), 60_000).unref()
+// The model cost of each organization, once a minute.
+setInterval(() => void writeModelCosts(), 60_000).unref()
 let shuttingDown = false
 
 async function shutdownResources() {
   if (shuttingDown) return
   shuttingDown = true
-  // The telemetry does not wait for the last MCP counts: the database can be
+  // The telemetry does not wait for the last MCP counts and model costs: the database can be
   // slow to answer. The second flush sends the log of a failed write.
   await Promise.all([
-    mcpQueryCounter.write().then(flushEvlog),
+    Promise.all([mcpQueryCounter.write(), writeModelCosts()]).then(flushEvlog),
     flushEvlog(),
     shutdownOtel(),
   ])
