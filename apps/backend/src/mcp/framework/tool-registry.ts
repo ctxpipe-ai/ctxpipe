@@ -19,6 +19,7 @@ import {
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger } from "../../observability/logger.js"
 import { runMcpToolCall, setMcpOrgSlugHash } from "../correlation.js"
+import { organizationQueryCounter } from "../organization-queries.js"
 import { mcpQueryCounter } from "../query-places.js"
 import { withInFlightLimit } from "./in-flight.js"
 import { McpToolError } from "./tool-errors.js"
@@ -79,7 +80,8 @@ type McpReadToolDefinition<
    * knowledge, or the code of the repositories that it links. The first
    * successful call of such a tool is the user's `first-mcp-query` for the
    * CRM, the moment the user is Active (CTX-1991), and each successful call
-   * counts at its place (`query-places.ts`). A discovery or meta tool
+   * counts for its organization (`organization-queries.ts`) and at its place
+   * (`query-places.ts`). A discovery or meta tool
    * (`list_workspaces`, `list_files`) leaves it unset.
    */
   workspaceContent?: true
@@ -216,14 +218,17 @@ export function defineMcpReadTool<
           : definition.org === "one" || args.workspace !== undefined
             ? await onlyToolOrgSlug()
             : undefined
-      const output = await withCallOrg(slug, async (org) => {
+      const { org, output } = await withCallOrg(slug, async (org) => {
         const input = args as ToolInput<Shape>
         const context = { org } as ToolContext<Mode>
-        return definition.run(input, context)
+        return { org, output: await definition.run(input, context) }
       })
       if (definition.workspaceContent) {
         recordMcpMilestone("first-mcp-query")
         mcpQueryCounter.count(currentMcpRequestHeaders())
+        // A tool that reads Workspace content has the org mode `one`, so it
+        // always has an organization here.
+        if (org) organizationQueryCounter.count(org.id)
       }
       const result = definition.describeResult?.(output)
       if (result)

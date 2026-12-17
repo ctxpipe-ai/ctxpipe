@@ -7,7 +7,7 @@ import postgres from "postgres"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
-import { getSystemDb } from "../../db/client.js"
+import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { ownerUrlForMigrate } from "../../db/owner-migrate-url.js"
 import { CONSOLE_ROLE_NAME } from "../../db/provision-console-role.js"
 import {
@@ -22,6 +22,7 @@ import {
 import { crmIntakeOutbox } from "../../db/schema/crm_intake_outbox.js"
 import { earlyAccessInviteRedemptions } from "../../db/schema/early_access_invite_redemptions.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
+import { organizationMcpQueries } from "../../db/schema/organization-mcp-queries.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { generateObjectId } from "../../lib/id.js"
@@ -259,6 +260,8 @@ describe("the console role on workflow_runs", () => {
         "stage",
         "cost_usd",
       ],
+      // No user and no place.
+      organization_queries: ["organization_id", "hour", "queries"],
       organizations: ["id", "name", "slug", "created_at"],
       sessions: [
         "id",
@@ -305,6 +308,7 @@ describe("the console role on workflow_runs", () => {
       consoleSql`select 1 from public.user_last_sign_in limit 1`,
       consoleSql`select 1 from public.mcp_query_places limit 1`,
       consoleSql`select 1 from public.organization_model_costs limit 1`,
+      consoleSql`select 1 from public.organization_mcp_queries limit 1`,
       consoleSql`select payload from public.crm_intake_outbox limit 1`,
     ])
       await expect(statement).rejects.toThrow(/permission denied/)
@@ -355,6 +359,20 @@ describe("the console role on workflow_runs", () => {
         .delete(crmIntakeOutbox)
         .where(eq(crmIntakeOutbox.userId, otherUserId))
     }
+  })
+
+  it("reads the MCP queries of each organization, with no organization context", async () => {
+    const hour = new Date("2026-12-01T10:00:00.000Z")
+    // The organization's delete removes the row.
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .insert(organizationMcpQueries)
+        .values({ orgId: seed.orgId, hour, queries: 7 }),
+    )
+    const rows = await consoleSql<
+      { organization_id: string; hour: Date; queries: number }[]
+    >`select * from console_read.organization_queries where organization_id = ${seed.orgId}`
+    expect(rows).toEqual([{ organization_id: seed.orgId, hour, queries: 7 }])
   })
 
   it("owns the schema console, which the app role cannot use", async () => {

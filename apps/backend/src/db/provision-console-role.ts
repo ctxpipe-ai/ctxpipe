@@ -30,6 +30,9 @@ const READ_VIEWS: Record<string, string> = {
   // Where the MCP queries come from (CTX-2167): a count for each hour and
   // place, with no user and no organization.
   mcp_query_places: `SELECT hour, country, city, latitude, longitude, queries FROM public.mcp_query_places`,
+  // How many MCP queries each organization makes in each hour (CTX-2167). It
+  // holds no user and no place.
+  organization_queries: `SELECT org_id AS organization_id, hour, queries FROM public.organization_mcp_queries`,
   // USD for each organization, hour and stage (CTX-2153). It holds no user.
   organization_model_costs: `SELECT org_id AS organization_id, hour, stage, sum(cost_usd) AS cost_usd FROM public.organization_model_costs GROUP BY org_id, hour, stage`,
 }
