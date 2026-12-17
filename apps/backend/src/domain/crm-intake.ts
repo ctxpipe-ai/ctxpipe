@@ -3,14 +3,15 @@ import {
   asc,
   eq,
   exists,
+  gte,
   inArray,
   isNotNull,
   isNull,
-  lt,
   lte,
   min,
   notExists,
   or,
+  type SQL,
   type SQLWrapper,
   sql,
 } from "drizzle-orm"
@@ -52,9 +53,13 @@ import { log } from "../observability/logger.js"
  * The Better Auth hook writes a row to `crm_intake_outbox` and makes no
  * network call, so the CRM cannot slow down or fail a sign-up. The worker
  * sends the due rows to the CRM intake with a Cloudflare Access service token
- * and tries again with backoff until the intake accepts the row. Only hosted
- * production records and sends: a preview runs on a copy of the production
- * data, so a preview must never post, even when it has the variables.
+ * and tries again with backoff until the intake accepts the row. Every account
+ * goes, with the state of its email (CTX-2187): one that is not verified goes
+ * without its name and company, and goes again when it is. Once a day the
+ * worker posts the list of all accounts, which the intake compares with the
+ * CRM (`sendDueCompare`). Only hosted production records and sends: a preview
+ * runs on a copy of the production data, so a preview must never post, even
+ * when it has the variables.
  */
 
 type Env = Record<string, string | undefined>
@@ -65,7 +70,19 @@ type CrmIntakeTarget = { url: string; clientId: string; clientSecret: string }
 const FIRST_SEND_DELAY_MS = 5 * 60_000
 /** A claimed row is not claimed again for this time, while its send runs. */
 const CLAIM_LEASE_MS = 2 * 60_000
-const STALE_AFTER_MS = 24 * 60 * 60_000
+/**
+ * A row with this many tries is stale: with the backoff of `retryDelayMs`, the
+ * intake did not accept it for 24 hours. The age of a row does not show that:
+ * the second contact of an account waits until the user verifies the email,
+ * and a milestone waits for the contact.
+ */
+const STALE_ATTEMPTS = 30
+
+const DAY_MS = 24 * 60 * 60_000
+/** The one row of the daily compare: a fixed id, so that no task adds a second one. */
+const COMPARE_ROW_ID = "crmo_accounts_compare"
+/** The daily compare waits for the unsent rows for this time at most. */
+const COMPARE_WAIT_MS = 60 * 60_000
 
 /** The intake refuses a larger body. */
 const MAX_BODY_BYTES = 16 * 1024
@@ -80,6 +97,9 @@ export const STALE_ALERT_MESSAGE =
   "CRM intake: sign-ups not sent for more than 24 hours"
 /** The stable message of the alert on a sign-up that the intake refused. */
 export const REFUSED_ALERT_MESSAGE = "CRM intake: the intake refused a sign-up"
+/** The stable message of a daily compare that the intake did not accept. */
+export const COMPARE_FAILED_MESSAGE =
+  "CRM intake: the daily compare failed. It is tried again"
 
 /** True when this deployment records sign-ups: hosted production with `CRM_INTAKE_URL`. */
 export function crmIntakeRecords(env: Env): boolean {
@@ -315,13 +335,18 @@ function noRow(userId: SQLWrapper, source: CrmIntakeSource) {
  * first repository ingestion done (the earliest `last_ingested_at`, as the
  * table keeps only the last time). The worker runs it at each start; a
  * second run adds no row, and a sent row is not sent again. The counts are of
- * the rows that it added.
+ * the rows that it added. It first adds the row of the daily compare, which is
+ * in no count.
  */
 export async function backfillCrmIntake(): Promise<{
   signups: number
   milestones: number
 }> {
   const db = getSystemDb()
+  await db
+    .insert(crmIntakeOutbox)
+    .values({ id: COMPARE_ROW_ID, source: "accounts-compare" })
+    .onConflictDoNothing()
   const usersWithoutSignup = await db
     .select({
       id: users.id,
@@ -426,14 +451,14 @@ export function retryDelayMs(attempts: number): number {
 }
 
 /**
- * The rows to send: not sent, not refused, and one of these: a waitlist row;
- * the sign-up row of a user with a verified email; the milestone row of a
- * user whose sign-up row was sent. Anyone can sign up with the email of
- * another person, so a sign-up row waits until its owner verifies the email;
- * it is not sent and does not alert before. A user who never verifies leaves
- * a row that waits until the user is deleted. A waitlist row has no account
- * to verify, as with the waitlist form of the marketing site. The intake
- * knows a user only after the sign-up, so a milestone waits for it.
+ * The contacts and the milestones to send: not sent, not refused, and one of
+ * these: a waitlist row; the sign-up row of a user, with a verified email or
+ * not; the second contact of a user who was sent as not verified, when the
+ * email is verified; the milestone row of a user whose sign-up row was sent.
+ * This reads the state of the user, so it covers each way to verify: the link,
+ * a password reset and a social sign-in. A user who never verifies leaves a
+ * second contact that waits until the user is deleted. The intake knows a user
+ * only after the sign-up, so a milestone waits for it.
  */
 function pending() {
   const t = crmIntakeOutbox
@@ -442,9 +467,9 @@ function pending() {
     isNull(t.sentAt),
     isNull(t.failedAt),
     or(
-      eq(t.source, "app-waitlist"),
+      inArray(t.source, ["app-waitlist", "app-signup"]),
       and(
-        eq(t.source, "app-signup"),
+        eq(t.source, "app-signup-verified"),
         exists(
           getSystemDb()
             .select({ id: users.id })
@@ -471,13 +496,13 @@ function pending() {
   )
 }
 
-/** A row that no other worker sends now, with its `attempts` counted. */
-async function claimDueRow(now: Date) {
+/** A due row of `rows` that no other worker sends now, with its `attempts` counted. */
+async function claimDueRow(rows: SQL | undefined, now: Date) {
   const t = crmIntakeOutbox
   const due = getSystemDb()
     .select({ id: t.id })
     .from(t)
-    .where(and(pending(), lte(t.nextAttemptAt, now)))
+    .where(and(rows, lte(t.nextAttemptAt, now)))
     .orderBy(asc(t.nextAttemptAt))
     .limit(1)
     .for("update", { skipLocked: true })
@@ -512,11 +537,49 @@ async function organizationName(userId: string): Promise<string | undefined> {
   return org ? shortName(org.name) : undefined
 }
 
+/**
+ * The contact of a user with the state of the email now. Nobody has proven who
+ * typed the name and the company of an account that is not verified, so they
+ * stay out (CTX-2161). The first try as verified adds the organization and
+ * keeps the result in the row, so that each later try sends the same body and
+ * the intake stays idempotent.
+ */
+async function userContact(
+  rowId: string,
+  userId: string,
+  payload: CrmIntakePayload,
+): Promise<CrmIntakePayload> {
+  if (payload.emailVerified) return payload
+  const [user] = await getSystemDb()
+    .select({ emailVerified: users.emailVerified })
+    .from(users)
+    .where(eq(users.id, userId))
+  if (!user?.emailVerified)
+    return {
+      ...payload,
+      name: undefined,
+      company: undefined,
+      emailVerified: false,
+    }
+  const company = await organizationName(userId)
+  const contact = {
+    ...payload,
+    ...(company ? { company } : {}),
+    emailVerified: true,
+  }
+  await getSystemDb()
+    .update(crmIntakeOutbox)
+    .set({ payload: contact })
+    .where(eq(crmIntakeOutbox.id, rowId))
+  return contact
+}
+
 /** The HTTP status, or a fixed code when no response came. The body is not read. */
 async function post(
   url: string,
   target: CrmIntakeTarget,
   body: string,
+  timeoutMs = 10_000,
 ): Promise<number | "timeout" | "network"> {
   try {
     const response = await fetch(url, {
@@ -529,7 +592,7 @@ async function post(
       body,
       // An Access refusal can be a redirect to a login page: do not follow it.
       redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     // Release the connection. Do not wait: the stream may never end.
     void response.body?.cancel().catch(() => {})
@@ -542,12 +605,111 @@ async function post(
 }
 
 /**
+ * The state of every account for the compare: ids, states and times only,
+ * never a name or an email. A milestone is in it also when its row was refused.
+ */
+async function accountStates() {
+  const db = getSystemDb()
+  const accounts = await db
+    .select({
+      id: users.id,
+      emailVerified: users.emailVerified,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+  const rows = await db
+    .select({
+      userId: crmIntakeOutbox.userId,
+      event: crmIntakeOutbox.source,
+      at: crmIntakeOutbox.occurredAt,
+    })
+    .from(crmIntakeOutbox)
+    .where(inArray(crmIntakeOutbox.source, CRM_MILESTONES))
+  const milestones = Map.groupBy(rows, (row) => row.userId)
+  return accounts.map((account) => ({
+    appUserId: account.id,
+    emailVerified: account.emailVerified,
+    signedUpAt: account.createdAt.toISOString(),
+    milestones: Object.fromEntries(
+      (milestones.get(account.id) ?? []).map((row) => [row.event, row.at]),
+    ),
+  }))
+}
+
+/**
+ * Posts the list of all accounts to the `accounts` path of the intake, once a
+ * day (CTX-2187). The intake compares it with the CRM and alerts on each
+ * difference, and also when no list came. One permanent row holds the next
+ * time, so the claim lets one worker task post it, and a restart posts nothing
+ * more. After a 202 it is due again in 24 hours. Each other result, a refusal
+ * too, logs an error and is tried again. It waits for the contacts and the
+ * milestones that are not sent, for 1 hour at most: the CRM does not have them
+ * yet, and the compare would report them.
+ */
+async function sendDueCompare(
+  target: CrmIntakeTarget,
+  now: Date,
+): Promise<void> {
+  const t = crmIntakeOutbox
+  const row = await claimDueRow(
+    and(
+      eq(t.id, COMPARE_ROW_ID),
+      or(
+        lte(t.nextAttemptAt, new Date(now.getTime() - COMPARE_WAIT_MS)),
+        notExists(getSystemDb().select({ id: t.id }).from(t).where(pending())),
+      ),
+    ),
+    now,
+  )
+  if (!row) return
+  const accounts = await accountStates()
+  // Production always has accounts: an empty list is a fault, not a state.
+  const status =
+    accounts.length === 0
+      ? "no_accounts"
+      : await post(
+          new URL("accounts", target.url).href,
+          target,
+          JSON.stringify({ accounts }),
+          // The intake answers after it read all the people of the CRM.
+          60_000,
+        )
+  const lastStatus = String(status)
+  const accepted = status === 202
+  await getSystemDb()
+    .update(t)
+    .set({
+      lastStatus,
+      nextAttemptAt: new Date(
+        now.getTime() + (accepted ? DAY_MS : retryDelayMs(row.attempts)),
+      ),
+      ...(accepted ? { attempts: 0 } : {}),
+    })
+    .where(eq(t.id, row.id))
+  if (accepted)
+    log.info({
+      step: "crm-intake.compare",
+      message: "CRM intake: sent the daily compare",
+      accounts: accounts.length,
+    })
+  else
+    log.error({
+      step: "crm-intake.compare",
+      message: COMPARE_FAILED_MESSAGE,
+      status: lastStatus,
+      attempts: row.attempts,
+    })
+}
+
+/**
  * Sends the due rows, one at a time, and records each result. A contact goes
  * to `target.url` (`/intake/v1/contacts`), a milestone to the `events` path
  * beside it as `{appUserId, event, occurredAt}`: 202 is sent;
  * 4xx other than 429 is a refusal, which stops the row and alerts; each other
- * result tries again later. Then it alerts when a row is older than 24 hours
- * and not sent. Each worker task can run it at the same time.
+ * result tries again later. An accepted contact that was not verified adds the
+ * second contact of its user, which waits for the verification. Then it alerts
+ * when the tries of a row failed for 24 hours, and sends the daily compare when
+ * it is due. Each worker task can run it at the same time.
  */
 export async function sendDueCrmRows(
   target: CrmIntakeTarget,
@@ -557,33 +719,27 @@ export async function sendDueCrmRows(
   const eventsUrl = new URL("events", target.url).href
   const counts = { sent: 0, retried: 0, refused: 0 }
   for (let i = 0; i < 50; i++) {
-    const row = await claimDueRow(now)
+    const row = await claimDueRow(pending(), now)
     if (!row) break
     const milestone = isCrmMilestone(row.source)
-    let body: string
-    if (milestone) {
-      body = JSON.stringify({
-        appUserId: row.userId,
-        event: row.source,
-        occurredAt: row.occurredAt?.toISOString(),
-      })
-    } else {
-      // An unsent contact row has its payload: only the send clears it.
-      let contact = row.payload as CrmIntakePayload
-      if (row.attempts === 1 && row.source === "app-signup" && row.userId) {
-        // The organization is added once, before the first try, so that each
-        // try sends the same body and the intake stays idempotent.
-        const company = await organizationName(row.userId)
-        if (company) {
-          contact = { ...contact, company }
-          await getSystemDb()
-            .update(t)
-            .set({ payload: contact })
-            .where(eq(t.id, row.id))
-        }
-      }
-      body = JSON.stringify({ source: row.source, ...contact })
-    }
+    // An unsent contact row has its payload: only the send clears it.
+    const payload = row.payload as CrmIntakePayload
+    const contact =
+      milestone || !row.userId
+        ? payload
+        : await userContact(row.id, row.userId, payload)
+    const body = JSON.stringify(
+      milestone
+        ? {
+            appUserId: row.userId,
+            event: row.source,
+            occurredAt: row.occurredAt?.toISOString(),
+          }
+        : {
+            source: row.userId ? "app-signup" : "app-waitlist",
+            ...contact,
+          },
+    )
     const status =
       Buffer.byteLength(body) > MAX_BODY_BYTES
         ? "too_large"
@@ -591,10 +747,24 @@ export async function sendDueCrmRows(
     const lastStatus = String(status)
     if (status === 202) {
       counts.sent++
-      await getSystemDb()
-        .update(t)
-        .set({ sentAt: now, lastStatus, payload: null })
-        .where(eq(t.id, row.id))
+      await getSystemDb().transaction(async (tx) => {
+        await tx
+          .update(t)
+          .set({ sentAt: now, lastStatus, payload: null })
+          .where(eq(t.id, row.id))
+        if (!milestone && contact.emailVerified === false)
+          await tx
+            .insert(t)
+            .values({
+              id: generateObjectId("crmo"),
+              source: "app-signup-verified",
+              userId: row.userId,
+              occurredAt: row.occurredAt,
+              payload,
+              nextAttemptAt: now,
+            })
+            .onConflictDoNothing()
+      })
     } else if (
       status === "too_large" ||
       (typeof status === "number" &&
@@ -626,7 +796,7 @@ export async function sendDueCrmRows(
   }
   const stale = await getSystemDb().$count(
     t,
-    and(pending(), lt(t.createdAt, new Date(now.getTime() - STALE_AFTER_MS))),
+    and(pending(), gte(t.attempts, STALE_ATTEMPTS)),
   )
   if (stale > 0)
     log.error({ step: "crm-intake.stale", message: STALE_ALERT_MESSAGE, stale })
@@ -636,6 +806,7 @@ export async function sendDueCrmRows(
       message: "CRM intake: sent the due sign-ups",
       ...counts,
     })
+  await sendDueCompare(target, now)
   return counts
 }
 

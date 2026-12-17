@@ -24,8 +24,17 @@ export const CRM_MILESTONES = [
 ] as const
 export type CrmMilestone = (typeof CRM_MILESTONES)[number]
 
-/** The kind of an outbox row: a contact source, or a milestone. */
-export type CrmIntakeSource = "app-signup" | "app-waitlist" | CrmMilestone
+/**
+ * The kind of an outbox row: a contact, a milestone, or the daily compare.
+ * `app-signup-verified` is the second contact of a user whose first one went
+ * out before the user verified the email (CTX-2187).
+ */
+export type CrmIntakeSource =
+  | "app-signup"
+  | "app-signup-verified"
+  | "app-waitlist"
+  | "accounts-compare"
+  | CrmMilestone
 
 /** True when the row is a milestone, which goes to the events endpoint. */
 export function isCrmMilestone(
@@ -43,8 +52,10 @@ export type CrmIntakePayload = {
   externalId?: string
   /** The CRM invite that the user redeemed at sign-up (CTX-1989). */
   inviteId?: string
-  /** Added at the first send, when the user has an organization. */
+  /** Added at the first send as verified, when the user has an organization. */
   company?: string
+  /** The state of the user's email at the send. The row keeps only `true`. */
+  emailVerified?: boolean
 }
 
 /**
@@ -55,7 +66,11 @@ export type CrmIntakePayload = {
  * Each milestone of a user is one row with the milestone as its `source`
  * (CTX-1991): one row for each user and source. The worker sends the row
  * and then clears `payload`, so the table keeps no copy of the email or the
- * name after the CRM accepted it. A deleted user deletes its row.
+ * name after the CRM accepted it. A sign-up that went out with an unverified
+ * email leaves them in one `app-signup-verified` row, which goes out when the
+ * user verifies (CTX-2187). One permanent `accounts-compare` row, with no user
+ * and no payload, holds the next time of the daily compare. A deleted user
+ * deletes its row.
  * `last_status` holds an HTTP status or a fixed error code, never a response
  * body.
  */
