@@ -27,9 +27,6 @@ const READ_VIEWS: Record<string, string> = {
   // unique index keeps one row for each user and milestone. Each milestone
   // row has `occurred_at`: only a sign-up row of an earlier release has none.
   milestones: `SELECT user_id, source AS milestone, occurred_at FROM public.crm_intake_outbox WHERE source IN (${CRM_MILESTONES.map((m) => `'${m}'`).join(", ")})`,
-  // Where the MCP queries come from (CTX-2167): a count for each hour and
-  // place, with no user and no organization.
-  mcp_query_places: `SELECT hour, country, city, latitude, longitude, queries FROM public.mcp_query_places`,
   // How many MCP queries each organization makes in each hour (CTX-2167). It
   // holds no user and no place.
   organization_queries: `SELECT org_id AS organization_id, hour, queries FROM public.organization_mcp_queries`,
@@ -157,6 +154,9 @@ export async function provisionConsoleRole(pool: Pool): Promise<void> {
     await client.query("CREATE SCHEMA IF NOT EXISTS console_read")
     await client.query("REVOKE ALL ON SCHEMA console_read FROM PUBLIC")
     await client.query(`GRANT USAGE ON SCHEMA console_read TO ${role}`)
+    // No code declares this view now. The next pull request of CTX-2167 drops
+    // its table and removes this line.
+    await client.query("DROP VIEW IF EXISTS console_read.mcp_query_places")
     for (const [name, query] of Object.entries(READ_VIEWS)) {
       const view = `console_read.${quoteIdent(name)}`
       await client.query(`CREATE OR REPLACE VIEW ${view} AS ${query}`)

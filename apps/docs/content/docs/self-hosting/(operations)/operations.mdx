@@ -94,23 +94,14 @@ of each owner of the organization. Only a deployment that sends its sign-ups to
 a CRM (hosted production with `CRM_INTAKE_URL`) writes these rows. In a
 self-hosted deployment, the view is empty.
 
-The view `console_read.mcp_query_places` (`hour`, `country`, `city`,
-`latitude`, `longitude`, `queries`) shows where the MCP queries come from, for
-the map of an operator console. It counts the successful calls of the tools
-that read Workspace content, for each hour and place. It holds no user, no
-organization, no address and no query text. The place comes from the same
-Cloudflare headers as above, and it is null when a request has none. A hosted
-MCP client calls from the servers of its provider, so its place is a data
-center of the provider. The rows stay for 35 days. Only hosted production
-writes them. In a self-hosted deployment, the view is empty.
-
 The view `console_read.organization_queries` (`organization_id`, `hour`,
 `queries`) shows how many MCP queries each organization makes, for the customer
-lists of an operator console. It counts the same calls as the view above, for
-each organization and hour, with a user's credential or an organization API
-key. It holds no user, no place and no query text. The rows stay for 35 days.
-Only hosted production writes them. In a self-hosted deployment, the view is
-empty. When you delete an organization, Postgres deletes its rows too.
+lists of an operator console. It counts the successful calls of the tools that
+read Workspace content, for each organization and hour, with a user's
+credential or an organization API key. It holds no user, no place and no query
+text. The rows stay for 35 days. Only hosted production writes them. In a
+self-hosted deployment, the view is empty. When you delete an organization,
+Postgres deletes its rows too.
 
 The view `console_read.organization_model_costs` (`organization_id`, `hour`,
 `stage`, `cost_usd`) shows the model cost of each organization in USD, for each

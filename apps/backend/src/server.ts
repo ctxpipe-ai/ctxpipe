@@ -10,7 +10,6 @@ import {
   warnIfUnsandboxed,
 } from "./domain/workspaces/sandbox-provider.js"
 import { organizationQueryCounter } from "./mcp/organization-queries.js"
-import { mcpQueryCounter } from "./mcp/query-places.js"
 import { flushEvlog, log } from "./observability/logger.js"
 import { shutdownOtel } from "./observability/otel.js"
 import { scrubForModel } from "./retrieval/services/scrubForModel.js"
@@ -48,7 +47,6 @@ scrubForModel("").catch((error: unknown) => {
 })
 // The counts of MCP queries, once a minute. The timer does not keep the
 // process alive.
-setInterval(() => void mcpQueryCounter.write(), 60_000).unref()
 setInterval(() => void organizationQueryCounter.write(), 60_000).unref()
 // The model cost of each organization, once a minute.
 setInterval(() => void writeModelCosts(), 60_000).unref()
@@ -60,11 +58,9 @@ async function shutdownResources() {
   // The telemetry does not wait for the last MCP counts and model costs: the database can be
   // slow to answer. The second flush sends the log of a failed write.
   await Promise.all([
-    Promise.all([
-      mcpQueryCounter.write(),
-      organizationQueryCounter.write(),
-      writeModelCosts(),
-    ]).then(flushEvlog),
+    Promise.all([organizationQueryCounter.write(), writeModelCosts()]).then(
+      flushEvlog,
+    ),
     flushEvlog(),
     shutdownOtel(),
   ])

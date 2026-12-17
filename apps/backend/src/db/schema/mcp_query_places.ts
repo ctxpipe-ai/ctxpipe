@@ -7,14 +7,7 @@ import {
   varchar,
 } from "drizzle-orm/pg-core"
 
-/**
- * The count of successful MCP queries of Workspace content for each hour and
- * place, for the map of the operator console
- * (`console_read.mcp_query_places`, CTX-2167). It holds no user, no
- * organization, no key, no address and no query text. Only hosted production
- * writes it (`src/mcp/query-places.ts`). The place columns are those of
- * `user_last_sign_in`, and they are all null for a query with no place.
- */
+/** No code reads or writes this table: the next pull request of CTX-2167 drops it. */
 export const mcpQueryPlaces = pgTable(
   "mcp_query_places",
   {
