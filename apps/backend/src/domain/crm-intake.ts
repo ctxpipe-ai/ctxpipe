@@ -527,24 +527,26 @@ async function organizationName(userId: string): Promise<string | undefined> {
  * verification back. Nobody has proven who typed the name and the company of
  * an account that is not verified, so they stay out (CTX-2161). The first try
  * as verified adds the organization and keeps it in the row, so that each
- * later try names the same company and the intake stays idempotent.
+ * later try names the same company and the intake stays idempotent. A row can
+ * thus hold a company when its user is no longer verified. Undefined when the
+ * user was deleted after the claim.
  */
 async function userContact(
   rowId: string,
   userId: string,
   payload: CrmIntakePayload,
-): Promise<CrmIntakePayload> {
+): Promise<CrmIntakePayload | undefined> {
   const [user] = await getSystemDb()
     .select({ email: users.email, emailVerified: users.emailVerified })
     .from(users)
     .where(eq(users.id, userId))
-  if (!user?.emailVerified)
+  if (!user) return undefined
+  if (!user.emailVerified)
     return {
       ...payload,
       ...user,
       name: undefined,
       company: undefined,
-      emailVerified: false,
     }
   if (payload.emailVerified) return { ...payload, ...user }
   const company = await organizationName(userId)
@@ -718,6 +720,8 @@ export async function sendDueCrmRows(
       milestone || !row.userId
         ? payload
         : await userContact(row.id, row.userId, payload)
+    // The delete of the user deleted the row too: there is nothing to send.
+    if (contact === undefined) continue
     const body = JSON.stringify(
       milestone
         ? {
