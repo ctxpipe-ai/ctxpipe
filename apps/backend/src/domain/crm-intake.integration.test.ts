@@ -710,7 +710,8 @@ describe("CRM intake outbox (Postgres)", () => {
     const later = (minutes: number) =>
       new Date(now.getTime() + minutes * 60_000)
     const compares = () => posted.filter((p) => p.url === accountsUrl)
-    const isCompare = eq(crmIntakeOutbox.source, "accounts-compare")
+    // Production has one compare row, with this id, so a test uses the same.
+    const isCompare = eq(crmIntakeOutbox.id, "crmo_accounts_compare")
     const removeCompare = () =>
       getSystemDb().delete(crmIntakeOutbox).where(isCompare)
 
