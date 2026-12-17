@@ -226,12 +226,12 @@ describe("MCP queries per organization and hour (Postgres)", () => {
 
     // A lock holds the delete back. The writes go on.
     const [locked, unlock] = [
-      Promise.withResolvers<void>(),
-      Promise.withResolvers<void>(),
+      Promise.withResolvers<null>(),
+      Promise.withResolvers<null>(),
     ]
     const lock = withOrgDbContext(quiet, async (db) => {
       await db.select().from(organizationMcpQueries).for("update")
-      locked.resolve()
+      locked.resolve(null)
       await unlock.promise
     })
     await locked.promise
@@ -241,7 +241,7 @@ describe("MCP queries per organization and hour (Postgres)", () => {
     }
     expect(await rowsOf(asks)).toEqual([{ orgId: asks, hour, queries: 2 }])
     expect(await rowsOf(quiet)).toEqual([old, kept])
-    unlock.resolve()
+    unlock.resolve(null)
     await lock
     await vi.waitFor(async () => expect(await rowsOf(quiet)).toEqual([kept]))
 
