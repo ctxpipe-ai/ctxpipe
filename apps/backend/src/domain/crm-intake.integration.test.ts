@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, like, ne } from "drizzle-orm"
+import { and, desc, eq, inArray, like, ne, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import {
@@ -337,6 +337,41 @@ describe("CRM intake outbox (Postgres)", () => {
           .from(crmIntakeOutbox)
           .where(eq(crmIntakeOutbox.userId, user.id)),
       ).toEqual([])
+    })
+
+    it("gives each contact the sign-up time of the compare to the millisecond: from the hook, the backfill, and the second send", async () => {
+      const response = await signUpIn("production")
+      const { user: hooked } = (await response.json()) as {
+        user: { id: string }
+      }
+      // The default of the column has microseconds.
+      const backfilled = await newUser(false)
+      await getSystemDb()
+        .update(users)
+        .set({ createdAt: sql`'2026-10-01 09:00:00.123987'` })
+        .where(eq(users.id, backfilled.id))
+      await backfillCrmIntake()
+
+      // Each account goes as not verified, then as verified, then the compare.
+      const future = new Date("2029-01-01T00:00:00.000Z")
+      await sendDueCrmRows(target, future)
+      await verify(hooked.id)
+      await verify(backfilled.id)
+      await sendDueCrmRows(target, future)
+      await sendDueCrmRows(target, new Date("2029-01-03T00:00:00.000Z"))
+
+      const list = posted.findLast((p) => p.url === accountsUrl)?.body
+        .accounts as { appUserId: string; signedUpAt: string }[]
+      const signedUpAt = (id: string) =>
+        list.find((account) => account.appUserId === id)?.signedUpAt
+      expect(signedUpAt(backfilled.id)).toBe("2026-10-01T09:00:00.123Z")
+      for (const { id } of [hooked, backfilled])
+        expect(
+          contactsOf(id).map((c) => [c.emailVerified, c.occurredAt]),
+        ).toEqual([
+          [false, signedUpAt(id)],
+          [true, signedUpAt(id)],
+        ])
     })
 
     it("does not throw when the insert fails, and logs no user data", async () => {
