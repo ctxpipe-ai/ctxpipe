@@ -9,7 +9,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import type { AppEnv } from "../app/env.js"
-import { withNetworkOrgContext } from "../auth/withAuth.js"
 import { parseEnv } from "../config/env.js"
 import { closeDb, getSystemDb, withOrgDbContext } from "../db/client.js"
 import {
@@ -17,23 +16,24 @@ import {
   crmIntakeOutbox,
 } from "../db/schema/crm_intake_outbox.js"
 import { mcpQueryPlaces } from "../db/schema/mcp_query_places.js"
+import { organizationMcpQueries } from "../db/schema/organization-mcp-queries.js"
 import { workspaces } from "../db/schema/workspaces.js"
 import type { WorkspaceRevision } from "../domain/workspaces/revision.js"
 import { migrateKnowledgeStore } from "../knowledge-store/migrate.js"
 import { generateObjectId } from "../lib/id.js"
+import { registerMcpRoutes } from "../routes/mcp.js"
 import { startClickHouse, userUrl } from "../test/clickhouse.js"
 import { gitRepository, servePlaneHead } from "../test/knowledge-plane.js"
+import { organizationQueryCounter } from "./organization-queries.js"
 import { mcpQueryCounter } from "./query-places.js"
-import { registerMcpTools } from "./tools.js"
-import { handleMcpTransportRequest } from "./transport.js"
 
 // The MCP milestones of a user for the CRM (CTX-1991), through the real
-// transport, tool registry and tools: the handshake records `mcp-connected`;
-// the first successful call of a tool that answers from a Workspace's
-// content records `first-mcp-query`, the moment the user is Active. A
-// discovery or meta tool records nothing. Each successful call of such a tool
-// also counts at the place of its request (CTX-2167). Postgres and ClickHouse
-// are real.
+// route with its auth, the tool registry and the tools: the handshake records
+// `mcp-connected`; the first successful call of a tool that answers from a
+// Workspace's content records `first-mcp-query`, the moment the user is
+// Active. A discovery or meta tool records nothing. Each successful call of
+// such a tool also counts for its organization and at the place of its request
+// (CTX-2167). Postgres and ClickHouse are real.
 const repository = gitRepository({
   "knowledge/runbooks/deploy.md": "# Deploy\n\nRun the pipeline.\n",
 })
@@ -99,19 +99,9 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
     app.use(evlog())
     app.use("*", async (c, next) => {
       c.set("env", parseEnv(process.env))
-      c.set("user", { id: seed.userId } as AppEnv["Variables"]["user"])
-      c.set("session", { id: "sess_crm" } as AppEnv["Variables"]["session"])
-      // An OAuth client of one organization, as in production.
-      c.set("oauthReferenceId", seed.orgId)
-      c.set("oauthClientId", "client_crm")
-      c.set("orgApiKey", null)
-      c.set("personalApiKeyId", null)
-      c.set("orgSlug", seed.orgSlug)
-      c.set("orgId", seed.orgId)
       await next()
     })
-    app.use("*", withNetworkOrgContext)
-    app.post("/mcp", (c) => handleMcpTransportRequest(c, registerMcpTools))
+    registerMcpRoutes(app)
   })
 
   afterAll(async () => {
@@ -131,12 +121,18 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
     await closeDb()
   })
 
-  function call(method: string, params: Record<string, unknown>) {
+  /** One MCP request, by default with the API key of the seeded user. */
+  function call(
+    method: string,
+    params: Record<string, unknown>,
+    apiKey = seed.personalApiKey,
+  ) {
     return app.request("http://backend.test/mcp", {
       method: "POST",
       headers: {
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
+        "x-api-key": apiKey,
         // As Cloudflare sends them.
         "cf-ipcountry": "NZ",
         "cf-ipcity": city,
@@ -157,6 +153,15 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
         ),
       )
     return row
+  }
+
+  /** The written count of the seeded organization, over all hours. */
+  async function organizationQueries() {
+    await organizationQueryCounter.write()
+    const rows = await withOrgDbContext(seed.orgId, (db) =>
+      db.select().from(organizationMcpQueries),
+    )
+    return rows.reduce((sum, row) => sum + row.queries, 0)
   }
 
   it("records mcp-connected at the handshake", async () => {
@@ -210,10 +215,11 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
     const row = await milestone("first-mcp-query")
     expect(row?.occurredAt?.getTime()).toBeGreaterThanOrEqual(readAt)
 
-    // The same condition counts each call at its place: the read above and
-    // this one, and none of the other calls.
+    // The same condition counts each call for its organization and at its
+    // place: the read above and this one, and none of the other calls.
     await tool("read_file", { ref: "knowledge/runbooks/deploy.md" })
     await mcpQueryCounter.write()
+    expect(await organizationQueries()).toBe(2)
     const places = await getSystemDb()
       .select()
       .from(mcpQueryPlaces)
@@ -221,5 +227,18 @@ describe("MCP milestones for the CRM (Postgres + ClickHouse)", () => {
     expect(places.map((place) => place.country)).toContain("NZ")
     // Two rows when the hour ends between the two reads.
     expect(places.reduce((sum, place) => sum + place.queries, 0)).toBe(2)
+
+    // A call with an organization API key has no user, and counts too. This
+    // one names no org: the key has only one.
+    const read = await call(
+      "tools/call",
+      {
+        name: "read_file",
+        arguments: { ref: "knowledge/runbooks/deploy.md" },
+      },
+      seed.orgApiKey,
+    )
+    expect(await read.text()).toContain("Run the pipeline.")
+    expect(await organizationQueries()).toBe(3)
   })
 })
