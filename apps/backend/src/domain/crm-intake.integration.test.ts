@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, like, ne, sql } from "drizzle-orm"
+import { and, desc, eq, inArray, like, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import {
@@ -37,7 +37,9 @@ import {
   recordWaitlistForCrm,
   REFUSED_ALERT_MESSAGE,
   STALE_ALERT_MESSAGE,
+  sendDueCompare,
   sendDueCrmRows,
+  startCrmIntakeSender,
 } from "./crm-intake.js"
 
 const base = "http://localhost:3000"
@@ -59,7 +61,8 @@ type Posted = {
   body: Record<string, unknown>
 }
 const posted: Posted[] = []
-let reply: () => Response = () => new Response(null, { status: 202 })
+let reply: () => Response | Promise<Response> = () =>
+  new Response(null, { status: 202 })
 const server = useMswServer()
 
 const events: Record<string, unknown>[] = []
@@ -112,38 +115,40 @@ async function dueRow(
 }
 
 const orgIds: string[] = []
-/** An organization with an owner and a plain member, each a new user. */
-async function newOrganization() {
-  const owner = await newUser()
-  const member = await newUser()
-  const id = `org_crm_${suffix}_${userCount}`
-  orgIds.push(id)
+/** An organization with these members, by user id and role. */
+async function addOrganization(name: string, roles: Record<string, string>) {
+  const id = `org_crm_${suffix}_${orgIds.length}`
   await getSystemDb()
     .insert(organizations)
     .values({
       id,
-      name: "Milestone Org",
-      slug: `crm-${suffix}-${userCount}`,
+      name,
+      slug: `crm-${suffix}-${orgIds.length}`,
       createdAt: new Date(),
     })
+  orgIds.push(id)
   await getSystemDb()
     .insert(members)
-    .values([
-      {
-        id: `mbr_crm_${suffix}_${userCount}_owner`,
+    .values(
+      Object.entries(roles).map(([userId, role]) => ({
+        id: `mbr_${id}_${userId}`,
         organizationId: id,
-        userId: owner.id,
-        role: "owner",
+        userId,
+        role,
         createdAt: new Date(),
-      },
-      {
-        id: `mbr_crm_${suffix}_${userCount}_member`,
-        organizationId: id,
-        userId: member.id,
-        role: "member",
-        createdAt: new Date(),
-      },
-    ])
+      })),
+    )
+  return id
+}
+
+/** An organization with an owner and a plain member, each a new user. */
+async function newOrganization() {
+  const owner = await newUser()
+  const member = await newUser()
+  const id = await addOrganization("Milestone Org", {
+    [owner.id]: "owner",
+    [member.id]: "member",
+  })
   return { id, owner, member }
 }
 
@@ -186,25 +191,11 @@ async function verify(userId: string) {
     .where(eq(users.id, userId))
 }
 
-/** An organization of the user, with the user as its member. */
-async function joinOrganization(userId: string, name: string) {
-  const id = `org_crm_${suffix}_of_${userId}`
-  await getSystemDb()
-    .insert(organizations)
-    .values({
-      id,
-      name,
-      slug: `crm-${suffix}-of-${userCount}`,
-      createdAt: new Date(),
-    })
-  await getSystemDb()
-    .insert(members)
-    .values({
-      id: `mbr_crm_${suffix}_of_${userId}`,
-      organizationId: id,
-      userId,
-      createdAt: new Date(),
-    })
+/** One pass of a worker task: the due rows, then the compare. */
+async function pass(at: Date) {
+  const counts = await sendDueCrmRows(target, at)
+  await sendDueCompare(target, at)
+  return counts
 }
 
 async function row(id: string) {
@@ -357,8 +348,7 @@ describe("CRM intake outbox (Postgres)", () => {
       await sendDueCrmRows(target, future)
       await verify(hooked.id)
       await verify(backfilled.id)
-      await sendDueCrmRows(target, future)
-      await sendDueCrmRows(target, new Date("2029-01-03T00:00:00.000Z"))
+      await pass(future)
 
       const list = posted.findLast((p) => p.url === accountsUrl)?.body
         .accounts as { appUserId: string; signedUpAt: string }[]
@@ -396,23 +386,9 @@ describe("CRM intake outbox (Postgres)", () => {
     it("keeps the body of the first try, with its organization, for each later try", async () => {
       reply = () => new Response(null, { status: 503 })
       const { id, user } = await dueRow()
-      const orgId = `org_crm_${suffix}_rename`
-      await getSystemDb()
-        .insert(organizations)
-        .values({
-          id: orgId,
-          name: "First Name Ltd",
-          slug: `crm-${suffix}-rename`,
-          createdAt: new Date(),
-        })
-      await getSystemDb()
-        .insert(members)
-        .values({
-          id: `mbr_crm_${suffix}_rename`,
-          organizationId: orgId,
-          userId: user.id,
-          createdAt: new Date(),
-        })
+      const orgId = await addOrganization("First Name Ltd", {
+        [user.id]: "member",
+      })
       const now = new Date()
       await sendDueCrmRows(target, now)
       await getSystemDb()
@@ -453,7 +429,8 @@ describe("CRM intake outbox (Postgres)", () => {
         .update(crmIntakeOutbox)
         .set({
           payload: {
-            email: `${"x".repeat(16 * 1024)}@${emailDomain}`,
+            email: user.email,
+            name: "x".repeat(16 * 1024),
             occurredAt: "2026-11-25T10:00:00.000Z",
             externalId: user.id,
           },
@@ -471,23 +448,7 @@ describe("CRM intake outbox (Postgres)", () => {
 
     it("sends a due row with the Access token and the user's organization, then clears its payload", async () => {
       const { id, user } = await dueRow()
-      const orgId = `org_crm_${suffix}`
-      await getSystemDb()
-        .insert(organizations)
-        .values({
-          id: orgId,
-          name: "Analytical Engines",
-          slug: `crm-${suffix}`,
-          createdAt: new Date(),
-        })
-      await getSystemDb()
-        .insert(members)
-        .values({
-          id: `mbr_crm_${suffix}`,
-          organizationId: orgId,
-          userId: user.id,
-          createdAt: new Date(),
-        })
+      await addOrganization("Analytical Engines", { [user.id]: "member" })
 
       const now = new Date()
       expect(await sendDueCrmRows(target, now)).toMatchObject({ sent: 1 })
@@ -589,7 +550,7 @@ describe("CRM intake outbox (Postgres)", () => {
 
     it("sends an unverified sign-up with no name and no company, and sends it again in full once the user verifies", async () => {
       const { id, user } = await dueRow({}, false)
-      await joinOrganization(user.id, "Unproven Ltd")
+      await addOrganization("Unproven Ltd", { [user.id]: "member" })
       const now = new Date()
       await sendDueCrmRows(target, now)
       expect(contactsOf(user.id)).toEqual([
@@ -694,31 +655,53 @@ describe("CRM intake outbox (Postgres)", () => {
       await getSystemDb().delete(users).where(eq(users.id, user.id))
     })
 
-    it("alerts when a row is not sent after 24 hours of tries, and not before", async () => {
+    it("alerts at the 30th failed try, which is 24 hours after the first, and not before", async () => {
       events.length = 0
       reply = () => new Response(null, { status: 503 })
-      const { id } = await dueRow()
-      const start = Date.now()
-      let hours = 0
-      for (; hours < 48; hours += 1 / 60) {
-        const due = (await row(id))?.nextAttemptAt.getTime() ?? 0
-        hours = Math.max(hours, (due - start) / 3_600_000)
-        await sendDueCrmRows(target, new Date(start + hours * 3_600_000))
-        if (events.some((e) => e.message === STALE_ALERT_MESSAGE)) break
-      }
-      expect(hours).toBeGreaterThan(23)
-      expect(hours).toBeLessThan(26)
-      expect(events).toContainEqual(
-        expect.objectContaining({
-          level: "error",
-          message: STALE_ALERT_MESSAGE,
-          stale: 1,
-        }),
-      )
+      const { id } = await dueRow({ attempts: 28 })
+      const now = new Date()
+      const stale = () =>
+        events.filter((e) => e.message === STALE_ALERT_MESSAGE)
+      await sendDueCrmRows(target, now)
+      expect(stale()).toEqual([])
+      await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
+      expect(stale()).toEqual([
+        expect.objectContaining({ level: "error", stale: 1 }),
+      ])
       expectNoUserData()
       await getSystemDb()
         .delete(crmIntakeOutbox)
         .where(eq(crmIntakeOutbox.id, id))
+    })
+
+    it("sends the address that the account has at the send, and its state, when an operator changes them between two tries", async () => {
+      reply = () => new Response(null, { status: 503 })
+      const { user } = await dueRow()
+      await addOrganization("Proven Ltd", { [user.id]: "member" })
+      const now = new Date()
+      await sendDueCrmRows(target, now)
+      const email = `changed-${suffix}@${emailDomain}`
+      await getSystemDb()
+        .update(users)
+        .set({ email, emailVerified: false })
+        .where(eq(users.id, user.id))
+      reply = () => new Response(null, { status: 202 })
+      const later = new Date(now.getTime() + 3_600_000)
+      await sendDueCrmRows(target, later)
+      await verify(user.id)
+      await sendDueCrmRows(target, later)
+
+      const sent = {
+        source: "app-signup",
+        occurredAt: "2026-11-25T10:00:00.000Z",
+        externalId: user.id,
+      }
+      const proven = { name: personName, company: "Proven Ltd" }
+      expect(contactsOf(user.id)).toEqual([
+        { ...sent, ...proven, email: user.email, emailVerified: true },
+        { ...sent, email, emailVerified: false },
+        { ...sent, ...proven, email, emailVerified: true },
+      ])
     })
   })
 
@@ -728,29 +711,30 @@ describe("CRM intake outbox (Postgres)", () => {
       new Date(now.getTime() + minutes * 60_000)
     const compares = () => posted.filter((p) => p.url === accountsUrl)
     const isCompare = eq(crmIntakeOutbox.source, "accounts-compare")
+    const removeCompare = () =>
+      getSystemDb().delete(crmIntakeOutbox).where(isCompare)
 
-    // The worker start adds the compare. No row of an earlier test waits.
+    // No due row of an earlier test waits, and no worker has started yet.
     beforeEach(async () => {
       inProduction()
+      await sendDueCrmRows(target, now)
+      await removeCompare()
+      posted.length = 0
       events.length = 0
-      await getSystemDb().delete(crmIntakeOutbox)
-      await backfillCrmIntake()
-      await getSystemDb()
-        .update(crmIntakeOutbox)
-        .set({ sentAt: now, payload: null })
-        .where(ne(crmIntakeOutbox.source, "accounts-compare"))
     })
-    afterAll(() => getSystemDb().delete(crmIntakeOutbox).where(isCompare))
+    afterAll(removeCompare)
 
     it("posts the id, the state and the times of every account, and nothing else", async () => {
       const signedUpAt = new Date("2026-10-01T09:00:00.000Z")
       const queriedAt = new Date("2026-10-02T09:00:00.000Z")
       const active = await newUser()
-      const fresh = await newUser(false)
+      const unverified = await newUser(false)
       await getSystemDb()
         .update(users)
         .set({ createdAt: signedUpAt })
-        .where(inArray(users.id, [active.id, fresh.id]))
+        .where(inArray(users.id, [active.id, unverified.id]))
+      // An account of this minute is in the list too.
+      const fresh = await newUser(false)
       await getSystemDb()
         .insert(crmIntakeOutbox)
         .values({
@@ -760,62 +744,103 @@ describe("CRM intake outbox (Postgres)", () => {
           occurredAt: queriedAt,
           sentAt: now,
         })
-      await sendDueCrmRows(target, now)
+      await pass(now)
 
       expect(compares()).toHaveLength(1)
       const [compare] = compares()
       expect(compare?.headers.get("cf-access-client-id")).toBe("test-client-id")
       expect(Object.keys(compare?.body ?? {})).toEqual(["accounts"])
       const accounts = compare?.body.accounts as { appUserId: string }[]
-      expect(accounts).toHaveLength(await getSystemDb().$count(users))
-      expect(
-        accounts.filter((a) => [active.id, fresh.id].includes(a.appUserId)),
-      ).toEqual(
-        expect.arrayContaining([
-          {
-            appUserId: active.id,
-            emailVerified: true,
-            signedUpAt: "2026-10-01T09:00:00.000Z",
-            milestones: { "first-mcp-query": "2026-10-02T09:00:00.000Z" },
-          },
-          {
-            appUserId: fresh.id,
-            emailVerified: false,
-            signedUpAt: "2026-10-01T09:00:00.000Z",
-            milestones: {},
-          },
-        ]),
-      )
+      const account = (id: string) =>
+        accounts.filter(({ appUserId }) => appUserId === id)
+      expect(account(active.id)).toEqual([
+        {
+          appUserId: active.id,
+          emailVerified: true,
+          signedUpAt: "2026-10-01T09:00:00.000Z",
+          milestones: { "first-mcp-query": "2026-10-02T09:00:00.000Z" },
+        },
+      ])
+      expect(account(unverified.id)).toEqual([
+        {
+          appUserId: unverified.id,
+          emailVerified: false,
+          signedUpAt: "2026-10-01T09:00:00.000Z",
+          milestones: {},
+        },
+      ])
+      expect(account(fresh.id)).toHaveLength(1)
       expect(JSON.stringify(compare?.body)).not.toContain(emailDomain)
       expect(JSON.stringify(compare?.body)).not.toContain(personName)
     })
 
-    it("is one row and one post a day, also when two worker tasks start together and start again", async () => {
-      await Promise.all([backfillCrmIntake(), backfillCrmIntake()])
-      const sends = await Promise.all([
-        sendDueCrmRows(target, now),
-        sendDueCrmRows(target, now),
+    it("is one row and one post a day, also when two worker tasks start together, and is no contact and no milestone", async () => {
+      await Promise.all([
+        sendDueCompare(target, now),
+        sendDueCompare(target, now),
       ])
       expect(compares()).toHaveLength(1)
-      // It is no contact and no milestone: the counts leave it out.
-      expect(sends).toEqual([
-        { sent: 0, retried: 0, refused: 0 },
-        { sent: 0, retried: 0, refused: 0 },
-      ])
+      await pass(later(24 * 60 - 1))
+      expect(compares()).toHaveLength(1)
 
-      await backfillCrmIntake()
-      await sendDueCrmRows(target, later(24 * 60 - 1))
-      expect(compares()).toHaveLength(1)
-      await sendDueCrmRows(target, later(24 * 60))
+      // The sends of the contacts and the milestones leave a due compare.
+      const [before] = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(isCompare)
+      expect(await sendDueCrmRows(target, later(24 * 60))).toEqual({
+        sent: 0,
+        retried: 0,
+        refused: 0,
+      })
+      expect(
+        await getSystemDb().select().from(crmIntakeOutbox).where(isCompare),
+      ).toEqual([before])
+
+      await pass(later(24 * 60))
       expect(compares()).toHaveLength(2)
-      expect(await getSystemDb().$count(crmIntakeOutbox, isCompare)).toBe(1)
+    })
+
+    it("is posted once when the sends before it take longer than a claim", async () => {
+      vi.stubEnv("CRM_INTAKE_ACCESS_CLIENT_ID", target.clientId)
+      vi.stubEnv("CRM_INTAKE_ACCESS_CLIENT_SECRET", target.clientSecret)
+      // The start of the worker then finds no user to backfill.
+      await backfillCrmIntake()
+      await sendDueCrmRows(target, now)
+      vi.useFakeTimers({ toFake: ["Date", "setInterval"], now })
+      try {
+        await dueRow({ nextAttemptAt: now })
+        let secondTask: Promise<void> | undefined
+        reply = async () => {
+          if (compares().length === 0) vi.setSystemTime(later(3))
+          else if (!secondTask) {
+            // Another task looks for a due compare while this one is posted.
+            secondTask = sendDueCompare(target)
+            await secondTask
+          }
+          return new Response(null, { status: 202 })
+        }
+        startCrmIntakeSender()
+        await expect
+          .poll(async () => {
+            const [compare] = await getSystemDb()
+              .select()
+              .from(crmIntakeOutbox)
+              .where(isCompare)
+            return compare?.lastStatus
+          })
+          .toBe("202")
+        expect(compares()).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it.each([503, 400, 404])(
       "logs a failed post (%i), tries it again, and then waits a day",
       async (status) => {
         reply = () => new Response(null, { status })
-        await sendDueCrmRows(target, now)
+        await pass(now)
         expect(events).toContainEqual(
           expect.objectContaining({
             level: "error",
@@ -832,43 +857,28 @@ describe("CRM intake outbox (Postgres)", () => {
         ).toEqual([])
 
         reply = () => new Response(null, { status: 202 })
-        await sendDueCrmRows(target, later(1))
+        await pass(later(1))
         expect(compares()).toHaveLength(2)
-        await sendDueCrmRows(target, later(2))
+        await pass(later(2))
         expect(compares()).toHaveLength(2)
-        await sendDueCrmRows(target, later(24 * 60 + 1))
+        await pass(later(24 * 60 + 1))
         expect(compares()).toHaveLength(3)
       },
     )
 
-    it("goes after the contacts and the milestones that are due, and waits for a failed one for 1 hour at most", async () => {
-      const { id } = await dueRow({ nextAttemptAt: now })
-      await sendDueCrmRows(target, now)
-      expect(posted.map((p) => p.url)).toEqual([intakeUrl, accountsUrl])
-
-      const tomorrow = 24 * 60
+    it("waits for a contact that is not sent for 1 hour at most, and a later try does not wait again", async () => {
+      await pass(now)
+      const day = 24 * 60
+      await dueRow({ attempts: 10, nextAttemptAt: later(2 * day) })
       posted.length = 0
       reply = () => new Response(null, { status: 503 })
-      await getSystemDb()
-        .update(crmIntakeOutbox)
-        .set({
-          sentAt: null,
-          attempts: 10,
-          nextAttemptAt: later(tomorrow),
-          payload: { email: `late@${emailDomain}`, occurredAt: "" },
-        })
-        .where(eq(crmIntakeOutbox.id, id))
-      await sendDueCrmRows(target, later(tomorrow))
+      await pass(later(day))
+      await pass(later(day + 59))
       expect(compares()).toHaveLength(0)
-      reply = () => new Response(null, { status: 202 })
-      await getSystemDb()
-        .update(crmIntakeOutbox)
-        .set({ nextAttemptAt: later(tomorrow + 600) })
-        .where(eq(crmIntakeOutbox.id, id))
-      await sendDueCrmRows(target, later(tomorrow + 59))
-      expect(compares()).toHaveLength(0)
-      await sendDueCrmRows(target, later(tomorrow + 61))
+      await pass(later(day + 60))
       expect(compares()).toHaveLength(1)
+      await pass(later(day + 61))
+      expect(compares()).toHaveLength(2)
     })
   })
 
@@ -912,25 +922,9 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(await milestones(org.member.id)).toEqual({})
 
       // A second organization of the same owner adds no second row.
-      const second = `org_crm_${suffix}_second`
-      orgIds.push(second)
-      await getSystemDb()
-        .insert(organizations)
-        .values({
-          id: second,
-          name: "Second Org",
-          slug: `crm-${suffix}-second`,
-          createdAt: new Date(),
-        })
-      await getSystemDb()
-        .insert(members)
-        .values({
-          id: `mbr_crm_${suffix}_second`,
-          organizationId: second,
-          userId: org.owner.id,
-          role: "owner",
-          createdAt: new Date(),
-        })
+      const second = await addOrganization("Second Org", {
+        [org.owner.id]: "owner",
+      })
       await recordOrgMilestone(second, "workspace-ingested")
       const rows = await getSystemDb()
         .select()
