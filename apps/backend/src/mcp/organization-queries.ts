@@ -57,14 +57,33 @@ export class OrganizationQueryCounter {
         for (const [hour, queries] of hours) this.#add(orgId, hour, queries)
         logFailure("the write failed", error)
       }
-    // The backend has no general scheduled job, so the first write of a task
-    // on each day deletes the old rows.
+    void this.#deleteOldRows()
+  }
+
+  /**
+   * Deletes the rows older than 35 days. The backend has no general scheduled
+   * job, so the first write of a task on each day starts it. Row-level
+   * security shows the rows of an organization only in its own context. Thus
+   * this goes through each one, also one that asks no more, and no write waits
+   * for it.
+   */
+  async #deleteOldRows(): Promise<void> {
     const today = Math.floor(Date.now() / DAY_MS)
     if (this.#cleanedOn === today) return
+    this.#cleanedOn = today
+    const oldest = new Date(Date.now() - 35 * DAY_MS)
     try {
-      await deleteOldRows()
-      this.#cleanedOn = today
+      const orgs = await getSystemDb()
+        .select({ id: organizations.id })
+        .from(organizations)
+      for (const { id } of orgs)
+        await withOrgDbContext(id, (db) =>
+          db
+            .delete(organizationMcpQueries)
+            .where(lt(organizationMcpQueries.hour, oldest)),
+        )
     } catch (error) {
+      this.#cleanedOn = undefined
       logFailure("the delete of the old rows failed", error)
     }
   }
@@ -90,24 +109,6 @@ async function addQueries(
         },
       }),
   )
-}
-
-/**
- * Deletes the rows older than 35 days. Row-level security shows the rows of an
- * organization only in its own context, so this goes through each one, also
- * one that asks no more.
- */
-async function deleteOldRows(): Promise<void> {
-  const oldest = new Date(Date.now() - 35 * DAY_MS)
-  const orgs = await getSystemDb()
-    .select({ id: organizations.id })
-    .from(organizations)
-  for (const { id } of orgs)
-    await withOrgDbContext(id, (db) =>
-      db
-        .delete(organizationMcpQueries)
-        .where(lt(organizationMcpQueries.hour, oldest)),
-    )
 }
 
 function logFailure(what: string, error: unknown): void {

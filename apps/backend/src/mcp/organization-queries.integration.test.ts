@@ -211,34 +211,45 @@ describe("MCP queries per organization and hour (Postgres)", () => {
     expect(await rowsOf(gone)).toEqual([])
   })
 
-  it("deletes the rows of each organization older than 35 days at the first write of a day", async () => {
+  it("deletes the rows of each organization older than 35 days on each day, and no write waits for it", async () => {
     const [asks, quiet] = [await addOrganization(), await addOrganization()]
     const ago = (days: number) => new Date(Date.now() - days * 24 * HOUR_MS)
+    const old = { orgId: quiet, hour: ago(36), queries: 1 }
     const kept = { orgId: quiet, hour: ago(34), queries: 1 }
-    const addOldRow = () =>
-      withOrgDbContext(quiet, (db) =>
-        db
-          .insert(organizationMcpQueries)
-          .values({ orgId: quiet, hour: ago(36), queries: 1 }),
-      )
     await withOrgDbContext(quiet, (db) =>
-      db.insert(organizationMcpQueries).values(kept),
+      db.insert(organizationMcpQueries).values([old, kept]),
     )
-    await addOldRow()
     const task = new OrganizationQueryCounter()
     // No query, no SQL: not the delete either.
     await task.write()
-    expect(await rowsOf(quiet)).toHaveLength(2)
+    expect(await rowsOf(quiet)).toEqual([old, kept])
 
+    // A lock holds the delete back. The writes go on.
+    const [locked, unlock] = [
+      Promise.withResolvers<void>(),
+      Promise.withResolvers<void>(),
+    ]
+    const lock = withOrgDbContext(quiet, async (db) => {
+      await db.select().from(organizationMcpQueries).for("update")
+      locked.resolve()
+      await unlock.promise
+    })
+    await locked.promise
+    for (let i = 0; i < 2; i++) {
+      task.count(asks)
+      await task.write()
+    }
+    expect(await rowsOf(asks)).toEqual([{ orgId: asks, hour, queries: 2 }])
+    expect(await rowsOf(quiet)).toEqual([old, kept])
+    unlock.resolve()
+    await lock
+    await vi.waitFor(async () => expect(await rowsOf(quiet)).toEqual([kept]))
+
+    // The next day deletes again.
+    vi.setSystemTime(Date.now() + 2 * 24 * HOUR_MS)
     task.count(asks)
     await task.write()
-    expect(await rowsOf(quiet)).toEqual([kept])
-
-    // A later write of the same day deletes nothing.
-    await addOldRow()
-    task.count(asks)
-    await task.write()
-    expect(await rowsOf(quiet)).toHaveLength(2)
+    await vi.waitFor(async () => expect(await rowsOf(quiet)).toEqual([]))
   })
 
   it.each(["", "pr-12"])(
