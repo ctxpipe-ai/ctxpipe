@@ -243,15 +243,6 @@ describe("the console role on workflow_runs", () => {
         "inviter_id",
         "created_at",
       ],
-      // No user and no organization.
-      mcp_query_places: [
-        "hour",
-        "country",
-        "city",
-        "latitude",
-        "longitude",
-        "queries",
-      ],
       members: ["id", "organization_id", "user_id", "role", "created_at"],
       milestones: ["user_id", "milestone", "occurred_at"],
       organization_model_costs: [
@@ -306,7 +297,6 @@ describe("the console role on workflow_runs", () => {
       consoleSql`select 1 from public.apikeys limit 1`,
       consoleSql`select 1 from public.accounts limit 1`,
       consoleSql`select 1 from public.user_last_sign_in limit 1`,
-      consoleSql`select 1 from public.mcp_query_places limit 1`,
       consoleSql`select 1 from public.organization_model_costs limit 1`,
       consoleSql`select 1 from public.organization_mcp_queries limit 1`,
       consoleSql`select payload from public.crm_intake_outbox limit 1`,
