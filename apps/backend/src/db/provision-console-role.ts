@@ -154,9 +154,6 @@ export async function provisionConsoleRole(pool: Pool): Promise<void> {
     await client.query("CREATE SCHEMA IF NOT EXISTS console_read")
     await client.query("REVOKE ALL ON SCHEMA console_read FROM PUBLIC")
     await client.query(`GRANT USAGE ON SCHEMA console_read TO ${role}`)
-    // No code declares this view now. The next pull request of CTX-2167 drops
-    // its table and removes this line.
-    await client.query("DROP VIEW IF EXISTS console_read.mcp_query_places")
     for (const [name, query] of Object.entries(READ_VIEWS)) {
       const view = `console_read.${quoteIdent(name)}`
       await client.query(`CREATE OR REPLACE VIEW ${view} AS ${query}`)
