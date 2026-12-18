@@ -1,9 +1,10 @@
 import { createEmailVerificationToken } from "better-auth/api"
-import { and, desc, eq, inArray, like, sql } from "drizzle-orm"
+import { and, desc, eq, inArray, like, or, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
-import { HttpResponse, http } from "msw"
+import { HttpResponse, http, passthrough } from "msw"
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -246,6 +247,14 @@ describe("CRM intake outbox (Postgres)", () => {
     })
   })
 
+  // The clock of a pass runs with the time: a test stops it, and moves it.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   beforeEach(() => {
     posted.length = 0
     reply = () => new Response(null, { status: 202 })
@@ -316,12 +325,18 @@ describe("CRM intake outbox (Postgres)", () => {
         .select()
         .from(crmIntakeOutbox)
         .where(eq(crmIntakeOutbox.userId, user.id))
-      // The row keeps no address and no name: the send reads the account.
+      // The fields of the release before, which a worker of it sends during
+      // a deploy or a rollback. The send of this release reads the account.
       expect(outbox).toMatchObject({
         attempts: 0,
         sentAt: null,
         occurredAt: new Date(user.createdAt),
-        payload: null,
+        payload: {
+          email: user.email,
+          name: personName,
+          occurredAt: new Date(user.createdAt).toISOString(),
+          externalId: user.id,
+        },
       })
       // The first send waits for the onboarding.
       expect(outbox?.nextAttemptAt.getTime()).toBeGreaterThan(Date.now())
@@ -502,6 +517,9 @@ describe("CRM intake outbox (Postgres)", () => {
           failedAt: null,
           nextAttemptAt: new Date(now.getTime() + 240_000),
         })
+        await getSystemDb()
+          .delete(crmIntakeOutbox)
+          .where(eq(crmIntakeOutbox.id, id))
       },
     )
 
@@ -780,58 +798,183 @@ describe("CRM intake outbox (Postgres)", () => {
       ])
     })
 
-    it.each([
-      ["lands", () => new Response(null, { status: 202 })],
-      ["loses its answer", () => HttpResponse.error()],
-    ])(
-      "sends the newest state again when a worker outlives its claim and its older send %s last",
-      async (_, answer) => {
-        const user = await delivered(true)
-        await updateThroughAuth(user.id, { emailVerified: false })
-        let release = () => {}
-        const held = new Promise<void>((resolve) => {
-          release = resolve
-        })
-        const landed: unknown[] = []
-        server.use(
-          http.post(intakeUrl, async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>
-            posted.push({ url: request.url, headers: request.headers, body })
-            // The first worker's send of the older state is slow.
-            if (body.emailVerified === false) {
-              await held
-              landed.push(body.emailVerified)
-              return answer()
-            }
+    /**
+     * A worker sends the older state slowly and outlives its claim; the user
+     * verifies; a second worker takes the row. Returns the bodies in the
+     * order that they landed, and the slow pass, which ends after `release`.
+     */
+    async function slowSendOfOlderState(answer: () => Response) {
+      const user = await delivered(true)
+      await updateThroughAuth(user.id, { emailVerified: false })
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const landed: unknown[] = []
+      server.use(
+        http.post(intakeUrl, async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>
+          posted.push({ url: request.url, headers: request.headers, body })
+          if (body.emailVerified === false) {
+            await held
             landed.push(body.emailVerified)
-            return new Response(null, { status: 202 })
-          }),
+            return answer()
+          }
+          landed.push(body.emailVerified)
+          return new Response(null, { status: 202 })
+        }),
+      )
+      const start = new Date()
+      const first = sendDueCrmRows(target, start)
+      await vi.waitFor(() => expect(contactsOf(user.id)).toHaveLength(2))
+      await updateThroughAuth(user.id, { emailVerified: true })
+      // After the claim of 2 minutes, a second worker takes the row. The
+      // older send can still land after a newer one: it sends nothing.
+      await sendDueCrmRows(target, new Date(start.getTime() + 3 * 60_000))
+      expect(contactsOf(user.id)).toHaveLength(2)
+      expect((await signupRow(user.id))?.lastStatus).toMatch(/^overlap:/)
+      return { user, landed, release, first }
+    }
+
+    it.each([
+      ["an acceptance", 202],
+      ["a refusal", 400],
+      ["an error of the intake", 503],
+    ])(
+      "sends the newest state when the slow worker gets %s: its send has ended",
+      async (_, code) => {
+        const { user, landed, release, first } = await slowSendOfOlderState(
+          () => new Response(null, { status: code }),
         )
-        const start = new Date()
-        const first = sendDueCrmRows(target, start)
-        await vi.waitFor(() =>
-          expect(contactsOf(user.id).map((c) => c.emailVerified)).toEqual([
-            true,
-            false,
-          ]),
-        )
-        await updateThroughAuth(user.id, { emailVerified: true })
-        // After the claim of 2 minutes, a second worker takes the row.
-        const later = new Date(start.getTime() + 3 * 60_000)
-        await sendDueCrmRows(target, later)
         release()
-        // The slow worker lost its claim: it reopens the row, and sends the
-        // newest state in the same pass, after its older send.
         await first
-        expect(landed).toEqual([true, false, true])
-        await sendDueCrmRows(target, later)
-        expect(landed).toEqual([true, false, true])
+        expect(landed).toEqual([false, true])
         expect(await signupRow(user.id)).toMatchObject({
+          lastStatus: "202",
           payload: { emailVerified: true },
         })
         expect((await signupRow(user.id))?.sentAt).not.toBeNull()
       },
     )
+
+    it("keeps the contact held for an operator when the slow worker gets no answer, and sends it when the operator makes it due", async () => {
+      events.length = 0
+      const { user, landed, release, first } = await slowSendOfOlderState(() =>
+        HttpResponse.error(),
+      )
+      release()
+      await first
+      const { id } = (await signupRow(user.id)) ?? {}
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          message: STALE_ALERT_MESSAGE,
+          // The held row counts in `stale` with few tries.
+          stale: 1,
+          held: 1,
+        }),
+      )
+      await sendDueCrmRows(target, new Date(Date.now() + 86_400_000))
+      expect(landed).toEqual([false])
+      // The recovery of `STALE_ALERT_MESSAGE`.
+      await getSystemDb().execute(
+        sql`update crm_intake_outbox set next_attempt_at = now() where id = ${id} and last_status like 'overlap%'`,
+      )
+      await sendDueCrmRows(target, new Date(Date.now() + 86_400_000))
+      expect(landed).toEqual([false, true])
+      expect((await signupRow(user.id))?.sentAt).not.toBeNull()
+    })
+
+    it.each([
+      [
+        "an intake that it could not reach",
+        { ...target, url: "http://127.0.0.1:59999/intake/v1/contacts" },
+        "unreached",
+      ],
+      ["a 503 of the intake", target, "503"],
+    ])(
+      "tries a contact again after %s, as no write of it can land",
+      async (_, first, status) => {
+        // A real connection to a port where nothing listens.
+        if (first !== target)
+          server.use(http.post(first.url, () => passthrough()))
+        reply = () => new Response(null, { status: 503 })
+        const { user } = await dueRow()
+        const now = new Date()
+        await sendDueCrmRows(first, now)
+        expect((await signupRow(user.id))?.lastStatus).toBe(status)
+        reply = () => new Response(null, { status: 202 })
+        await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
+        expect((await signupRow(user.id))?.sentAt).not.toBeNull()
+      },
+    )
+
+    it("holds a contact after a try with no answer, and its milestones wait", async () => {
+      inProduction()
+      reply = () => HttpResponse.error()
+      const { user } = await dueRow()
+      await recordUserMilestone(user.id, "mcp-connected")
+      const now = new Date()
+      await sendDueCrmRows(target, now)
+      reply = () => new Response(null, { status: 202 })
+      await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
+      expect(
+        posted.filter((p) =>
+          [p.body.externalId, p.body.appUserId].includes(user.id),
+        ),
+      ).toHaveLength(1)
+      expect((await signupRow(user.id))?.lastStatus).toBe("overlap")
+      await getSystemDb().delete(users).where(eq(users.id, user.id))
+    })
+
+    it("starts no send after its claim ended, and leaves the row due for the next claim", async () => {
+      const { user } = await dueRow()
+      await addOrganization("Slow Lookup Ltd", { [user.id]: "member" })
+      const start = new Date()
+      let pass: Promise<unknown> | undefined
+      // The lookup of the organization waits for this lock, after the claim.
+      await getSystemDb().transaction(async (tx) => {
+        await tx.execute(sql`lock table members in access exclusive mode`)
+        pass = sendDueCrmRows(target, start)
+        await vi.waitFor(async () =>
+          expect((await signupRow(user.id))?.lastStatus).toBe("sending"),
+        )
+        vi.setSystemTime(start.getTime() + 3 * 60_000)
+      })
+      await pass
+      // The first claim sent nothing; the pass claimed the row again.
+      expect(contactsOf(user.id)).toHaveLength(1)
+      expect(await signupRow(user.id)).toMatchObject({
+        attempts: 2,
+        lastStatus: "202",
+      })
+    })
+
+    it("claims no more rows after a stop, and ends the row that it sends", async () => {
+      const first = await dueRow()
+      const second = await dueRow()
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      reply = async () => {
+        await held
+        return new Response(null, { status: 202 })
+      }
+      const stop = new AbortController()
+      const pass = sendDueCrmRows(target, new Date(), stop.signal)
+      await vi.waitFor(() => expect(posted).toHaveLength(1))
+      stop.abort()
+      release()
+      await pass
+      const sentRow =
+        posted[0]?.body.externalId === first.user.id ? first : second
+      const other = sentRow === first ? second : first
+      expect((await signupRow(sentRow.user.id))?.sentAt).not.toBeNull()
+      expect(await signupRow(other.user.id)).toMatchObject({
+        attempts: 0,
+        lastStatus: null,
+      })
+    })
 
     it("keeps a refused contact refused until the state changes again", async () => {
       const user = await delivered(true)
@@ -913,28 +1056,95 @@ describe("CRM intake outbox (Postgres)", () => {
       expect((await signupRow(user.id))?.sentAt).not.toBeNull()
     })
 
-    it("sends once more when a claim ended without an outcome, as its send can land later", async () => {
+    it("holds a contact whose last claim ended without an outcome, and sends a waitlist contact in that case", async () => {
+      events.length = 0
       const user = await delivered(true)
-      const now = new Date()
-      // A worker that stopped during its send leaves the row so.
+      const email = `left-${suffix}@${emailDomain}`
+      await recordWaitlistForCrm(email)
+      // A worker that stopped during its send leaves the rows so.
       await getSystemDb()
         .update(crmIntakeOutbox)
         .set({
           sentAt: null,
           lastStatus: "sending",
-          nextAttemptAt: new Date(now.getTime() - 1000),
+          nextAttemptAt: new Date(Date.now() - 1000),
         })
-        .where(eq(crmIntakeOutbox.userId, user.id))
-      await sendDueCrmRows(target, now)
-      expect(await signupRow(user.id)).toMatchObject({
+        .where(
+          or(
+            eq(crmIntakeOutbox.userId, user.id),
+            sql`${crmIntakeOutbox.payload} ->> 'email' = ${email}`,
+          ),
+        )
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id)).toHaveLength(1)
+      const holding = await signupRow(user.id)
+      expect(holding).toMatchObject({
         sentAt: null,
-        lastStatus: "202",
+        lastStatus: expect.stringMatching(/^overlap:/),
       })
-      await sendDueCrmRows(target, new Date(now.getTime() + 3 * 60_000))
-      expect(contactsOf(user.id)).toHaveLength(3)
-      expect((await signupRow(user.id))?.sentAt).not.toBeNull()
-      await sendDueCrmRows(target, new Date(now.getTime() + 6 * 60_000))
-      expect(contactsOf(user.id)).toHaveLength(3)
+      expect(posted.filter((p) => p.body.email === email)).toHaveLength(1)
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          message: STALE_ALERT_MESSAGE,
+          stale: 1,
+          held: 1,
+        }),
+      )
+      await getSystemDb().delete(users).where(eq(users.id, user.id))
+    })
+
+    it("claims each row with the time of its own claim, also in a pass longer than the claim", async () => {
+      const first = await dueRow()
+      const second = await dueRow()
+      const ours = [first.user.id, second.user.id]
+      const leaseLeft: number[] = []
+      reply = async () => {
+        const userId = posted.at(-1)?.body.externalId
+        if (typeof userId === "string" && ours.includes(userId))
+          leaseLeft.push(
+            ((await signupRow(userId))?.nextAttemptAt.getTime() ?? 0) -
+              Date.now(),
+          )
+        // Each send takes 3 minutes: longer than a claim.
+        vi.setSystemTime(Date.now() + 3 * 60_000)
+        return new Response(null, { status: 202 })
+      }
+      await sendDueCrmRows(target, new Date())
+      // At each send, its claim has the time left that a claim has.
+      expect(leaseLeft).toHaveLength(2)
+      for (const left of leaseLeft) expect(left).toBe(2 * 60_000)
+    })
+
+    it("does not send again a refusal of an earlier release, also when the state changes", async () => {
+      const { id, user } = await dueRow()
+      // An earlier release kept the body of the contact that it refused.
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({
+          failedAt: new Date(),
+          lastStatus: "400",
+          payload: {
+            email: user.email,
+            occurredAt: "2026-11-25T10:00:00.000Z",
+          },
+        })
+        .where(eq(crmIntakeOutbox.id, id))
+      await updateThroughAuth(user.id, { emailVerified: false })
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id)).toEqual([])
+    })
+
+    it("keeps the fields of the release before in a reopened row until its answer", async () => {
+      const user = await delivered(true)
+      await updateThroughAuth(user.id, { emailVerified: false })
+      reply = () => new Response(null, { status: 503 })
+      await sendDueCrmRows(target, new Date())
+      expect((await signupRow(user.id))?.payload).toEqual({
+        email: user.email,
+        name: personName,
+        occurredAt: await signedUpAt(user.id),
+        externalId: user.id,
+      })
     })
 
     it("does not send again a contact of an earlier release, unless the user is not verified now", async () => {
@@ -1222,7 +1432,10 @@ describe("CRM intake outbox (Postgres)", () => {
             eq(crmIntakeOutbox.source, "app-signup"),
           ),
         )
-      expect(signup).toMatchObject({ sentAt: null, payload: null })
+      expect(signup).toMatchObject({
+        sentAt: null,
+        payload: { email: org.owner.email, externalId: org.owner.id },
+      })
       const found = await milestones(org.owner.id)
       expect(
         Object.fromEntries(

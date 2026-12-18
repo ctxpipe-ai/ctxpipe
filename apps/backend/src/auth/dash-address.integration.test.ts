@@ -1,6 +1,14 @@
 import { runWithEndpointContext } from "@better-auth/core/context"
 import { eq, like } from "drizzle-orm"
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import { closeDb, getSystemDb, initDb } from "../db/client.js"
 import { users } from "../db/schema/auth.js"

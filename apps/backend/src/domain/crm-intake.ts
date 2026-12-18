@@ -1,12 +1,14 @@
 import {
   and,
   asc,
+  count,
   eq,
   exists,
   gte,
   inArray,
   isNotNull,
   isNull,
+  like,
   lte,
   min,
   notExists,
@@ -15,7 +17,7 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm"
-import { alias } from "drizzle-orm/pg-core"
+import { alias, type PgUpdateSetSource } from "drizzle-orm/pg-core"
 
 import { deploymentEnvironment } from "../../../../shared/deployment-environment.js"
 import { parseEnv } from "../config/env.js"
@@ -91,9 +93,34 @@ function shortName(value: string): string | undefined {
   return Array.from(value.trim()).slice(0, 200).join("") || undefined
 }
 
-/** The stable message of the alert on sign-ups that the CRM did not get in 24 hours. */
+/**
+ * The stable message of the alert on the sign-up rows that need an operator:
+ * their tries failed for 24 hours, or they are held. Its event counts each
+ * such row once in `stale`, and the held ones again in `held`.
+ *
+ * A held row has `last_status` `overlap` or `overlap:<ms>`. An earlier send of
+ * the contact got no answer from the intake (a worker stopped during its send,
+ * outlived its claim, timed out, or a gateway failed), so that send can still
+ * land. A send of a changed email state could land before it, and the CRM
+ * would keep the older state. So nothing more goes until the earlier send has
+ * ended. Until then, the CRM keeps the last state that it got, which can be
+ * older than the account's: verified in the CRM while the account is not.
+ * When the slow worker of an `overlap:<ms>` row gets an answer, it makes the
+ * row due by itself. The safe recovery of each other held row:
+ * 1. With an authorized database role of the app, list the held rows:
+ *    `select id, user_id, last_status from crm_intake_outbox where last_status like 'overlap%'`.
+ *    The earlier send of a row started before the alert on it began (for
+ *    `overlap:<ms>`, before that epoch ms).
+ * 2. Get positive evidence that each request that started before that time
+ *    has ended: the intake and Twenty were drained or replaced after it (a
+ *    deploy or a restart that their service history shows). Silence in the
+ *    intake logs is no evidence: a request can still run.
+ * 3. Make the row due:
+ *    `update crm_intake_outbox set next_attempt_at = now() where id = '<id>' and last_status like 'overlap%'`.
+ *    The next pass sends the account's current state, and the alert ends.
+ */
 export const STALE_ALERT_MESSAGE =
-  "CRM intake: sign-ups not sent for more than 24 hours"
+  "CRM intake: sign-ups not sent after 24 hours of tries, or held for an operator"
 /** The stable message of the alert on a sign-up that the intake refused. */
 export const REFUSED_ALERT_MESSAGE = "CRM intake: the intake refused a sign-up"
 
@@ -119,6 +146,23 @@ function crmIntakeTarget(env: Env): CrmIntakeTarget | undefined {
 }
 
 /**
+ * The body of a user's contact in the fields of the release before CTX-2187,
+ * which sends `{source, ...payload}` of a due sign-up row of a verified user.
+ * Each unsent sign-up row keeps it, so that a worker of that release, during
+ * a deploy or a rollback, sends a whole contact. The answer clears it.
+ */
+function pendingContact() {
+  const invite = earlyAccessInviteRedemptions
+  return sql<CrmIntakePayload>`jsonb_strip_nulls(jsonb_build_object(
+    'email', ${users.email},
+    'name', nullif(left(btrim(${users.name}), 200), ''),
+    'occurredAt', to_char(${users.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'externalId', ${users.id},
+    'inviteId', (select ${invite.inviteId} from ${invite} where ${invite.userId} = ${users.id})
+  ))`
+}
+
+/**
  * Reopens the sign-up row of each user whose email state is not the state
  * that the row's last answered send held (CTX-2187), so that the contact goes
  * again: a verification by any path (the link, a social link, the password
@@ -127,13 +171,15 @@ function crmIntakeTarget(env: Env): CrmIntakeTarget | undefined {
  * that it sent. A change of the address alone does not reopen the row: the
  * app has no path that writes an address (Better Auth's `changeEmail` is off,
  * and on hosted production the dashboard refuses it, `auth/dash-address.ts`),
- * only a direct write to the database. Each send reads the address again. A row of an earlier
- * release keeps nothing: that release sent only verified contacts, so it
- * counts as verified, and only a user who is not verified now goes again. A
- * refused row goes again only when the state changes. One UPDATE checks and
- * reopens, so of two workers only one reopens a row, and an unsent row (one
- * that waits or is in a send) is never touched. The user's milestones wait
- * until the intake accepts the row again. It reads only the app's tables.
+ * only a direct write to the database. Each send reads the address again. A
+ * row that an earlier release sent keeps nothing: that release sent only
+ * verified contacts, so it counts as verified, and only a user who is not
+ * verified now goes again. A refusal goes again only when the state that this
+ * release recorded with it changes; an earlier release recorded none, so its
+ * refusals stay. One UPDATE checks and reopens, so of two workers only one
+ * reopens a row, and an unsent row (one that waits, is in a send, or waits for
+ * an operator) is never touched. The user's milestones wait until the intake
+ * accepts the row again. It reads only the app's tables.
  */
 async function reopenChangedContacts(now: Date): Promise<void> {
   const t = crmIntakeOutbox
@@ -144,7 +190,7 @@ async function reopenChangedContacts(now: Date): Promise<void> {
       failedAt: null,
       attempts: 0,
       lastStatus: null,
-      payload: null,
+      payload: pendingContact(),
       nextAttemptAt: now,
     })
     .from(users)
@@ -152,7 +198,10 @@ async function reopenChangedContacts(now: Date): Promise<void> {
       and(
         eq(t.userId, users.id),
         eq(t.source, "app-signup"),
-        or(isNotNull(t.sentAt), isNotNull(t.failedAt)),
+        or(
+          isNotNull(t.sentAt),
+          and(isNotNull(t.failedAt), sql`${t.payload} ? 'emailVerified'`),
+        ),
         sql`${users.emailVerified} is distinct from coalesce((${t.payload} ->> 'emailVerified')::boolean, true)`,
       ),
     )
@@ -163,20 +212,25 @@ async function reopenChangedContacts(now: Date): Promise<void> {
  * database work of the sign-up, in the same request. The Drizzle adapter here
  * has no transactions, so the row cannot be in the transaction of the user.
  * A failure does not fail the sign-up: the log names the SQLSTATE only, never
- * the user, and the sign-up does not get to the CRM. The row keeps no
- * address and no name: the send reads them from the account.
+ * the user, and the sign-up does not get to the CRM. The send reads the
+ * contact from the account; the row keeps `pendingContact` until the answer.
  */
 export async function recordSignupForCrm(user: {
   id: string
   createdAt: Date
 }): Promise<void> {
   try {
+    const [found] = await getSystemDb()
+      .select({ payload: pendingContact() })
+      .from(users)
+      .where(eq(users.id, user.id))
     await getSystemDb()
       .insert(crmIntakeOutbox)
       .values({
         id: generateObjectId("crmo"),
         userId: user.id,
         occurredAt: new Date(user.createdAt),
+        payload: found?.payload,
         nextAttemptAt: new Date(Date.now() + FIRST_SEND_DELAY_MS),
       })
       .onConflictDoNothing()
@@ -497,30 +551,30 @@ function pending() {
 }
 
 /**
- * A due row that no other worker sends now, with its `attempts` counted. The
- * claim writes `sending` into `last_status`, and each outcome replaces it.
- * `overlaps` is true when the last claim left `sending`: that worker ended
- * without an outcome, or outlived its claim and still runs, so its send can
- * still land.
+ * A row due at `at` that no other worker sends now, with its `attempts`
+ * counted. The claim holds the row until `lease`, and writes `sending` into
+ * `last_status`; each outcome replaces it. `previous` and `previousLease`
+ * are the row before the claim.
  */
-async function claimDueRow(now: Date) {
+async function claimDueRow(at: Date) {
   const t = crmIntakeOutbox
   const due = getSystemDb()
-    .select({ id: t.id })
+    .select({ id: t.id, lastStatus: t.lastStatus, lease: t.nextAttemptAt })
     .from(t)
-    .where(and(pending(), lte(t.nextAttemptAt, now)))
+    .where(and(pending(), lte(t.nextAttemptAt, at)))
     .orderBy(asc(t.nextAttemptAt))
     .limit(1)
     .for("update", { skipLocked: true })
+    .as("due")
   const [row] = await getSystemDb()
     .update(t)
     .set({
       attempts: sql`${t.attempts} + 1`,
-      nextAttemptAt: new Date(now.getTime() + CLAIM_LEASE_MS),
+      nextAttemptAt: new Date(at.getTime() + CLAIM_LEASE_MS),
       lastStatus: "sending",
     })
-    // A scalar subquery runs once (see `workspace-sandboxes.ts`).
-    .where(eq(t.id, sql`(${due})`))
+    .from(due)
+    .where(eq(t.id, due.id))
     .returning({
       id: t.id,
       source: t.source,
@@ -529,10 +583,26 @@ async function claimDueRow(now: Date) {
       occurredAt: t.occurredAt,
       attempts: t.attempts,
       lease: t.nextAttemptAt,
-      // A subquery of RETURNING sees the row as it was before this UPDATE.
-      overlaps: sql<boolean>`coalesce((select before.last_status = 'sending' from crm_intake_outbox as before where before.id = crm_intake_outbox.id), false)`,
+      previous: due.lastStatus,
+      previousLease: due.lease,
     })
   return row
+}
+
+/**
+ * True when no answer of the intake shows that the send with this result
+ * ended, so that it can still land: a claim that ended without an outcome
+ * (`sending`), no answer on a connection that was made, or an error of a
+ * gateway in front of the intake. A client timeout does not stop the work of
+ * the intake. An answer of the intake (also a 503) and `unreached` are not.
+ */
+function unconfirmed(status: string | null): boolean {
+  return (
+    status === "sending" ||
+    status === "timeout" ||
+    status === "network" ||
+    /^5(02|04|2\d|30)$/.test(status ?? "")
+  )
 }
 
 /** The name of the user's first organization, when the user has one. */
@@ -547,20 +617,33 @@ async function organizationName(userId: string): Promise<string | undefined> {
   return org ? shortName(org.name) : undefined
 }
 
+/** Writes `values` when the row is still as `claimed` left it, and tells whether it was. */
+async function writeIfClaimed(
+  claimed: SQL | undefined,
+  values: PgUpdateSetSource<typeof crmIntakeOutbox>,
+): Promise<boolean> {
+  const written = await getSystemDb()
+    .update(crmIntakeOutbox)
+    .set(values)
+    .where(claimed)
+    .returning({ id: crmIntakeOutbox.id })
+  return written.length > 0
+}
+
 /**
  * The contact of a user, built from the account at each try: the address and
  * its state, the sign-up time, and the CRM invite that made the account.
  * Nobody has proven who typed the name and the company of an account that is
  * not verified, so they stay out (CTX-2161). The first try as verified adds
- * the organization and keeps it in the row (`{emailVerified: true, company}`),
- * so that each later try names the same company and the intake stays
- * idempotent. Undefined when the user was deleted after the claim, or when
- * the claim was lost during the lookup of the organization.
+ * `{emailVerified: true, company}` to the row's pending contact, so that each
+ * later try names the same company and the intake stays idempotent. Undefined
+ * when the user was deleted after the claim, or when the claim was lost
+ * during the lookup of the organization.
  */
 async function userContact(
   claimed: SQL | undefined,
   userId: string,
-  kept: CrmIntakeSnapshot | null,
+  kept: CrmIntakePayload | null,
 ): Promise<UserContact | undefined> {
   const [user] = await getSystemDb()
     .select({
@@ -589,13 +672,11 @@ async function userContact(
   let company = kept?.company
   if (kept?.emailVerified !== true) {
     company = await organizationName(userId)
-    const [still] = await getSystemDb()
-      .update(crmIntakeOutbox)
-      .set({
-        payload: { emailVerified: true, ...(company ? { company } : {}) },
-      })
-      .where(claimed)
-      .returning({ id: crmIntakeOutbox.id })
+    const added = { emailVerified: true, ...(company ? { company } : {}) }
+    const p = crmIntakeOutbox.payload
+    const still = await writeIfClaimed(claimed, {
+      payload: sql`(coalesce(${p}, '{}'::jsonb) - 'company') || ${JSON.stringify(added)}::jsonb`,
+    })
     if (!still) return undefined
   }
   return {
@@ -605,12 +686,16 @@ async function userContact(
   }
 }
 
-/** The HTTP status, or a fixed code when no response came. The body is not read. */
+/**
+ * The HTTP status, or a fixed code when no response came: `unreached` when no
+ * connection was made (no address for the name, or the port refused it), so
+ * that no write can land. The body is not read.
+ */
 async function post(
   url: string,
   target: CrmIntakeTarget,
   body: string,
-): Promise<number | "timeout" | "network"> {
+): Promise<number | "timeout" | "unreached" | "network"> {
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -628,49 +713,77 @@ async function post(
     void response.body?.cancel().catch(() => {})
     return response.status
   } catch (error) {
-    return error instanceof Error && error.name === "TimeoutError"
-      ? "timeout"
-      : "network"
+    if (error instanceof Error && error.name === "TimeoutError")
+      return "timeout"
+    // The code is on the error, or on one of its causes.
+    for (
+      let e = error as { code?: unknown; cause?: unknown } | undefined;
+      e;
+      e = e.cause as typeof e
+    )
+      if (e.code === "ECONNREFUSED" || e.code === "ENOTFOUND")
+        return "unreached"
+    return "network"
   }
 }
 
 /**
  * Sends the due rows, one at a time, and records each result. A contact goes
  * to `target.url` (`/intake/v1/contacts`), a milestone to the `events` path
- * beside it as `{appUserId, event, occurredAt}`: 202 is sent;
- * 4xx other than 429 is a refusal, which stops the row and alerts; each other
- * result tries again later. Then it alerts when the tries of a row failed for
- * 24 hours. Each worker task can run it at
- * the same time.
+ * beside it as `{appUserId, event, occurredAt}`: 202 is sent; 4xx other than
+ * 429 is a refusal, which stops the row and alerts; each other result tries
+ * again later. Then it alerts when the tries of a row failed for 24 hours, or
+ * when a contact waits for an operator. Each worker task can run it at the
+ * same time. After `stop`, it claims no more rows. The pass's clock starts at `now` and runs with the real time, so
+ * each claim and each outcome has its own time.
  */
 export async function sendDueCrmRows(
   target: CrmIntakeTarget,
   now = new Date(),
+  stop?: AbortSignal,
 ): Promise<{ sent: number; retried: number; refused: number }> {
   const t = crmIntakeOutbox
   const eventsUrl = new URL("events", target.url).href
   const counts = { sent: 0, retried: 0, refused: 0 }
-  await reopenChangedContacts(now).catch((error: unknown) =>
+  const started = Date.now()
+  const clock = () => new Date(now.getTime() + Date.now() - started)
+  await reopenChangedContacts(clock()).catch((error: unknown) =>
     log.error({
       step: "crm-intake.record",
       message: "CRM intake: reopening the changed users failed",
       sqlState: sqlState(error),
     }),
   )
-  for (let i = 0; i < 50; i++) {
-    const row = await claimDueRow(now)
+  // A stop ends the pass after the row that it sends now.
+  for (let i = 0; i < 50 && !stop?.aborted; i++) {
+    const row = await claimDueRow(clock())
     if (!row) break
     const milestone = isCrmMilestone(row.source)
     // The row as this claim left it. A slow worker can outlive its claim, and
     // then another worker has the row.
     const claimed = and(eq(t.id, row.id), eq(t.nextAttemptAt, row.lease))
-    // A user's row has at most its snapshot (see `userContact`).
+    // An earlier send of this contact can still land, and the intake has no
+    // bound on its time: a send now could land before it, and the CRM keep an
+    // older email state. Fail closed: the row sends nothing until the worker
+    // of a claim that ended without an outcome gets its answer (the hold names
+    // its claim), or an operator acts (see `STALE_ALERT_MESSAGE`). A milestone
+    // or a waitlist contact does not change, so it goes.
+    if (row.source === "app-signup" && unconfirmed(row.previous)) {
+      await writeIfClaimed(claimed, {
+        lastStatus:
+          row.previous === "sending"
+            ? `overlap:${row.previousLease.getTime()}`
+            : "overlap",
+        nextAttemptAt: new Date("9999-12-31T00:00:00.000Z"),
+      })
+      continue
+    }
     const user =
       row.userId && !milestone
         ? await userContact(
             claimed,
             row.userId,
-            row.payload as CrmIntakeSnapshot | null,
+            row.payload as CrmIntakePayload | null,
           )
         : undefined
     // A waitlist row has its payload until the send.
@@ -679,7 +792,9 @@ export async function sendDueCrmRows(
     if (!milestone && contact === undefined) continue
     // A user's row keeps only the email state that it sent (see
     // `reopenChangedContacts`); each other row keeps nothing.
-    const answered = user ? { emailVerified: user.emailVerified } : null
+    const answered: CrmIntakeSnapshot | null = user
+      ? { emailVerified: user.emailVerified }
+      : null
     const body = JSON.stringify(
       milestone
         ? {
@@ -687,37 +802,27 @@ export async function sendDueCrmRows(
             event: row.source,
             occurredAt: row.occurredAt?.toISOString(),
           }
-        : {
-            source: row.userId ? "app-signup" : "app-waitlist",
-            ...contact,
-          },
+        : { source: row.source, ...contact },
     )
+    // No send starts after the claim ended: another worker can have the row.
     const status =
-      Buffer.byteLength(body) > MAX_BODY_BYTES
-        ? "too_large"
-        : await post(milestone ? eventsUrl : target.url, target, body)
+      clock() >= row.lease
+        ? "expired"
+        : Buffer.byteLength(body) > MAX_BODY_BYTES
+          ? "too_large"
+          : await post(milestone ? eventsUrl : target.url, target, body)
     const lastStatus = String(status)
-    // Whether the row is still as the claim left it after the send.
-    let kept = true
-    if (status === 202) {
+    const at = clock()
+    let kept: boolean
+    if (status === "expired") {
+      kept = await writeIfClaimed(claimed, { lastStatus, nextAttemptAt: at })
+    } else if (status === 202) {
       counts.sent++
-      kept =
-        (
-          await getSystemDb()
-            .update(t)
-            // After an earlier claim that can still land, the row goes once
-            // more when that claim is over, so the newest state lands last.
-            .set(
-              row.overlaps
-                ? {
-                    lastStatus,
-                    nextAttemptAt: new Date(now.getTime() + CLAIM_LEASE_MS),
-                  }
-                : { sentAt: now, lastStatus, payload: answered },
-            )
-            .where(claimed)
-            .returning({ id: t.id })
-        ).length > 0
+      kept = await writeIfClaimed(claimed, {
+        sentAt: at,
+        lastStatus,
+        payload: answered,
+      })
     } else if (
       status === "too_large" ||
       (typeof status === "number" &&
@@ -726,14 +831,11 @@ export async function sendDueCrmRows(
         status !== 429)
     ) {
       counts.refused++
-      await getSystemDb()
-        .update(t)
-        .set({
-          failedAt: now,
-          lastStatus,
-          ...(answered ? { payload: answered } : {}),
-        })
-        .where(claimed)
+      kept = await writeIfClaimed(claimed, {
+        failedAt: at,
+        lastStatus,
+        ...(answered ? { payload: answered } : {}),
+      })
       log.error({
         step: "crm-intake.refused",
         message: REFUSED_ALERT_MESSAGE,
@@ -742,48 +844,46 @@ export async function sendDueCrmRows(
       })
     } else {
       counts.retried++
-      kept =
-        (
-          await getSystemDb()
-            .update(t)
-            .set({
-              lastStatus,
-              nextAttemptAt: new Date(
-                now.getTime() + retryDelayMs(row.attempts),
-              ),
-            })
-            .where(claimed)
-            .returning({ id: t.id })
-        ).length > 0
+      kept = await writeIfClaimed(claimed, {
+        lastStatus,
+        nextAttemptAt: new Date(at.getTime() + retryDelayMs(row.attempts)),
+      })
     }
-    // This worker outlived its claim, and another worker can have sent a newer
-    // state before this one landed: also after a timeout, the intake can have
-    // written it. The user's state goes again, so that the CRM ends with the
-    // newest one. A refused body was not written. The new due time ends the
-    // claim of a worker that sends now, so that it does the same after its
-    // send; `last_status` stays, so that a claim before that send ends knows
-    // of it (`overlaps`).
-    if (!kept && answered)
+    // This claim ended before its outcome, and another worker holds the row
+    // for it. Now its send has ended, or it did not send: the row is due.
+    if (!kept && !unconfirmed(lastStatus))
       await getSystemDb()
         .update(t)
-        .set({
-          sentAt: null,
-          failedAt: null,
-          payload: null,
-          nextAttemptAt: now,
-        })
-        .where(eq(t.id, row.id))
+        .set({ nextAttemptAt: at })
+        .where(
+          and(
+            eq(t.id, row.id),
+            eq(t.lastStatus, `overlap:${row.lease.getTime()}`),
+          ),
+        )
   }
   // With the backoff of `retryDelayMs`, this count of tries takes 24 hours.
   // The age of a row does not show that: a held contact goes at the first
   // start after a deploy, and a milestone waits for the contact.
+  // `stale` counts each row once; `held` is the part that waits for an
+  // operator.
   const staleAfterTries = 30
-  const stale = await getSystemDb().$count(
-    t,
-    and(pending(), gte(t.attempts, staleAfterTries)),
-  )
+  const isHeld = like(t.lastStatus, "overlap%")
+  const [counted] = await getSystemDb()
+    .select({
+      stale: count(),
+      held: sql<number>`count(*) filter (where ${isHeld})`.mapWith(Number),
+    })
+    .from(t)
+    .where(and(pending(), or(gte(t.attempts, staleAfterTries), isHeld)))
+  const { stale, held } = counted ?? { stale: 0, held: 0 }
   if (stale > 0)
-    log.error({ step: "crm-intake.stale", message: STALE_ALERT_MESSAGE, stale })
+    log.error({
+      step: "crm-intake.stale",
+      message: STALE_ALERT_MESSAGE,
+      stale,
+      held,
+    })
   if (counts.sent + counts.retried + counts.refused > 0)
     log.info({
       step: "crm-intake.send",
@@ -795,10 +895,14 @@ export async function sendDueCrmRows(
 
 /**
  * Starts the send in the worker: at start, after the backfill, and then each
- * minute. It starts nothing, and returns false, on each deployment that must
- * not send.
+ * minute. It returns the stop of the worker's shutdown, which ends the pass
+ * after the row that it sends now and waits for that row: a send that a stop
+ * cuts off would make its contact wait for an operator. It starts nothing,
+ * and returns undefined, on each deployment that must not send.
  */
-export function startCrmIntakeSender(env: Env = process.env): boolean {
+export function startCrmIntakeSender(
+  env: Env = process.env,
+): (() => Promise<void>) | undefined {
   const target = crmIntakeTarget(env)
   if (!target) {
     if (crmIntakeRecords(env))
@@ -807,14 +911,14 @@ export function startCrmIntakeSender(env: Env = process.env): boolean {
         message:
           "CRM intake: CRM_INTAKE_URL is set, but the Access service token is not. The sign-ups wait in the outbox",
       })
-    return false
+    return undefined
   }
-  let running = false
+  const stopping = new AbortController()
+  let running: Promise<void> | undefined
   let backfilled = false
   const pass = () => {
-    if (running) return
-    running = true
-    void (async () => {
+    if (running || stopping.signal.aborted) return
+    running = (async () => {
       if (!backfilled) {
         // One try for each start: a failure must not stop the sends.
         backfilled = true
@@ -826,7 +930,7 @@ export function startCrmIntakeSender(env: Env = process.env): boolean {
           }),
         )
       }
-      await sendDueCrmRows(target)
+      await sendDueCrmRows(target, new Date(), stopping.signal)
     })()
       .catch((error: unknown) =>
         log.error({
@@ -836,10 +940,15 @@ export function startCrmIntakeSender(env: Env = process.env): boolean {
         }),
       )
       .finally(() => {
-        running = false
+        running = undefined
       })
   }
   pass()
-  setInterval(pass, 60_000).unref()
-  return true
+  const timer = setInterval(pass, 60_000)
+  timer.unref()
+  return async () => {
+    stopping.abort()
+    clearInterval(timer)
+    await running
+  }
 }
