@@ -579,10 +579,13 @@ describe("CRM intake outbox (Postgres)", () => {
         expect.objectContaining({
           level: "error",
           message: REFUSED_ALERT_MESSAGE,
-          outboxId: id,
           status: "400",
         }),
       )
+      // The alert names no row: a reopened row would link its refusals.
+      expect(
+        events.find((e) => e.message === REFUSED_ALERT_MESSAGE),
+      ).not.toHaveProperty("outboxId")
       expectNoUserData()
 
       // A refused row is not sent again.

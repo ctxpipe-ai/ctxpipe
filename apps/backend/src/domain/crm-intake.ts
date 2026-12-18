@@ -860,7 +860,6 @@ export async function sendDueCrmRows(
       log.error({
         step: "crm-intake.refused",
         message: REFUSED_ALERT_MESSAGE,
-        outboxId: row.id,
         status: lastStatus,
       })
     } else {
