@@ -45,9 +45,10 @@ chat threads. Membership and the ticked organizations are checked on every
 call.
 
 The plugin sends data only to the hosted ctxpipe MCP server. To rank results,
-`search_knowledge` and `follow_links` send the query, and the passages that they
-rank, to an embedding model and a ranking model. These calls go through
-OpenRouter, only to endpoints with zero data retention. ctxpipe keeps the traces
+`search_knowledge` and `follow_links` send the query text to an embedding model.
+They also send the query, and the title, passages, dates, status, and source
+type of each document that they rank, to a ranking model. These calls go
+through OpenRouter, only to endpoints with zero data retention. ctxpipe keeps the traces
 and logs of each call for 30 days, and they can hold the query text. The skill
 makes no other requests.
 
