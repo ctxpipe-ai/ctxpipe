@@ -10,14 +10,9 @@ import { organizations } from "./auth.js"
 import { orgIsolationPolicy } from "./org-rls.js"
 
 /**
- * The count of successful MCP queries of Workspace content of each
- * organization, for each hour (CTX-2167). The operator console reads it
- * (`console_read.organization_queries`) to show which customers ask and which
- * went quiet. It holds no user, no key, no address and no query text. It also
- * holds no place: the console places an organization when it reads, so a place
- * that is recorded later applies to the whole history. Only hosted production
- * writes it (`src/mcp/organization-queries.ts`). An hour, not a day: the
- * reader groups the hours into days of its own time zone.
+ * No code reads or writes this table: the console reads the MCP queries of
+ * each organization from HyperDX. A later pull request drops it, after no task
+ * of an older build writes to it.
  */
 export const organizationMcpQueries = pgTable.withRLS(
   "organization_mcp_queries",

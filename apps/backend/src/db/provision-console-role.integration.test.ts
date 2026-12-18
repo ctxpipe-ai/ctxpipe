@@ -97,7 +97,6 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       CREATE TABLE public.crm_intake_outbox (id text, source text, user_id text, payload jsonb, occurred_at timestamptz);
       CREATE TABLE public.user_last_sign_in (user_id text, signed_in_at timestamptz, country varchar(2), city varchar(100), latitude numeric(3,1), longitude numeric(4,1), place_recorded_at timestamptz);
       CREATE TABLE public.organization_model_costs (org_id text, hour timestamptz, stage text, cost_usd float8);
-      CREATE TABLE public.organization_mcp_queries (org_id text, hour timestamptz, queries integer);
       CREATE SCHEMA openworkflow;
       CREATE TABLE openworkflow.workflow_runs (id text, workflow_name text, status text, attempts int, worker_id text, parent_step_attempt_id text);
     `)
@@ -132,7 +131,6 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
         "members",
         "milestones",
         "organization_model_costs",
-        "organization_queries",
         "organizations",
         "sessions",
         "user_places",
@@ -168,6 +166,15 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       usage: false,
       set: false,
     })
+    expect(await provisioned()).toEqual(before)
+  })
+
+  it("drops the view of the organization queries that an earlier migrate made", async () => {
+    const before = await provisioned()
+    await pool.query(
+      "CREATE VIEW console_read.organization_queries AS SELECT 1 AS queries",
+    )
+    await provisionConsoleRole(pool)
     expect(await provisioned()).toEqual(before)
   })
 
