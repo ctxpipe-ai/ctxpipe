@@ -5,7 +5,7 @@ description: Use the ctxpipe MCP read tools to find the organization's issues, p
 
 # ctxpipe context
 
-The ctxpipe MCP server gives you facts with stable refs. You do the reasoning. The server runs no model for a call. Do not invent organization standards from the local repository alone.
+The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: the server writes no answer. To rank results, `search_knowledge` and `follow_links` use an embedding model and a ranking model. Do not invent organization standards from the local repository alone.
 
 ## Rules
 
