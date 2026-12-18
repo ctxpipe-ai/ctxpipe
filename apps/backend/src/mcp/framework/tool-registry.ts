@@ -211,7 +211,7 @@ export function defineMcpReadTool<
           : definition.org === "one" || args.workspace !== undefined
             ? await onlyToolOrgSlug()
             : undefined
-      const output = await withCallOrg(slug, async (org) => {
+      const output = await withCallOrg(slug, (org) => {
         const input = args as ToolInput<Shape>
         const context = { org } as ToolContext<Mode>
         return definition.run(input, context)
