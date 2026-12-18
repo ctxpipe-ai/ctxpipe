@@ -396,6 +396,29 @@ describe("CRM intake outbox (Postgres)", () => {
   })
 
   describe("the sender", () => {
+    it("takes the company again after a try as not verified", async () => {
+      reply = () => new Response(null, { status: 503 })
+      const { id, user } = await dueRow()
+      const orgId = await addOrganization("Before Ltd", { [user.id]: "member" })
+      const now = new Date()
+      await sendDueCrmRows(target, now)
+      await updateThroughAuth(user.id, { emailVerified: false })
+      await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
+      expect((await row(id))?.payload).toBeNull()
+      await getSystemDb()
+        .update(organizations)
+        .set({ name: "After Ltd" })
+        .where(eq(organizations.id, orgId))
+      await updateThroughAuth(user.id, { emailVerified: true })
+      reply = () => new Response(null, { status: 202 })
+      await sendDueCrmRows(target, new Date(now.getTime() + 7_200_000))
+      expect(contactsOf(user.id).map((c) => c.company ?? null)).toEqual([
+        "Before Ltd",
+        null,
+        "After Ltd",
+      ])
+    })
+
     it("keeps the company of the first verified try for each later try", async () => {
       reply = () => new Response(null, { status: 503 })
       const { id, user } = await dueRow()
@@ -525,7 +548,6 @@ describe("CRM intake outbox (Postgres)", () => {
     it.each([
       ["a 503", () => new Response(null, { status: 503 }), "503"],
       ["a 429", () => new Response(null, { status: 429 }), "429"],
-      ["a network error", () => HttpResponse.error(), "network"],
     ])(
       "tries again later with backoff after %s",
       async (_, response, status) => {
@@ -905,10 +927,16 @@ describe("CRM intake outbox (Postgres)", () => {
       )
       await sendDueCrmRows(target, new Date(Date.now() + 86_400_000))
       expect(landed).toEqual([false])
-      // The recovery of `STALE_ALERT_MESSAGE`.
-      await getSystemDb().execute(
-        sql`update crm_intake_outbox set next_attempt_at = now() where id = ${id} and last_status like 'overlap%'`,
-      )
+      // The recovery of `STALE_ALERT_MESSAGE`: it changes only the exact hold
+      // that the operator checked.
+      const seen = (await signupRow(user.id))?.lastStatus ?? ""
+      expect(seen).toMatch(/^overlap:\d+:\d+$/)
+      const recover = (status: string) =>
+        getSystemDb().execute(
+          sql`update crm_intake_outbox set next_attempt_at = now() where id = ${id} and last_status = ${status}`,
+        )
+      expect((await recover(`${seen}0`)).rowCount).toBe(0)
+      expect((await recover(seen)).rowCount).toBe(1)
       await sendDueCrmRows(target, new Date(Date.now() + 86_400_000))
       expect(landed).toEqual([false, true])
       expect((await signupRow(user.id))?.sentAt).not.toBeNull()
@@ -948,6 +976,63 @@ describe("CRM intake outbox (Postgres)", () => {
       },
     )
 
+    it.each([
+      ["a gateway timeout", 504, true],
+      ["a bad gateway", 502, true],
+      ["an origin that the edge could not resolve", 530, false],
+    ])(
+      "after %s, holds a contact only when the request can still land",
+      async (_, code, holds) => {
+        reply = () => new Response(null, { status: code })
+        const { user } = await dueRow()
+        await sendDueCrmRows(target, new Date())
+        const after = await signupRow(user.id)
+        if (holds) expect(after?.lastStatus).toMatch(/^overlap:\d+:1$/)
+        else expect(after?.lastStatus).toBe(String(code))
+        await getSystemDb().delete(users).where(eq(users.id, user.id))
+      },
+    )
+
+    it.each([["timeout"], ["network"], ["504"], ["sending"]])(
+      "sends a contact that the release before left with %s: the pause drained its sends",
+      async (status) => {
+        const { user } = await dueRow({ lastStatus: status, attempts: 3 })
+        await sendDueCrmRows(target, new Date())
+        // Only a claim of this release that ended without an outcome holds.
+        if (status === "sending")
+          expect((await signupRow(user.id))?.lastStatus).toMatch(/^overlap:/)
+        else expect(contactsOf(user.id)).toHaveLength(1)
+        await getSystemDb().delete(users).where(eq(users.id, user.id))
+      },
+    )
+
+    it("tries again, with no hold, when reading the contact fails before the post", async () => {
+      const { id, user } = await dueRow()
+      await addOrganization("Locked Ltd", { [user.id]: "member" })
+      // A pool of this test whose sessions wait at most 300 ms for a lock.
+      const url = new URL(process.env.DATABASE_URL ?? "")
+      url.searchParams.set("options", "-c lock_timeout=300")
+      await closeDb()
+      initDb(url.toString())
+      try {
+        await getSystemDb().transaction(async (tx) => {
+          await tx.execute(sql`lock table members in access exclusive mode`)
+          await sendDueCrmRows(target, new Date())
+        })
+      } finally {
+        await closeDb()
+        initDb(process.env.DATABASE_URL ?? "")
+      }
+      expect(contactsOf(user.id)).toEqual([])
+      const after = await row(id)
+      expect(after).toMatchObject({ lastStatus: "unsent", sentAt: null })
+      expect(after?.nextAttemptAt.getTime()).toBeLessThan(
+        new Date("9999-01-01").getTime(),
+      )
+      await sendDueCrmRows(target, new Date(Date.now() + 3_600_000))
+      expect(contactsOf(user.id)).toHaveLength(1)
+    })
+
     it("holds a contact after a try with no answer, and its milestones wait", async () => {
       inProduction()
       reply = () => HttpResponse.error()
@@ -962,7 +1047,11 @@ describe("CRM intake outbox (Postgres)", () => {
           [p.body.externalId, p.body.appUserId].includes(user.id),
         ),
       ).toHaveLength(1)
-      expect((await signupRow(user.id))?.lastStatus).toBe("overlap")
+      // The hold names the claim of the send that can still land.
+      expect(await signupRow(user.id)).toMatchObject({
+        lastStatus: expect.stringMatching(/^overlap:\d+:1$/),
+        nextAttemptAt: new Date("9999-12-31T00:00:00.000Z"),
+      })
       await getSystemDb().delete(users).where(eq(users.id, user.id))
     })
 
