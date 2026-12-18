@@ -669,10 +669,26 @@ export async function sendDueCrmRows(
     const lastStatus = String(status)
     if (status === 202) {
       counts.sent++
-      await getSystemDb()
+      const [marked] = await getSystemDb()
         .update(t)
         .set({ sentAt: now, lastStatus, payload: null })
         .where(claimed)
+        .returning({ id: t.id })
+      // The row changed during this send, and another worker can have sent
+      // the newer state before this one landed. The user's state goes again,
+      // so that the CRM ends with the newest one.
+      if (!marked && row.userId) {
+        const [user] = await getSystemDb()
+          .select({
+            id: users.id,
+            email: users.email,
+            name: users.name,
+            createdAt: users.createdAt,
+          })
+          .from(users)
+          .where(eq(users.id, row.userId))
+        if (user) await recordContactChangeForCrm(user)
+      }
     } else if (
       status === "too_large" ||
       (typeof status === "number" &&

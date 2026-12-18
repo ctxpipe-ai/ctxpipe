@@ -42,6 +42,7 @@ import {
   refuseBannedOAuthSubjects,
   refuseSessionOfBannedUser,
 } from "./ban.js"
+import { unverifyChangedDashAddress } from "./dash-address.js"
 import {
   earlyAccessKeys,
   earlyAccessUserCreateBefore,
@@ -285,7 +286,12 @@ export function createBetterAuth() {
           after: crmIntakeRecords(process.env) ? recordSignupForCrm : undefined,
         },
         update: {
-          before: async (user) => assertNameLength("user", user.name),
+          before: async (user, context) => {
+            assertNameLength("user", user.name)
+            return crmIntakeRecords(process.env)
+              ? unverifyChangedDashAddress(user, context)
+              : undefined
+          },
           after: crmIntakeRecords(process.env)
             ? recordContactChangeForCrm
             : undefined,

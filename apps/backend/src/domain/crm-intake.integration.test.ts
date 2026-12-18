@@ -763,6 +763,51 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(contactsOf(user.id).at(-1)?.email).toBe(latest)
     })
 
+    it("sends the newest state again when an older send of two workers lands after it", async () => {
+      const user = await delivered(true)
+      const older = `older-${user.email}`
+      const newer = `newer-${user.email}`
+      await updateThroughAuth(user.id, { email: older })
+      const landed: unknown[] = []
+      const started: unknown[] = []
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      server.use(
+        http.post(intakeUrl, async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>
+          started.push(body.email)
+          // The first worker's send of the older address is slow.
+          if (body.email === older) await held
+          landed.push(body.email)
+          return new Response(null, { status: 202 })
+        }),
+      )
+      const first = sendDueCrmRows(target, new Date())
+      await vi.waitFor(() => expect(started).toEqual([older]))
+      await updateThroughAuth(user.id, { email: newer })
+      await sendDueCrmRows(target, new Date())
+      release()
+      await first
+      expect(landed).toEqual([newer, older])
+
+      // The CRM holds the older address now: the newest goes again.
+      await sendDueCrmRows(target, new Date())
+      expect(landed).toEqual([newer, older, newer])
+      const [change] = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(
+          and(
+            eq(crmIntakeOutbox.userId, user.id),
+            eq(crmIntakeOutbox.source, "app-signup-change"),
+          ),
+        )
+      expect(change).toMatchObject({ payload: null })
+      expect(change?.sentAt).not.toBeNull()
+    })
+
     it("records no change on a preview", async () => {
       const user = await delivered(true)
       authIn("pr-42")
