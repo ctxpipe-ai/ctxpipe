@@ -25,7 +25,7 @@ export const CRM_MILESTONES = [
 export type CrmMilestone = (typeof CRM_MILESTONES)[number]
 
 /**
- * The kind of an outbox row: a contact, a milestone, or the daily compare.
+ * The kind of an outbox row: a contact or a milestone.
  * `app-signup-verified` is the second contact of a user whose first one went
  * out before the user verified the email (CTX-2187).
  */
@@ -33,7 +33,6 @@ export type CrmIntakeSource =
   | "app-signup"
   | "app-signup-verified"
   | "app-waitlist"
-  | "accounts-compare"
   | CrmMilestone
 
 /** True when the row is a milestone, which goes to the events endpoint. */
@@ -68,8 +67,7 @@ export type CrmIntakePayload = {
  * and then clears `payload`, so the table keeps no copy of the email or the
  * name after the CRM accepted it. A sign-up that went out with an unverified
  * email leaves them in one `app-signup-verified` row, which goes out when the
- * user verifies (CTX-2187). One permanent `accounts-compare` row, with no user
- * and no payload, holds the next time of the daily compare. A deleted user
+ * user verifies (CTX-2187). A deleted user
  * deletes its row.
  * `last_status` holds an HTTP status or a fixed error code, never a response
  * body.

@@ -3,7 +3,6 @@ import {
   asc,
   eq,
   exists,
-  gt,
   gte,
   inArray,
   isNotNull,
@@ -56,11 +55,9 @@ import { log } from "../observability/logger.js"
  * sends the due rows to the CRM intake with a Cloudflare Access service token
  * and tries again with backoff until the intake accepts the row. Every account
  * goes, with the state of its email (CTX-2187): one that is not verified goes
- * without its name and company, and goes again when it is. Once a day the
- * worker posts the list of all accounts, which the intake compares with the
- * CRM (`sendDueCompare`). Only hosted production records and sends: a preview
- * runs on a copy of the production data, so a preview must never post, even
- * when it has the variables.
+ * without its name and company, and goes again when it is. Only hosted
+ * production records and sends: a preview runs on a copy of the production
+ * data, so a preview must never post, even when it has the variables.
  */
 
 type Env = Record<string, string | undefined>
@@ -85,9 +82,6 @@ export const STALE_ALERT_MESSAGE =
   "CRM intake: sign-ups not sent for more than 24 hours"
 /** The stable message of the alert on a sign-up that the intake refused. */
 export const REFUSED_ALERT_MESSAGE = "CRM intake: the intake refused a sign-up"
-/** The stable message of a daily compare that the intake did not accept. */
-export const COMPARE_FAILED_MESSAGE =
-  "CRM intake: the daily compare failed. It is tried again"
 
 /** True when this deployment records sign-ups: hosted production with `CRM_INTAKE_URL`. */
 export function crmIntakeRecords(env: Env): boolean {
@@ -563,7 +557,6 @@ async function post(
   url: string,
   target: CrmIntakeTarget,
   body: string,
-  timeoutMs = 10_000,
 ): Promise<number | "timeout" | "network"> {
   try {
     const response = await fetch(url, {
@@ -576,7 +569,7 @@ async function post(
       body,
       // An Access refusal can be a redirect to a login page: do not follow it.
       redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(10_000),
     })
     // Release the connection. Do not wait: the stream may never end.
     void response.body?.cancel().catch(() => {})
@@ -586,111 +579,6 @@ async function post(
       ? "timeout"
       : "network"
   }
-}
-
-/**
- * The state of every account for the compare: ids, states and times only,
- * never a name or an email. A milestone is in it also when its row was refused.
- */
-async function accountStates() {
-  const db = getSystemDb()
-  const accounts = await db
-    .select({
-      id: users.id,
-      emailVerified: users.emailVerified,
-      createdAt: users.createdAt,
-    })
-    .from(users)
-  const rows = await db
-    .select({
-      userId: crmIntakeOutbox.userId,
-      event: crmIntakeOutbox.source,
-      at: crmIntakeOutbox.occurredAt,
-    })
-    .from(crmIntakeOutbox)
-    .where(inArray(crmIntakeOutbox.source, CRM_MILESTONES))
-  const milestones = new Map<string | null, Record<string, Date | null>>()
-  for (const { userId, event, at } of rows)
-    milestones.set(userId, { ...milestones.get(userId), [event]: at })
-  return accounts.map((account) => ({
-    appUserId: account.id,
-    emailVerified: account.emailVerified,
-    signedUpAt: account.createdAt.toISOString(),
-    milestones: milestones.get(account.id) ?? {},
-  }))
-}
-
-/**
- * Posts the list of all accounts to the `accounts` path of the intake, once a
- * day (CTX-2187). The intake compares it with the CRM and alerts on each
- * difference, and also when no list came. One permanent row with a fixed id
- * holds the next time, so the claim lets one worker task post it, and a
- * restart posts nothing more. After a 202 it is due again in 24 hours. Each
- * other result, a refusal too, logs an error and is tried again. The first try
- * of a day waits for the contacts and the milestones that are not sent, for 1
- * hour at most: the CRM does not have them yet, and the compare would report
- * them.
- */
-export async function sendDueCompare(
-  target: CrmIntakeTarget,
-  now = new Date(),
-): Promise<void> {
-  const t = crmIntakeOutbox
-  const id = "crmo_accounts_compare"
-  await getSystemDb()
-    .insert(t)
-    .values({ id, source: "accounts-compare", nextAttemptAt: now })
-    .onConflictDoNothing()
-  const row = await claimDueRow(
-    and(
-      eq(t.id, id),
-      or(
-        gt(t.attempts, 0),
-        lte(t.nextAttemptAt, new Date(now.getTime() - 60 * 60_000)),
-        notExists(getSystemDb().select({ id: t.id }).from(t).where(pending())),
-      ),
-    ),
-    now,
-  )
-  if (!row) return
-  const accounts = await accountStates()
-  // Production always has accounts: an empty list is a fault, not a state.
-  const status =
-    accounts.length === 0
-      ? "no_accounts"
-      : await post(
-          new URL("accounts", target.url).href,
-          target,
-          JSON.stringify({ accounts }),
-          // The intake answers after it read all the people of the CRM.
-          60_000,
-        )
-  const lastStatus = String(status)
-  const accepted = status === 202
-  await getSystemDb()
-    .update(t)
-    .set({
-      lastStatus,
-      nextAttemptAt: new Date(
-        now.getTime() +
-          (accepted ? 24 * 60 * 60_000 : retryDelayMs(row.attempts)),
-      ),
-      ...(accepted ? { attempts: 0 } : {}),
-    })
-    .where(eq(t.id, row.id))
-  if (accepted)
-    log.info({
-      step: "crm-intake.compare",
-      message: "CRM intake: sent the daily compare",
-      accounts: accounts.length,
-    })
-  else
-    log.error({
-      step: "crm-intake.compare",
-      message: COMPARE_FAILED_MESSAGE,
-      status: lastStatus,
-      attempts: row.attempts,
-    })
 }
 
 /**
@@ -840,8 +728,6 @@ export function startCrmIntakeSender(env: Env = process.env): boolean {
         )
       }
       await sendDueCrmRows(target)
-      // It reads the clock again: the sends before it can take minutes.
-      await sendDueCompare(target)
     })()
       .catch((error: unknown) =>
         log.error({

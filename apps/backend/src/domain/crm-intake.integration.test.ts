@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, like, sql } from "drizzle-orm"
+import { and, desc, eq, inArray, like } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import {
@@ -30,22 +30,18 @@ import { repositories } from "../db/schema/repositories.js"
 import { upsertConnectionDirectory } from "../models/connection-directory.js"
 import {
   backfillCrmIntake,
-  COMPARE_FAILED_MESSAGE,
   recordOrgMilestone,
   recordSignupForCrm,
   recordUserMilestone,
   recordWaitlistForCrm,
   REFUSED_ALERT_MESSAGE,
   STALE_ALERT_MESSAGE,
-  sendDueCompare,
   sendDueCrmRows,
-  startCrmIntakeSender,
 } from "./crm-intake.js"
 
 const base = "http://localhost:3000"
 const intakeUrl = "https://crm.example.test/intake/v1/contacts"
 const eventsUrl = "https://crm.example.test/intake/v1/events"
-const accountsUrl = "https://crm.example.test/intake/v1/accounts"
 const target = {
   url: intakeUrl,
   clientId: "test-client-id",
@@ -61,8 +57,7 @@ type Posted = {
   body: Record<string, unknown>
 }
 const posted: Posted[] = []
-let reply: () => Response | Promise<Response> = () =>
-  new Response(null, { status: 202 })
+let reply: () => Response = () => new Response(null, { status: 202 })
 const server = useMswServer()
 
 const events: Record<string, unknown>[] = []
@@ -191,13 +186,6 @@ async function verify(userId: string) {
     .where(eq(users.id, userId))
 }
 
-/** One pass of a worker task: the due rows, then the compare. */
-async function pass(at: Date) {
-  const counts = await sendDueCrmRows(target, at)
-  await sendDueCompare(target, at)
-  return counts
-}
-
 async function row(id: string) {
   const [found] = await getSystemDb()
     .select()
@@ -232,11 +220,7 @@ describe("CRM intake outbox (Postgres)", () => {
       })
       return reply()
     }
-    server.use(
-      http.post(intakeUrl, handler),
-      http.post(eventsUrl, handler),
-      http.post(accountsUrl, handler),
-    )
+    server.use(http.post(intakeUrl, handler), http.post(eventsUrl, handler))
   })
 
   afterAll(async () => {
@@ -328,40 +312,6 @@ describe("CRM intake outbox (Postgres)", () => {
           .from(crmIntakeOutbox)
           .where(eq(crmIntakeOutbox.userId, user.id)),
       ).toEqual([])
-    })
-
-    it("gives each contact the sign-up time of the compare to the millisecond: from the hook, the backfill, and the second send", async () => {
-      const response = await signUpIn("production")
-      const { user: hooked } = (await response.json()) as {
-        user: { id: string }
-      }
-      // The default of the column has microseconds.
-      const backfilled = await newUser(false)
-      await getSystemDb()
-        .update(users)
-        .set({ createdAt: sql`'2026-10-01 09:00:00.123987'` })
-        .where(eq(users.id, backfilled.id))
-      await backfillCrmIntake()
-
-      // Each account goes as not verified, then as verified, then the compare.
-      const future = new Date("2029-01-01T00:00:00.000Z")
-      await sendDueCrmRows(target, future)
-      await verify(hooked.id)
-      await verify(backfilled.id)
-      await pass(future)
-
-      const list = posted.findLast((p) => p.url === accountsUrl)?.body
-        .accounts as { appUserId: string; signedUpAt: string }[]
-      const signedUpAt = (id: string) =>
-        list.find((account) => account.appUserId === id)?.signedUpAt
-      expect(signedUpAt(backfilled.id)).toBe("2026-10-01T09:00:00.123Z")
-      for (const { id } of [hooked, backfilled])
-        expect(
-          contactsOf(id).map((c) => [c.emailVerified, c.occurredAt]),
-        ).toEqual([
-          [false, signedUpAt(id)],
-          [true, signedUpAt(id)],
-        ])
     })
 
     it("does not throw when the insert fails, and logs no user data", async () => {
@@ -702,184 +652,6 @@ describe("CRM intake outbox (Postgres)", () => {
         { ...sent, email, emailVerified: false },
         { ...sent, ...proven, email, emailVerified: true },
       ])
-    })
-  })
-
-  describe("the daily compare", () => {
-    const now = new Date("2030-01-01T00:00:00.000Z")
-    const later = (minutes: number) =>
-      new Date(now.getTime() + minutes * 60_000)
-    const compares = () => posted.filter((p) => p.url === accountsUrl)
-    // Production has one compare row, with this id, so a test uses the same.
-    const isCompare = eq(crmIntakeOutbox.id, "crmo_accounts_compare")
-    const removeCompare = () =>
-      getSystemDb().delete(crmIntakeOutbox).where(isCompare)
-
-    // No due row of an earlier test waits, and no worker has started yet.
-    beforeEach(async () => {
-      inProduction()
-      await sendDueCrmRows(target, now)
-      await removeCompare()
-      posted.length = 0
-      events.length = 0
-    })
-    afterAll(removeCompare)
-
-    it("posts the id, the state and the times of every account, and nothing else", async () => {
-      const signedUpAt = new Date("2026-10-01T09:00:00.000Z")
-      const queriedAt = new Date("2026-10-02T09:00:00.000Z")
-      const active = await newUser()
-      const unverified = await newUser(false)
-      await getSystemDb()
-        .update(users)
-        .set({ createdAt: signedUpAt })
-        .where(inArray(users.id, [active.id, unverified.id]))
-      // An account of this minute is in the list too.
-      const fresh = await newUser(false)
-      await getSystemDb()
-        .insert(crmIntakeOutbox)
-        .values({
-          id: `crmo_${suffix}_compared`,
-          source: "first-mcp-query",
-          userId: active.id,
-          occurredAt: queriedAt,
-          sentAt: now,
-        })
-      await pass(now)
-
-      expect(compares()).toHaveLength(1)
-      const [compare] = compares()
-      expect(compare?.headers.get("cf-access-client-id")).toBe("test-client-id")
-      expect(Object.keys(compare?.body ?? {})).toEqual(["accounts"])
-      const accounts = compare?.body.accounts as { appUserId: string }[]
-      const account = (id: string) =>
-        accounts.filter(({ appUserId }) => appUserId === id)
-      expect(account(active.id)).toEqual([
-        {
-          appUserId: active.id,
-          emailVerified: true,
-          signedUpAt: "2026-10-01T09:00:00.000Z",
-          milestones: { "first-mcp-query": "2026-10-02T09:00:00.000Z" },
-        },
-      ])
-      expect(account(unverified.id)).toEqual([
-        {
-          appUserId: unverified.id,
-          emailVerified: false,
-          signedUpAt: "2026-10-01T09:00:00.000Z",
-          milestones: {},
-        },
-      ])
-      expect(account(fresh.id)).toHaveLength(1)
-      expect(JSON.stringify(compare?.body)).not.toContain(emailDomain)
-      expect(JSON.stringify(compare?.body)).not.toContain(personName)
-    })
-
-    it("is one row and one post a day, also when two worker tasks start together, and is no contact and no milestone", async () => {
-      await Promise.all([
-        sendDueCompare(target, now),
-        sendDueCompare(target, now),
-      ])
-      expect(compares()).toHaveLength(1)
-      await pass(later(24 * 60 - 1))
-      expect(compares()).toHaveLength(1)
-
-      // The sends of the contacts and the milestones leave a due compare.
-      const [before] = await getSystemDb()
-        .select()
-        .from(crmIntakeOutbox)
-        .where(isCompare)
-      expect(await sendDueCrmRows(target, later(24 * 60))).toEqual({
-        sent: 0,
-        retried: 0,
-        refused: 0,
-      })
-      expect(
-        await getSystemDb().select().from(crmIntakeOutbox).where(isCompare),
-      ).toEqual([before])
-
-      await pass(later(24 * 60))
-      expect(compares()).toHaveLength(2)
-    })
-
-    it("is posted once when the sends before it take longer than a claim", async () => {
-      vi.stubEnv("CRM_INTAKE_ACCESS_CLIENT_ID", target.clientId)
-      vi.stubEnv("CRM_INTAKE_ACCESS_CLIENT_SECRET", target.clientSecret)
-      // The start of the worker then finds no user to backfill.
-      await backfillCrmIntake()
-      await sendDueCrmRows(target, now)
-      vi.useFakeTimers({ toFake: ["Date", "setInterval"], now })
-      try {
-        await dueRow({ nextAttemptAt: now })
-        let secondTask: Promise<void> | undefined
-        reply = async () => {
-          if (compares().length === 0) vi.setSystemTime(later(3))
-          else if (!secondTask) {
-            // Another task looks for a due compare while this one is posted.
-            secondTask = sendDueCompare(target)
-            await secondTask
-          }
-          return new Response(null, { status: 202 })
-        }
-        startCrmIntakeSender()
-        await expect
-          .poll(async () => {
-            const [compare] = await getSystemDb()
-              .select()
-              .from(crmIntakeOutbox)
-              .where(isCompare)
-            return compare?.lastStatus
-          })
-          .toBe("202")
-        expect(compares()).toHaveLength(1)
-      } finally {
-        vi.useRealTimers()
-      }
-    })
-
-    it.each([503, 400, 404])(
-      "logs a failed post (%i), tries it again, and then waits a day",
-      async (status) => {
-        reply = () => new Response(null, { status })
-        await pass(now)
-        expect(events).toContainEqual(
-          expect.objectContaining({
-            level: "error",
-            message: COMPARE_FAILED_MESSAGE,
-            status: String(status),
-          }),
-        )
-        expect(
-          events.filter((e) =>
-            [REFUSED_ALERT_MESSAGE, STALE_ALERT_MESSAGE].includes(
-              String(e.message),
-            ),
-          ),
-        ).toEqual([])
-
-        reply = () => new Response(null, { status: 202 })
-        await pass(later(1))
-        expect(compares()).toHaveLength(2)
-        await pass(later(2))
-        expect(compares()).toHaveLength(2)
-        await pass(later(24 * 60 + 1))
-        expect(compares()).toHaveLength(3)
-      },
-    )
-
-    it("waits for a contact that is not sent for 1 hour at most, and a later try does not wait again", async () => {
-      await pass(now)
-      const day = 24 * 60
-      await dueRow({ attempts: 10, nextAttemptAt: later(2 * day) })
-      posted.length = 0
-      reply = () => new Response(null, { status: 503 })
-      await pass(later(day))
-      await pass(later(day + 59))
-      expect(compares()).toHaveLength(0)
-      await pass(later(day + 60))
-      expect(compares()).toHaveLength(1)
-      await pass(later(day + 61))
-      expect(compares()).toHaveLength(2)
     })
   })
 
