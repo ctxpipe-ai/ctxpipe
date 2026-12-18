@@ -16,7 +16,6 @@ import {
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger } from "../../observability/logger.js"
 import { runMcpToolCall, setMcpOrgSlugHash } from "../correlation.js"
-import { organizationQueryCounter } from "../organization-queries.js"
 import { withInFlightLimit } from "./in-flight.js"
 import { McpToolError } from "./tool-errors.js"
 import { type CallOrg, onlyToolOrgSlug, requireToolOrg } from "./tool-org.js"
@@ -75,9 +74,8 @@ type McpReadToolDefinition<
    * True when the tool answers from the content of a Workspace: its
    * knowledge, or the code of the repositories that it links. The first
    * successful call of such a tool is the user's `first-mcp-query` for the
-   * CRM, the moment the user is Active (CTX-1991), and each successful call
-   * counts for its organization (`organization-queries.ts`). A discovery or
-   * meta tool (`list_workspaces`, `list_files`) leaves it unset.
+   * CRM, the moment the user is Active (CTX-1991). A discovery or meta tool
+   * (`list_workspaces`, `list_files`) leaves it unset.
    */
   workspaceContent?: true
   run(
@@ -213,17 +211,12 @@ export function defineMcpReadTool<
           : definition.org === "one" || args.workspace !== undefined
             ? await onlyToolOrgSlug()
             : undefined
-      const { org, output } = await withCallOrg(slug, async (org) => {
+      const output = await withCallOrg(slug, (org) => {
         const input = args as ToolInput<Shape>
         const context = { org } as ToolContext<Mode>
-        return { org, output: await definition.run(input, context) }
+        return definition.run(input, context)
       })
-      if (definition.workspaceContent) {
-        recordMcpMilestone("first-mcp-query")
-        // A tool that reads Workspace content has the org mode `one`, so it
-        // always has an organization here.
-        if (org) organizationQueryCounter.count(org.id)
-      }
+      if (definition.workspaceContent) recordMcpMilestone("first-mcp-query")
       const result = definition.describeResult?.(output)
       if (result)
         span?.setAttributes({

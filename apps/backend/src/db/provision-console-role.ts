@@ -27,9 +27,6 @@ const READ_VIEWS: Record<string, string> = {
   // unique index keeps one row for each user and milestone. Each milestone
   // row has `occurred_at`: only a sign-up row of an earlier release has none.
   milestones: `SELECT user_id, source AS milestone, occurred_at FROM public.crm_intake_outbox WHERE source IN (${CRM_MILESTONES.map((m) => `'${m}'`).join(", ")})`,
-  // How many MCP queries each organization makes in each hour (CTX-2167). It
-  // holds no user and no place.
-  organization_queries: `SELECT org_id AS organization_id, hour, queries FROM public.organization_mcp_queries`,
   // USD for each organization, hour and stage (CTX-2153). It holds no user.
   organization_model_costs: `SELECT org_id AS organization_id, hour, stage, sum(cost_usd) AS cost_usd FROM public.organization_model_costs GROUP BY org_id, hour, stage`,
 }
@@ -154,6 +151,11 @@ export async function provisionConsoleRole(pool: Pool): Promise<void> {
     await client.query("CREATE SCHEMA IF NOT EXISTS console_read")
     await client.query("REVOKE ALL ON SCHEMA console_read FROM PUBLIC")
     await client.query(`GRANT USAGE ON SCHEMA console_read TO ${role}`)
+    // The console reads the MCP queries of each organization from HyperDX,
+    // and no code writes the table of this view now. The pull request that
+    // drops the table removes this line. An older build makes the view again
+    // after a rollback.
+    await client.query("DROP VIEW IF EXISTS console_read.organization_queries")
     for (const [name, query] of Object.entries(READ_VIEWS)) {
       const view = `console_read.${quoteIdent(name)}`
       await client.query(`CREATE OR REPLACE VIEW ${view} AS ${query}`)
