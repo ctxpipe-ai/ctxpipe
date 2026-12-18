@@ -546,7 +546,7 @@ const HELD_UNTIL = new Date("9999-12-31T00:00:00.000Z")
  * The `last_status` of a row held for the send of the claim with this lease:
  * the lease names that claim, and the attempts make each hold unique.
  */
-function heldFor(lease: Date, attempts: number | "%"): string {
+function heldFor(lease: Date, attempts: number): string {
   return `overlap:${lease.getTime()}:${attempts}`
 }
 
@@ -699,25 +699,38 @@ async function post(
   } catch (error) {
     if (error instanceof Error && error.name === "TimeoutError")
       return "timeout"
-    // The code is on the error, or on one of its causes.
-    for (
-      let e = error as { code?: unknown; cause?: unknown } | undefined;
-      e;
-      e = e.cause as typeof e
-    )
-      if (
-        [
-          "ECONNREFUSED",
-          "ENOTFOUND",
-          "EAI_AGAIN",
-          "EHOSTUNREACH",
-          "ENETUNREACH",
-          "UND_ERR_CONNECT_TIMEOUT",
-        ].includes(String(e.code))
-      )
-        return "unreached"
-    return "network"
+    return noConnection(error) ? "unreached" : "network"
   }
+}
+
+/**
+ * True when the error shows that no connection was made: by its code, by the
+ * code of a cause, or by each error of an `AggregateError` (one for each
+ * address that was tried). A timeout counts only in the connect step.
+ */
+function noConnection(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const e = error as {
+    code?: unknown
+    syscall?: unknown
+    cause?: unknown
+    errors?: unknown
+  }
+  return (
+    [
+      "ECONNREFUSED",
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "EHOSTUNREACH",
+      "ENETUNREACH",
+      "UND_ERR_CONNECT_TIMEOUT",
+    ].includes(String(e.code)) ||
+    (e.code === "ETIMEDOUT" && e.syscall === "connect") ||
+    noConnection(e.cause) ||
+    (Array.isArray(e.errors) &&
+      e.errors.length > 0 &&
+      e.errors.every(noConnection))
+  )
 }
 
 /**
@@ -770,7 +783,6 @@ export async function sendDueCrmRows(
             log.error({
               step: "crm-intake.send",
               message: "CRM intake: reading a contact failed",
-              outboxId: row.id,
               sqlState: sqlState(error),
             })
             return undefined
@@ -810,7 +822,11 @@ export async function sendDueCrmRows(
     // `reopenChangedContacts` sends a newer one.
     const ours = or(
       claimed,
-      and(eq(t.id, row.id), like(t.lastStatus, heldFor(row.lease, "%"))),
+      // The claim that held the row was the next one: it counted one more.
+      and(
+        eq(t.id, row.id),
+        eq(t.lastStatus, heldFor(row.lease, row.attempts + 1)),
+      ),
     )
     if (unconfirmed(lastStatus) && row.source === "app-signup") {
       // This send can still land: the row waits for an operator.

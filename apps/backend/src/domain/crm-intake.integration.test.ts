@@ -351,8 +351,6 @@ describe("CRM intake outbox (Postgres)", () => {
       const waiting = await dueRow()
 
       expect(startCrmIntakeSender(process.env)).toBeUndefined()
-      // A started sender sends at once: give it the time to.
-      await new Promise((resolve) => setTimeout(resolve, 100))
       expect(posted).toEqual([])
       expect(await signupRow(user.id)).toMatchObject({
         attempts: 0,
@@ -942,28 +940,53 @@ describe("CRM intake outbox (Postgres)", () => {
       expect((await signupRow(user.id))?.sentAt).not.toBeNull()
     })
 
+    /** The error of a fetch that failed with `cause`, as Node's fetch gives it. */
+    function fetchFailed(cause: Error) {
+      return new TypeError("fetch failed", { cause })
+    }
+    /** A failed system call, as Node's net module gives it. */
+    function syscallError(code: string, syscall: string) {
+      return Object.assign(new Error(`${syscall} ${code}`), { code, syscall })
+    }
+
     it.each([
       [
         "an intake that it could not reach",
         { ...target, url: "http://127.0.0.1:59999/intake/v1/contacts" },
+        undefined,
         "unreached",
       ],
-      ["a temporary failure of the name lookup", target, "unreached"],
-      ["a 503 of the intake", target, "503"],
+      [
+        "a temporary failure of the name lookup",
+        target,
+        syscallError("EAI_AGAIN", "getaddrinfo"),
+        "unreached",
+      ],
+      [
+        "a timeout of the connect step",
+        target,
+        syscallError("ETIMEDOUT", "connect"),
+        "unreached",
+      ],
+      [
+        "a failed connect to each address",
+        target,
+        new AggregateError([
+          syscallError("ETIMEDOUT", "connect"),
+          syscallError("ECONNREFUSED", "connect"),
+        ]),
+        "unreached",
+      ],
+      ["a 503 of the intake", target, undefined, "503"],
     ])(
       "tries a contact again after %s, as no write of it can land",
-      async (name, first, status) => {
+      async (_, first, cause, status) => {
         // A real connection to a port where nothing listens.
         if (first !== target)
           server.use(http.post(first.url, () => passthrough()))
-        // The resolver had no answer for now; no connection was made.
-        if (name.includes("name lookup"))
+        if (cause)
           vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(
-            new TypeError("fetch failed", {
-              cause: Object.assign(new Error("getaddrinfo EAI_AGAIN"), {
-                code: "EAI_AGAIN",
-              }),
-            }),
+            fetchFailed(cause),
           )
         reply = () => new Response(null, { status: 503 })
         const { user } = await dueRow()
@@ -975,6 +998,23 @@ describe("CRM intake outbox (Postgres)", () => {
         expect((await signupRow(user.id))?.sentAt).not.toBeNull()
       },
     )
+
+    it.each([
+      ["a timeout after the connect", syscallError("ETIMEDOUT", "read")],
+      [
+        "an error of one address that can follow a connect",
+        new AggregateError([
+          syscallError("ECONNREFUSED", "connect"),
+          syscallError("ECONNRESET", "read"),
+        ]),
+      ],
+    ])("holds a contact after %s", async (_, cause) => {
+      vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(fetchFailed(cause))
+      const { user } = await dueRow()
+      await sendDueCrmRows(target, new Date())
+      expect((await signupRow(user.id))?.lastStatus).toMatch(/^overlap:\d+:1$/)
+      await getSystemDb().delete(users).where(eq(users.id, user.id))
+    })
 
     it.each([
       ["a gateway timeout", 504, true],

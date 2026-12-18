@@ -70,8 +70,8 @@ export type CrmIntakeSnapshot = { emailVerified: boolean; company?: string }
  * email state that it sent; when the user's email state differs from it, that
  * row becomes unsent again (CTX-2187). A deleted user deletes its row.
  * `last_status` holds an HTTP status or a fixed code, never a response body:
- * `sending` during a claim, and `overlap` or `overlap:<epoch ms>` for a row
- * held for an operator or an earlier claim (`STALE_ALERT_MESSAGE` in
+ * `sending` during a claim, and `overlap:<lease epoch ms>:<attempts>` for a
+ * row held for an operator or an earlier claim (`STALE_ALERT_MESSAGE` in
  * `src/domain/crm-intake.ts` has the recovery).
  */
 export const crmIntakeOutbox = pgTable(
