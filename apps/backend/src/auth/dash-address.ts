@@ -1,32 +1,30 @@
-import { and, eq, like } from "drizzle-orm"
+import { APIError } from "better-auth/api"
+import { eq } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
-import { users, verifications } from "../db/schema/auth.js"
+import { users } from "../db/schema/auth.js"
+
+/** The error code of an address change in the Better Auth dashboard. */
+export const DASH_EMAIL_CHANGE_REFUSED = "EMAIL_CHANGE_NOT_SUPPORTED"
 
 /**
  * Part of `databaseHooks.user.update.before` on hosted production (CTX-2187).
- * The dashboard of Better Auth's infra plugin (`/dash/update-user`) writes an
- * address and keeps `emailVerified` as its form sends it, so a new address
- * would stay verified although nobody proved it. The CRM then mails it. When
- * this path writes an address that is not the target user's address now, the
- * write also takes the verification away. The owner verifies again through the
- * link that a sign-in sends. The target is the user of the dashboard's
- * verified token (`payload.userId`), which the endpoint updates, not the
- * operator. Without a target user, it fails closed. An explicit verification
- * of the unchanged address stays. Each other path and field is not changed.
- *
- * A password reset link is bound to the user, not to the address, and a reset
- * verifies the address (`onPasswordReset`). So a change of the address also
- * deletes the target user's open reset links: a link that went to the old
- * address can then neither set a password nor verify the new one. This
- * deployment keeps them in Postgres, as it has no secondary storage.
+ * The dashboard of Better Auth's infra plugin (`/dash/update-user`) can write
+ * a new address, and nothing proves the new address: the dashboard keeps
+ * `emailVerified`, and a password reset link, which is bound to the user,
+ * verifies whatever address the user has. Hosted ctxpipe has no flow that
+ * verifies a new address yet, so this path cannot change an address: it
+ * refuses a write whose address is not the target user's address. The target
+ * is the user of the dashboard's verified token (`payload.userId`), which the
+ * endpoint updates, not the operator. Without a target user, it refuses. The
+ * unchanged address, its verification and each other field stay editable.
  */
-export async function unverifyChangedDashAddress(
+export async function refuseDashAddressChange(
   data: Partial<{ email: string; emailVerified: boolean; name: string }>,
   context: { path?: string; context?: object } | null,
-): Promise<{ data: { emailVerified: false } } | undefined> {
+): Promise<void> {
   if (context?.path !== "/dash/update-user" || typeof data.email !== "string")
-    return undefined
+    return
   const target =
     context.context && "payload" in context.context
       ? (context.context.payload as { userId?: unknown } | undefined)?.userId
@@ -38,16 +36,10 @@ export async function unverifyChangedDashAddress(
           .from(users)
           .where(eq(users.id, target))
       : []
-  if (stored?.email.toLowerCase() === data.email.trim().toLowerCase())
-    return undefined
-  if (typeof target === "string")
-    await getSystemDb()
-      .delete(verifications)
-      .where(
-        and(
-          like(verifications.identifier, "reset-password:%"),
-          eq(verifications.value, target),
-        ),
-      )
-  return { data: { emailVerified: false } }
+  if (stored?.email.toLowerCase() === data.email.trim().toLowerCase()) return
+  throw new APIError("BAD_REQUEST", {
+    code: DASH_EMAIL_CHANGE_REFUSED,
+    message:
+      "The address of a user cannot change here: no flow verifies a new address yet. Keep the current address; the other fields can change.",
+  })
 }

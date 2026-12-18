@@ -26,11 +26,7 @@ import { parseEnv } from "../config/env.js"
 import { type Db, initDb } from "../db/client.js"
 import { schema } from "../db/schema.js"
 import { members, users } from "../db/schema/auth.js"
-import {
-  crmIntakeRecords,
-  recordContactChangeForCrm,
-  recordSignupForCrm,
-} from "../domain/crm-intake.js"
+import { crmIntakeRecords, recordSignupForCrm } from "../domain/crm-intake.js"
 import { isValidSlug } from "../domain/workspaces/slug.js"
 import { emailTransport } from "../email/configured.js"
 import { generateObjectId } from "../lib/id.js"
@@ -42,7 +38,7 @@ import {
   refuseBannedOAuthSubjects,
   refuseSessionOfBannedUser,
 } from "./ban.js"
-import { unverifyChangedDashAddress } from "./dash-address.js"
+import { refuseDashAddressChange } from "./dash-address.js"
 import {
   earlyAccessKeys,
   earlyAccessUserCreateBefore,
@@ -291,11 +287,8 @@ export function createBetterAuth() {
         update: {
           before: async (user, context) => {
             assertNameLength("user", user.name)
-            return recordsForCrm
-              ? unverifyChangedDashAddress(user, context)
-              : undefined
+            if (recordsForCrm) await refuseDashAddressChange(user, context)
           },
-          after: recordsForCrm ? recordContactChangeForCrm : undefined,
         },
       },
     },
@@ -385,8 +378,6 @@ export function createBetterAuth() {
           .update(users)
           .set({ emailVerified: true })
           .where(eq(users.id, user.id))
-        // A direct write runs no hook of Better Auth.
-        if (recordsForCrm) await recordContactChangeForCrm(user)
       },
       sendResetPassword: async ({ user, url }) => {
         const [{ sendEmail }, { ResetPasswordEmail }] = await Promise.all([

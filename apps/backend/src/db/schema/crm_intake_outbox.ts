@@ -58,6 +58,12 @@ export type CrmIntakePayload = {
 }
 
 /**
+ * What a user's contact keeps after its send or refusal: only the email state
+ * that it sent (CTX-2187).
+ */
+export type CrmIntakeAnswered = { emailVerified: boolean }
+
+/**
  * The contacts and the events that the worker sends to the CRM intake
  * (CTX-1630, `src/domain/crm-intake.ts`). The Better Auth hook adds one
  * `app-signup` row for each new user. The early-access gate adds one
@@ -65,9 +71,10 @@ export type CrmIntakePayload = {
  * Each milestone of a user is one row with the milestone as its `source`
  * (CTX-1991): one row for each user and source. The worker sends the row
  * and then clears `payload`, so the table keeps no copy of the email or the
- * name after the CRM accepted it. A change of the user after that makes its
- * one `app-signup-change` row unsent again (CTX-2187). A deleted user deletes
- * its row.
+ * name after the CRM accepted it; a user's contact keeps only the email
+ * state that it sent. When the user's email state differs from it, the user's
+ * one `app-signup-change` row becomes unsent again (CTX-2187). A deleted user
+ * deletes its row.
  * `last_status` holds an HTTP status or a fixed error code, never a response
  * body.
  */
@@ -80,8 +87,8 @@ export const crmIntakeOutbox = pgTable(
       .notNull()
       .default("app-signup"),
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
-    /** A contact's body until the send; a milestone row has none. */
-    payload: jsonb("payload").$type<CrmIntakePayload>(),
+    /** A contact's body until the send, then a user's email state only; a milestone row has none. */
+    payload: jsonb("payload").$type<CrmIntakePayload | CrmIntakeAnswered>(),
     /**
      * When the sign-up or the milestone happened: the user's sign-up time, the
      * time of the milestone, or for a backfilled row the earliest time that
