@@ -26,12 +26,12 @@ export type CrmMilestone = (typeof CRM_MILESTONES)[number]
 
 /**
  * The kind of an outbox row: a contact or a milestone.
- * `app-signup-verified` is the second contact of a user whose first one went
- * out before the user verified the email (CTX-2187).
+ * `app-signup-change` sends the account again after a change of the user,
+ * such as a new address or a verification (CTX-2187).
  */
 export type CrmIntakeSource =
   | "app-signup"
-  | "app-signup-verified"
+  | "app-signup-change"
   | "app-waitlist"
   | CrmMilestone
 
@@ -65,10 +65,9 @@ export type CrmIntakePayload = {
  * Each milestone of a user is one row with the milestone as its `source`
  * (CTX-1991): one row for each user and source. The worker sends the row
  * and then clears `payload`, so the table keeps no copy of the email or the
- * name after the CRM accepted it. A sign-up that went out with an unverified
- * email leaves them in one `app-signup-verified` row, which goes out when the
- * user verifies (CTX-2187). A deleted user
- * deletes its row.
+ * name after the CRM accepted it. A change of the user after that makes its
+ * one `app-signup-change` row unsent again (CTX-2187). A deleted user deletes
+ * its row.
  * `last_status` holds an HTTP status or a fixed error code, never a response
  * body.
  */

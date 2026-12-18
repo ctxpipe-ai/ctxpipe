@@ -1,3 +1,4 @@
+import { createEmailVerificationToken } from "better-auth/api"
 import { and, desc, eq, inArray, like } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
@@ -20,6 +21,7 @@ import {
   oauthConsents,
   organizations,
   users,
+  verifications,
 } from "../db/schema/auth.js"
 import { connectionDirectory, connections } from "../db/schema/connections.js"
 import {
@@ -186,6 +188,38 @@ async function verify(userId: string) {
     .where(eq(users.id, userId))
 }
 
+const authSecret = "crm-intake-test-secret-of-32-chars-at-least"
+/** Better Auth of a deployment, with its database hooks. */
+function authIn(deployment = "production") {
+  vi.stubEnv("DEPLOYMENT_ENVIRONMENT", deployment)
+  vi.stubEnv("RAILWAY_ENVIRONMENT_NAME", "")
+  vi.stubEnv("CRM_INTAKE_URL", intakeUrl)
+  vi.stubEnv("AUTH_BASE_URL", base)
+  vi.stubEnv("AUTH_SECRET", authSecret)
+  // No email transport: the sign-up needs no verification.
+  vi.stubEnv("EMAIL_FROM_ADDRESS", "")
+  resetBetterAuthForTests()
+  return getAuth()
+}
+
+/** A user write through Better Auth, as the dashboard plugin makes it. */
+async function updateThroughAuth(
+  userId: string,
+  data: { email?: string; emailVerified?: boolean; name?: string },
+) {
+  const { internalAdapter } = await authIn().$context
+  await internalAdapter.updateUser(userId, data)
+}
+
+/** The sign-up time of a user, as the contact of a change sends it. */
+async function signedUpAt(userId: string) {
+  const [user] = await getSystemDb()
+    .select({ createdAt: users.createdAt })
+    .from(users)
+    .where(eq(users.id, userId))
+  return user?.createdAt.toISOString()
+}
+
 async function row(id: string) {
   const [found] = await getSystemDb()
     .select()
@@ -253,14 +287,7 @@ describe("CRM intake outbox (Postgres)", () => {
 
   describe("the sign-up hook", () => {
     function signUpIn(deployment: string) {
-      vi.stubEnv("DEPLOYMENT_ENVIRONMENT", deployment)
-      vi.stubEnv("RAILWAY_ENVIRONMENT_NAME", "")
-      vi.stubEnv("CRM_INTAKE_URL", intakeUrl)
-      vi.stubEnv("AUTH_BASE_URL", base)
-      vi.stubEnv("AUTH_SECRET", "crm-intake-test-secret-of-32-chars-at-least")
-      // No email transport: the sign-up needs no verification.
-      vi.stubEnv("EMAIL_FROM_ADDRESS", "")
-      resetBetterAuthForTests()
+      authIn(deployment)
       userCount++
       return getAuth().handler(
         new Request(`${base}/.auth/api/v1/auth/sign-up/email`, {
@@ -498,11 +525,12 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(posted.find((p) => p.body.externalId === user.id)).toBeUndefined()
     })
 
-    it("sends an unverified sign-up with no name and no company, and sends it again in full once the user verifies", async () => {
+    it("sends an unverified sign-up with no name and no company, and nothing more while the user stays unverified", async () => {
       const { id, user } = await dueRow({}, false)
       await addOrganization("Unproven Ltd", { [user.id]: "member" })
       const now = new Date()
       await sendDueCrmRows(target, now)
+      await sendDueCrmRows(target, new Date(now.getTime() + 3 * 86_400_000))
       expect(contactsOf(user.id)).toEqual([
         {
           source: "app-signup",
@@ -513,35 +541,6 @@ describe("CRM intake outbox (Postgres)", () => {
         },
       ])
       expect(await row(id)).toMatchObject({ sentAt: now, payload: null })
-
-      // Nothing more goes out while the user stays unverified.
-      const days = (n: number) => new Date(now.getTime() + n * 86_400_000)
-      await sendDueCrmRows(target, days(3))
-      expect(contactsOf(user.id)).toHaveLength(1)
-
-      await verify(user.id)
-      await sendDueCrmRows(target, days(4))
-      await sendDueCrmRows(target, days(5))
-      expect(contactsOf(user.id).slice(1)).toEqual([
-        {
-          source: "app-signup",
-          email: user.email,
-          name: personName,
-          occurredAt: "2026-11-25T10:00:00.000Z",
-          externalId: user.id,
-          emailVerified: true,
-          company: "Unproven Ltd",
-        },
-      ])
-      // The outbox keeps no copy of the email or the name after that.
-      const rows = await getSystemDb()
-        .select()
-        .from(crmIntakeOutbox)
-        .where(eq(crmIntakeOutbox.userId, user.id))
-      expect(rows.map((r) => [r.sentAt === null, r.payload])).toEqual([
-        [false, null],
-        [false, null],
-      ])
       expectNoUserData()
     })
 
@@ -624,7 +623,7 @@ describe("CRM intake outbox (Postgres)", () => {
         .where(eq(crmIntakeOutbox.id, id))
     })
 
-    it("sends the address that the account has at the send, and its state, when an operator changes them between two tries", async () => {
+    it("sends the address that the account has at the send, and its state, when they change between two tries", async () => {
       reply = () => new Response(null, { status: 503 })
       const { user } = await dueRow()
       await addOrganization("Proven Ltd", { [user.id]: "member" })
@@ -638,8 +637,6 @@ describe("CRM intake outbox (Postgres)", () => {
       reply = () => new Response(null, { status: 202 })
       const later = new Date(now.getTime() + 3_600_000)
       await sendDueCrmRows(target, later)
-      await verify(user.id)
-      await sendDueCrmRows(target, later)
 
       const sent = {
         source: "app-signup",
@@ -650,8 +647,133 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(contactsOf(user.id)).toEqual([
         { ...sent, ...proven, email: user.email, emailVerified: true },
         { ...sent, email, emailVerified: false },
-        { ...sent, ...proven, email, emailVerified: true },
       ])
+    })
+  })
+
+  describe("a change after the send", () => {
+    /** A user whose contact the CRM accepted, in an organization. */
+    async function delivered(emailVerified: boolean) {
+      const { user } = await dueRow({}, emailVerified)
+      await addOrganization("Changed Ltd", { [user.id]: "member" })
+      await sendDueCrmRows(target, new Date())
+      return user
+    }
+    const verifiedContact = async (userId: string, email: string) => ({
+      source: "app-signup",
+      email,
+      name: personName,
+      occurredAt: await signedUpAt(userId),
+      externalId: userId,
+      emailVerified: true,
+      company: "Changed Ltd",
+    })
+
+    it("sends the account again in full when the user verifies through the link", async () => {
+      const user = await delivered(false)
+      const token = await createEmailVerificationToken(authSecret, user.email)
+      const response = await authIn().handler(
+        new Request(`${base}/.auth/api/v1/auth/verify-email?token=${token}`),
+      )
+      expect(response.status).toBe(200)
+      await sendDueCrmRows(target, new Date())
+
+      expect(contactsOf(user.id).slice(1)).toEqual([
+        await verifiedContact(user.id, user.email),
+      ])
+      // The outbox keeps no copy of the email or the name after that.
+      const rows = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(eq(crmIntakeOutbox.userId, user.id))
+      expect(rows.map((r) => [r.sentAt === null, r.payload])).toEqual([
+        [false, null],
+        [false, null],
+      ])
+      expectNoUserData()
+    })
+
+    it("sends the account again in full when a password reset verifies it", async () => {
+      const user = await delivered(false)
+      const token = `crm-reset-${suffix}-${userCount}`
+      await getSystemDb()
+        .insert(verifications)
+        .values({
+          id: `ver_crm_${suffix}_${userCount}`,
+          identifier: `reset-password:${token}`,
+          value: user.id,
+          expiresAt: new Date(Date.now() + 3_600_000),
+        })
+      const response = await authIn().handler(
+        new Request(`${base}/.auth/api/v1/auth/reset-password`, {
+          method: "POST",
+          headers: { origin: base, "content-type": "application/json" },
+          body: JSON.stringify({ newPassword: "crm-intake-password-2", token }),
+        }),
+      )
+      expect(response.status).toBe(200)
+      await sendDueCrmRows(target, new Date())
+
+      expect(contactsOf(user.id).slice(1)).toEqual([
+        await verifiedContact(user.id, user.email),
+      ])
+    })
+
+    it("sends the new address, and sends it as not verified when the verification goes", async () => {
+      const user = await delivered(true)
+      const email = `moved-${suffix}-${userCount}@${emailDomain}`
+      await updateThroughAuth(user.id, { email })
+      await sendDueCrmRows(target, new Date())
+      await updateThroughAuth(user.id, { emailVerified: false })
+      await sendDueCrmRows(target, new Date())
+
+      expect(contactsOf(user.id).slice(1)).toEqual([
+        await verifiedContact(user.id, email),
+        {
+          source: "app-signup",
+          email,
+          occurredAt: await signedUpAt(user.id),
+          externalId: user.id,
+          emailVerified: false,
+        },
+      ])
+    })
+
+    it("does not lose a change that comes while the send of an earlier change runs", async () => {
+      const user = await delivered(true)
+      await updateThroughAuth(user.id, { email: `first-${user.email}` })
+      const latest = `second-${user.email}`
+      reply = () => {
+        if (contactsOf(user.id).length === 2)
+          void updateThroughAuth(user.id, { email: latest })
+        return new Response(null, { status: 202 })
+      }
+      await sendDueCrmRows(target, new Date())
+      await vi.waitFor(async () => {
+        const [current] = await getSystemDb()
+          .select({ email: users.email })
+          .from(users)
+          .where(eq(users.id, user.id))
+        expect(current?.email).toBe(latest)
+      })
+      // The hook runs after the commit of the user's write.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await sendDueCrmRows(target, new Date())
+
+      expect(contactsOf(user.id).at(-1)?.email).toBe(latest)
+    })
+
+    it("records no change on a preview", async () => {
+      const user = await delivered(true)
+      authIn("pr-42")
+      const { internalAdapter } = await getAuth().$context
+      await internalAdapter.updateUser(user.id, { email: `p-${user.email}` })
+      expect(
+        await getSystemDb().$count(
+          crmIntakeOutbox,
+          eq(crmIntakeOutbox.userId, user.id),
+        ),
+      ).toBe(1)
     })
   })
 
