@@ -41,6 +41,7 @@ import {
   REFUSED_ALERT_MESSAGE,
   STALE_ALERT_MESSAGE,
   sendDueCrmRows,
+  startCrmIntakeSender,
 } from "./crm-intake.js"
 
 const base = "http://localhost:3000"
@@ -90,22 +91,20 @@ async function newUser(
   return user
 }
 
-/** A due sign-up row for a new user, as the hook writes it: with no payload. */
+/** A due sign-up row for a new user, which the hook wrote. */
 async function dueRow(
   fields: Partial<typeof crmIntakeOutbox.$inferInsert> = {},
   emailVerified = true,
 ) {
   const user = await newUser(emailVerified)
-  const id = `crmo_${suffix}_${userCount}`
-  await getSystemDb()
-    .insert(crmIntakeOutbox)
-    .values({
-      id,
-      userId: user.id,
-      nextAttemptAt: new Date(Date.now() - 1000),
-      ...fields,
-    })
-  return { id, user }
+  await recordSignupForCrm({ id: user.id, createdAt: new Date() })
+  const [made] = await getSystemDb()
+    .update(crmIntakeOutbox)
+    .set({ nextAttemptAt: new Date(Date.now() - 1000), ...fields })
+    .where(eq(crmIntakeOutbox.userId, user.id))
+    .returning({ id: crmIntakeOutbox.id })
+  if (!made) throw new Error("the hook wrote no row")
+  return { id: made.id, user }
 }
 
 const orgIds: string[] = []
@@ -325,22 +324,47 @@ describe("CRM intake outbox (Postgres)", () => {
         .select()
         .from(crmIntakeOutbox)
         .where(eq(crmIntakeOutbox.userId, user.id))
-      // The fields of the release before, which a worker of it sends during
-      // a deploy or a rollback. The send of this release reads the account.
+      // The row keeps no address and no name: the send reads the account.
       expect(outbox).toMatchObject({
         attempts: 0,
         sentAt: null,
         occurredAt: new Date(user.createdAt),
-        payload: {
-          email: user.email,
-          name: personName,
-          occurredAt: new Date(user.createdAt).toISOString(),
-          externalId: user.id,
-        },
+        payload: null,
       })
       // The first send waits for the onboarding.
       expect(outbox?.nextAttemptAt.getTime()).toBeGreaterThan(Date.now())
       expect(posted).toEqual([])
+    })
+
+    it("records each sign-up and sends nothing in the cutover environment: the intake URL with no Access variables", async () => {
+      events.length = 0
+      // The worker of the cutover has `CRM_INTAKE_URL` and neither Access
+      // variable: they are not set, not empty.
+      vi.stubEnv("CRM_INTAKE_ACCESS_CLIENT_ID", undefined)
+      vi.stubEnv("CRM_INTAKE_ACCESS_CLIENT_SECRET", undefined)
+      const response = await signUpIn("production")
+      expect(response.status).toBe(200)
+      const { user } = (await response.json()) as { user: { id: string } }
+      expect("CRM_INTAKE_ACCESS_CLIENT_ID" in process.env).toBe(false)
+      expect("CRM_INTAKE_ACCESS_CLIENT_SECRET" in process.env).toBe(false)
+      expect(process.env.CRM_INTAKE_URL).toBe(intakeUrl)
+      const waiting = await dueRow()
+
+      expect(startCrmIntakeSender(process.env)).toBeUndefined()
+      // A started sender sends at once: give it the time to.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(posted).toEqual([])
+      expect(await signupRow(user.id)).toMatchObject({
+        attempts: 0,
+        sentAt: null,
+      })
+      expect(await row(waiting.id)).toMatchObject({
+        attempts: 0,
+        lastStatus: null,
+      })
+      expect(events).toContainEqual(
+        expect.objectContaining({ step: "crm-intake.config", level: "error" }),
+      )
     })
 
     it("writes no row on a preview", async () => {
@@ -815,6 +839,8 @@ describe("CRM intake outbox (Postgres)", () => {
         http.post(intakeUrl, async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>
           posted.push({ url: request.url, headers: request.headers, body })
+          if (body.externalId !== user.id)
+            return new Response(null, { status: 202 })
           if (body.emailVerified === false) {
             await held
             landed.push(body.emailVerified)
@@ -841,13 +867,17 @@ describe("CRM intake outbox (Postgres)", () => {
       ["a refusal", 400],
       ["an error of the intake", 503],
     ])(
-      "sends the newest state when the slow worker gets %s: its send has ended",
+      "ends the hold when the slow worker gets %s, and then sends the newest state",
       async (_, code) => {
         const { user, landed, release, first } = await slowSendOfOlderState(
           () => new Response(null, { status: code }),
         )
         release()
         await first
+        // The late outcome is the row's outcome: its send has ended.
+        expect((await signupRow(user.id))?.lastStatus).toBe(String(code))
+        expect(landed).toEqual([false])
+        await sendDueCrmRows(target, new Date(Date.now() + 3_600_000))
         expect(landed).toEqual([false, true])
         expect(await signupRow(user.id)).toMatchObject({
           lastStatus: "202",
@@ -890,13 +920,23 @@ describe("CRM intake outbox (Postgres)", () => {
         { ...target, url: "http://127.0.0.1:59999/intake/v1/contacts" },
         "unreached",
       ],
+      ["a temporary failure of the name lookup", target, "unreached"],
       ["a 503 of the intake", target, "503"],
     ])(
       "tries a contact again after %s, as no write of it can land",
-      async (_, first, status) => {
+      async (name, first, status) => {
         // A real connection to a port where nothing listens.
         if (first !== target)
           server.use(http.post(first.url, () => passthrough()))
+        // The resolver had no answer for now; no connection was made.
+        if (name.includes("name lookup"))
+          vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(
+            new TypeError("fetch failed", {
+              cause: Object.assign(new Error("getaddrinfo EAI_AGAIN"), {
+                code: "EAI_AGAIN",
+              }),
+            }),
+          )
         reply = () => new Response(null, { status: 503 })
         const { user } = await dueRow()
         const now = new Date()
@@ -926,27 +966,64 @@ describe("CRM intake outbox (Postgres)", () => {
       await getSystemDb().delete(users).where(eq(users.id, user.id))
     })
 
-    it("starts no send after its claim ended, and leaves the row due for the next claim", async () => {
+    /**
+     * Runs a pass for a verified user whose organization lookup waits for a
+     * lock, and runs `meanwhile` while it waits, after the claim.
+     */
+    async function lookupWaits(meanwhile: (userId: string) => Promise<void>) {
       const { user } = await dueRow()
       await addOrganization("Slow Lookup Ltd", { [user.id]: "member" })
       const start = new Date()
       let pass: Promise<unknown> | undefined
-      // The lookup of the organization waits for this lock, after the claim.
       await getSystemDb().transaction(async (tx) => {
         await tx.execute(sql`lock table members in access exclusive mode`)
         pass = sendDueCrmRows(target, start)
         await vi.waitFor(async () =>
           expect((await signupRow(user.id))?.lastStatus).toBe("sending"),
         )
-        vi.setSystemTime(start.getTime() + 3 * 60_000)
+        await meanwhile(user.id)
       })
       await pass
+      return user
+    }
+
+    it("starts no send after its claim ended, and leaves the row due for the next claim", async () => {
+      const user = await lookupWaits(async () => {
+        vi.setSystemTime(Date.now() + 3 * 60_000)
+      })
       // The first claim sent nothing; the pass claimed the row again.
       expect(contactsOf(user.id)).toHaveLength(1)
       expect(await signupRow(user.id)).toMatchObject({
         attempts: 2,
         lastStatus: "202",
       })
+    })
+
+    it("ends the hold of a claim that it lost during the lookup, and sends the contact", async () => {
+      const user = await lookupWaits(async () => {
+        // A second worker takes the row after the claim, and holds it.
+        await sendDueCrmRows(target, new Date(Date.now() + 3 * 60_000))
+      })
+      expect(contactsOf(user.id)).toHaveLength(1)
+      expect((await signupRow(user.id))?.sentAt).not.toBeNull()
+    })
+
+    it("sends no name and no company when the verification is taken back during the lookup", async () => {
+      const user = await lookupWaits(async (userId) => {
+        await getSystemDb()
+          .update(users)
+          .set({ emailVerified: false })
+          .where(eq(users.id, userId))
+      })
+      expect(contactsOf(user.id)).toEqual([
+        {
+          source: "app-signup",
+          email: user.email,
+          occurredAt: await signedUpAt(user.id),
+          externalId: user.id,
+          emailVerified: false,
+        },
+      ])
     })
 
     it("claims no more rows after a stop, and ends the row that it sends", async () => {
@@ -1134,17 +1211,36 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(contactsOf(user.id)).toEqual([])
     })
 
-    it("keeps the fields of the release before in a reopened row until its answer", async () => {
-      const user = await delivered(true)
-      await updateThroughAuth(user.id, { emailVerified: false })
-      reply = () => new Response(null, { status: 503 })
+    it("sends a waiting sign-up row of the release before from the account, and keeps only its email state", async () => {
+      const { id, user } = await dueRow()
+      await addOrganization("Current Ltd", { [user.id]: "member" })
+      // The release before kept the whole contact until the send, and its
+      // first try added the company of that time.
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({
+          payload: {
+            email: `old-${suffix}@${emailDomain}`,
+            name: "Old Name",
+            occurredAt: "2026-11-25T10:00:00.000Z",
+            externalId: user.id,
+            company: "Old Ltd",
+          },
+        })
+        .where(eq(crmIntakeOutbox.id, id))
       await sendDueCrmRows(target, new Date())
-      expect((await signupRow(user.id))?.payload).toEqual({
-        email: user.email,
-        name: personName,
-        occurredAt: await signedUpAt(user.id),
-        externalId: user.id,
-      })
+      expect(contactsOf(user.id)).toEqual([
+        {
+          source: "app-signup",
+          email: user.email,
+          name: personName,
+          occurredAt: await signedUpAt(user.id),
+          externalId: user.id,
+          emailVerified: true,
+          company: "Current Ltd",
+        },
+      ])
+      expect((await row(id))?.payload).toEqual({ emailVerified: true })
     })
 
     it("does not send again a contact of an earlier release, unless the user is not verified now", async () => {
@@ -1432,10 +1528,7 @@ describe("CRM intake outbox (Postgres)", () => {
             eq(crmIntakeOutbox.source, "app-signup"),
           ),
         )
-      expect(signup).toMatchObject({
-        sentAt: null,
-        payload: { email: org.owner.email, externalId: org.owner.id },
-      })
+      expect(signup).toMatchObject({ sentAt: null, payload: null })
       const found = await milestones(org.owner.id)
       expect(
         Object.fromEntries(

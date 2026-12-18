@@ -35,10 +35,10 @@ export function isCrmMilestone(
 }
 
 /**
- * The body fields of a contact that the outbox keeps until the send. A user's
- * sign-up row keeps the fields of the release before CTX-2187 too, because a
- * worker of that release can still send it during a deploy or a rollback;
- * this release reads the address, the name and the invite from the account.
+ * The body fields of a contact that the outbox keeps until the send: a
+ * waitlist contact, or a sign-up row that the release before CTX-2187 wrote
+ * and that has not gone yet. This release reads a user's contact from the
+ * account.
  */
 export type CrmIntakePayload = {
   email: string
@@ -48,13 +48,15 @@ export type CrmIntakePayload = {
   externalId?: string
   /** The CRM invite that the user redeemed at sign-up (CTX-1989). */
   inviteId?: string
-  /** Added at the first try as verified, with the company that it sends. */
-  emailVerified?: boolean
   company?: string
 }
 
-/** What a user's sign-up row keeps after the send or the refusal: the email state that it sent (CTX-2187). */
-export type CrmIntakeSnapshot = { emailVerified: boolean }
+/**
+ * What a user's sign-up row keeps (CTX-2187): after its first try as
+ * verified, that state and the company that it sends; after the send or the
+ * refusal, only the email state that it sent.
+ */
+export type CrmIntakeSnapshot = { emailVerified: boolean; company?: string }
 
 /**
  * The contacts and the events that the worker sends to the CRM intake
@@ -67,8 +69,10 @@ export type CrmIntakeSnapshot = { emailVerified: boolean }
  * name after the CRM accepted it. A user's `app-signup` row keeps only the
  * email state that it sent; when the user's email state differs from it, that
  * row becomes unsent again (CTX-2187). A deleted user deletes its row.
- * `last_status` holds an HTTP status or a fixed error code, never a response
- * body.
+ * `last_status` holds an HTTP status or a fixed code, never a response body:
+ * `sending` during a claim, and `overlap` or `overlap:<epoch ms>` for a row
+ * held for an operator or an earlier claim (`STALE_ALERT_MESSAGE` in
+ * `src/domain/crm-intake.ts` has the recovery).
  */
 export const crmIntakeOutbox = pgTable(
   "crm_intake_outbox",
@@ -79,7 +83,7 @@ export const crmIntakeOutbox = pgTable(
       .notNull()
       .default("app-signup"),
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
-    /** A contact's body until the send; then a user's sign-up row has a `CrmIntakeSnapshot`; a milestone row has none. */
+    /** A waitlist contact's body until the send; a user's sign-up row has a `CrmIntakeSnapshot`; a milestone row has none. */
     payload: jsonb("payload").$type<CrmIntakePayload | CrmIntakeSnapshot>(),
     /**
      * When the sign-up or the milestone happened: the user's sign-up time, the
