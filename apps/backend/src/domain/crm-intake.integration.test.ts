@@ -1,8 +1,10 @@
-import { and, desc, eq, inArray, like } from "drizzle-orm"
+import { createEmailVerificationToken } from "better-auth/api"
+import { and, desc, eq, inArray, like, or, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
-import { HttpResponse, http } from "msw"
+import { HttpResponse, http, passthrough } from "msw"
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -20,12 +22,14 @@ import {
   oauthConsents,
   organizations,
   users,
+  verifications,
 } from "../db/schema/auth.js"
 import { connectionDirectory, connections } from "../db/schema/connections.js"
 import {
   type CrmMilestone,
   crmIntakeOutbox,
 } from "../db/schema/crm_intake_outbox.js"
+import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
 import { repositories } from "../db/schema/repositories.js"
 import { upsertConnectionDirectory } from "../models/connection-directory.js"
 import {
@@ -37,6 +41,7 @@ import {
   REFUSED_ALERT_MESSAGE,
   STALE_ALERT_MESSAGE,
   sendDueCrmRows,
+  startCrmIntakeSender,
 } from "./crm-intake.js"
 
 const base = "http://localhost:3000"
@@ -51,9 +56,14 @@ const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 
 const emailDomain = `crm-${suffix}.example.com`
 const personName = `Ada Testperson ${suffix}`
 
-type Posted = { headers: Headers; body: Record<string, unknown> }
+type Posted = {
+  url: string
+  headers: Headers
+  body: Record<string, unknown>
+}
 const posted: Posted[] = []
-let reply: () => Response = () => new Response(null, { status: 202 })
+let reply: () => Response | Promise<Response> = () =>
+  new Response(null, { status: 202 })
 const server = useMswServer()
 
 const events: Record<string, unknown>[] = []
@@ -81,63 +91,57 @@ async function newUser(
   return user
 }
 
-/** A due outbox row for a new user, as the hook writes it. */
+/** A due sign-up row for a new user, which the hook wrote. */
 async function dueRow(
   fields: Partial<typeof crmIntakeOutbox.$inferInsert> = {},
   emailVerified = true,
 ) {
   const user = await newUser(emailVerified)
-  const id = `crmo_${suffix}_${userCount}`
-  await getSystemDb()
-    .insert(crmIntakeOutbox)
-    .values({
-      id,
-      userId: user.id,
-      payload: {
-        email: user.email,
-        name: personName,
-        occurredAt: "2026-11-25T10:00:00.000Z",
-        externalId: user.id,
-      },
-      nextAttemptAt: new Date(Date.now() - 1000),
-      ...fields,
-    })
-  return { id, user }
+  await recordSignupForCrm({ id: user.id, createdAt: new Date() })
+  const [made] = await getSystemDb()
+    .update(crmIntakeOutbox)
+    .set({ nextAttemptAt: new Date(Date.now() - 1000), ...fields })
+    .where(eq(crmIntakeOutbox.userId, user.id))
+    .returning({ id: crmIntakeOutbox.id })
+  if (!made) throw new Error("the hook wrote no row")
+  return { id: made.id, user }
 }
 
 const orgIds: string[] = []
-/** An organization with an owner and a plain member, each a new user. */
-async function newOrganization() {
-  const owner = await newUser()
-  const member = await newUser()
-  const id = `org_crm_${suffix}_${userCount}`
-  orgIds.push(id)
+/** An organization with these members, by user id and role. */
+async function addOrganization(name: string, roles: Record<string, string>) {
+  const id = `org_crm_${suffix}_${orgIds.length}`
   await getSystemDb()
     .insert(organizations)
     .values({
       id,
-      name: "Milestone Org",
-      slug: `crm-${suffix}-${userCount}`,
+      name,
+      slug: `crm-${suffix}-${orgIds.length}`,
       createdAt: new Date(),
     })
+  orgIds.push(id)
   await getSystemDb()
     .insert(members)
-    .values([
-      {
-        id: `mbr_crm_${suffix}_${userCount}_owner`,
+    .values(
+      Object.entries(roles).map(([userId, role]) => ({
+        id: `mbr_${id}_${userId}`,
         organizationId: id,
-        userId: owner.id,
-        role: "owner",
+        userId,
+        role,
         createdAt: new Date(),
-      },
-      {
-        id: `mbr_crm_${suffix}_${userCount}_member`,
-        organizationId: id,
-        userId: member.id,
-        role: "member",
-        createdAt: new Date(),
-      },
-    ])
+      })),
+    )
+  return id
+}
+
+/** An organization with an owner and a plain member, each a new user. */
+async function newOrganization() {
+  const owner = await newUser()
+  const member = await newUser()
+  const id = await addOrganization("Milestone Org", {
+    [owner.id]: "owner",
+    [member.id]: "member",
+  })
   return { id, owner, member }
 }
 
@@ -168,6 +172,57 @@ function inProduction() {
   vi.stubEnv("CRM_INTAKE_URL", intakeUrl)
 }
 
+/** The bodies of the contacts posted for a user, in their order. */
+function contactsOf(userId: string) {
+  return posted.filter((p) => p.body.externalId === userId).map((p) => p.body)
+}
+
+const authSecret = "crm-intake-test-secret-of-32-chars-at-least"
+/** Better Auth of a deployment, with its database hooks. */
+function authIn(deployment = "production") {
+  vi.stubEnv("DEPLOYMENT_ENVIRONMENT", deployment)
+  vi.stubEnv("RAILWAY_ENVIRONMENT_NAME", "")
+  vi.stubEnv("CRM_INTAKE_URL", intakeUrl)
+  vi.stubEnv("AUTH_BASE_URL", base)
+  vi.stubEnv("AUTH_SECRET", authSecret)
+  // No email transport: the sign-up needs no verification.
+  vi.stubEnv("EMAIL_FROM_ADDRESS", "")
+  resetBetterAuthForTests()
+  return getAuth()
+}
+
+/** A user write through Better Auth, as the dashboard plugin makes it. */
+async function updateThroughAuth(
+  userId: string,
+  data: { emailVerified?: boolean; name?: string },
+) {
+  const { internalAdapter } = await authIn().$context
+  await internalAdapter.updateUser(userId, data)
+}
+
+/** The sign-up time of a user, as its contact sends it. */
+async function signedUpAt(userId: string) {
+  const [user] = await getSystemDb()
+    .select({ createdAt: users.createdAt })
+    .from(users)
+    .where(eq(users.id, userId))
+  return user?.createdAt.toISOString()
+}
+
+/** The sign-up row of a user. */
+async function signupRow(userId: string) {
+  const [found] = await getSystemDb()
+    .select()
+    .from(crmIntakeOutbox)
+    .where(
+      and(
+        eq(crmIntakeOutbox.userId, userId),
+        eq(crmIntakeOutbox.source, "app-signup"),
+      ),
+    )
+  return found
+}
+
 async function row(id: string) {
   const [found] = await getSystemDb()
     .select()
@@ -191,11 +246,20 @@ describe("CRM intake outbox (Postgres)", () => {
     })
   })
 
+  // The clock of a pass runs with the time: a test stops it, and moves it.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   beforeEach(() => {
     posted.length = 0
     reply = () => new Response(null, { status: 202 })
     const handler = async ({ request }: { request: Request }) => {
       posted.push({
+        url: request.url,
         headers: request.headers,
         body: (await request.json()) as Record<string, unknown>,
       })
@@ -234,14 +298,7 @@ describe("CRM intake outbox (Postgres)", () => {
 
   describe("the sign-up hook", () => {
     function signUpIn(deployment: string) {
-      vi.stubEnv("DEPLOYMENT_ENVIRONMENT", deployment)
-      vi.stubEnv("RAILWAY_ENVIRONMENT_NAME", "")
-      vi.stubEnv("CRM_INTAKE_URL", intakeUrl)
-      vi.stubEnv("AUTH_BASE_URL", base)
-      vi.stubEnv("AUTH_SECRET", "crm-intake-test-secret-of-32-chars-at-least")
-      // No email transport: the sign-up needs no verification.
-      vi.stubEnv("EMAIL_FROM_ADDRESS", "")
-      resetBetterAuthForTests()
+      authIn(deployment)
       userCount++
       return getAuth().handler(
         new Request(`${base}/.auth/api/v1/auth/sign-up/email`, {
@@ -267,20 +324,45 @@ describe("CRM intake outbox (Postgres)", () => {
         .select()
         .from(crmIntakeOutbox)
         .where(eq(crmIntakeOutbox.userId, user.id))
+      // The row keeps no address and no name: the send reads the account.
       expect(outbox).toMatchObject({
         attempts: 0,
         sentAt: null,
         occurredAt: new Date(user.createdAt),
-        payload: {
-          email: user.email,
-          name: personName,
-          occurredAt: new Date(user.createdAt).toISOString(),
-          externalId: user.id,
-        },
+        payload: null,
       })
       // The first send waits for the onboarding.
       expect(outbox?.nextAttemptAt.getTime()).toBeGreaterThan(Date.now())
       expect(posted).toEqual([])
+    })
+
+    it("records each sign-up and sends nothing in the cutover environment: the intake URL with no Access variables", async () => {
+      events.length = 0
+      // The worker of the cutover has `CRM_INTAKE_URL` and neither Access
+      // variable: they are not set, not empty.
+      vi.stubEnv("CRM_INTAKE_ACCESS_CLIENT_ID", undefined)
+      vi.stubEnv("CRM_INTAKE_ACCESS_CLIENT_SECRET", undefined)
+      const response = await signUpIn("production")
+      expect(response.status).toBe(200)
+      const { user } = (await response.json()) as { user: { id: string } }
+      expect("CRM_INTAKE_ACCESS_CLIENT_ID" in process.env).toBe(false)
+      expect("CRM_INTAKE_ACCESS_CLIENT_SECRET" in process.env).toBe(false)
+      expect(process.env.CRM_INTAKE_URL).toBe(intakeUrl)
+      const waiting = await dueRow()
+
+      expect(startCrmIntakeSender(process.env)).toBeUndefined()
+      expect(posted).toEqual([])
+      expect(await signupRow(user.id)).toMatchObject({
+        attempts: 0,
+        sentAt: null,
+      })
+      expect(await row(waiting.id)).toMatchObject({
+        attempts: 0,
+        lastStatus: null,
+      })
+      expect(events).toContainEqual(
+        expect.objectContaining({ step: "crm-intake.config", level: "error" }),
+      )
     })
 
     it("writes no row on a preview", async () => {
@@ -301,8 +383,6 @@ describe("CRM intake outbox (Postgres)", () => {
       await expect(
         recordSignupForCrm({
           id: `user_crm_${suffix}_missing`,
-          email: `missing@${emailDomain}`,
-          name: personName,
           createdAt: new Date(),
         }),
       ).resolves.toBeUndefined()
@@ -314,26 +394,35 @@ describe("CRM intake outbox (Postgres)", () => {
   })
 
   describe("the sender", () => {
-    it("keeps the body of the first try, with its organization, for each later try", async () => {
+    it("takes the company again after a try as not verified", async () => {
       reply = () => new Response(null, { status: 503 })
       const { id, user } = await dueRow()
-      const orgId = `org_crm_${suffix}_rename`
+      const orgId = await addOrganization("Before Ltd", { [user.id]: "member" })
+      const now = new Date()
+      await sendDueCrmRows(target, now)
+      await updateThroughAuth(user.id, { emailVerified: false })
+      await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
+      expect((await row(id))?.payload).toBeNull()
       await getSystemDb()
-        .insert(organizations)
-        .values({
-          id: orgId,
-          name: "First Name Ltd",
-          slug: `crm-${suffix}-rename`,
-          createdAt: new Date(),
-        })
-      await getSystemDb()
-        .insert(members)
-        .values({
-          id: `mbr_crm_${suffix}_rename`,
-          organizationId: orgId,
-          userId: user.id,
-          createdAt: new Date(),
-        })
+        .update(organizations)
+        .set({ name: "After Ltd" })
+        .where(eq(organizations.id, orgId))
+      await updateThroughAuth(user.id, { emailVerified: true })
+      reply = () => new Response(null, { status: 202 })
+      await sendDueCrmRows(target, new Date(now.getTime() + 7_200_000))
+      expect(contactsOf(user.id).map((c) => c.company ?? null)).toEqual([
+        "Before Ltd",
+        null,
+        "After Ltd",
+      ])
+    })
+
+    it("keeps the company of the first verified try for each later try", async () => {
+      reply = () => new Response(null, { status: 503 })
+      const { id, user } = await dueRow()
+      const orgId = await addOrganization("First Name Ltd", {
+        [user.id]: "member",
+      })
       const now = new Date()
       await sendDueCrmRows(target, now)
       await getSystemDb()
@@ -348,67 +437,41 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(bodies).toHaveLength(2)
       expect(bodies[1]).toEqual(bodies[0])
       expect(bodies[0]?.company).toBe("First Name Ltd")
-      expect((await row(id))?.attempts).toBe(2)
+      expect(await row(id)).toMatchObject({
+        attempts: 2,
+        payload: { emailVerified: true, company: "First Name Ltd" },
+      })
     })
 
     it("cuts a long name to 200 characters, and refuses a body over 16 KiB without sending it", async () => {
       events.length = 0
+      const { user } = await dueRow()
       // 4-byte characters: the cut counts characters, not bytes.
-      const longName = "\u{1F600}".repeat(300)
-      const signup = await newUser()
-      await recordSignupForCrm({
-        ...signup,
-        name: longName,
-        createdAt: new Date(),
-      })
-      const [recorded] = await getSystemDb()
-        .select()
-        .from(crmIntakeOutbox)
-        .where(eq(crmIntakeOutbox.userId, signup.id))
-      expect(recorded?.payload).toMatchObject({
-        name: "\u{1F600}".repeat(200),
-      })
-
-      const { id, user } = await dueRow()
       await getSystemDb()
-        .update(crmIntakeOutbox)
-        .set({
-          payload: {
-            email: `${"x".repeat(16 * 1024)}@${emailDomain}`,
-            occurredAt: "2026-11-25T10:00:00.000Z",
-            externalId: user.id,
-          },
-        })
-        .where(eq(crmIntakeOutbox.id, id))
+        .update(users)
+        .set({ name: "\u{1F600}".repeat(300) })
+        .where(eq(users.id, user.id))
+      const huge = `${"x".repeat(16 * 1024)}@${emailDomain}`
+      await recordWaitlistForCrm(huge)
       const now = new Date()
       await sendDueCrmRows(target, now)
-      expect(await row(id)).toMatchObject({
-        failedAt: now,
-        lastStatus: "too_large",
-      })
-      expect(posted.find((p) => p.body.externalId === user.id)).toBeUndefined()
+
+      expect(contactsOf(user.id)[0]?.name).toBe("\u{1F600}".repeat(200))
+      const [tooLarge] = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(sql`${crmIntakeOutbox.payload} ->> 'email' = ${huge}`)
+      expect(tooLarge).toMatchObject({ failedAt: now, lastStatus: "too_large" })
+      expect(posted.find((p) => p.body.email === huge)).toBeUndefined()
       expectNoUserData()
+      await getSystemDb()
+        .delete(crmIntakeOutbox)
+        .where(eq(crmIntakeOutbox.id, tooLarge?.id ?? ""))
     })
 
-    it("sends a due row with the Access token and the user's organization, then clears its payload", async () => {
+    it("sends a due row with the Access token and the user's organization, then keeps only its email state", async () => {
       const { id, user } = await dueRow()
-      const orgId = `org_crm_${suffix}`
-      await getSystemDb()
-        .insert(organizations)
-        .values({
-          id: orgId,
-          name: "Analytical Engines",
-          slug: `crm-${suffix}`,
-          createdAt: new Date(),
-        })
-      await getSystemDb()
-        .insert(members)
-        .values({
-          id: `mbr_crm_${suffix}`,
-          organizationId: orgId,
-          userId: user.id,
-          createdAt: new Date(),
-        })
+      await addOrganization("Analytical Engines", { [user.id]: "member" })
 
       const now = new Date()
       expect(await sendDueCrmRows(target, now)).toMatchObject({ sent: 1 })
@@ -422,14 +485,15 @@ describe("CRM intake outbox (Postgres)", () => {
         source: "app-signup",
         email: user.email,
         name: personName,
-        occurredAt: "2026-11-25T10:00:00.000Z",
+        occurredAt: await signedUpAt(user.id),
         externalId: user.id,
+        emailVerified: true,
         company: "Analytical Engines",
       })
       expect(await row(id)).toMatchObject({
         sentAt: now,
         lastStatus: "202",
-        payload: null,
+        payload: { emailVerified: true },
         attempts: 1,
       })
       expectNoUserData()
@@ -438,6 +502,24 @@ describe("CRM intake outbox (Postgres)", () => {
       posted.length = 0
       await sendDueCrmRows(target, new Date(now.getTime() + 86_400_000))
       expect(posted.find((p) => p.body.externalId === user.id)).toBeUndefined()
+    })
+
+    it("sends the CRM invite that made the account, as the account has it at the send", async () => {
+      const { user } = await dueRow({}, false)
+      const inviteId = `inv_crm_${suffix}_${userCount}`
+      await getSystemDb()
+        .insert(earlyAccessInviteRedemptions)
+        .values({ inviteId, userId: user.id })
+      try {
+        await sendDueCrmRows(target, new Date())
+        expect(contactsOf(user.id)).toEqual([
+          expect.objectContaining({ inviteId, emailVerified: false }),
+        ])
+      } finally {
+        await getSystemDb()
+          .delete(earlyAccessInviteRedemptions)
+          .where(eq(earlyAccessInviteRedemptions.inviteId, inviteId))
+      }
     })
 
     it("sends a waitlist row, which has no user, as app-waitlist at once", async () => {
@@ -464,7 +546,6 @@ describe("CRM intake outbox (Postgres)", () => {
     it.each([
       ["a 503", () => new Response(null, { status: 503 }), "503"],
       ["a 429", () => new Response(null, { status: 429 }), "429"],
-      ["a network error", () => HttpResponse.error(), "network"],
     ])(
       "tries again later with backoff after %s",
       async (_, response, status) => {
@@ -480,6 +561,9 @@ describe("CRM intake outbox (Postgres)", () => {
           failedAt: null,
           nextAttemptAt: new Date(now.getTime() + 240_000),
         })
+        await getSystemDb()
+          .delete(crmIntakeOutbox)
+          .where(eq(crmIntakeOutbox.id, id))
       },
     )
 
@@ -495,10 +579,13 @@ describe("CRM intake outbox (Postgres)", () => {
         expect.objectContaining({
           level: "error",
           message: REFUSED_ALERT_MESSAGE,
-          outboxId: id,
           status: "400",
         }),
       )
+      // The alert names no row: a reopened row would link its refusals.
+      expect(
+        events.find((e) => e.message === REFUSED_ALERT_MESSAGE),
+      ).not.toHaveProperty("outboxId")
       expectNoUserData()
 
       // A refused row is not sent again.
@@ -507,44 +594,820 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(posted.find((p) => p.body.externalId === user.id)).toBeUndefined()
     })
 
-    it("waits until the user verifies the email: no send and no alert before", async () => {
+    it("sends an unverified sign-up with no name and no company, and nothing more while the user stays unverified", async () => {
+      const { id, user } = await dueRow({}, false)
+      await addOrganization("Unproven Ltd", { [user.id]: "member" })
+      const now = new Date()
+      await sendDueCrmRows(target, now)
+      await sendDueCrmRows(target, new Date(now.getTime() + 3 * 86_400_000))
+      expect(contactsOf(user.id)).toEqual([
+        {
+          source: "app-signup",
+          email: user.email,
+          occurredAt: await signedUpAt(user.id),
+          externalId: user.id,
+          emailVerified: false,
+        },
+      ])
+      expect(await row(id)).toMatchObject({
+        sentAt: now,
+        payload: { emailVerified: false },
+      })
+      expectNoUserData()
+    })
+
+    it("sends one verified contact, and adds no row, when the user verifies before the sign-up was sent", async () => {
+      reply = () => new Response(null, { status: 503 })
+      const { user } = await dueRow({}, false)
+      const now = new Date()
+      await sendDueCrmRows(target, now)
+      await updateThroughAuth(user.id, { emailVerified: true })
+      reply = () => new Response(null, { status: 202 })
+      await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
+      await sendDueCrmRows(target, new Date(now.getTime() + 7_200_000))
+
+      expect(contactsOf(user.id)).toEqual([
+        expect.objectContaining({ emailVerified: false }),
+        expect.objectContaining({ emailVerified: true, name: personName }),
+      ])
+      expect(
+        await getSystemDb().$count(
+          crmIntakeOutbox,
+          eq(crmIntakeOutbox.userId, user.id),
+        ),
+      ).toBe(1)
+    })
+
+    it("sends an account that waited for weeks with no stale alert, its milestones after it, also when the first try fails", async () => {
+      inProduction()
       events.length = 0
       const now = new Date()
-      const { id, user } = await dueRow(
-        { createdAt: new Date(now.getTime() - 25 * 3_600_000) },
+      const longAgo = new Date(now.getTime() - 30 * 86_400_000)
+      const { user } = await dueRow(
+        { createdAt: longAgo, nextAttemptAt: longAgo },
         false,
       )
+      await recordUserMilestone(user.id, "mcp-connected")
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({ createdAt: longAgo, nextAttemptAt: longAgo })
+        .where(eq(crmIntakeOutbox.userId, user.id))
+
+      reply = () => new Response(null, { status: 429 })
       await sendDueCrmRows(target, now)
-      expect(posted.find((p) => p.body.externalId === user.id)).toBeUndefined()
-      expect(await row(id)).toMatchObject({ attempts: 0, sentAt: null })
+      reply = () => new Response(null, { status: 202 })
+      posted.length = 0
+      await sendDueCrmRows(target, new Date(now.getTime() + 60_000))
+      expect(
+        posted
+          .filter((p) =>
+            [p.body.externalId, p.body.appUserId].includes(user.id),
+          )
+          .map((p) => p.url),
+      ).toEqual([intakeUrl, eventsUrl])
+
+      // A verification weeks later is no stale row either.
+      await updateThroughAuth(user.id, { emailVerified: true })
+      reply = () => new Response(null, { status: 503 })
+      posted.length = 0
+      await sendDueCrmRows(target, new Date(now.getTime() + 21 * 86_400_000))
+      expect(contactsOf(user.id)).toEqual([
+        expect.objectContaining({ emailVerified: true }),
+      ])
       expect(
         events.find((e) => e.message === STALE_ALERT_MESSAGE),
       ).toBeUndefined()
-
-      await getSystemDb()
-        .update(users)
-        .set({ emailVerified: true })
-        .where(eq(users.id, user.id))
-      await sendDueCrmRows(target, now)
-      expect(posted.find((p) => p.body.externalId === user.id)).toBeDefined()
-      expect((await row(id))?.sentAt).toEqual(now)
+      await getSystemDb().delete(users).where(eq(users.id, user.id))
     })
 
-    it("alerts when a row is older than 24 hours and not sent", async () => {
+    it("alerts at the 30th failed try, which is 24 hours after the first, and not before", async () => {
       events.length = 0
+      reply = () => new Response(null, { status: 503 })
+      const { id } = await dueRow({ attempts: 28 })
       const now = new Date()
-      await dueRow({
-        createdAt: new Date(now.getTime() - 25 * 3_600_000),
-        nextAttemptAt: new Date(now.getTime() + 3_600_000),
-      })
+      const stale = () =>
+        events.filter((e) => e.message === STALE_ALERT_MESSAGE)
       await sendDueCrmRows(target, now)
-      expect(events).toContainEqual(
-        expect.objectContaining({
-          level: "error",
-          message: STALE_ALERT_MESSAGE,
-        }),
+      expect(stale()).toEqual([])
+      await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
+      expect(stale()).toEqual([
+        expect.objectContaining({ level: "error", stale: 1 }),
+      ])
+      expectNoUserData()
+      await getSystemDb()
+        .delete(crmIntakeOutbox)
+        .where(eq(crmIntakeOutbox.id, id))
+    })
+
+    it("sends the address that the account has at the send, and its state, when they change between two tries", async () => {
+      reply = () => new Response(null, { status: 503 })
+      const { user } = await dueRow()
+      await addOrganization("Proven Ltd", { [user.id]: "member" })
+      const now = new Date()
+      await sendDueCrmRows(target, now)
+      const email = `changed-${suffix}@${emailDomain}`
+      await getSystemDb()
+        .update(users)
+        .set({ email, emailVerified: false })
+        .where(eq(users.id, user.id))
+      reply = () => new Response(null, { status: 202 })
+      const later = new Date(now.getTime() + 3_600_000)
+      await sendDueCrmRows(target, later)
+
+      const sent = {
+        source: "app-signup",
+        occurredAt: await signedUpAt(user.id),
+        externalId: user.id,
+      }
+      const proven = { name: personName, company: "Proven Ltd" }
+      expect(contactsOf(user.id)).toEqual([
+        { ...sent, ...proven, email: user.email, emailVerified: true },
+        { ...sent, email, emailVerified: false },
+      ])
+    })
+  })
+
+  describe("a change after the send", () => {
+    /** A user whose contact the CRM accepted, in an organization. */
+    async function delivered(emailVerified: boolean) {
+      const { user } = await dueRow({}, emailVerified)
+      await addOrganization("Changed Ltd", { [user.id]: "member" })
+      await sendDueCrmRows(target, new Date())
+      return user
+    }
+    const verifiedContact = async (userId: string, email: string) => ({
+      source: "app-signup",
+      email,
+      name: personName,
+      occurredAt: await signedUpAt(userId),
+      externalId: userId,
+      emailVerified: true,
+      company: "Changed Ltd",
+    })
+
+    it("sends the account again in full when the user verifies through the link", async () => {
+      const user = await delivered(false)
+      const token = await createEmailVerificationToken(authSecret, user.email)
+      const response = await authIn().handler(
+        new Request(`${base}/.auth/api/v1/auth/verify-email?token=${token}`),
+      )
+      expect(response.status).toBe(200)
+      await sendDueCrmRows(target, new Date())
+
+      expect(contactsOf(user.id).slice(1)).toEqual([
+        await verifiedContact(user.id, user.email),
+      ])
+      // The outbox keeps no copy of the email or the name after that.
+      const rows = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(eq(crmIntakeOutbox.userId, user.id))
+      expect(rows.map((r) => [r.source, r.sentAt === null, r.payload])).toEqual(
+        [["app-signup", false, { emailVerified: true }]],
       )
       expectNoUserData()
+      // The same state sends nothing more.
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id)).toHaveLength(2)
+    })
+
+    it("sends the account again in full when a password reset verifies it", async () => {
+      const user = await delivered(false)
+      const token = `crm-reset-${suffix}-${userCount}`
+      await getSystemDb()
+        .insert(verifications)
+        .values({
+          id: `ver_crm_${suffix}_${userCount}`,
+          identifier: `reset-password:${token}`,
+          value: user.id,
+          expiresAt: new Date(Date.now() + 3_600_000),
+        })
+      const response = await authIn().handler(
+        new Request(`${base}/.auth/api/v1/auth/reset-password`, {
+          method: "POST",
+          headers: { origin: base, "content-type": "application/json" },
+          body: JSON.stringify({ newPassword: "crm-intake-password-2", token }),
+        }),
+      )
+      expect(response.status).toBe(200)
+      await sendDueCrmRows(target, new Date())
+
+      expect(contactsOf(user.id).slice(1)).toEqual([
+        await verifiedContact(user.id, user.email),
+      ])
+    })
+
+    it("sends the account as not verified, with no name, when the verification is taken back", async () => {
+      const user = await delivered(true)
+      await updateThroughAuth(user.id, { emailVerified: false })
+      await sendDueCrmRows(target, new Date())
+
+      expect(contactsOf(user.id).slice(1)).toEqual([
+        {
+          source: "app-signup",
+          email: user.email,
+          occurredAt: await signedUpAt(user.id),
+          externalId: user.id,
+          emailVerified: false,
+        },
+      ])
+    })
+
+    it("finds a change that no code queued: a direct write of the state", async () => {
+      const user = await delivered(true)
+      await getSystemDb()
+        .update(users)
+        .set({ emailVerified: false })
+        .where(eq(users.id, user.id))
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id).map((c) => c.emailVerified)).toEqual([
+        true,
+        false,
+      ])
+    })
+
+    it("sends a change that comes while the send of an earlier change runs", async () => {
+      const user = await delivered(true)
+      await updateThroughAuth(user.id, { emailVerified: false })
+      reply = async () => {
+        // The verification commits before this send of the earlier state ends.
+        if (contactsOf(user.id).length === 2)
+          await updateThroughAuth(user.id, { emailVerified: true })
+        return new Response(null, { status: 202 })
+      }
+      await sendDueCrmRows(target, new Date())
+      await sendDueCrmRows(target, new Date())
+
+      expect(contactsOf(user.id).map((c) => c.emailVerified)).toEqual([
+        true,
+        false,
+        true,
+      ])
+    })
+
+    /**
+     * A worker sends the older state slowly and outlives its claim; the user
+     * verifies; a second worker takes the row. Returns the bodies in the
+     * order that they landed, and the slow pass, which ends after `release`.
+     */
+    async function slowSendOfOlderState(answer: () => Response) {
+      const user = await delivered(true)
+      await updateThroughAuth(user.id, { emailVerified: false })
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const landed: unknown[] = []
+      server.use(
+        http.post(intakeUrl, async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>
+          posted.push({ url: request.url, headers: request.headers, body })
+          if (body.externalId !== user.id)
+            return new Response(null, { status: 202 })
+          if (body.emailVerified === false) {
+            await held
+            landed.push(body.emailVerified)
+            return answer()
+          }
+          landed.push(body.emailVerified)
+          return new Response(null, { status: 202 })
+        }),
+      )
+      const start = new Date()
+      const first = sendDueCrmRows(target, start)
+      await vi.waitFor(() => expect(contactsOf(user.id)).toHaveLength(2))
+      await updateThroughAuth(user.id, { emailVerified: true })
+      // After the claim of 2 minutes, a second worker takes the row. The
+      // older send can still land after a newer one: it sends nothing.
+      await sendDueCrmRows(target, new Date(start.getTime() + 3 * 60_000))
+      expect(contactsOf(user.id)).toHaveLength(2)
+      expect((await signupRow(user.id))?.lastStatus).toMatch(/^overlap:/)
+      return { user, landed, release, first }
+    }
+
+    it.each([
+      ["an acceptance", 202],
+      ["a refusal", 400],
+      ["an error of the intake", 503],
+    ])(
+      "ends the hold when the slow worker gets %s, and then sends the newest state",
+      async (_, code) => {
+        const { user, landed, release, first } = await slowSendOfOlderState(
+          () => new Response(null, { status: code }),
+        )
+        release()
+        await first
+        // The late outcome is the row's outcome: its send has ended.
+        expect((await signupRow(user.id))?.lastStatus).toBe(String(code))
+        expect(landed).toEqual([false])
+        await sendDueCrmRows(target, new Date(Date.now() + 3_600_000))
+        expect(landed).toEqual([false, true])
+        expect(await signupRow(user.id)).toMatchObject({
+          lastStatus: "202",
+          payload: { emailVerified: true },
+        })
+        expect((await signupRow(user.id))?.sentAt).not.toBeNull()
+      },
+    )
+
+    it("keeps the contact held for an operator when the slow worker gets no answer, and sends it when the operator makes it due", async () => {
+      events.length = 0
+      const { user, landed, release, first } = await slowSendOfOlderState(() =>
+        HttpResponse.error(),
+      )
+      release()
+      await first
+      const { id } = (await signupRow(user.id)) ?? {}
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          message: STALE_ALERT_MESSAGE,
+          // The held row counts in `stale` with few tries.
+          stale: 1,
+          held: 1,
+        }),
+      )
+      await sendDueCrmRows(target, new Date(Date.now() + 86_400_000))
+      expect(landed).toEqual([false])
+      // The recovery of `STALE_ALERT_MESSAGE`: it changes only the exact hold
+      // that the operator checked.
+      const seen = (await signupRow(user.id))?.lastStatus ?? ""
+      expect(seen).toMatch(/^overlap:\d+:\d+$/)
+      const recover = (status: string) =>
+        getSystemDb().execute(
+          sql`update crm_intake_outbox set next_attempt_at = now() where id = ${id} and last_status = ${status}`,
+        )
+      expect((await recover(`${seen}0`)).rowCount).toBe(0)
+      expect((await recover(seen)).rowCount).toBe(1)
+      await sendDueCrmRows(target, new Date(Date.now() + 86_400_000))
+      expect(landed).toEqual([false, true])
+      expect((await signupRow(user.id))?.sentAt).not.toBeNull()
+    })
+
+    /** The error of a fetch that failed with `cause`, as Node's fetch gives it. */
+    function fetchFailed(cause: Error) {
+      return new TypeError("fetch failed", { cause })
+    }
+    /** A failed system call, as Node's net module gives it. */
+    function syscallError(code: string, syscall: string) {
+      return Object.assign(new Error(`${syscall} ${code}`), { code, syscall })
+    }
+
+    it.each([
+      [
+        "an intake that it could not reach",
+        { ...target, url: "http://127.0.0.1:59999/intake/v1/contacts" },
+        undefined,
+        "unreached",
+      ],
+      [
+        "a temporary failure of the name lookup",
+        target,
+        syscallError("EAI_AGAIN", "getaddrinfo"),
+        "unreached",
+      ],
+      [
+        "a timeout of the connect step",
+        target,
+        syscallError("ETIMEDOUT", "connect"),
+        "unreached",
+      ],
+      [
+        "a failed connect to each address",
+        target,
+        new AggregateError([
+          syscallError("ETIMEDOUT", "connect"),
+          syscallError("ECONNREFUSED", "connect"),
+        ]),
+        "unreached",
+      ],
+      ["a 503 of the intake", target, undefined, "503"],
+    ])(
+      "tries a contact again after %s, as no write of it can land",
+      async (_, first, cause, status) => {
+        // A real connection to a port where nothing listens.
+        if (first !== target)
+          server.use(http.post(first.url, () => passthrough()))
+        if (cause)
+          vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(
+            fetchFailed(cause),
+          )
+        reply = () => new Response(null, { status: 503 })
+        const { user } = await dueRow()
+        const now = new Date()
+        await sendDueCrmRows(first, now)
+        expect((await signupRow(user.id))?.lastStatus).toBe(status)
+        reply = () => new Response(null, { status: 202 })
+        await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
+        expect((await signupRow(user.id))?.sentAt).not.toBeNull()
+      },
+    )
+
+    it.each([
+      ["a timeout after the connect", syscallError("ETIMEDOUT", "read")],
+      [
+        "an error of one address that can follow a connect",
+        new AggregateError([
+          syscallError("ECONNREFUSED", "connect"),
+          syscallError("ECONNRESET", "read"),
+        ]),
+      ],
+    ])("holds a contact after %s", async (_, cause) => {
+      vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(fetchFailed(cause))
+      const { user } = await dueRow()
+      await sendDueCrmRows(target, new Date())
+      expect((await signupRow(user.id))?.lastStatus).toMatch(/^overlap:\d+:1$/)
+      await getSystemDb().delete(users).where(eq(users.id, user.id))
+    })
+
+    it.each([
+      ["a gateway timeout", 504, true],
+      ["a bad gateway", 502, true],
+      ["an origin that the edge could not resolve", 530, false],
+    ])(
+      "after %s, holds a contact only when the request can still land",
+      async (_, code, holds) => {
+        reply = () => new Response(null, { status: code })
+        const { user } = await dueRow()
+        await sendDueCrmRows(target, new Date())
+        const after = await signupRow(user.id)
+        if (holds) expect(after?.lastStatus).toMatch(/^overlap:\d+:1$/)
+        else expect(after?.lastStatus).toBe(String(code))
+        await getSystemDb().delete(users).where(eq(users.id, user.id))
+      },
+    )
+
+    it.each([["timeout"], ["network"], ["504"], ["sending"]])(
+      "sends a contact that the release before left with %s: the pause drained its sends",
+      async (status) => {
+        const { user } = await dueRow({ lastStatus: status, attempts: 3 })
+        await sendDueCrmRows(target, new Date())
+        // Only a claim of this release that ended without an outcome holds.
+        if (status === "sending")
+          expect((await signupRow(user.id))?.lastStatus).toMatch(/^overlap:/)
+        else expect(contactsOf(user.id)).toHaveLength(1)
+        await getSystemDb().delete(users).where(eq(users.id, user.id))
+      },
+    )
+
+    it("tries again, with no hold, when reading the contact fails before the post", async () => {
+      const { id, user } = await dueRow()
+      await addOrganization("Locked Ltd", { [user.id]: "member" })
+      // A pool of this test whose sessions wait at most 300 ms for a lock.
+      const url = new URL(process.env.DATABASE_URL ?? "")
+      url.searchParams.set("options", "-c lock_timeout=300")
+      await closeDb()
+      initDb(url.toString())
+      try {
+        await getSystemDb().transaction(async (tx) => {
+          await tx.execute(sql`lock table members in access exclusive mode`)
+          await sendDueCrmRows(target, new Date())
+        })
+      } finally {
+        await closeDb()
+        initDb(process.env.DATABASE_URL ?? "")
+      }
+      expect(contactsOf(user.id)).toEqual([])
+      const after = await row(id)
+      expect(after).toMatchObject({ lastStatus: "unsent", sentAt: null })
+      expect(after?.nextAttemptAt.getTime()).toBeLessThan(
+        new Date("9999-01-01").getTime(),
+      )
+      await sendDueCrmRows(target, new Date(Date.now() + 3_600_000))
+      expect(contactsOf(user.id)).toHaveLength(1)
+    })
+
+    it("holds a contact after a try with no answer, and its milestones wait", async () => {
+      inProduction()
+      reply = () => HttpResponse.error()
+      const { user } = await dueRow()
+      await recordUserMilestone(user.id, "mcp-connected")
+      const now = new Date()
+      await sendDueCrmRows(target, now)
+      reply = () => new Response(null, { status: 202 })
+      await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
+      expect(
+        posted.filter((p) =>
+          [p.body.externalId, p.body.appUserId].includes(user.id),
+        ),
+      ).toHaveLength(1)
+      // The hold names the claim of the send that can still land.
+      expect(await signupRow(user.id)).toMatchObject({
+        lastStatus: expect.stringMatching(/^overlap:\d+:1$/),
+        nextAttemptAt: new Date("9999-12-31T00:00:00.000Z"),
+      })
+      await getSystemDb().delete(users).where(eq(users.id, user.id))
+    })
+
+    /**
+     * Runs a pass for a verified user whose organization lookup waits for a
+     * lock, and runs `meanwhile` while it waits, after the claim.
+     */
+    async function lookupWaits(meanwhile: (userId: string) => Promise<void>) {
+      const { user } = await dueRow()
+      await addOrganization("Slow Lookup Ltd", { [user.id]: "member" })
+      const start = new Date()
+      let pass: Promise<unknown> | undefined
+      await getSystemDb().transaction(async (tx) => {
+        await tx.execute(sql`lock table members in access exclusive mode`)
+        pass = sendDueCrmRows(target, start)
+        await vi.waitFor(async () =>
+          expect((await signupRow(user.id))?.lastStatus).toBe("sending"),
+        )
+        await meanwhile(user.id)
+      })
+      await pass
+      return user
+    }
+
+    it("starts no send after its claim ended, and leaves the row due for the next claim", async () => {
+      const user = await lookupWaits(async () => {
+        vi.setSystemTime(Date.now() + 3 * 60_000)
+      })
+      // The first claim sent nothing; the pass claimed the row again.
+      expect(contactsOf(user.id)).toHaveLength(1)
+      expect(await signupRow(user.id)).toMatchObject({
+        attempts: 2,
+        lastStatus: "202",
+      })
+    })
+
+    it("ends the hold of a claim that it lost during the lookup, and sends the contact", async () => {
+      const user = await lookupWaits(async () => {
+        // A second worker takes the row after the claim, and holds it.
+        await sendDueCrmRows(target, new Date(Date.now() + 3 * 60_000))
+      })
+      expect(contactsOf(user.id)).toHaveLength(1)
+      expect((await signupRow(user.id))?.sentAt).not.toBeNull()
+    })
+
+    it("sends no name and no company when the verification is taken back during the lookup", async () => {
+      const user = await lookupWaits(async (userId) => {
+        await getSystemDb()
+          .update(users)
+          .set({ emailVerified: false })
+          .where(eq(users.id, userId))
+      })
+      expect(contactsOf(user.id)).toEqual([
+        {
+          source: "app-signup",
+          email: user.email,
+          occurredAt: await signedUpAt(user.id),
+          externalId: user.id,
+          emailVerified: false,
+        },
+      ])
+    })
+
+    it("claims no more rows after a stop, and ends the row that it sends", async () => {
+      const first = await dueRow()
+      const second = await dueRow()
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      reply = async () => {
+        await held
+        return new Response(null, { status: 202 })
+      }
+      const stop = new AbortController()
+      const pass = sendDueCrmRows(target, new Date(), stop.signal)
+      await vi.waitFor(() => expect(posted).toHaveLength(1))
+      stop.abort()
+      release()
+      await pass
+      const sentRow =
+        posted[0]?.body.externalId === first.user.id ? first : second
+      const other = sentRow === first ? second : first
+      expect((await signupRow(sentRow.user.id))?.sentAt).not.toBeNull()
+      expect(await signupRow(other.user.id)).toMatchObject({
+        attempts: 0,
+        lastStatus: null,
+      })
+    })
+
+    it("keeps a refused contact refused until the state changes again", async () => {
+      const user = await delivered(true)
+      await updateThroughAuth(user.id, { emailVerified: false })
+      reply = () => new Response(null, { status: 400 })
+      await sendDueCrmRows(target, new Date())
+      reply = () => new Response(null, { status: 202 })
+      await sendDueCrmRows(target, new Date())
+      expect(await signupRow(user.id)).toMatchObject({
+        lastStatus: "400",
+        payload: { emailVerified: false },
+      })
+      expect(contactsOf(user.id)).toHaveLength(2)
+
+      await updateThroughAuth(user.id, { emailVerified: true })
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id).map((c) => c.emailVerified)).toEqual([
+        true,
+        false,
+        true,
+      ])
+    })
+
+    it("sends a refused unverified sign-up again when the user verifies, and its milestones only after the intake accepts it", async () => {
+      inProduction()
+      reply = () => new Response(null, { status: 400 })
+      const { user } = await dueRow({}, false)
+      await recordUserMilestone(user.id, "mcp-connected")
+      await sendDueCrmRows(target, new Date())
+      reply = () => new Response(null, { status: 202 })
+      await sendDueCrmRows(target, new Date())
+      const sentFor = () =>
+        posted
+          .filter((p) =>
+            [p.body.externalId, p.body.appUserId].includes(user.id),
+          )
+          .map((p) => [p.url, p.body.emailVerified])
+      expect(sentFor()).toEqual([[intakeUrl, false]])
+
+      // While the contact goes again, its milestones wait for it.
+      reply = () => new Response(null, { status: 503 })
+      await updateThroughAuth(user.id, { emailVerified: true })
+      await sendDueCrmRows(target, new Date())
+      expect(sentFor()).toEqual([
+        [intakeUrl, false],
+        [intakeUrl, true],
+      ])
+      reply = () => new Response(null, { status: 202 })
+      await sendDueCrmRows(target, new Date(Date.now() + 3_600_000))
+      expect(sentFor()).toEqual([
+        [intakeUrl, false],
+        [intakeUrl, true],
+        [intakeUrl, true],
+        [eventsUrl, undefined],
+      ])
+    })
+
+    it("reopens a changed contact once: a second worker that looks for changes during the send leaves it alone", async () => {
+      const user = await delivered(true)
+      await updateThroughAuth(user.id, { emailVerified: false })
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      reply = async () => {
+        await held
+        return new Response(null, { status: 202 })
+      }
+      const first = sendDueCrmRows(target, new Date())
+      await vi.waitFor(() => expect(contactsOf(user.id)).toHaveLength(2))
+      reply = () => new Response(null, { status: 202 })
+      await sendDueCrmRows(target, new Date())
+      release()
+      await first
+      expect(contactsOf(user.id).map((c) => c.emailVerified)).toEqual([
+        true,
+        false,
+      ])
+      expect((await signupRow(user.id))?.sentAt).not.toBeNull()
+    })
+
+    it("holds a contact whose last claim ended without an outcome, and sends a waitlist contact in that case", async () => {
+      events.length = 0
+      const user = await delivered(true)
+      const email = `left-${suffix}@${emailDomain}`
+      await recordWaitlistForCrm(email)
+      // A worker that stopped during its send leaves the rows so.
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({
+          sentAt: null,
+          lastStatus: "sending",
+          nextAttemptAt: new Date(Date.now() - 1000),
+        })
+        .where(
+          or(
+            eq(crmIntakeOutbox.userId, user.id),
+            sql`${crmIntakeOutbox.payload} ->> 'email' = ${email}`,
+          ),
+        )
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id)).toHaveLength(1)
+      const holding = await signupRow(user.id)
+      expect(holding).toMatchObject({
+        sentAt: null,
+        lastStatus: expect.stringMatching(/^overlap:/),
+      })
+      expect(posted.filter((p) => p.body.email === email)).toHaveLength(1)
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          message: STALE_ALERT_MESSAGE,
+          stale: 1,
+          held: 1,
+        }),
+      )
+      await getSystemDb().delete(users).where(eq(users.id, user.id))
+    })
+
+    it("claims each row with the time of its own claim, also in a pass longer than the claim", async () => {
+      const first = await dueRow()
+      const second = await dueRow()
+      const ours = [first.user.id, second.user.id]
+      const leaseLeft: number[] = []
+      reply = async () => {
+        const userId = posted.at(-1)?.body.externalId
+        if (typeof userId === "string" && ours.includes(userId))
+          leaseLeft.push(
+            ((await signupRow(userId))?.nextAttemptAt.getTime() ?? 0) -
+              Date.now(),
+          )
+        // Each send takes 3 minutes: longer than a claim.
+        vi.setSystemTime(Date.now() + 3 * 60_000)
+        return new Response(null, { status: 202 })
+      }
+      await sendDueCrmRows(target, new Date())
+      // At each send, its claim has the time left that a claim has.
+      expect(leaseLeft).toHaveLength(2)
+      for (const left of leaseLeft) expect(left).toBe(2 * 60_000)
+    })
+
+    it("does not send again a refusal of an earlier release, also when the state changes", async () => {
+      const { id, user } = await dueRow()
+      // An earlier release kept the body of the contact that it refused.
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({
+          failedAt: new Date(),
+          lastStatus: "400",
+          payload: {
+            email: user.email,
+            occurredAt: "2026-11-25T10:00:00.000Z",
+          },
+        })
+        .where(eq(crmIntakeOutbox.id, id))
+      await updateThroughAuth(user.id, { emailVerified: false })
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id)).toEqual([])
+    })
+
+    it("sends a waiting sign-up row of the release before from the account, and keeps only its email state", async () => {
+      const { id, user } = await dueRow()
+      await addOrganization("Current Ltd", { [user.id]: "member" })
+      // The release before kept the whole contact until the send, and its
+      // first try added the company of that time.
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({
+          payload: {
+            email: `old-${suffix}@${emailDomain}`,
+            name: "Old Name",
+            occurredAt: "2026-11-25T10:00:00.000Z",
+            externalId: user.id,
+            company: "Old Ltd",
+          },
+        })
+        .where(eq(crmIntakeOutbox.id, id))
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id)).toEqual([
+        {
+          source: "app-signup",
+          email: user.email,
+          name: personName,
+          occurredAt: await signedUpAt(user.id),
+          externalId: user.id,
+          emailVerified: true,
+          company: "Current Ltd",
+        },
+      ])
+      expect((await row(id))?.payload).toEqual({ emailVerified: true })
+    })
+
+    it("does not send again a contact of an earlier release, unless the user is not verified now", async () => {
+      const { id, user } = await dueRow()
+      // An earlier release sent only verified contacts, and kept nothing.
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({ sentAt: new Date(), payload: null })
+        .where(eq(crmIntakeOutbox.id, id))
+      await updateThroughAuth(user.id, { name: "A New Name" })
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id)).toEqual([])
+
+      await updateThroughAuth(user.id, { emailVerified: false })
+      await sendDueCrmRows(target, new Date())
+      expect(contactsOf(user.id).map((c) => c.emailVerified)).toEqual([false])
+    })
+
+    it("keeps the tries of an unsent contact when the state changes again, so that the stale alert sees a row that keeps failing", async () => {
+      events.length = 0
+      const user = await delivered(true)
+      reply = () => new Response(null, { status: 503 })
+      await updateThroughAuth(user.id, { emailVerified: false })
+      await sendDueCrmRows(target, new Date())
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({ attempts: 29, nextAttemptAt: new Date() })
+        .where(eq(crmIntakeOutbox.userId, user.id))
+      await updateThroughAuth(user.id, { emailVerified: true })
+      await sendDueCrmRows(target, new Date())
+      expect((await signupRow(user.id))?.attempts).toBe(30)
+      expect(events.filter((e) => e.message === STALE_ALERT_MESSAGE)).toEqual([
+        expect.objectContaining({ level: "error" }),
+      ])
+      await getSystemDb().delete(users).where(eq(users.id, user.id))
     })
   })
 
@@ -588,25 +1451,9 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(await milestones(org.member.id)).toEqual({})
 
       // A second organization of the same owner adds no second row.
-      const second = `org_crm_${suffix}_second`
-      orgIds.push(second)
-      await getSystemDb()
-        .insert(organizations)
-        .values({
-          id: second,
-          name: "Second Org",
-          slug: `crm-${suffix}-second`,
-          createdAt: new Date(),
-        })
-      await getSystemDb()
-        .insert(members)
-        .values({
-          id: `mbr_crm_${suffix}_second`,
-          organizationId: second,
-          userId: org.owner.id,
-          role: "owner",
-          createdAt: new Date(),
-        })
+      const second = await addOrganization("Second Org", {
+        [org.owner.id]: "owner",
+      })
       await recordOrgMilestone(second, "workspace-ingested")
       const rows = await getSystemDb()
         .select()
@@ -813,10 +1660,7 @@ describe("CRM intake outbox (Postgres)", () => {
             eq(crmIntakeOutbox.source, "app-signup"),
           ),
         )
-      expect(signup?.payload).toMatchObject({
-        email: org.owner.email,
-        externalId: org.owner.id,
-      })
+      expect(signup).toMatchObject({ sentAt: null, payload: null })
       const found = await milestones(org.owner.id)
       expect(
         Object.fromEntries(

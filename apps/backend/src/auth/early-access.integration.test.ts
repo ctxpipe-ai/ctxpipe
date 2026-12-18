@@ -225,7 +225,10 @@ async function userByEmail(email: string) {
 
 async function outboxRows(email: string) {
   const rows = await getSystemDb().select().from(crmIntakeOutbox)
-  return rows.filter((row) => row.payload?.email === email)
+  return rows.filter(
+    (row) =>
+      row.payload && "email" in row.payload && row.payload.email === email,
+  )
 }
 
 async function expectRefused(response: Response, email: string) {
@@ -341,7 +344,7 @@ describe("the early-access gate (Postgres)", () => {
   })
 
   describe("an email sign-up", () => {
-    it("with a valid invite makes the account, uses the invite, and its sign-up row names the invite", async () => {
+    it("with a valid invite makes the account, uses the invite, and records its sign-up row", async () => {
       const { id, token } = inviteToken()
       const email = newEmail("invited")
       const response = await signUpEmail(email, inviteCookie(token))
@@ -353,12 +356,13 @@ describe("the early-access gate (Postgres)", () => {
         .from(earlyAccessInviteRedemptions)
         .where(eq(earlyAccessInviteRedemptions.inviteId, id))
       expect(redemption?.userId).toBe(user?.id)
-      const [row] = await outboxRows(email)
-      expect(row).toMatchObject({
-        source: "app-signup",
-        userId: user?.id,
-        payload: { email, externalId: user?.id, inviteId: id },
-      })
+      // The row keeps no contact: the send reads the account and its invite
+      // (`domain/crm-intake.ts`).
+      const [row] = await getSystemDb()
+        .select()
+        .from(crmIntakeOutbox)
+        .where(eq(crmIntakeOutbox.userId, user?.id ?? ""))
+      expect(row).toMatchObject({ source: "app-signup", payload: null })
     })
 
     it("refuses a second account with the same invite, also with another email", async () => {

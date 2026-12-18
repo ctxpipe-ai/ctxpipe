@@ -109,7 +109,7 @@ wakeParents()
 armTipChecks()
 // Send the sign-ups of the CRM outbox each minute (CTX-1630). Only hosted
 // production has the setting; elsewhere this starts nothing.
-startCrmIntakeSender()
+const stopCrmIntakeSender = startCrmIntakeSender()
 // The model cost of each organization, once a minute (CTX-2153).
 setInterval(() => void writeModelCosts(), 60_000).unref()
 // Name the running step in the logs when memory nears its limit (CTX-1615).
@@ -122,8 +122,8 @@ setInterval(() => {
 
 /**
  * On SIGTERM or SIGINT, mark the guarded step attempts of this process
- * `failed`, so the crash-loop guard does not count the stop as a crash, then
- * flush the logs and traces and stop at once. From the mark on, a guarded
+ * `failed`, so the crash-loop guard does not count the stop as a crash, and
+ * let the CRM send in progress end, then flush the logs and traces and stop. From the mark on, a guarded
  * step does not end, and a guarded step that starts marks itself `failed`
  * and does not run; the next worker runs these steps again. The process does
  * not wait for the other active runs: a new step could start in that time.
@@ -132,12 +132,17 @@ let shuttingDown = false
 async function stopWorker() {
   if (shuttingDown) return
   shuttingDown = true
-  await stopGuardedStepAttempts().catch((error: unknown) => {
-    log.error({
-      step: "openworkflow.step-attempts-stopped",
-      message: `Marking the step attempts of the stopped worker failed: ${String(error)}`,
-    })
-  })
+  await Promise.all([
+    stopGuardedStepAttempts().catch((error: unknown) => {
+      log.error({
+        step: "openworkflow.step-attempts-stopped",
+        message: `Marking the step attempts of the stopped worker failed: ${String(error)}`,
+      })
+    }),
+    // The CRM send in progress ends with its outcome: the post stops after
+    // 10 seconds, before the supervisor's kill.
+    stopCrmIntakeSender?.(),
+  ])
   await Promise.all([
     writeModelCosts().then(flushEvlog),
     flushEvlog(),

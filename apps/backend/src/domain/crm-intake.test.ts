@@ -34,7 +34,7 @@ describe("CRM intake setting", () => {
   ])("neither records nor sends on %s, even with the variables", (_, env) => {
     const leaked = { ...production, ...env }
     expect(crmIntakeRecords(leaked)).toBe(false)
-    expect(startCrmIntakeSender(leaked)).toBe(false)
+    expect(startCrmIntakeSender(leaked)).toBeUndefined()
   })
 
   it("does not send without the Access service token", () => {
@@ -43,7 +43,7 @@ describe("CRM intake setting", () => {
         ...production,
         CRM_INTAKE_ACCESS_CLIENT_SECRET: "",
       }),
-    ).toBe(false)
+    ).toBeUndefined()
   })
 
   it("refuses an intake URL that is not https", () => {

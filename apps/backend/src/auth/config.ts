@@ -39,6 +39,10 @@ import {
   refuseSessionOfBannedUser,
 } from "./ban.js"
 import {
+  refuseDashAdapterAddressChange,
+  refuseDashAddressChange,
+} from "./dash-address.js"
+import {
   earlyAccessKeys,
   earlyAccessUserCreateBefore,
   guardEmailSignUp,
@@ -186,6 +190,9 @@ export function createBetterAuth() {
   // The early-access gate of hosted production (src/auth/early-access.ts).
   const inviteKeys = earlyAccessKeys(env)
   const gateNewUser = inviteKeys && earlyAccessUserCreateBefore(inviteKeys)
+  // Only hosted production records each user for the CRM
+  // (src/domain/crm-intake.ts).
+  const recordsForCrm = crmIntakeRecords(process.env)
   // Only a hosted deployment sets its name. Self-host has no limit.
   const limitInvitationEmails = Boolean(
     process.env.DEPLOYMENT_ENVIRONMENT?.trim(),
@@ -211,6 +218,7 @@ export function createBetterAuth() {
       before: createAuthMiddleware(async (ctx) => {
         guardApiKeySession(ctx)
         await limitApiKeyHeader(ctx)
+        refuseDashAdapterAddressChange(ctx)
         // Before Better Auth looks for the account, so that the answer is the
         // same for an address that has one.
         if (ctx.path === "/sign-up/email")
@@ -278,10 +286,13 @@ export function createBetterAuth() {
             const gated = await gateNewUser?.(user, context)
             return { data: { ...gated?.data, name } }
           },
-          after: crmIntakeRecords(process.env) ? recordSignupForCrm : undefined,
+          after: recordsForCrm ? recordSignupForCrm : undefined,
         },
         update: {
-          before: async (user) => assertNameLength("user", user.name),
+          before: async (user, context) => {
+            assertNameLength("user", user.name)
+            await refuseDashAddressChange(user, context)
+          },
         },
       },
     },
