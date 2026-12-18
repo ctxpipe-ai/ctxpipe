@@ -38,7 +38,10 @@ import {
   refuseBannedOAuthSubjects,
   refuseSessionOfBannedUser,
 } from "./ban.js"
-import { refuseDashAddressChange } from "./dash-address.js"
+import {
+  refuseDashAdapterAddressChange,
+  refuseDashAddressChange,
+} from "./dash-address.js"
 import {
   earlyAccessKeys,
   earlyAccessUserCreateBefore,
@@ -215,6 +218,7 @@ export function createBetterAuth() {
       before: createAuthMiddleware(async (ctx) => {
         guardApiKeySession(ctx)
         await limitApiKeyHeader(ctx)
+        refuseDashAdapterAddressChange(ctx)
         // Before Better Auth looks for the account, so that the answer is the
         // same for an address that has one.
         if (ctx.path === "/sign-up/email")
@@ -287,7 +291,7 @@ export function createBetterAuth() {
         update: {
           before: async (user, context) => {
             assertNameLength("user", user.name)
-            if (recordsForCrm) await refuseDashAddressChange(user, context)
+            await refuseDashAddressChange(user, context)
           },
         },
       },

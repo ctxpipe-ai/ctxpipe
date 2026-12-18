@@ -32,6 +32,7 @@ import { connections } from "../db/schema/connections.js"
 import {
   CRM_MILESTONES,
   type CrmIntakePayload,
+  type CrmIntakeSnapshot,
   type CrmIntakeSource,
   type CrmMilestone,
   crmIntakeOutbox,
@@ -57,7 +58,7 @@ import { log } from "../observability/logger.js"
  * goes, with the state of its email (CTX-2187): one that is not verified goes
  * without its name and company. When the user's email state changes after
  * that, by any path, the worker sends the account again
- * (`queueChangedContacts`). Only hosted
+ * (`reopenChangedContacts`). Only hosted
  * production records and sends: a preview runs on a copy of the production
  * data, so a preview must never post, even when it has the variables.
  */
@@ -65,6 +66,17 @@ import { log } from "../observability/logger.js"
 type Env = Record<string, string | undefined>
 
 type CrmIntakeTarget = { url: string; clientId: string; clientSecret: string }
+
+/** The body fields of a user's contact, which the send builds from the account. */
+type UserContact = {
+  email: string
+  occurredAt: string
+  externalId: string
+  inviteId?: string
+  emailVerified: boolean
+  name?: string
+  company?: string
+}
 
 /** The minutes from the sign-up to the first send, so that the onboarding usually has made the organization. */
 const FIRST_SEND_DELAY_MS = 5 * 60_000
@@ -106,110 +118,44 @@ function crmIntakeTarget(env: Env): CrmIntakeTarget | undefined {
     : undefined
 }
 
-type AuthUser = { id: string; email: string; name: string; createdAt: Date }
-
-/** The contact of a user as the outbox keeps it until the send, with the CRM invite that made the account. */
-async function contactPayload(user: AuthUser): Promise<CrmIntakePayload> {
-  const name = shortName(user.name)
-  const [redemption] = await getSystemDb()
-    .select({ inviteId: earlyAccessInviteRedemptions.inviteId })
-    .from(earlyAccessInviteRedemptions)
-    .where(eq(earlyAccessInviteRedemptions.userId, user.id))
-  return {
-    email: user.email,
-    ...(name ? { name } : {}),
-    occurredAt: new Date(user.createdAt).toISOString(),
-    externalId: user.id,
-    ...(redemption ? { inviteId: redemption.inviteId } : {}),
-  }
-}
-
 /**
- * Makes the user's one `app-signup-change` row due at the time of the pass,
- * with the user's data,
- * also when it was sent or refused. Its tries stay while it is not sent, so
- * the stale alert still sees a row that keeps failing.
+ * Reopens the sign-up row of each user whose email state is not the state
+ * that the row's last answered send held (CTX-2187), so that the contact goes
+ * again: a verification by any path (the link, a social link, the password
+ * reset, an operator), or one taken back, also by a direct write to the
+ * database. A row keeps, after its send or refusal, only the `emailVerified`
+ * that it sent. A change of the address alone does not reopen the row: the
+ * app has no path that writes an address (Better Auth's `changeEmail` is off,
+ * and on hosted production the dashboard refuses it, `auth/dash-address.ts`),
+ * only a direct write to the database. Each send reads the address again. A row of an earlier
+ * release keeps nothing: that release sent only verified contacts, so it
+ * counts as verified, and only a user who is not verified now goes again. A
+ * refused row goes again only when the state changes. One UPDATE checks and
+ * reopens, so of two workers only one reopens a row, and an unsent row (one
+ * that waits or is in a send) is never touched. The user's milestones wait
+ * until the intake accepts the row again. It reads only the app's tables.
  */
-async function queueContactChange(
-  user: AuthUser,
-  nextAttemptAt: Date,
-): Promise<void> {
+async function reopenChangedContacts(now: Date): Promise<void> {
   const t = crmIntakeOutbox
-  const payload = await contactPayload(user)
   await getSystemDb()
-    .insert(t)
-    .values({
-      id: generateObjectId("crmo"),
-      source: "app-signup-change",
-      userId: user.id,
-      occurredAt: new Date(user.createdAt),
-      payload,
-      nextAttemptAt,
-    })
-    .onConflictDoUpdate({
-      target: [t.userId, t.source],
-      set: {
-        payload,
-        nextAttemptAt,
-        attempts: sql`case when ${t.sentAt} is null and ${t.failedAt} is null then ${t.attempts} else 0 end`,
-        sentAt: null,
-        failedAt: null,
-        lastStatus: null,
-      },
-    })
-}
-
-/**
- * Finds each user whose email state is not the one of the last contact that
- * the intake accepted or refused, and queues the user's contact again
- * (CTX-2187). This catches each way to verify or to take a verification back
- * (the link, a social link, the password reset, an operator), with no hook,
- * and a write whose own record failed. A contact keeps, after its send or
- * refusal, only the `emailVerified` that it sent. The address does not change
- * on hosted ctxpipe (`auth/dash-address.ts`), and each send reads it again. A
- * contact of an earlier release keeps nothing: that release sent only
- * verified contacts, so it counts as verified. A user whose sign-up is not
- * sent waits: that send reads the newest state. It runs on each pass of the
- * worker, reads only the app's tables, and adds a row only for a user whose
- * state differs.
- */
-async function queueChangedContacts(now: Date): Promise<void> {
-  const t = crmIntakeOutbox
-  const signup = alias(t, "signup")
-  const change = alias(t, "change")
-  // The email state of the newest contact that the intake answered for good.
-  const sent = sql`coalesce((case when ${change.id} is null then ${signup.payload} else ${change.payload} end ->> 'emailVerified')::boolean, true)`
-  const changed = await getSystemDb()
-    .select({
-      id: users.id,
-      email: users.email,
-      name: users.name,
-      createdAt: users.createdAt,
+    .update(t)
+    .set({
+      sentAt: null,
+      failedAt: null,
+      attempts: 0,
+      lastStatus: null,
+      payload: null,
+      nextAttemptAt: now,
     })
     .from(users)
-    .innerJoin(
-      signup,
-      and(
-        eq(signup.userId, users.id),
-        eq(signup.source, "app-signup"),
-        isNotNull(signup.sentAt),
-      ),
-    )
-    .leftJoin(
-      change,
-      and(eq(change.userId, users.id), eq(change.source, "app-signup-change")),
-    )
     .where(
       and(
-        or(
-          isNull(change.id),
-          isNotNull(change.sentAt),
-          isNotNull(change.failedAt),
-        ),
-        sql`${users.emailVerified} is distinct from ${sent}`,
+        eq(t.userId, users.id),
+        eq(t.source, "app-signup"),
+        or(isNotNull(t.sentAt), isNotNull(t.failedAt)),
+        sql`${users.emailVerified} is distinct from coalesce((${t.payload} ->> 'emailVerified')::boolean, true)`,
       ),
     )
-  for (const user of changed) await queueContactChange(user, now)
 }
 
 /**
@@ -217,10 +163,13 @@ async function queueChangedContacts(now: Date): Promise<void> {
  * database work of the sign-up, in the same request. The Drizzle adapter here
  * has no transactions, so the row cannot be in the transaction of the user.
  * A failure does not fail the sign-up: the log names the SQLSTATE only, never
- * the user, and the sign-up does not get to the CRM. The row names the CRM
- * invite that made the account, when one did.
+ * the user, and the sign-up does not get to the CRM. The row keeps no
+ * address and no name: the send reads them from the account.
  */
-export async function recordSignupForCrm(user: AuthUser): Promise<void> {
+export async function recordSignupForCrm(user: {
+  id: string
+  createdAt: Date
+}): Promise<void> {
   try {
     await getSystemDb()
       .insert(crmIntakeOutbox)
@@ -228,7 +177,6 @@ export async function recordSignupForCrm(user: AuthUser): Promise<void> {
         id: generateObjectId("crmo"),
         userId: user.id,
         occurredAt: new Date(user.createdAt),
-        payload: await contactPayload(user),
         nextAttemptAt: new Date(Date.now() + FIRST_SEND_DELAY_MS),
       })
       .onConflictDoNothing()
@@ -417,12 +365,7 @@ export async function backfillCrmIntake(): Promise<{
 }> {
   const db = getSystemDb()
   const usersWithoutSignup = await db
-    .select({
-      id: users.id,
-      email: users.email,
-      name: users.name,
-      createdAt: users.createdAt,
-    })
+    .select({ id: users.id, createdAt: users.createdAt })
     .from(users)
     .where(noRow(users.id, "app-signup"))
   for (const user of usersWithoutSignup) await recordSignupForCrm(user)
@@ -522,8 +465,9 @@ export function retryDelayMs(attempts: number): number {
 /**
  * The contacts and the milestones to send: not sent, not refused, and one of
  * these: a waitlist row; the sign-up row of a user, with a verified email or
- * not; the change row or a milestone row of a user whose sign-up row was sent.
- * The intake knows a user only after the sign-up, so they wait for it.
+ * not; a milestone row of a user whose sign-up row was sent. The intake knows
+ * a user only after the sign-up, so a milestone waits for it, also while a
+ * changed contact goes again (`reopenChangedContacts`).
  */
 function pending() {
   const t = crmIntakeOutbox
@@ -534,7 +478,7 @@ function pending() {
     or(
       inArray(t.source, ["app-waitlist", "app-signup"]),
       and(
-        inArray(t.source, [...CRM_MILESTONES, "app-signup-change"]),
+        inArray(t.source, CRM_MILESTONES),
         exists(
           getSystemDb()
             .select({ id: signup.id })
@@ -552,7 +496,13 @@ function pending() {
   )
 }
 
-/** A due row that no other worker sends now, with its `attempts` counted. */
+/**
+ * A due row that no other worker sends now, with its `attempts` counted. The
+ * claim writes `sending` into `last_status`, and each outcome replaces it.
+ * `overlaps` is true when the last claim left `sending`: that worker ended
+ * without an outcome, or outlived its claim and still runs, so its send can
+ * still land.
+ */
 async function claimDueRow(now: Date) {
   const t = crmIntakeOutbox
   const due = getSystemDb()
@@ -567,6 +517,7 @@ async function claimDueRow(now: Date) {
     .set({
       attempts: sql`${t.attempts} + 1`,
       nextAttemptAt: new Date(now.getTime() + CLAIM_LEASE_MS),
+      lastStatus: "sending",
     })
     // A scalar subquery runs once (see `workspace-sandboxes.ts`).
     .where(eq(t.id, sql`(${due})`))
@@ -578,6 +529,8 @@ async function claimDueRow(now: Date) {
       occurredAt: t.occurredAt,
       attempts: t.attempts,
       lease: t.nextAttemptAt,
+      // A subquery of RETURNING sees the row as it was before this UPDATE.
+      overlaps: sql<boolean>`coalesce((select before.last_status = 'sending' from crm_intake_outbox as before where before.id = crm_intake_outbox.id), false)`,
     })
   return row
 }
@@ -595,40 +548,61 @@ async function organizationName(userId: string): Promise<string | undefined> {
 }
 
 /**
- * The contact of a user, with the address that the account has now and its
- * state. Each try reads both, so `emailVerified` is always the state of the
- * address beside it, also after an operator changed the address or took the
- * verification back. Nobody has proven who typed the name and the company of
- * an account that is not verified, so they stay out (CTX-2161). The first try
- * as verified adds the organization and keeps it in the row, so that each
- * later try names the same company and the intake stays idempotent. A row can
- * thus hold a company when its user is no longer verified. Undefined when the
- * user was deleted after the claim, or when the claim was lost during the
- * lookup of the organization.
+ * The contact of a user, built from the account at each try: the address and
+ * its state, the sign-up time, and the CRM invite that made the account.
+ * Nobody has proven who typed the name and the company of an account that is
+ * not verified, so they stay out (CTX-2161). The first try as verified adds
+ * the organization and keeps it in the row (`{emailVerified: true, company}`),
+ * so that each later try names the same company and the intake stays
+ * idempotent. Undefined when the user was deleted after the claim, or when
+ * the claim was lost during the lookup of the organization.
  */
 async function userContact(
   claimed: SQL | undefined,
   userId: string,
-  payload: CrmIntakePayload,
-): Promise<CrmIntakePayload | undefined> {
+  kept: CrmIntakeSnapshot | null,
+): Promise<UserContact | undefined> {
   const [user] = await getSystemDb()
-    .select({ email: users.email, emailVerified: users.emailVerified })
+    .select({
+      email: users.email,
+      emailVerified: users.emailVerified,
+      name: users.name,
+      createdAt: users.createdAt,
+      inviteId: earlyAccessInviteRedemptions.inviteId,
+    })
     .from(users)
+    .leftJoin(
+      earlyAccessInviteRedemptions,
+      eq(earlyAccessInviteRedemptions.userId, users.id),
+    )
     .where(eq(users.id, userId))
   if (!user) return undefined
-  if (!user.emailVerified)
-    return { ...payload, ...user, name: undefined, company: undefined }
-  if (payload.emailVerified) return { ...payload, ...user }
-  const company = await organizationName(userId)
-  const contact = { ...payload, ...(company ? { company } : {}), ...user }
-  const [kept] = await getSystemDb()
-    .update(crmIntakeOutbox)
-    .set({ payload: contact })
-    .where(claimed)
-    .returning({ id: crmIntakeOutbox.id })
-  // The user was deleted, with the row, or a slower worker lost its claim
-  // during the lookup: another worker sends the row.
-  return kept ? contact : undefined
+  const contact: UserContact = {
+    email: user.email,
+    occurredAt: user.createdAt.toISOString(),
+    externalId: userId,
+    ...(user.inviteId ? { inviteId: user.inviteId } : {}),
+    emailVerified: user.emailVerified,
+  }
+  if (!user.emailVerified) return contact
+  const name = shortName(user.name)
+  let company = kept?.company
+  if (kept?.emailVerified !== true) {
+    company = await organizationName(userId)
+    const [still] = await getSystemDb()
+      .update(crmIntakeOutbox)
+      .set({
+        payload: { emailVerified: true, ...(company ? { company } : {}) },
+      })
+      .where(claimed)
+      .returning({ id: crmIntakeOutbox.id })
+    if (!still) return undefined
+  }
+  return {
+    ...contact,
+    ...(name ? { name } : {}),
+    ...(company ? { company } : {}),
+  }
 }
 
 /** The HTTP status, or a fixed code when no response came. The body is not read. */
@@ -676,10 +650,10 @@ export async function sendDueCrmRows(
   const t = crmIntakeOutbox
   const eventsUrl = new URL("events", target.url).href
   const counts = { sent: 0, retried: 0, refused: 0 }
-  await queueChangedContacts(now).catch((error: unknown) =>
+  await reopenChangedContacts(now).catch((error: unknown) =>
     log.error({
       step: "crm-intake.record",
-      message: "CRM intake: queueing the changed users failed",
+      message: "CRM intake: reopening the changed users failed",
       sqlState: sqlState(error),
     }),
   )
@@ -690,20 +664,22 @@ export async function sendDueCrmRows(
     // The row as this claim left it. A slow worker can outlive its claim, and
     // then another worker has the row.
     const claimed = and(eq(t.id, row.id), eq(t.nextAttemptAt, row.lease))
-    // An unsent contact row has its payload: only the send clears it.
-    const payload = row.payload as CrmIntakePayload
-    const contact =
-      milestone || !row.userId
-        ? payload
-        : await userContact(claimed, row.userId, payload)
+    // A user's row has at most its snapshot (see `userContact`).
+    const user =
+      row.userId && !milestone
+        ? await userContact(
+            claimed,
+            row.userId,
+            row.payload as CrmIntakeSnapshot | null,
+          )
+        : undefined
+    // A waitlist row has its payload until the send.
+    const contact = row.userId ? user : (row.payload as CrmIntakePayload)
     // The delete of the user deleted the row too: there is nothing to send.
-    if (contact === undefined) continue
-    // A user's contact keeps only the email state that it sent (see
-    // `queueChangedContacts`); each other row keeps nothing.
-    const answered =
-      milestone || !row.userId
-        ? null
-        : { emailVerified: contact.emailVerified === true }
+    if (!milestone && contact === undefined) continue
+    // A user's row keeps only the email state that it sent (see
+    // `reopenChangedContacts`); each other row keeps nothing.
+    const answered = user ? { emailVerified: user.emailVerified } : null
     const body = JSON.stringify(
       milestone
         ? {
@@ -729,7 +705,16 @@ export async function sendDueCrmRows(
         (
           await getSystemDb()
             .update(t)
-            .set({ sentAt: now, lastStatus, payload: answered })
+            // After an earlier claim that can still land, the row goes once
+            // more when that claim is over, so the newest state lands last.
+            .set(
+              row.overlaps
+                ? {
+                    lastStatus,
+                    nextAttemptAt: new Date(now.getTime() + CLAIM_LEASE_MS),
+                  }
+                : { sentAt: now, lastStatus, payload: answered },
+            )
             .where(claimed)
             .returning({ id: t.id })
         ).length > 0
@@ -774,26 +759,28 @@ export async function sendDueCrmRows(
     // This worker outlived its claim, and another worker can have sent a newer
     // state before this one landed: also after a timeout, the intake can have
     // written it. The user's state goes again, so that the CRM ends with the
-    // newest one. A refused body was not written.
-    if (!kept && !milestone && row.userId) {
-      const [user] = await getSystemDb()
-        .select({
-          id: users.id,
-          email: users.email,
-          name: users.name,
-          createdAt: users.createdAt,
+    // newest one. A refused body was not written. The new due time ends the
+    // claim of a worker that sends now, so that it does the same after its
+    // send; `last_status` stays, so that a claim before that send ends knows
+    // of it (`overlaps`).
+    if (!kept && answered)
+      await getSystemDb()
+        .update(t)
+        .set({
+          sentAt: null,
+          failedAt: null,
+          payload: null,
+          nextAttemptAt: now,
         })
-        .from(users)
-        .where(eq(users.id, row.userId))
-      if (user) await queueContactChange(user, now)
-    }
+        .where(eq(t.id, row.id))
   }
-  // With the backoff of `retryDelayMs`, 30 tries take 24 hours. The age of a
-  // row does not show that: a held contact goes at the first start after a
-  // deploy, and a milestone waits for the contact.
+  // With the backoff of `retryDelayMs`, this count of tries takes 24 hours.
+  // The age of a row does not show that: a held contact goes at the first
+  // start after a deploy, and a milestone waits for the contact.
+  const staleAfterTries = 30
   const stale = await getSystemDb().$count(
     t,
-    and(pending(), gte(t.attempts, 30)),
+    and(pending(), gte(t.attempts, staleAfterTries)),
   )
   if (stale > 0)
     log.error({ step: "crm-intake.stale", message: STALE_ALERT_MESSAGE, stale })

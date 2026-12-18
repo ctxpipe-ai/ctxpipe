@@ -24,16 +24,8 @@ export const CRM_MILESTONES = [
 ] as const
 export type CrmMilestone = (typeof CRM_MILESTONES)[number]
 
-/**
- * The kind of an outbox row: a contact or a milestone.
- * `app-signup-change` sends the account again after a change of the user,
- * such as a new address or a verification (CTX-2187).
- */
-export type CrmIntakeSource =
-  | "app-signup"
-  | "app-signup-change"
-  | "app-waitlist"
-  | CrmMilestone
+/** The kind of an outbox row: a contact or a milestone. */
+export type CrmIntakeSource = "app-signup" | "app-waitlist" | CrmMilestone
 
 /** True when the row is a milestone, which goes to the events endpoint. */
 export function isCrmMilestone(
@@ -42,26 +34,16 @@ export function isCrmMilestone(
   return (CRM_MILESTONES as readonly string[]).includes(source)
 }
 
-/** The body fields of a contact that the outbox keeps until the send. */
-export type CrmIntakePayload = {
-  email: string
-  name?: string
-  occurredAt: string
-  /** The user id of an `app-signup` row. */
-  externalId?: string
-  /** The CRM invite that the user redeemed at sign-up (CTX-1989). */
-  inviteId?: string
-  /** Added at the first send as verified, when the user has an organization. */
-  company?: string
-  /** The state of the user's email at the send. The row keeps only `true`. */
-  emailVerified?: boolean
-}
+/** The body fields of a waitlist contact that the outbox keeps until the send. */
+export type CrmIntakePayload = { email: string; occurredAt: string }
 
 /**
- * What a user's contact keeps after its send or refusal: only the email state
- * that it sent (CTX-2187).
+ * What a user's sign-up row keeps (CTX-2187): nothing until the first try as
+ * verified, which keeps the company that it sends; after the send or the
+ * refusal, only the email state that it sent. The send reads the address and
+ * the name from the account.
  */
-export type CrmIntakeAnswered = { emailVerified: boolean }
+export type CrmIntakeSnapshot = { emailVerified: boolean; company?: string }
 
 /**
  * The contacts and the events that the worker sends to the CRM intake
@@ -71,10 +53,9 @@ export type CrmIntakeAnswered = { emailVerified: boolean }
  * Each milestone of a user is one row with the milestone as its `source`
  * (CTX-1991): one row for each user and source. The worker sends the row
  * and then clears `payload`, so the table keeps no copy of the email or the
- * name after the CRM accepted it; a user's contact keeps only the email
- * state that it sent. When the user's email state differs from it, the user's
- * one `app-signup-change` row becomes unsent again (CTX-2187). A deleted user
- * deletes its row.
+ * name after the CRM accepted it. A user's `app-signup` row keeps only the
+ * email state that it sent; when the user's email state differs from it, that
+ * row becomes unsent again (CTX-2187). A deleted user deletes its row.
  * `last_status` holds an HTTP status or a fixed error code, never a response
  * body.
  */
@@ -87,8 +68,8 @@ export const crmIntakeOutbox = pgTable(
       .notNull()
       .default("app-signup"),
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
-    /** A contact's body until the send, then a user's email state only; a milestone row has none. */
-    payload: jsonb("payload").$type<CrmIntakePayload | CrmIntakeAnswered>(),
+    /** A waitlist contact's body until the send; a user's sign-up row has a `CrmIntakeSnapshot`; a milestone row has none. */
+    payload: jsonb("payload").$type<CrmIntakePayload | CrmIntakeSnapshot>(),
     /**
      * When the sign-up or the milestone happened: the user's sign-up time, the
      * time of the milestone, or for a backfilled row the earliest time that

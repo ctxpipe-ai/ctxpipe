@@ -223,11 +223,14 @@ async function userByEmail(email: string) {
   return user
 }
 
+/** The outbox rows of an email: a waitlist row has it, a user's row has the user. */
 async function outboxRows(email: string) {
+  const user = await userByEmail(email)
   const rows = await getSystemDb().select().from(crmIntakeOutbox)
   return rows.filter(
     (row) =>
-      row.payload && "email" in row.payload && row.payload.email === email,
+      (user && row.userId === user.id) ||
+      (row.payload && "email" in row.payload && row.payload.email === email),
   )
 }
 
@@ -344,7 +347,7 @@ describe("the early-access gate (Postgres)", () => {
   })
 
   describe("an email sign-up", () => {
-    it("with a valid invite makes the account, uses the invite, and its sign-up row names the invite", async () => {
+    it("with a valid invite makes the account, uses the invite, and records its sign-up row", async () => {
       const { id, token } = inviteToken()
       const email = newEmail("invited")
       const response = await signUpEmail(email, inviteCookie(token))
@@ -357,10 +360,11 @@ describe("the early-access gate (Postgres)", () => {
         .where(eq(earlyAccessInviteRedemptions.inviteId, id))
       expect(redemption?.userId).toBe(user?.id)
       const [row] = await outboxRows(email)
+      // The send reads the invite of the account (`domain/crm-intake.ts`).
       expect(row).toMatchObject({
         source: "app-signup",
         userId: user?.id,
-        payload: { email, externalId: user?.id, inviteId: id },
+        payload: null,
       })
     })
 
