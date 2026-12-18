@@ -129,15 +129,33 @@ async function contactPayload(user: AuthUser): Promise<CrmIntakePayload> {
  * write. The hook gets the new user, not the old one, so each write through
  * Better Auth sends the account again: a new address, a verification, one
  * taken back, but also a new name. A send that changes nothing changes nothing
- * in the CRM. The user's one `app-signup-change` row becomes due now with the
- * user's data, also when it was sent or refused. It goes after the sign-up
- * row, and each try reads the address and its state again. A send that runs
- * now does not mark the row sent (see `sendDueCrmRows`). A failure does not
- * fail the write: the log names the SQLSTATE only.
+ * in the CRM. Each send reads the address and its state again, so:
+ * - While the sign-up row is not sent, the change moves its time by 1 ms and
+ *   adds no row. The time is also the claim of a send that runs now, so that
+ *   send does not mark the row sent (see `sendDueCrmRows`).
+ * - After that, the user's one `app-signup-change` row becomes due now, also
+ *   when it was sent or refused. Its tries stay while it is not sent, so the
+ *   stale alert still sees a row that keeps failing.
+ * A failure does not fail the write: the log names the SQLSTATE only.
  */
 export async function recordContactChangeForCrm(user: AuthUser): Promise<void> {
   const t = crmIntakeOutbox
   try {
+    const [unsentSignup] = await getSystemDb()
+      .update(t)
+      .set({
+        nextAttemptAt: sql`${t.nextAttemptAt} - interval '1 millisecond'`,
+      })
+      .where(
+        and(
+          eq(t.userId, user.id),
+          eq(t.source, "app-signup"),
+          isNull(t.sentAt),
+          isNull(t.failedAt),
+        ),
+      )
+      .returning({ id: t.id })
+    if (unsentSignup) return
     const payload = await contactPayload(user)
     const nextAttemptAt = new Date()
     await getSystemDb()
@@ -155,7 +173,7 @@ export async function recordContactChangeForCrm(user: AuthUser): Promise<void> {
         set: {
           payload,
           nextAttemptAt,
-          attempts: 0,
+          attempts: sql`case when ${t.sentAt} is null and ${t.failedAt} is null then ${t.attempts} else 0 end`,
           sentAt: null,
           failedAt: null,
           lastStatus: null,
@@ -510,13 +528,13 @@ function pending() {
   )
 }
 
-/** A due row of `filter` that no other worker sends now, with its `attempts` counted. */
-async function claimDueRow(filter: SQL | undefined, now: Date) {
+/** A due row that no other worker sends now, with its `attempts` counted. */
+async function claimDueRow(now: Date) {
   const t = crmIntakeOutbox
   const due = getSystemDb()
     .select({ id: t.id })
     .from(t)
-    .where(and(filter, lte(t.nextAttemptAt, now)))
+    .where(and(pending(), lte(t.nextAttemptAt, now)))
     .orderBy(asc(t.nextAttemptAt))
     .limit(1)
     .for("update", { skipLocked: true })
@@ -561,7 +579,8 @@ async function organizationName(userId: string): Promise<string | undefined> {
  * as verified adds the organization and keeps it in the row, so that each
  * later try names the same company and the intake stays idempotent. A row can
  * thus hold a company when its user is no longer verified. Undefined when the
- * user was deleted after the claim.
+ * user was deleted after the claim, or when the row changed during the
+ * lookup of the organization.
  */
 async function userContact(
   claimed: SQL | undefined,
@@ -583,11 +602,14 @@ async function userContact(
   if (payload.emailVerified) return { ...payload, ...user }
   const company = await organizationName(userId)
   const contact = { ...payload, ...(company ? { company } : {}), ...user }
-  await getSystemDb()
+  const [kept] = await getSystemDb()
     .update(crmIntakeOutbox)
     .set({ payload: contact })
     .where(claimed)
-  return contact
+    .returning({ id: crmIntakeOutbox.id })
+  // The user was deleted, with the row, or changed during the lookup: the
+  // row is due again with the newer state.
+  return kept ? contact : undefined
 }
 
 /** The HTTP status, or a fixed code when no response came. The body is not read. */
@@ -636,7 +658,7 @@ export async function sendDueCrmRows(
   const eventsUrl = new URL("events", target.url).href
   const counts = { sent: 0, retried: 0, refused: 0 }
   for (let i = 0; i < 50; i++) {
-    const row = await claimDueRow(pending(), now)
+    const row = await claimDueRow(now)
     if (!row) break
     const milestone = isCrmMilestone(row.source)
     // The row as this claim left it: a change of the user since then made
@@ -667,28 +689,18 @@ export async function sendDueCrmRows(
         ? "too_large"
         : await post(milestone ? eventsUrl : target.url, target, body)
     const lastStatus = String(status)
+    // Whether the row is still as the claim left it after the send.
+    let kept = true
     if (status === 202) {
       counts.sent++
-      const [marked] = await getSystemDb()
-        .update(t)
-        .set({ sentAt: now, lastStatus, payload: null })
-        .where(claimed)
-        .returning({ id: t.id })
-      // The row changed during this send, and another worker can have sent
-      // the newer state before this one landed. The user's state goes again,
-      // so that the CRM ends with the newest one.
-      if (!marked && row.userId) {
-        const [user] = await getSystemDb()
-          .select({
-            id: users.id,
-            email: users.email,
-            name: users.name,
-            createdAt: users.createdAt,
-          })
-          .from(users)
-          .where(eq(users.id, row.userId))
-        if (user) await recordContactChangeForCrm(user)
-      }
+      kept =
+        (
+          await getSystemDb()
+            .update(t)
+            .set({ sentAt: now, lastStatus, payload: null })
+            .where(claimed)
+            .returning({ id: t.id })
+        ).length > 0
     } else if (
       status === "too_large" ||
       (typeof status === "number" &&
@@ -709,13 +721,35 @@ export async function sendDueCrmRows(
       })
     } else {
       counts.retried++
-      await getSystemDb()
-        .update(t)
-        .set({
-          lastStatus,
-          nextAttemptAt: new Date(now.getTime() + retryDelayMs(row.attempts)),
+      kept =
+        (
+          await getSystemDb()
+            .update(t)
+            .set({
+              lastStatus,
+              nextAttemptAt: new Date(
+                now.getTime() + retryDelayMs(row.attempts),
+              ),
+            })
+            .where(claimed)
+            .returning({ id: t.id })
+        ).length > 0
+    }
+    // The row changed during this send, and another worker can have sent the
+    // newer state before this one landed: also after a timeout, the intake
+    // can have written it. The user's state goes again, so that the CRM ends
+    // with the newest one. A refused body was not written.
+    if (!kept && !milestone && row.userId) {
+      const [user] = await getSystemDb()
+        .select({
+          id: users.id,
+          email: users.email,
+          name: users.name,
+          createdAt: users.createdAt,
         })
-        .where(claimed)
+        .from(users)
+        .where(eq(users.id, row.userId))
+      if (user) await recordContactChangeForCrm(user)
     }
   }
   // With the backoff of `retryDelayMs`, 30 tries take 24 hours. The age of a

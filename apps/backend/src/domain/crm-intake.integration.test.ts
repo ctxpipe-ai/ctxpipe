@@ -59,7 +59,8 @@ type Posted = {
   body: Record<string, unknown>
 }
 const posted: Posted[] = []
-let reply: () => Response = () => new Response(null, { status: 202 })
+let reply: () => Response | Promise<Response> = () =>
+  new Response(null, { status: 202 })
 const server = useMswServer()
 
 const events: Record<string, unknown>[] = []
@@ -179,13 +180,6 @@ function inProduction() {
 /** The bodies of the contacts posted for a user, in their order. */
 function contactsOf(userId: string) {
   return posted.filter((p) => p.body.externalId === userId).map((p) => p.body)
-}
-
-async function verify(userId: string) {
-  await getSystemDb()
-    .update(users)
-    .set({ emailVerified: true })
-    .where(eq(users.id, userId))
 }
 
 const authSecret = "crm-intake-test-secret-of-32-chars-at-least"
@@ -544,12 +538,15 @@ describe("CRM intake outbox (Postgres)", () => {
       expectNoUserData()
     })
 
-    it("sends one verified contact when the user verifies between a failed try and the next one", async () => {
+    it("sends one verified contact, and adds no row, when the user verifies before the sign-up was sent", async () => {
       reply = () => new Response(null, { status: 503 })
-      const { user } = await dueRow({}, false)
+      const { id, user } = await dueRow({}, false)
       const now = new Date()
       await sendDueCrmRows(target, now)
-      await verify(user.id)
+      const before = (await row(id))?.nextAttemptAt.getTime() ?? 0
+      await updateThroughAuth(user.id, { emailVerified: true })
+      // The change moves the time of the unsent row by 1 ms only.
+      expect((await row(id))?.nextAttemptAt.getTime()).toBe(before - 1)
       reply = () => new Response(null, { status: 202 })
       await sendDueCrmRows(target, new Date(now.getTime() + 3_600_000))
       await sendDueCrmRows(target, new Date(now.getTime() + 7_200_000))
@@ -595,9 +592,13 @@ describe("CRM intake outbox (Postgres)", () => {
       ).toEqual([intakeUrl, eventsUrl])
 
       // A verification weeks later is no stale row either.
-      await verify(user.id)
+      await updateThroughAuth(user.id, { emailVerified: true })
       reply = () => new Response(null, { status: 503 })
+      posted.length = 0
       await sendDueCrmRows(target, new Date(now.getTime() + 21 * 86_400_000))
+      expect(contactsOf(user.id)).toEqual([
+        expect.objectContaining({ emailVerified: true }),
+      ])
       expect(
         events.find((e) => e.message === STALE_ALERT_MESSAGE),
       ).toBeUndefined()
@@ -743,21 +744,13 @@ describe("CRM intake outbox (Postgres)", () => {
       const user = await delivered(true)
       await updateThroughAuth(user.id, { email: `first-${user.email}` })
       const latest = `second-${user.email}`
-      reply = () => {
+      reply = async () => {
+        // The change commits, and its hook runs, before this send ends.
         if (contactsOf(user.id).length === 2)
-          void updateThroughAuth(user.id, { email: latest })
+          await updateThroughAuth(user.id, { email: latest })
         return new Response(null, { status: 202 })
       }
       await sendDueCrmRows(target, new Date())
-      await vi.waitFor(async () => {
-        const [current] = await getSystemDb()
-          .select({ email: users.email })
-          .from(users)
-          .where(eq(users.id, user.id))
-        expect(current?.email).toBe(latest)
-      })
-      // The hook runs after the commit of the user's write.
-      await new Promise((resolve) => setTimeout(resolve, 200))
       await sendDueCrmRows(target, new Date())
 
       expect(contactsOf(user.id).at(-1)?.email).toBe(latest)
@@ -806,6 +799,61 @@ describe("CRM intake outbox (Postgres)", () => {
         )
       expect(change).toMatchObject({ payload: null })
       expect(change?.sentAt).not.toBeNull()
+    })
+
+    it("sends the newest state again when an older send loses its answer after a newer send", async () => {
+      const user = await delivered(true)
+      const older = `older-${user.email}`
+      const newer = `newer-${user.email}`
+      await updateThroughAuth(user.id, { email: older })
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const started: unknown[] = []
+      server.use(
+        http.post(intakeUrl, async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>
+          posted.push({ url: request.url, headers: request.headers, body })
+          started.push(body.email)
+          // The intake writes the older address, but its answer is lost.
+          if (body.email === older) {
+            await held
+            return HttpResponse.error()
+          }
+          return new Response(null, { status: 202 })
+        }),
+      )
+      const first = sendDueCrmRows(target, new Date())
+      await vi.waitFor(() => expect(started).toEqual([older]))
+      await updateThroughAuth(user.id, { email: newer })
+      await sendDueCrmRows(target, new Date())
+      release()
+      await first
+      await sendDueCrmRows(target, new Date())
+      expect(started).toEqual([older, newer, newer])
+    })
+
+    it("keeps the tries of an unsent change, so that the stale alert sees a row that keeps failing", async () => {
+      events.length = 0
+      const user = await delivered(true)
+      reply = () => new Response(null, { status: 503 })
+      await updateThroughAuth(user.id, { name: "First" })
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({ attempts: 29 })
+        .where(
+          and(
+            eq(crmIntakeOutbox.userId, user.id),
+            eq(crmIntakeOutbox.source, "app-signup-change"),
+          ),
+        )
+      await updateThroughAuth(user.id, { name: "Second" })
+      await sendDueCrmRows(target, new Date())
+      expect(events.filter((e) => e.message === STALE_ALERT_MESSAGE)).toEqual([
+        expect.objectContaining({ level: "error" }),
+      ])
+      await getSystemDb().delete(users).where(eq(users.id, user.id))
     })
 
     it("records no change on a preview", async () => {

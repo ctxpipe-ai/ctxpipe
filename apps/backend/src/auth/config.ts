@@ -191,6 +191,9 @@ export function createBetterAuth() {
   // The early-access gate of hosted production (src/auth/early-access.ts).
   const inviteKeys = earlyAccessKeys(env)
   const gateNewUser = inviteKeys && earlyAccessUserCreateBefore(inviteKeys)
+  // Only hosted production records each user for the CRM
+  // (src/domain/crm-intake.ts).
+  const recordsForCrm = crmIntakeRecords(process.env)
   // Only a hosted deployment sets its name. Self-host has no limit.
   const limitInvitationEmails = Boolean(
     process.env.DEPLOYMENT_ENVIRONMENT?.trim(),
@@ -283,18 +286,16 @@ export function createBetterAuth() {
             const gated = await gateNewUser?.(user, context)
             return { data: { ...gated?.data, name } }
           },
-          after: crmIntakeRecords(process.env) ? recordSignupForCrm : undefined,
+          after: recordsForCrm ? recordSignupForCrm : undefined,
         },
         update: {
           before: async (user, context) => {
             assertNameLength("user", user.name)
-            return crmIntakeRecords(process.env)
+            return recordsForCrm
               ? unverifyChangedDashAddress(user, context)
               : undefined
           },
-          after: crmIntakeRecords(process.env)
-            ? recordContactChangeForCrm
-            : undefined,
+          after: recordsForCrm ? recordContactChangeForCrm : undefined,
         },
       },
     },
@@ -385,7 +386,7 @@ export function createBetterAuth() {
           .set({ emailVerified: true })
           .where(eq(users.id, user.id))
         // A direct write runs no hook of Better Auth.
-        if (crmIntakeRecords(process.env)) await recordContactChangeForCrm(user)
+        if (recordsForCrm) await recordContactChangeForCrm(user)
       },
       sendResetPassword: async ({ user, url }) => {
         const [{ sendEmail }, { ResetPasswordEmail }] = await Promise.all([

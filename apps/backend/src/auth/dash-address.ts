@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm"
+import { and, eq, like } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
-import { users } from "../db/schema/auth.js"
+import { users, verifications } from "../db/schema/auth.js"
 
 /**
  * Part of `databaseHooks.user.update.before` on hosted production (CTX-2187).
@@ -14,6 +14,12 @@ import { users } from "../db/schema/auth.js"
  * verified token (`payload.userId`), which the endpoint updates, not the
  * operator. Without a target user, it fails closed. An explicit verification
  * of the unchanged address stays. Each other path and field is not changed.
+ *
+ * A password reset link is bound to the user, not to the address, and a reset
+ * verifies the address (`onPasswordReset`). So a change of the address also
+ * deletes the target user's open reset links: a link that went to the old
+ * address can then neither set a password nor verify the new one. This
+ * deployment keeps them in Postgres, as it has no secondary storage.
  */
 export async function unverifyChangedDashAddress(
   data: Partial<{ email: string; emailVerified: boolean; name: string }>,
@@ -34,5 +40,14 @@ export async function unverifyChangedDashAddress(
       : []
   if (stored?.email.toLowerCase() === data.email.trim().toLowerCase())
     return undefined
+  if (typeof target === "string")
+    await getSystemDb()
+      .delete(verifications)
+      .where(
+        and(
+          like(verifications.identifier, "reset-password:%"),
+          eq(verifications.value, target),
+        ),
+      )
   return { data: { emailVerified: false } }
 }
