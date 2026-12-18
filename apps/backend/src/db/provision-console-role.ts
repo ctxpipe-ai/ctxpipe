@@ -151,11 +151,6 @@ export async function provisionConsoleRole(pool: Pool): Promise<void> {
     await client.query("CREATE SCHEMA IF NOT EXISTS console_read")
     await client.query("REVOKE ALL ON SCHEMA console_read FROM PUBLIC")
     await client.query(`GRANT USAGE ON SCHEMA console_read TO ${role}`)
-    // The console reads the MCP queries of each organization from HyperDX,
-    // and no code writes the table of this view now. The pull request that
-    // drops the table removes this line. An older build makes the view again
-    // after a rollback.
-    await client.query("DROP VIEW IF EXISTS console_read.organization_queries")
     for (const [name, query] of Object.entries(READ_VIEWS)) {
       const view = `console_read.${quoteIdent(name)}`
       await client.query(`CREATE OR REPLACE VIEW ${view} AS ${query}`)
