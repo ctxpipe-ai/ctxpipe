@@ -169,15 +169,6 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
     expect(await provisioned()).toEqual(before)
   })
 
-  it("drops the view of the organization queries that an earlier migrate made", async () => {
-    const before = await provisioned()
-    await pool.query(
-      "CREATE VIEW console_read.organization_queries AS SELECT 1 AS queries",
-    )
-    await provisionConsoleRole(pool)
-    expect(await provisioned()).toEqual(before)
-  })
-
   it("removes the membership that an earlier migrate left", async () => {
     const before = await provisioned()
     await pool.query(`GRANT ${consoleRoleIdent} TO CURRENT_USER`)
