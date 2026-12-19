@@ -45,7 +45,6 @@ function defineAdminWorkflow<P extends z.ZodRawShape, Output>(
     run: <T>(step: string, work: () => Promise<T>) => Promise<T>,
     request: AdminRequest,
   ) => Promise<Output>,
-  ...additionalFields: (keyof P)[]
 ) {
   const schema = adminInput(params)
   return defineWorkflow(
@@ -56,8 +55,8 @@ function defineAdminWorkflow<P extends z.ZodRawShape, Output>(
       // unknown parameter cannot inject fields or replace the request ID.
       logFields: (input) => {
         const parsed = schema.parse(input)
-        const fields = Object.entries(parsed.params).filter(
-          ([key]) => key.endsWith("Id") || additionalFields.includes(key),
+        const fields = Object.entries(parsed.params).filter(([key]) =>
+          key.endsWith("Id"),
         )
         return { ...Object.fromEntries(fields), requestId: parsed.requestId }
       },
@@ -293,18 +292,23 @@ export const adminClassifyAccounts = defineAdminWorkflow(
       const result = await classifyAccounts({ target, ids, classification })
       if ("missing" in result)
         throw new AdminRefusal(
-          `${target === "user" ? "User" : "Organization"} not found: ${result.missing.join(", ")}`,
+          `${target === "user" ? "User" : "Organization"} not found. No classifications changed.`,
         )
       return result
     })
-    // The audit record: the run holds who asked and who approved.
+    // Keep the detailed audit in the restricted run. General telemetry
+    // gets only a link to that run via the request ID, the type and count.
     getLogger().set({
       step: "admin.classify-accounts",
-      previousOverrides: previous,
+      target,
+      count: ids.length,
     })
-    return { ok: true as const, target, ids, classification }
+    return {
+      ok: true as const,
+      target,
+      ids,
+      classification,
+      previousOverrides: previous,
+    }
   },
-  "target",
-  "ids",
-  "classification",
 )

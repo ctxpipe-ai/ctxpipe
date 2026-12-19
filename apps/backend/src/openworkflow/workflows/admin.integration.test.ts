@@ -1095,6 +1095,7 @@ describe("admin.classify-accounts", () => {
     const before = await authState(userId)
 
     expect(await classify("user", [userId], "customer")).toEqual({
+      previousOverrides: { [userId]: null },
       ok: true,
       target: "user",
       ids: [userId],
@@ -1120,7 +1121,7 @@ describe("admin.classify-accounts", () => {
     })
     try {
       const unrelatedId = randomUUID()
-      await runAsConsole("admin.classify-accounts", {
+      const restricted = await runAsConsole("admin.classify-accounts", {
         ...input,
         orgSlug: "private-organization",
         telemetry: { "enduser.id": "private-user", "request.id": unrelatedId },
@@ -1135,11 +1136,20 @@ describe("admin.classify-accounts", () => {
           e.step === "admin.classify-accounts" &&
           e["request.id"] === input.requestId,
       )
-      expect(audit).toMatchObject({
+      expect(restricted).toEqual({
+        ok: true,
         ...input.params,
         previousOverrides: { [userId]: "customer" },
       })
-      expect(audit).not.toHaveProperty("otherId")
+      expect(audit).toMatchObject({ target: "user", count: 1 })
+      for (const field of [
+        "ids",
+        "classification",
+        "previousOverrides",
+        "otherId",
+      ])
+        expect(audit).not.toHaveProperty(field)
+      expect(JSON.stringify(events)).not.toContain(userId)
       expect(audit?.["ctxpipe.actor.type"]).toBe("job")
       expect(audit?.["ctxpipe.org.slug"]).toBeUndefined()
       expect(audit?.["enduser.id"]).toBeUndefined()
@@ -1160,6 +1170,7 @@ describe("admin.classify-accounts", () => {
     })
 
     expect(await classify("user", [userId], "auto")).toEqual({
+      previousOverrides: { [userId]: "internal" },
       ok: true,
       target: "user",
       ids: [userId],
@@ -1252,14 +1263,14 @@ describe("admin.classify-accounts", () => {
     const organizationId = await newOrganization([[userId, "owner"]])
     await expect(
       classify("user", [userId, "user_missing"], "internal"),
-    ).rejects.toThrow(/User not found: user_missing/)
+    ).rejects.toThrow(/User not found. No classifications changed/)
     // An organization id is not a user, and a user id is not an organization.
     await expect(
       classify("user", [userId, organizationId], "internal"),
-    ).rejects.toThrow(`User not found: ${organizationId}`)
+    ).rejects.toThrow(/User not found/)
     await expect(
       classify("organization", [organizationId, userId], "test"),
-    ).rejects.toThrow(`Organization not found: ${userId}`)
+    ).rejects.toThrow(/Organization not found/)
     expect(await read("users", userId)).toEqual({
       classification: "customer",
       classification_override: null,
