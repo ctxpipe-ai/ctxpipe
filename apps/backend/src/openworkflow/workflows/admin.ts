@@ -45,21 +45,22 @@ function defineAdminWorkflow<P extends z.ZodRawShape, Output>(
     run: <T>(step: string, work: () => Promise<T>) => Promise<T>,
     request: AdminRequest,
   ) => Promise<Output>,
+  ...additionalFields: (keyof P)[]
 ) {
   const schema = adminInput(params)
   return defineWorkflow(
     {
       name,
       schema,
-      // The ids of the params only: a ban reason is free text.
-      logFields: (input) => ({
-        requestId: input.requestId,
-        ...Object.fromEntries(
-          Object.entries(input.params ?? {}).filter(([key]) =>
-            key.endsWith("Id"),
-          ),
-        ),
-      }),
+      // The console enqueues by name. Parse before building the log so an
+      // unknown parameter cannot inject fields or replace the request ID.
+      logFields: (input) => {
+        const parsed = schema.parse(input)
+        const fields = Object.entries(parsed.params).filter(
+          ([key]) => key.endsWith("Id") || additionalFields.includes(key),
+        )
+        return { ...Object.fromEntries(fields), requestId: parsed.requestId }
+      },
     },
     async ({ input, step }) => {
       // The worker does not check the input of a run that it did not
@@ -299,11 +300,11 @@ export const adminClassifyAccounts = defineAdminWorkflow(
     // The audit record: the run holds who asked and who approved.
     getLogger().set({
       step: "admin.classify-accounts",
-      target,
-      ids,
-      classification,
       previousOverrides: previous,
     })
     return { ok: true as const, target, ids, classification }
   },
+  "target",
+  "ids",
+  "classification",
 )

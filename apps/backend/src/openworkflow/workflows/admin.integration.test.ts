@@ -1114,7 +1114,15 @@ describe("admin.classify-accounts", () => {
       },
     })
     try {
-      await runAsConsole("admin.classify-accounts", input)
+      const unrelatedId = randomUUID()
+      await runAsConsole("admin.classify-accounts", {
+        ...input,
+        params: {
+          ...input.params,
+          requestId: unrelatedId,
+          otherId: "private@example.test",
+        },
+      })
       const audit = events.find(
         (e) =>
           e.step === "admin.classify-accounts" &&
@@ -1124,6 +1132,9 @@ describe("admin.classify-accounts", () => {
         ...input.params,
         previousOverrides: { [userId]: "customer" },
       })
+      expect(audit).not.toHaveProperty("otherId")
+      expect(JSON.stringify(events)).not.toContain(unrelatedId)
+      expect(JSON.stringify(events)).not.toContain("private@example.test")
       expect(JSON.stringify(audit)).not.toContain("@")
     } finally {
       initLogger({ enabled: false, env: { service: "ctxpipe-backend-test" } })
