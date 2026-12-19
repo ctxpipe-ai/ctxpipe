@@ -93,8 +93,12 @@ export function defineWorkflow<S extends z.ZodType, Output>(
       // This wrapper gives each workflow body a logger. Thus `getLogger()`
       // does not throw in a body.
       // The supervisor logs the runs that a killed worker held.
+      // The console can enqueue admin jobs directly. Only their validated
+      // request and parameters can supply audit fields. Never attribute
+      // those runs to a tenant or user named by the caller's telemetry.
+      const attribution = spec.name.startsWith("admin.") ? undefined : ctx.input
       return holdRun(ctx.run.id, () =>
-        restoreJobTelemetry(ctx.input, () =>
+        restoreJobTelemetry(attribution, () =>
           withLogger(
             createLogger({
               workflow: spec.name,

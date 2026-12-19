@@ -532,6 +532,26 @@ A Workspace that you upgraded keeps its new format.
 A release that knows only older formats shows that Workspace as read-only
 (`format_ahead`).
 
+### Roll back to a release before the account classification
+
+A release before the account classification makes the views
+`console_read.users` and `console_read.organizations` with fewer columns.
+Postgres cannot remove a column from a view, so the migrate of that release
+stops with `cannot drop columns from view`. Do these steps:
+
+1. As the migrate role, drop the two views:
+
+   ```sql
+   DROP VIEW console_read.users, console_read.organizations;
+   ```
+
+2. Deploy the earlier release. Its migrate makes the two views again.
+
+Until the migrate runs, an operator console cannot read users and
+organizations. The tables `user_classifications` and
+`organization_classifications` stay. The next upgrade adds the columns back,
+with the overrides.
+
 ### Roll back codesearch to a release before the checkout sandbox
 
 A release before the checkout sandbox runs indexers that can write all of

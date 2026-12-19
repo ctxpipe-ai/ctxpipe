@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import { banUser, revokeUserSessions, unbanUser } from "../../auth/ban.js"
 import { revokeInvite } from "../../auth/early-access.js"
+import { ACCOUNT_CLASSIFICATIONS } from "../../db/schema/account_classifications.js"
 import { type AdminRequest, adminRequest } from "../../domain/admin-request.js"
 import {
   AdminRefusal,
@@ -11,7 +12,9 @@ import {
   setMemberRole,
 } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
+import { classifyAccounts } from "../../models/account-classifications.js"
 import { isKnownOrgFeature, setOrgFeature } from "../../models/org-features.js"
+import { getLogger } from "../../observability/logger.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 
 /*
@@ -48,15 +51,15 @@ function defineAdminWorkflow<P extends z.ZodRawShape, Output>(
     {
       name,
       schema,
-      // The ids of the params only: a ban reason is free text.
-      logFields: (input) => ({
-        requestId: input.requestId,
-        ...Object.fromEntries(
-          Object.entries(input.params ?? {}).filter(([key]) =>
-            key.endsWith("Id"),
-          ),
-        ),
-      }),
+      // The console enqueues by name. Parse before building the log so an
+      // unknown parameter cannot inject fields or replace the request ID.
+      logFields: (input) => {
+        const parsed = schema.parse(input)
+        const fields = Object.entries(parsed.params).filter(([key]) =>
+          key.endsWith("Id"),
+        )
+        return { ...Object.fromEntries(fields), requestId: parsed.requestId }
+      },
     },
     async ({ input, step }) => {
       // The worker does not check the input of a run that it did not
@@ -259,6 +262,53 @@ export const adminSetOrgFeature = defineAdminWorkflow(
       previous,
       value,
       changed,
+    }
+  },
+)
+
+/**
+ * Set the reporting classification of users or of organizations (ADR-074
+ * decision 7): `customer`, `internal` or `test` overrides the automatic
+ * classification, and `auto` removes the override. It changes only the
+ * classification: no sign-in, membership, permission or bill. The run
+ * changes each id or none: an id that is not an account of `target` refuses
+ * the run.
+ */
+export const adminClassifyAccounts = defineAdminWorkflow(
+  "admin.classify-accounts",
+  {
+    target: z.enum(["user", "organization"]),
+    ids: z
+      .array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, "is not an id"))
+      .min(1)
+      .max(50)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "has an id more than once",
+      }),
+    classification: z.enum([...ACCOUNT_CLASSIFICATIONS, "auto"] as const),
+  },
+  async ({ target, ids, classification }, run) => {
+    const { previous } = await run("classify", async () => {
+      const result = await classifyAccounts({ target, ids, classification })
+      if ("missing" in result)
+        throw new AdminRefusal(
+          `${target === "user" ? "User" : "Organization"} not found. No classifications changed.`,
+        )
+      return result
+    })
+    // Keep the detailed audit in the restricted run. General telemetry
+    // gets only a link to that run via the request ID, the type and count.
+    getLogger().set({
+      step: "admin.classify-accounts",
+      target,
+      count: ids.length,
+    })
+    return {
+      ok: true as const,
+      target,
+      ids,
+      classification,
+      previousOverrides: previous,
     }
   },
 )
