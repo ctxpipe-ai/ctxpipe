@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm"
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -94,6 +95,13 @@ export const crmIntakeOutbox = pgTable(
     /** Set when the intake refused the row (a 4xx other than 429). */
     failedAt: timestamp("failed_at", { withTimezone: true, mode: "date" }),
     lastStatus: text("last_status"),
+    /** The last Internal flag the CRM acknowledged, only for a sent sign-up. */
+    crmInternal: boolean("crm_internal"),
+    /** Lease or retry time until the intake acknowledges the classification. */
+    classificationDueAt: timestamp("classification_due_at", {
+      withTimezone: true,
+      mode: "date",
+    }),
   },
   (t) => [
     // One sign-up row and one row of each milestone for each user.

@@ -14,6 +14,7 @@ import {
 import { useMswServer } from "../../test/msw.js"
 import { getAuth, resetBetterAuthForTests } from "../auth/config.js"
 import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
+import { userClassifications } from "../db/schema/account_classifications.js"
 import {
   members,
   oauthClients,
@@ -36,6 +37,7 @@ import {
   recordWaitlistForCrm,
   REFUSED_ALERT_MESSAGE,
   STALE_ALERT_MESSAGE,
+  sendCrmClassifications,
   sendDueCrmRows,
 } from "./crm-intake.js"
 
@@ -226,10 +228,119 @@ describe("CRM intake outbox (Postgres)", () => {
       // The outbox rows go with their users.
       await getSystemDb()
         .delete(users)
+        .where(eq(users.email, `customer-${suffix}@external.fixture`))
+      await getSystemDb()
+        .delete(users)
         .where(like(users.email, `%@${emailDomain}`))
     } finally {
       await closeDb()
     }
+  })
+
+  it("sends only linked, verified sign-ups, once across workers, and retries the current classification", async () => {
+    const now = new Date()
+    const sent = { sentAt: now, payload: null }
+    const { id, user } = await dueRow(sent)
+    const ordinary = await dueRow(sent)
+    const unverified = await dueRow(sent, false)
+    const pending = await dueRow({
+      nextAttemptAt: new Date(now.getTime() + 86400000),
+    })
+    const classification = () =>
+      posted
+        .filter((p) => p.body.event === "account-classification")
+        .map((p) => p.body)
+    const db = getSystemDb()
+    // The CRM can have a hand-set flag on an ordinary customer. Leave it
+    // alone until the operator explicitly changes the reporting class.
+    await db
+      .update(users)
+      .set({ email: `customer-${suffix}@external.fixture` })
+      .where(eq(users.id, ordinary.user.id))
+    // Two workers see the same verified test user and the same ordinary customer.
+    await Promise.all([
+      sendCrmClassifications(target, now),
+      sendCrmClassifications(target, now),
+    ])
+    const event = {
+      event: "account-classification",
+      appUserId: user.id,
+      internal: true,
+    }
+    expect(classification()).toEqual([event])
+    expect(await row(id)).toMatchObject({
+      ...sent,
+      crmInternal: true,
+      classificationDueAt: null,
+    })
+    expect(await row(ordinary.id)).toMatchObject({
+      crmInternal: null,
+      classificationDueAt: null,
+    })
+    expect(await row(unverified.id)).toMatchObject({ crmInternal: null })
+    await sendCrmClassifications(target, now)
+    expect(classification()).toHaveLength(1)
+    await db
+      .insert(userClassifications)
+      .values({ userId: user.id, override: "customer" })
+    reply = () => new Response(null, { status: 503 })
+    await sendCrmClassifications(target, now)
+    expect(classification().at(-1)).toEqual({ ...event, internal: false })
+    expect(await row(id)).toMatchObject({
+      ...sent,
+      crmInternal: true,
+      failedAt: null,
+    })
+    await db
+      .delete(userClassifications)
+      .where(eq(userClassifications.userId, user.id))
+    reply = () => new Response(null, { status: 202 })
+    await sendCrmClassifications(target, now)
+    expect(classification()).toHaveLength(2)
+    await sendCrmClassifications(target, new Date(now.getTime() + 3600000))
+    expect(classification()).toEqual([
+      event,
+      { ...event, internal: false },
+      event,
+    ])
+    expect(await row(id)).toMatchObject({
+      ...sent,
+      crmInternal: true,
+      classificationDueAt: null,
+    })
+    await db
+      .insert(userClassifications)
+      .values({ userId: user.id, override: "customer" })
+    await sendCrmClassifications(target, new Date(now.getTime() + 3660000))
+    expect(await row(id)).toMatchObject({ crmInternal: false })
+    await db
+      .insert(userClassifications)
+      .values({ userId: ordinary.user.id, override: "internal" })
+    await sendCrmClassifications(target, now)
+    expect(classification().at(-1)).toEqual({
+      ...event,
+      appUserId: ordinary.user.id,
+    })
+    await db
+      .delete(userClassifications)
+      .where(eq(userClassifications.userId, ordinary.user.id))
+    await sendCrmClassifications(target, now)
+    expect(classification().at(-1)).toEqual({
+      ...event,
+      appUserId: ordinary.user.id,
+      internal: false,
+    })
+    expectNoUserData()
+    await db
+      .delete(users)
+      .where(
+        inArray(users.id, [
+          pending.user.id,
+          unverified.user.id,
+          user.id,
+          ordinary.user.id,
+        ]),
+      )
   })
 
   describe("the sign-up hook", () => {

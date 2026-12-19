@@ -19,6 +19,7 @@ import { alias } from "drizzle-orm/pg-core"
 import { deploymentEnvironment } from "../../../../shared/deployment-environment.js"
 import { parseEnv } from "../config/env.js"
 import { getSystemDb, tryGetOrgDb, withOrgDbContext } from "../db/client.js"
+import { userClassifications } from "../db/schema/account_classifications.js"
 import {
   members,
   oauthAccessTokens,
@@ -42,6 +43,7 @@ import { generateObjectId } from "../lib/id.js"
 import { storedConnectionStatus } from "../models/connection-status.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
+import { effectiveUserClassificationSql } from "./account-classification.js"
 
 /*
  * Each sign-up becomes a person in the CRM of the ctxpipe team (CTX-1630),
@@ -65,6 +67,8 @@ type CrmIntakeTarget = { url: string; clientId: string; clientSecret: string }
 const FIRST_SEND_DELAY_MS = 5 * 60_000
 /** A claimed row is not claimed again for this time, while its send runs. */
 const CLAIM_LEASE_MS = 2 * 60_000
+/** Missing CRM fields and duplicate links may need an operator to resolve. */
+const CLASSIFICATION_RETRY_MS = 60 * 60_000
 const STALE_AFTER_MS = 24 * 60 * 60_000
 
 /** The intake refuses a larger body. */
@@ -640,6 +644,97 @@ export async function sendDueCrmRows(
 }
 
 /**
+ * Claim a sent sign-up for the Internal flag. Leave an ordinary customer’s
+ * CRM record alone until an operator sets a class or a non-customer flag
+ * needs clearing. A pending lease also means a previous request may have
+ * reached Twenty. Retry the current value even after a reset or a timeout.
+ */
+async function claimClassification(now: Date) {
+  const t = crmIntakeOutbox
+  const internal = sql<boolean>`${sql.raw(effectiveUserClassificationSql)} <> 'customer'`
+  return getSystemDb().transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: t.id, appUserId: users.id, internal })
+      .from(t)
+      .innerJoin(users, eq(users.id, t.userId))
+      .leftJoin(userClassifications, eq(userClassifications.userId, users.id))
+      .where(
+        and(
+          eq(t.source, "app-signup"),
+          isNotNull(t.sentAt),
+          eq(users.emailVerified, true),
+          or(
+            lte(t.classificationDueAt, now),
+            and(
+              isNull(t.classificationDueAt),
+              or(
+                internal,
+                isNotNull(userClassifications.override),
+                isNotNull(t.crmInternal),
+              ),
+              sql`${t.crmInternal} is distinct from (${internal})`,
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(t.sentAt), asc(t.id))
+      .limit(1)
+      .for("update", { of: t, skipLocked: true })
+    if (!row) return
+    const lease = new Date(now.getTime() + CLAIM_LEASE_MS)
+    await tx
+      .update(t)
+      .set({ classificationDueAt: lease })
+      .where(eq(t.id, row.id))
+    return { ...row, lease }
+  })
+}
+
+/**
+ * Reconcile a bounded batch after normal deliveries. No network call holds a
+ * transaction. Only the worker that owns the lease acknowledges it. A change
+ * while a request is in flight makes the next pass send the new value.
+ */
+export async function sendCrmClassifications(
+  target: CrmIntakeTarget,
+  now = new Date(),
+) {
+  const t = crmIntakeOutbox
+  const url = new URL("events", target.url).href
+  for (let i = 0; i < 4; i++) {
+    const row = await claimClassification(now)
+    if (!row) break
+    const { appUserId, internal } = row
+    const status = await post(
+      url,
+      target,
+      JSON.stringify({ event: "account-classification", appUserId, internal }),
+    )
+    await getSystemDb()
+      .update(t)
+      .set(
+        status === 202
+          ? { crmInternal: internal, classificationDueAt: null }
+          : {
+              classificationDueAt: new Date(
+                now.getTime() + CLASSIFICATION_RETRY_MS,
+              ),
+            },
+      )
+      .where(and(eq(t.id, row.id), eq(t.classificationDueAt, row.lease)))
+    if (status !== 202) {
+      log.warn({
+        step: "crm-intake.classification",
+        message: "CRM intake will retry the account classification",
+        status: String(status),
+      })
+      // A conflict concerns just this link. A service failure may affect every person.
+      if (status !== 409) break
+    }
+  }
+}
+
+/**
  * Starts the send in the worker: at start, after the backfill, and then each
  * minute. It starts nothing, and returns false, on each deployment that must
  * not send.
@@ -673,6 +768,7 @@ export function startCrmIntakeSender(env: Env = process.env): boolean {
         )
       }
       await sendDueCrmRows(target)
+      await sendCrmClassifications(target)
     })()
       .catch((error: unknown) =>
         log.error({
