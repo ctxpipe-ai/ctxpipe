@@ -8,6 +8,7 @@ import postgres from "postgres"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
+import { recordSpans } from "../../../test/spans.js"
 import { getSystemDb } from "../../db/client.js"
 import { ownerUrlForMigrate } from "../../db/owner-migrate-url.js"
 import { CONSOLE_ROLE_NAME } from "../../db/provision-console-role.js"
@@ -34,6 +35,7 @@ import {
   classifyAccounts,
   createBenchmarkOrganization,
 } from "../../models/account-classifications.js"
+import { applyLogContract } from "../../observability/logContract.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
 import * as admin from "./admin.js"
@@ -45,6 +47,8 @@ import * as admin from "./admin.js"
  * the console role, so the row-level security of that role applies.
  */
 
+// Use the production attribution context for the audit drain.
+recordSpans()
 const namespaceId = openWorkflowNamespaceId()
 let seed: SeededOrg
 let consoleSql: postgres.Sql
@@ -1110,6 +1114,7 @@ describe("admin.classify-accounts", () => {
       env: { service: "ctxpipe-backend", environment: "test" },
       pretty: false,
       drain: ({ event }) => {
+        applyLogContract(event)
         events.push(event)
       },
     })
@@ -1117,6 +1122,8 @@ describe("admin.classify-accounts", () => {
       const unrelatedId = randomUUID()
       await runAsConsole("admin.classify-accounts", {
         ...input,
+        orgSlug: "private-organization",
+        telemetry: { "enduser.id": "private-user", "request.id": unrelatedId },
         params: {
           ...input.params,
           requestId: unrelatedId,
@@ -1126,13 +1133,16 @@ describe("admin.classify-accounts", () => {
       const audit = events.find(
         (e) =>
           e.step === "admin.classify-accounts" &&
-          e.requestId === input.requestId,
+          e["request.id"] === input.requestId,
       )
       expect(audit).toMatchObject({
         ...input.params,
         previousOverrides: { [userId]: "customer" },
       })
       expect(audit).not.toHaveProperty("otherId")
+      expect(audit?.["ctxpipe.actor.type"]).toBe("job")
+      expect(audit?.["ctxpipe.org.slug"]).toBeUndefined()
+      expect(audit?.["enduser.id"]).toBeUndefined()
       expect(JSON.stringify(events)).not.toContain(unrelatedId)
       expect(JSON.stringify(events)).not.toContain("private@example.test")
       expect(JSON.stringify(audit)).not.toContain("@")
