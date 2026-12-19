@@ -1,5 +1,5 @@
 import { type SQLWrapper, sql } from "drizzle-orm"
-import { boolean, check, pgTable, text, timestamp } from "drizzle-orm/pg-core"
+import { boolean, check, pgTable, text } from "drizzle-orm/pg-core"
 
 import { organizations, users } from "./auth.js"
 
@@ -31,9 +31,6 @@ export const userClassifications = pgTable(
       .primaryKey()
       .references(() => users.id, { onDelete: "cascade" }),
     override: text("override").$type<AccountClassification>().notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" })
-      .defaultNow()
-      .notNull(),
   },
   (t) => [check("user_classifications_override", override(t.override))],
 )
@@ -52,9 +49,6 @@ export const organizationClassifications = pgTable(
     benchmark: boolean("benchmark").notNull().default(false),
     /** Null: the classification follows `benchmark`. */
     override: text("override").$type<AccountClassification>(),
-    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" })
-      .defaultNow()
-      .notNull(),
   },
   (t) => [check("organization_classifications_override", override(t.override))],
 )

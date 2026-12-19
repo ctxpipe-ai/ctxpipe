@@ -50,7 +50,6 @@ export async function classifyAccounts(input: {
     const missing = ids.filter((id) => !found.some((row) => row.id === id))
     if (missing.length > 0) return { missing }
 
-    const updatedAt = new Date()
     let previous: Array<{ id: string; override: AccountClassification | null }>
     if (target === "user") {
       const key = userClassifications.userId
@@ -63,8 +62,8 @@ export async function classifyAccounts(input: {
       else
         await tx
           .insert(userClassifications)
-          .values(ids.map((userId) => ({ userId, override, updatedAt })))
-          .onConflictDoUpdate({ target: key, set: { override, updatedAt } })
+          .values(ids.map((userId) => ({ userId, override })))
+          .onConflictDoUpdate({ target: key, set: { override } })
     } else {
       const key = organizationClassifications.organizationId
       previous = await tx
@@ -75,7 +74,7 @@ export async function classifyAccounts(input: {
       if (override === null)
         await tx
           .update(organizationClassifications)
-          .set({ override, updatedAt })
+          .set({ override })
           .where(inArray(key, ids))
       else
         await tx
@@ -84,10 +83,9 @@ export async function classifyAccounts(input: {
             ids.map((organizationId) => ({
               organizationId,
               override,
-              updatedAt,
             })),
           )
-          .onConflictDoUpdate({ target: key, set: { override, updatedAt } })
+          .onConflictDoUpdate({ target: key, set: { override } })
     }
     return {
       previous: Object.fromEntries(

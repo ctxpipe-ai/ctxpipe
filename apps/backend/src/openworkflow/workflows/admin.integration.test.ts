@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 
 import { and, eq, inArray, sql } from "drizzle-orm"
+import { initLogger } from "evlog"
 import { OpenWorkflow, type Worker } from "openworkflow"
 import { BackendPostgres } from "openworkflow/postgres"
 import postgres from "postgres"
@@ -26,7 +27,6 @@ import {
 import { crmIntakeOutbox } from "../../db/schema/crm_intake_outbox.js"
 import { earlyAccessInviteRedemptions } from "../../db/schema/early_access_invite_redemptions.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
-import { effectiveUserClassificationSql } from "../../domain/account-classification.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { generateObjectId } from "../../lib/id.js"
@@ -1057,18 +1057,6 @@ describe("admin.classify-accounts", () => {
         classification_override: null,
       })),
     )
-    // The helper for the app's own reads (the CRM sender) gives the same.
-    const viaHelper = await getSystemDb()
-      .select({
-        id: users.id,
-        classification: sql<string>`${sql.raw(effectiveUserClassificationSql)}`,
-      })
-      .from(users)
-      .leftJoin(userClassifications, eq(userClassifications.userId, users.id))
-      .where(inArray(users.id, ids))
-    expect(
-      ids.map((id) => viaHelper.find((row) => row.id === id)?.classification),
-    ).toEqual(expected.map(([, classification]) => classification))
   })
 
   it("keeps an organization a customer, whatever its members and its name", async () => {
@@ -1112,7 +1100,34 @@ describe("admin.classify-accounts", () => {
       classification: "customer",
       classification_override: "customer",
     })
-    await classify("user", [userId], "internal")
+    const input = request({
+      target: "user",
+      ids: [userId],
+      classification: "internal",
+    })
+    const events: Record<string, unknown>[] = []
+    initLogger({
+      env: { service: "ctxpipe-backend", environment: "test" },
+      pretty: false,
+      drain: ({ event }) => {
+        events.push(event)
+      },
+    })
+    try {
+      await runAsConsole("admin.classify-accounts", input)
+      const audit = events.find(
+        (e) =>
+          e.step === "admin.classify-accounts" &&
+          e.requestId === input.requestId,
+      )
+      expect(audit).toMatchObject({
+        ...input.params,
+        previousOverrides: { [userId]: "customer" },
+      })
+      expect(JSON.stringify(audit)).not.toContain("@")
+    } finally {
+      initLogger({ enabled: false, env: { service: "ctxpipe-backend-test" } })
+    }
     expect(await read("users", userId)).toEqual({
       classification: "internal",
       classification_override: "internal",

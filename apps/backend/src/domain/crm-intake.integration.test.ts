@@ -343,6 +343,39 @@ describe("CRM intake outbox (Postgres)", () => {
       )
   })
 
+  it("sends a new classification ahead of a full batch of due retries, oldest retry first", async () => {
+    const now = new Date()
+    const older = new Date(now.getTime() - 86400000)
+    const retries = []
+    for (const n of [1, 4, 3, 2])
+      retries.push(
+        await dueRow({
+          sentAt: older,
+          payload: null,
+          classificationDueAt: new Date(now.getTime() - n * 60000),
+        }),
+      )
+    const fresh = await dueRow({ sentAt: now, payload: null })
+    try {
+      reply = () => new Response(null, { status: 409 })
+      await sendCrmClassifications(target, now)
+      expect(posted.map((p) => p.body.appUserId)).toEqual(
+        [fresh, retries[1], retries[2], retries[3]].map((r) => r?.user.id),
+      )
+      await sendCrmClassifications(target, now)
+      expect(posted.at(-1)?.body.appUserId).toBe(retries[0]?.user.id)
+    } finally {
+      await getSystemDb()
+        .delete(users)
+        .where(
+          inArray(
+            users.id,
+            [fresh, ...retries].map((r) => r.user.id),
+          ),
+        )
+    }
+  })
+
   describe("the sign-up hook", () => {
     function signUpIn(deployment: string) {
       vi.stubEnv("DEPLOYMENT_ENVIRONMENT", deployment)

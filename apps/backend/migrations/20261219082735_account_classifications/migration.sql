@@ -2,14 +2,12 @@ CREATE TABLE "organization_classifications" (
 	"organization_id" text PRIMARY KEY,
 	"benchmark" boolean DEFAULT false NOT NULL,
 	"override" text,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "organization_classifications_override" CHECK ("override" in ('customer', 'internal', 'test'))
 );
 --> statement-breakpoint
 CREATE TABLE "user_classifications" (
 	"user_id" text PRIMARY KEY,
 	"override" text NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "user_classifications_override" CHECK ("override" in ('customer', 'internal', 'test'))
 );
 --> statement-breakpoint

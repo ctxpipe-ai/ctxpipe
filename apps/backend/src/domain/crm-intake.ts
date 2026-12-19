@@ -677,7 +677,13 @@ async function claimClassification(now: Date) {
           ),
         ),
       )
-      .orderBy(asc(t.sentAt), asc(t.id))
+      // Fresh changes first, then the longest waiting retries. An old
+      // broken link must not hold back a new classification.
+      .orderBy(
+        sql`${t.classificationDueAt} asc nulls first`,
+        asc(t.sentAt),
+        asc(t.id),
+      )
       .limit(1)
       .for("update", { of: t, skipLocked: true })
     if (!row) return

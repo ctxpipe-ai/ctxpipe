@@ -288,7 +288,6 @@ export const adminClassifyAccounts = defineAdminWorkflow(
     classification: z.enum([...ACCOUNT_CLASSIFICATIONS, "auto"] as const),
   },
   async ({ target, ids, classification }, run) => {
-    getLogger().set({ target, ids, classification })
     const { previous } = await run("classify", async () => {
       const result = await classifyAccounts({ target, ids, classification })
       if ("missing" in result)
@@ -298,7 +297,13 @@ export const adminClassifyAccounts = defineAdminWorkflow(
       return result
     })
     // The audit record: the run holds who asked and who approved.
-    getLogger().set({ previousOverrides: previous })
+    getLogger().set({
+      step: "admin.classify-accounts",
+      target,
+      ids,
+      classification,
+      previousOverrides: previous,
+    })
     return { ok: true as const, target, ids, classification }
   },
 )

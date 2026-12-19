@@ -13,8 +13,8 @@ const __dirname = fileURLToPath(new URL(".", import.meta.url))
 config({ path: resolve(__dirname, "../../.env.local"), quiet: true })
 
 const migrationsDir = join(__dirname, "../../migrations")
-const tables = "20261219081402_account_classifications"
-const target = "20261219081453_benchmark_organizations_backfill"
+const tables = "20261219082735_account_classifications"
+const target = "20261219082751_benchmark_organizations_backfill"
 const database = `ctxpipe_test_bench_orgs_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
