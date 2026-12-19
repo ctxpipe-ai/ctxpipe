@@ -1,7 +1,7 @@
 /*
  * The reporting classification of users and organizations (ADR-074
- * decision 7): `customer`, `internal` or `test`. The reports of the operator
- * console count only `customer` accounts. A user and an organization each
+ * decision 7): `customer`, `internal` or `test`. The operator console
+ * defaults to customer reports. A user and an organization each
  * have their own classification: neither follows the other. The
  * classification changes no sign-in, membership, permission or bill.
  *
@@ -11,16 +11,13 @@
  */
 
 /**
- * The domain of `users.email`, as the operator console reads it (factory
- * `machines/console/app/cohorts.mts`): the text after the last `@`, in lower
- * case, with no dot at the end.
+ * Use the final domain of the current email, ignoring case and a final dot.
  */
 const emailDomain = String.raw`regexp_replace(lower(substring(users.email from '[^@]*$')), '\.$', '')`
 
 /**
  * SQL of the effective classification of a user: the override, else the
- * classification of the domain of the email, with the rule of the operator
- * console (factory `machines/console/app/cohorts.mts`):
+ * classification of the domain of the email.
  * - `ctxpipe.ai` exactly: `internal`.
  * - `agents.ctxpipe.dev` exactly, and the domains reserved for tests
  *   (RFC 2606, RFC 6761): `example.com`, `example.net` and `example.org`

@@ -29,24 +29,28 @@ export async function classifyAccounts(input: {
 > {
   const { target, ids, classification } = input
   const override = classification === "auto" ? null : classification
-  const updatedAt = new Date()
   return getSystemDb().transaction(async (tx) => {
-    // KEY SHARE: a delete of one of the accounts waits for the commit.
+    // Serialize overlapping edits before reading the old overrides for
+    // the audit record. Lock the parent rows in ID order, even when an
+    // override does not exist yet and the batches arrive in reverse order.
     const found =
       target === "user"
         ? await tx
             .select({ id: users.id })
             .from(users)
             .where(inArray(users.id, ids))
-            .for("key share")
+            .orderBy(users.id)
+            .for("no key update")
         : await tx
             .select({ id: organizations.id })
             .from(organizations)
             .where(inArray(organizations.id, ids))
-            .for("key share")
+            .orderBy(organizations.id)
+            .for("no key update")
     const missing = ids.filter((id) => !found.some((row) => row.id === id))
     if (missing.length > 0) return { missing }
 
+    const updatedAt = new Date()
     let previous: Array<{ id: string; override: AccountClassification | null }>
     if (target === "user") {
       const key = userClassifications.userId

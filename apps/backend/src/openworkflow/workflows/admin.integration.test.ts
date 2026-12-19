@@ -30,7 +30,10 @@ import { effectiveUserClassificationSql } from "../../domain/account-classificat
 import { organizationExists } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { generateObjectId } from "../../lib/id.js"
-import { createBenchmarkOrganization } from "../../models/account-classifications.js"
+import {
+  classifyAccounts,
+  createBenchmarkOrganization,
+} from "../../models/account-classifications.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
 import * as admin from "./admin.js"
@@ -970,6 +973,30 @@ describe("admin.classify-accounts", () => {
       "admin.classify-accounts",
       request({ target, ids, classification }),
     )
+
+  it("serializes overlapping batches so the second audit sees the first edit", async () => {
+    const a = await insertUser("one.fixture")
+    const b = await insertUser("two.fixture")
+    const [first, second] = await Promise.all([
+      classifyAccounts({
+        target: "user",
+        ids: [a, b],
+        classification: "internal",
+      }),
+      classifyAccounts({ target: "user", ids: [b, a], classification: "test" }),
+    ])
+    const last = (await read("users", a))?.classification
+    expect((await read("users", b))?.classification).toBe(last)
+    const original = { previous: { [a]: null, [b]: null } }
+    if (last === "internal") {
+      expect(second).toEqual(original)
+      expect(first).toEqual({ previous: { [a]: "test", [b]: "test" } })
+    } else {
+      expect(last).toBe("test")
+      expect(first).toEqual(original)
+      expect(second).toEqual({ previous: { [a]: "internal", [b]: "internal" } })
+    }
+  })
 
   /** The rows of sign-in, membership and permission of a user. */
   async function authState(userId: string) {
