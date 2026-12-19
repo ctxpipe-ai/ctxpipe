@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import { banUser, revokeUserSessions, unbanUser } from "../../auth/ban.js"
 import { revokeInvite } from "../../auth/early-access.js"
+import { ACCOUNT_CLASSIFICATIONS } from "../../db/schema/account_classifications.js"
 import { type AdminRequest, adminRequest } from "../../domain/admin-request.js"
 import {
   AdminRefusal,
@@ -11,7 +12,9 @@ import {
   setMemberRole,
 } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
+import { classifyAccounts } from "../../models/account-classifications.js"
 import { isKnownOrgFeature, setOrgFeature } from "../../models/org-features.js"
+import { getLogger } from "../../observability/logger.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 
 /*
@@ -260,5 +263,42 @@ export const adminSetOrgFeature = defineAdminWorkflow(
       value,
       changed,
     }
+  },
+)
+
+/**
+ * Set the reporting classification of users or of organizations (ADR-074
+ * decision 7): `customer`, `internal` or `test` overrides the automatic
+ * classification, and `auto` removes the override. It changes only the
+ * classification: no sign-in, membership, permission or bill. The run
+ * changes each id or none: an id that is not an account of `target` refuses
+ * the run.
+ */
+export const adminClassifyAccounts = defineAdminWorkflow(
+  "admin.classify-accounts",
+  {
+    target: z.enum(["user", "organization"]),
+    ids: z
+      .array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, "is not an id"))
+      .min(1)
+      .max(50)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "has an id more than once",
+      }),
+    classification: z.enum([...ACCOUNT_CLASSIFICATIONS, "auto"] as const),
+  },
+  async ({ target, ids, classification }, run) => {
+    getLogger().set({ target, ids, classification })
+    const { previous } = await run("classify", async () => {
+      const result = await classifyAccounts({ target, ids, classification })
+      if ("missing" in result)
+        throw new AdminRefusal(
+          `${target === "user" ? "User" : "Organization"} not found: ${result.missing.join(", ")}`,
+        )
+      return result
+    })
+    // The audit record: the run holds who asked and who approved.
+    getLogger().set({ previousOverrides: previous })
+    return { ok: true as const, target, ids, classification }
   },
 )

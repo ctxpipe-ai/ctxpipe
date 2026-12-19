@@ -1,5 +1,9 @@
 import type { Pool, PoolClient } from "pg"
 
+import {
+  effectiveOrganizationClassificationSql,
+  effectiveUserClassificationSql,
+} from "../domain/account-classification.js"
 import { log } from "../observability/logger.js"
 import { quoteIdent } from "./provision-app-role.js"
 import { CRM_MILESTONES } from "./schema/crm_intake_outbox.js"
@@ -16,8 +20,10 @@ export const CONSOLE_ROLE_NAME = "ctxpipe_console"
  * rename one, drop the view first.
  */
 const READ_VIEWS: Record<string, string> = {
-  users: `SELECT id, name, email, email_verified, banned, ban_reason, ban_expires, created_at FROM public.users`,
-  organizations: `SELECT id, name, slug, created_at FROM public.organizations`,
+  // The reporting classification of each account (ADR-074 decision 7) is at
+  // the end, so the console of the earlier release reads the views as before.
+  users: `SELECT users.id, users.name, users.email, users.email_verified, users.banned, users.ban_reason, users.ban_expires, users.created_at, ${effectiveUserClassificationSql} AS classification, user_classifications.override AS classification_override FROM public.users LEFT JOIN public.user_classifications ON user_classifications.user_id = users.id`,
+  organizations: `SELECT organizations.id, organizations.name, organizations.slug, organizations.created_at, ${effectiveOrganizationClassificationSql} AS classification, organization_classifications.override AS classification_override FROM public.organizations LEFT JOIN public.organization_classifications ON organization_classifications.organization_id = organizations.id`,
   members: `SELECT id, organization_id, user_id, role, created_at FROM public.members`,
   invitations: `SELECT id, organization_id, email, role, status, expires_at, inviter_id, created_at FROM public.invitations`,
   sessions: `SELECT id, user_id, active_organization_id, ip_address, user_agent, created_at, expires_at FROM public.sessions`,

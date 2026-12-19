@@ -11,6 +11,10 @@ import { getSystemDb } from "../../db/client.js"
 import { ownerUrlForMigrate } from "../../db/owner-migrate-url.js"
 import { CONSOLE_ROLE_NAME } from "../../db/provision-console-role.js"
 import {
+  organizationClassifications,
+  userClassifications,
+} from "../../db/schema/account_classifications.js"
+import {
   accounts,
   apikeys,
   invitations,
@@ -22,9 +26,11 @@ import {
 import { crmIntakeOutbox } from "../../db/schema/crm_intake_outbox.js"
 import { earlyAccessInviteRedemptions } from "../../db/schema/early_access_invite_redemptions.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
+import { effectiveUserClassificationSql } from "../../domain/account-classification.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { generateObjectId } from "../../lib/id.js"
+import { createBenchmarkOrganization } from "../../models/account-classifications.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
 import * as admin from "./admin.js"
@@ -250,7 +256,14 @@ describe("the console role on workflow_runs", () => {
         "stage",
         "cost_usd",
       ],
-      organizations: ["id", "name", "slug", "created_at"],
+      organizations: [
+        "id",
+        "name",
+        "slug",
+        "created_at",
+        "classification",
+        "classification_override",
+      ],
       sessions: [
         "id",
         "user_id",
@@ -278,6 +291,8 @@ describe("the console role on workflow_runs", () => {
         "ban_reason",
         "ban_expires",
         "created_at",
+        "classification",
+        "classification_override",
       ],
     })
     expect(
@@ -296,6 +311,11 @@ describe("the console role on workflow_runs", () => {
       consoleSql`select 1 from public.user_last_sign_in limit 1`,
       consoleSql`select 1 from public.organization_model_costs limit 1`,
       consoleSql`select payload from public.crm_intake_outbox limit 1`,
+      // Only the job changes a classification.
+      consoleSql`select 1 from public.user_classifications limit 1`,
+      consoleSql`select 1 from public.organization_classifications limit 1`,
+      consoleSql`insert into public.user_classifications (user_id, override) values (${seed.userId}, 'internal')`,
+      consoleSql`update public.organization_classifications set override = 'internal'`,
     ])
       await expect(statement).rejects.toThrow(/permission denied/)
   })
@@ -904,5 +924,354 @@ describe("the fast path to off (admin.set-org-feature)", () => {
           request({ organizationId: seed.orgId, feature, value: "off" }),
         ),
       ).rejects.toThrow(/is not a known feature/)
+  })
+})
+
+describe("admin.classify-accounts", () => {
+  const userIds: string[] = []
+  const organizationIds: string[] = []
+
+  /** A user with an email at `domain`, in no organization. */
+  async function insertUser(domain: string): Promise<string> {
+    const userId = generateObjectId("user")
+    await getSystemDb()
+      .insert(users)
+      .values({
+        id: userId,
+        name: "Classified user",
+        email: `person-${randomUUID()}@${domain}`,
+      })
+    userIds.push(userId)
+    return userId
+  }
+
+  async function newOrganization(
+    memberRoles: Array<[userId: string, role: string]>,
+  ): Promise<string> {
+    const organizationId = await insertOrganization(memberRoles)
+    organizationIds.push(organizationId)
+    return organizationId
+  }
+
+  /** What the console reads: the classification and the override. */
+  async function read(view: "users" | "organizations", id: string) {
+    const rows = await consoleSql<
+      { classification: string; classification_override: string | null }[]
+    >`select classification, classification_override from ${consoleSql("console_read")}.${consoleSql(view)} where id = ${id}`
+    return rows[0]
+  }
+
+  const classify = (
+    target: string,
+    ids: string[],
+    classification: string,
+  ): Promise<unknown> =>
+    runAsConsole(
+      "admin.classify-accounts",
+      request({ target, ids, classification }),
+    )
+
+  /** The rows of sign-in, membership and permission of a user. */
+  async function authState(userId: string) {
+    const db = getSystemDb()
+    return {
+      user: await db.select().from(users).where(eq(users.id, userId)),
+      memberships: await db
+        .select()
+        .from(members)
+        .where(eq(members.userId, userId)),
+      sessions: await db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.userId, userId)),
+    }
+  }
+
+  afterAll(async () => {
+    const db = getSystemDb()
+    if (organizationIds.length > 0)
+      await db
+        .delete(organizations)
+        .where(inArray(organizations.id, organizationIds))
+    if (userIds.length > 0)
+      await db.delete(users).where(inArray(users.id, userIds))
+  })
+
+  it("classifies each user by the domain of the email, with no row, as the console's rule does", async () => {
+    const expected: Array<[domain: string, classification: string]> = [
+      ["ctxpipe.ai", "internal"],
+      ["CTXPIPE.AI.", "internal"],
+      ["team.ctxpipe.ai", "customer"],
+      ["agents.ctxpipe.dev", "test"],
+      ["ctxpipe.dev", "customer"],
+      ["example.com", "test"],
+      ["mail.example.org", "test"],
+      ["Example.Net", "test"],
+      ["example.com.au", "customer"],
+      ["notexample.com", "customer"],
+      ["build.test", "test"],
+      ["host.invalid", "test"],
+      ["localhost", "test"],
+      ["example", "test"],
+      ["made-up-customer.dev", "customer"],
+    ]
+    const ids: string[] = []
+    for (const [domain] of expected) ids.push(await insertUser(domain))
+    const rows = await consoleSql<
+      { id: string; classification: string; classification_override: null }[]
+    >`select id, classification, classification_override from console_read.users where id in ${consoleSql(ids)}`
+    expect(
+      ids.map((id) => rows.find((row) => row.id === id)),
+      "console_read.users",
+    ).toEqual(
+      expected.map(([, classification], i) => ({
+        id: ids[i],
+        classification,
+        classification_override: null,
+      })),
+    )
+    // The helper for the app's own reads (the CRM sender) gives the same.
+    const viaHelper = await getSystemDb()
+      .select({
+        id: users.id,
+        classification: sql<string>`${sql.raw(effectiveUserClassificationSql)}`,
+      })
+      .from(users)
+      .leftJoin(userClassifications, eq(userClassifications.userId, users.id))
+      .where(inArray(users.id, ids))
+    expect(
+      ids.map((id) => viaHelper.find((row) => row.id === id)?.classification),
+    ).toEqual(expected.map(([, classification]) => classification))
+  })
+
+  it("keeps an organization a customer, whatever its members and its name", async () => {
+    const internalUser = await insertUser("ctxpipe.ai")
+    const testUser = await insertUser("example.com")
+    const organizationId = await newOrganization([
+      [internalUser, "owner"],
+      [testUser, "member"],
+    ])
+    await getSystemDb()
+      .update(organizations)
+      .set({ name: "ctxpipe internal test benchmark" })
+      .where(eq(organizations.id, organizationId))
+    expect(await read("organizations", organizationId)).toEqual({
+      classification: "customer",
+      classification_override: null,
+    })
+  })
+
+  it("overrides a user, also with customer, resets it with auto, and changes no sign-in, membership or permission", async () => {
+    const userId = await insertUser("example.com")
+    const organizationId = await newOrganization([[userId, "owner"]])
+    await getSystemDb()
+      .insert(sessions)
+      .values({
+        id: generateObjectId("sess"),
+        token: randomUUID(),
+        userId,
+        expiresAt: new Date(Date.now() + 60_000),
+        updatedAt: new Date(),
+      })
+    const before = await authState(userId)
+
+    expect(await classify("user", [userId], "customer")).toEqual({
+      ok: true,
+      target: "user",
+      ids: [userId],
+      classification: "customer",
+    })
+    expect(await read("users", userId)).toEqual({
+      classification: "customer",
+      classification_override: "customer",
+    })
+    await classify("user", [userId], "internal")
+    expect(await read("users", userId)).toEqual({
+      classification: "internal",
+      classification_override: "internal",
+    })
+    // The organization of the user keeps its own classification.
+    expect(await read("organizations", organizationId)).toEqual({
+      classification: "customer",
+      classification_override: null,
+    })
+
+    expect(await classify("user", [userId], "auto")).toEqual({
+      ok: true,
+      target: "user",
+      ids: [userId],
+      classification: "auto",
+    })
+    expect(await read("users", userId)).toEqual({
+      classification: "test",
+      classification_override: null,
+    })
+    expect(
+      await getSystemDb()
+        .select()
+        .from(userClassifications)
+        .where(eq(userClassifications.userId, userId)),
+    ).toEqual([])
+    expect(await authState(userId)).toEqual(before)
+  })
+
+  it("overrides and resets organizations in one run, and their members keep their own classification", async () => {
+    const userId = await insertUser("made-up-customer.dev")
+    const first = await newOrganization([[userId, "owner"]])
+    const second = await newOrganization([[userId, "owner"]])
+    const before = await authState(userId)
+
+    await classify("organization", [first, second], "internal")
+    for (const id of [first, second])
+      expect(await read("organizations", id)).toEqual({
+        classification: "internal",
+        classification_override: "internal",
+      })
+    expect(await read("users", userId)).toEqual({
+      classification: "customer",
+      classification_override: null,
+    })
+    await classify("organization", [first], "auto")
+    expect(await read("organizations", first)).toEqual({
+      classification: "customer",
+      classification_override: null,
+    })
+    expect(await read("organizations", second)).toEqual({
+      classification: "internal",
+      classification_override: "internal",
+    })
+    expect(await authState(userId)).toEqual(before)
+  })
+
+  it("flags the organization that the eval hydrate makes, and no organization that is there already", async () => {
+    const suffix = randomUUID().slice(0, 8)
+    const benchmark = {
+      id: `org_orgbench_${suffix}`,
+      slug: `orgbench-${suffix}`,
+      name: `orgbench-${suffix}`,
+    }
+    organizationIds.push(benchmark.id)
+    await createBenchmarkOrganization(benchmark)
+    await createBenchmarkOrganization(benchmark)
+    expect(await read("organizations", benchmark.id)).toEqual({
+      classification: "test",
+      classification_override: null,
+    })
+
+    // An operator can override a benchmark organization; auto brings back test.
+    await classify("organization", [benchmark.id], "customer")
+    expect(await read("organizations", benchmark.id)).toEqual({
+      classification: "customer",
+      classification_override: "customer",
+    })
+    await classify("organization", [benchmark.id], "auto")
+    expect(await read("organizations", benchmark.id)).toEqual({
+      classification: "test",
+      classification_override: null,
+    })
+
+    // The hydrate does not flag an organization that it did not make.
+    const tenant = await newOrganization([])
+    const [row] = await getSystemDb()
+      .select({ slug: organizations.slug, name: organizations.name })
+      .from(organizations)
+      .where(eq(organizations.id, tenant))
+    if (!row) throw new Error("the organization is missing")
+    await createBenchmarkOrganization({ id: tenant, ...row })
+    expect(await read("organizations", tenant)).toEqual({
+      classification: "customer",
+      classification_override: null,
+    })
+  })
+
+  it("refuses a batch with an id that is not there, and changes none of the others", async () => {
+    const userId = await insertUser("made-up-customer.dev")
+    const organizationId = await newOrganization([[userId, "owner"]])
+    await expect(
+      classify("user", [userId, "user_missing"], "internal"),
+    ).rejects.toThrow(/User not found: user_missing/)
+    // An organization id is not a user, and a user id is not an organization.
+    await expect(
+      classify("user", [userId, organizationId], "internal"),
+    ).rejects.toThrow(`User not found: ${organizationId}`)
+    await expect(
+      classify("organization", [organizationId, userId], "test"),
+    ).rejects.toThrow(`Organization not found: ${userId}`)
+    expect(await read("users", userId)).toEqual({
+      classification: "customer",
+      classification_override: null,
+    })
+    expect(await read("organizations", organizationId)).toEqual({
+      classification: "customer",
+      classification_override: null,
+    })
+  })
+
+  it("refuses a run whose input is not valid", async () => {
+    const userId = await insertUser("made-up-customer.dev")
+    const ids = (count: number) =>
+      Array.from({ length: count }, (_, i) => `${userId}${i}`)
+    for (const params of [
+      { ids: [userId], classification: "internal" },
+      { target: "team", ids: [userId], classification: "internal" },
+      { target: "user", ids: [userId] },
+      { target: "user", ids: [userId], classification: "vip" },
+      { target: "user", ids: [userId], classification: "Internal" },
+      { target: "user", ids: userId, classification: "internal" },
+      { target: "user", ids: [], classification: "internal" },
+      { target: "user", ids: [userId, ...ids(50)], classification: "internal" },
+      { target: "user", ids: [userId, userId], classification: "internal" },
+      { target: "user", ids: [userId, ""], classification: "internal" },
+      {
+        target: "user",
+        ids: [userId, "person@example.com"],
+        classification: "internal",
+      },
+      {
+        target: "user",
+        ids: [userId, `${userId}' or '1'='1`],
+        classification: "internal",
+      },
+    ])
+      await expect(
+        runAsConsole("admin.classify-accounts", request(params)),
+        JSON.stringify(params),
+      ).rejects.toThrow()
+    expect(await read("users", userId)).toEqual({
+      classification: "customer",
+      classification_override: null,
+    })
+    // Fifty ids is the most: such a batch runs.
+    const fifty = [userId]
+    for (let i = 1; i < 50; i++)
+      fifty.push(await insertUser("made-up-customer.dev"))
+    await classify("user", fifty, "test")
+    const rows = await consoleSql<{ classification: string }[]>`
+      select classification from console_read.users where id in ${consoleSql(fifty)}`
+    expect(rows.map((row) => row.classification)).toEqual(
+      fifty.map(() => "test"),
+    )
+  })
+
+  it("deletes the classification with its user or organization", async () => {
+    const userId = await insertUser("made-up-customer.dev")
+    const organizationId = await insertOrganization([[userId, "owner"]])
+    await classify("user", [userId], "internal")
+    await classify("organization", [organizationId], "test")
+    const db = getSystemDb()
+    await db.delete(organizations).where(eq(organizations.id, organizationId))
+    await db.delete(users).where(eq(users.id, userId))
+    expect(
+      await db
+        .select()
+        .from(userClassifications)
+        .where(eq(userClassifications.userId, userId)),
+    ).toEqual([])
+    expect(
+      await db
+        .select()
+        .from(organizationClassifications)
+        .where(eq(organizationClassifications.organizationId, organizationId)),
+    ).toEqual([])
   })
 })

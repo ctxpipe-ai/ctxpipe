@@ -111,6 +111,23 @@ of OpenRouter. With another gateway, it reads the answer on for up to a minute
 to get the usage, and your provider charges you for that part too.
 When you delete an organization, Postgres deletes its rows too.
 
+The views `console_read.users` and `console_read.organizations` end with the
+columns `classification` and `classification_override`. The classification is
+`customer`, `internal` or `test`. It tells an operator console which accounts
+to count in its reports. It changes no sign-in, membership, permission or bill,
+and no API of ctxpipe returns it. A user with no override has the
+classification of the domain of the email: `ctxpipe.ai` is `internal`.
+`agents.ctxpipe.dev`, and the domains reserved for tests (`example.com`,
+`example.net` and `example.org` with their subdomains, and the top-level
+domains `test`, `example`, `invalid` and `localhost`), are `test`. Each other
+domain is `customer`. An organization with no override is `customer`, or
+`test` when the benchmark tooling of ctxpipe made it. Its members and its name
+do not change it. The operator job `admin.classify-accounts` sets an override
+(`customer` too) for 1 to 50 users or organizations, or removes it with `auto`.
+When an ID is not there, the job refuses and changes nothing.
+`classification_override` shows the override, or null. When you delete a user
+or an organization, Postgres deletes its override too.
+
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
 `BEFORE INSERT` triggers on `repository_checkouts`, `confluence_spaces`, and
