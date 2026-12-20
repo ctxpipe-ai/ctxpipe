@@ -45,6 +45,9 @@ connects Buildkite, your backend also calls `graphql.buildkite.com` once.
 
 ## Verify the connector
 
+Finish one build in a selected pipeline. Check for its file in the Workspace.
+If it does not arrive, [check the webhook](#troubleshooting).
+
 1. Open **Connectors**, select **Add connection**, then select **Connect** on
    the **Buildkite** row.
 2. Paste an API access token with only `read_pipelines` and `read_builds`.

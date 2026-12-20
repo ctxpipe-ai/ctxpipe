@@ -3,20 +3,9 @@ title: Model configuration
 description: LLM tiers, embedding models, and OpenAI-compatible providers when self-hosting ctxpipe.
 ---
 
-When you self-host ctxpipe, you set the LLM and embedding models with environment variables. The service supports any OpenAI-compatible HTTP API. Use **`MODEL_PROVIDER`** to select OpenRouter-specific features, Azure (`api-key` auth), or Bedrock (native SDK with IAM SigV4).
-
-## `MODEL_PROVIDER` values
-
-| Value          | Auth (chat + embeddings) | `MODEL_PROVIDER_URL` default | Notes |
-| -------------- | -------------------------- | ------------------------------ | ----- |
-| `openai-like`  | `Authorization: Bearer`    | `https://openrouter.ai/api/v1` | Generic compatible API; no OpenRouter-only extras. |
-| `openrouter`   | `Authorization: Bearer`    | same                           | Enables plugins, prompt cache, reasoning flags, medium-tier model fallbacks. |
-| `azure`        | `api-key` header only      | **required**                   | Set your Azure OpenAI OpenAI-compatible base URL; override model name env vars for deployment IDs. |
-| `bedrock`      | IAM SigV4 (ECS task role)  | not required                   | Native Bedrock Runtime via AWS SDK. Set `MODEL_BEDROCK_AWS_REGION` or rely on `AWS_REGION` / `AWS_DEFAULT_REGION`. No `MODEL_PROVIDER_API_KEY` on AWS CDK deployments. |
-
-If you do not set **`MODEL_PROVIDER`**, it defaults to **`openai-like`**. A call goes to OpenRouter, with its zero data retention (ZDR) routing, when `MODEL_PROVIDER` is `openrouter` or when the host of `MODEL_PROVIDER_URL` is `openrouter.ai`. Only `openrouter` also adds the fallback models, the prompt cache, and the reasoning flags.
-
-For Vertex and other gateways that expect Bearer and a base URL, use **`openai-like`**. If you route through OpenRouter, use **`openrouter`**.
+Choose a provider for chat and the knowledge plane. Set `MODEL_PROVIDER`
+and the models for your deployment. The model proxy also accepts Azure
+OpenAI, but the knowledge plane cannot use it.
 
 ## Recommended setups
 
@@ -51,6 +40,19 @@ Another provider works too. Then set a decision model of its own (see
 [Decision model](#decision-model)). See
 [Knowledge plane](/docs/self-hosting/knowledge-plane) for what each model
 gets.
+
+## `MODEL_PROVIDER` values
+
+| Value          | Auth (chat + embeddings) | `MODEL_PROVIDER_URL` default | Notes |
+| -------------- | -------------------------- | ------------------------------ | ----- |
+| `openai-like`  | `Authorization: Bearer`    | `https://openrouter.ai/api/v1` | Generic compatible API; no OpenRouter-only extras. |
+| `openrouter`   | `Authorization: Bearer`    | same                           | Enables plugins, prompt cache, reasoning flags, medium-tier model fallbacks. |
+| `azure`        | `api-key` header only      | **required**                   | Model proxy only. The knowledge plane rejects Azure. No Workspace becomes ready. |
+| `bedrock`      | IAM SigV4 (ECS task role)  | not required                   | Native Bedrock Runtime via AWS SDK. Set `MODEL_BEDROCK_AWS_REGION` or rely on `AWS_REGION` / `AWS_DEFAULT_REGION`. No `MODEL_PROVIDER_API_KEY` on AWS CDK deployments. |
+
+If you do not set **`MODEL_PROVIDER`**, it defaults to **`openai-like`**. A call goes to OpenRouter, with its zero data retention (ZDR) routing, when `MODEL_PROVIDER` is `openrouter` or when the host of `MODEL_PROVIDER_URL` is `openrouter.ai`. Only `openrouter` also adds the fallback models, the prompt cache, and the reasoning flags.
+
+For Vertex and other gateways that expect Bearer and a base URL, use **`openai-like`**. If you route through OpenRouter, use **`openrouter`**.
 
 ## Bedrock
 
@@ -245,6 +247,12 @@ MODEL_PROVIDER_URL=https://openrouter.ai/api/v1
 ```
 
 ### Azure OpenAI
+
+<Callout type="warn" title="Model proxy only">
+  The [knowledge plane](/docs/self-hosting/knowledge-plane) cannot use Azure.
+  Workspaces stay unready. Use `openrouter`, `openai-like` or `bedrock` for
+  a full deployment. The example below shows the proxy settings only.
+</Callout>
 
 ```bash
 MODEL_PROVIDER=azure

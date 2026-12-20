@@ -6,7 +6,10 @@ import { DocsLayout } from "fumadocs-ui/layouts/docs"
 import Link from "next/link"
 import type { ReactNode } from "react"
 
-import { DocsCustomNav } from "./docs-custom-nav"
+import { isSelfHostingPath } from "@/lib/docs-mode"
+
+import { DocsCustomNav, ProductLinks } from "./docs-custom-nav"
+import { DocsNavigationKeys } from "./docs-navigation"
 import { DocsSidebarModeLinks } from "./docs-sidebar-mode-links"
 
 type DocsModeLayoutProps = {
@@ -15,17 +18,6 @@ type DocsModeLayoutProps = {
   selfHostingTree: PageTree.Root
   /** The sidebar links the changelog only when it has an entry. */
   showChangelog: boolean
-}
-
-function normalisePathname(pathname: string) {
-  return pathname.endsWith("/") && pathname !== "/"
-    ? pathname.slice(0, -1)
-    : pathname || "/"
-}
-
-function isSelfHostingPath(pathname: string) {
-  const p = normalisePathname(pathname)
-  return p === "/docs/self-hosting" || p.startsWith("/docs/self-hosting/")
 }
 
 export function DocsModeLayout({
@@ -56,16 +48,17 @@ export function DocsModeLayout({
         /* collapse lives in the top nav (SidebarCollapseTrigger); skip rendering
            the in-sidebar duplicate trigger and the CollapsibleControl float */
         collapsible: false,
-        /* keep folders expanded by default so all pages are visible initially */
-        defaultOpenLevel: 99,
         footer: (
-          <Link
-            href="/llms.txt"
-            prefetch={false}
-            className="px-2 py-1.5 text-xs text-fd-muted-foreground transition-colors hover:text-fd-accent-foreground"
-          >
-            llms.txt for your agent
-          </Link>
+          <div className="flex flex-col gap-1">
+            <ProductLinks mobile />
+            <Link
+              href="/llms.txt"
+              prefetch={false}
+              className="px-2 py-1.5 text-xs text-fd-muted-foreground transition-colors hover:text-fd-accent-foreground"
+            >
+              llms.txt for your agent
+            </Link>
+          </div>
         ),
         /*
          * SidebarHeader is still rendered (title link + hidden search slot) but
@@ -83,6 +76,7 @@ export function DocsModeLayout({
       ]}
       themeSwitch={{ enabled: false }}
     >
+      <DocsNavigationKeys />
       {children}
     </DocsLayout>
   )

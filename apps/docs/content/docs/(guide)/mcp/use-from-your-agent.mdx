@@ -26,6 +26,17 @@ Code in the other repositories is a second entry to the same loop: call
 `search_knowledge`, `read_file`, and `search_code` load when the session
 starts. A client loads the other tools when the agent needs them.
 
+## Verify a source and correct it
+
+Ask the agent which checks must pass before a release. Have it search for
+the release guide, open the matching file and follow the link to the
+decision behind a check. Compare that decision with the current workflow.
+
+If the guide is wrong, use a branch in the Workspace repository.
+An agent with Git write access can edit the file and open a pull request.
+The MCP tools only read. After review and merge, repeat the search and
+check the cited revision.
+
 ## The tools
 
 | Tool | What it does | Main arguments |

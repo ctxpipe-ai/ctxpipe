@@ -38,6 +38,12 @@ the issue or the incident behind a decision. See
 
 ## Write it down once
 
+Suppose the release checklist changes. Ask your agent to open the release
+guide and the workflow that runs the checks. With Git write access, the agent
+can update the guide on a branch. Check the diff and merge the pull request.
+After indexing, ask a second agent which checks must pass. Open its citation
+to verify the change.
+
 When chat or an agent finds a fact that the team needs later, ask Workspace
 chat to write it as a knowledge file. Review the diff and open a pull request. The next
 person and the next agent start from that file.
@@ -51,8 +57,9 @@ use an organization API key. See [API keys](/docs/mcp/api-keys).
 
 ## Run ctxpipe on your own infrastructure
 
-The open-source core runs on Docker Compose or AWS CDK. Your source
-data and model calls stay in your infrastructure. See
+The open-source core runs on Docker Compose or AWS CDK. Your deployment
+stores your source data. It sends model requests to the
+[providers you configure](/docs/self-hosting/models#recommended-setups). See
 [Self-hosting](/docs/self-hosting).
 
 <Cards>

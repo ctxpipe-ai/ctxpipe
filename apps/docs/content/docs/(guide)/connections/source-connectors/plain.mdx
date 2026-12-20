@@ -41,6 +41,8 @@ personal data in the text can remain.
 
 ## Prerequisites
 
+On your own deployment, [check the operator requirements](/docs/self-hosting/plain) first.
+
 - A Plain admin who can add a machine user and an API key.
 - A [Workspace](/docs/workspaces) whose repository the ctxpipe GitHub App can
   write to. The repository must use format 2 or higher. If it does not, the
@@ -180,34 +182,74 @@ the Plain webhook delivery.
 
 ## Troubleshooting
 
+<details>
+<summary>
+
 ### A test thread does not sync
+
+</summary>
 
 Plain shows a test thread only to the person who created it, so the API key
 cannot read it. To test the thread sync, send an email to your support
 address, and add a selected label to the new thread.
 
+</details>
+
+<details>
+<summary>
+
 ### A label or a Help Center does not sync
+
+</summary>
 
 Plain refuses a read when the key does not have a permission in the list
 above. The source can still show OK. Add that permission to the key in
 Plain, then select **Sync now** in the menu of the connector card.
 
+</details>
+
+<details>
+<summary>
+
 ### The setup names missing permissions
+
+</summary>
 
 The key does not have every permission in the list. Create a new key on the
 machine user with all of them, and paste it.
 
+</details>
+
+<details>
+<summary>
+
 ### Add to a Workspace shows an error
+
+</summary>
 
 The dialog shows a message about the format, the write access, or your role.
 See [Troubleshooting](/docs/connections#troubleshooting).
 
+</details>
+
+<details>
+<summary>
+
 ### No pull request appears
+
+</summary>
 
 Confirm that the GitHub App has write access to the Workspace repository. If
 the dialog reports an error, close it and try again.
 
+</details>
+
+<details>
+<summary>
+
 ### The source shows a status other than OK
+
+</summary>
 
 Read the status and the reason of the row in **Settings**. See
 [Source status](/docs/workspaces/settings#source-status).
@@ -216,7 +258,14 @@ When a selected Help Center or label is deleted or archived in Plain, ctxpipe
 tries it in three sync cycles and keeps its files. Then the source shows
 **Out of access**. Remove the Help Center or the label from the source.
 
+</details>
+
+<details>
+<summary>
+
 ### The card says that threads sync once a day
+
+</summary>
 
 Plain did not accept the webhook target. Plain sends webhooks only to a
 public HTTPS address, and a workspace can have at most 25 targets. Select
@@ -224,7 +273,14 @@ public HTTPS address, and a workspace can have at most 25 targets. Select
 the daily sync and **Sync now**. A reconnect replaces the target, so it also
 helps when someone deleted the target in Plain.
 
+</details>
+
+<details>
+<summary>
+
 ### The card shows “Needs reconnect”
+
+</summary>
 
 Plain refused the saved key, for example because someone deleted it.
 ctxpipe keeps the files and stops the sync. Select **Reconnect Plain** on
@@ -232,15 +288,31 @@ the card and paste a new key. A permission that the key does not have does
 not show here. See
 [A label or a Help Center does not sync](#a-label-or-a-help-center-does-not-sync).
 
+</details>
+
+<details>
+<summary>
+
 ### Removing the connector
+
+</summary>
 
 Choose **Remove connector** in the menu of the connector card. See
 [How content stays current](/docs/connections#how-content-stays-current) for
 what stays in Git. ctxpipe also deletes the webhook target in Plain while the key works. When the
 key no longer works, delete the target in **Settings → Webhooks** in Plain.
 
+</details>
+
+<details>
+<summary>
+
 ### More than one ctxpipe target in Plain
+
+</summary>
 
 A failed request can leave an extra ctxpipe webhook target in Plain. ctxpipe
 refuses its events. Delete each ctxpipe target in **Settings → Webhooks** in
 Plain except the newest, or delete all of them and select **Reconnect Plain**.
+
+</details>

@@ -1,25 +1,32 @@
 ---
 title: Connect your agent
-description: Install the ctxpipe MCP in Claude, Claude Code, Cursor, Codex, OpenCode, VS Code, Gemini CLI, Cline, or Antigravity, from the Claude directory, with the CLI, or by hand.
+description: Run the setup wizard, authorize your client and check that it can read your Workspace.
 ---
-
-ctxpipe has one remote MCP server for every organization:
-
-```text
-https://app.ctxpipe.ai/mcp
-```
-
-A self-hosted deployment uses the same `/mcp` path on its own origin. The
-server uses Streamable HTTP. It gives your agent
-[seven read-only tools](/docs/mcp/use-from-your-agent).
 
 ## Install with the CLI
 
-Run this in a repository:
+Choose your deployment. Run the command in your repository.
+
+<Tabs items={["Hosted", "Self-hosted"]}>
+<Tab value="Hosted">
 
 ```bash
 npx ctxpipe init
 ```
+
+</Tab>
+<Tab value="Self-hosted">
+
+Replace `https://ctx.example.com` with the public origin of your deployment.
+
+```bash
+npx ctxpipe init --base-url https://ctx.example.com
+```
+
+[Check the self-hosted MCP endpoint](/docs/self-hosting/mcp).
+
+</Tab>
+</Tabs>
 
 The wizard signs you in, asks which organization and agent clients to
 configure, and shows the planned file changes before it writes them. Write the
@@ -27,8 +34,63 @@ configuration to the repository, to your user profile, or to both. To share the
 setup with your team, commit the repository configuration that the CLI writes.
 It holds no secret.
 
-The wizard can also set up [local memory](/docs/mcp/local-memory). To configure
+The wizard can also set up [local memory](/docs/mcp/local-memory) so agents can share lessons in Git. To configure
 the MCP only, run `npx ctxpipe mcp add`.
+
+The CLI sign-in is only for setup. The CLI keeps it in the OS keychain, or in
+`~/.config/ctxpipe/` when no keychain is available. Your agent client asks you
+to authorize ctxpipe separately the first time it connects.
+
+## Authorize the client
+
+The first time your client connects, it opens ctxpipe in the browser:
+
+1. Sign in to ctxpipe.
+2. Select the organizations that the client can read. The organization of your
+   current session is selected. Select at least one.
+3. Leave **Also allow changes** clear. It shows only when a client asks for
+   write access, and the MCP tools never need it.
+4. Approve. The client returns to your agent, ready to use.
+
+Each tool call names one of the organizations that you selected. To change the
+set later, or to revoke the client, open
+[Connected apps](/docs/mcp/connected-apps).
+
+## Check the connection
+
+Ask your agent to run this check.
+
+```text
+Use list_workspaces to find my Workspace. Search it with search_knowledge
+for the release process. Open a result with read_file and cite its path.
+```
+
+Check that you see your Workspace and can open the cited file. Choose a topic
+your team has documented. If you see `workspace_not_ready`,
+[check indexing](/docs/workspaces/indexing#read-the-status).
+If the Workspace is missing, [check the approved organizations](/docs/mcp/connected-apps).
+
+## Troubleshooting
+
+- **The client asks for authorization after the CLI signed you in.** This is
+  correct. The CLI sign-in and the client authorization are separate.
+- **The connection fails with only a URL.** Add the `type` field for your
+  client. Most clients do not detect the transport.
+- **Cursor or Claude Code refuses the server type.** Use `"type": "http"`.
+- **OpenCode shows the server, but it does not connect.** Use the top-level
+  `mcp.ctxpipe` shape with `type: "remote"` and `enabled: true`.
+- **The client cannot finish the browser sign-in.** Use an
+  [API key](/docs/mcp/api-keys).
+- **A tool returns `org_not_found`.** See
+  [Connected apps](/docs/mcp/connected-apps#when-a-tool-says-org_not_found).
+
+Old configurations can have `?orgSlug=` in the URL. The server ignores it, so
+you can keep it or remove it. The current CLI writes the URL without it.
+
+## Client configuration files
+
+To set up a single client, [choose your client](#configure-a-client-by-hand).
+The table shows where the CLI writes each configuration.
 
 | Client | Repository configuration | User configuration |
 | --- | --- | --- |
@@ -40,10 +102,6 @@ the MCP only, run `npx ctxpipe mcp add`.
 | **Gemini CLI** | `.gemini/settings.json` | `~/.gemini/settings.json` |
 | **Cline** | Prints the steps: Cline keeps its MCP servers in its own settings. | Prints the steps. |
 | **Antigravity** | `.agents/mcp_config.json`. For an API key, it prints the entry for `~/.gemini/config/mcp_config.json`. | `~/.gemini/config/mcp_config.json`. For an API key, it prints the entry. |
-
-The CLI sign-in is only for setup. The CLI keeps it in the OS keychain, or in
-`~/.config/ctxpipe/` when no keychain is available. Your agent client asks you
-to authorize ctxpipe separately the first time it connects.
 
 ### Scripts and CI
 
@@ -70,28 +128,33 @@ The directory listings connect to `app.ctxpipe.ai`. For a self-hosted
 deployment, use a [copy of the plugin](/docs/mcp/claude-plugin#self-host) or
 configure the client by hand.
 
-## Authorize the client
-
-The first time your client connects, it opens ctxpipe in the browser:
-
-1. Sign in to ctxpipe.
-2. Select the organizations that the client can read. The organization of your
-   current session is selected. Select at least one.
-3. Leave **Also allow changes** clear. It shows only when a client asks for
-   write access, and the MCP tools never need it.
-4. Approve. The client returns to your agent, ready to use.
-
-Each tool call names one of the organizations that you selected. To change the
-set later, or to revoke the client, open
-[Connected apps](/docs/mcp/connected-apps).
-
 ## Configure a client by hand
+
+ctxpipe has one remote MCP server for every organization:
+
+```text
+https://app.ctxpipe.ai/mcp
+```
+
+A self-hosted deployment uses the same `/mcp` path on its own origin. The
+server uses Streamable HTTP. It gives your agent
+[seven read-only tools](/docs/mcp/use-from-your-agent).
+
 
 Use manual configuration when the CLI does not support your client, or when
 another tool manages the configuration. The client opens the browser to
 authorize, so the configuration holds no token.
 
+[Claude Code](#claude-code) · [Cursor](#cursor) · [Codex](#codex) ·
+[OpenCode](#opencode) · [Gemini CLI](#gemini-cli) · [Cline](#cline) ·
+[Antigravity](#antigravity) · [VS Code](#vs-code--copilot)
+
+<details>
+<summary>
+
 ### Claude Code
+
+</summary>
 
 `.mcp.json` in the repository:
 
@@ -109,7 +172,14 @@ authorize, so the configuration holds no token.
 For your user profile, run
 `claude mcp add --transport http ctxpipe --scope user https://app.ctxpipe.ai/mcp`.
 
+</details>
+
+<details>
+<summary>
+
 ### Cursor
+
+</summary>
 
 `.cursor/mcp.json` in the repository, or `~/.cursor/mcp.json`:
 
@@ -124,13 +194,27 @@ For your user profile, run
 }
 ```
 
+</details>
+
+<details>
+<summary>
+
 ### Codex
+
+</summary>
 
 ```bash
 codex mcp add ctxpipe --url "https://app.ctxpipe.ai/mcp"
 ```
 
+</details>
+
+<details>
+<summary>
+
 ### OpenCode
+
+</summary>
 
 `opencode.json` in the repository, or `~/.config/opencode/opencode.json`:
 
@@ -146,7 +230,14 @@ codex mcp add ctxpipe --url "https://app.ctxpipe.ai/mcp"
 }
 ```
 
+</details>
+
+<details>
+<summary>
+
 ### Gemini CLI
+
+</summary>
 
 `.gemini/settings.json` in the repository, or `~/.gemini/settings.json`.
 `httpUrl` is the streamable HTTP transport:
@@ -161,7 +252,14 @@ codex mcp add ctxpipe --url "https://app.ctxpipe.ai/mcp"
 }
 ```
 
+</details>
+
+<details>
+<summary>
+
 ### Cline
+
+</summary>
 
 Cline keeps its MCP servers in its own settings. In Cline, open **MCP
 Servers** > **Remote Servers**. Set **Server Name** to `ctxpipe`, **Server
@@ -182,7 +280,14 @@ Servers** > **Configure** > **Configure MCP Servers**, and add the entry to
 }
 ```
 
+</details>
+
+<details>
+<summary>
+
 ### Antigravity
+
+</summary>
 
 `.agents/mcp_config.json` in the repository, or
 `~/.gemini/config/mcp_config.json`. `serverUrl` takes the streamable HTTP
@@ -198,7 +303,14 @@ transport:
 }
 ```
 
+</details>
+
+<details>
+<summary>
+
 ### VS Code / Copilot
+
+</summary>
 
 `.vscode/mcp.json` in the repository:
 
@@ -216,39 +328,19 @@ transport:
 For your user profile, use the install link that
 `npx ctxpipe mcp add --client vscode --scope user` prints.
 
+</details>
+
+<details>
+<summary>
+
 ### Other clients
+
+</summary>
 
 Use the endpoint URL with the Streamable HTTP transport. The name of the
 transport key changes between clients. Read the documentation of your client.
 
-## Check the connection
-
-Ask your agent:
-
-```text
-Call the ctxpipe list_workspaces tool, then search_knowledge for our
-standards on authentication.
-```
-
-A finished browser sign-in does not prove tool access. The tools must return
-your Workspaces.
-
-## Troubleshooting
-
-- **The client asks for authorization after the CLI signed you in.** This is
-  correct. The CLI sign-in and the client authorization are separate.
-- **The connection fails with only a URL.** Add the `type` field for your
-  client. Most clients do not detect the transport.
-- **Cursor or Claude Code refuses the server type.** Use `"type": "http"`.
-- **OpenCode shows the server, but it does not connect.** Use the top-level
-  `mcp.ctxpipe` shape with `type: "remote"` and `enabled: true`.
-- **The client cannot finish the browser sign-in.** Use an
-  [API key](/docs/mcp/api-keys).
-- **A tool returns `org_not_found`.** See
-  [Connected apps](/docs/mcp/connected-apps#when-a-tool-says-org_not_found).
-
-Old configurations can have `?orgSlug=` in the URL. The server ignores it, so
-you can keep it or remove it. The current CLI writes the URL without it.
+</details>
 
 ## Related
 

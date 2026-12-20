@@ -39,6 +39,8 @@ export const changelog = defineCollections({
 
 export default defineConfig({
   mdxOptions: {
+    // The search route reads this export from each compiled page.
+    valueToExport: ["structuredData"],
     rehypeCodeOptions: {
       themes: {
         light: "github-light",

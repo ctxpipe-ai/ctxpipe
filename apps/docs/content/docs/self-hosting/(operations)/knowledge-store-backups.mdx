@@ -3,6 +3,11 @@ title: Back up the knowledge store
 description: Back up and restore ClickHouse on Docker Compose, the knowledge store on AWS CDK, and when a full rebuild is the better choice.
 ---
 
+Check where ClickHouse stores old parts before you copy a volume.
+For [Docker Compose](#docker-compose) with an S3 disk, keep the bucket data too.
+For [AWS CDK](#aws-cdk), follow the host and bucket procedure.
+After a restore, open a known Workspace and search for a file you can verify.
+
 ClickHouse holds only content that ctxpipe makes from the Workspace
 repositories. Thus you can always rebuild it. A backup makes the recovery
 faster and cheaper. After a restore, the projection of each Workspace reuses

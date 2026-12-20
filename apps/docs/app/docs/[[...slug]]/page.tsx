@@ -4,6 +4,8 @@ import {
   ImageZoom,
   type ImageZoomProps,
 } from "fumadocs-ui/components/image-zoom"
+import { Tabs, Tab } from "fumadocs-ui/components/tabs"
+import { PageTOCPopoverItems } from "fumadocs-ui/layouts/docs/page"
 import defaultMdxComponents from "fumadocs-ui/mdx"
 import {
   DocsBody,
@@ -22,6 +24,8 @@ import { ConfluenceDataModelDiagram } from "../components/confluence-data-model-
 import { Card, Cards } from "../components/docs-card"
 import { DocsCopyMarkdown } from "../components/docs-copy-markdown"
 import { ImageSlot } from "../components/docs-image-slot"
+import { DocsOutline } from "../components/docs-navigation"
+import { VariableFinder } from "../components/docs-reference"
 import { Step, Steps } from "../components/docs-steps"
 
 function ZoomableImage({ alt = "", ...props }: ComponentProps<"img">) {
@@ -40,6 +44,8 @@ type DocPageData = {
   body: ComponentType<{ components?: Record<string, ComponentType<unknown>> }>
   toc: TOCItemType[]
   full?: boolean
+  next?: string
+  outline?: "sections"
 }
 
 interface Props {
@@ -52,6 +58,25 @@ function docSlugs(slug: string[] | undefined): string[] {
   return Array.isArray(slug) ? slug : []
 }
 
+function withSectionCopy(markdownUrl: string, sections: TOCItemType[]) {
+  // Fumadocs builds each outline fragment from the generated heading ID.
+  // Keep the original ID, including for headings with inline code.
+  const numbers = new Map(
+    sections.map((item, index) => [item.url.slice(1), index + 1]),
+  )
+  return function SectionHeading(props: ComponentProps<"h2">) {
+    const id = props.id
+    const number = id && numbers.get(id)
+    if (!id || !number) throw new Error(`Missing section ID in ${markdownUrl}`)
+    return (
+      <div className="docs-section-title">
+        <defaultMdxComponents.h2 {...props} />
+        <DocsCopyMarkdown markdownUrl={markdownUrl} section={{ id, number }} />
+      </div>
+    )
+  }
+}
+
 export default async function Page({ params }: Props) {
   const { slug } = await params
   const normalizedSlug = docSlugs(slug)
@@ -61,20 +86,52 @@ export default async function Page({ params }: Props) {
   if (!page) notFound()
 
   const data = page.data as DocPageData
+  const markdownUrl = `${page.url}.mdx`
   const MDX = data.body
+  const outlineLimit = 15
+  const sectionCopyThreshold = 10
+  const sections = data.toc.filter((item) => item.depth === 2)
+  const toc =
+    data.outline === "sections" || data.toc.length >= outlineLimit
+      ? sections
+      : data.toc
+  const next = data.next ? source.getPageByHref(data.next)?.page : undefined
+  if (data.next && !next) throw new Error(`Unknown next page ${data.next}`)
 
   return (
-    <DocsPage toc={data.toc} full={data.full}>
+    <DocsPage
+      toc={toc}
+      full={data.full}
+      tableOfContentPopover={{
+        component: (
+          <DocsOutline>
+            <PageTOCPopoverItems />
+          </DocsOutline>
+        ),
+      }}
+      footer={
+        next && data.next
+          ? { items: { next: { url: data.next, name: next.data.title } } }
+          : undefined
+      }
+    >
       <DocsTitle>{data.title}</DocsTitle>
       <DocsDescription>{data.description}</DocsDescription>
-      <div className="-mt-4 mb-6 flex">
-        <DocsCopyMarkdown markdownUrl={`${page.url}.mdx`} />
+      <div className="docs-tools">
+        <DocsCopyMarkdown markdownUrl={markdownUrl} />
       </div>
       <DocsBody>
         <MDX
           components={
             {
               ...defaultMdxComponents,
+              h2:
+                data.toc.length >= sectionCopyThreshold
+                  ? withSectionCopy(markdownUrl, sections)
+                  : defaultMdxComponents.h2,
+              Tabs,
+              Tab,
+              VariableFinder,
               Card,
               Cards,
               Callout,

@@ -1,7 +1,9 @@
 ---
-title: Configuration
+title: Environment variables
 description: Set up Docker Compose, environment variables, and connector secrets for self-hosted ctxpipe.
 ---
+
+<VariableFinder />
 
 Environment variables control the configuration. Set only the values that your
 deployment needs. Treat the required auth, database, model, and public-origin
@@ -14,7 +16,7 @@ values as production secrets.
   uses Aurora PostgreSQL 16.
 - ClickHouse 26.10 for the knowledge store. Compose and AWS CDK both deploy
   ClickHouse.
-- A model provider: OpenRouter, Azure OpenAI, Amazon Bedrock, or another
+- A model provider: OpenRouter, Amazon Bedrock, or another
   OpenAI-compatible API.
 - A public HTTPS origin for auth callbacks, webhooks, MCP, and Forge.
 - Optional: an SMTP provider for email.
@@ -41,6 +43,7 @@ Set these too for a deployment that people use:
 | `CTXPIPE_PUBLIC_APP_URL` | The public backend URL in the UI image, at build time. Usually the same as `AUTH_BASE_URL`. Compose and AWS CDK read it. |
 | `MODEL_PROVIDER_API_KEY` | The API key of your model provider. Required for each provider except `bedrock`. |
 | `CODESEARCH_URL` | The URL of codesearch. Repository search and indexing need it. The backend and the worker must both reach it. Compose and AWS CDK set it. |
+| `CODESEARCH_DATA_TOKEN` | Required for codesearch to start. [Docker Compose setup](/docs/self-hosting/deployment/docker#start-the-stack) explains how `pnpm start` creates it and how to set it if you start Compose directly. Keep the value for later deployments. |
 | `CODESEARCH_TOKEN_PRIVATE_KEY` | The Ed25519 private key (PKCS8 PEM) of the backend and the worker. They sign their codesearch tokens with it. Make it with `openssl genpkey -algorithm ed25519`. AWS CDK makes it. In a one-line value, write `\n` for each line break. A later release requires it. |
 | `CODESEARCH_TOKEN_PUBLIC_KEYS` | The public key of `CODESEARCH_TOKEN_PRIVATE_KEY` (SPKI PEM), for codesearch only: `openssl pkey -in <private key file> -pubout`. To change the key, give codesearch the old and the new public key, then give the backend and the worker the new private key. codesearch never needs the private key. This release still gives codesearch `AUTH_SECRET` for the older HS256 tokens; a later release removes it. |
 
@@ -77,7 +80,7 @@ behavior.
 
 | Variable | Description |
 |---|---|
-| `MODEL_PROVIDER` | Optional. `openai-like` default, `openrouter`, `azure`, or `bedrock`. |
+| `MODEL_PROVIDER` | Optional. `openai-like` (default), `openrouter` or `bedrock`. [Azure only works with the model proxy](/docs/self-hosting/models#azure-openai). |
 | `MODEL_PROVIDER_API_KEY` | API key for OpenAI-compatible providers. Omit for native Bedrock IAM. |
 | `MODEL_PROVIDER_URL` | Optional for `openai-like` and `openrouter`; required for Azure; not used by native Bedrock. |
 | `MODEL_BEDROCK_AWS_REGION` | Optional explicit region for native Bedrock; otherwise use the AWS runtime region. |
@@ -296,9 +299,11 @@ codesearch read the repository through the proxy of their environment
 
 | Variable | Description |
 |---|---|
-| `AGENT_VAULT_NETWORK_ALLOWLIST` | Docker Compose only (`.env`). Optional. The private addresses and CIDRs that Agent Vault may connect to, separated by commas. Compose always allows `172.30.99.10`, the backend, and adds your entries after it. To ingest a plain git repository on a private git server, add only the single host address of your git server, for example `10.20.0.15`. Without it, the ingestion sandbox cannot fetch the repository. Chat-sandbox vaults forward each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server, never a whole subnet. Never add a range that covers `172.30.99.0/24`, and never add a link-local (`169.254.0.0/16`), loopback, or cloud metadata range. On AWS CDK, use `sandboxHost.agentVaultNetworkAllowlist` (see [AWS](/docs/self-hosting/deployment/aws#chat-sandbox-host)). |
+| `AGENT_VAULT_NETWORK_ALLOWLIST` | Docker Compose only (`.env`). Optional. The private addresses and CIDRs that Agent Vault may connect to, separated by commas. Compose always allows `172.30.99.10`, the backend, and adds your entries after it. To ingest a plain git repository on a private git server, add only the single host address of your git server, for example `10.20.0.15`. Without it, the ingestion sandbox cannot fetch the repository. Chat-sandbox vaults forward each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server, never a whole subnet. Never add a range that covers `172.30.99.0/24`, and never add a link-local (`169.254.0.0/16`), loopback, or cloud metadata range. On AWS CDK, use `sandboxHost.agentVaultNetworkAllowlist` (see [AWS](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host)). |
 
-## GitHub App connector
+## Connector settings
+
+### GitHub App connector
 
 Repository connectors use a GitHub App that your deployment owns. The in-product
 wizard stores the ID, the PEM private key, and the webhook secret of the App,
@@ -325,7 +330,7 @@ value to paste into GitHub.
 See [GitHub](/docs/self-hosting/github) for App registration, permissions,
 events, credentials, installation, and end-to-end verification.
 
-## Atlassian and Confluence
+### Atlassian and Confluence
 
 Self-hosted Confluence uses the same product wizard as hosted ctxpipe. But
 your deployment or organization must first provide the Atlassian and Forge
@@ -339,7 +344,7 @@ settings.
 See [Confluence & Atlassian](/docs/self-hosting/confluence-atlassian) for the
 full operator flow.
 
-## Slack
+### Slack
 
 Self-hosted Slack uses one Slack app that your deployment owns. Organizations
 authorize that app. They do not create per-tenant Slack apps or Event
@@ -365,7 +370,7 @@ https://<public-origin>/api/v1/webhook/slack
 See [Slack](/docs/self-hosting/slack) for scopes, `app_mention` Events, and
 intent-based thread capture.
 
-## Linear
+### Linear
 
 ctxpipe can store the Linear OAuth application and the webhook signing secret
 on the connection (Register in the product UI). `LINEAR_*` is an optional
@@ -380,7 +385,7 @@ deployment-wide fallback.
 See [Linear](/docs/self-hosting/linear) for application registration, webhook
 subscriptions, preview limitations, and troubleshooting.
 
-## Notion
+### Notion
 
 Notion uses one public integration and one webhook subscription. Your
 deployment owns both.
@@ -395,7 +400,7 @@ Put the OAuth credentials on every service that refreshes tokens or does
 connector work. Then register the single deployment webhook.
 See [Notion](/docs/self-hosting/notion) for provisioning and verification.
 
-## PagerDuty
+### PagerDuty
 
 PagerDuty can use an OAuth application that your deployment owns. After a user
 authorizes an account, ctxpipe creates the signed webhook subscription. These

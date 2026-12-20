@@ -96,74 +96,81 @@ export function DocsCustomNav() {
       </div>
 
       <nav
-        className="flex min-w-0 shrink-0 items-center gap-3"
+        className="flex min-w-0 flex-1 items-center justify-end gap-3"
         aria-label="Search and product links"
       >
-        <div
-          className="min-w-0 shrink-0"
-          style={{ width: "min(16rem, calc(100vw - 14rem))" }}
-        >
+        <div className="docs-search-toggle">
           <LargeSearchToggle
             className="box-border flex w-full min-w-0 justify-start rounded-none text-xs"
             style={{ height: "2rem" }}
           />
         </div>
 
-        <a
-          href={GITHUB_ORG_URL}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="inline-flex shrink-0 items-center justify-center no-underline text-zinc-400 hover:text-zinc-100"
-          style={{
-            height: "2rem",
-            width: "2rem",
-            border: "none",
-            backgroundColor: "transparent",
-            transition: "color 150ms",
-          }}
-          aria-label="ctxpipe-ai on GitHub"
-        >
-          <GitHubMark className="size-5.5" />
-        </a>
-
-        <a
-          href={X_URL}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="inline-flex shrink-0 items-center justify-center no-underline text-zinc-400 hover:text-zinc-100"
-          style={{
-            height: "2rem",
-            width: "2rem",
-            border: "none",
-            backgroundColor: "transparent",
-            transition: "color 150ms",
-          }}
-          aria-label="ctxpipe on X"
-        >
-          <XMark className="size-4" />
-        </a>
-
-        <a
-          href={GET_DEMO_URL}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="docs-cta-demo inline-flex shrink-0 items-center justify-center whitespace-nowrap no-underline"
-          style={{
-            height: "2rem",
-            padding: "0 0.75rem",
-            fontSize: "0.8125rem",
-            fontWeight: 500,
-            lineHeight: 1,
-            borderRadius: 0,
-            border: "none",
-            backgroundColor: "#18181b",
-            color: "#ffffff",
-            transition: "background-color 150ms",
-          }}
-        >
-          Get demo
-        </a>
+        <ProductLinks />
       </nav>
     </header>
+  )
+}
+
+export function ProductLinks({ mobile = false }: { mobile?: boolean }) {
+  return (
+    <div
+      className={mobile ? "docs-product-links in-drawer" : "docs-product-links"}
+    >
+      <a
+        href={GITHUB_ORG_URL}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="inline-flex shrink-0 items-center justify-center no-underline text-zinc-400 hover:text-zinc-100"
+        style={{
+          height: "2rem",
+          width: "2rem",
+          border: "none",
+          backgroundColor: "transparent",
+          transition: "color 150ms",
+        }}
+        aria-label="ctxpipe-ai on GitHub"
+      >
+        <GitHubMark className="size-5.5" />
+      </a>
+
+      <a
+        href={X_URL}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="inline-flex shrink-0 items-center justify-center no-underline text-zinc-400 hover:text-zinc-100"
+        style={{
+          height: "2rem",
+          width: "2rem",
+          border: "none",
+          backgroundColor: "transparent",
+          transition: "color 150ms",
+        }}
+        aria-label="ctxpipe on X"
+      >
+        <XMark className="size-4" />
+      </a>
+
+      <a
+        href={GET_DEMO_URL}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="docs-cta-demo inline-flex shrink-0 items-center justify-center whitespace-nowrap no-underline"
+        style={{
+          height: "2rem",
+          padding: "0 0.75rem",
+          fontSize: "0.8125rem",
+          fontWeight: 500,
+          lineHeight: 1,
+          borderRadius: 0,
+          border: "none",
+          backgroundColor: "#18181b",
+          color: "#ffffff",
+          transition: "background-color 150ms",
+        }}
+      >
+        Get demo
+      </a>
+    </div>
   )
 }

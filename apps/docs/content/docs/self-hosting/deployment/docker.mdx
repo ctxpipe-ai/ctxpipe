@@ -1,12 +1,17 @@
 ---
-title: Docker
+title: Docker Compose
 description: Run self-hosted ctxpipe with the Docker Compose deploy profile.
+next: "/docs/self-hosting/quickstart#2-check-the-deployment"
 ---
 
 Docker Compose is the reference self-hosted path. Use it for an evaluation, for
 production-style tests, and for a small internal deployment on one host.
 
 ## Start the stack
+
+Check the [host kernel](#host-kernel) before you start. The signing keys and
+the data token have separate purposes. You create the keys. The startup script
+creates the data token if it is missing.
 
 You need Docker with Compose, Node.js, and pnpm. Run these commands from a clone
 of the repository:
@@ -16,6 +21,12 @@ git clone https://github.com/ctxpipe-ai/ctxpipe.git
 cd ctxpipe
 cp docker-compose.env.example .env
 ```
+
+For a local evaluation, `AUTH_BASE_URL` and `CTXPIPE_PUBLIC_APP_URL` can be
+`http://localhost:3000`. For team use, put a TLS proxy in front of the backend
+and use the public HTTPS origin. The UI image contains `CTXPIPE_PUBLIC_APP_URL`
+at build time. After you change it, build the images again with
+`docker compose --profile deploy up -d --build`.
 
 Set at least these values in `.env`:
 
@@ -55,12 +66,6 @@ pnpm start
 
 `pnpm start` runs `docker compose --profile deploy up -d`. It builds the
 images only when they do not exist.
-
-For a local evaluation, `AUTH_BASE_URL` and `CTXPIPE_PUBLIC_APP_URL` can be
-`http://localhost:3000`. For team use, put a TLS proxy in front of the backend
-and use the public HTTPS origin. The UI image contains `CTXPIPE_PUBLIC_APP_URL`
-at build time. After you change it, build the images again with
-`docker compose --profile deploy up -d --build`.
 
 ## Host kernel
 
@@ -292,6 +297,9 @@ To read a plain git repository on a private git server, see
 [Plain git repositories](/docs/self-hosting/configuration#plain-git-repositories).
 
 ## Check the deployment
+
+After the service checks below pass,
+[sign in and verify a search](/docs/self-hosting/quickstart#2-check-the-deployment).
 
 - `docker compose --profile deploy ps` shows `postgres`, `clickhouse`,
   `dind`, `backend`, `worker`, `ui`, and `codesearch` as `healthy`.

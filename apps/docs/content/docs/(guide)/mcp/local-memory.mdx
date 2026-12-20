@@ -1,260 +1,106 @@
 ---
-title: Local memory
-description: How ctxpipe helps coding agents remember what your team teaches them, keep it in Git, and share it through your knowledge graph.
+title: Local memory in Git
+description: Teach an agent a project rule once. Keep it in your repository so another agent can use it in a fresh session.
 ---
-
-<Callout type="info" title="This page changes often">
-  Local memory builds on features of coding agents (Cursor, Claude Code, Codex,
-  OpenCode, VS Code) that change from month to month, and on ideas about agent
-  memory that are still settling. Expect this page and `ctxpipe memory init` to
-  change frequently. By default, the hooks run the newest CLI release. Run
-  `npx ctxpipe memory init` again to get the latest rules and skills.
-</Callout>
 
 ## What it is
 
-Local memory is a folder of Markdown files, `.ai/memory/`, that lives in your
-repository. Coding agents read it when they start a task and add to it when they
-learn something worth keeping: a convention, a decision, or a correction from an
-engineer.
-
-It is plain files in Git. There is no database and no background service, and
-nothing leaves your machine until you commit and push.
-
-## Why it exists
-
-Agents forget. Every new chat starts from scratch. Engineers then repeat
-the same corrections ("we use pnpm here", "don't call that API directly"). Local
-memory keeps those lessons:
-
-- **Across chats and tools.** What one agent learns, the next one reads, whether
-  it runs in Cursor, Claude Code, Codex, OpenCode, or VS Code.
-- **With your team.** Memory is committed and reviewed like code, so a lesson one
-  engineer teaches reaches everyone once it merges.
-- **In ctxpipe.** When the repository is linked to a Workspace, merged lessons
-  become part of the knowledge of that Workspace. The MCP read tools also pass
-  them on to agents that work in other repositories.
-
-## How it works
-
-1. **The agent notices.** Only your own prompts count: the agent's replies and
-   tool output are never saved. A message that an orchestrator sends from
-   another agent is not saved when the orchestrator marks it with a tag, as
-   Paseo does. An orchestrator that sends plain text with no tag looks the same
-   as you to capture, so capture can save its message.
-   - **In Claude Code and Codex**, the prompt hook writes your message to a
-     private folder under `~/.cache/ctxpipe` (only you can read it, and capture
-     deletes it after 30 days), and starts a *judge* in the background. A second
-     hook, after each reply of the agent, keeps the end of that reply. Neither
-     hook delays or continues a turn. After 20 new messages, or after 20
-     minutes with no activity in the session, the judge sends your messages of
-     the session to a small model of the same provider: a small Claude model
-     through your own `claude` command, or a small OpenAI model through your own
-     `codex` command. With each message, it also sends your first message of
-     the session and the end of the agent's reply before it. Codex also adds
-     your own `AGENTS.md` instructions file of the Codex home folder, as it does
-     in each session. The judge uses only your own subscription login. Thus the
-     text goes to the same provider and account as the session. Capture needs
-     no API key and adds no token billing. The model gets no tools, so it
-     cannot read or change your files. Known secret patterns are removed first.
-     Nothing goes to ctxpipe. The judge keeps each message that states a
-     lasting rule as a *candidate*, with your own words and a one-line rule.
-     `memory doctor` shows when the judge failed.
-   - **In other agents**, a hook saves a prompt that sounds lasting ("from now
-     on…", "we decided…") as a candidate. This uses no model. Claude Code and
-     Codex do the same when their command is not on the `PATH`, or when the
-     judge cannot show that the session bills your subscription: an API key, a
-     cloud provider or another endpoint, a login variable in your user settings, a Codex provider other than the
-     built-in one, or a project settings file or a launch flag that changes the
-     provider. They also do it with a `codex` version on which the call with no
-     tools is not proven yet, and when another agent runs a copy of their hook.
-     `memory doctor` names the reason for each such session.
-
-   Candidates go to `.ai/memory/events/` of the main checkout, also from a
-   linked worktree, so that a removed worktree does not lose them. A rule about
-   how agents work for you (a *personal* candidate) stays in the private
-   folder. Candidates stay on your machine. The repository folder is
-   gitignored.
-2. **The agent decides, when you ask.** Ask an agent to review the memory
-   candidates. It lists them with `memory capture digest`, writes the ones worth
-   keeping into the right file (for example `lessons-learned.md`, or a new
-   decision record), and discards the rest. It decides each line by your
-   repository's decision records and your earlier answers, and it does not ask
-   you about the lines. No hook interrupts a turn to ask for this. Hooks never
-   write lasting memory themselves.
-   - **A personal candidate is for you only.** No agent writes it to your own
-     instructions file. No agent host shows that you typed a prompt: in a
-     session that nobody watches, the prompt can hold text from an issue, a
-     pull request, or a record. The digest shows an agent only the count of
-     the personal candidates and the path of their file. Open that file
-     yourself. It also keeps the lines that you closed: their ids are in
-     `.ai/memory/events/lifecycle.json`. Add the lines that you want to your
-     own instructions file, and close each one with
-     `memory capture promote <id>` or `memory capture dismiss <id>`.
-   - **At the start of a session** in Claude Code, Codex, Cursor, GitHub
-     Copilot, Devin, Gemini CLI, Cline and Antigravity, a hook adds one line
-     when candidates of that agent and login wait: "N memory candidates wait:
-     run `memory capture digest --host … --route …`". The command of the line
-     shows only those candidates, and no personal candidate. Thus that review sends your words only to the
-     provider and the account that already had them. A session that is not on
-     the judge, such as each Cursor, GitHub Copilot, Devin, Gemini CLI, Cline or
-     Antigravity session, gets only the count, and the agent reviews the
-     candidates only when you ask. The hook never blocks the session.
-   - **A candidate of another agent or login waits until you ask for a
-     review.** Then the agent runs `memory capture digest`, which shows each
-     open repo candidate and the count of the personal candidates.
-   - **A rule that you state goes in at once.** When you state a lasting rule
-     of the repository, the agent writes it in that turn with its capture skill.
-     It is a normal change, and you review it with the work. The agent does not
-     write a personal rule in this way.
-3. **You commit it with the work.** Memory changes go in the same commit and pull
-   request as the code they came from. `memory status` and `memory doctor` list
-   the memory files that are not committed yet.
-4. **The pull request tells the story.** The agent summarizes the work in the
-   pull request description: what changed, why, what was tried and ruled out, and
-   what is left. That description is reviewed with the code.
-5. **ctxpipe reads what merges.** After the merge, ctxpipe reads
-   `lessons-learned.md` as instructions for how your team works, and decision
-   records as decisions. Where pull request mirroring is on, it also reads pull
-   request descriptions as the history behind each change.
-
-## What each agent gets
-
-Paths are for repository scope. With `--scope user`, the same files go in your
-home directory.
-
-| Agent | Capture | Instructions |
-| --- | --- | --- |
-| Cursor | Hooks in `.cursor/hooks.json` | `.cursor/rules/ai-memory.mdc` and skills in `.cursor/skills/` (a link to `.agents/skills/`) |
-| Claude Code | Hooks in `.claude/settings.json` | `.claude/rules/ai-memory.md` and skills in `.claude/skills/` (a link to `.agents/skills/`) |
-| Codex | Hooks in `.codex/config.toml` | A `## Local memory (ctxpipe)` section in `AGENTS.md` and skills in `.agents/skills/` |
-| VS Code (Copilot) | Hooks in `.github/hooks/ctxpipe-memory.json` | `.github/copilot-instructions.md` and `.github/instructions/ctxpipe-memory.instructions.md` |
-| OpenCode | Plugin in `.opencode/plugins/ctxpipe-memory.js` (OpenCode 1.x and 2.x) | `.opencode/memory-capture.md`, `AGENTS.md`, and an `instructions` entry in `opencode.json` |
-| Gemini CLI | Hooks in `.gemini/settings.json` | A block in `GEMINI.md` |
-| Antigravity | A hook group in `.agents/hooks.json` | A block in `AGENTS.md` |
-| Cline | Hook programs in `.clinerules/hooks/` (macOS and Linux; keep **Enable Hooks** on, and trust the workspace) | `.clinerules/ctxpipe-memory.md` |
-
-`memory init` always writes the Cursor rule and skills in the repository, for
-each choice of agents.
-
-- **One copy of the instructions.** The memory instructions are in
-  `.agents/rules/ai-memory.md`, and at user scope in
-  `~/.agents/rules/ai-memory.md`. Each file in the Instructions column is a
-  short pointer to that file, so the copies cannot drift. At user scope, the
-  Claude Code rule `~/.claude/rules/ai-memory.md` imports that file with an
-  `@~/.agents/rules/ai-memory.md` line. Claude Code loads the import at the
-  start of each session, with no tool call and no prompt. In a file that you
-  also edit (for example `AGENTS.md`), the pointer is a `## Local memory
-  (ctxpipe)` heading and one paragraph. `memory init` finds that heading and
-  rewrites only the heading and the paragraph after it. Keep a blank line
-  between that paragraph and your own text.
-
-- **Shared skills folder.** In the repository, the skills go into
-  `.agents/skills/` once. Codex reads skills from that folder. If
-  `.claude/skills` or `.cursor/skills` does not exist, `memory init` makes it a
-  link to `../.agents/skills`. A folder from an older CLI that holds only the
-  memory skills becomes that link too. A folder with other skills keeps its own
-  copy of the memory skills. On Windows, each folder gets a copy.
-- **A capture script.** By default, the hooks and the commands in the skills run
-  `npx -y ctxpipe`, the newest release. To pin the CLI version, keep a script
-  in the repository that runs the CLI, and run `memory init` with
-  `--capture-script <path>`. The hooks of each agent, the OpenCode plugin, and
-  each command in the instructions and the skills then run
-  `bash <path> memory …`. The advice of `memory doctor` names the script too.
-  The path goes into `.ctxpipe/config.json`, so a later `memory init` keeps
-  it. The capture script applies only to the files in the repository. The
-  files in your home directory (`--scope user`) still run `npx -y ctxpipe`.
-- **Your own capture hook.** If a host already has a capture hook that runs the
-  CLI in a different way, `memory init` keeps the hooks of that host as they
-  are.
-
-- **Codex** runs project hooks only after you trust the project and approve the
-  hooks in `/hooks`. Until then, Codex skips them and shows no error.
-  When `memory init` writes or changes the Codex hooks, it shows this step at
-  the end. Codex keeps each approval for one folder path, in
-  `$CODEX_HOME/config.toml` (by default `~/.codex/config.toml`). So each clone
-  and each worktree of the repository needs its own approval. When a hook
-  changes, approve it again, also after an upgrade of ctxpipe. To approve the
-  memory hooks:
-  1. Open Codex in the folder of the clone or worktree.
-  2. Run `/hooks`.
-  3. Trust the `UserPromptSubmit` hook and the `Stop` hook. Without the `Stop`
-     hook, the judge does not get the end of the agent's reply.
-- **VS Code** agent hooks are in preview.
-- **OpenCode** captures through a plugin that reads your prompts.
-- **Cursor, VS Code and Devin** can also run Claude Code hooks from
-  `.claude/settings.json`. ctxpipe detects this so capture runs once per turn.
-  Devin captures only through these hooks: install the Claude Code hooks
-  (`memory init --agents claude`) to capture in Devin.
-- **The agent's own memory.** Claude Code auto memory and Codex memories keep
-  notes outside the repository. Other agents and your team cannot see these
-  notes. So `memory init` turns them off in the repository:
-  `"autoMemoryEnabled": false` in `.claude/settings.json`, and
-  `memories = false` under `[features]` in `.codex/config.toml`. The wizard
-  asks first. To keep them on, use `--keep-host-memory`. `memory init` changes
-  `.codex/config.toml` only when it has no `features` setting, or a plain
-  `[features]` table with no `memories` key. For each other form, it changes
-  nothing and tells you to set `memories = false` under `[features]`
-  yourself. At `--scope user` or `--scope both`, `memory init` also sets
-  the same values in your user settings: `~/.claude/settings.json` and
-  `~/.codex/config.toml`, with the same rules. A value that you set in your
-  user settings stays. `memory init` does not delete the notes that the
-  agent already has. Codex reads the project setting only in a trusted
-  project.
-- **Which setting reaches a session.** The repository setting reaches a
-  checkout only when the checkout has the commit with that setting. The user
-  setting reaches each new session on your machine at once, in each
-  repository. When the two settings are different, the repository setting
-  wins.
-- **A settings file that is not valid JSON.** A comment or a typo can make a
-  JSON settings file not valid. `memory init` does not change such a file. It
-  shows the file as a manual step. Fix the file, then run `memory init`
-  again. An empty file holds no settings, so `memory init` writes it.
-
-- **Claude Code and `AGENTS.md`.** By default, Claude Code skips `AGENTS.md`
-  when the project has a `CLAUDE.md` or `CLAUDE.local.md`. Only your user
-  settings can change that, not a project file (see
-  [Choose which instruction files load](https://code.claude.com/docs/en/memory#choose-which-instruction-files-load)).
-  With `--scope user` or `--scope both`, `memory init` sets this value in
-  `~/.claude/settings.json`, so Claude Code loads `AGENTS.md` beside
-  `CLAUDE.md`:
-
-  ```json
-  {
-    "pluginConfigs": {
-      "cc-plugin-agents-md@builtin": {
-        "options": { "instructionFiles": "claude-md-and-agents-md" }
-      }
-    }
-  }
-  ```
-
-  Claude Code 2.1.285 and later reads this entry. An older version reads it
-  only under the older plugin ID `agents-md@builtin`. A value that you set,
-  under either ID, stays. The wizard asks first. To skip the step, use
-  `--keep-claude-instruction-files`. The memory instructions do not depend on
-  this setting, because Claude Code always reads `.claude/rules/ai-memory.md`.
+Local memory works with a Git repository and a coding agent. You can use it
+without a ctxpipe account, a server, a database or an MCP connection.
+The CLI installs instructions, skills and hooks for your agents. The knowledge
+itself lives in Markdown under `.ai/memory/`. Your agent can still use its
+[model provider](/docs/local-memory/capture#when-a-model-sees-a-prompt).
 
 ## Install
 
-```bash
-npx ctxpipe memory init --agents cursor,claude --scope repo --non-interactive
-```
-
-Or with the main setup wizard, which also configures the ctxpipe MCP:
+Run the wizard at the root of a Git repository. Select the agents you use.
+Choose repository scope to try memory in this project.
 
 ```bash
-npx ctxpipe init --org acme --agents cursor,claude --scope repo --memory --non-interactive
+npx ctxpipe memory init
 ```
 
-`--agents` takes any of `cursor`, `claude`, `codex`, `opencode`, `vscode`,
-`gemini`, `cline`, and `antigravity`. The wizard selects each agent that it
-finds: its command on the `PATH`, or for Cline and GitHub Copilot Chat, its
-extension in VS Code, VS Code Insiders, Cursor, Windsurf or VSCodium (Copilot
-Chat only in VS Code). It finds Antigravity also by its VS Code extension, or
-by the data folder of its app, CLI or IDE in `~/.gemini/`.
-`--scope` is `repo`, `user`, or `both`. Without prompts, the default is `repo`.
-The interactive wizard asks.
+Review the proposed settings. Depending on the CLI version, the wizard can
+offer to turn off the agent's built-in memory. To inspect the changes
+first, use [the setup preview](/docs/local-memory/agents#preview-the-changes).
+
+Review the changes in Git. If you use Codex,
+[approve the hooks](/docs/local-memory/agents#approve-codex-hooks)
+in each checkout.
+
+## Try it in two sessions
+
+<Steps>
+<Step>
+
+### Teach one rule
+
+Choose a real convention. For example, if your team uses pnpm, tell the agent
+why the choice matters.
+
+```text
+Use pnpm for every dependency change here.
+CI installs from pnpm-lock.yaml.
+Save this as a project lesson.
+```
+
+</Step>
+<Step>
+
+### Inspect the change
+
+Open `.ai/memory/lessons-learned.md`. Look for a heading that names the rule
+and a short explanation. If you see only a candidate, ask your agent to
+[review the candidates](/docs/local-memory/capture#review-a-candidate).
+A useful lesson gives the next agent a reason it can check.
+
+```markdown
+### Use pnpm for dependency changes
+
+CI installs from pnpm-lock.yaml.
+Update it with each dependency change so local and CI versions match.
+```
+
+Review the diff and commit the lesson with your work.
+
+</Step>
+<Step>
+
+### Ask a different agent
+
+Open a new session in a checkout that has the lesson and the agent
+instructions. Ask a question without giving away the answer.
+
+```text
+How should I update a dependency here? Cite the project rule
+and explain what would happen if I used a different tool.
+```
+
+The agent should name pnpm and cite the lesson. If it can only infer pnpm
+from the lockfile, check [how the agent finds rules](#finding-things-in-memory).
+
+</Step>
+</Steps>
+
+## Why it exists
+
+A chat history belongs to a session. A rule in Git has a diff, an author and
+a review history. Your teammate can read the reason for the rule in a pull
+request, update it when CI changes or revert it with Git.
+
+## How it works
+
+A hook can flag a possible rule for review. This **candidate** stays out of
+Git. A confirmed repository rule goes into a Markdown file. You can also edit
+that file directly. An agent reads the relevant files when it starts a task.
+
+Read [Capture and review](/docs/local-memory/capture) for what the hooks
+save, when a model sees a prompt and who can approve a personal preference.
+
+## What each agent gets
+
+Agents share the files. The hooks and instruction paths depend on the client.
+[Check the setup for your agent](/docs/local-memory/agents#what-each-agent-gets).
 
 ## What's in the folder
 
@@ -273,119 +119,35 @@ The interactive wizard asks.
 
 ## Local memory and the ctxpipe MCP
 
-| | What it does |
+| What you need | How to get it |
 | --- | --- |
-| `ctxpipe` MCP (read tools) | Searches and reads your Workspaces: their knowledge files, connectors, and linked code. |
-| Local memory (this page) | Markdown in one repository plus agent hooks. It is not an MCP server. |
+| Carry a lesson into another session in this checkout | Save it under `.ai/memory/`. |
+| Share the lesson across people and tools | Commit the lesson and the repository instructions. Review and merge them. Other checkouts need that commit. |
+| Find the lesson from another repository | [Link the repository](/docs/workspaces/linked-repositories) to a Workspace. After indexing, an authorized agent can search the merged knowledge through MCP. |
 
-You can use local memory on its own (`memory init`) or alongside the ctxpipe MCP
-(`init --memory`). Local memory keeps the lessons of one repository. When you link that
-repository to a Workspace, the MCP serves the merged lessons to every
-agent in your organization.
+For local memory alone, use `npx ctxpipe memory init`. To set up a Workspace
+connection too, use `npx ctxpipe init --memory`. The MCP tools read knowledge.
+Agents with Git access can edit the source files and propose a pull request.
 
 ## Finding things in memory
 
-Before a non-trivial task, agents list the rules of your team with
-`grep '^### ' .ai/memory/lessons-learned.md` and read each rule whose heading
-fits the task. So each heading states its rule, with the words of the task, for
-example "No environment variable for a feature toggle; use a per-organization
-setting". The `capture-lesson` skill writes headings this way. A rule for one
-component goes into a doc of that component that its `AGENTS.md` links, not into
-an `AGENTS.md`: agents load every `AGENTS.md` on their path in each session.
-
-For a fact, agents start from `index.md` and each store's own `index.md`. For anything else
-they search with ripgrep, skipping the candidate inbox:
+An agent can find a rule without loading the entire history. It lists the
+headings, then opens the relevant section. Write the rule in the heading.
+“Use pnpm for dependency changes” gives the agent more to match than “Tools”.
 
 ```bash
-rg -i "keyword" .ai/memory --glob '*.md' --glob '!events/**'
+grep '^### ' .ai/memory/lessons-learned.md
+rg -i "dependency" .ai/memory --glob '*.md' --glob '!**/events/**'
 ```
+
+For a fact or a decision, start with `.ai/memory/index.md`. For a rule that
+applies to one component, link its guide from the component's `AGENTS.md`.
+This keeps the instructions that load in every session short.
 
 The installed `memory-search` skill describes the full procedure.
 
 ## Checking and upgrading
 
-- `npx ctxpipe memory status` and `npx ctxpipe memory doctor` show whether memory
-  is set up, the number of open candidates, and the memory files that are not
-  committed yet.
-  `memory doctor` also names each agent host that has an active capture hook,
-  in the repository or in your home directory. It warns when no host has one.
-  It cannot see whether you approved the Codex hooks in `/hooks`.
-  For each host that has a capture hook (in the repository or in your home
-  directory) or a `.claude/` or `.codex/` folder in the repository, it reads
-  the committed setting: `autoMemoryEnabled` in `.claude/settings.json` and
-  `memories` under `[features]` in `.codex/config.toml`. When the repository
-  does not set it, the doctor reads the same key in your user settings. It
-  shows one line that warns when the setting is on, not set in the
-  repository or in your user settings, or not readable, and names the step.
-  An environment variable or another settings file on a machine can still
-  change the setting.
-- When the `AGENTS.md` of the repository has its own instructions, and your
-  user settings do not set `instructionFiles` for Claude Code, `memory doctor`
-  shows one line with the setting.
-- `memory doctor` warns when the `AGENTS.md` files that one session loads, from
-  the repository root to a folder, come near 32 KiB. Codex reads only the first
-  32 KiB of them. The warning names each such folder. Move the rules for one
-  component to a doc that its `AGENTS.md` links.
-- `memory doctor` warns about a lesson heading of fewer than four words. Such a
-  heading names a topic ("IDs"), not a rule, so an agent that lists the headings
-  does not find it. Write the heading as the rule.
-- When a JSON file that the kit writes is not valid JSON, `memory doctor`
-  shows one line that names each such file.
-- `memory doctor` also tells you when the setup is older than the CLI. For each
-  scope (repository or home directory) that has a host with the memory kit, it
-  runs the plan of `memory init`. When that plan changes a file, it warns and
-  names the command that upgrades the setup of that scope, for example
-  `npx -y ctxpipe memory init --agents codex,claude --scope repo`. In a
-  repository that is your home directory, it skips this check.
-- `memory init` lists only the changes that it makes. When the setup is
-  current, it changes nothing.
-- By default, the hooks call `npx -y ctxpipe memory capture`, with no version.
-  Each hook run then uses the newest CLI release. A capture script
-  (`--capture-script`) pins the version. Agents use `memory capture promote <id>`
-  and `memory capture dismiss <id>` to keep or discard a candidate. You do not
-  run these commands yourself.
-- Run `npx ctxpipe memory init` again to refresh the rules, skills, and hooks.
-  It turns a setup of CLI 0.2.0 to 0.5.1 into the current layout, the same as
-  a fresh install:
-  - It removes the old Stop hook that made the agent review candidates at the
-    end of each turn, and the Codex `PostToolUse` capture hook.
-  - Each host rule becomes a pointer to `.agents/rules/ai-memory.md`, so the
-    instructions are no longer copied into each rule.
-  - It replaces the block between the `<!-- BEGIN ctxpipe-memory-capture -->`
-    and `<!-- END ctxpipe-memory-capture -->` comments of an older CLI with the
-    `## Local memory (ctxpipe)` section. In `.codex/config.toml`, it replaces
-    the block between the `# BEGIN ctxpipe-memory-capture` and
-    `# END ctxpipe-memory-capture` comments with the capture hook entry. It
-    finds that entry again by its command. Each other line of the file stays
-    as it was.
-  - It removes retired pieces: the `ctxpipe-memory` MCP entry (and a config
-    file that held only that entry), old memory skills, and an
-    AgentMemory-era `README.md`. It moves `patterns.md` into
-    `lessons-learned.md`.
-  - It refreshes a seed file (for example `.ai/memory/README.md`) and the
-    `.gitignore` block only when nobody changed them. It keeps the
-    `.gitignore` lines for the old `active-context.md` and `progress.md`
-    logs, because a teammate's clone can still hold such a private log.
-
-  It keeps your own memory files, your edits, and your own skills.
-- A setup from CLI 0.2.0 repairs itself at the next session. Its old hooks
-  and MCP entries call `memory hook` and `memory mcp`. These commands now
-  remove each old entry, in the repository and in your home directory. A
-  `ctxpipe-memory` server in `~/.claude.json` is removed with
-  `claude mcp remove`. In a repository that has `.ai/memory`, they also apply
-  the `memory init` upgrade. They write the current capture hooks of the
-  repository for each host that had an old entry in the repository. They exit
-  with code 0 and write one line to stderr (the hook or MCP log).
-- CLI 0.2.0 kept each record as one file, in `.ai/memory/lesson/` and
-  `.ai/memory/decision/`. ctxpipe does not read these folders.
-  `memory init` and the repair move each lesson into `lessons-learned.md`, and
-  each decision into a `decisions/ADR-NNN-*.md` file with a row in
-  `decisions/index.md`. The text of each record stays the same. A record that
-  does not parse stays where it is, and the output names it. `memory doctor`
-  shows the old folders until they are empty.
-- An old entry in your home directory is only removed, and it does not
-  become a user-scope capture hook. Such a hook writes `.ai/memory/events/`
-  into each directory where a session starts. If a repository got its capture
-  only from a home entry, run `npx ctxpipe memory init` in it. The repair
-  stops with no change when a path goes through a symlink, or when a JSON
-  file that it changes does not parse.
+Run `npx ctxpipe memory doctor`. Check that the report finds `.ai/memory/`, `index.md` and `events/`. Use
+[diagnostics and upgrades](/docs/local-memory/maintenance) if a hook does not
+run or an older setup needs an update.

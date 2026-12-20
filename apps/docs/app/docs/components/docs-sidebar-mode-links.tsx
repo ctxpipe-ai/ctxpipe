@@ -6,6 +6,8 @@ import { FileText, Folder, Star } from "fumadocs-ui/internal/icons"
 import { cn } from "fumadocs-ui/utils/cn"
 import type { CSSProperties, ReactNode } from "react"
 
+import { isSelfHostingPath } from "@/lib/docs-mode"
+
 function normalisePathname(pathname: string) {
   return pathname.endsWith("/") && pathname !== "/"
     ? pathname.slice(0, -1)
@@ -20,11 +22,6 @@ function isDocsPath(pathname: string) {
 function isChangelogPath(pathname: string) {
   const p = normalisePathname(pathname)
   return p === "/changelog" || p.startsWith("/changelog/")
-}
-
-function isSelfHostingPath(pathname: string) {
-  const p = normalisePathname(pathname)
-  return p === "/docs/self-hosting" || p.startsWith("/docs/self-hosting/")
 }
 
 const row = cn(
@@ -85,15 +82,19 @@ export function DocsSidebarModeLinks({
     >
       <div className="min-h-0" aria-hidden />
       <div className="flex flex-col gap-2 py-1">
-        <ModeLink href="/" active={docsActive} icon={<FileText />}>
-          Docs
+        <ModeLink
+          href="/docs/getting-started"
+          active={docsActive}
+          icon={<FileText />}
+        >
+          Use ctxpipe
         </ModeLink>
         <ModeLink
           href="/docs/self-hosting"
           active={selfHostingActive}
           icon={<Folder />}
         >
-          Self hosting
+          Self-host
         </ModeLink>
         {showChangelog ? (
           <ModeLink href="/changelog" active={changelogActive} icon={<Star />}>
