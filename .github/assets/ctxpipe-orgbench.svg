@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 356" width="640" height="356" role="img">
+  <title>OrgBench · Difference in mean answer score with ctxpipe</title>
+  <desc>One bar per question, relative to separate tools. Higher on all ten Apache Flink questions. Four higher, one tie, and two lower on GitLab.</desc>
+  <rect width="640" height="356" rx="14" fill="#0b1214"/>
+  <g font-family="Arial, sans-serif" fill="#f2faf9">
+    <g font-size="26" font-weight="bold">
+      <text x="28" y="46" fill="#40e0d0">14 higher</text>
+      <text x="178" y="46" fill="#c2cbcd">1 tied</text>
+      <text x="284" y="46" fill="#ffad79">2 lower</text>
+    </g>
+    <text x="612" y="44" text-anchor="end" font-family="monospace" letter-spacing="2" font-size="20">ORGBENCH</text>
+    <path stroke="#304144" stroke-dasharray="4 5" d="M86 106H612M86 170H612M395 80V286"/>
+    <path stroke="#6d8182" d="M86 234H612"/>
+    <g fill="#a5b9bc" font-size="22" text-anchor="end">
+      <text x="70" y="113">+0.4</text>
+      <text x="70" y="177">+0.2</text>
+      <text x="70" y="241">0</text>
+    </g>
+    <!-- Data from packages/orgbench/receipts/step-26.json (Flink) and step-25.json (GitLab). Mean of three runs per setup, ctxpipe minus tools, 320 pixels per point. -->
+    <g stroke="#40e0d0" stroke-width="22">
+      <path d="M100 234v-146.7 M130 234v-133.3 M160 234v-80 M190 234v-74.7 M220 234v-69.3
+               M250 234v-64 M280 234v-53.3 M310 234v-27.9 M340 234v-16.7 M370 234v-12.2"/>
+      <path d="M420 234v-74.7 M450 234v-56.5 M480 234v-23.1 M510 234v-8.9"/>
+      <path stroke="#ffad79" d="M570 234v29.6 M600 234v40"/>
+    </g>
+    <path stroke="#c2cbcd" stroke-width="6" d="M529 234h22"/>
+    <g font-size="23" text-anchor="middle">
+      <text x="235" y="326">Apache Flink</text>
+      <text x="510" y="326">GitLab</text>
+    </g>
+  </g>
+</svg>
