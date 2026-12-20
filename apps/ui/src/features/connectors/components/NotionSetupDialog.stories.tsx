@@ -277,7 +277,7 @@ const installedHandlers = [
   }),
   workspaceListHandler([docsWorkspace]),
   notionResourcesHandler,
-  ...workspaceSourceAddHandlers(addCalls),
+  ...workspaceSourceAddHandlers(addCalls, "notion"),
   connectionUsageHandler([]),
 ]
 

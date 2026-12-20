@@ -153,7 +153,7 @@ export const ChooseWorkspaces = meta.story({
       workspaceListHandler([docsWorkspace]),
       connectionUsageHandler([]),
       slackChannelsHandler(),
-      ...workspaceSourceAddHandlers(addCalls),
+      ...workspaceSourceAddHandlers(addCalls, "slack"),
     )
 
     addCalls.length = 0
@@ -254,8 +254,19 @@ const manageHandlers = (calls: typeof addCalls) => [
       ],
     }),
   ]),
-  workspaceSourcesHandler(
+  workspaceSourcesHandler(() =>
     workspaceSourceList({
+      pendingChanges: calls.length
+        ? [
+            {
+              path: "sources/slack/slack.md",
+              provider: "slack",
+              action: calls[0]?.method === "DELETE" ? "remove" : "edit",
+              pullRequestUrl: "https://github.com/acme/docs/pull/7",
+              createdAt: "2026-10-14T11:53:09Z",
+            },
+          ]
+        : [],
       items: [
         workspaceSourceFixture({
           path: "sources/slack/slack.md",

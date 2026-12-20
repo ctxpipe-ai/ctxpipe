@@ -1,6 +1,6 @@
 import { IconCheck } from "@tabler/icons-react"
 import { useQueries } from "@tanstack/react-query"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useEffect, useState } from "react"
 
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { TitleBlock } from "@/components/ui/TitleBlock"
@@ -31,32 +31,49 @@ function isMerged(
 }
 
 /**
- * Which pull requests of a save are merged, in the order of `pullRequests`.
- * It reads the sources of each Workspace. A pull request is merged when the
- * Workspace sources have its change.
+ * A pull request can leave the open list before the Workspace records its
+ * change. It can also close without a merge. Only the source confirms the change.
  */
 export function usePullRequestMerges(
   orgSlug: string,
   pullRequests: OpenedPullRequest[],
-): boolean[] {
+): {
+  url: string
+  state: "merged" | "open" | "checking" | "paused" | "error"
+}[] {
   // Read the sources every 5 seconds for at most 15 minutes. A merge in
   // another window or with the GitHub CLI does not make the tab visible, so a
   // read on focus is not sufficient.
-  const [pollUntil] = useState(() => Date.now() + 15 * 60_000)
+  const [expired, setExpired] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setExpired(true), 15 * 60_000)
+    return () => clearTimeout(timer)
+  }, [])
   const sourceLists = useQueries({
     queries: pullRequests.map((pullRequest) => ({
       ...workspaceSourcesOptions(orgSlug, pullRequest.workspaceSlug),
       refetchInterval: (query: {
         state: { status: string; data: WorkspaceSourceListResponse | undefined }
       }) =>
-        isMerged(pullRequest, query.state.data) || Date.now() > pollUntil
+        expired || isMerged(pullRequest, query.state.data)
           ? false
           : pollWhileOk(5_000)(query),
     })),
   })
-  return pullRequests.map((pullRequest, index) =>
-    isMerged(pullRequest, sourceLists[index]?.data),
-  )
+  return pullRequests.map((request, index) => {
+    const { url } = request
+    const query = sourceLists[index]
+    const list = query?.data
+    if (isMerged(request, list)) return { url, state: "merged" }
+    if (query?.isError || list?.fileError) return { url, state: "error" }
+    if (expired || query?.isPaused) return { url, state: "paused" }
+    if (
+      !list ||
+      list.pendingChanges.some((change) => change.pullRequestUrl === url)
+    )
+      return { url, state: "open" }
+    return { url, state: "checking" }
+  })
 }
 
 /**
@@ -66,51 +83,66 @@ export function usePullRequestMerges(
  * step looks the same for each connector.
  */
 export function PullRequestsToMerge(props: {
-  pullRequests: OpenedPullRequest[]
-  /** From `usePullRequestMerges`. */
-  merged: readonly boolean[]
+  pullRequests: ReturnType<typeof usePullRequestMerges>
   /** Replaces the default sentence, for a provider-specific note. */
   detail?: ReactNode
 }) {
-  const allMerged = props.merged.every(Boolean)
   const single = props.pullRequests.length === 1
+  let title: string
+  let description: ReactNode
+  if (props.pullRequests.every((pr) => pr.state === "merged")) {
+    title = single ? "Pull request merged" : "Pull requests merged"
+    description = "The Workspace sources have the change now."
+  } else if (props.pullRequests.some((pr) => pr.state === "open")) {
+    title = single ? "Merge the pull request" : "Merge the pull requests"
+    description =
+      props.detail ??
+      "After the merge, the source change can take a few minutes to appear."
+  } else if (props.pullRequests.some((pr) => pr.state === "checking")) {
+    title = "Waiting for Workspace sources"
+    description =
+      "After the merge, changes can take a few minutes to appear. You can close this dialog."
+  } else {
+    title = "Check Workspace sources"
+    description =
+      "Check the pull request on GitHub, then check Sources in Workspace settings."
+  }
   return (
     // The `pt-1` centers the first line (one cap high) on the 18 px step
     // marker beside it: (18 - 10) / 2 is 4 px.
-    <div className="flex min-w-0 flex-1 flex-col gap-related pt-1">
-      <TitleBlock
-        size="step"
-        title={
-          allMerged
-            ? single
-              ? "Pull request merged"
-              : "Pull requests merged"
-            : single
-              ? "Merge the pull request"
-              : "Merge the pull requests"
-        }
-        description={
-          allMerged
-            ? "The Workspace sources have the change now."
-            : (props.detail ?? "The source change applies after the merge.")
-        }
-      />
+    <div
+      aria-live="polite"
+      className="flex min-w-0 flex-1 flex-col gap-related pt-1"
+    >
+      <TitleBlock size="step" title={title} description={description} />
       <ul className="flex flex-col gap-pair">
-        {props.pullRequests.map((pullRequest, index) => (
+        {props.pullRequests.map(({ url, state }) => (
           <li
-            key={pullRequest.url}
-            className="flex items-center gap-2 text-sm *:type-body"
+            key={url}
+            className="flex flex-wrap items-center gap-2 text-sm *:type-body [&>a]:wrap-anywhere"
           >
-            <ExternalLink href={pullRequest.url}>
-              {pullRequest.url
+            <ExternalLink href={url}>
+              {url
                 .replace(/^https:\/\/github\.com\//, "")
                 .replace("/pull/", "#")}
             </ExternalLink>
-            {props.merged[index] ? (
+            {state === "merged" ? (
               <span className="flex items-center gap-1 text-muted-foreground">
                 <IconCheck className="cap-icon" aria-hidden />
                 <span className="type-body">Merged</span>
               </span>
+            ) : state === "checking" ? (
+              <span className="ctx-indexing">
+                <span className="ctx-indexing-dot" aria-hidden />
+                Checking for changes
+              </span>
+            ) : state === "error" ? (
+              <span className="ctx-indexing-failed">
+                <span className="ctx-indexing-failed-dot" aria-hidden />
+                Could not check sources
+              </span>
+            ) : state === "paused" ? (
+              <span className="text-muted-foreground">Checks paused</span>
             ) : null}
           </li>
         ))}

@@ -12,6 +12,8 @@ import { workspaceListHandler } from "@/mocks/workspace-handlers"
 import {
   connectionUsageHandler,
   workspaceSourceAddHandlers,
+  workspaceSourceList,
+  workspaceSourcesHandler,
 } from "@/mocks/workspace-sources-handlers"
 import { pendingWorkspaceUpgradesHandler } from "@/mocks/workspace-upgrades-handlers"
 
@@ -154,16 +156,19 @@ export const KeyRefused = meta.story({
 const addCalls: { method: string; path: string; body: unknown }[] = []
 
 /**
- * Plain setup dialog for a connected Plain workspace: the admin adds a label to
- * a Workspace, and the dialog moves to the merge step.
+ * The admin added a Plain label and merged the pull request on GitHub.
+ * The dialog checks for the new source while the Workspace still has the old list.
  */
 export const AddToWorkspaces = meta.story({
   name: "Add Plain to Workspaces",
   args: { connectionId },
   beforeEach: ({ msw }) => {
-    msw.use(...workspacesHandlers, ...workspaceSourceAddHandlers(addCalls))
+    msw.use(
+      ...workspacesHandlers,
+      ...workspaceSourceAddHandlers(addCalls, "plain"),
+    )
   },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, msw }) => {
     addCalls.length = 0
     const body = within(canvasElement.ownerDocument.body)
     await visible(
@@ -176,11 +181,24 @@ export const AddToWorkspaces = meta.story({
     )
     await userEvent.click(await body.findByRole("checkbox", { name: "Bug" }))
     await userEvent.click(add)
-    // The add opened a pull request: the last step is the merge.
     await waitFor(() =>
       expect(
         body.getByRole("heading", { name: "Merge the pull request" }),
       ).toBeVisible(),
+    )
+    // GitHub no longer lists the pull request. The next poll reads the old sources.
+    msw.use(workspaceSourcesHandler(workspaceSourceList()))
+    await waitFor(
+      () => {
+        expect(
+          body.getByRole("heading", { name: "Waiting for Workspace sources" }),
+        ).toBeVisible()
+        expect(body.getByText("Checking for changes")).toBeVisible()
+        expect(body.getByText(/a few minutes/)).toBeVisible()
+        expect(body.getByRole("link", { name: /^acme\/docs#7/ })).toBeVisible()
+        expect(body.queryByText("Merged")).toBeNull()
+      },
+      { timeout: 10_000 },
     )
     await expect(addCalls).toEqual([
       {

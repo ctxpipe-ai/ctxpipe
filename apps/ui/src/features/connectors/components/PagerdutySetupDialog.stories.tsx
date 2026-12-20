@@ -204,7 +204,7 @@ const installedHandlers = [
   pagerdutyStatus(installedStatus),
   workspaceListHandler([docsWorkspace]),
   pagerdutyServicesHandler,
-  ...workspaceSourceAddHandlers(addCalls),
+  ...workspaceSourceAddHandlers(addCalls, "pagerduty"),
   connectionUsageHandler([]),
 ]
 

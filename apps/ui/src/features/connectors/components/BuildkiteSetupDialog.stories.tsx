@@ -277,7 +277,7 @@ export const AddToWorkspaces = meta.story({
       buildkiteStatusHandler(buildkiteStoryStatus({ webhookConfigured: true })),
       workspaceListHandler([docsWorkspace]),
       buildkitePipelinesHandler,
-      ...workspaceSourceAddHandlers(addCalls),
+      ...workspaceSourceAddHandlers(addCalls, "buildkite"),
       connectionUsageHandler([]),
     )
   },

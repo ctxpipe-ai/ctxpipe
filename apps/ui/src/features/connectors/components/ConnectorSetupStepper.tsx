@@ -177,8 +177,8 @@ function MergeStepItem(props: {
   pullRequests: OpenedPullRequest[]
   detail?: ReactNode
 }) {
-  const merged = usePullRequestMerges(props.orgSlug, props.pullRequests)
-  const done = merged.every(Boolean)
+  const pullRequests = usePullRequestMerges(props.orgSlug, props.pullRequests)
+  const done = pullRequests.every((pr) => pr.state === "merged")
   return (
     <li
       className="-mx-3 mt-3 flex items-start gap-3 rounded-md bg-muted/40 p-3 ring-1 ring-border ring-inset"
@@ -188,11 +188,7 @@ function MergeStepItem(props: {
       <span className="shrink-0">
         <StepMarker state={done ? "done" : "current"} number={props.number} />
       </span>
-      <PullRequestsToMerge
-        pullRequests={props.pullRequests}
-        merged={merged}
-        detail={props.detail}
-      />
+      <PullRequestsToMerge pullRequests={pullRequests} detail={props.detail} />
     </li>
   )
 }

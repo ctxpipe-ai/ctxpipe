@@ -6,6 +6,7 @@ import { signedInHandlers } from "@/mocks/handlers"
 import {
   workspaceSourceFixture,
   workspaceSourceList,
+  workspaceSourcesHandler,
 } from "@/mocks/workspace-sources-handlers"
 
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
@@ -106,11 +107,12 @@ export const RemoveAndScopeChange = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await waitFor(() =>
+    await waitFor(() => {
       expect(
-        canvas.getByRole("heading", { name: "Merge the pull requests" }),
-      ).toBeVisible(),
-    )
+        canvas.getByRole("heading", { name: "Waiting for Workspace sources" }),
+      ).toBeVisible()
+      expect(canvas.getByText("Checking for changes")).toBeVisible()
+    })
     await waitFor(() => expect(canvas.getByText("Merged")).toBeVisible())
     await expect(canvas.getAllByText("Merged")).toHaveLength(1)
 
@@ -123,5 +125,40 @@ export const RemoveAndScopeChange = meta.story({
       { timeout: 10_000 },
     )
     await expect(canvas.getAllByText("Merged")).toHaveLength(2)
+    await waitFor(() =>
+      expect(canvas.queryByText("Checking for changes")).toBeNull(),
+    )
+  },
+})
+
+/**
+ * The Workspace source list failed to load after setup opened a pull request.
+ * The admin can still open the link to check the pull request on GitHub.
+ */
+export const SourceCheckFailed = meta.story({
+  args: {
+    pullRequests: [
+      {
+        url: "https://github.com/acme/docs/pull/8",
+        workspaceSlug: "docs",
+        path: "sources/slack/slack.md",
+        scope: null,
+      },
+    ],
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(workspaceSourcesHandler("error"))
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    // Wait for the query retry after the server error.
+    await waitFor(
+      () => expect(canvas.getByText("Could not check sources")).toBeVisible(),
+      { timeout: 5_000 },
+    )
+    await waitFor(() =>
+      expect(canvas.queryByText("Checking for changes")).toBeNull(),
+    )
+    await waitFor(() => expect(canvas.queryByText("Merged")).toBeNull())
   },
 })

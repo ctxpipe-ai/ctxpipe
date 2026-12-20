@@ -208,15 +208,27 @@ export function connectionUsageItem(
   }
 }
 
-/**
- * The add to a Workspace that has no source yet: the empty sources read and
- * the change handlers, which record each request in `calls`.
- */
+/** The Workspace lists the open pull request after the add. */
 export function workspaceSourceAddHandlers(
-  calls: Parameters<typeof workspaceSourceChangeHandlers>[0],
+  calls: NonNullable<Parameters<typeof workspaceSourceChangeHandlers>[0]>,
+  provider: SourceProvider,
 ) {
   return [
-    workspaceSourcesHandler(workspaceSourceList()),
+    workspaceSourcesHandler(() =>
+      workspaceSourceList({
+        pendingChanges: calls.length
+          ? [
+              {
+                path: `sources/${provider}/new.md`,
+                provider,
+                action: "add",
+                pullRequestUrl: "https://github.com/acme/docs/pull/7",
+                createdAt: "2026-10-14T11:53:09Z",
+              },
+            ]
+          : [],
+      }),
+    ),
     ...workspaceSourceChangeHandlers(calls),
   ]
 }

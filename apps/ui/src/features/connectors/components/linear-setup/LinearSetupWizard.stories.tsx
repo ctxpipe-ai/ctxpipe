@@ -170,7 +170,7 @@ export const ChooseWorkspaces = meta.story({
       workspaceListHandler([docsWorkspace]),
       linearAvailableScopesHandler(),
       connectionUsageHandler([]),
-      ...workspaceSourceAddHandlers(addCalls),
+      ...workspaceSourceAddHandlers(addCalls, "linear"),
     )
 
     addCalls.length = 0
