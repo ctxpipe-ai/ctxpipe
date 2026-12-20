@@ -28,14 +28,14 @@ in a pull request.
 <p align="center">
   <picture>
     <source media="(max-width: 700px)" srcset="./.github/assets/workspace-mobile.png" />
-    <img src="./.github/assets/workspace.png" width="1030" alt="A sample edit in Workspace chat. The agent updates the release guide to match the deployment workflow. The diff and Create PR button let the team review the change." />
+    <img src="./.github/assets/workspace.png" width="1030" alt="The diff replaces a manual deployment step with an automatic deployment after merge. The Create PR button is above the diff." />
   </picture>
   <br>
-  <em>Workspace chat · A sample edit for review</em><br>
+  <em>Workspace diff · Sample release guide edit</em><br>
   <a href="https://www.ctxpipe.ai/#in-action">Watch the product tour</a>
 </p>
 
-## How ctxpipe works
+## Knowledge management for software factories
 
 1. **Choose the sources.** Create a [Workspace](https://docs.ctxpipe.ai/docs/workspaces)
    in your GitHub organization. Link code repositories and
@@ -53,12 +53,12 @@ in a pull request.
    the agent works on a branch for each conversation. Select **Create PR**
    to open the pull request.
 
-Review the diff and merge it as you would a code change. Once ctxpipe
+Review the diff and merge it as you would a code change. After ctxpipe
 indexes the new commit, other agents can find the update.
 **You keep the files, source links, and Git history** even if you stop
 the service.
 
-## Can an agent trace a decision?
+## OrgBench measures how agents trace decisions
 
 We built and funded [OrgBench](https://www.ctxpipe.ai/blog/orgbench)
 to test our own product. We kept 17 questions about Apache Flink and
@@ -78,9 +78,10 @@ per setup. Scores range from 0 to 1. Correct claims and citations each
 count for half.
 
 **Most of the gain came from Flink.** One question tested why a design
-proposal singled out MySQL. A snapshot can take time, but once the system
-reads live changes, freshness matters. All three answers with ctxpipe
-explained that trade-off. None of the three with separate tools did.
+proposal singled out MySQL. During a snapshot, Flink can save checkpoints
+less often to copy data faster. For live changes, low latency matters.
+All three answers with ctxpipe explained that trade-off. None of the
+three with separate tools did.
 [Read the six answers](https://www.ctxpipe.ai/blog/orgbench#example).
 
 **GitLab alone showed no clear difference.** On the GitLab Runner
@@ -129,9 +130,9 @@ repository without a server, run `npx ctxpipe memory init`.
 
 ## Work with us
 
-Did you find a missing source or a wrong answer? [Open an issue](https://github.com/ctxpipe-ai/ctxpipe/issues)
+To report a missing source or a wrong answer, [open an issue](https://github.com/ctxpipe-ai/ctxpipe/issues)
 with a public example, or [talk to us on Discord](https://www.ctxpipe.ai/discord).
-Keep private code and records out of public reports.
+Use only public code and records in your report.
 
 [Contributing](CONTRIBUTING.md) · [Open-source guide](https://docs.ctxpipe.ai/docs/resources/open-source) ·
 [MIT license](LICENSE)
