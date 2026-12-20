@@ -433,6 +433,17 @@ async function runMcpCall<R>(
       const base = { operation: bridge ? "bridge.tool" : "mcp.call" }
       const holder = { logger: createLogger({ ...base }), base }
       return loggerStorage.run(holder, async () => {
+        // Client names are self-reported. Use this label for counts only.
+        if (input.kind === "tool") {
+          span.setAttribute(
+            "ctxpipe.mcp.channel",
+            correlation.clientName === "ctxpipe-cli"
+              ? "cli"
+              : correlation.clientName === "ctxpipe-target-checks"
+                ? "diagnostic"
+                : "mcp",
+          )
+        }
         applyAttribution(attributes)
         try {
           return withMeta(await fn({ callId, connectionKey, correlation }))

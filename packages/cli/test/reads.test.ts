@@ -1,0 +1,256 @@
+import { http, HttpResponse } from "msw"
+import { setupServer } from "msw/node"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from "vitest"
+
+import { runCli } from "../src/cli.js"
+
+const origin = "https://example.test"
+const key = "ctxp_test_only"
+const server = setupServer()
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
+beforeEach(() => {
+  vi.stubEnv("CTXPIPE_API_KEY", key)
+})
+afterEach(() => {
+  server.resetHandlers()
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+  process.exitCode = undefined
+})
+afterAll(() => server.close())
+
+function reply(result: Record<string, unknown>) {
+  const requests: Request[] = []
+  server.use(
+    http.post(origin + "/mcp", ({ request }) => {
+      requests.push(request)
+      return HttpResponse.json({ jsonrpc: "2.0", id: 1, result })
+    }),
+  )
+  return requests
+}
+
+async function run(...args: string[]) {
+  const out = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  await runCli([...args, "--base-url", origin])
+  return {
+    stdout: out.mock.calls.flat().join("\n"),
+    stderr: err.mock.calls.flat().join("\n"),
+  }
+}
+
+it("searches one Workspace and prints the whole structured page, with no protocol envelope", async () => {
+  const page = {
+    served: { workspace: "store", branch: "main", sha: "abc" },
+    hits: [{ ref: "a.md", snippet: "old" }],
+    partial: true,
+    partialReason: "timeout",
+    cursor: "page2",
+  }
+  const requests = reply({ structuredContent: page })
+  const result = await run(
+    "search",
+    "why retry?",
+    "--org",
+    "example",
+    "--workspace",
+    "store",
+    "--limit",
+    "3",
+    "--cursor",
+    "page1",
+    "--json",
+    "--non-interactive",
+  )
+  expect(JSON.parse(result.stdout)).toEqual(page)
+  expect(result.stderr).toBe("")
+  expect(requests).toHaveLength(1)
+  expect(requests[0]?.headers.get("x-api-key")).toBe(key)
+  expect(await requests[0]?.json()).toMatchObject({
+    method: "tools/call",
+    params: {
+      name: "search_knowledge",
+      arguments: {
+        org: "example",
+        workspace: "store",
+        query: "why retry?",
+        limit: 3,
+        cursor: "page1",
+      },
+      _meta: { "io.modelcontextprotocol/clientInfo": { name: "ctxpipe-cli" } },
+    },
+  })
+})
+
+it.each([
+  [
+    ["workspaces", "--workspace", "store"],
+    "list_workspaces",
+    { workspace: "store" },
+  ],
+  [
+    ["read", "a.md", "b.md", "--branch", "draft"],
+    "read_file",
+    { refs: ["a.md", "b.md"], branch: "draft" },
+  ],
+  [
+    ["follow", "a.md", "--intent", "why"],
+    "follow_links",
+    { seeds: ["a.md"], intent: "why" },
+  ],
+  [
+    ["ls", "src", "--repository", "demo/lib"],
+    "list_files",
+    { repository: "demo/lib", path: "src" },
+  ],
+  [
+    [
+      "code",
+      "example",
+      "--language",
+      "python",
+      "--exclude-repositories",
+      "demo/local",
+    ],
+    "search_code",
+    {
+      query: "example",
+      mode: "literal",
+      language: "python",
+      excludeRepositories: ["demo/local"],
+    },
+  ],
+  [
+    ["symbol", "foo", "--relation", "callers"],
+    "find_symbol",
+    { symbol: "foo", relation: "callers", excludeRepositories: [] },
+  ],
+] as const)("maps %j to one scoped read", async (argv, tool, args) => {
+  const requests = reply({ structuredContent: {} })
+  await run(...argv, "--json", "--org", "example")
+  expect(
+    ((await requests[0]?.json()) as { params: object }).params,
+  ).toMatchObject({ name: tool, arguments: { ...args, org: "example" } })
+})
+
+it("opens the lines of a source, strips terminal escapes, and shows where to continue", async () => {
+  const page = {
+    files: [
+      {
+        ref: "notes.md",
+        served: { branch: "main", sha: "abc" },
+        startLine: 1,
+        endLine: 2,
+        content: "Why?\n\x1b[31mBecause.",
+        nextStartLine: 3,
+      },
+    ],
+  }
+  server.use(
+    http.post(
+      origin + "/mcp",
+      () =>
+        new HttpResponse(
+          "event: message\ndata: " +
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: { structuredContent: page },
+            }) +
+            "\n\n",
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    ),
+  )
+  const { stdout } = await run("read", "notes.md")
+  expect(stdout).toContain("notes.md")
+  expect(stdout).toContain("main@abc")
+  expect(stdout).toContain("Why?\nBecause.")
+  expect(stdout).toContain("--start-line 3")
+  expect(stdout).not.toContain("\x1b")
+})
+
+it("shows a search preview, linked evidence, warnings and cursor", async () => {
+  reply({
+    structuredContent: {
+      hits: [
+        {
+          ref: "a.md",
+          snippet: "Retry once",
+          linked: [{ relation: "closed by", ref: "pr.md" }],
+        },
+      ],
+      partial: true,
+      partialReason: "timeout",
+      cursor: "more",
+    },
+  })
+  const { stdout } = await run("search", "retry")
+  for (const part of [
+    "a.md",
+    "Retry once",
+    "closed by",
+    "pr.md",
+    "timeout",
+    "--cursor more",
+  ])
+    expect(stdout).toContain(part)
+})
+
+it("keeps machine-readable failures off stdout and reports if a retry can help", async () => {
+  const error = {
+    code: "workspace_not_ready",
+    message: "Indexing",
+    retryable: true,
+  }
+  reply({ isError: true, _meta: { "ai.ctxpipe/error": error } })
+  const result = await run("search", "example", "--json")
+  expect(result.stdout).toBe("")
+  expect(JSON.parse(result.stderr)).toEqual({ error })
+  expect(process.exitCode).toBe(1)
+})
+
+it("does not follow a redirect or print the key", async () => {
+  const leaked: string[] = []
+  server.use(
+    http.post(origin + "/mcp", () =>
+      HttpResponse.redirect("https://other.test/mcp", 307),
+    ),
+    http.post("https://other.test/mcp", ({ request }) => {
+      leaked.push(request.url)
+      return HttpResponse.json({})
+    }),
+  )
+  const result = await run("workspaces")
+  expect(leaked).toEqual([])
+  expect(result.stderr).toMatch(/redirect/i)
+  expect(result.stderr).not.toContain(key)
+  expect(process.exitCode).toBe(1)
+})
+
+it("rejects insecure origins before it sends a request", async () => {
+  const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  await runCli(["ls", "--base-url", "http://remote.test"])
+  expect(err).toHaveBeenCalledWith(expect.stringContaining("HTTPS"))
+  expect(process.exitCode).toBe(1)
+})
+
+it("reports an expired credential without printing the HTTP body", async () => {
+  server.use(
+    http.post(origin + "/mcp", () => new HttpResponse(key, { status: 401 })),
+  )
+  const result = await run("workspaces")
+  expect(result.stderr).toContain("401")
+  expect(result.stderr).toContain("CTXPIPE_API_KEY")
+  expect(result.stderr).not.toContain(key)
+  expect(process.exitCode).toBe(1)
+})

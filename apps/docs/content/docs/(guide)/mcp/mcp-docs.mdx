@@ -103,6 +103,11 @@ The table shows where the CLI writes each configuration.
 | **Cline** | Prints the steps: Cline keeps its MCP servers in its own settings. | Prints the steps. |
 | **Antigravity** | `.agents/mcp_config.json`. For an API key, it prints the entry for `~/.gemini/config/mcp_config.json`. | `~/.gemini/config/mcp_config.json`. For an API key, it prints the entry. |
 
+The wizard signs you in for setup. [Workspace reads from the CLI](/docs/mcp/cli)
+need separate approval. The CLI keeps the setup token in the OS keychain, or in
+`~/.config/ctxpipe/` when no keychain is available. Your agent client asks you
+to authorize ctxpipe separately the first time it connects.
+
 ### Scripts and CI
 
 Use flags to run the CLI without prompts:

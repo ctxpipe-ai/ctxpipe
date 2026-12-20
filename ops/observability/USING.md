@@ -31,6 +31,41 @@ Sessions charts stay empty while browser replay is off.
 
 A false alert is a defect. When an alert fires on a normal event (a scale-up, a Spot replacement, a deploy restart, a preview clone), do not call it expected. Fix the alert at once (its threshold, its scope, or its filter), and prove the fix on recent data: it must not fire on the normal events and must still fire on a real failure. A watch also checks that production deploys land: the newest result of the factory `hosted` workflow, the migrate errors, and a running backend image from a recent `main`. Feature telemetry alone stays green while production runs old code.
 
+### Compare CLI reads with other MCP reads
+
+Use the following query in HyperDX. It counts successful retrieval calls by
+completion hour. It uses the same five current tools as the hourly usage view.
+The channel comes from the client name on each tool call. It is a usage hint.
+Never use it for access decisions. Older spans have no channel and stay out of
+the comparison. The CLI sends no analytics request of its own.
+
+```sql
+SELECT
+    toStartOfHour(toTimeZone(addNanoseconds(Timestamp, Duration), 'Australia/Melbourne')) AS hour,
+    SpanAttributes['ctxpipe.mcp.channel'] AS channel,
+    SpanAttributes['ctxpipe.mcp.tool'] AS tool,
+    uniqExact(SpanAttributes['ctxpipe.mcp.call.id']) AS reads
+FROM otel.otel_traces
+WHERE Timestamp >= now() - INTERVAL 24 HOUR
+    AND DeploymentEnvironment = 'production'
+    AND ServiceName = 'backend'
+    AND ResourceAttributes['ctxpipe.source'] != 'tunnel'
+    AND SpanName IN ('mcp.tool search_knowledge', 'mcp.tool search_code',
+        'mcp.tool find_symbol', 'mcp.tool read_file', 'mcp.tool follow_links')
+    AND channel IN ('cli', 'mcp')
+    AND StatusCode != 'Error'
+    AND SpanAttributes['ctxpipe.mcp.error.code'] = ''
+    AND SpanAttributes['ctxpipe.mcp.call.id'] != ''
+    AND SpanAttributes['ctxpipe.org.id'] != ''
+GROUP BY hour, channel, tool
+ORDER BY hour, channel, tool
+```
+
+For the CLI share, divide the CLI count by the sum of both counts. A batch
+read counts once. These counts exclude discovery, directory listings, health
+checks (`diagnostic`), and Workspace chat. For a breakdown of the other MCP
+clients, group by `SpanAttributes['ctxpipe.mcp.client.name']` too.
+
 ### Codesearch SCIP indexers
 
 The alert **SCIP indexer failing** (ctxpipe Services, factory `machines/observability/hyperdx`) is one alert for all SCIP indexers. Its series is the indexer, from the phase `scip:<indexer>` of `codesearch.index.phase.end`. It pages when a repository had 2 or more runs of an indexer in 24 hours and every run failed. The page names the error classes, not the error text. A new indexer needs no change. The page goes to the HyperDX webhook `slack-alerts`, the Slack alerts channel of all HyperDX alerts.

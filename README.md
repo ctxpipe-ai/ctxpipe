@@ -105,6 +105,18 @@ also showed no clear difference. All eight questions used GitHub alone.
   or [book a demo](https://cal.com/ctxpipe/30min). See
   [what we read, store, and send to model providers](https://docs.ctxpipe.ai/docs/resources/data-processing).
 
+### Search from a terminal
+
+After you create a Workspace, authorize the [CLI](https://docs.ctxpipe.ai/docs/mcp/cli) and search for a decision.
+
+```sh
+npx ctxpipe auth login --mcp
+npx ctxpipe workspaces
+npx ctxpipe search "Why did we change the retry policy?"
+```
+
+Use `npx ctxpipe read` with a ref from the results. Add `--json` to use a result in a script.
+
 ### Connect your coding agent
 
 Create a Workspace and link a code repository. For

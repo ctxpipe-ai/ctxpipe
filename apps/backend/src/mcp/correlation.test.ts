@@ -345,6 +345,24 @@ describe("MCP call correlation", () => {
     }
   })
 
+  it.each([
+    ["ctxpipe-cli", "cli"],
+    ["ctxpipe-target-checks", "diagnostic"],
+    ["cursor", "mcp"],
+    ["other-cli", "mcp"],
+  ])(
+    "groups tool reads from %s without a query or path",
+    async (name, channel) => {
+      const { span } = await callTool(buildApp({ apiKeyId: "key_1" }), {
+        meta: { "io.modelcontextprotocol/clientInfo": { name, version: "1" } },
+        args: { query: secretQuery, path: secretPath },
+      })
+      expect(span.attributes["ctxpipe.mcp.channel"]).toBe(channel)
+      expect(JSON.stringify(span.attributes)).not.toContain(secretQuery)
+      expect(JSON.stringify(span.attributes)).not.toContain(secretPath)
+    },
+  )
+
   it("keeps one connection key per client and principal", async () => {
     const userApp = buildApp({ userId: "user_1" })
     const first = await callTool(userApp, {
