@@ -1,35 +1,30 @@
 <p align="center">
-  <a href="https://www.ctxpipe.ai/"><img src="./.github/assets/ctxpipe-banner.svg" width="960" alt="ctxpipe" /></a>
+  <img src="./apps/docs/public/ctxpipe-logo-readme.png" alt="ctx|" width="336" />
 </p>
-
-<h1 align="center">Knowledge management for software factories</h1>
 
 <p align="center">
-  ctxpipe turns code, tickets, and docs into linked Markdown in a Git repository you own.
-  When a tracked branch changes, ctxpipe updates the files your coding agents cite.
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0f766e.svg" alt="License: MIT" /></a>
+  <a href="https://x.com/ctxpipe"><img src="https://img.shields.io/badge/@ctxpipe-555555.svg?logo=x&logoColor=white" alt="Follow @ctxpipe on X" /></a>
+  <a href="https://ctxpipe.ai/discord"><img src="https://img.shields.io/badge/chat-Discord-5865F2.svg?logo=discord&logoColor=white" alt="Chat: Discord" /></a>
 </p>
+
+<h1 align="center">One knowledge base for your coding agents</h1>
 
 <p align="center">
   <a href="#get-started"><strong>Get started</strong></a> ·
   <a href="https://docs.ctxpipe.ai">Docs</a> ·
   <a href="https://www.ctxpipe.ai/blog/orgbench">OrgBench</a> ·
-  <a href="LICENSE">MIT license</a>
+  <a href="https://www.ctxpipe.ai/early-access">Hosted access</a>
 </p>
 
-## Is it safe to retry a payment?
+**Why did we build it this way?** The design doc describes the plan.
+The code shows what shipped. A single comment on a closed pull request
+can explain why the two differ.
 
-In our [fictional payment service](https://www.ctxpipe.ai/), the runbook
-says **five retries**. The onboarding guide says **three**. The code
-retries **twice**. The number alone cannot prevent a second charge.
-
-With ctxpipe, your agent can trace the code to the decision and the
-incident that prompted it. Here is a sample answer.
-
-> **Retry at most twice. Reuse the same idempotency key.** A retry
-> without a key once charged a customer twice.
->
-> `payments-service.md` lines 20–21 at `a41f9c2`<br>
-> Decision on retry keys · Incident `2291`
+ctxpipe links your code to the tickets, docs, and discussions behind it.
+It keeps that knowledge current as Markdown in **a Git repository you own**.
+Claude Code, Codex, and Cursor can cite the original decision. Your team
+can review and correct what the agents read.
 
 ## How ctxpipe works
 
