@@ -376,6 +376,25 @@ describe("memory/judge capture events", () => {
     ])
   })
 
+  it("writes no capture event and starts no judge for a repeated run of a scheduled agent", () => {
+    const t = setup()
+    const prompt = (n: number) =>
+      `Poll the inbox for run ${n}a7c41f0 at 2026-12-20T0${n}:00Z and reply.`
+    for (const n of [1, 2, 3]) {
+      expect(
+        observeUnderHost(t, {
+          prompt: prompt(n),
+          session_id: `sched-${n}`,
+          cwd: t.repo,
+        }),
+      ).toEqual({ wrote: false, judge: n < 3 })
+    }
+    expect(
+      existsSync(sessionFiles({ sessionId: "sched-3", cwd: t.repo }).events),
+    ).toBe(false)
+    expect(events(t, "sched-2")).toHaveLength(1)
+  })
+
   it("starts the judge from the in-repo hook entry too", () => {
     const t = setup()
     const hook = join(
@@ -934,13 +953,21 @@ describe("memory/judge capture events", () => {
     vi.stubEnv("AWS_PROFILE", "")
     // Another login token for a resumed prompt stops the judge of the old token.
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
-    expect(observeUnderHost(t, { ...payload, session_id: "s-10" }).judge).toBe(
-      true,
-    )
+    // A third session with the same first prompt would be a repeated run.
+    const mirror = "From now on, never use the shared mirror."
+    expect(
+      observeUnderHost(t, { ...payload, session_id: "s-10", prompt: mirror })
+        .judge,
+    ).toBe(true)
     const { route } = sessionFiles({ sessionId: "s-10", cwd: t.repo })
     const first = readFileSync(route, "utf8")
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-2")
-    observeUnderHost(t, { ...payload, session_id: "s-10", prompt_id: "p-2" })
+    observeUnderHost(t, {
+      ...payload,
+      session_id: "s-10",
+      prompt: mirror,
+      prompt_id: "p-2",
+    })
     expect(readFileSync(route, "utf8")).not.toBe(first)
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "")
     // A Console login bills API tokens.
@@ -1417,7 +1444,9 @@ describe("memory/judge Codex", () => {
       return observeUnderHost(
         t,
         {
-          prompt: `From now on, never use the shared runner ${n}.`,
+          // A word, not a number: the same prompt with only another number
+          // is a repeated run from the third session on.
+          prompt: `From now on, never use the shared runner ${String.fromCharCode(96 + n)}.`,
           session_id: `c-${n}`,
           transcript_path: t.transcript,
           cwd: t.repo,

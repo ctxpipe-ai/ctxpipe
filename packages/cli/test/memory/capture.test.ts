@@ -495,7 +495,9 @@ describe("memory/capture", () => {
         eventType: "beforeSubmitPrompt",
         cwd,
         payload: {
-          prompt: `We decided uniquely-${i} that option ${i} is approved for the roadmap`,
+          // Words, not numbers: prompts that differ only in a number are
+          // repeated runs from the third session on.
+          prompt: `We decided that option ${"abcdefghij"[i]?.repeat(3)} is approved for the roadmap`,
           sessionId: `batch-${i}`,
         },
       })

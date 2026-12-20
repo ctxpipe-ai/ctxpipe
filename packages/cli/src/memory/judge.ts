@@ -1160,16 +1160,19 @@ function takeLock(path: string): boolean {
  * one folder for each inbox. An agent of the checkout can write the
  * repository, and a forged event there could make a rule in the person's name.
  */
-function privateInbox(cwd: string): string {
+export function privateInbox(cwd: string): string {
   // One prompt asks for it several times, and each time runs git.
   let events = eventsRoots.get(cwd)
   if (events === undefined) {
     events = resolveEventsRoot(cwd)
     eventsRoots.set(cwd, events)
   }
-  const key = createHash("sha256").update(events).digest("hex").slice(0, 16)
-  return join(privateInboxRoot(), key)
+  return join(privateInboxRoot(), shortHash(events))
 }
+
+/** The name of a file of the private inbox for a text: no text, only its hash. */
+export const shortHash = (text: string) =>
+  createHash("sha256").update(text).digest("hex").slice(0, 16)
 
 /** The inbox folder of the repository of each folder, for `privateInbox`. */
 const eventsRoots = new Map<string, string>()
@@ -1184,7 +1187,7 @@ const privateInboxRoot = () => join(homedir(), ".cache", "ctxpipe", "capture")
  * the last failure, and why the latest prompt went to the cues.
  */
 function sessionPaths(dir: string, sessionId: string) {
-  const key = createHash("sha256").update(sessionId).digest("hex").slice(0, 16)
+  const key = shortHash(sessionId)
   const at = (ext: string) => join(dir, `${key}.${ext}`)
   return {
     lock: at("lock"),
@@ -1275,6 +1278,9 @@ export function sessionFiles(session: Pick<JudgeSession, "sessionId" | "cwd">) {
   return sessionPaths(dir, session.sessionId)
 }
 
+/** How long the private inbox keeps the files of a session: 30 days (ADR-024). */
+export const INBOX_DAYS_MS = 30 * 24 * 60 * 60_000
+
 /**
  * Delete the files of each session in each private inbox 30 days after their
  * last change (ADR-024): the events hold the person's messages. The lock of
@@ -1282,7 +1288,7 @@ export function sessionFiles(session: Pick<JudgeSession, "sessionId" | "cwd">) {
  * throws: another session can remove a file during the sweep.
  */
 export function deleteOldSessions(): void {
-  const before = Date.now() - 30 * 24 * 60 * 60_000
+  const before = Date.now() - INBOX_DAYS_MS
   const root = privateInboxRoot()
   const list = (dir: string) => {
     try {
