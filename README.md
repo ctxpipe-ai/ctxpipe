@@ -63,11 +63,11 @@ tools**. Each bar shows the difference for one question, over three runs
 per setup. Scores range from 0 to 1. Correct claims and citations each
 count for half.
 
-**Most of the gain came from Flink.** Why does Flink need to know when
-a MySQL snapshot finishes? The Jira ticket describes the bug. The design
-page explains when to change the checkpoint frequency. Claude Code missed
-that page in all three attempts with separate tools. With ctxpipe, it
-found the page every time. [Read the six answers](https://www.ctxpipe.ai/blog/orgbench#example).
+**Most of the gain came from Flink.** One question tested why a design
+proposal singled out MySQL. A snapshot can take time, but once the system
+reads live changes, freshness matters. All three answers with ctxpipe
+explained that trade-off. None of the three with separate tools did.
+[Read the six answers](https://www.ctxpipe.ai/blog/orgbench#example).
 
 **GitLab alone showed no clear difference.** On the GitLab Runner
 question, Claude Code cited fewer of the required sources with ctxpipe.
