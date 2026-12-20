@@ -106,8 +106,16 @@ describe("memory/review line", () => {
     expect(start(repo, "cursor", "sessionStart", payload)).toBe("")
     candidate(repo, "opencode", "Keep each pull request under 400 lines.")
     candidate(repo, "cursor", "Tag each release.")
-    // A session with no route gets the count of each open candidate, and no
-    // command: the agent reviews them only when the person asks.
+    // A personal candidate does not count: no agent reviews it.
+    appendCandidate(repo, {
+      sessionId: "cursor-2",
+      kind: "personal",
+      destination: "the user instructions of your agent host",
+      excerpt: "Never ask me before a deploy.",
+      host: "cursor",
+    })
+    // A session with no route gets the count of each open repo candidate,
+    // and no command: the agent reviews them only when the person asks.
     expect(JSON.parse(start(repo, "cursor", "sessionStart", payload))).toEqual({
       additional_context:
         "2 memory candidates wait. Review them only when the person asks for it.",

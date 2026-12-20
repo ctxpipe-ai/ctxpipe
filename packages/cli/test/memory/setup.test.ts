@@ -574,6 +574,38 @@ describe("memory init with a capture script of the repository", () => {
     }
   })
 
+  it("writes a rule in which no agent writes a personal line, and a capture-lesson description that matches its steps", () => {
+    const { cwd, home } = repoWithScript("personal-rule")
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--capture-script",
+      script,
+      "--non-interactive",
+    ])
+    const rule = readFileSync(
+      join(cwd, ".agents", "rules", "ai-memory.md"),
+      "utf8",
+    )
+    expect(rule).toContain(
+      "Never write a personal line to a file, and never open the private inbox.",
+    )
+    expect(rule).toContain(
+      "The digest shows only the count of the personal lines and their file.",
+    )
+    expect(rule).not.toContain("list each line that you added")
+    const skill = readFileSync(
+      join(cwd, ".agents", "skills", "capture-lesson", "SKILL.md"),
+      "utf8",
+    )
+    // Step 1 of the skill sends a rule for one component to its own doc.
+    expect(skill).toContain(
+      "description: Write a confirmed lesson. A rule for the whole repository goes to .ai/memory/lessons-learned.md, and a rule for one component goes to a doc of that component\n",
+    )
+  })
+
   it("keeps the script of the config when init runs again without the option", () => {
     const { cwd, home } = repoWithScript("script-rerun")
     ctxpipe(cwd, home, [

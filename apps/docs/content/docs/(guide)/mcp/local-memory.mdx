@@ -80,21 +80,29 @@ memory keeps those lessons:
    keeping into the right file (for example `lessons-learned.md`, or a new
    decision record), and discards the rest. It decides each line by your
    repository's decision records and your earlier answers, and it does not ask
-   you about the lines. It lists each line that it adds to your own instructions
-   file. No hook interrupts a turn to ask for this. Hooks never write lasting
-   memory themselves.
+   you about the lines. No hook interrupts a turn to ask for this. Hooks never
+   write lasting memory themselves.
+   - **A personal candidate is for you only.** No agent writes it to your own
+     instructions file. No agent host shows that you typed a prompt: in a
+     session that nobody watches, the prompt can hold text from an issue, a
+     pull request, or a record. The digest shows an agent only the count of
+     the personal candidates and the path of their file. Open that file
+     yourself. It also keeps the lines that you closed: their ids are in
+     `.ai/memory/events/lifecycle.json`. Add the lines that you want to your
+     own instructions file, and close each one with
+     `memory capture promote <id>` or `memory capture dismiss <id>`.
    - **At the start of a session** in Claude Code, Codex, Cursor, GitHub
      Copilot, Devin, Gemini CLI, Cline and Antigravity, a hook adds one line
      when candidates of that agent and login wait: "N memory candidates wait:
      run `memory capture digest --host … --route …`". The command of the line
-     shows only those candidates. Thus that review sends your words only to the
+     shows only those candidates, and no personal candidate. Thus that review sends your words only to the
      provider and the account that already had them. A session that is not on
      the judge, such as each Cursor, GitHub Copilot, Devin, Gemini CLI, Cline or
      Antigravity session, gets only the count, and the agent reviews the
      candidates only when you ask. The hook never blocks the session.
    - **A candidate of another agent or login waits until you ask for a
      review.** Then the agent runs `memory capture digest`, which shows each
-     open candidate.
+     open repo candidate and the count of the personal candidates.
    - **A rule that you state goes in at once.** When you state a lasting rule
      of the repository, the agent writes it in that turn with its capture skill.
      It is a normal change, and you review it with the work. The agent does not

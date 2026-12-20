@@ -2,7 +2,7 @@ import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import {
   extractWorkspaceCwd,
   openCandidates,
-  sameRoute,
+  inAutomaticReview,
   markDismissed,
   markPromoted,
   observeCapture,
@@ -170,7 +170,9 @@ export async function runMemoryCaptureDigest(
  * it counts the candidates of the session's host and route, and names the
  * digest of only those. A session with no route (no runner, or the cues)
  * gets the count of all open candidates, for a review that the person asks
- * for. It prints nothing else, and it never blocks the session.
+ * for. It prints nothing else, and it never blocks the session. It counts no
+ * personal candidate: no host shows that a person typed its quote, so no
+ * review of an agent acts on it (ADR-024, CTX-2206).
  */
 function reviewLine(
   host: CaptureHost,
@@ -180,8 +182,8 @@ function reviewLine(
   const route = startRoute(host, payload, repoRoot)
   const open = openCandidates(repoRoot).candidates
   const count = route
-    ? open.filter(sameRoute({ host, route })).length
-    : open.length
+    ? open.filter(inAutomaticReview({ host, route })).length
+    : open.filter((c) => c.kind !== "personal").length
   if (count === 0) return ""
   const runner = captureRunner(storedCaptureScript(repoRoot))
   const wait =

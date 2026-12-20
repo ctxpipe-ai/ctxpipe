@@ -1212,22 +1212,25 @@ export function appendPersonal(
   cwd: string,
   candidate: Record<string, unknown>,
 ): void {
-  const dir = privateInbox(cwd)
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  appendFileSync(
-    join(dir, "personal.jsonl"),
-    `${JSON.stringify(candidate)}\n`,
-    {
-      mode: 0o600,
-    },
-  )
+  mkdirSync(privateInbox(cwd), { recursive: true, mode: 0o700 })
+  appendFileSync(personalFile(cwd), `${JSON.stringify(candidate)}\n`, {
+    mode: 0o600,
+  })
+}
+
+/**
+ * The file of the `personal` candidates in the private inbox. Only the person
+ * opens it: no agent reads a personal line (ADR-024, CTX-2206).
+ */
+export function personalFile(cwd: string): string {
+  return join(privateInbox(cwd), "personal.jsonl")
 }
 
 /** The `personal` candidates of the private inbox. */
 export function personalCandidates(
   cwd: string,
 ): Array<Record<string, unknown>> {
-  return jsonLines(readText(join(privateInbox(cwd), "personal.jsonl")))
+  return jsonLines(readText(personalFile(cwd)))
 }
 
 /**
