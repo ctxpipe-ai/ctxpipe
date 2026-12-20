@@ -1,11 +1,11 @@
 import { type Command, InvalidArgumentError, Option } from "commander"
 
+import { rpcResult } from "../checks/rpc.js"
 import { DEFAULT_BASE_URL } from "../constants.js"
 import { packageVersion } from "../version.js"
 import { isObject } from "./json.js"
 import { readOrigin, readToken } from "./login.js"
-import { readText, terminal } from "./output.js"
-import { rpcResult } from "./rpc.js"
+import { readText, terminal, type ReadTool } from "./output.js"
 
 function positive(value: string) {
   if (
@@ -20,15 +20,19 @@ function positive(value: string) {
 type Options = {
   baseUrl: string
   json?: boolean
-  nonInteractive?: boolean
 }
 
 async function read(
-  tool: string,
+  tool: ReadTool,
   args: Record<string, unknown>,
   options: Options,
 ) {
+  let credential = ""
   function fail(code: string, message: string, retryable = false) {
+    if (credential) {
+      code = code.replaceAll(credential, "[redacted]")
+      message = message.replaceAll(credential, "[redacted]")
+    }
     const error = { code, message, retryable }
     console.error(
       options.json
@@ -40,9 +44,12 @@ async function read(
   try {
     const origin = readOrigin(options.baseUrl)
     const key = process.env.CTXPIPE_API_KEY?.trim()
+    credential = key || (await readToken(origin))
+    if (!/^[!-~]+$/.test(credential))
+      return fail("invalid_credential", "Check the API key or sign in again.")
     const auth: Record<string, string> = key
       ? { "x-api-key": key }
-      : { authorization: "Bearer " + (await readToken(origin)) }
+      : { authorization: `Bearer ${credential}` }
     const client = { name: "ctxpipe-cli", version: packageVersion }
     // ctxpipe serves stateless MCP. One read takes one POST, with no discovery probe.
     const response = await fetch(new URL("/mcp", origin), {
@@ -106,9 +113,18 @@ async function read(
     console.log(
       options.json
         ? JSON.stringify(result.structuredContent)
-        : readText(result.structuredContent),
+        : readText(tool, result.structuredContent),
     )
   } catch (error) {
+    if (
+      error instanceof TypeError ||
+      (error instanceof Error && error.name === "TimeoutError")
+    )
+      return fail(
+        "network_error",
+        "Check --base-url, the TLS certificate and network access. Try again.",
+        true,
+      )
     if (error instanceof SyntaxError)
       return fail(
         "invalid_response",
@@ -130,7 +146,6 @@ export function addReadCommands(program: Command) {
       .option("--workspace <slug>", "Workspace slug")
       .option("--base-url <url>", "ctxpipe origin", DEFAULT_BASE_URL)
       .option("--json", "Print the structured result as JSON")
-      .option("--non-interactive", "Run without prompts (the default)")
   }
   function page(cmd: Command) {
     return cmd
@@ -154,11 +169,11 @@ export function addReadCommands(program: Command) {
       )
   }
   function run(
-    tool: string,
-    { baseUrl, json, nonInteractive, ...args }: Options,
+    tool: ReadTool,
+    { baseUrl, json, ...args }: Options,
     values: Record<string, unknown> = {},
   ) {
-    return read(tool, { ...args, ...values }, { baseUrl, json, nonInteractive })
+    return read(tool, { ...args, ...values }, { baseUrl, json })
   }
 
   command(

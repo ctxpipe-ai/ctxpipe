@@ -18,80 +18,139 @@ function rows(value: unknown): JsonObject[] {
   return Array.isArray(value) ? value.filter(isObject) : []
 }
 
-function revision(served: unknown) {
-  return isObject(served)
-    ? [served.workspace, `${served.branch}@${served.sha}`]
-        .filter(Boolean)
-        .join(" ")
+function text(field: unknown) {
+  return typeof field === "string" || typeof field === "number"
+    ? String(field)
     : ""
 }
 
-export function readText(page: JsonObject) {
-  const lines: string[] = []
-  if (page.served) lines.push(revision(page.served))
-  if (page.partial)
-    lines.push(`Partial results: ${page.partialReason ?? "see --json"}`)
-  if (page.noRelevantMatch) lines.push(String(page.noRelevantMatch))
-  for (const group of rows(page.orgs)) {
-    lines.push(String(group.org))
-    for (const ws of rows(group.workspaces))
-      lines.push(
-        `  ${ws.slug}  ${ws.ready ? "ready" : "not ready"}  ${ws.title}`,
-      )
-    for (const skip of rows(group.skipped))
-      lines.push(`  Skipped ${skip.workspace}: ${skip.reason}`)
-  }
-  if (page.readiness) {
-    lines.push(
-      `${page.org}/${page.workspace}  ${page.title}`,
-      JSON.stringify(page.readiness),
-    )
-    if (page.description) lines.push(String(page.description))
-    if (Array.isArray(page.repositories))
-      lines.push(...page.repositories.map(String))
-    for (const source of rows(page.sources))
-      lines.push(`${source.key}  ${source.status}`)
-  }
-  for (const item of rows(
-    page.hits ?? page.files ?? page.results ?? page.entries,
-  )) {
-    const ref = item.ref ?? item.callerRef ?? item.calleeRef ?? item.path
-    const location = item.startLine
-      ? `${ref}:${item.startLine}${item.endLine ? "-" + item.endLine : ""}`
-      : ref
-    lines.push(
-      [
-        location,
-        item.type,
-        item.title,
-        item.name,
+function line(...fields: unknown[]) {
+  return fields.map(text).filter(Boolean).join("  ")
+}
+
+function revision(served: unknown) {
+  if (
+    !isObject(served) ||
+    typeof served.branch !== "string" ||
+    typeof served.sha !== "string"
+  )
+    return ""
+  return line(served.workspace, `${served.branch}@${served.sha}`)
+}
+
+function skipped(value: unknown) {
+  return rows(value).map((skip) =>
+    line("Skipped", skip.repository ?? skip.workspace, skip.reason),
+  )
+}
+
+function source(item: JsonObject) {
+  const range =
+    typeof item.startLine === "number"
+      ? `:${item.startLine}${typeof item.endLine === "number" ? `-${item.endLine}` : ""}`
+      : ""
+  return [
+    line(`${text(item.ref)}${range}`, item.title, revision(item.served)),
+    text(item.content ?? item.snippet),
+    ...rows(item.linked).map((link) => line(" ", link.relation, link.ref)),
+    isObject(item.error) ? line(item.error.code, item.error.message) : "",
+    typeof item.nextStartLine === "number"
+      ? `Continue with --start-line ${item.nextStartLine}`
+      : "",
+    item.truncated === true ? "Truncated line." : "",
+  ]
+}
+
+const render = {
+  list_workspaces({
+    orgs,
+    org,
+    workspace,
+    title,
+    description,
+    readiness,
+    repositories,
+    sources,
+  }: JsonObject) {
+    if (Array.isArray(orgs))
+      return rows(orgs).flatMap((group) => [
+        text(group.org),
+        ...rows(group.workspaces).map((ws) =>
+          line(
+            " ",
+            ws.slug,
+            ws.ready === true ? "ready" : "not ready",
+            ws.title,
+          ),
+        ),
+        ...skipped(group.skipped),
+      ])
+    return [
+      line(org, workspace, title),
+      text(description),
+      ...(isObject(readiness)
+        ? Object.entries(readiness).map(([key, value]) => line(key, value))
+        : []),
+      ...(Array.isArray(repositories) ? repositories.map(text) : []),
+      ...rows(sources).map((source) => line(source.key, source.status)),
+    ]
+  },
+  search_knowledge({ hits }: JsonObject) {
+    return rows(hits).flatMap(source)
+  },
+  read_file({ files }: JsonObject) {
+    return rows(files).flatMap(source)
+  },
+  follow_links({ results }: JsonObject) {
+    return rows(results).flatMap((item) => [
+      line(item.ref, item.title),
+      text(item.summary),
+      ...rows(item.path).map((step) =>
+        line(" ", step.from, step.predicate, step.to),
+      ),
+    ])
+  },
+  search_code({ files }: JsonObject) {
+    return rows(files).flatMap((item) => [
+      line(item.ref, revision(item.served)),
+      ...rows(item.matches).map((match) =>
+        line(" ", match.startLine, match.snippet),
+      ),
+    ])
+  },
+  find_symbol({ results }: JsonObject) {
+    return rows(results).map((item) =>
+      line(
+        item.ref,
+        item.startLine,
+        item.name ?? item.symbol,
         item.caller,
         item.callee,
         revision(item.served),
-      ]
-        .filter(Boolean)
-        .join("  "),
+      ),
     )
-    if (isObject(item.error))
-      lines.push(`  ${item.error.code}: ${item.error.message}`)
-    if (item.snippet || item.summary)
-      lines.push("  " + (item.snippet ?? item.summary))
-    for (const match of rows(item.matches))
-      lines.push(`  ${match.startLine ?? "-"}  ${match.snippet}`)
-    if (typeof item.content === "string") lines.push(item.content)
-    for (const link of rows(item.linked))
-      lines.push(`  ${link.relation}  ${link.ref}`)
-    for (const step of rows(item.path))
-      lines.push(`  ${step.from}  ${step.predicate}  ${step.to}`)
-    if (item.nextStartLine)
-      lines.push(`Continue with --start-line ${item.nextStartLine}`)
-    if (item.truncated) lines.push("Truncated line.")
-  }
-  for (const skip of rows(page.skipped))
-    lines.push(`Skipped ${skip.repository ?? skip.workspace}: ${skip.reason}`)
-  if (page.hint) lines.push(String(page.hint))
-  if (page.notices) lines.push(JSON.stringify(page.notices))
-  if (page.cursor) lines.push(`Continue with --cursor ${page.cursor}`)
-  else if (page.truncated) lines.push("Truncated results.")
-  return terminal(lines.join("\n") || "No results.")
+  },
+  list_files({ entries }: JsonObject) {
+    return rows(entries).map((item) => line(item.ref ?? item.path, item.type))
+  },
+}
+
+export type ReadTool = keyof typeof render
+
+export function readText(tool: ReadTool, page: JsonObject) {
+  const lines = [
+    revision(page.served),
+    page.partial === true ? line("Partial results:", page.partialReason) : "",
+    text(page.noRelevantMatch),
+    ...render[tool](page),
+    ...skipped(page.skipped),
+    text(page.hint),
+    ...rows(page.notices).map((notice) => text(notice.message)),
+    typeof page.cursor === "string"
+      ? `Continue with --cursor ${page.cursor}`
+      : page.truncated === true
+        ? "Truncated results."
+        : "",
+  ]
+  return terminal(lines.filter(Boolean).join("\n") || "No results.")
 }

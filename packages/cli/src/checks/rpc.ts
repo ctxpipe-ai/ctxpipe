@@ -1,8 +1,8 @@
-import { isObject } from "./json.js"
+export type JsonObject = Record<string, unknown>
 
-const isLoopback = (hostname: string) =>
-  ["localhost", "127.0.0.1", "[::1]"].includes(hostname) ||
-  hostname.endsWith(".localhost")
+export function isObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
 
 export const isHttpsUrl = (value: unknown): value is string => {
   if (typeof value !== "string") return false
@@ -10,7 +10,8 @@ export const isHttpsUrl = (value: unknown): value is string => {
     const url = new URL(value)
     return (
       url.protocol === "https:" ||
-      (url.protocol === "http:" && isLoopback(url.hostname))
+      (url.protocol === "http:" &&
+        ["127.0.0.1", "[::1]"].includes(url.hostname))
     )
   } catch {
     return false

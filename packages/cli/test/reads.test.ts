@@ -30,7 +30,7 @@ afterAll(() => server.close())
 function reply(result: Record<string, unknown>) {
   const requests: Request[] = []
   server.use(
-    http.post(origin + "/mcp", ({ request }) => {
+    http.post(`${origin}/mcp`, ({ request }) => {
       requests.push(request)
       return HttpResponse.json({ jsonrpc: "2.0", id: 1, result })
     }),
@@ -69,7 +69,6 @@ it("searches one Workspace and prints the whole structured page, with no protoco
     "--cursor",
     "page1",
     "--json",
-    "--non-interactive",
   )
   expect(JSON.parse(result.stdout)).toEqual(page)
   expect(result.stderr).toBe("")
@@ -137,9 +136,9 @@ it.each([
 ] as const)("maps %j to one scoped read", async (argv, tool, args) => {
   const requests = reply({ structuredContent: {} })
   await run(...argv, "--json", "--org", "example")
-  expect(
-    ((await requests[0]?.json()) as { params: object }).params,
-  ).toMatchObject({ name: tool, arguments: { ...args, org: "example" } })
+  expect(await requests[0]?.json()).toMatchObject({
+    params: { name: tool, arguments: { ...args, org: "example" } },
+  })
 })
 
 it("opens the lines of a source, strips terminal escapes, and shows where to continue", async () => {
@@ -157,16 +156,14 @@ it("opens the lines of a source, strips terminal escapes, and shows where to con
   }
   server.use(
     http.post(
-      origin + "/mcp",
+      `${origin}/mcp`,
       () =>
         new HttpResponse(
-          "event: message\ndata: " +
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: 1,
-              result: { structuredContent: page },
-            }) +
-            "\n\n",
+          `event: message\ndata: ${JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { structuredContent: page },
+          })}\n\n`,
           { headers: { "content-type": "text/event-stream" } },
         ),
     ),
@@ -222,7 +219,7 @@ it("keeps machine-readable failures off stdout and reports if a retry can help",
 it("does not follow a redirect or print the key", async () => {
   const leaked: string[] = []
   server.use(
-    http.post(origin + "/mcp", () =>
+    http.post(`${origin}/mcp`, () =>
       HttpResponse.redirect("https://other.test/mcp", 307),
     ),
     http.post("https://other.test/mcp", ({ request }) => {
@@ -246,11 +243,81 @@ it("rejects insecure origins before it sends a request", async () => {
 
 it("reports an expired credential without printing the HTTP body", async () => {
   server.use(
-    http.post(origin + "/mcp", () => new HttpResponse(key, { status: 401 })),
+    http.post(`${origin}/mcp`, () => new HttpResponse(key, { status: 401 })),
   )
   const result = await run("workspaces")
   expect(result.stderr).toContain("401")
   expect(result.stderr).toContain("CTXPIPE_API_KEY")
   expect(result.stderr).not.toContain(key)
   expect(process.exitCode).toBe(1)
+})
+
+it("shows later pages of repositories without the Workspace header", async () => {
+  reply({
+    structuredContent: {
+      org: "example",
+      workspace: "store",
+      repositories: ["demo/lib"],
+    },
+  })
+  expect(
+    (await run("workspaces", "--workspace", "store", "--cursor", "next"))
+      .stdout,
+  ).toContain("demo/lib")
+})
+
+it.each([[], ["--json"]])(
+  "redacts credentials from tool failures %s",
+  async (...flags) => {
+    reply({
+      isError: true,
+      _meta: { "ai.ctxpipe/error": { code: "failed", message: `key ${key}` } },
+    })
+    const result = await run("workspaces", ...flags)
+    expect(result.stderr).toContain("failed")
+    expect(result.stderr).not.toContain(key)
+  },
+)
+
+it("rejects a malformed header before fetch", async () => {
+  vi.stubEnv("CTXPIPE_API_KEY", `${key}\nextra`)
+  const requests = reply({})
+  const result = await run("workspaces", "--json")
+  expect(result.stderr).not.toContain(key)
+  expect(result.stderr).toContain("invalid_credential")
+  expect(requests).toHaveLength(0)
+})
+
+it("explains a transport failure without echoing the request", async () => {
+  server.use(http.post(`${origin}/mcp`, () => HttpResponse.error()))
+  const result = await run("search", "why?", "--json")
+  expect(JSON.parse(result.stderr)).toMatchObject({
+    error: { retryable: true, message: expect.stringContaining("--base-url") },
+  })
+})
+
+it("rejects named HTTP origins even when the name ends in localhost", async () => {
+  const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  server.use(
+    http.post("http://untrusted.localhost/mcp", () => HttpResponse.error()),
+  )
+  await runCli(["ls", "--base-url", "http://untrusted.localhost"])
+  expect(err).toHaveBeenCalledWith(expect.stringContaining("HTTPS"))
+})
+
+it("treats option-like refs after the separator as data", async () => {
+  const requests = reply({ structuredContent: { files: [] } })
+  vi.spyOn(console, "log").mockImplementation(() => undefined)
+  await runCli([
+    "read",
+    "--base-url",
+    origin,
+    "--json",
+    "--",
+    "ok.md",
+    "--base-url=https://other.test",
+  ])
+  expect(await requests[0]?.json()).toMatchObject({
+    params: { arguments: { refs: ["ok.md", "--base-url=https://other.test"] } },
+  })
 })

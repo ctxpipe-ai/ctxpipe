@@ -4,8 +4,8 @@ import { createServer } from "node:http"
 
 import { AsyncEntry } from "@napi-rs/keyring"
 
+import { isHttpsUrl } from "../checks/rpc.js"
 import { isObject } from "./json.js"
-import { isHttpsUrl } from "./rpc.js"
 
 // A checkout cannot select the destination of a credential.
 export function readOrigin(value: string) {
@@ -37,7 +37,7 @@ async function post(
   path: string,
   body: string | URLSearchParams,
 ) {
-  const response = await fetch(origin + "/.auth/api/v1/auth/oauth2/" + path, {
+  const response = await fetch(`${origin}/.auth/api/v1/auth/oauth2/${path}`, {
     method: "POST",
     redirect: "error",
     signal: AbortSignal.timeout(20_000),
@@ -69,7 +69,7 @@ async function token(
     "token",
     new URLSearchParams({
       client_id: clientId,
-      resource: origin + "/mcp",
+      resource: `${origin}/mcp`,
       ...fields,
     }),
   )
@@ -90,19 +90,7 @@ async function token(
   }
 }
 
-export async function refresh(origin: string, grant: Grant) {
-  if (!grant.refreshToken)
-    throw new Error("The grant expired. Run ctxpipe auth login --mcp.")
-  return token(origin, grant.clientId, {
-    grant_type: "refresh_token",
-    refresh_token: grant.refreshToken,
-  })
-}
-
-export async function authorize(
-  origin: string,
-  show: (url: URL) => Promise<void>,
-) {
+async function authorize(origin: string) {
   const state = randomBytes(32).toString("base64url")
   const verifier = randomBytes(32).toString("base64url")
   const server = createServer()
@@ -112,8 +100,8 @@ export async function authorize(
     const address = server.address()
     if (!address || typeof address === "string")
       throw new Error("No local callback port.")
-    const host = "127.0.0.1:" + address.port
-    const redirect = "http://" + host + "/callback"
+    const host = `127.0.0.1:${address.port}`
+    const redirect = `http://${host}/callback`
     const registration = await post(
       origin,
       "register",
@@ -128,13 +116,13 @@ export async function authorize(
     const clientId = registration.client_id
     if (typeof clientId !== "string" || !clientId)
       throw new Error("OAuth registration gave no client ID.")
-    const url = new URL(origin + "/.auth/api/v1/auth/oauth2/authorize")
+    const url = new URL(`${origin}/.auth/api/v1/auth/oauth2/authorize`)
     url.search = new URLSearchParams({
       response_type: "code",
       client_id: clientId,
       redirect_uri: redirect,
       state,
-      resource: origin + "/mcp",
+      resource: `${origin}/mcp`,
       scope: "ctxpipe:read offline_access",
       code_challenge_method: "S256",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -163,7 +151,9 @@ export async function authorize(
       })
     })
     const timeout = AbortSignal.timeout(180_000)
-    await show(url)
+    console.error(
+      `Open this URL in a browser on this computer and approve read access:\n${url.href}`,
+    )
     const code = await Promise.race([
       callback,
       once(timeout, "abort").then(() => ""),
@@ -184,12 +174,7 @@ export async function authorize(
 // The setup device token and this read grant have separate keychain entries.
 export async function mcpLogin(baseUrl: string) {
   const origin = readOrigin(baseUrl)
-  const grant = await authorize(origin, async (url) => {
-    console.error(
-      "Open this URL in a browser on this computer and approve read access:\n" +
-        url.href,
-    )
-  })
+  const grant = await authorize(origin)
   await save(new AsyncEntry("ctxpipe-mcp", origin), grant)
   console.log("Signed in for Workspace reads.")
 }
@@ -225,12 +210,11 @@ export async function readToken(origin: string) {
   )
     throw new Error("Run ctxpipe auth login --mcp or set CTXPIPE_API_KEY.")
   if (grant.expiresAt > Date.now() + 60_000) return grant.accessToken
-  const renewed = await refresh(origin, {
-    clientId: grant.clientId,
-    accessToken: grant.accessToken,
-    expiresAt: grant.expiresAt,
-    refreshToken:
-      typeof grant.refreshToken === "string" ? grant.refreshToken : undefined,
+  if (typeof grant.refreshToken !== "string" || !grant.refreshToken)
+    throw new Error("The grant expired. Run ctxpipe auth login --mcp.")
+  const renewed = await token(origin, grant.clientId, {
+    grant_type: "refresh_token",
+    refresh_token: grant.refreshToken,
   })
   await save(entry, renewed)
   return renewed.accessToken

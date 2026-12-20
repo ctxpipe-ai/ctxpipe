@@ -1,5 +1,4 @@
-import { isObject } from "../mcp/json.js"
-import { isHttpsUrl, rpcResult } from "../mcp/rpc.js"
+import { isObject, isHttpsUrl, rpcResult } from "./rpc.js"
 
 /*
  * The target checks of a deployed ctxpipe origin (ADR-076, decision 3): the

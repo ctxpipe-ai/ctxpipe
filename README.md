@@ -115,7 +115,7 @@ npx ctxpipe workspaces
 npx ctxpipe search "Why did we change the retry policy?"
 ```
 
-Use `npx ctxpipe read` with a ref from the results. Add `--json` to use a result in a script.
+Use `npx ctxpipe read -- "$ref"` with a ref from the results. Put `--json` before `--` for scripts.
 
 ### Connect your coding agent
 

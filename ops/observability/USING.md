@@ -36,13 +36,14 @@ A false alert is a defect. When an alert fires on a normal event (a scale-up, a 
 Use the following query in HyperDX. It counts successful retrieval calls by
 completion hour. It uses the same five current tools as the hourly usage view.
 The channel comes from the client name on each tool call. It is a usage hint.
-Never use it for access decisions. Older spans have no channel and stay out of
-the comparison. The CLI sends no analytics request of its own.
+Never use it for access decisions. Older spans that have no client name count as other MCP reads. The CLI sends no analytics request of its own.
 
 ```sql
 SELECT
     toStartOfHour(toTimeZone(addNanoseconds(Timestamp, Duration), 'Australia/Melbourne')) AS hour,
-    SpanAttributes['ctxpipe.mcp.channel'] AS channel,
+    multiIf(SpanAttributes['ctxpipe.mcp.client.name'] = 'ctxpipe-cli', 'cli',
+            SpanAttributes['ctxpipe.mcp.client.name'] = 'ctxpipe-target-checks', 'diagnostic',
+            'mcp') AS channel,
     SpanAttributes['ctxpipe.mcp.tool'] AS tool,
     uniqExact(SpanAttributes['ctxpipe.mcp.call.id']) AS reads
 FROM otel.otel_traces

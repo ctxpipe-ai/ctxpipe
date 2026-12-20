@@ -10,7 +10,7 @@ Use Node.js 22.12 or later. Open the URL from the first command on this computer
 npx ctxpipe auth login --mcp
 npx ctxpipe workspaces
 npx ctxpipe search "Why do we retry failed payments?" --json
-npx ctxpipe read knowledge/decisions/retries.md
+npx ctxpipe read -- knowledge/decisions/retries.md
 ```
 
 Replace the example path with a ref from the search. Use `--org` and `--workspace` when more than one is available. For a self-hosted deployment, add `--base-url https://app.example.com` to each command.
