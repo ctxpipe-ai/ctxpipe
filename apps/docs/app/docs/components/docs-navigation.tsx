@@ -36,7 +36,7 @@ export function DocsOutline({ children }: { children: ReactNode }) {
   )
 }
 
-export function DocsNavigationKeys() {
+export function DocsNavigationEffects() {
   const pathname = usePathname()
   const { open, setOpen } = useSidebar()
   useEffect(() => {

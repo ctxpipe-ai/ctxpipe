@@ -48,7 +48,7 @@ export function DocsCustomNav() {
         >
           <SidebarIcon aria-hidden />
         </SidebarCollapseTrigger>
-        <Link href="https://ctxpipe.ai" external aria-label="ctxpipe home">
+        <Link href="https://ctxpipe.ai" aria-label="ctxpipe home">
           <img
             src="/ctx_.svg"
             alt=""

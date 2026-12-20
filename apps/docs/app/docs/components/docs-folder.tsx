@@ -14,15 +14,18 @@ export function DocsFolder({
   level,
   children,
 }: ComponentProps<SidebarComponents["Folder"]>) {
-  const active = useTreePath().includes(item)
-  const [initiallyOpen, setInitiallyOpen] = useState(level === 1)
+  const path = useTreePath()
+  const branch = path.findLast((node) => node.type === "folder") ?? null
+  const [previousBranch, setPreviousBranch] = useState<typeof branch>()
 
-  // Fumadocs opens a folder when defaultOpen changes to true. After the
-  // first render, open it only when a reader enters this branch.
-  useEffect(() => setInitiallyOpen(false), [])
+  // Show the first two levels on arrival. A link to a different folder
+  // opens its ancestors. A link to a sibling page keeps the reader's folds.
+  const initiallyOpen = previousBranch === undefined && level === 1
+  const entered = branch !== previousBranch && path.includes(item)
+  useEffect(() => setPreviousBranch(branch), [branch])
 
   return (
-    <SidebarFolder defaultOpen={initiallyOpen || active}>
+    <SidebarFolder defaultOpen={initiallyOpen || entered}>
       <SidebarFolderTrigger>{item.name}</SidebarFolderTrigger>
       <SidebarFolderContent>{children}</SidebarFolderContent>
     </SidebarFolder>

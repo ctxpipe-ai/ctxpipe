@@ -10,7 +10,7 @@ import { isSelfHostingPath } from "@/lib/docs-mode"
 
 import { DocsCustomNav, ProductLinks } from "./docs-custom-nav"
 import { DocsFolder } from "./docs-folder"
-import { DocsNavigationKeys } from "./docs-navigation"
+import { DocsNavigationEffects } from "./docs-navigation"
 import { DocsSidebarModeLinks } from "./docs-sidebar-mode-links"
 
 type DocsModeLayoutProps = {
@@ -78,7 +78,7 @@ export function DocsModeLayout({
       ]}
       themeSwitch={{ enabled: false }}
     >
-      <DocsNavigationKeys />
+      <DocsNavigationEffects />
       {children}
     </DocsLayout>
   )
