@@ -321,3 +321,44 @@ it("treats option-like refs after the separator as data", async () => {
     params: { arguments: { refs: ["ok.md", "--base-url=https://other.test"] } },
   })
 })
+
+it.each([[], ["--json"]])(
+  "redacts a key from per-file failures in a successful batch %s",
+  async (...flags) => {
+    reply({
+      structuredContent: {
+        files: [
+          { ref: "a.md", content: "Decision text" },
+          {
+            ref: "b.md",
+            error: { code: "missing", message: `Could not open ${key}` },
+          },
+        ],
+      },
+    })
+    const result = await run("read", "a.md", "b.md", ...flags)
+    expect(result.stdout).toContain("Decision text")
+    expect(result.stdout).toContain("missing")
+    expect(result.stdout).toContain("[redacted]")
+    expect(result.stdout).not.toContain(key)
+    if (flags.length) expect(JSON.parse(result.stdout).files).toHaveLength(2)
+  },
+)
+
+it.each(["", "  "])(
+  "refuses a blank API key without opening the keychain",
+  async (value) => {
+    vi.stubEnv("CTXPIPE_API_KEY", value)
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    let accessed = false
+    await runCli(["workspaces", "--json"], () => {
+      accessed = true
+      throw new Error("Unexpected keychain access")
+    })
+    expect(accessed).toBe(false)
+    expect(err).toHaveBeenCalledWith(
+      expect.stringContaining("invalid_credential"),
+    )
+    expect(process.exitCode).toBe(1)
+  },
+)

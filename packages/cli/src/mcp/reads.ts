@@ -4,7 +4,7 @@ import { rpcResult } from "../checks/rpc.js"
 import { DEFAULT_BASE_URL } from "../constants.js"
 import { packageVersion } from "../version.js"
 import { isObject } from "./json.js"
-import { readOrigin, readToken } from "./login.js"
+import { readOrigin, readToken, type Keychain } from "./login.js"
 import { readText, terminal, type ReadTool } from "./output.js"
 
 function positive(value: string) {
@@ -26,25 +26,25 @@ async function read(
   tool: ReadTool,
   args: Record<string, unknown>,
   options: Options,
+  keychain: Keychain,
 ) {
   let credential = ""
+  function redact(value: string) {
+    return credential ? value.replaceAll(credential, "[redacted]") : value
+  }
   function fail(code: string, message: string, retryable = false) {
-    if (credential) {
-      code = code.replaceAll(credential, "[redacted]")
-      message = message.replaceAll(credential, "[redacted]")
-    }
-    const error = { code, message, retryable }
+    const error = { code: redact(code), message: redact(message), retryable }
     console.error(
       options.json
         ? JSON.stringify({ error })
-        : terminal(`ctxpipe: ${code}: ${message}`),
+        : redact(terminal(`ctxpipe: ${error.code}: ${error.message}`)),
     )
     process.exitCode = 1
   }
   try {
     const origin = readOrigin(options.baseUrl)
     const key = process.env.CTXPIPE_API_KEY?.trim()
-    credential = key || (await readToken(origin))
+    credential = key ?? (await readToken(origin, keychain))
     if (!/^[!-~]+$/.test(credential))
       return fail("invalid_credential", "Check the API key or sign in again.")
     const auth: Record<string, string> = key
@@ -112,8 +112,10 @@ async function read(
       throw new Error("No structured result.")
     console.log(
       options.json
-        ? JSON.stringify(result.structuredContent)
-        : readText(tool, result.structuredContent),
+        ? JSON.stringify(result.structuredContent, (_, value: unknown) =>
+            typeof value === "string" ? redact(value) : value,
+          )
+        : redact(readText(tool, result.structuredContent)),
     )
   } catch (error) {
     if (
@@ -137,7 +139,7 @@ async function read(
   }
 }
 
-export function addReadCommands(program: Command) {
+export function addReadCommands(program: Command, keychain: Keychain) {
   function command(usage: string, description: string) {
     return program
       .command(usage)
@@ -173,7 +175,7 @@ export function addReadCommands(program: Command) {
     { baseUrl, json, ...args }: Options,
     values: Record<string, unknown> = {},
   ) {
-    return read(tool, { ...args, ...values }, { baseUrl, json })
+    return read(tool, { ...args, ...values }, { baseUrl, json }, keychain)
   }
 
   command(

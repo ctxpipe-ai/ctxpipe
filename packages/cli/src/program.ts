@@ -16,7 +16,7 @@ import {
   MCP_API_KEY_MINT_HINT,
   MCP_AUTH_MODES,
 } from "./constants.js"
-import { mcpLogin, mcpLogout } from "./mcp/login.js"
+import { mcpLogin, mcpLogout, readGrant } from "./mcp/login.js"
 import { addReadCommands } from "./mcp/reads.js"
 import {
   runLegacyMemoryRepair,
@@ -68,7 +68,10 @@ function addNonInteractiveOption(command: Command): Command {
     )
 }
 
-export async function runProgram(argv: string[]): Promise<void> {
+export async function runProgram(
+  argv: string[],
+  keychain = readGrant,
+): Promise<void> {
   const program = new Command()
     .name("ctxpipe")
     .description(
@@ -355,7 +358,7 @@ MCP auth:
     )
     .action(async (rawOpts: Record<string, unknown>) => {
       const opts = rawOpts as { baseUrl: string }
-      if (rawOpts.mcp) return mcpLogin(opts.baseUrl)
+      if (rawOpts.mcp) return mcpLogin(opts.baseUrl, keychain)
       await runAuthLogin({ baseUrl: opts.baseUrl })
     })
 
@@ -390,7 +393,7 @@ MCP auth:
     .option("--json", "Print status as JSON", false)
     .action(async (rawOpts: Record<string, unknown>) => {
       const opts = rawOpts as { baseUrl: string; json: boolean }
-      if (rawOpts.mcp) return mcpLogout(opts.baseUrl, opts.json)
+      if (rawOpts.mcp) return mcpLogout(opts.baseUrl, opts.json, keychain)
       await runAuthLogout({ baseUrl: opts.baseUrl, json: opts.json })
     })
 
@@ -631,7 +634,7 @@ MCP auth:
       })
   }
 
-  addReadCommands(program)
+  addReadCommands(program, keychain)
   addAwsCommands(program, argv)
 
   if (argv.length === 0) {

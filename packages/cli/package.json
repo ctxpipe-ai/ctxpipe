@@ -72,10 +72,12 @@
     "@smithy/shared-ini-file-loader": "^4.7.2",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
+    "proper-lockfile": "^4.1.2",
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
+    "@types/proper-lockfile": "^4.1.4",
     "aws-cdk-lib": "^2.260.0",
     "constructs": "^10.6.0",
     "msw": "^3.0.7",

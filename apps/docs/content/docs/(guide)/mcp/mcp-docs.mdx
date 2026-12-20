@@ -41,7 +41,7 @@ It holds no secret.
 The wizard can also set up [local memory](/docs/mcp/local-memory) so agents can share lessons in Git. To configure
 the MCP only, run `npx ctxpipe mcp add`.
 
-The CLI sign-in is only for setup. The CLI keeps it in the OS keychain, or in
+The CLI keeps the setup token in the OS keychain, or in
 `~/.config/ctxpipe/` when no keychain is available. Your agent client asks you
 to authorize ctxpipe separately the first time it connects.
 
@@ -106,10 +106,6 @@ The table shows where the CLI writes each configuration.
 | **Gemini CLI** | `.gemini/settings.json` | `~/.gemini/settings.json` |
 | **Cline** | Prints the steps: Cline keeps its MCP servers in its own settings. | Prints the steps. |
 | **Antigravity** | `.agents/mcp_config.json`. For an API key, it prints the entry for `~/.gemini/config/mcp_config.json`. | `~/.gemini/config/mcp_config.json`. For an API key, it prints the entry. |
-
-The CLI sign-in is only for setup. The CLI keeps it in the OS keychain, or in
-`~/.config/ctxpipe/` when no keychain is available. Your agent client asks you
-to authorize ctxpipe separately the first time it connects.
 
 ### Scripts and CI
 

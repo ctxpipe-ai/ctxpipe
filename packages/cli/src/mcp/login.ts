@@ -1,11 +1,14 @@
 import { createHash, randomBytes } from "node:crypto"
 import { once } from "node:events"
 import { createServer } from "node:http"
+import { homedir } from "node:os"
+import { join } from "node:path"
 
 import { AsyncEntry } from "@napi-rs/keyring"
+import { lock } from "proper-lockfile"
 
 import { isHttpsUrl } from "../checks/rpc.js"
-import { isObject } from "./json.js"
+import { isObject, parseJsonObject } from "./json.js"
 
 // A checkout cannot select the destination of a credential.
 export function readOrigin(value: string) {
@@ -171,15 +174,41 @@ async function authorize(origin: string) {
   }
 }
 
+type Entry = Pick<AsyncEntry, "getPassword" | "setPassword" | "deletePassword">
+export type Keychain = (origin: string) => Entry
+
+export const readGrant: Keychain = (origin) =>
+  new AsyncEntry("ctxpipe-mcp", origin)
+
+// Each CLI process shares the OS keychain. Serialize refresh, login and logout
+// for one origin. No credential goes into the lock directory.
+async function withGrant<T>(
+  origin: string,
+  keychain: Keychain,
+  action: (entry: Entry) => Promise<T>,
+) {
+  const id = createHash("sha256").update(origin).digest("hex")
+  const release = await lock(join(homedir(), `.ctxpipe-mcp-${id}`), {
+    realpath: false,
+    stale: 60_000,
+    retries: { retries: 30, minTimeout: 50, maxTimeout: 1000 },
+  })
+  try {
+    return await action(keychain(origin))
+  } finally {
+    await release()
+  }
+}
+
 // The setup device token and this read grant have separate keychain entries.
-export async function mcpLogin(baseUrl: string) {
+export async function mcpLogin(baseUrl: string, keychain: Keychain) {
   const origin = readOrigin(baseUrl)
   const grant = await authorize(origin)
-  await save(new AsyncEntry("ctxpipe-mcp", origin), grant)
+  await withGrant(origin, keychain, (entry) => save(entry, grant))
   console.log("Signed in for Workspace reads.")
 }
 
-async function save(entry: AsyncEntry, grant: Grant) {
+async function save(entry: Entry, grant: Grant) {
   try {
     await entry.setPassword(JSON.stringify(grant))
   } catch {
@@ -189,8 +218,14 @@ async function save(entry: AsyncEntry, grant: Grant) {
   }
 }
 
-export async function mcpLogout(baseUrl: string, json: boolean) {
-  await new AsyncEntry("ctxpipe-mcp", readOrigin(baseUrl)).deletePassword()
+export async function mcpLogout(
+  baseUrl: string,
+  json: boolean,
+  keychain: Keychain,
+) {
+  await withGrant(readOrigin(baseUrl), keychain, (entry) =>
+    entry.deletePassword(),
+  )
   console.log(
     json
       ? JSON.stringify({ status: "ok", baseUrl })
@@ -198,24 +233,26 @@ export async function mcpLogout(baseUrl: string, json: boolean) {
   )
 }
 
-export async function readToken(origin: string) {
-  const entry = new AsyncEntry("ctxpipe-mcp", origin)
-  const raw = await entry.getPassword().catch(() => null)
-  const grant: unknown = raw ? JSON.parse(raw) : null
-  if (
-    !isObject(grant) ||
-    typeof grant.clientId !== "string" ||
-    typeof grant.accessToken !== "string" ||
-    typeof grant.expiresAt !== "number"
-  )
-    throw new Error("Run ctxpipe auth login --mcp or set CTXPIPE_API_KEY.")
-  if (grant.expiresAt > Date.now() + 60_000) return grant.accessToken
-  if (typeof grant.refreshToken !== "string" || !grant.refreshToken)
-    throw new Error("The grant expired. Run ctxpipe auth login --mcp.")
-  const renewed = await token(origin, grant.clientId, {
-    grant_type: "refresh_token",
-    refresh_token: grant.refreshToken,
+export async function readToken(origin: string, keychain: Keychain) {
+  return withGrant(origin, keychain, async (entry) => {
+    const raw = await entry.getPassword().catch(() => null)
+    const grant = parseJsonObject(raw)
+    if (
+      typeof grant.clientId !== "string" ||
+      typeof grant.accessToken !== "string" ||
+      typeof grant.expiresAt !== "number"
+    )
+      throw new Error("Run ctxpipe auth login --mcp or set CTXPIPE_API_KEY.")
+    if (grant.expiresAt > Date.now() + 60_000) return grant.accessToken
+    if (typeof grant.refreshToken !== "string" || !grant.refreshToken)
+      throw new Error("The grant expired. Run ctxpipe auth login --mcp.")
+    const renewed = await token(origin, grant.clientId, {
+      grant_type: "refresh_token",
+      refresh_token: grant.refreshToken,
+    })
+    if ((await entry.getPassword()) !== raw)
+      throw new Error("The grant changed. Check your sign-in and try again.")
+    await save(entry, renewed)
+    return renewed.accessToken
   })
-  await save(entry, renewed)
-  return renewed.accessToken
 }

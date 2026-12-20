@@ -1,32 +1,11 @@
 import { createHash } from "node:crypto"
+import { tmpdir } from "node:os"
 
 import { http, HttpResponse, passthrough } from "msw"
 import { setupServer } from "msw/node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
 import { runCli } from "../src/cli.js"
-
-// Keep test credentials out of the host keychain.
-vi.mock("@napi-rs/keyring", () => {
-  const store = new Map<string, string>()
-  return {
-    AsyncEntry: class {
-      private readonly key: string
-      constructor(service: string, account: string) {
-        this.key = `${service}:${account}`
-      }
-      async getPassword() {
-        return store.get(this.key) ?? null
-      }
-      async setPassword(value: string) {
-        store.set(this.key, value)
-      }
-      async deletePassword() {
-        return store.delete(this.key)
-      }
-    },
-  }
-})
 
 const origin = "https://login.test"
 const endpoint = `${origin}/.auth/api/v1/auth/oauth2`
@@ -42,7 +21,56 @@ afterEach(() => {
 })
 afterAll(() => server.close())
 
+function isolatedKeychain() {
+  vi.stubEnv("HOME", tmpdir())
+  // Use an isolated credential store for the operating system boundary.
+  const store = new Map<string, string>()
+  const cli = (args: string[]) =>
+    runCli(args, (account) => ({
+      getPassword: async () => store.get(account) ?? null,
+      setPassword: async (value) => {
+        store.set(account, value)
+      },
+      deletePassword: async () => store.delete(account),
+    }))
+  return { cli, store }
+}
+
+it("does not restore a removed or replaced grant after refresh", async () => {
+  vi.stubEnv("CTXPIPE_API_KEY", undefined)
+  const { cli, store } = isolatedKeychain()
+  store.set(
+    origin,
+    JSON.stringify({
+      clientId: "public",
+      accessToken: "old",
+      refreshToken: "rotation",
+      expiresAt: 0,
+    }),
+  )
+  const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  server.use(
+    http.post(`${endpoint}/token`, () => {
+      store.delete(origin)
+      return HttpResponse.json({ access_token: "new", expires_in: 3600 })
+    }),
+  )
+  await cli(["workspaces", "--base-url", origin, "--json"])
+  expect(store.has(origin)).toBe(false)
+  expect(err).toHaveBeenCalledWith(expect.stringContaining("grant changed"))
+})
+
+it("gives sign-in instructions for corrupt keychain data", async () => {
+  vi.stubEnv("CTXPIPE_API_KEY", undefined)
+  const { cli, store } = isolatedKeychain()
+  store.set(origin, "{")
+  const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  await cli(["workspaces", "--base-url", origin, "--json"])
+  expect(err).toHaveBeenCalledWith(expect.stringContaining("auth login --mcp"))
+})
+
 it("uses a separate grant for each origin, saves a refresh and prefers an explicit API key", async () => {
+  const { cli } = isolatedKeychain()
   vi.stubEnv("CTXPIPE_API_KEY", undefined)
   let redirect = ""
   const grants: URLSearchParams[] = []
@@ -78,7 +106,7 @@ it("uses a separate grant for each origin, saves a refresh and prefers an explic
   )
   const out = vi.spyOn(console, "log").mockImplementation(() => undefined)
   const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
-  const login = runCli(["auth", "login", "--mcp", "--base-url", origin])
+  const login = cli(["auth", "login", "--mcp", "--base-url", origin])
   await vi.waitFor(() => expect(err).toHaveBeenCalled())
   const url = new URL(String(err.mock.calls[0]?.[0]).split("\n").at(-1) ?? "")
   const query = url.searchParams
@@ -99,14 +127,13 @@ it("uses a separate grant for each origin, saves a refresh and prefers an explic
       .digest("base64url"),
   ).toBe(query.get("code_challenge"))
   const run = (base = origin) =>
-    runCli(["workspaces", "--base-url", base, "--json"])
+    cli(["workspaces", "--base-url", base, "--json"])
   await run("https://other.test")
   expect(err).toHaveBeenLastCalledWith(
     expect.stringContaining("auth login --mcp"),
   )
   expect(grants).toHaveLength(1)
-  await run()
-  await run()
+  await Promise.all([run(), run()])
   expect(grants).toHaveLength(2)
   expect(grants[1]?.get("grant_type")).toBe("refresh_token")
   expect(grants[1]?.get("refresh_token")).toBe("refresh1")
@@ -122,7 +149,7 @@ it("uses a separate grant for each origin, saves a refresh and prefers an explic
     [null, "test-key"],
   ])
   vi.stubEnv("CTXPIPE_API_KEY", undefined)
-  await runCli(["auth", "logout", "--mcp", "--base-url", origin])
+  await cli(["auth", "logout", "--mcp", "--base-url", origin])
   await run()
   expect(err).toHaveBeenLastCalledWith(
     expect.stringContaining("auth login --mcp"),

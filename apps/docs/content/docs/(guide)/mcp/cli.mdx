@@ -29,7 +29,7 @@ agent have separate credentials. To remove the local grant, run
   to each read. Replace the slugs with values from `workspaces`.
 - **CI or no keychain** — Set `CTXPIPE_API_KEY` in the process from a
   [secret store](/docs/mcp/api-keys). This key takes precedence over the
-  local grant. An organization key is suitable for shared automation.
+  local grant. A blank key stops the command. Use an organization key for shared automation.
 
 ## Trace a decision
 
@@ -56,7 +56,7 @@ branch and commit. A new commit can still be in the queue for indexing.
 ## Check who calls a function
 
 Read the current checkout from disk. Search the other linked repositories for
-the function and its callers. Replace `example/store` with your local repository.
+`retryPayment` and its callers. Replace `example/store` with your local repository.
 
 ```sh
 npx ctxpipe code 'retryPayment' --exclude-repositories example/store
