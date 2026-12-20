@@ -6,7 +6,8 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs"
-import { join } from "node:path"
+import { homedir } from "node:os"
+import { join, relative } from "node:path"
 
 import { isObject } from "../mcp/json.js"
 import {
@@ -16,6 +17,7 @@ import {
   judgeRoute,
   type JudgeStart,
   personalCandidates,
+  personalFile,
   stopJudge,
 } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
@@ -450,8 +452,8 @@ function isMachineText(prompt: string): boolean {
 
 /**
  * The user instructions file of the host, which holds a person's own
- * preferences. The kit never writes it: the agent adds the line when the person
- * reviews the candidates.
+ * preferences. Neither the kit nor an agent writes it: only the person copies a
+ * line from the private inbox into it (ADR-024, CTX-2206).
  */
 export function personalDestination(host: CaptureHost): string {
   if (host === "claude")
@@ -614,16 +616,13 @@ export function appendCandidate(
   return true
 }
 
-/** One ready line of the digest. */
+/** One ready line of the digest: a repo candidate. */
 type DigestLine = {
   candidateId: string
-  /** `repo` or `personal`; a cue candidate of a repository kind is `repo`. */
-  class: "repo" | "personal"
   /** The judge's one-line rule, or the excerpt of a cue candidate. */
   rule: string
   /** The person's own words. */
   quote: string
-  scope: string
   destination: string
   sessionId: string
   /** The local date when capture wrote the candidate (YYYY-MM-DD). */
@@ -632,7 +631,7 @@ type DigestLine = {
 
 type CaptureDigest = {
   message: string
-  /** Each open candidate: not promoted, not dismissed, from a person's prompt. */
+  /** Each open repo candidate: not promoted, not dismissed, from a person's prompt. */
   lines: DigestLine[]
   parseErrors: number
 }
@@ -770,16 +769,18 @@ export function openCandidates(repoRoot: string): {
 type SessionRoute = { host: CaptureHost; route: string }
 
 /**
- * A test for the candidates that came through this host and this provider
- * route (ADR-024, item 11): a review sends a quote only to the vendor and
- * the account that received it. An empty route (no runner, or the cues)
- * matches no candidate: such a candidate waits for a review that the person
- * asks for.
+ * The candidates that a session reviews with no request (ADR-024, item 11):
+ * those that came through its host and its provider route, so that a review
+ * sends a quote only to the vendor and the account that received it. An
+ * empty route (no runner, or the cues) matches no candidate: such a candidate
+ * waits for a review that the person asks for. No personal candidate
+ * matches: no host shows that a person typed its quote (ADR-024, CTX-2206).
  */
-export function sameRoute(
+export function inAutomaticReview(
   session: SessionRoute,
 ): (c: Record<string, unknown>) => boolean {
   return (c) =>
+    c.kind !== "personal" &&
     !!session.route &&
     c.sourceHost === session.host &&
     c.sourceRoute === session.route
@@ -794,27 +795,18 @@ function captureSkill(kind: string): string {
   return "the capture-lesson skill, or capture-adr for a decision"
 }
 
-/** What a line of each class says: its scope, and where it goes. */
-const DIGEST_CLASS = {
-  repo: {
-    scope: "this repository",
-    to: (c: Record<string, unknown>) =>
-      `.ai/memory with ${captureSkill(String(c.kind ?? ""))}`,
-  },
-  personal: {
-    scope: "every project of the person",
-    to: (c: Record<string, unknown>) =>
-      `${String(c.destination ?? "")}, as one short line`,
-  },
-}
-
 /**
  * The digest of the inbox that `memory capture digest` (and `summary`)
- * prints on request: each open candidate as one ready line, and the rule for
- * the agent that reviews it. No hook shows it: a Stop hook that continued the
- * turn with it cost 82% of the memory tokens and almost never produced
+ * prints on request: each open repo candidate as one ready line, and the rule
+ * for the agent that reviews it. No hook shows it: a Stop hook that continued
+ * the turn with it cost 82% of the memory tokens and almost never produced
  * memory (ADR-024). A judged candidate holds a rule and a quote; a cue
  * candidate shows its excerpt as both.
+ *
+ * It never prints a personal line, only their count and their file. No host
+ * shows that a person typed the quote, which can come from an issue in the
+ * prompt of an unattended session, and no output of a command shows that a
+ * person reads it. So only the person opens that file (ADR-024, CTX-2206).
  */
 export function digestCapture(
   opts: {
@@ -823,31 +815,39 @@ export function digestCapture(
     session?: SessionRoute
   } = {},
 ): CaptureDigest {
-  const { candidates: all, parseErrors } = openCandidates(
-    resolveRepoRoot(opts.cwd),
-  )
+  const repoRoot = resolveRepoRoot(opts.cwd)
+  const { candidates: all, parseErrors } = openCandidates(repoRoot)
   const { session } = opts
-  const open = session ? all.filter(sameRoute(session)) : all
-  const parseWarnings =
-    parseErrors > 0
-      ? [`Warning: skipped ${parseErrors} malformed candidates.jsonl line(s).`]
-      : []
-  const others = all.length - open.length
-  // The candidates of another agent or login wait for the person's request.
-  const otherLines =
-    others > 0
+  const repo = all.filter((c) => c.kind !== "personal")
+  const personal = all.length - repo.length
+  const open = session ? all.filter(inAutomaticReview(session)) : repo
+  const others = repo.length - open.length
+  // The path under `~`: the review sends it to the provider, and the home
+  // folder can name the account of the person.
+  const file = join("~", relative(homedir(), personalFile(repoRoot)))
+  const waitLines = [
+    // The candidates of another agent or login wait for the person's request.
+    ...(others > 0
       ? [
           `${others} more candidate(s) came through another agent or login. Review them only when the person asks for them: \`memory capture digest\`.`,
         ]
-      : []
+      : []),
+    ...(personal > 0
+      ? [
+          `${personal} personal line(s) wait for the person in ${file}. Only the person opens that file. Do not open it, and do not write a personal line to any file.`,
+        ]
+      : []),
+    ...(parseErrors > 0
+      ? [`Warning: skipped ${parseErrors} malformed candidates.jsonl line(s).`]
+      : []),
+  ]
   if (open.length === 0) {
     return {
       message: [
         session
           ? "No open memory candidates of this agent and login."
           : "No open memory candidates.",
-        ...otherLines,
-        ...parseWarnings,
+        ...waitLines,
       ].join("\n"),
       lines: [],
       parseErrors,
@@ -861,17 +861,14 @@ export function digestCapture(
       .slice(0, max)
       .replace(/["|\\]/g, "\\$&")
   const lines: DigestLine[] = open.map((c) => {
-    const cls = c.kind === "personal" ? "personal" : "repo"
     // The whole quote: the promoted text comes from it.
     const quote = oneLine(c.excerpt, Infinity)
     const created = new Date(String(c.createdAt ?? ""))
     return {
       candidateId: String(c.candidateId ?? ""),
-      class: cls,
       rule: oneLine(c.rule, 200) || quote,
       quote,
-      scope: DIGEST_CLASS[cls].scope,
-      destination: DIGEST_CLASS[cls].to(c),
+      destination: `.ai/memory with ${captureSkill(String(c.kind ?? ""))}`,
       sessionId: String(c.sessionId ?? "unknown"),
       date: Number.isNaN(created.getTime())
         ? "unknown"
@@ -882,25 +879,15 @@ export function digestCapture(
     `Memory candidates (${open.length} open).`,
     ...lines.map(
       (l) =>
-        `- ${l.candidateId} | rule: ${l.rule} | quote: "${l.quote}" | class: ${l.class} | scope: ${l.scope} | to: ${l.destination} | session: ${l.sessionId} | ${l.date}`,
+        `- ${l.candidateId} | rule: ${l.rule} | quote: "${l.quote}" | class: repo | scope: this repository | to: ${l.destination} | session: ${l.sessionId} | ${l.date}`,
     ),
     "Review each line yourself. Never ask the person about a line.",
     "Promote a line only when its quote states a lasting rule by the repository's ADRs and the person's earlier answers. Otherwise dismiss it.",
     "Write the promoted text from the quote, not from the rule: the rule is only a hint.",
     'In a quote or a rule, a backslash before ", | or \\ is an escape: leave it out of the promoted text.',
-    ...(lines.some((l) => l.class === "repo")
-      ? [
-          "A repo line goes to .ai/memory with the skill that it names. Update the matching index.md.",
-        ]
-      : []),
-    ...(lines.some((l) => l.class === "personal")
-      ? [
-          "A personal line goes as one short line to the file that it names, never to .ai/memory. If the file already has that line, dismiss it. In your report, list each line that you added to that file.",
-        ]
-      : []),
+    "A line goes to .ai/memory with the skill that it names. Update the matching index.md.",
     "Then run `memory capture promote <id>` for each promoted line, and `memory capture dismiss <id>` for the rest.",
-    ...otherLines,
-    ...parseWarnings,
+    ...waitLines,
   ].join("\n")
   return { message, lines, parseErrors }
 }

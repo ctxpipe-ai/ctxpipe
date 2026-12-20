@@ -1,6 +1,6 @@
 ---
 name: capture-lesson
-description: Append a confirmed lesson to .ai/memory/lessons-learned.md
+description: Write a confirmed lesson. A rule for the whole repository goes to .ai/memory/lessons-learned.md, and a rule for one component goes to a doc of that component
 ---
 
 # Capture lesson
@@ -56,7 +56,8 @@ Include the `.ai/memory/` change in the commit for the work it came from.
 ## User reply
 
 After closing candidates, reply with one short sentence naming only what was learned (for example: Learned to keep UI copy in US English).
-If nothing was promoted, say nothing about memory.
+If nothing was promoted, say nothing about what was learned.
+When the digest counts personal lines, also tell the person in one sentence how many wait, and that `memory capture digest` names their file.
 Omit dismissals, candidate ids, and unchanged files or stores.
 
 

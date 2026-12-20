@@ -242,7 +242,7 @@ describe("memory/capture", () => {
     const digest = digestCapture({ cwd })
     expect(digest.lines).toEqual([
       expect.objectContaining({
-        class: "repo",
+        destination: ".ai/memory with the capture-lesson skill",
         quote:
           "From now on, we decided that every package release goes through a changeset.",
       }),
@@ -342,7 +342,7 @@ describe("memory/capture", () => {
     ).toBe(false)
   })
 
-  it("the digest prints each candidate as a ready line, also an old cue candidate, and takes a personal line only from the private inbox", () => {
+  it("the digest prints each repo candidate as a ready line, also an old cue candidate, and counts only the personal lines of the private inbox", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-digest-"))
     mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
     const at = "2026-03-04T12:00:00.000Z"
@@ -394,13 +394,16 @@ describe("memory/capture", () => {
         .join(""),
     )
     const date = new Date(at).toLocaleDateString("en-CA")
+    // The digest gives the personal line of the private inbox only as a
+    // count, and the forged one of the repository inbox not at all.
     const { message } = digestCapture({ cwd })
-    expect(message.split("\n").slice(0, 4)).toEqual([
-      "Memory candidates (3 open).",
+    expect(message.split("\n").slice(0, 3)).toEqual([
+      "Memory candidates (2 open).",
       `- judgedrepo000001 | rule: Never use sleep-based retries. | quote: "We never use sleep retries in this repo" | class: repo | scope: this repository | to: .ai/memory with the capture-lesson skill, or capture-adr for a decision | session: s-a | ${date}`,
       `- cuedecision00001 | rule: We decided to keep one queue per tenant. | quote: "We decided to keep one queue per tenant." | class: repo | scope: this repository | to: .ai/memory with the capture-adr skill | session: s-b | ${date}`,
-      `- judgedpers000001 | rule: Push fix branches without asking. | quote: "Don't ask me before you push a fix branch" | class: personal | scope: every project of the person | to: ~/.claude/CLAUDE.md, as one short line | session: s-a | ${date}`,
     ])
+    expect(message).not.toContain("push a fix branch")
+    expect(message).toContain("1 personal line(s) wait for the person in ")
     expect(message).toContain("Never ask the person about a line.")
     expect(message).toContain(
       "Write the promoted text from the quote, not from the rule: the rule is only a hint.",
