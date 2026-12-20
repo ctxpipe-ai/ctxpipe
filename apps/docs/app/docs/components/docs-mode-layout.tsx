@@ -45,12 +45,14 @@ export function DocsModeLayout({
       }}
       sidebar={{
         tabs: false,
+        // Show the section titles and their pages on the first visit.
+        defaultOpenLevel: 1,
         /* collapse lives in the top nav (SidebarCollapseTrigger); skip rendering
            the in-sidebar duplicate trigger and the CollapsibleControl float */
         collapsible: false,
         footer: (
           <div className="flex flex-col gap-1">
-            <ProductLinks mobile />
+            <ProductLinks />
             <Link
               href="/llms.txt"
               prefetch={false}

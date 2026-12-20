@@ -9,7 +9,7 @@ import { DocsIcon } from "./docs-icon"
 
 const GITHUB_ORG_URL = "https://github.com/ctxpipe-ai"
 const X_URL = "https://x.com/ctxpipe"
-const GET_DEMO_URL = "https://cal.com/ctxpipe/30min"
+const BOOK_DEMO_URL = "https://cal.com/ctxpipe/30min"
 
 function GitHubMark() {
   return (
@@ -68,18 +68,16 @@ export function DocsCustomNav() {
         className="flex min-w-0 flex-1 items-center justify-end gap-3"
         aria-label="Search and product links"
       >
-        <LargeSearchToggle aria-label="Search docs" />
+        <LargeSearchToggle />
         <ProductLinks />
       </nav>
     </header>
   )
 }
 
-export function ProductLinks({ mobile = false }: { mobile?: boolean }) {
+export function ProductLinks() {
   return (
-    <div
-      className={mobile ? "docs-product-links in-drawer" : "docs-product-links"}
-    >
+    <div className="docs-product-links">
       <a
         href={GITHUB_ORG_URL}
         target="_blank"
@@ -97,7 +95,7 @@ export function ProductLinks({ mobile = false }: { mobile?: boolean }) {
         <XMark />
       </a>
       <a
-        href={GET_DEMO_URL}
+        href={BOOK_DEMO_URL}
         target="_blank"
         rel="noreferrer noopener"
         className="docs-cta-demo"

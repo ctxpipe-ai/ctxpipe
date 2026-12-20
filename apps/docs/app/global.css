@@ -16,6 +16,8 @@
    * background appears between the nav border and the sidebar.
    */
   --fd-nav-height: 4.5rem;
+  --docs-nav-muted: #a1a1aa;
+  --docs-nav-border: #303035;
 }
 
 /* Keep the top bar aligned with the sidebar and the page outline. */
@@ -42,7 +44,7 @@
   height: 1rem;
   margin-left: 0.15rem;
   transform: skewX(-16deg);
-  background: #3f3f46;
+  background: var(--docs-nav-border);
 }
 .docs-menu,
 .docs-collapse,
@@ -52,11 +54,11 @@
   justify-content: center;
   min-width: 2.25rem;
   min-height: 2.25rem;
-  color: #a1a1aa;
+  color: var(--docs-nav-muted);
   transition: color 150ms;
 }
 .docs-menu,
-.docs-product-links.in-drawer {
+#nd-sidebar .docs-product-links {
   display: none;
 }
 .docs-collapse svg,
@@ -70,19 +72,19 @@
   height: 2.25rem;
   padding-inline: 0.75rem 0.5rem;
   border-radius: 0;
-  border-color: #29292e;
-  background: #111113;
+  border-color: var(--docs-nav-border);
+  background: var(--color-fd-card);
   font-size: 0.8125rem;
-  color: #a1a1aa;
+  color: var(--docs-nav-muted);
 }
 #nd-subnav [data-search-full]:hover {
   color: var(--color-fd-foreground);
-  border-color: #3f3f46;
+  border-color: var(--color-fd-ring);
 }
 #nd-subnav [data-search-full] > div {
   padding-inline: 0.35rem;
   gap: 0.2rem;
-  border: 1px solid #303035;
+  border: 1px solid var(--docs-nav-border);
 }
 #nd-subnav kbd {
   background: none;
@@ -110,7 +112,7 @@
   content: "";
   height: 1rem;
   margin-inline: 0.5rem 0.75rem;
-  border-left: 1px solid #303035;
+  border-left: 1px solid var(--docs-nav-border);
 }
 .docs-cta-demo svg {
   color: var(--color-fd-primary);
@@ -131,12 +133,11 @@
 }
 @media (width < 768px) {
   .docs-collapse,
-  .docs-product-links,
+  #nd-subnav .docs-product-links,
   .docs-home {
     display: none;
   }
-  .docs-menu,
-  .docs-product-links.in-drawer {
+  .docs-menu {
     display: flex;
   }
   .docs-menu,
@@ -149,7 +150,7 @@
     min-width: 2.75rem;
   }
 }
-@media (pointer: coarse), (max-width: 767px) {
+@media (pointer: coarse), (width < 768px) {
   #nd-subnav [data-search-full] > div {
     display: none;
   }
@@ -1410,7 +1411,7 @@ pre {
   padding-bottom: 1.25rem;
 }
 
-/* Keep the hover area, but skip the hidden links when tabbing. */
+/* Keep the hover area. The Tab key must skip hidden links. */
 #nd-sidebar[data-collapsed="true"].opacity-0 > * {
   visibility: hidden;
 }
