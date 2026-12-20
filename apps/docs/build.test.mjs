@@ -14,6 +14,20 @@ test("the production docs expose search results and readable agent guides", asyn
   t.after(() => server.close())
   await once(server, "listening")
   const origin = `http://127.0.0.1:${server.address().port}`
+  // A visitor can see pages outside the current group before any click.
+  for (const [entry, link] of [
+    ["/docs/getting-started", "/docs/local-memory/capture"],
+    ["/docs/self-hosting", "/docs/self-hosting/deployment/aws"],
+  ]) {
+    const html = await (await fetch(`${origin}${entry}`)).text()
+    const sidebar = html.match(
+      /<aside\b[^>]*id="nd-sidebar"[^>]*>.*?<\/aside>/s,
+    )?.[0]
+    assert.ok(
+      sidebar?.includes(`href="${link}"`),
+      `Missing ${link} in the sidebar on ${entry}`,
+    )
+  }
   for (const [term, path] of [
     ["digest", "/docs/local-memory/capture"],
     ["AWS", "/docs/self-hosting/deployment/aws"],
