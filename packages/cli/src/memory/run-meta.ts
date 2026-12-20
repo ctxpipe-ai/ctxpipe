@@ -29,6 +29,7 @@ import { judgeCueReasons, judgeFailures } from "./judge.js"
 import { lessonHeadingsCheck } from "./lesson-headings.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
+import { skippedRuns } from "./repeated-runs.js"
 import { planMemoryKit } from "./run-init.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
 import { findLegacyMemoryEntries } from "./upgrade.js"
@@ -97,6 +98,8 @@ type StatusSnapshot = {
   judgeFailures: Array<{ at: string; error: string }>
   /** Why the latest prompt of a Claude Code or Codex session went to the cues, oldest first. */
   judgeCueReasons: Array<{ at: string; reason: string }>
+  /** The sessions of the last 30 days that capture skipped as repeated runs of a scheduled agent. */
+  skippedRuns: number
   /** The agent hosts with a memory capture hook, in the repository or the home directory. */
   captureHosts: Client[]
   /** The hosts of this repository that keep their own memory, and what its committed config sets. */
@@ -132,6 +135,7 @@ function collectStatus(baseUrl: string): StatusSnapshot {
     openCandidates: openCandidates(cwd).candidates.length,
     judgeFailures: judgeFailures(cwd),
     judgeCueReasons: judgeCueReasons(cwd),
+    skippedRuns: skippedRuns(cwd),
     captureHosts: hosts,
     // A host counts when it has a capture hook or its config folder is in the repository.
     hostMemory: (Object.keys(HOST_MEMORY) as MemoryHost[])
@@ -200,7 +204,11 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
           : `${status.openCandidates} open — review with \`${runner} memory capture digest\``,
     },
     judgeCheck(status.judgeFailures),
-    judgeRouteCheck(status.judgeCueReasons, status.captureHosts),
+    judgeRouteCheck(
+      status.judgeCueReasons,
+      status.captureHosts,
+      status.skippedRuns,
+    ),
   ]
 }
 
@@ -222,9 +230,10 @@ function judgeCheck(failures: StatusSnapshot["judgeFailures"]): DoctorCheck {
 function judgeRouteCheck(
   cues: StatusSnapshot["judgeCueReasons"],
   hosts: Client[],
+  skipped: number,
 ): DoctorCheck {
   // A host with no runner always uses the cues (ADR-024 item 9).
-  const floor = hosts.flatMap((host) => {
+  const notes = hosts.flatMap((host) => {
     if (host === "claude" || host === "codex") return []
     if (host === "cursor")
       return [
@@ -236,11 +245,16 @@ function judgeRouteCheck(
       ]
     return [`${CLIENT_LABELS[host]} uses the cues: it has no proven runner`]
   })
+  // A scheduled agent repeats its first prompt: no judge call (ADR-024).
+  if (skipped > 0)
+    notes.push(
+      `capture skipped ${skipped} repeated run(s) of a scheduled agent in the last 30 days`,
+    )
   if (cues.length === 0) {
     return {
       name: "judge-route",
       status: "ok",
-      detail: ["no Claude Code or Codex session uses the cues", ...floor].join(
+      detail: ["no Claude Code or Codex session uses the cues", ...notes].join(
         "; ",
       ),
     }
@@ -251,7 +265,7 @@ function judgeRouteCheck(
     status: "warn",
     detail: [
       `the latest prompt of ${cues.length} session(s) went to the cues, not to the judge, the last at ${cues.at(-1)?.at}: ${reasons.join("; ")}`,
-      ...floor,
+      ...notes,
     ].join("; "),
   }
 }

@@ -376,6 +376,25 @@ describe("memory/judge capture events", () => {
     ])
   })
 
+  it("writes no capture event and starts no judge for a repeated run of a scheduled agent", () => {
+    const t = setup()
+    const prompt = (n: number) =>
+      `Poll the inbox for run ${n}a7c41f0 at 2026-12-20T0${n}:00Z and reply.`
+    for (const n of [1, 2, 3]) {
+      expect(
+        observeUnderHost(t, {
+          prompt: prompt(n),
+          session_id: `sched-${n}`,
+          cwd: t.repo,
+        }),
+      ).toEqual({ wrote: false, judge: n < 3 })
+    }
+    expect(
+      existsSync(sessionFiles({ sessionId: "sched-3", cwd: t.repo }).events),
+    ).toBe(false)
+    expect(events(t, "sched-2")).toHaveLength(1)
+  })
+
   it("starts the judge from the in-repo hook entry too", () => {
     const t = setup()
     const hook = join(

@@ -1160,7 +1160,7 @@ function takeLock(path: string): boolean {
  * one folder for each inbox. An agent of the checkout can write the
  * repository, and a forged event there could make a rule in the person's name.
  */
-function privateInbox(cwd: string): string {
+export function privateInbox(cwd: string): string {
   // One prompt asks for it several times, and each time runs git.
   let events = eventsRoots.get(cwd)
   if (events === undefined) {

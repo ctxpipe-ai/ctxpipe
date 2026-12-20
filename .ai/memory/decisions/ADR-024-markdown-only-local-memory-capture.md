@@ -263,6 +263,21 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
 **Consequences.** The judge gets the same input from each host. A new host needs only an adapter, and a runner when its CLI can make a call with no tools. The transcript readers of Claude Code and Codex go away. Claude Code and Codex get a second hook after the agent's reply, which starts one short process for each turn. A session on an API key or on another provider uses the cues: the judge never adds token billing. A host with no proven runner (today Cursor, GitHub Copilot, OpenCode, Gemini CLI, Devin and Cline) uses the cues and the floor until a canary proves its runner. A host with no prompt hook gets no event and no cue candidate; its floor is the capture skill. Each host of the check of 2026-12-12 has a prompt hook.
 
+## Amendment 2026-12-20: capture skips a repeated run of a scheduled agent ([CTX-2205](https://linear.app/ctxpipe/issue/CTX-2205))
+
+**Context.** A live check on 2026-12-20 found 1,146 judged sessions in one repository in six days, each with one prompt. All came from scheduled agents. Each run starts a new session with the same task text, and only an id changes. The judge kept none of them, but each run cost one judge call on the person's subscription, and the private inbox filled with machine text. A rule for the prompt format of one orchestrator does not apply to the next orchestrator.
+
+**Decision.**
+
+1. **The normalized prompt.** Capture normalizes a prompt before it compares it: each word that has a digit becomes one token (this includes ids, hex strings, numbers, dates and times), and each run of white space becomes one space. Thus a different id or date does not make a prompt new.
+2. **The store.** The private inbox of the repository has one store of repeated runs (`repeats.json`). For each normalized prompt, it holds only a hash, the count of the sessions that sent it, and the time when a session last sent it. For each session, it holds only a hash of the session id, the hashes of its counted prompts, and whether capture skips the session. It holds no prompt text. The store follows the inbox rules: mode 0600 in a 0700 folder. Each write removes the entries that are older than 30 days, and the 30-day sweep of the inbox deletes the file when it has had no change for 30 days.
+3. **A repeated run.** The first prompt of each session counts. When at least 2 earlier sessions sent the same normalized first prompt, the session is a repeated run. The count of a prompt goes away when no session sent it for 30 days. Capture records no capture event and no cue candidate for that prompt, and it starts no judge. A session with no session id is never a repeated run.
+4. **Later prompts.** Each later prompt of a repeated run counts too, and capture skips it by the same test (at least 2 earlier sessions sent it). A later prompt that is new text goes to the judge or to the cues as usual. A later prompt of a session that is not a repeated run does not count, so the store keeps no hash of a person's later prompts.
+5. **`memory doctor`.** The `judge-route` check names the count of the repeated runs that capture skipped in the last 30 days.
+6. Capture adds no config and no environment variable for this.
+
+**Consequences.** A scheduled agent costs one judge call for each of its first two runs in 30 days, not one for each run. A person who starts three sessions with the same text in 30 days (for example "continue") loses only that first prompt of the third session: each later prompt with new text goes to the judge. Two copies of the hook for one prompt count the session once, because the store keys each session.
+
 ## Alternatives considered
 
 - Keep hybrid search runtime — rejected (split brain, ops cost, weaker Git review story).
@@ -279,3 +294,4 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 - A note command, a marker in the agent's reply, or a local MCP tool that records the person's rule — rejected (2026-12-12, the CTO): a marker is ugly in a terminal and fragile, and a lasting rule of the repository goes in as a normal change with the capture skill. A note with the person's words as an argument or in a file of the checkout also lets other local users read the text.
 - A transcript reader for each host — rejected (2026-12-12): each host has its own format, some formats have no documentation, and most hosts give the agent's reply in a hook.
 - The event log in the inbox of the repository — rejected (2026-12-12): an agent in the checkout can write it.
+- A rule for the prompt format of one orchestrator, such as a pattern for its execution id — rejected (2026-12-20): each orchestrator has its own format. A repeated normalized first prompt shows a scheduled run with no format rule.

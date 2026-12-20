@@ -19,6 +19,7 @@ import {
   stopJudge,
 } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
+import { isRepeatedRun } from "./repeated-runs.js"
 
 export { resolveRepoRoot } from "./paths.js"
 
@@ -502,6 +503,14 @@ export function observeCapture(opts: {
   // The events of a session go 30 days after their last change (ADR-024).
   deleteOldSessions()
   if (!prompt.trim() || isMachineText(prompt)) return none
+  // A scheduled agent starts each run with the same prompt: no event, no
+  // judge call and no cue candidate for it (ADR-024, 2026-12-20).
+  try {
+    if (sessionId !== "unknown" && isRepeatedRun(repoRoot, sessionId, prompt))
+      return none
+  } catch {
+    // The store is only a saving: the prompt still counts.
+  }
   // The Claude Code hook in another host: that host has no runner, so the
   // session uses the cues, and memory doctor names the reason (ADR-024 item 8).
   const runsIn: Partial<Record<CaptureHost, string>> = {
