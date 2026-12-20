@@ -9,18 +9,23 @@ description: Preview the files that change. Choose where to install hooks and ch
 npx ctxpipe memory init --agents cursor,claude --scope repo --non-interactive --dry-run
 ```
 
-Remove `--dry-run` to apply the plan. Check `npx ctxpipe memory init --help`
-for the options in your version. The client table and settings below describe
-[the current source](https://github.com/ctxpipe-ai/ctxpipe/tree/main/packages/cli).
-CLI 0.5.1 supports a smaller set of clients and options.
+Check `npx ctxpipe memory init --help`. The table below describes the
+[current source](https://github.com/ctxpipe-ai/ctxpipe/tree/main/packages/cli).
+An older CLI can have fewer agents and options.
+
+<Callout type="warn" title="Before you remove --dry-run">
+  If the CLI lists `--keep-host-memory`, unattended setup turns off
+  Claude Code auto memory and Codex memories for the selected agents by
+  default. Add `--keep-host-memory` to preserve those settings. Preview
+  the plan with the flag first.
+</Callout>
 
 ## Choose the scope
 
 Use `repo` for hooks that travel with a repository, `user` for settings in
 your home directory, or `both` for both locations. Repository lessons stay
-in `.ai/memory/`. Check [built-in memory](#built-in-memory) before unattended
-setup. Use `--keep-host-memory` if your version supports it and you want to
-retain the agent's own settings.
+in `.ai/memory/`. Check [built-in memory](#built-in-memory) before you
+change settings that affect other repositories.
 
 Use the agent IDs in the table with `--agents`. The wizard checks the
 commands on your `PATH` and installed editor extensions. It also checks
@@ -93,8 +98,8 @@ Claude Code and Codex can keep private notes outside Git. To keep using
 them alongside project memory, choose that option in the wizard or use
 `--keep-host-memory`. Existing notes stay on disk.
 
-By default, the current installer asks to turn off these features.
-For unattended setup, check the plan with `--dry-run`.
+The interactive wizard asks first. Unattended setup applies these settings
+without a prompt unless you pass `--keep-host-memory`.
 
 | Client | Setting |
 | --- | --- |

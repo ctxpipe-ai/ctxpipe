@@ -44,8 +44,9 @@ Choose a real convention. For example, if your team uses pnpm, tell the agent
 why the choice matters.
 
 ```text
-Use pnpm for every dependency change in this repository. Our CI jobs
-install from pnpm-lock.yaml. Save this as a repository lesson.
+Use pnpm for every dependency change here.
+CI installs from pnpm-lock.yaml.
+Save this as a project lesson.
 ```
 
 </Step>
@@ -61,8 +62,8 @@ A useful lesson gives the next agent a reason it can check.
 ```markdown
 ### Use pnpm for dependency changes
 
-CI installs dependencies from pnpm-lock.yaml. Update that file when you
-change a dependency so CI tests the same versions you use locally.
+CI installs from pnpm-lock.yaml.
+Update it with each dependency change so local and CI versions match.
 ```
 
 Review the diff and commit the lesson with your work.
@@ -105,18 +106,6 @@ save, when a model sees a prompt and who can approve a personal preference.
 
 Agents share the files. The hooks and instruction paths depend on the client.
 [Check the setup for your agent](/docs/local-memory/agents#what-each-agent-gets).
-
-### Scripted setup
-
-Preview the changes for two clients in this repository.
-
-```bash
-npx ctxpipe memory init --agents cursor,claude --scope repo --non-interactive --dry-run
-```
-
-Review the plan before you remove `--dry-run`. See
-[agent settings](/docs/local-memory/agents#built-in-memory) for the effect
-on existing memory.
 
 ## What's in the folder
 

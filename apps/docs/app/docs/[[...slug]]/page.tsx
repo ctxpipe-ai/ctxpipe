@@ -58,17 +58,15 @@ function docSlugs(slug: string[] | undefined): string[] {
   return Array.isArray(slug) ? slug : []
 }
 
-const outlineLimit = 15
-const sectionCopyThreshold = 10
-
-function withSectionCopy(markdownUrl: string) {
+function withSectionCopy(markdownUrl: string, sections: TOCItemType[]) {
   return function SectionHeading(props: ComponentProps<"h2">) {
     const heading = <defaultMdxComponents.h2 {...props} />
-    if (typeof props.children !== "string") return heading
+    const index = sections.findIndex((item) => item.url === `#${props.id}`)
+    if (index < 0) return heading
     return (
       <div className="docs-section-title">
         {heading}
-        <DocsCopyMarkdown markdownUrl={markdownUrl} section={props.children} />
+        <DocsCopyMarkdown markdownUrl={markdownUrl} section={index + 1} />
       </div>
     )
   }
@@ -85,13 +83,14 @@ export default async function Page({ params }: Props) {
   const data = page.data as DocPageData
   const markdownUrl = `${page.url}.mdx`
   const MDX = data.body
+  const outlineLimit = 15
+  const sectionCopyThreshold = 10
+  const sections = data.toc.filter((item) => item.depth === 2)
   const toc =
     data.outline === "sections" || data.toc.length >= outlineLimit
-      ? data.toc.filter((item) => item.depth === 2)
+      ? sections
       : data.toc
-  const next = data.next
-    ? source.getPage(data.next.split("#")[0].split("/").slice(2))
-    : undefined
+  const next = data.next ? source.getPageByHref(data.next)?.page : undefined
   if (data.next && !next) throw new Error(`Unknown next page ${data.next}`)
 
   return (
@@ -123,7 +122,7 @@ export default async function Page({ params }: Props) {
               ...defaultMdxComponents,
               h2:
                 data.toc.length >= sectionCopyThreshold
-                  ? withSectionCopy(markdownUrl)
+                  ? withSectionCopy(markdownUrl, sections)
                   : defaultMdxComponents.h2,
               Tabs,
               Tab,

@@ -48,7 +48,6 @@ export function DocsModeLayout({
         /* collapse lives in the top nav (SidebarCollapseTrigger); skip rendering
            the in-sidebar duplicate trigger and the CollapsibleControl float */
         collapsible: false,
-        defaultOpenLevel: 0,
         footer: (
           <div className="flex flex-col gap-1">
             <ProductLinks mobile />

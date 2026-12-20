@@ -1502,12 +1502,6 @@ pre {
   color: #b0b0b8;
   font: 400 0.9rem/1.45 var(--font-sans);
   margin: 0;
-  transition: color 0.3s var(--ease-out-quart);
-}
-
-.docs-card-grid .card-pixel:hover .docs-card-description,
-.docs-card-grid .card-pixel:hover .docs-card-body {
-  color: rgb(180 180 180);
 }
 
 /* ── Images ─────────────────────────────────────────────────── */
@@ -2083,9 +2077,16 @@ article .prose code:target {
   .prose :is(figure, pre) button {
     opacity: 1;
   }
-  .prose pre code {
+  #nd-page .prose figure.shiki pre {
+    min-width: 0;
+    width: 100%;
+  }
+  #nd-page .prose pre code {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  #nd-page .prose figure.shiki pre .line {
+    padding-right: 2.6rem;
   }
   .prose .overflow-auto:has(table) {
     background: linear-gradient(to left, #303536, transparent 12px) right / 14px

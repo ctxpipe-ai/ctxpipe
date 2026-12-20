@@ -5,7 +5,7 @@ import { useState } from "react"
 
 import { DocsIcon } from "./docs-icon"
 
-async function readMarkdown(url: string, section: string) {
+async function readMarkdown(url: string, section?: number) {
   const response = await fetch(url)
   if (
     !response.ok ||
@@ -16,10 +16,25 @@ async function readMarkdown(url: string, section: string) {
   const text = await response.text()
   if (!text.startsWith("# ")) throw new Error("Missing page title")
   if (!section) return text
-  const start = text.indexOf(`\n## ${section}\n`)
-  if (start < 0) throw new Error("Missing section")
-  const end = text.indexOf("\n## ", start + 1)
-  return text.slice(start + 1, end < 0 ? undefined : end)
+  // MDX headings can contain code or links. Use the outline order and
+  // ignore heading examples inside fenced code.
+  let fence = ""
+  let count = 0
+  let start: number | undefined
+  for (const match of text.matchAll(/^(?:`{3,}|~{3,}|## )/gm)) {
+    const token = match[0]
+    if (fence) {
+      if (token === fence) fence = ""
+    } else if (token !== "## ") {
+      fence = token
+    } else if (++count === section) {
+      start = match.index
+    } else if (start !== undefined) {
+      return text.slice(start, match.index).trimEnd()
+    }
+  }
+  if (start === undefined) throw new Error("Missing section")
+  return text.slice(start)
 }
 
 const messages = {
@@ -32,10 +47,10 @@ const messages = {
 
 export function DocsCopyMarkdown({
   markdownUrl,
-  section = "",
+  section,
 }: {
   markdownUrl: string
-  section?: string
+  section?: number
 }) {
   const [status, setStatus] = useState<keyof typeof messages>("idle")
   const busy = status === "copying"

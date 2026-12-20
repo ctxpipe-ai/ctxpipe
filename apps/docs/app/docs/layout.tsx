@@ -15,7 +15,7 @@ function findRootFolder(tree: PageTree.Root, id: string) {
 
 function rootOnlyTree(tree: PageTree.Root, id: string): PageTree.Root {
   const root = findRootFolder(tree, id)
-  if (!root) throw new Error("Missing docs root " + id)
+  if (!root) throw new Error(`Missing docs root ${id}`)
 
   return {
     ...tree,
