@@ -16,7 +16,7 @@
       <text x="70" y="177">+0.2</text>
       <text x="70" y="241">0</text>
     </g>
-    <!-- Steps 26 and 25. Mean of three runs per setup, ctxpipe minus tools, 320 pixels per point. -->
+    <!-- Data from packages/orgbench/receipts/step-26.json (Flink) and step-25.json (GitLab). Mean of three runs per setup, ctxpipe minus tools, 320 pixels per point. -->
     <g stroke="#40e0d0" stroke-width="22">
       <path d="M100 234v-146.7 M130 234v-133.3 M160 234v-80 M190 234v-74.7 M220 234v-69.3
                M250 234v-64 M280 234v-53.3 M310 234v-27.9 M340 234v-16.7 M370 234v-12.2"/>

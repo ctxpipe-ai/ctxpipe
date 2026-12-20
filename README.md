@@ -6,7 +6,7 @@
 
 <p align="center">
   ctxpipe turns code, tickets, and docs into linked Markdown in a Git repository you own.
-  On each push, it updates the files your coding agents use to trace decisions back to their sources.
+  When a tracked branch changes, ctxpipe updates the files your coding agents cite.
 </p>
 
 <p align="center">
@@ -18,19 +18,18 @@
 
 ## Is it safe to retry a payment?
 
-The runbook says **five retries**. The onboarding guide says **three**.
-The code retries **twice**. Even the right number leaves out the part
-that prevents a second charge.
+In our [fictional payment service](https://www.ctxpipe.ai/), the runbook
+says **five retries**. The onboarding guide says **three**. The code
+retries **twice**. The number alone cannot prevent a second charge.
 
-In [this example](https://www.ctxpipe.ai/), ctxpipe links the code to
-the decision and the incident behind it. Your agent can explain the rule
-and show you where to check it.
+With ctxpipe, your agent can trace the code to the decision and the
+incident that prompted it. Here is a sample answer.
 
 > **Retry at most twice. Reuse the same idempotency key.** A retry
 > without a key once charged a customer twice.
 >
 > `payments-service.md` lines 20–21 at `a41f9c2`<br>
-> Decision `ADR-019` · Incident `2291`
+> Decision on retry keys · Incident `2291`
 
 ## How ctxpipe works
 
@@ -38,8 +37,8 @@ and show you where to check it.
    is a Git repository in your GitHub organization. Link your code and
    [select what to include](https://docs.ctxpipe.ai/docs/connections),
    such as Linear tickets, Confluence pages, and PagerDuty incidents.
-2. **Review the changes.** On each push to a linked GitHub repository,
-   ctxpipe checks the code and updates the Markdown. Each job makes
+2. **Review the changes.** When the tracked branch of a linked GitHub
+   repository changes, ctxpipe updates the Markdown. Each job makes
    one commit. You can inspect the diff, revert it, or protect your notes
    from automatic edits.
 3. **Connect your agents.** Claude Code, Codex, Cursor, and other agents
@@ -52,10 +51,13 @@ full history. You can still use them if you stop using ctxpipe.
 
 ## Can an agent trace a decision?
 
-We built and funded [OrgBench](https://www.ctxpipe.ai/blog/orgbench).
-We set aside 17 questions about Apache Flink and GitLab for the final test.
-Claude Code (Sonnet 5.5) had the same code, records, and budget each time.
+We built and funded [OrgBench](https://www.ctxpipe.ai/blog/orgbench)
+to test our own product. We kept 17 questions about Apache Flink and
+GitLab for the final test.
+
+Claude Code (Sonnet 5.5) had the same code and budget in both setups.
 It could search each system separately or search across them with ctxpipe.
+Only the separate tools could see open pull and merge requests.
 
 <p align="center">
   <a href="https://www.ctxpipe.ai/blog/orgbench#questions"><img src="./.github/assets/ctxpipe-orgbench.svg" width="640" alt="Mean score change with ctxpipe versus separate tools. Higher on all 10 Flink questions. On GitLab, 4 higher, 1 tie, and 2 lower." /></a>
@@ -72,20 +74,23 @@ page explains when to change the checkpoint frequency. Claude Code missed
 that page in all three attempts with separate tools. With ctxpipe, it
 found the page every time. [Read the six answers](https://www.ctxpipe.ai/blog/orgbench#example).
 
-**GitLab alone was too close to call.** On the question about GitLab
-Runner, Claude Code cited fewer of the required sources with ctxpipe.
+**GitLab alone showed no clear difference.** On the GitLab Runner
+question, Claude Code cited fewer of the required sources with ctxpipe.
+A [separate test on pytest-dev](packages/orgbench/README.md#results)
+also showed no clear difference. All eight questions used GitHub alone.
 
 [All 17 questions](https://www.ctxpipe.ai/blog/orgbench#questions) ·
 [Run records](packages/orgbench/receipts) ·
+[Limits](packages/orgbench/DATASET.md#known-limits) ·
 [Try OrgBench](packages/orgbench/YOUR-ORG.md)
 
 ## Get started
 
-- **Self-host the [MIT core](LICENSE).** Try [Docker Compose](https://docs.ctxpipe.ai/docs/self-hosting/deployment/docker)
+- **Self-host the open-source core.** Try [Docker Compose](https://docs.ctxpipe.ai/docs/self-hosting/deployment/docker)
   or deploy with [AWS CDK](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws).
   Your deployment sends model requests directly to the provider you choose.
   Check [production readiness](https://docs.ctxpipe.ai/docs/self-hosting/production-readiness)
-  before you go live.
+  before you use it in production.
 - **Use hosted ctxpipe.** [Request early access](https://www.ctxpipe.ai/early-access)
   or [book a demo](https://cal.com/ctxpipe/30min). See
   [what we read, store, and send to model providers](https://docs.ctxpipe.ai/docs/resources/data-processing).
@@ -115,7 +120,7 @@ repository without a server, run `npx ctxpipe memory init`.
 
 ## Work with us
 
-Found a missing source or a wrong answer? [Open an issue](https://github.com/ctxpipe-ai/ctxpipe/issues)
+Did you find a missing source or a wrong answer? [Open an issue](https://github.com/ctxpipe-ai/ctxpipe/issues)
 with a public example, or [talk to us on Discord](https://www.ctxpipe.ai/discord).
 Keep private code and records out of public reports.
 
