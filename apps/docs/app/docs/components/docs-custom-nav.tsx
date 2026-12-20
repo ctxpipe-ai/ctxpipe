@@ -7,10 +7,6 @@ import { SidebarTrigger } from "fumadocs-ui/layouts/docs"
 
 import { DocsIcon } from "./docs-icon"
 
-const GITHUB_ORG_URL = "https://github.com/ctxpipe-ai"
-const X_URL = "https://x.com/ctxpipe"
-const BOOK_DEMO_URL = "https://cal.com/ctxpipe/30min"
-
 function GitHubMark() {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -79,15 +75,15 @@ export function ProductLinks() {
   return (
     <div className="docs-product-links">
       <a
-        href={GITHUB_ORG_URL}
+        href="https://github.com/ctxpipe-ai/ctxpipe"
         target="_blank"
         rel="noreferrer noopener"
-        aria-label="ctxpipe-ai on GitHub"
       >
         <GitHubMark />
+        Star on GitHub
       </a>
       <a
-        href={X_URL}
+        href="https://x.com/ctxpipe"
         target="_blank"
         rel="noreferrer noopener"
         aria-label="ctxpipe on X"
@@ -95,12 +91,20 @@ export function ProductLinks() {
         <XMark />
       </a>
       <a
-        href={BOOK_DEMO_URL}
+        href="https://cal.com/ctxpipe/30min"
         target="_blank"
         rel="noreferrer noopener"
         className="docs-cta-demo"
       >
         Book a demo
+      </a>
+      <a
+        href="https://www.ctxpipe.ai/early-access"
+        target="_blank"
+        rel="noreferrer noopener"
+        className="docs-cta-access"
+      >
+        Request hosted access
         <DocsIcon name="arrow" />
       </a>
     </div>

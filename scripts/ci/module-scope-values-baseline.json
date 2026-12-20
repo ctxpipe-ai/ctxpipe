@@ -199,11 +199,6 @@
     "HARD_MAX_LIMIT"
   ],
   "apps/codesearch/src/domain/zoekt/warmup.ts": ["ZOEKT_WARMUP_TIMEOUT_MS"],
-  "apps/docs/app/docs/components/docs-custom-nav.tsx": [
-    "GET_DEMO_URL",
-    "GITHUB_ORG_URL",
-    "X_URL"
-  ],
   "apps/ui/public/mockServiceWorker.js": [
     "INTEGRITY_CHECKSUM",
     "PACKAGE_VERSION"
