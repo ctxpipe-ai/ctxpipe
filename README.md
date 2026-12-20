@@ -17,32 +17,46 @@
   <a href="https://www.ctxpipe.ai/early-access">Hosted access</a>
 </p>
 
-**Why did we build it this way?** The design doc describes the plan.
-The code shows what shipped. A single comment on a closed pull request
-can explain why the two differ.
+ctxpipe connects your code to the tickets, docs, and discussions behind it.
+It keeps that knowledge current as linked Markdown in **a Git repository
+your team owns**.
 
-ctxpipe links your code to the tickets, docs, and discussions behind it.
-It keeps that knowledge current as Markdown in **a Git repository you own**.
-Claude Code, Codex, and Cursor can cite the original decision. Your team
-can review and correct what the agents read.
+**Agents read through MCP and write through Git.** They can trace a
+decision across repositories, cite the source, and propose a correction
+in a pull request.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 700px)" srcset="./.github/assets/workspace-mobile.png" />
+    <img src="./.github/assets/workspace.png" width="1030" alt="A sample edit in Workspace chat. The agent updates the release guide to match the deployment workflow. The diff and Create PR button let the team review the change." />
+  </picture>
+  <br>
+  <em>Workspace chat · A sample edit for review</em><br>
+  <a href="https://www.ctxpipe.ai/#in-action">Watch the product tour</a>
+</p>
 
 ## How ctxpipe works
 
-1. **Choose the sources.** A [Workspace](https://docs.ctxpipe.ai/docs/workspaces)
-   is a Git repository in your GitHub organization. Link your code and
+1. **Choose the sources.** Create a [Workspace](https://docs.ctxpipe.ai/docs/workspaces)
+   in your GitHub organization. Link code repositories and
    [select what to include](https://docs.ctxpipe.ai/docs/connections),
    such as Linear tickets, Confluence pages, and PagerDuty incidents.
-2. **Review the changes.** When the tracked branch of a linked GitHub
-   repository changes, ctxpipe updates the Markdown. Each job makes
-   one commit. You can inspect the diff, revert it, or protect your notes
-   from automatic edits.
-3. **Connect your agents.** Claude Code, Codex, Cursor, and other agents
-   search the Workspace through one [read-only MCP server](https://docs.ctxpipe.ai/docs/mcp/use-from-your-agent).
-   Search results include the file, commit, and line range. Your agent uses
-   its own model to answer.
+2. **Keep the knowledge current.** When the tracked branch changes,
+   ctxpipe checks the code and updates the Markdown in the Workspace
+   repository. Each job makes one commit. You can inspect or revert it.
+3. **Trace a decision.** Claude Code, Codex, and Cursor search the same
+   Workspace with [read-only MCP tools](https://docs.ctxpipe.ai/docs/mcp/use-from-your-agent).
+   Search results include the file, commit, and line range.
+4. **Propose an edit.** Give your agent Git access to the Workspace
+   repository. It can edit [knowledge files](https://docs.ctxpipe.ai/docs/workspaces/knowledge-files)
+   on a branch and open a pull request. In [Workspace chat](https://docs.ctxpipe.ai/docs/workspaces/chat#publish-with-a-pull-request),
+   the agent works on a branch for each conversation. Select **Create PR**
+   to open the pull request.
 
-**You keep the repository.** Clone it to get the files, source links, and
-full history. You can still use them if you stop using ctxpipe.
+Review the diff and merge it as you would a code change. Once ctxpipe
+indexes the new commit, other agents can find the update.
+**You keep the files, source links, and Git history** even if you stop
+the service.
 
 ## Can an agent trace a decision?
 
@@ -50,7 +64,7 @@ We built and funded [OrgBench](https://www.ctxpipe.ai/blog/orgbench)
 to test our own product. We kept 17 questions about Apache Flink and
 GitLab for the final test.
 
-Claude Code (Sonnet 5.5) had the same code and budget in both setups.
+Claude Code used the same model, code, and budget in both setups.
 It could search each system separately or search across them with ctxpipe.
 Only the separate tools could see open pull and merge requests.
 
