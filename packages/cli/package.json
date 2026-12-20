@@ -67,7 +67,7 @@
     "@aws-sdk/client-sts": "^3.1175.0",
     "@aws-sdk/credential-providers": "^3.1175.0",
     "@clack/prompts": "^1.0.1",
-    "@napi-rs/keyring": "^2.0.0",
+    "@napi-rs/keyring": "^2.1.2",
     "@smithy/node-http-handler": "^4.14.2",
     "@smithy/shared-ini-file-loader": "^4.7.2",
     "chalk": "^6.0.1",

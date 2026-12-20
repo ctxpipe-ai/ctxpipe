@@ -16,7 +16,7 @@ import {
   MCP_API_KEY_MINT_HINT,
   MCP_AUTH_MODES,
 } from "./constants.js"
-import { mcpLogin, mcpLogout, readGrant } from "./mcp/login.js"
+import { mcpLogin, mcpLogout, grantEntry } from "./mcp/login.js"
 import { addReadCommands } from "./mcp/reads.js"
 import {
   runLegacyMemoryRepair,
@@ -70,7 +70,7 @@ function addNonInteractiveOption(command: Command): Command {
 
 export async function runProgram(
   argv: string[],
-  keychain = readGrant,
+  keychain = grantEntry,
 ): Promise<void> {
   const program = new Command()
     .name("ctxpipe")

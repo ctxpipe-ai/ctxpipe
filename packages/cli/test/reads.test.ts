@@ -362,3 +362,15 @@ it.each(["", "  "])(
     expect(process.exitCode).toBe(1)
   },
 )
+
+it("redacts nested property names as well as values without breaking JSON", async () => {
+  const token = 'demo"key'
+  vi.stubEnv("CTXPIPE_API_KEY", token)
+  reply({
+    structuredContent: { units: { [`unit-${token}`]: [{ label: token }] } },
+  })
+  const result = await run("workspaces", "--json")
+  expect(JSON.parse(result.stdout)).toEqual({
+    units: { "unit-[redacted]": [{ label: "[redacted]" }] },
+  })
+})

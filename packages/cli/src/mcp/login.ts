@@ -177,16 +177,22 @@ async function authorize(origin: string) {
 type Entry = Pick<AsyncEntry, "getPassword" | "setPassword" | "deletePassword">
 export type Keychain = (origin: string) => Entry
 
-export const readGrant: Keychain = (origin) =>
-  new AsyncEntry("ctxpipe-mcp", origin)
+export const grantEntry: Keychain = (origin) =>
+  new AsyncEntry("ctxpipe-mcp", origin, { linux: { store: "secret-service" } })
+
+function openEntry(origin: string, keychain: Keychain) {
+  try {
+    return keychain(origin)
+  } catch {
+    throw new Error(
+      "Cannot open the OS keychain. Unlock it or set CTXPIPE_API_KEY for reads.",
+    )
+  }
+}
 
 // Each CLI process shares the OS keychain. Serialize refresh, login and logout
 // for one origin. No credential goes into the lock directory.
-async function withGrant<T>(
-  origin: string,
-  keychain: Keychain,
-  action: (entry: Entry) => Promise<T>,
-) {
+async function withGrant<T>(origin: string, action: () => Promise<T>) {
   const id = createHash("sha256").update(origin).digest("hex")
   const release = await lock(join(homedir(), `.ctxpipe-mcp-${id}`), {
     realpath: false,
@@ -194,7 +200,7 @@ async function withGrant<T>(
     retries: { retries: 30, minTimeout: 50, maxTimeout: 1000 },
   })
   try {
-    return await action(keychain(origin))
+    return await action()
   } finally {
     await release()
   }
@@ -203,8 +209,9 @@ async function withGrant<T>(
 // The setup device token and this read grant have separate keychain entries.
 export async function mcpLogin(baseUrl: string, keychain: Keychain) {
   const origin = readOrigin(baseUrl)
+  const entry = openEntry(origin, keychain)
   const grant = await authorize(origin)
-  await withGrant(origin, keychain, (entry) => save(entry, grant))
+  await withGrant(origin, () => save(entry, grant))
   console.log("Signed in for Workspace reads.")
 }
 
@@ -223,9 +230,9 @@ export async function mcpLogout(
   json: boolean,
   keychain: Keychain,
 ) {
-  await withGrant(readOrigin(baseUrl), keychain, (entry) =>
-    entry.deletePassword(),
-  )
+  const origin = readOrigin(baseUrl)
+  const entry = openEntry(origin, keychain)
+  await withGrant(origin, () => entry.deletePassword())
   console.log(
     json
       ? JSON.stringify({ status: "ok", baseUrl })
@@ -234,7 +241,8 @@ export async function mcpLogout(
 }
 
 export async function readToken(origin: string, keychain: Keychain) {
-  return withGrant(origin, keychain, async (entry) => {
+  const entry = openEntry(origin, keychain)
+  return withGrant(origin, async () => {
     const raw = await entry.getPassword().catch(() => null)
     const grant = parseJsonObject(raw)
     if (

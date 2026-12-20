@@ -5,7 +5,7 @@ import { DEFAULT_BASE_URL } from "../constants.js"
 import { packageVersion } from "../version.js"
 import { isObject } from "./json.js"
 import { readOrigin, readToken, type Keychain } from "./login.js"
-import { readText, terminal, type ReadTool } from "./output.js"
+import { renderResult, stripControls, type ReadTool } from "./output.js"
 
 function positive(value: string) {
   if (
@@ -17,12 +17,15 @@ function positive(value: string) {
   return Number(value)
 }
 
-type Options = {
+type Options = Record<
+  string,
+  string | number | boolean | string[] | undefined
+> & {
   baseUrl: string
   json?: boolean
 }
 
-async function read(
+async function callTool(
   tool: ReadTool,
   args: Record<string, unknown>,
   options: Options,
@@ -32,12 +35,23 @@ async function read(
   function redact(value: string) {
     return credential ? value.replaceAll(credential, "[redacted]") : value
   }
+  function redactJson(value: unknown): unknown {
+    if (typeof value === "string") return redact(value)
+    if (Array.isArray(value)) return value.map(redactJson)
+    if (!isObject(value)) return value
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        redact(key),
+        redactJson(item),
+      ]),
+    )
+  }
   function fail(code: string, message: string, retryable = false) {
     const error = { code: redact(code), message: redact(message), retryable }
     console.error(
       options.json
         ? JSON.stringify({ error })
-        : redact(terminal(`ctxpipe: ${error.code}: ${error.message}`)),
+        : redact(stripControls(`ctxpipe: ${error.code}: ${error.message}`)),
     )
     process.exitCode = 1
   }
@@ -112,10 +126,8 @@ async function read(
       throw new Error("No structured result.")
     console.log(
       options.json
-        ? JSON.stringify(result.structuredContent, (_, value: unknown) =>
-            typeof value === "string" ? redact(value) : value,
-          )
-        : redact(readText(tool, result.structuredContent)),
+        ? JSON.stringify(redactJson(result.structuredContent))
+        : redact(renderResult(tool, result.structuredContent)),
     )
   } catch (error) {
     if (
@@ -175,7 +187,7 @@ export function addReadCommands(program: Command, keychain: Keychain) {
     { baseUrl, json, ...args }: Options,
     values: Record<string, unknown> = {},
   ) {
-    return read(tool, { ...args, ...values }, { baseUrl, json }, keychain)
+    return callTool(tool, { ...args, ...values }, { baseUrl, json }, keychain)
   }
 
   command(

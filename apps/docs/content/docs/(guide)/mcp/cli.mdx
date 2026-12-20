@@ -17,8 +17,8 @@ npx ctxpipe auth login --mcp
 npx ctxpipe workspaces
 ```
 
-The CLI keeps the read grant in your OS keychain. The setup wizard and each
-agent have separate credentials. To remove the local grant, run
+The CLI keeps the read grant in your OS keychain. On Linux, it requires
+Secret Service. The setup wizard and each agent have separate credentials. To remove the local grant, run
 `npx ctxpipe auth logout --mcp`. To revoke access on the server, use
 [Connected apps](/docs/mcp/connected-apps).
 

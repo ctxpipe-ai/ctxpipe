@@ -156,3 +156,14 @@ it("uses a separate grant for each origin, saves a refresh and prefers an explic
   )
   expect(calls).toHaveLength(3)
 })
+
+it("does not report a successful logout when the credential store is unavailable", async () => {
+  vi.stubEnv("HOME", tmpdir())
+  const out = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  await expect(
+    runCli(["auth", "logout", "--mcp", "--base-url", origin], () => {
+      throw new Error("unavailable")
+    }),
+  ).rejects.toThrow(/keychain/)
+  expect(out).not.toHaveBeenCalled()
+})

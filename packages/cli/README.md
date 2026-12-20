@@ -15,7 +15,7 @@ npx ctxpipe read -- knowledge/decisions/retries.md
 
 Replace the example path with a ref from the search. Use `--org` and `--workspace` when more than one is available. For a self-hosted deployment, add `--base-url https://app.example.com` to each command.
 
-The CLI keeps this grant in the OS keychain. Use `auth logout --mcp` to remove the local grant. A read uses `CTXPIPE_API_KEY` first when you set it. Setup and agent clients have separate credentials.
+The CLI keeps this grant in the OS keychain. On Linux, it requires Secret Service. Use `auth logout --mcp` to remove the local grant. A read uses `CTXPIPE_API_KEY` first when you set it. Setup and agent clients have separate credentials.
 
 See the [CLI guide](https://docs.ctxpipe.ai/docs/mcp/cli) for code search, links, CI and the [optional agent skill](skills/ctxpipe-read/SKILL.md).
 

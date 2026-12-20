@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from "node:util"
 import { isObject, type JsonObject } from "./json.js"
 
 // Files, issues and discussions can contain terminal control sequences.
-export function terminal(text: string) {
+export function stripControls(text: string) {
   return Array.from(stripVTControlCharacters(text))
     .filter((c) => {
       const code = c.charCodeAt(0)
@@ -137,7 +137,7 @@ const render = {
 
 export type ReadTool = keyof typeof render
 
-export function readText(tool: ReadTool, page: JsonObject) {
+export function renderResult(tool: ReadTool, page: JsonObject) {
   const lines = [
     revision(page.served),
     page.partial === true ? line("Partial results:", page.partialReason) : "",
@@ -152,5 +152,5 @@ export function readText(tool: ReadTool, page: JsonObject) {
         ? "Truncated results."
         : "",
   ]
-  return terminal(lines.filter(Boolean).join("\n") || "No results.")
+  return stripControls(lines.filter(Boolean).join("\n") || "No results.")
 }
