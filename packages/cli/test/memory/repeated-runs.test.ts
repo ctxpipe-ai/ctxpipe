@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { observeCapture } from "../../src/memory/capture.js"
 import { privateInbox } from "../../src/memory/judge.js"
@@ -54,6 +54,8 @@ function age(repo: string) {
 }
 
 describe("memory/capture repeated runs", () => {
+  afterEach(() => vi.useRealTimers())
+
   it("skips the third session with the same normalized first prompt, also when its ids differ", () => {
     const repo = setup()
     expect(observe(repo, "run-1", run(1))).toBe(true)
@@ -105,6 +107,19 @@ describe("memory/capture repeated runs", () => {
     expect(observe(repo, "run-4", run(4))).toBe(false)
   })
 
+  it("counts a session by its start, also when it still runs", () => {
+    const repo = setup()
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(Date.now() - 31 * 24 * 60 * 60_000)
+    observe(repo, "run-1", run(1))
+    vi.useRealTimers()
+    // Run 1 still runs, but it started more than 30 days ago.
+    observe(repo, "run-1", "Read the log.")
+    observe(repo, "run-2", run(2))
+    expect(observe(repo, "run-3", run(3))).toBe(true)
+    expect(observe(repo, "run-4", run(4))).toBe(false)
+  })
+
   it("keeps only hashes, in 0600 files of a 0700 folder", () => {
     const repo = setup()
     for (const n of [1, 2, 3]) observe(repo, `run-${n}`, run(n))
@@ -119,7 +134,8 @@ describe("memory/capture repeated runs", () => {
     for (const name of files) {
       expect(name).toMatch(/^[0-9a-f]{16}\.[0-9a-f]{16}\.(first|repeat)$/)
       expect(statSync(join(dir, name)).mode & 0o777).toBe(0o600)
-      expect(readFileSync(join(dir, name), "utf8")).toBe("")
+      // The text is only the start time.
+      expect(readFileSync(join(dir, name), "utf8")).toMatch(/^\d+$/)
     }
   })
 

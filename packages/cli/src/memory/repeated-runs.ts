@@ -1,14 +1,20 @@
-import { mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 
-import { privateInbox, shortHash } from "./judge.js"
+import { INBOX_DAYS_MS, privateInbox, shortHash } from "./judge.js"
 
 /**
  * The run files of the private inbox (ADR-024, the amendment of 2026-12-20):
- * one empty file for each session, `<session>.<first prompt>.first`, or
- * `.repeat` when capture skipped the session as a repeated run. The name
- * holds only hashes. The 30-day sweep of the inbox deletes a file 30 days
- * after the last prompt of its session.
+ * one file for each session, `<session>.<first prompt>.first`, or `.repeat`
+ * when capture skipped the session as a repeated run. The name holds only
+ * hashes, and the text is the start time of the session. The 30-day sweep of
+ * the inbox deletes a file 30 days after the last prompt of its session.
  */
 function runFiles(dir: string) {
   let names: string[] = []
@@ -26,9 +32,8 @@ function runFiles(dir: string) {
 
 /**
  * Record a prompt of a session, and return true when capture skips it as a
- * repeated run of a scheduled agent: at least 2 other sessions of the last
- * 30 days started with the same normalized prompt. Capture runs the 30-day
- * sweep of the inbox before it calls this. A later prompt of a skipped session
+ * repeated run of a scheduled agent: at least 2 other sessions that started
+ * in the last 30 days started with the same normalized prompt. A later prompt of a skipped session
  * is skipped when it repeats the first prompt of that session or of 2 other
  * sessions; new text still goes to capture.
  */
@@ -50,14 +55,22 @@ export function recordRun(
   )
   const files = runFiles(dir)
   const own = files.find((f) => f.session === session)
-  const earlier = files.filter(
-    (f) => f.prompt === key && f.session !== session,
-  ).length
+  const now = Date.now()
+  const earlier = files.filter((f) => {
+    if (f.prompt !== key || f.session === session) return false
+    try {
+      return (
+        Number(readFileSync(join(dir, f.name), "utf8")) > now - INBOX_DAYS_MS
+      )
+    } catch {
+      return false
+    }
+  }).length
   if (own) {
     try {
       // The sweep keeps the file of a session that still runs.
-      const now = new Date()
-      utimesSync(join(dir, own.name), now, now)
+      const time = new Date(now)
+      utimesSync(join(dir, own.name), time, time)
     } catch {
       // The sweep of another hook removed it.
     }
@@ -67,7 +80,7 @@ export function recordRun(
   try {
     writeFileSync(
       join(dir, `${session}.${key}.${repeat ? "repeat" : "first"}`),
-      "",
+      String(now),
       { flag: "wx", mode: 0o600 },
     )
   } catch {

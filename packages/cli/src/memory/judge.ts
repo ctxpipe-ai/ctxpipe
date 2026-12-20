@@ -1278,6 +1278,9 @@ export function sessionFiles(session: Pick<JudgeSession, "sessionId" | "cwd">) {
   return sessionPaths(dir, session.sessionId)
 }
 
+/** How long the private inbox keeps the files of a session: 30 days (ADR-024). */
+export const INBOX_DAYS_MS = 30 * 24 * 60 * 60_000
+
 /**
  * Delete the files of each session in each private inbox 30 days after their
  * last change (ADR-024): the events hold the person's messages. The lock of
@@ -1285,7 +1288,7 @@ export function sessionFiles(session: Pick<JudgeSession, "sessionId" | "cwd">) {
  * throws: another session can remove a file during the sweep.
  */
 export function deleteOldSessions(): void {
-  const before = Date.now() - 30 * 24 * 60 * 60_000
+  const before = Date.now() - INBOX_DAYS_MS
   const root = privateInboxRoot()
   const list = (dir: string) => {
     try {
