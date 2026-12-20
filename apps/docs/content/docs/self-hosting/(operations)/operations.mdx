@@ -3,6 +3,10 @@ title: Operations
 description: Health checks, logs, migrations, backups, and recovery for self-hosted ctxpipe.
 ---
 
+- **The app will not open.** Start with [health checks](#health-checks) and [service logs](#logs).
+- **Search is unavailable.** Check [Workspace readiness](/docs/self-hosting/knowledge-plane) and [recovery procedures](#recovery-runbooks).
+- **Chat fails.** Check the sandbox host on [AWS](#chat-sandbox-host-aws) or [Docker Compose](#chat-sandboxes-docker-compose).
+
 These docs assume that you already configured the deployment. Use this page to
 keep a running instance healthy and to diagnose component-level failures.
 
@@ -193,7 +197,7 @@ changes.
 ## Chat sandbox host (AWS)
 
 `@ctxpipe/aws-cdk` runs Workspace chat sandboxes on one EC2 Docker host (see
-[AWS: Chat sandbox host](/docs/self-hosting/deployment/aws#chat-sandbox-host)).
+[AWS: Chat sandbox host](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host)).
 It holds no data that you need to back up. A replaced host starts empty, and
 conversations continue from their git branch.
 

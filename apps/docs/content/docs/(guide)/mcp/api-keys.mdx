@@ -25,8 +25,11 @@ hour. On `/mcp`, a key at its limit gets HTTP 429 with a `Retry-After` header.
 You can create a key that never expires, but treat it as a long-lived secret.
 ctxpipe shows the secret one time only. Give each key a name.
 
-To rotate a key, create a new key, change `CTXPIPE_API_KEY` to it, then revoke
-the old key.
+### Rotate a key
+
+1. Create a new key and update `CTXPIPE_API_KEY`.
+2. Run `list_workspaces` with the new key. [Check a failed request](#troubleshooting) before you continue.
+3. Revoke the old key.
 
 ## Send the key
 

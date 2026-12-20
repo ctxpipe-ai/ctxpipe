@@ -115,6 +115,9 @@ the saved client secret.
 
 ## 4. Optional deployment-wide environment variables
 
+Skip this step if you entered the credentials in the product.
+Continue to [verification](#5-verify-the-connector).
+
 `LINEAR_*` is an optional operator shortcut for a deployment-wide Linear
 application (the hosted fallback). When you set both `LINEAR_CLIENT_ID` and
 `LINEAR_CLIENT_SECRET`, the wizard skips Register and starts at Connect.
@@ -193,20 +196,39 @@ separately proves Linear webhook delivery and signature configuration.
 
 ## Troubleshooting
 
+<details>
+<summary>
+
 ### “Linear OAuth is not configured”
+
+</summary>
 
 Neither the connection nor the deployment has a Linear client ID and secret.
 Register the app in the wizard, or set `LINEAR_CLIENT_ID` and
 `LINEAR_CLIENT_SECRET` on the backend and the worker if you want a deployment-wide app.
 
+</details>
+
+<details>
+<summary>
+
 ### Linear reports a redirect URI mismatch
+
+</summary>
 
 Compare the authorize request's `redirect_uri` with the application setting
 character for character. If you can, leave `LINEAR_REDIRECT_URI` unset, so that ctxpipe
 derives it from the public `AUTH_BASE_URL`. Use the override only behind a proxy
 with a different external callback.
 
+</details>
+
+<details>
+<summary>
+
 ### OAuth succeeds but sync later fails
+
+</summary>
 
 The worker must decrypt the saved client secret. It needs the same
 `AUTH_SECRET` / `CONNECTION_SECRETS_ENCRYPTION_KEY` as the backend. When you
@@ -214,30 +236,61 @@ use the environment variable fallback, the worker needs `LINEAR_CLIENT_ID` and
 `LINEAR_CLIENT_SECRET`. Check outbound HTTPS and the worker logs. Check if
 someone revoked the application authorization in Linear.
 
+</details>
+
+<details>
+<summary>
+
 ### The source pull request cannot open
+
+</summary>
 
 If **Add to Workspaces** reports an error, confirm that the selected GitHub App
 installation still has write access to the repository of the Workspace. Also
 confirm that the Workspace repository uses format 2 or higher. Below that, the
 dialog shows **Needs the format upgrade first.** next to the Workspace.
 
+</details>
+
+<details>
+<summary>
+
 ### Webhook endpoint returns 503
+
+</summary>
 
 No webhook signing secret is present on the matching Linear connection or in
 `LINEAR_WEBHOOK_SECRET`.
 
+</details>
+
+<details>
+<summary>
+
 ### Webhook endpoint returns 401
+
+</summary>
 
 The signing secret does not match the Linear application that sent the event, a
 proxy changed the raw body, or the event timestamp is stale. Do not parse and
 re-serialize the body in a gateway before forwarding it. A secret saved on one
 connection does not authorize events for another.
 
+</details>
+
+<details>
+<summary>
+
 ### Initial sync works but later edits do not appear
+
+</summary>
 
 This is a webhook problem, not an OAuth problem. Confirm that webhooks are
 enabled on the application, the public URL is reachable, the relevant resource
 categories are selected, and requests reach `/api/v1/webhook/linear`.
+
+</details>
+
 
 ## User guide
 

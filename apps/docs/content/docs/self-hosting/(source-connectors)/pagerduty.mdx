@@ -18,6 +18,9 @@ or CDK to finish first-time setup.
 
 ## What you need
 
+Check [the region of your PagerDuty account](#us-and-eu-accounts) before
+you register the app.
+
 - A public HTTPS `AUTH_BASE_URL`. In production, keep
   `CTXPIPE_PUBLIC_APP_URL` on the same origin.
 - Permission to create a PagerDuty OAuth application.
@@ -192,7 +195,12 @@ after OAuth. Do not add a region field to the wizard. The API host is
 
 ## Troubleshooting
 
+<details>
+<summary>
+
 ### “PagerDuty OAuth is not configured”
+
+</summary>
 
 Neither the connection nor the deployment has OAuth client credentials. Finish
 **Register PagerDuty OAuth app** in the wizard, or set both
@@ -200,21 +208,42 @@ Neither the connection nor the deployment has OAuth client credentials. Finish
 worker and restart. The catalog still opens the setup wizard. Connect fails when
 ctxpipe cannot create the authorization URL.
 
+</details>
+
+<details>
+<summary>
+
 ### Callback is rejected
+
+</summary>
 
 The registered redirect URI must match
 `{AUTH_BASE_URL}/api/v1/integrations/pagerduty/callback` or
 `PAGERDUTY_REDIRECT_URI` exactly, including scheme, host, path, and whether a
 trailing slash is present.
 
+</details>
+
+<details>
+<summary>
+
 ### Incremental events never arrive
+
+</summary>
 
 Confirm these three points: the public webhook URL is reachable, the connection
 is connected, and the service of the incident is in a **Connected** PagerDuty source
 of a Workspace. ctxpipe rejects tampered or stale signatures. A failed enqueue
 returns `5xx`, so PagerDuty can retry.
 
+</details>
+
+<details>
+<summary>
+
 ### A source shows “Out of access”
+
+</summary>
 
 Someone deleted a selected service in PagerDuty, or the OAuth grant cannot read
 it. ctxpipe tries the service in three sync cycles and keeps its files. Then it
@@ -223,3 +252,5 @@ connection access to it.
 
 See [PagerDuty connector](/docs/connections/source-connectors/pagerduty) for
 scope, files, and product troubleshooting.
+
+</details>

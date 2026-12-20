@@ -29,6 +29,10 @@ backend origin.
 
 ## Services
 
+Use [health checks](/docs/self-hosting/operations#health-checks) to test
+the services in this flow. For persistent data, check the
+[backup procedure](/docs/self-hosting/operations#backups).
+
 | Service | Default port | Stateful | Purpose |
 |---|---:|---|---|
 | `backend` | `3000` | No | Public API, auth, MCP, callbacks, UI proxy |
@@ -128,7 +132,7 @@ Agent Vault reaches the internet through NAT and may dial private addresses
 only in the VPC. Security groups keep Postgres, ClickHouse, EFS, codesearch, the
 UI, and the worker away from the host. The host also blocks sandboxes from the
 host itself. See
-[AWS: Chat sandbox host](/docs/self-hosting/deployment/aws#chat-sandbox-host).
+[AWS: Chat sandbox host](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host).
 
 ## Public surface
 

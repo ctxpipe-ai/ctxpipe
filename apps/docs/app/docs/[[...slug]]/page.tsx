@@ -4,6 +4,8 @@ import {
   ImageZoom,
   type ImageZoomProps,
 } from "fumadocs-ui/components/image-zoom"
+import { Tabs, Tab } from "fumadocs-ui/components/tabs"
+import { PageTOCPopoverItems } from "fumadocs-ui/layouts/docs/page"
 import defaultMdxComponents from "fumadocs-ui/mdx"
 import {
   DocsBody,
@@ -22,6 +24,8 @@ import { ConfluenceDataModelDiagram } from "../components/confluence-data-model-
 import { Card, Cards } from "../components/docs-card"
 import { DocsCopyMarkdown } from "../components/docs-copy-markdown"
 import { ImageSlot } from "../components/docs-image-slot"
+import { DocsOutline } from "../components/docs-navigation"
+import { VariableFinder } from "../components/docs-reference"
 import { Step, Steps } from "../components/docs-steps"
 
 function ZoomableImage({ alt = "", ...props }: ComponentProps<"img">) {
@@ -40,6 +44,8 @@ type DocPageData = {
   body: ComponentType<{ components?: Record<string, ComponentType<unknown>> }>
   toc: TOCItemType[]
   full?: boolean
+  next?: string
+  outline?: "sections"
 }
 
 interface Props {
@@ -61,20 +67,66 @@ export default async function Page({ params }: Props) {
   if (!page) notFound()
 
   const data = page.data as DocPageData
+  const markdownUrl = page.url + ".mdx"
   const MDX = data.body
+  const toc =
+    data.outline === "sections" || data.toc.length >= 15
+      ? data.toc.filter((item) => item.depth === 2)
+      : data.toc
+  const next = data.next
+    ? source.getPage(data.next.split("#")[0].split("/").slice(2))
+    : undefined
+  if (data.next && !next) throw new Error("Unknown next page " + data.next)
+
+  function SectionHeading(props: ComponentProps<"h2">) {
+    const heading = <defaultMdxComponents.h2 {...props} />
+    if (data.toc.length < 10 || typeof props.children !== "string")
+      return heading
+    return (
+      <div className="docs-section-title">
+        {heading}
+        <DocsCopyMarkdown markdownUrl={markdownUrl} section={props.children} />
+      </div>
+    )
+  }
 
   return (
-    <DocsPage toc={data.toc} full={data.full}>
+    <DocsPage
+      toc={toc}
+      full={data.full}
+      tableOfContentPopover={{
+        component: (
+          <DocsOutline>
+            <PageTOCPopoverItems />
+          </DocsOutline>
+        ),
+      }}
+      footer={
+        next
+          ? { items: { next: { url: data.next!, name: next.data.title } } }
+          : undefined
+      }
+    >
       <DocsTitle>{data.title}</DocsTitle>
       <DocsDescription>{data.description}</DocsDescription>
-      <div className="-mt-4 mb-6 flex">
-        <DocsCopyMarkdown markdownUrl={`${page.url}.mdx`} />
+      <div className="docs-tools">
+        <DocsCopyMarkdown markdownUrl={markdownUrl} />
       </div>
-      <DocsBody>
+      <DocsBody
+        className={
+          page.url === "/docs/self-hosting/configuration"
+            ? "docs-config"
+            : undefined
+        }
+      >
         <MDX
           components={
             {
               ...defaultMdxComponents,
+              h2: SectionHeading,
+              Tabs,
+              Tab,
+              VariableFinder,
               Card,
               Cards,
               Callout,

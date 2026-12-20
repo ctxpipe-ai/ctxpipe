@@ -3,11 +3,11 @@
   "pages": [
     "index",
     "create-workspace",
-    "settings",
-    "knowledge-files",
     "linked-repositories",
-    "indexing",
     "chat",
-    "graph"
+    "graph",
+    "knowledge-files",
+    "indexing",
+    "settings"
   ]
 }

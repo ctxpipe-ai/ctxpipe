@@ -3,6 +3,11 @@ title: Knowledge plane
 description: What the knowledge plane needs on a self-hosted install, how the first projection runs, and how to see that a Workspace is ready.
 ---
 
+If `search_knowledge` returns `workspace_not_ready`, check the
+[first projection](#the-first-projection). When it finishes, repeat the same query.
+If it fails, check [model settings](#the-start-check-of-the-model-settings)
+and the [worker logs](/docs/self-hosting/operations#logs).
+
 The knowledge plane serves knowledge search, related-item lookups, and the
 graph of each Workspace. It reads the files of the Workspace repository, cuts
 them into sections, embeds the sections, and writes them to ClickHouse, the
@@ -16,7 +21,7 @@ Each organization uses the knowledge plane. No setting turns it on or off.
 
 | Need | Docker Compose | AWS CDK |
 |---|---|---|
-| ClickHouse 26.10 and the users `ctxpipe_reader` and `ctxpipe_writer` | The `clickhouse` service. `clickhouse-secrets` generates the passwords, and `migrate` makes the users. See [ClickHouse users](/docs/self-hosting/deployment/docker#clickhouse-users). | One EC2 host. The stack generates the passwords, and the migrate task makes the users. See [Knowledge store](/docs/self-hosting/deployment/aws#knowledge-store). |
+| ClickHouse 26.10 and the users `ctxpipe_reader` and `ctxpipe_writer` | The `clickhouse` service. `clickhouse-secrets` generates the passwords, and `migrate` makes the users. See [ClickHouse users](/docs/self-hosting/deployment/docker#clickhouse-users). | One EC2 host. The stack generates the passwords, and the migrate task makes the users. See [Knowledge store](/docs/self-hosting/deployment/aws-operations#knowledge-store). |
 | An embedding model and an image model | On your model provider: `openrouter`, `openai-like` with a key, or `bedrock` | On your `modelProvider`: Bedrock with the task role, or `openai-like` with a key |
 | A decision model | Jev on OpenRouter, with the key of your OpenRouter model provider. With another model provider, set `DECISION_MODEL_PROVIDER` and `DECISION_MODEL_API_KEY`. | The `decisionModel` prop. It is required with Bedrock, and with an `openai-like` `baseUrl` that is not on `openrouter.ai`. |
 

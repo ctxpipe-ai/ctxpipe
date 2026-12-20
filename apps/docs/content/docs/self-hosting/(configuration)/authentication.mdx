@@ -3,6 +3,10 @@ title: Authentication
 description: Set the public auth origin, protect signing secrets, and choose sign-in methods for self-hosted ctxpipe.
 ---
 
+For the first sign-in, check the [public origin](#required-auth-boundary)
+and [email and password](#email-and-password). For agent access, see
+[MCP authorization](#mcp-oauth-and-api-keys).
+
 ctxpipe uses [Better Auth](https://www.better-auth.com) for identity management.
 All browser sign-in, provider callbacks, sessions, and MCP OAuth go through the
 same public backend origin.

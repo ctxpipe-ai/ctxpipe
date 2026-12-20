@@ -1,11 +1,9 @@
 ---
 title: Hosted quickstart
 description: Sign up, connect GitHub, create a Workspace, and connect your coding agent.
+outline: sections
+next: "/docs/mcp/use-from-your-agent"
 ---
-
-This guide sets up hosted ctxpipe with one Workspace, and connects it to your
-coding agent. The agent connection is the goal. Workspace chat is a quick check
-that the Workspace has the right knowledge.
 
 <Callout type="info" title="Hosted ctxpipe is in early access">
   We help you set up your first Workspace.
@@ -27,6 +25,9 @@ You need:
 - an MCP client: Claude Code, Cursor, Codex, OpenCode, or VS Code with
   Copilot.
 
+<Steps numbered>
+<Step>
+
 ## 1. Sign up and create your organization
 
 Sign up at [app.ctxpipe.ai](https://app.ctxpipe.ai), then create an
@@ -35,6 +36,9 @@ domain. If a teammate invited you, you join their organization.
 
 **Home** then shows the **Get started** guide. It lists the next steps and marks
 each step done when ctxpipe sees the result.
+
+</Step>
+<Step>
 
 ## 2. Connect GitHub
 
@@ -45,6 +49,9 @@ link. You can add repositories later in GitHub.
 
 A GitHub account can belong to one ctxpipe user only. See
 [GitHub connector](/docs/connections/source-connectors/github).
+
+</Step>
+<Step>
 
 ## 3. Create a Workspace
 
@@ -58,6 +65,9 @@ Choose **Create Workspace**, then choose the Workspace repository:
 ctxpipe adds `AGENTS.md` and a knowledge skill if they are missing, and starts
 to read the repository. See [Create a Workspace](/docs/workspaces/create-workspace).
 
+</Step>
+<Step>
+
 ## 4. Link code repositories
 
 The next step shows the **Sources** of the new Workspace. Choose **Add
@@ -67,6 +77,9 @@ request**. Merge the pull request on GitHub. Each repository then goes from
 
 To link more repositories later, open the **Settings** tab of the Workspace.
 See [Linked repositories](/docs/workspaces/linked-repositories).
+
+</Step>
+<Step>
 
 ## 5. Ask a question
 
@@ -78,6 +91,9 @@ What should a new engineer read first, and which files support that answer?
 
 You can ask while ctxpipe indexes. The answers improve when indexing is done.
 See [Workspace chat](/docs/workspaces/chat).
+
+</Step>
+<Step>
 
 ## 6. Connect your coding agent
 
@@ -101,18 +117,26 @@ standards and decisions that apply, search the code for the related areas,
 and say what still needs a check in the code.
 ```
 
-## 7. Connect your tools and invite your team
-
-- Open **Connectors** to add Linear, Notion, Confluence, PagerDuty, Buildkite,
-  Plain, or Slack. See [Connections](/docs/connections).
-- Open **Organization settings → Members** to invite your team. See
-  [Organizations and members](/docs/managing-organization).
+</Step>
+</Steps>
 
 ## Setup is complete when
 
 - the linked repositories show **Indexed** in the **Settings** of the Workspace;
 - Workspace chat answers a question and names useful files;
 - your agent can call `list_workspaces` and `search_knowledge`.
+
+If a repository has no index, [check its status](/docs/workspaces/indexing#read-the-status).
+If the agent cannot see the Workspace, [check the connection](/docs/mcp/mcp-docs#troubleshooting).
+
+## 7. Connect your tools and invite your team
+
+These steps are optional.
+
+- Open **Connectors** to add Linear, Notion, Confluence, PagerDuty, Buildkite,
+  Plain, or Slack. See [Connections](/docs/connections).
+- Open **Organization settings → Members** to invite your team. See
+  [Organizations and members](/docs/managing-organization).
 
 <Cards>
   <Card title="How indexing works" href="/docs/workspaces/indexing" description="What ctxpipe builds after each commit." />

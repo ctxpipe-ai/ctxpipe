@@ -350,7 +350,7 @@ The stack output `SandboxHostAutoScalingGroupName` names the group. Open a shell
 | `medium` | `r7g.large` | 100 GiB | 20 GiB |
 | `large` | `r7g.xlarge` | 200 GiB | 40 GiB |
 
-A move to a larger `size` replaces the host and makes the volume larger. EBS cannot make a volume smaller, so a move to a smaller `size` fails. See the [AWS deployment docs](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws#knowledge-store) for cost and recovery.
+A move to a larger `size` replaces the host and makes the volume larger. EBS cannot make a volume smaller, so a move to a smaller `size` fails. See the [AWS deployment docs](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-operations#knowledge-store) for cost and recovery.
 
 ## Observability
 

@@ -1,4 +1,4 @@
 {
-  "title": "Resources",
-  "pages": ["faq", "data-processing", "open-source"]
+  "title": "Help",
+  "pages": ["faq", "../getting-started/get-in-touch", "open-source"]
 }

@@ -38,7 +38,7 @@ export function GET() {
   const text = [
     "# ctxpipe docs",
     "",
-    "> ctxpipe turns your code, tickets, and docs into one organized, current, inspectable repo that your whole agent fleet reads over MCP. Open source.",
+    "> ctxpipe turns code, tickets and docs into linked Markdown in a Git repository you own. Agents read it through MCP. With Git access, they can propose changes for review.",
     "",
     "These docs tell you how to set up ctxpipe, connect your tools and your coding agents, and self-host it. Each link opens the page as Markdown. For what ctxpipe is, who it is for, and how it compares, read https://www.ctxpipe.ai/llms.txt.",
     "",

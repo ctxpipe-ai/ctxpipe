@@ -1,7 +1,9 @@
 ---
-title: Configuration
+title: Environment variables
 description: Set up Docker Compose, environment variables, and connector secrets for self-hosted ctxpipe.
 ---
+
+<VariableFinder />
 
 Environment variables control the configuration. Set only the values that your
 deployment needs. Treat the required auth, database, model, and public-origin
@@ -296,9 +298,11 @@ codesearch read the repository through the proxy of their environment
 
 | Variable | Description |
 |---|---|
-| `AGENT_VAULT_NETWORK_ALLOWLIST` | Docker Compose only (`.env`). Optional. The private addresses and CIDRs that Agent Vault may connect to, separated by commas. Compose always allows `172.30.99.10`, the backend, and adds your entries after it. To ingest a plain git repository on a private git server, add only the single host address of your git server, for example `10.20.0.15`. Without it, the ingestion sandbox cannot fetch the repository. Chat-sandbox vaults forward each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server, never a whole subnet. Never add a range that covers `172.30.99.0/24`, and never add a link-local (`169.254.0.0/16`), loopback, or cloud metadata range. On AWS CDK, use `sandboxHost.agentVaultNetworkAllowlist` (see [AWS](/docs/self-hosting/deployment/aws#chat-sandbox-host)). |
+| `AGENT_VAULT_NETWORK_ALLOWLIST` | Docker Compose only (`.env`). Optional. The private addresses and CIDRs that Agent Vault may connect to, separated by commas. Compose always allows `172.30.99.10`, the backend, and adds your entries after it. To ingest a plain git repository on a private git server, add only the single host address of your git server, for example `10.20.0.15`. Without it, the ingestion sandbox cannot fetch the repository. Chat-sandbox vaults forward each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server, never a whole subnet. Never add a range that covers `172.30.99.0/24`, and never add a link-local (`169.254.0.0/16`), loopback, or cloud metadata range. On AWS CDK, use `sandboxHost.agentVaultNetworkAllowlist` (see [AWS](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host)). |
 
-## GitHub App connector
+## Connector settings
+
+### GitHub App connector
 
 Repository connectors use a GitHub App that your deployment owns. The in-product
 wizard stores the ID, the PEM private key, and the webhook secret of the App,
@@ -325,7 +329,7 @@ value to paste into GitHub.
 See [GitHub](/docs/self-hosting/github) for App registration, permissions,
 events, credentials, installation, and end-to-end verification.
 
-## Atlassian and Confluence
+### Atlassian and Confluence
 
 Self-hosted Confluence uses the same product wizard as hosted ctxpipe. But
 your deployment or organization must first provide the Atlassian and Forge
@@ -339,7 +343,7 @@ settings.
 See [Confluence & Atlassian](/docs/self-hosting/confluence-atlassian) for the
 full operator flow.
 
-## Slack
+### Slack
 
 Self-hosted Slack uses one Slack app that your deployment owns. Organizations
 authorize that app. They do not create per-tenant Slack apps or Event
@@ -365,7 +369,7 @@ https://<public-origin>/api/v1/webhook/slack
 See [Slack](/docs/self-hosting/slack) for scopes, `app_mention` Events, and
 intent-based thread capture.
 
-## Linear
+### Linear
 
 ctxpipe can store the Linear OAuth application and the webhook signing secret
 on the connection (Register in the product UI). `LINEAR_*` is an optional
@@ -380,7 +384,7 @@ deployment-wide fallback.
 See [Linear](/docs/self-hosting/linear) for application registration, webhook
 subscriptions, preview limitations, and troubleshooting.
 
-## Notion
+### Notion
 
 Notion uses one public integration and one webhook subscription. Your
 deployment owns both.
@@ -395,7 +399,7 @@ Put the OAuth credentials on every service that refreshes tokens or does
 connector work. Then register the single deployment webhook.
 See [Notion](/docs/self-hosting/notion) for provisioning and verification.
 
-## PagerDuty
+### PagerDuty
 
 PagerDuty can use an OAuth application that your deployment owns. After a user
 authorizes an account, ctxpipe creates the signed webhook subscription. These

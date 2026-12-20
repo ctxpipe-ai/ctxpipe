@@ -3,14 +3,6 @@ title: Local memory
 description: How ctxpipe helps coding agents remember what your team teaches them, keep it in Git, and share it through your knowledge graph.
 ---
 
-<Callout type="info" title="This page changes often">
-  Local memory builds on features of coding agents (Cursor, Claude Code, Codex,
-  OpenCode, VS Code) that change from month to month, and on ideas about agent
-  memory that are still settling. Expect this page and `ctxpipe memory init` to
-  change frequently. By default, the hooks run the newest CLI release. Run
-  `npx ctxpipe memory init` again to get the latest rules and skills.
-</Callout>
-
 ## What it is
 
 Local memory is a folder of Markdown files, `.ai/memory/`, that lives in your
@@ -20,6 +12,43 @@ engineer.
 
 It is plain files in Git. There is no database and no background service, and
 nothing leaves your machine until you commit and push.
+
+## Install
+
+Run the wizard in the repository where your team works.
+
+```bash
+npx ctxpipe memory init
+```
+
+Check the new `.ai/memory/` folder. Review the files before you commit.
+Run `npx ctxpipe memory doctor` to [check the installation](#checking-and-upgrading).
+
+<Callout type="info" title="Agent support changes">
+  By default, the hooks run the newest CLI release. Run `npx ctxpipe memory init`
+  again to update the rules and skills.
+</Callout>
+
+### Scripted setup
+
+```bash
+npx ctxpipe memory init --agents cursor,claude --scope repo --non-interactive
+```
+
+Or with the main setup wizard, which also configures the ctxpipe MCP:
+
+```bash
+npx ctxpipe init --org acme --agents cursor,claude --scope repo --memory --non-interactive
+```
+
+`--agents` takes any of `cursor`, `claude`, `codex`, `opencode`, `vscode`,
+`gemini`, `cline`, and `antigravity`. The wizard selects each agent that it
+finds: its command on the `PATH`, or for Cline and GitHub Copilot Chat, its
+extension in VS Code, VS Code Insiders, Cursor, Windsurf or VSCodium (Copilot
+Chat only in VS Code). It finds Antigravity also by its VS Code extension, or
+by the data folder of its app, CLI or IDE in `~/.gemini/`.
+`--scope` is `repo`, `user`, or `both`. Without prompts, the default is `repo`.
+The interactive wizard asks.
 
 ## Why it exists
 
@@ -234,27 +263,6 @@ each choice of agents.
   under either ID, stays. The wizard asks first. To skip the step, use
   `--keep-claude-instruction-files`. The memory instructions do not depend on
   this setting, because Claude Code always reads `.claude/rules/ai-memory.md`.
-
-## Install
-
-```bash
-npx ctxpipe memory init --agents cursor,claude --scope repo --non-interactive
-```
-
-Or with the main setup wizard, which also configures the ctxpipe MCP:
-
-```bash
-npx ctxpipe init --org acme --agents cursor,claude --scope repo --memory --non-interactive
-```
-
-`--agents` takes any of `cursor`, `claude`, `codex`, `opencode`, `vscode`,
-`gemini`, `cline`, and `antigravity`. The wizard selects each agent that it
-finds: its command on the `PATH`, or for Cline and GitHub Copilot Chat, its
-extension in VS Code, VS Code Insiders, Cursor, Windsurf or VSCodium (Copilot
-Chat only in VS Code). It finds Antigravity also by its VS Code extension, or
-by the data folder of its app, CLI or IDE in `~/.gemini/`.
-`--scope` is `repo`, `user`, or `both`. Without prompts, the default is `repo`.
-The interactive wizard asks.
 
 ## What's in the folder
 

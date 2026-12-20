@@ -1,49 +1,93 @@
 "use client"
 
 import { buttonVariants } from "fumadocs-ui/components/ui/button"
-import { useCopyButton } from "fumadocs-ui/utils/use-copy-button"
 import { useState } from "react"
 
 import { DocsIcon } from "./docs-icon"
 
-const cache = new Map<string, string>()
+async function readMarkdown(url: string, section: string) {
+  const response = await fetch(url)
+  if (
+    !response.ok ||
+    !response.headers.get("content-type")?.startsWith("text/markdown")
+  ) {
+    throw new Error("Markdown unavailable")
+  }
+  const text = await response.text()
+  if (!text.startsWith("# ")) throw new Error("Missing page title")
+  if (!section) return text
+  const start = text.indexOf("\n## " + section + "\n")
+  if (start < 0) throw new Error("Missing section")
+  const end = text.indexOf("\n## ", start + 1)
+  return text.slice(start + 1, end < 0 ? undefined : end)
+}
 
-/** Copy the Markdown copy of the page, for a person to paste into an agent. */
-export function DocsCopyMarkdown({ markdownUrl }: { markdownUrl: string }) {
-  const [isLoading, setLoading] = useState(false)
-  const [checked, onClick] = useCopyButton(async () => {
-    const cached = cache.get(markdownUrl)
-    if (cached) return navigator.clipboard.writeText(cached)
+export function DocsCopyMarkdown({
+  markdownUrl,
+  section = "",
+}: {
+  markdownUrl: string
+  section?: string
+}) {
+  const [status, setStatus] = useState("")
+  const busy = status === "Copying…"
 
-    setLoading(true)
+  async function copy(link: boolean) {
+    setStatus("Copying…")
     try {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/plain": fetch(markdownUrl).then(async (res) => {
-            const content = await res.text()
-            cache.set(markdownUrl, content)
-            return content
+      if (link) {
+        await navigator.clipboard.writeText(window.location.href)
+      } else if (typeof ClipboardItem !== "undefined") {
+        // Start the write during the user gesture, including on Safari.
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/plain": readMarkdown(markdownUrl, section).then(
+              (text) => new Blob([text], { type: "text/plain" }),
+            ),
           }),
-        }),
-      ])
-    } finally {
-      setLoading(false)
+        ])
+      } else {
+        await navigator.clipboard.writeText(
+          await readMarkdown(markdownUrl, section),
+        )
+      }
+      setStatus(link ? "Link copied" : "Copied")
+    } catch {
+      setStatus("Copy failed. Try again.")
     }
-  })
+  }
 
+  const style = buttonVariants({
+    color: "secondary",
+    size: "sm",
+    className: "gap-2 text-fd-muted-foreground",
+  })
   return (
-    <button
-      type="button"
-      disabled={isLoading}
-      className={buttonVariants({
-        color: "secondary",
-        size: "sm",
-        className: "gap-2 [&_svg]:size-3.5 [&_svg]:text-fd-muted-foreground",
-      })}
-      onClick={onClick}
-    >
-      <DocsIcon name={checked ? "check" : "copy"} />
-      Copy Markdown
-    </button>
+    <div className="docs-actions flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        title={section ? "Copy section" : undefined}
+        aria-label={section ? "Copy section" : undefined}
+        className={style}
+        disabled={busy}
+        onClick={() => copy(false)}
+      >
+        <DocsIcon name="copy" />
+        <span>Copy {section ? "section" : "Markdown"}</span>
+      </button>
+      {!section && (
+        <button
+          className={style}
+          disabled={busy}
+          type="button"
+          onClick={() => copy(true)}
+        >
+          Copy link
+        </button>
+      )}
+      <span role="status" className="text-xs text-fd-muted-foreground">
+        {status}
+      </span>
+    </div>
   )
 }

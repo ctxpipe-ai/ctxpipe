@@ -3,6 +3,10 @@ title: Upgrading from 3.2.0
 description: Each manual step to upgrade a self-hosted install from @ctxpipe/aws-cdk 3.2.0, or a Docker Compose checkout of 3.2.0, to 4.0.0.
 ---
 
+Start here only if your current version is 3.2.0. Complete the
+[backup checks](#before-you-upgrade) before you change the stack.
+For other releases, use [Upgrades](/docs/self-hosting/upgrades).
+
 Version 4.0.0 is the release that follows 3.2.0 on npm. It adds Workspaces,
 the knowledge plane on ClickHouse, the chat sandbox host, and the MCP read
 tools. It removes the old graph database: Neptune on AWS CDK and FalkorDB on
@@ -107,7 +111,7 @@ passes.
    Version 3.2.0 did not ask for it. In the SES sandbox, SES sends only to
    the addresses of your email domain and to verified SES identities. Each
    other user gets no mail, and cannot sign in. See
-   [Email and the SES sandbox](/docs/self-hosting/deployment/aws#email-and-the-ses-sandbox).
+   [Email and the SES sandbox](/docs/self-hosting/deployment/aws-network#email-and-the-ses-sandbox).
 7. **AWS CDK: read the Aurora version.**
 
    ```bash

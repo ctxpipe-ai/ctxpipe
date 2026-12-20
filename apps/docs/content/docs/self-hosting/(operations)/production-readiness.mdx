@@ -7,6 +7,31 @@ Use this checklist before you make a self-hosted deployment available to a team.
 A production deployment must define the network boundary, persistence,
 secrets, and rollback process.
 
+## Preflight checklist
+
+Check the [public origin](#public-origin), [callback URLs](#callback-urls),
+[persistent storage](#persistence) and [connectors](#connector-readiness).
+Use the [health checks](/docs/self-hosting/operations#health-checks) to verify each service.
+
+- `curl https://<public-origin>/.status` returns JSON with `status: "ok"`.
+- Sign-in works using the enabled auth method.
+- A user can create or select an organization.
+- A repository can be added and reaches indexed state.
+- Chat or MCP can answer a question grounded in the repository.
+- A Workspace chat answers in a sandbox, and `SANDBOX_PROVIDER` is not
+  `unsandboxed`. See [Operations](/docs/self-hosting/operations) for the
+  sandbox checks.
+- Backend, worker, and codesearch logs are collected.
+- Postgres backups are configured.
+- A ClickHouse backup is configured, or you accept a full rebuild of the
+  knowledge store (see
+  [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups)).
+- `search_knowledge` returns results for a Workspace, not
+  `workspace_not_ready`.
+- On AWS CDK, SES can send to each user (see
+  [Email and the SES sandbox](/docs/self-hosting/deployment/aws-network#email-and-the-ses-sandbox)).
+- Upgrade and rollback steps are written down for the current deployment shape.
+
 ## Public origin
 
 ctxpipe expects a single public backend origin for browser, REST, auth, and MCP
@@ -182,27 +207,6 @@ Before inviting users:
 - Confirm `codesearch` can clone the expected repositories.
 - Confirm model provider credentials work for chat, embedding, image, and
   decision calls. The worker logs no `knowledge_plane.model_settings` error.
-
-## Preflight checklist
-
-- `curl https://<public-origin>/.status` returns JSON with `status: "ok"`.
-- Sign-in works using the enabled auth method.
-- A user can create or select an organization.
-- A repository can be added and reaches indexed state.
-- Chat or MCP can answer a question grounded in the repository.
-- A Workspace chat answers in a sandbox, and `SANDBOX_PROVIDER` is not
-  `unsandboxed`. See [Operations](/docs/self-hosting/operations) for the
-  sandbox checks.
-- Backend, worker, and codesearch logs are collected.
-- Postgres backups are configured.
-- A ClickHouse backup is configured, or you accept a full rebuild of the
-  knowledge store (see
-  [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups)).
-- `search_knowledge` returns results for a Workspace, not
-  `workspace_not_ready`.
-- On AWS CDK, SES can send to each user (see
-  [Email and the SES sandbox](/docs/self-hosting/deployment/aws#email-and-the-ses-sandbox)).
-- Upgrade and rollback steps are written down for the current deployment shape.
 
 ## Related pages
 

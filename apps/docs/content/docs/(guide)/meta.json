@@ -1,12 +1,12 @@
 {
-  "title": "Docs",
-  "root": true,
+  "title": "Use ctxpipe",
   "pages": [
     "getting-started",
+    "mcp",
     "workspaces",
     "connections",
-    "mcp",
     "managing-organization",
     "resources"
-  ]
+  ],
+  "root": true
 }

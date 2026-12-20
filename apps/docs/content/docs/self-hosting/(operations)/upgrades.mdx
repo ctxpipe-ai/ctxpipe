@@ -3,6 +3,12 @@ title: Upgrades
 description: Upgrade and rollback process for self-hosted ctxpipe deployments.
 ---
 
+For version 3.2.0, follow the [version-specific procedure](/docs/self-hosting/upgrade-from-3-2).
+For other versions, complete the [upgrade checklist](#upgrade-checklist).
+Then select [AWS CDK](#aws-cdk-flow), [Docker Compose](#docker-compose-flow)
+or [your own images](#image-based-flow). Check the [rollback procedure](#rollback)
+before you deploy.
+
 An upgrade is an operational change. Back up state. Run migrations once. Deploy
 compatible services together. Validate product workflows before you invite users
 back in.
@@ -279,7 +285,7 @@ EC2 host. The default instance for `size: "small"` is `t4g.medium`
 us-east-1. That is the bottom of the $28 to $107 range of the three `size`
 profiles. It runs about 6 active sandboxes at once, which is the smallest
 instance that meets the sandbox needs. See
-[the sandbox host](/docs/self-hosting/deployment/aws#chat-sandbox-host) for
+[the sandbox host](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host) for
 the larger sizes.
 
 To turn the host off, set `sandboxHost: { enabled: false }` on `CtxPipe`. The
@@ -338,6 +344,8 @@ it needs, how long the first projection takes, and what goes to the models.
 
 ## AWS CDK flow
 
+After this procedure, [validate the deployment](#validation). If a check fails, review [rollback](#rollback).
+
 To upgrade a self-hosted AWS stack, update `@ctxpipe/aws-cdk` and deploy again. The published package pins the backend, worker, UI, codesearch, and migrate images to the same git SHA. It also applies the Fargate size profiles of that release. `pnpm update` stays in the major version of your `package.json` range: to move to a new major version, name it, for example `pnpm add @ctxpipe/aws-cdk@^4.0.0`.
 
 Before the first deploy of a new version, read the Aurora PostgreSQL minor
@@ -382,7 +390,7 @@ prop turns it off. At `size: "small"` it is a `t4g.large` with a 50 GB volume,
 for about **$55 a month** in us-east-1. The deploy waits until ClickHouse
 answers. Then the migrate task makes its tables and its two users, before the
 services roll. See
-[the knowledge store](/docs/self-hosting/deployment/aws#knowledge-store) for
+[the knowledge store](/docs/self-hosting/deployment/aws-operations#knowledge-store) for
 the larger sizes and for recovery.
 
 ### Upgrade to 4.0.0
@@ -416,6 +424,8 @@ Do these steps before you deploy:
 
 ## Docker Compose flow
 
+After this procedure, [validate the deployment](#validation). If a check fails, review [rollback](#rollback).
+
 For source-based Compose deployments, keep your `docker-compose.override.yml`
 (named volumes, extra environment variables, port bindings) in place.
 Check out the target release:
@@ -431,7 +441,7 @@ host before you upgrade: see
 [Host kernel](/docs/self-hosting/deployment/docker#host-kernel). On an older
 kernel, `codesearch` does not start. The AWS CDK self-host needs no action:
 see
-[Upgrade an existing stack](/docs/self-hosting/deployment/aws#7-upgrade-an-existing-stack).
+[Upgrade an existing stack](/docs/self-hosting/deployment/aws-operations#7-upgrade-an-existing-stack).
 
 If the Postgres data of your deployment is on an anonymous volume, copy it to
 `postgres_data` now, before you start the stack: see
@@ -467,6 +477,8 @@ docker compose logs backend worker codesearch
 ```
 
 ## Image-based flow
+
+After this procedure, [validate the deployment](#validation). If a check fails, review [rollback](#rollback).
 
 For platforms that run prebuilt images:
 
