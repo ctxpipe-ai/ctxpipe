@@ -43,6 +43,17 @@ function observe(repo: string, sessionId: string, prompt: string): boolean {
   }).wrote
 }
 
+/** The `judge-route` detail of `memory doctor`. */
+function judgeRoute(repo: string): string {
+  const doctor = JSON.parse(
+    spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).stdout,
+  ) as { checks: Array<{ name: string; detail: string }> }
+  return doctor.checks.find((c) => c.name === "judge-route")?.detail ?? ""
+}
+
 /** Make each run file of the repository older than 30 days. */
 function age(repo: string) {
   const dir = privateInbox(repo)
@@ -120,6 +131,17 @@ describe("memory/capture repeated runs", () => {
     expect(observe(repo, "run-4", run(4))).toBe(false)
   })
 
+  it("names only the skipped runs of the last 30 days in memory doctor", () => {
+    const repo = setup()
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(Date.now() - 31 * 24 * 60 * 60_000)
+    for (const n of [1, 2, 3]) observe(repo, `run-${n}`, run(n))
+    vi.useRealTimers()
+    // Run 3 was skipped, and it still runs, but it started 31 days ago.
+    observe(repo, "run-3", run(5))
+    expect(judgeRoute(repo)).not.toContain("repeated run")
+  })
+
   it("keeps only hashes, in 0600 files of a 0700 folder", () => {
     const repo = setup()
     for (const n of [1, 2, 3]) observe(repo, `run-${n}`, run(n))
@@ -142,15 +164,7 @@ describe("memory/capture repeated runs", () => {
   it("names the count of skipped repeated runs in the judge-route check of memory doctor", () => {
     const repo = setup()
     for (const n of [1, 2, 3, 4, 5]) observe(repo, `run-${n}`, run(n))
-    const doctor = JSON.parse(
-      spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
-        cwd: repo,
-        encoding: "utf8",
-      }).stdout,
-    ) as { checks: Array<{ name: string; detail: string }> }
-    expect(
-      doctor.checks.find((c) => c.name === "judge-route")?.detail,
-    ).toContain(
+    expect(judgeRoute(repo)).toContain(
       "capture skipped 3 repeated run(s) of a scheduled agent in the last 30 days",
     )
   })

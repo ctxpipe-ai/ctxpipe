@@ -30,12 +30,22 @@ function runFiles(dir: string) {
   })
 }
 
+/** True when the session of a run file started in the last 30 days. */
+function recent(dir: string, name: string): boolean {
+  try {
+    const start = Number(readFileSync(join(dir, name), "utf8"))
+    return start > Date.now() - INBOX_DAYS_MS
+  } catch {
+    return false
+  }
+}
+
 /**
  * Record a prompt of a session, and return true when capture skips it as a
  * repeated run of a scheduled agent: at least 2 other sessions that started
- * in the last 30 days started with the same normalized prompt. A later prompt of a skipped session
- * is skipped when it repeats the first prompt of that session or of 2 other
- * sessions; new text still goes to capture.
+ * in the last 30 days started with the same normalized prompt. A later
+ * prompt of a skipped session is skipped when it repeats the first prompt of
+ * that session or of 2 other sessions; new text still goes to capture.
  */
 export function recordRun(
   cwd: string,
@@ -56,16 +66,9 @@ export function recordRun(
   const files = runFiles(dir)
   const own = files.find((f) => f.session === session)
   const now = Date.now()
-  const earlier = files.filter((f) => {
-    if (f.prompt !== key || f.session === session) return false
-    try {
-      return (
-        Number(readFileSync(join(dir, f.name), "utf8")) > now - INBOX_DAYS_MS
-      )
-    } catch {
-      return false
-    }
-  }).length
+  const earlier = files.filter(
+    (f) => f.prompt === key && f.session !== session && recent(dir, f.name),
+  ).length
   if (own) {
     try {
       // The sweep keeps the file of a session that still runs.
@@ -89,7 +92,11 @@ export function recordRun(
   return repeat
 }
 
-/** The count of the sessions that capture skipped as repeated runs, for `memory doctor`. */
+/**
+ * The count of the sessions of the last 30 days that capture skipped as
+ * repeated runs, for `memory doctor`.
+ */
 export function skippedRuns(cwd: string): number {
-  return runFiles(privateInbox(cwd)).filter((f) => f.repeat).length
+  const dir = privateInbox(cwd)
+  return runFiles(dir).filter((f) => f.repeat && recent(dir, f.name)).length
 }
