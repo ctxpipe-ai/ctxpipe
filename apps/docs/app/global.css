@@ -18,61 +18,141 @@
   --fd-nav-height: 4.5rem;
 }
 
-/* Lock header box to the same height Fumadocs uses for layout math */
+/* Keep the top bar aligned with the sidebar and the page outline. */
 #nd-subnav {
-  box-sizing: border-box;
-  min-height: var(--fd-nav-height);
-  /* Solid bar reads cleaner against the sidebar card than translucent blur */
-  background-color: var(--color-fd-background);
+  height: var(--fd-nav-height);
+  background: var(--color-fd-background);
+  padding-inline: clamp(0.75rem, 2vw, 1.75rem);
 }
-
-/*
- * ctx_.svg is 195×112 intrinsic; without explicit size it renders huge as <img>.
- * Match apps/ui SideNavLogo (h-5 ≈ 1.25rem).
- */
-#nd-subnav .docs-brand-mark {
+.docs-brand-mark {
   display: block;
   height: 1.25rem;
   width: auto;
-  max-height: 1.25rem;
-  max-width: 5.75rem;
-  object-fit: contain;
 }
-
-/*
- * Square controls - ctxpipe marketing / app use sharp corners, not Fumadocs pills.
- * Scoped to docs chrome only; page content (cards, callouts) unchanged.
- */
-#nd-subnav :is(button, a[href]),
-#nd-subnav kbd {
-  border-radius: 0;
-}
-
-/* Search control: fumadocs defaults to inline-flex (content-sized); stretch full row of wrapper */
-button[data-search-full],
-#nd-subnav [data-search-full] {
+.docs-home {
   display: flex;
-  box-sizing: border-box;
-  width: 100%;
-  border-radius: 0 !important;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.875rem;
+  color: var(--color-fd-secondary-foreground);
 }
-
-button[data-search-full] *,
-#nd-subnav [data-search-full] * {
-  border-radius: 0 !important;
+.docs-home::before {
+  content: "";
+  width: 1px;
+  height: 1rem;
+  margin-left: 0.15rem;
+  transform: skewX(-16deg);
+  background: #3f3f46;
 }
-
-/*
- * Top-right CTA buttons.
- * Base colors are set via inline `style` - cascade-proof. Only hover
- * deltas live here (inline styles can't express pseudo-states).
- */
-#nd-subnav .docs-cta-app:hover {
-  background-color: #e4e4e7 !important;
+.docs-menu,
+.docs-collapse,
+.docs-product-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  color: #a1a1aa;
+  transition: color 150ms;
 }
-
-#nd-subnav .docs-cta-demo:hover {
-  background-color: #27272a !important;
+.docs-menu,
+.docs-product-links.in-drawer {
+  display: none;
+}
+.docs-collapse svg,
+.docs-menu svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+#nd-subnav [data-search-full] {
+  width: min(17rem, 100%);
+  min-width: 0;
+  height: 2.25rem;
+  padding-inline: 0.75rem 0.5rem;
+  border-radius: 0;
+  border-color: #29292e;
+  background: #111113;
+  font-size: 0.8125rem;
+  color: #a1a1aa;
+}
+#nd-subnav [data-search-full]:hover {
+  color: var(--color-fd-foreground);
+  border-color: #3f3f46;
+}
+#nd-subnav [data-search-full] > div {
+  padding-inline: 0.35rem;
+  gap: 0.2rem;
+  border: 1px solid #303035;
+}
+#nd-subnav kbd {
+  background: none;
+  border: none;
+  padding: 0;
+  font: 0.6875rem/1.125rem var(--font-mono);
+}
+.docs-product-links {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.docs-product-links svg {
+  width: 1rem;
+  height: 1rem;
+}
+.docs-product-links .docs-cta-demo {
+  gap: 0.4rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-fd-foreground);
+  white-space: nowrap;
+}
+.docs-cta-demo::before {
+  content: "";
+  height: 1rem;
+  margin-inline: 0.5rem 0.75rem;
+  border-left: 1px solid #303035;
+}
+.docs-cta-demo svg {
+  color: var(--color-fd-primary);
+  transform: rotate(-45deg);
+}
+#nd-subnav button,
+:is(#nd-sidebar, #nd-sidebar-mobile) button {
+  cursor: pointer;
+}
+#nd-subnav :is(a, .docs-menu, .docs-collapse):hover,
+.docs-product-links a:hover {
+  color: var(--color-fd-primary);
+}
+#nd-subnav :is(button, a):focus-visible,
+.docs-product-links a:focus-visible {
+  outline: 2px solid var(--color-fd-primary);
+  outline-offset: 2px;
+}
+@media (width < 768px) {
+  .docs-collapse,
+  .docs-product-links,
+  .docs-home {
+    display: none;
+  }
+  .docs-menu,
+  .docs-product-links.in-drawer {
+    display: flex;
+  }
+  .docs-menu,
+  #nd-subnav [data-search-full],
+  .docs-product-links a {
+    min-height: 2.75rem;
+  }
+  .docs-product-links a,
+  .docs-menu {
+    min-width: 2.75rem;
+  }
+}
+@media (pointer: coarse), (max-width: 767px) {
+  #nd-subnav [data-search-full] > div {
+    display: none;
+  }
 }
 
 #nd-sidebar :is(button, a[href]),
@@ -1330,16 +1410,11 @@ pre {
   padding-bottom: 1.25rem;
 }
 
-/* Sidebar panel should blend into page background (no light gray card block). */
-#nd-sidebar {
-  background-color: transparent !important;
+/* Keep the hover area, but skip the hidden links when tabbing. */
+#nd-sidebar[data-collapsed="true"].opacity-0 > * {
+  visibility: hidden;
 }
 
-/*
- * Left contents list density:
- * 1) tighten all sidebar links (guaranteed match across fumadocs wrappers)
- * 2) restore room for mode-switch rows (Docs / Self hosting)
- */
 #nd-sidebar [data-radix-scroll-area-viewport] a[href],
 #nd-sidebar-mobile [data-radix-scroll-area-viewport] a[href] {
   padding-top: 0.4rem !important;
@@ -1352,38 +1427,18 @@ pre {
   padding-bottom: 0.55rem !important;
 }
 
-/* Section headings (folder rows with chevrons) should read as true section labels */
-#nd-sidebar :is(a[href], button):has([data-icon]),
-#nd-sidebar-mobile :is(a[href], button):has([data-icon]) {
-  color: var(--color-fd-foreground) !important;
+/* Fumadocs owns the disclosure state and rotates the folder chevrons. */
+:is(#nd-sidebar, #nd-sidebar-mobile) :is(button, a):has([data-icon]) {
+  min-height: 2.5rem;
+  color: var(--color-fd-foreground);
   font-weight: 500;
-}
 
-#nd-sidebar :is(a[href], button)[data-active="true"]:has([data-icon]),
-#nd-sidebar-mobile :is(a[href], button)[data-active="true"]:has([data-icon]) {
-  color: var(--color-fd-primary) !important;
-}
-
-/*
- * Remove accordion behavior: keep section folders permanently open.
- * - Button-based folder headings (no index page): disable trigger interaction.
- * - Link-based folder headings (with index page): prevent closing when already active.
- * - Chevron icons are non-interactive.
- */
-#nd-sidebar button:has([data-icon]),
-#nd-sidebar-mobile button:has([data-icon]) {
-  pointer-events: none;
-}
-
-#nd-sidebar a[href][data-active="true"]:has([data-icon]),
-#nd-sidebar-mobile a[href][data-active="true"]:has([data-icon]) {
-  pointer-events: none;
-}
-
-/* Hide folder chevrons entirely - no accordion affordance */
-#nd-sidebar [data-icon],
-#nd-sidebar-mobile [data-icon] {
-  display: none;
+  &:is(:hover, :focus-visible, [data-active="true"]) {
+    color: var(--color-fd-primary);
+  }
+  [data-icon] {
+    opacity: 0.65;
+  }
 }
 
 /* ── TOC (“On this page”) - desktop + popover ───────────────────────────── */
@@ -1886,18 +1941,6 @@ html:not(.dark) .changelog-section-body :not(pre) > code {
   }
 }
 
-.docs-search-toggle {
-  width: min(16rem, 100%);
-  min-width: 0;
-}
-.docs-product-links {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-}
-.docs-product-links.in-drawer {
-  display: none;
-}
 #nd-page .docs-tools {
   margin: -0.7rem 0 0.9rem;
 }
@@ -1948,23 +1991,9 @@ html:not(.dark) .changelog-section-body :not(pre) > code {
 .docs-variables a {
   overflow-wrap: anywhere;
 }
-@media (max-width: 767px) {
-  .docs-product-links {
-    display: none;
-  }
-  .docs-product-links.in-drawer {
-    display: flex;
-  }
-}
-
 @media (max-width: 1279px) {
   #nd-page .prose :is(h2, h3, h4) {
     scroll-margin-top: calc(var(--fd-nav-height) + 3.5rem);
-  }
-}
-@media (pointer: coarse), (max-width: 767px) {
-  #nd-subnav kbd {
-    display: none;
   }
 }
 @media (pointer: coarse) {
@@ -1983,6 +2012,7 @@ article .prose details {
 article .prose code:target {
   outline: 2px solid var(--color-fd-primary);
 }
+#nd-sidebar,
 #nd-sidebar-mobile,
 #nd-tocnav [data-toc-popover] {
   background: var(--color-fd-background);
@@ -2043,9 +2073,6 @@ article .prose code:target {
 @media (max-width: 767px) {
   :root {
     --fd-nav-height: 4rem;
-  }
-  #nd-subnav button {
-    min-height: 40px;
   }
   #nd-page .docs-card-grid {
     grid-template-columns: minmax(0, 1fr);

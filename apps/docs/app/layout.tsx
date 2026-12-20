@@ -58,6 +58,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
         />
         <RootProvider
+          i18n={{ locale: "en", translations: { search: "Search docs" } }}
           search={{ SearchDialog: DocsSearch }}
           theme={{ enabled: false }}
         >
