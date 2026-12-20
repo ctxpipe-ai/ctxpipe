@@ -44,6 +44,7 @@
   transform: skewX(-16deg);
   background: var(--docs-nav-border);
 }
+/* The header needs 2.75rem touch targets on phones. */
 .docs-menu,
 .docs-collapse,
 .docs-product-links a {
@@ -135,7 +136,8 @@
   outline: 2px solid var(--color-fd-ring);
   outline-offset: 1px;
 }
-@media (max-width: 767px) {
+/* Match the Fumadocs drawer at fractional viewport widths too. */
+@media (width < 768px) {
   .docs-collapse,
   #nd-subnav .docs-product-links,
   .docs-home {
@@ -1459,12 +1461,12 @@ pre {
 }
 
 /* Fumadocs owns the disclosure state and rotates the folder chevrons. */
-:is(#nd-sidebar, #nd-sidebar-mobile) :is(button, a):has([data-icon]) {
+:is(#nd-sidebar, #nd-sidebar-mobile) button:has([data-icon]) {
   min-height: 2.5rem;
   color: var(--color-fd-foreground);
   font-weight: 500;
 
-  &:is(:hover, :focus-visible, [data-active="true"]) {
+  &:is(:hover, :focus-visible) {
     color: var(--color-fd-primary);
   }
   [data-icon] {

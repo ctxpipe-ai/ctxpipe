@@ -2,21 +2,14 @@
 
 import { usePathname } from "fumadocs-core/framework"
 import type * as PageTree from "fumadocs-core/page-tree"
-import {
-  SidebarFolder,
-  SidebarFolderContent,
-  SidebarFolderLink,
-  SidebarFolderTrigger,
-  type SidebarComponents,
-} from "fumadocs-ui/components/layout/sidebar"
-import { useTreePath } from "fumadocs-ui/contexts/tree"
 import { DocsLayout } from "fumadocs-ui/layouts/docs"
 import Link from "next/link"
-import type { ComponentProps, ReactNode } from "react"
+import type { ReactNode } from "react"
 
 import { isSelfHostingPath } from "@/lib/docs-mode"
 
 import { DocsCustomNav, ProductLinks } from "./docs-custom-nav"
+import { DocsFolder } from "./docs-folder"
 import { DocsNavigationKeys } from "./docs-navigation"
 import { DocsSidebarModeLinks } from "./docs-sidebar-mode-links"
 
@@ -26,38 +19,6 @@ type DocsModeLayoutProps = {
   selfHostingTree: PageTree.Root
   /** The sidebar links the changelog only when it has an entry. */
   showChangelog: boolean
-}
-
-function DocsFolder({
-  item,
-  level,
-  children,
-}: ComponentProps<SidebarComponents["Folder"]>) {
-  const pathname = usePathname()
-  const active = useTreePath().includes(item)
-  const label = (
-    <>
-      {item.icon}
-      {item.name}
-    </>
-  )
-  return (
-    // Fumadocs keeps a manually folded group closed while defaultOpen stays
-    // true. Reopen the current page's ancestors when following article links.
-    <SidebarFolder
-      key={active ? pathname : undefined}
-      defaultOpen={level === 1 || active}
-    >
-      {item.index ? (
-        <SidebarFolderLink href={item.index.url} external={item.index.external}>
-          {label}
-        </SidebarFolderLink>
-      ) : (
-        <SidebarFolderTrigger>{label}</SidebarFolderTrigger>
-      )}
-      <SidebarFolderContent>{children}</SidebarFolderContent>
-    </SidebarFolder>
-  )
 }
 
 export function DocsModeLayout({
