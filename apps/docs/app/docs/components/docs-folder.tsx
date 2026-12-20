@@ -1,6 +1,5 @@
 "use client"
 
-import { usePathname } from "fumadocs-core/framework"
 import {
   SidebarFolder,
   SidebarFolderContent,
@@ -15,18 +14,15 @@ export function DocsFolder({
   level,
   children,
 }: ComponentProps<SidebarComponents["Folder"]>) {
-  const pathname = usePathname()
   const active = useTreePath().includes(item)
-  const [lastPage, setLastPage] = useState<string>()
+  const [initiallyOpen, setInitiallyOpen] = useState(level === 1)
 
-  // Fumadocs opens a folder when defaultOpen changes to true. After each
-  // visit, reset the flag so the next link can open only its own ancestors.
-  const initiallyOpen = level === 1 && lastPage === undefined
-  const entered = active && pathname !== lastPage
-  useEffect(() => setLastPage(pathname), [pathname])
+  // Fumadocs opens a folder when defaultOpen changes to true. After the
+  // first render, open it only when a reader enters this branch.
+  useEffect(() => setInitiallyOpen(false), [])
 
   return (
-    <SidebarFolder defaultOpen={initiallyOpen || entered}>
+    <SidebarFolder defaultOpen={initiallyOpen || active}>
       <SidebarFolderTrigger>{item.name}</SidebarFolderTrigger>
       <SidebarFolderContent>{children}</SidebarFolderContent>
     </SidebarFolder>

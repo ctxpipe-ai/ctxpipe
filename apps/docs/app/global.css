@@ -44,7 +44,6 @@
   transform: skewX(-16deg);
   background: var(--docs-nav-border);
 }
-/* The header needs 2.75rem touch targets on phones. */
 .docs-menu,
 .docs-collapse,
 .docs-product-links a {
@@ -161,6 +160,7 @@
   .docs-menu {
     display: flex;
   }
+  /* Keep the touch targets at least 2.75rem tall on phones. */
   .docs-menu,
   #nd-subnav [data-search-full],
   .docs-product-links a {
@@ -1439,6 +1439,7 @@ pre {
  */
 #nd-sidebar [data-radix-scroll-area-viewport],
 #nd-sidebar-mobile [data-radix-scroll-area-viewport] {
+  scroll-padding-block: 1rem;
   padding-top: 0;
   padding-bottom: 1.25rem;
 }

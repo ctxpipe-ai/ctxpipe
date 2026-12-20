@@ -40,6 +40,31 @@ export function DocsNavigationKeys() {
   const pathname = usePathname()
   const { open, setOpen } = useSidebar()
   useEffect(() => {
+    // The folder can take several frames to expand. Wait for its final
+    // height so the scroll area can show the whole link on short screens.
+    let cancelled = false
+    const frame = requestAnimationFrame(() => {
+      const sidebar = document.getElementById(
+        open ? "nd-sidebar-mobile" : "nd-sidebar",
+      )
+      if (!sidebar) return
+      const animations = sidebar.getAnimations({ subtree: true })
+      void Promise.allSettled(
+        animations.map((animation) => animation.finished),
+      ).then(() => {
+        if (cancelled) return
+        sidebar
+          .querySelector('a[data-active="true"]:not(.docs-mode-links a)')
+          ?.scrollIntoView({ block: "nearest" })
+      })
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frame)
+    }
+  }, [open, pathname])
+
+  useEffect(() => {
     function reveal(hash: string) {
       const id = hash.slice(1)
       if (!id) return

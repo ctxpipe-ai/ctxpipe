@@ -74,39 +74,23 @@ export function DocsCustomNav() {
 export function ProductLinks() {
   return (
     <div className="docs-product-links">
-      <a
-        href="https://github.com/ctxpipe-ai/ctxpipe"
-        target="_blank"
-        rel="noreferrer noopener"
-      >
+      <Link href="https://github.com/ctxpipe-ai/ctxpipe">
         <GitHubMark />
         Star on GitHub
-      </a>
-      <a
-        href="https://x.com/ctxpipe"
-        target="_blank"
-        rel="noreferrer noopener"
-        aria-label="ctxpipe on X"
-      >
+      </Link>
+      <Link href="https://x.com/ctxpipe" aria-label="ctxpipe on X">
         <XMark />
-      </a>
-      <a
-        href="https://cal.com/ctxpipe/30min"
-        target="_blank"
-        rel="noreferrer noopener"
-        className="docs-cta-demo"
-      >
+      </Link>
+      <Link href="https://cal.com/ctxpipe/30min" className="docs-cta-demo">
         Book a demo
-      </a>
-      <a
+      </Link>
+      <Link
         href="https://www.ctxpipe.ai/early-access"
-        target="_blank"
-        rel="noreferrer noopener"
         className="docs-cta-access"
       >
         Request hosted access
         <DocsIcon name="arrow" />
-      </a>
+      </Link>
     </div>
   )
 }
