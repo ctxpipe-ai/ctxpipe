@@ -24,13 +24,8 @@ Review the proposed settings. Depending on the CLI version, the wizard can
 offer to turn off the agent's built-in memory. To inspect the changes
 first, use [the setup preview](/docs/local-memory/agents#preview-the-changes).
 
-```bash
-npx ctxpipe memory doctor
-```
-
-Check that the report finds `.ai/memory/`, `index.md` and `events/`.
-Review the new files in Git. If you use Codex, check the
-[hook approval steps](/docs/local-memory/agents#approve-codex-hooks)
+Review the changes in Git. If you use Codex,
+[approve the hooks](/docs/local-memory/agents#approve-codex-hooks)
 in each checkout.
 
 ## Try it in two sessions
@@ -153,6 +148,6 @@ The installed `memory-search` skill describes the full procedure.
 
 ## Checking and upgrading
 
-Run `npx ctxpipe memory status` to check the files. Use
+Run `npx ctxpipe memory doctor`. Check that the report finds `.ai/memory/`, `index.md` and `events/`. Use
 [diagnostics and upgrades](/docs/local-memory/maintenance) if a hook does not
 run or an older setup needs an update.

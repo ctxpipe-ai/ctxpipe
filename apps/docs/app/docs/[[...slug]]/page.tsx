@@ -59,14 +59,19 @@ function docSlugs(slug: string[] | undefined): string[] {
 }
 
 function withSectionCopy(markdownUrl: string, sections: TOCItemType[]) {
+  // Fumadocs builds each outline fragment from the generated heading ID.
+  // Keep the original ID, including for headings with inline code.
+  const numbers = new Map(
+    sections.map((item, index) => [item.url.slice(1), index + 1]),
+  )
   return function SectionHeading(props: ComponentProps<"h2">) {
-    const heading = <defaultMdxComponents.h2 {...props} />
-    const index = sections.findIndex((item) => item.url === `#${props.id}`)
-    if (index < 0) return heading
+    const id = props.id
+    const number = id && numbers.get(id)
+    if (!id || !number) throw new Error(`Missing section ID in ${markdownUrl}`)
     return (
       <div className="docs-section-title">
-        {heading}
-        <DocsCopyMarkdown markdownUrl={markdownUrl} section={index + 1} />
+        <defaultMdxComponents.h2 {...props} />
+        <DocsCopyMarkdown markdownUrl={markdownUrl} section={{ id, number }} />
       </div>
     )
   }

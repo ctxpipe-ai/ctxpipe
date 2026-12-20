@@ -50,7 +50,7 @@ export function DocsCopyMarkdown({
   section,
 }: {
   markdownUrl: string
-  section?: number
+  section?: { id: string; number: number }
 }) {
   const [status, setStatus] = useState<keyof typeof messages>("idle")
   const busy = status === "copying"
@@ -64,14 +64,14 @@ export function DocsCopyMarkdown({
         // Start the write during the user gesture, including on Safari.
         await navigator.clipboard.write([
           new ClipboardItem({
-            "text/plain": readMarkdown(markdownUrl, section).then(
+            "text/plain": readMarkdown(markdownUrl, section?.number).then(
               (text) => new Blob([text], { type: "text/plain" }),
             ),
           }),
         ])
       } else {
         await navigator.clipboard.writeText(
-          await readMarkdown(markdownUrl, section),
+          await readMarkdown(markdownUrl, section?.number),
         )
       }
       setStatus(link ? "linkCopied" : "copied")
@@ -90,13 +90,17 @@ export function DocsCopyMarkdown({
       <button
         type="button"
         title={section ? "Copy section" : undefined}
-        aria-label={section ? "Copy section" : undefined}
+        aria-labelledby={
+          section ? `copy-${section.id} ${section.id}` : undefined
+        }
         className={style}
         disabled={busy}
         onClick={() => copy(false)}
       >
         <DocsIcon name="copy" />
-        <span>Copy {section ? "section" : "Markdown"}</span>
+        <span id={section ? `copy-${section.id}` : undefined}>
+          Copy {section ? "section" : "Markdown"}
+        </span>
       </button>
       {!section && (
         <button
