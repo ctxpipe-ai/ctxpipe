@@ -58,6 +58,22 @@ function docSlugs(slug: string[] | undefined): string[] {
   return Array.isArray(slug) ? slug : []
 }
 
+const outlineLimit = 15
+const sectionCopyThreshold = 10
+
+function withSectionCopy(markdownUrl: string) {
+  return function SectionHeading(props: ComponentProps<"h2">) {
+    const heading = <defaultMdxComponents.h2 {...props} />
+    if (typeof props.children !== "string") return heading
+    return (
+      <div className="docs-section-title">
+        {heading}
+        <DocsCopyMarkdown markdownUrl={markdownUrl} section={props.children} />
+      </div>
+    )
+  }
+}
+
 export default async function Page({ params }: Props) {
   const { slug } = await params
   const normalizedSlug = docSlugs(slug)
@@ -67,28 +83,16 @@ export default async function Page({ params }: Props) {
   if (!page) notFound()
 
   const data = page.data as DocPageData
-  const markdownUrl = page.url + ".mdx"
+  const markdownUrl = `${page.url}.mdx`
   const MDX = data.body
   const toc =
-    data.outline === "sections" || data.toc.length >= 15
+    data.outline === "sections" || data.toc.length >= outlineLimit
       ? data.toc.filter((item) => item.depth === 2)
       : data.toc
   const next = data.next
     ? source.getPage(data.next.split("#")[0].split("/").slice(2))
     : undefined
-  if (data.next && !next) throw new Error("Unknown next page " + data.next)
-
-  function SectionHeading(props: ComponentProps<"h2">) {
-    const heading = <defaultMdxComponents.h2 {...props} />
-    if (data.toc.length < 10 || typeof props.children !== "string")
-      return heading
-    return (
-      <div className="docs-section-title">
-        {heading}
-        <DocsCopyMarkdown markdownUrl={markdownUrl} section={props.children} />
-      </div>
-    )
-  }
+  if (data.next && !next) throw new Error(`Unknown next page ${data.next}`)
 
   return (
     <DocsPage
@@ -102,8 +106,8 @@ export default async function Page({ params }: Props) {
         ),
       }}
       footer={
-        next
-          ? { items: { next: { url: data.next!, name: next.data.title } } }
+        next && data.next
+          ? { items: { next: { url: data.next, name: next.data.title } } }
           : undefined
       }
     >
@@ -112,18 +116,15 @@ export default async function Page({ params }: Props) {
       <div className="docs-tools">
         <DocsCopyMarkdown markdownUrl={markdownUrl} />
       </div>
-      <DocsBody
-        className={
-          page.url === "/docs/self-hosting/configuration"
-            ? "docs-config"
-            : undefined
-        }
-      >
+      <DocsBody>
         <MDX
           components={
             {
               ...defaultMdxComponents,
-              h2: SectionHeading,
+              h2:
+                data.toc.length >= sectionCopyThreshold
+                  ? withSectionCopy(markdownUrl)
+                  : defaultMdxComponents.h2,
               Tabs,
               Tab,
               VariableFinder,

@@ -1331,8 +1331,7 @@ pre {
 }
 
 /* Sidebar panel should blend into page background (no light gray card block). */
-#nd-sidebar,
-#nd-sidebar-mobile {
+#nd-sidebar {
   background-color: transparent !important;
 }
 
@@ -1495,20 +1494,14 @@ pre {
 
 .docs-card-title {
   color: #40e0d0;
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
-  font-weight: 400 !important;
-  line-height: 1.4;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font: 550 1rem/1.4 var(--font-sans);
+  letter-spacing: -0.01em;
 }
-
-.docs-card-description,
-.docs-card-body {
-  color: var(--color-fd-muted-foreground);
-  font-family: var(--font-mono);
-  font-size: 0.75rem !important;
-  line-height: 1.65 !important;
+#nd-page .docs-card-description,
+#nd-page .docs-card-body {
+  color: #b0b0b8;
+  font: 400 0.9rem/1.45 var(--font-sans);
+  margin: 0;
   transition: color 0.3s var(--ease-out-quart);
 }
 
@@ -1923,7 +1916,7 @@ html:not(.dark) .changelog-section-body :not(pre) > code {
   width: 0.95rem;
   height: 0.95rem;
 }
-#nd-page .docs-actions [role="status"]:empty {
+#nd-page .docs-actions output:empty {
   display: none;
 }
 #nd-page .docs-section-title .docs-actions button {
@@ -1933,7 +1926,7 @@ html:not(.dark) .changelog-section-body :not(pre) > code {
 #nd-page .docs-section-title .docs-actions button span {
   display: none;
 }
-#nd-page .docs-section-title .docs-actions [role="status"] {
+#nd-page .docs-section-title .docs-actions output {
   position: absolute;
   right: 0;
   top: 100%;
@@ -1975,10 +1968,12 @@ html:not(.dark) .changelog-section-body :not(pre) > code {
     scroll-margin-top: calc(var(--fd-nav-height) + 3.5rem);
   }
 }
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 767px) {
   #nd-subnav kbd {
     display: none;
   }
+}
+@media (pointer: coarse) {
   #nd-page .docs-actions button {
     min-height: 2.5rem;
   }
@@ -1997,16 +1992,6 @@ article .prose code:target {
 #nd-sidebar-mobile,
 #nd-tocnav [data-toc-popover] {
   background: var(--color-fd-background);
-}
-#nd-page .docs-card-title {
-  font: 550 1rem/1.4 var(--font-sans);
-  text-transform: none;
-  letter-spacing: -0.01em;
-}
-#nd-page .docs-card-description {
-  font: 400 0.9rem/1.45 var(--font-sans) !important;
-  color: #b0b0b8;
-  margin: 0;
 }
 #nd-page
   .docs-card-grid:not(.docs-start)
@@ -2057,7 +2042,7 @@ article .prose code:target {
 }
 @media (hover: hover) {
   .docs-section-title:not(:hover, :focus-within)
-    .docs-actions:has([role="status"]:empty) {
+    .docs-actions:has(output:empty) {
     opacity: 0;
   }
 }
@@ -2065,14 +2050,8 @@ article .prose code:target {
   :root {
     --fd-nav-height: 4rem;
   }
-  #nd-subnav kbd {
-    display: none;
-  }
   #nd-subnav button {
     min-height: 40px;
-  }
-  #nd-sidebar-mobile {
-    background-color: #0e0e10;
   }
   #nd-page .docs-card-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -2112,25 +2091,25 @@ article .prose code:target {
     background: linear-gradient(to left, #303536, transparent 12px) right / 14px
       100% no-repeat;
   }
-  #nd-page .docs-config table,
-  #nd-page .docs-config tbody,
-  #nd-page .docs-config tr,
-  #nd-page .docs-config td {
+  #nd-page .prose:has(.docs-variables) table,
+  #nd-page .prose:has(.docs-variables) tbody,
+  #nd-page .prose:has(.docs-variables) tr,
+  #nd-page .prose:has(.docs-variables) td {
     display: block;
     width: 100%;
   }
-  #nd-page .docs-config thead {
+  #nd-page .prose:has(.docs-variables) thead {
     position: absolute;
     clip-path: inset(50%);
     width: 1px;
     height: 1px;
     overflow: hidden;
   }
-  #nd-page .docs-config td:first-child {
+  #nd-page .prose:has(.docs-variables) td:first-child {
     border-bottom: none;
     padding-bottom: 0.25rem;
   }
-  #nd-page .docs-config td + td {
+  #nd-page .prose:has(.docs-variables) td + td {
     padding-top: 0.25rem;
   }
 }

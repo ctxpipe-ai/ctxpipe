@@ -3,6 +3,7 @@
   "pages": [
     "getting-started",
     "mcp",
+    "local-memory",
     "workspaces",
     "connections",
     "managing-organization",

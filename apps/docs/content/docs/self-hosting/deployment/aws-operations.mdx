@@ -234,42 +234,24 @@ Signals that you should move up a size:
 
 `@ctxpipe/aws-cdk` keeps services in private subnets for every size. You still need NAT, because the backend, worker, and codesearch need outbound access to model providers and to the GitHub, Atlassian, and Linear APIs.
 
-## 7) Upgrade an existing stack
+## Upgrade an existing stack
 
-To upgrade from 3.2.0 to 4.0.0, follow
-[Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2).
+Use the [AWS CDK upgrade procedure](/docs/self-hosting/upgrades#aws-cdk-flow).
+It covers the package, database migrations and service updates. Upgrade the
+package as a unit so that the container images and task sizes stay compatible.
+Check the [Aurora minor version](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md#aurora-postgresql-minor-version)
+before deployment.
 
-A new `@ctxpipe/aws-cdk` version on npm is the release unit. It pins the backend, worker, UI, codesearch, and migrate images to one git SHA. It also includes the Fargate size profiles of that release. After npm publishes the version, run these commands. For a new major version, see the [AWS CDK flow](/docs/self-hosting/upgrades#aws-cdk-flow).
+Check the changes that apply to your starting version.
 
-```bash
-pnpm update @ctxpipe/aws-cdk
-cdk synth
-cdk deploy
-```
-
-Before the first deploy of a new version, check the Aurora minor version. See
-[Aurora PostgreSQL minor version](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md#aurora-postgresql-minor-version).
-
-`cdk deploy` runs Postgres migrations. Then it rolls the ECS services. Do not set image tags in `CtxPipe` props. Do not retag tasks to `:latest` yourself. The migrate task provisions `ctxpipe_app`. Then the stack writes the runtime `DATABASE_URL` secret. CDK operators do not set either URL by hand and do not run `psql`.
-
-This way, the codesearch memory changes (4 / 8 / 12 GiB) and the ingest behavior arrive together. An update of only the container images, or only the task memory, leaves the stack split across releases.
-
-The first upgrade to the release with the checkout sandbox moves the
-codesearch data to a new, empty EFS root directory, and codesearch indexes
-each repository again. The deploy empties the old root directory once. See
-[New codesearch data location](/docs/self-hosting/upgrades#new-codesearch-data-location).
-
-The first upgrade to a version with the [chat sandbox host](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host)
-adds it with no new required props. That deploy only adds resources and
-replaces nothing that holds data. It waits until the host reports ready.
-Then it rolls the backend and the worker.
-
-The first upgrade to a version with the [knowledge store](/docs/self-hosting/deployment/aws-operations#knowledge-store)
-also adds it, and replaces nothing that holds data. A `bedrock` install must
-now set `decisionModel` (see
-[Decision model of the knowledge plane](/docs/self-hosting/deployment/aws#decision-model-of-the-knowledge-plane)).
-The deploy waits until ClickHouse answers. Then the migrate task makes the
-ClickHouse tables and users, and the deploy rolls the services.
+- [From 3.2.0 to 4.0.0](/docs/self-hosting/upgrade-from-3-2) covers the domain,
+  email and knowledge store migration.
+- [New codesearch data location](/docs/self-hosting/upgrades#new-codesearch-data-location)
+  explains when a deployment must index the repositories again.
+- [Chat sandbox host](#chat-sandbox-host) and [knowledge store](#knowledge-store)
+  describe the new resources. For Bedrock, configure a
+  [decision model](/docs/self-hosting/deployment/aws#decision-model-of-the-knowledge-plane)
+  before you upgrade.
 
 The first upgrade to a version with the code indexer sandbox runs the
 codesearch task as root, and gives only the codesearch task role EFS root
@@ -278,36 +260,3 @@ has no fixed POSIX user now. The file system stays. You do not need to do
 anything. From this version, each deploy stops the old codesearch task before
 it starts the new one, so two codesearch tasks never share the volume. Code
 search and indexing are down for a short time at each deploy.
-
-Version 4.0.0 removes the Neptune cluster of earlier versions. CloudFormation
-keeps a final snapshot of it, but ctxpipe does not use that data. ClickHouse
-holds all knowledge content. At the end of the deploy, the migrate task starts
-an index run of the knowledge store for each Workspace. Until the first run of a
-Workspace is complete, knowledge search for that Workspace returns a "not
-ready" error, and the graph in the app shows that it is building.
-
-Version 4.0.0 replaces `customDomain.hostedZoneId` with
-`customDomain.hostedZone`. Change one line of your app:
-
-```ts
-// 3.x
-customDomain: { domainName: "app.example.com", hostedZoneId: "Z0123456789ABCDEF" },
-// 4.0.0
-customDomain: {
-  domainName: "app.example.com",
-  hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
-    hostedZoneId: "Z0123456789ABCDEF",
-    zoneName: "example.com",
-  }),
-},
-```
-
-The upgrade keeps the certificate, the alias records, the SES identity, and
-its DKIM records. It deletes the lookup of the zone name, the SES SMTP IAM user
-and its access key, and the SMTP secret: the backend sends mail through the
-SES API with its task role. The `smtpSecret` property and the
-`SmtpSecretArn` output are gone.
-
-To automate upgrades, let Renovate or Dependabot open a pull request for each
-new `@ctxpipe/aws-cdk` version, and run `cdk synth` and `cdk deploy` from your
-pipeline.

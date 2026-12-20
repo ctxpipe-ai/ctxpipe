@@ -16,7 +16,7 @@ values as production secrets.
   uses Aurora PostgreSQL 16.
 - ClickHouse 26.10 for the knowledge store. Compose and AWS CDK both deploy
   ClickHouse.
-- A model provider: OpenRouter, Azure OpenAI, Amazon Bedrock, or another
+- A model provider: OpenRouter, Amazon Bedrock, or another
   OpenAI-compatible API.
 - A public HTTPS origin for auth callbacks, webhooks, MCP, and Forge.
 - Optional: an SMTP provider for email.
@@ -43,6 +43,7 @@ Set these too for a deployment that people use:
 | `CTXPIPE_PUBLIC_APP_URL` | The public backend URL in the UI image, at build time. Usually the same as `AUTH_BASE_URL`. Compose and AWS CDK read it. |
 | `MODEL_PROVIDER_API_KEY` | The API key of your model provider. Required for each provider except `bedrock`. |
 | `CODESEARCH_URL` | The URL of codesearch. Repository search and indexing need it. The backend and the worker must both reach it. Compose and AWS CDK set it. |
+| `CODESEARCH_DATA_TOKEN` | Required for codesearch to start. [Docker Compose setup](/docs/self-hosting/deployment/docker#start-the-stack) explains how `pnpm start` creates it and how to set it if you start Compose directly. Keep the value for later deployments. |
 | `CODESEARCH_TOKEN_PRIVATE_KEY` | The Ed25519 private key (PKCS8 PEM) of the backend and the worker. They sign their codesearch tokens with it. Make it with `openssl genpkey -algorithm ed25519`. AWS CDK makes it. In a one-line value, write `\n` for each line break. A later release requires it. |
 | `CODESEARCH_TOKEN_PUBLIC_KEYS` | The public key of `CODESEARCH_TOKEN_PRIVATE_KEY` (SPKI PEM), for codesearch only: `openssl pkey -in <private key file> -pubout`. To change the key, give codesearch the old and the new public key, then give the backend and the worker the new private key. codesearch never needs the private key. This release still gives codesearch `AUTH_SECRET` for the older HS256 tokens; a later release removes it. |
 
@@ -79,7 +80,7 @@ behavior.
 
 | Variable | Description |
 |---|---|
-| `MODEL_PROVIDER` | Optional. `openai-like` default, `openrouter`, `azure`, or `bedrock`. |
+| `MODEL_PROVIDER` | Optional. `openai-like` (default), `openrouter` or `bedrock`. [Azure only works with the model proxy](/docs/self-hosting/models#azure-openai). |
 | `MODEL_PROVIDER_API_KEY` | API key for OpenAI-compatible providers. Omit for native Bedrock IAM. |
 | `MODEL_PROVIDER_URL` | Optional for `openai-like` and `openrouter`; required for Azure; not used by native Bedrock. |
 | `MODEL_BEDROCK_AWS_REGION` | Optional explicit region for native Bedrock; otherwise use the AWS runtime region. |

@@ -26,7 +26,7 @@ export function VariableFinder() {
         Find an environment variable
       </label>
       <input
-        className="mt-2 block w-full border border-fd-border p-3 font-mono text-sm"
+        className="font-mono text-sm"
         type="search"
         id="variable"
         placeholder="AUTH_SECRET"
@@ -37,29 +37,27 @@ export function VariableFinder() {
         }}
       />
       {term && (
-        <div className="max-h-64 overflow-auto border border-t-0 border-fd-border">
-          <div role="status" className="p-2 text-sm text-fd-muted-foreground">
+        <div className="border border-t-0 border-fd-border">
+          <output className="block p-2 text-sm text-fd-muted-foreground">
             {status ||
-              (matches.length ? matches.length + " found" : "No matches")}
-          </div>
+              (matches.length ? `${matches.length} found` : "No matches")}
+          </output>
           {matches.map((name) => (
             <div
               key={name}
               className="flex items-center justify-between gap-2 border-t border-fd-border p-2 text-sm"
             >
-              <a
-                className="font-mono text-fd-primary [overflow-wrap:anywhere]"
-                href={"#" + name}
-              >
+              <a className="font-mono text-fd-primary" href={`#${name}`}>
                 {name}
               </a>
               <button
+                type="button"
                 className="p-2"
-                aria-label={"Copy " + name}
+                aria-label={`Copy ${name}`}
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(name)
-                    setStatus("Copied " + name)
+                    setStatus(`Copied ${name}`)
                   } catch {
                     setStatus("Copy failed. Try again.")
                   }

@@ -72,7 +72,7 @@
       ]
     },
     "apps/docs": {
-      "entry": ["app/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}", "test-build.mjs"],
+      "entry": ["app/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}", "build.test.mjs"],
       "project": ["**/*.{ts,tsx,mdx}"]
     },
     "packages/cli": {

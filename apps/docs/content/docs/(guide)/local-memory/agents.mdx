@@ -1,0 +1,136 @@
+---
+title: Agent setup and scope
+description: Preview the files that change. Choose where to install hooks and check which settings apply to your agents.
+---
+
+## Preview the changes
+
+```bash
+npx ctxpipe memory init --agents cursor,claude --scope repo --non-interactive --dry-run
+```
+
+Remove `--dry-run` to apply the plan. Check `npx ctxpipe memory init --help`
+for the options in your version. The client table and settings below describe
+[the current source](https://github.com/ctxpipe-ai/ctxpipe/tree/main/packages/cli).
+CLI 0.5.1 supports a smaller set of clients and options.
+
+## Choose the scope
+
+Use `repo` for hooks that travel with a repository, `user` for settings in
+your home directory, or `both` for both locations. Repository lessons stay
+in `.ai/memory/`. Check [built-in memory](#built-in-memory) before unattended
+setup. Use `--keep-host-memory` if your version supports it and you want to
+retain the agent's own settings.
+
+Use the agent IDs in the table with `--agents`. The wizard checks the
+commands on your `PATH` and installed editor extensions. It also checks
+`~/.gemini/` for Antigravity. Without prompts, the default scope is `repo`.
+
+## What each agent gets
+
+These paths use repository scope. For user scope, look in your home
+directory. Check `npx ctxpipe memory init --help` for the available IDs.
+
+| Agent | Capture and instructions |
+| --- | --- |
+| Cursor (`cursor`) | Hooks in `.cursor/hooks.json`. Rules in `.cursor/rules/ai-memory.mdc`. |
+| Claude Code (`claude`) | Hooks in `.claude/settings.json`. Rules in `.claude/rules/ai-memory.md`. |
+| Codex (`codex`) | Hooks in `.codex/config.toml`. Instructions in `AGENTS.md`. [Approve the hooks](#approve-codex-hooks) in each checkout. |
+| Copilot (`vscode`) | Hooks in `.github/hooks/ctxpipe-memory.json`. Instructions in `.github/copilot-instructions.md` and `.github/instructions/ctxpipe-memory.instructions.md`. |
+| OpenCode (`opencode`) | Plugin in `.opencode/plugins/ctxpipe-memory.js` for OpenCode 1.x and 2.x. Instructions in `.opencode/memory-capture.md`, `AGENTS.md` and `opencode.json`. |
+| Gemini CLI (`gemini`) | Hooks in `.gemini/settings.json`. Instructions in `GEMINI.md`. |
+| Antigravity (`antigravity`) | Hooks in `.agents/hooks.json`. Instructions in `AGENTS.md`. |
+| Cline (`cline`) | Hook programs in `.clinerules/hooks/` on macOS and Linux. Instructions in `.clinerules/ctxpipe-memory.md`. Trust the workspace and turn on **Enable Hooks**. |
+
+The installer also writes the Cursor rule and skills in the repository.
+If an agent already has a custom hook that calls the CLI, setup keeps it.
+
+<details>
+<summary>How agents share the instructions and skills</summary>
+
+Client instructions point to `.agents/rules/ai-memory.md`. At user scope,
+Claude Code loads `~/.agents/rules/ai-memory.md` through an import. In
+`AGENTS.md`, setup replaces only the `## Local memory (ctxpipe)` heading and
+the next paragraph. Leave a blank line before your own text.
+
+Codex reads `.agents/skills/`. On macOS and Linux, the installer links
+`.claude/skills` and `.cursor/skills` to that folder if they are absent or
+contain only older memory skills. A folder with other skills keeps its own
+copy of the memory skills. On Windows, each folder gets a copy.
+
+</details>
+
+### Pin the CLI version
+
+By default, hooks and skills run `npx -y ctxpipe`. To use a specific version,
+write a script in the repository that runs that version. Pass its path to
+`memory init --capture-script <path>`. The repository hooks, plugin and
+skills then run `bash <path> memory …`. The CLI saves the path in
+`.ctxpipe/config.json`. User scope still uses `npx -y ctxpipe`.
+
+## Approve Codex hooks
+
+Codex silently skips hooks until you approve them. Repeat these steps for
+each clone or worktree and each time the hooks change.
+
+1. Open Codex in the checkout and trust the project.
+2. Run `/hooks`.
+3. Review and approve `UserPromptSubmit` and `Stop`. The second hook gives the
+   model the end of the previous reply.
+
+## Other clients
+
+- **VS Code** agent hooks are in preview.
+- **OpenCode** captures through a plugin that reads your prompts.
+- **Cursor, VS Code and Devin** can also run Claude Code hooks from
+  `.claude/settings.json`. ctxpipe detects this so capture runs once per turn.
+  Devin captures only through these hooks: install the Claude Code hooks
+  (`memory init --agents claude`) to capture in Devin.
+
+## Built-in memory
+
+Claude Code and Codex can keep private notes outside Git. To keep using
+them alongside project memory, choose that option in the wizard or use
+`--keep-host-memory`. Existing notes stay on disk.
+
+By default, the current installer asks to turn off these features.
+For unattended setup, check the plan with `--dry-run`.
+
+| Client | Setting |
+| --- | --- |
+| Claude Code | `"autoMemoryEnabled": false` in `.claude/settings.json` |
+| Codex | `memories = false` under `[features]` in `.codex/config.toml` |
+
+User settings apply to new sessions on this machine. Repository settings
+take precedence when the checkout contains them. Codex reads them only in
+a trusted project. Setup keeps explicit user values.
+
+If the Codex file has a custom `features` definition or an existing
+`memories` key, follow the manual step that the CLI prints. If a JSON file
+has a syntax error, fix it and run setup again.
+
+## Claude Code and AGENTS.md
+
+By default, Claude Code skips `AGENTS.md`
+when the project has a `CLAUDE.md` or `CLAUDE.local.md`. Only your user
+settings can change that, not a project file (see
+[Choose which instruction files load](https://code.claude.com/docs/en/memory#choose-which-instruction-files-load)).
+With `--scope user` or `--scope both`, `memory init` sets this value in
+`~/.claude/settings.json`, so Claude Code loads `AGENTS.md` beside
+`CLAUDE.md`:
+
+```json
+{
+  "pluginConfigs": {
+    "cc-plugin-agents-md@builtin": {
+      "options": { "instructionFiles": "claude-md-and-agents-md" }
+    }
+  }
+}
+```
+
+Claude Code 2.1.285 and later reads this entry. An older version reads it
+only under the older plugin ID `agents-md@builtin`. A value that you set,
+under either ID, stays. The wizard asks first. To skip the step, use
+`--keep-claude-instruction-files`. The memory instructions do not depend on
+this setting, because Claude Code always reads `.claude/rules/ai-memory.md`.

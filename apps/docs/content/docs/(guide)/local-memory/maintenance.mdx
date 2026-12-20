@@ -1,0 +1,84 @@
+---
+title: Diagnostics and upgrades
+description: Check the installation, diagnose missing hooks and upgrade an older memory layout.
+---
+
+```bash
+npx ctxpipe memory status
+npx ctxpipe memory doctor
+```
+
+- **No candidate appears.** Check [the client hooks](/docs/local-memory/agents). A one-time task or a [repeated run](/docs/local-memory/capture#repeated-scheduled-runs) can have no candidate.
+- **A teammate cannot find a lesson.** Check the branch and commit. Confirm that the rule is in a Markdown file and the checkout has the agent instructions.
+- **The instructions are out of date.** Review the [update procedure](#update-hooks-and-instructions) and check the diff.
+
+Diagnostics depend on the CLI release. The checks below describe the
+[current source](https://github.com/ctxpipe-ai/ctxpipe/tree/main/packages/cli/src/memory).
+Run `npx ctxpipe memory --help` to see the commands in your version.
+
+## Checking and upgrading
+
+Use `memory status` for the candidate count and uncommitted files.
+Use `memory doctor` to find out why a rule did not reach your agent.
+
+| Finding | What to check |
+| --- | --- |
+| No active hook | Check the installation scope and the [agent files](/docs/local-memory/agents#what-each-agent-gets). The CLI cannot check Codex approvals. |
+| Built-in memory is on or the setting is missing | Review [the client settings](/docs/local-memory/agents#built-in-memory). The check reads the project first and the user settings second. Other files or environment variables can affect a session. |
+| Claude Code skips `AGENTS.md` | Check [which instructions load](/docs/local-memory/agents#claude-code-and-agentsmd). |
+| Instructions approach the Codex limit | Move component rules to a linked guide. Codex reads the first 32 KiB of instruction files on the path to a folder. |
+| Lesson heading has fewer than four words | State the rule in the heading so an agent can match it to a task. |
+| Invalid JSON | Fix the file named in the report. |
+| Setup is out of date | Preview the update for the scope in the report. The CLI skips this check if the repository is your home directory. |
+
+## Update hooks and instructions
+
+By default, hooks use the latest published CLI. Check for a
+[pinned version](/docs/local-memory/agents#pin-the-cli-version) before
+you update. These commands show the plan, apply it and check the result.
+
+```bash
+npx ctxpipe memory init --dry-run
+npx ctxpipe memory init
+npx ctxpipe memory doctor
+```
+
+Select the same agents and scope each time. Review the diff. Check that
+the report no longer lists the update. Approve changed Codex hooks again.
+
+<details>
+<summary>What changes in an older setup?</summary>
+
+The current installer refreshes hooks, rules and skills. It removes the
+old end-of-turn review hook and the Codex `PostToolUse` hook. Rules point
+to `.agents/rules/ai-memory.md`. The installer replaces its old comment
+blocks in `AGENTS.md` and `.codex/config.toml`.
+
+It removes obsolete memory skills and the old `ctxpipe-memory` MCP entry.
+It moves `patterns.md` into `lessons-learned.md`. It preserves your own
+notes and skills. It refreshes unchanged seed files and keeps the ignore
+rules for older private logs.
+
+</details>
+
+## Migrate a 0.2.0 setup
+
+The next session can repair this setup. Old hooks call `memory hook` or
+`memory mcp`. The current CLI removes those entries. It also installs the
+current repository hooks if the checkout contains `.ai/memory/`. Check the
+hook log for the result. If the CLI cannot remove an old Claude entry, the
+log includes the command to run.
+
+- CLI 0.2.0 kept each record as one file, in `.ai/memory/lesson/` and
+  `.ai/memory/decision/`. ctxpipe does not read these folders.
+  `memory init` and the repair move each lesson into `lessons-learned.md`, and
+  each decision into a `decisions/ADR-NNN-*.md` file with a row in
+  `decisions/index.md`. The text of each record stays the same. A record that
+  does not parse stays where it is, and the output names it. `memory doctor`
+  shows the old folders until they are empty.
+- An old entry in your home directory is only removed, and it does not
+  become a user-scope capture hook. Such a hook writes `.ai/memory/events/`
+  into each directory where a session starts. If a repository got its capture
+  only from a home entry, run `npx ctxpipe memory init` in it. The repair
+  stops with no change when a path goes through a symlink, or when a JSON
+  file that it changes does not parse.

@@ -2,7 +2,7 @@
 // HTTP redirects cannot see the fragment.
 export const movedAwsSections: Record<string, string> = {
   "7-upgrade-an-existing-stack":
-    "/docs/self-hosting/deployment/aws-operations#7-upgrade-an-existing-stack",
+    "/docs/self-hosting/deployment/aws-operations#upgrade-an-existing-stack",
   "use-an-existing-vpc-certificate-and-dns":
     "/docs/self-hosting/deployment/aws-network#use-an-existing-vpc-certificate-and-dns",
   "email-and-the-ses-sandbox":
@@ -48,6 +48,4 @@ export const movedAwsSections: Record<string, string> = {
     "/docs/self-hosting/deployment/aws-operations#what-this-gives-you-by-default",
   "how-to-choose-size":
     "/docs/self-hosting/deployment/aws-operations#how-to-choose-size",
-  "related-references":
-    "/docs/self-hosting/deployment/aws-operations#related-references",
 }

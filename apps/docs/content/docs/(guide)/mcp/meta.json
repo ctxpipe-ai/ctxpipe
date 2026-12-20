@@ -5,7 +5,6 @@
     "use-from-your-agent",
     "connected-apps",
     "api-keys",
-    "claude-plugin",
-    "local-memory"
+    "claude-plugin"
   ]
 }

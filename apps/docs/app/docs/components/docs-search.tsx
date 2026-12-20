@@ -20,17 +20,15 @@ import { isSelfHostingPath } from "@/lib/docs-mode"
 
 // Fumadocs returns a page followed by the matching sections. Keep them together.
 function rankPages(hits: SortedResult[], search: string, operator: boolean) {
-  const term = search
-    .trim()
-    .toLowerCase()
-    .replace(/^self[- ]?hosting$/, "self-host")
+  const term = search.trim().toLowerCase()
+
   const groups: { score: number; items: SortedResult[] }[] = []
   for (const hit of hits) {
     if (hit.type === "page") {
       const selfHosted = isSelfHostingPath(hit.url)
       const title = hit.content.toLowerCase()
       const score =
-        title === term || title === term + " connector"
+        title === term || title === `${term} connector`
           ? 8
           : title.includes(term)
             ? 4
@@ -47,7 +45,8 @@ function rankPages(hits: SortedResult[], search: string, operator: boolean) {
       if (hit.type === "heading" && hit.content.toLowerCase().includes(term)) {
         group.score = Math.max(
           group.score,
-          2 + Number(isSelfHostingPath(hit.url) === operator),
+          (hit.content.toLowerCase() === term ? 3 : 2) +
+            Number(isSelfHostingPath(hit.url) === operator),
         )
         group.items.splice(1, 0, hit)
       } else {
@@ -64,7 +63,7 @@ export function DocsSearch(props: SharedProps) {
   const [attempt, retry] = useState(0)
   const { search, setSearch, query } = useDocsSearch({
     type: "fetch",
-    api: "/api/search?attempt=" + attempt,
+    api: `/api/search?attempt=${attempt}`,
   })
   const operator = isSelfHostingPath(usePathname())
   const failed = Boolean(query.error) && !query.isLoading
@@ -89,6 +88,7 @@ export function DocsSearch(props: SharedProps) {
           >
             Search is unavailable.
             <button
+              type="button"
               className="text-fd-primary underline"
               onClick={() => retry((n) => n + 1)}
             >
@@ -111,6 +111,12 @@ export function DocsSearch(props: SharedProps) {
                     type: "page",
                     url: "/docs/mcp/mcp-docs",
                     content: "Connect your agent",
+                  },
+                  {
+                    id: "memory",
+                    type: "page",
+                    url: "/docs/mcp/local-memory",
+                    content: "Local memory in Git",
                   },
                   {
                     id: "self",

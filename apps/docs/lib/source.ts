@@ -42,26 +42,19 @@ function asMarkdown(markdown: string, pageUrl: string) {
     const tag = line.trim().match(/^<(\/?\w+)(?:\s.*)?>$/)
     if (tag) {
       const attr = (key: string) =>
-        line.match(new RegExp(key + '="([^"]*)"'))?.[1] ?? ""
+        line.match(new RegExp(`${key}="([^"]*)"`))?.[1] ?? ""
       const name = tag[1]
       if (name === "Card") {
         output.push(
-          "- [" +
-            attr("title") +
-            "](" +
-            new URL(attr("href"), docsOrigin).href +
-            ") " +
-            attr("description"),
+          `- [${attr("title")}](${
+            new URL(attr("href"), docsOrigin).href
+          }) ${attr("description")}`,
         )
         continue
       }
       if (name === "ImageSlot") {
         output.push(
-          "![" +
-            attr("alt") +
-            "](" +
-            new URL(attr("src"), docsOrigin).href +
-            ")",
+          `![${attr("alt")}](${new URL(attr("src"), docsOrigin).href})`,
         )
         continue
       }
@@ -69,11 +62,10 @@ function asMarkdown(markdown: string, pageUrl: string) {
         step = 0
         numbered = line.includes(" numbered")
       }
-      if (name === "Step" && !numbered)
-        output.push("**Step " + ++step + "**", "")
+      if (name === "Step" && !numbered) output.push(`**Step ${++step}**`, "")
       if (name === "Callout")
-        output.push("**" + (attr("title") || attr("type")) + "**", "")
-      if (name === "Tab") output.push("**" + attr("value") + "**", "")
+        output.push(`**${attr("title") || attr("type")}**`, "")
+      if (name === "Tab") output.push(`**${attr("value")}**`, "")
       if (/^\/?(Cards|Steps?|Callout|Tabs?|details|summary)$/.test(name)) {
         indent = Math.max(0, indent + (name.startsWith("/") ? -2 : 2))
         continue
@@ -90,7 +82,7 @@ function asMarkdown(markdown: string, pageUrl: string) {
     output.push(
       line.replace(
         /\]\((\/[^)\s]*|#[^)\s]+)\)/g,
-        (_, link: string) => "](" + new URL(link, pageUrl).href + ")",
+        (_, link: string) => `](${new URL(link, pageUrl).href})`,
       ),
     )
   }

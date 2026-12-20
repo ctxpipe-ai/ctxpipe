@@ -17,7 +17,7 @@ You need an AWS account, a CDK project and a domain name. Check
 [model access](/docs/self-hosting/models#recommended-setups) and
 [stack size](/docs/self-hosting/deployment/aws-operations#how-to-choose-size)
 before you deploy. For a stack that already runs, use the
-[upgrade guide](/docs/self-hosting/deployment/aws-operations#7-upgrade-an-existing-stack).
+[upgrade guide](/docs/self-hosting/deployment/aws-operations#upgrade-an-existing-stack).
 
 ## 1) Install `@ctxpipe/aws-cdk` in your CDK repo
 
@@ -60,6 +60,10 @@ key. Only the decision model of the knowledge plane (Jev) uses OpenRouter. See
 
 ### OpenAI-compatible provider
 
+Save the OpenRouter key as a plain string in AWS Secrets Manager in the
+stack Region. This example uses a secret named `ctxpipe/openrouter-api-key`.
+The deployment role needs permission to read it.
+
 ```ts
 import * as cdk from "aws-cdk-lib";
 import * as route53 from "aws-cdk-lib/aws-route53";
@@ -71,18 +75,13 @@ const hostedZone = route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
   hostedZoneId: "Z0123456789ABCDEF",
   zoneName: "example.com",
 });
-const modelApiKey = app.node.tryGetContext("modelApiKey");
-
-if (!modelApiKey) {
-  throw new Error('Missing CDK context "modelApiKey". Pass -c modelApiKey=...');
-}
 
 new CtxPipe(stack, "CtxPipe", {
   size: "medium",
   customDomain: { domainName: "app.example.com", hostedZone },
   modelProvider: {
     baseUrl: "https://openrouter.ai/api/v1",
-    apiKey: cdk.SecretValue.unsafePlainText(String(modelApiKey)),
+    apiKey: cdk.SecretValue.secretsManager("ctxpipe/openrouter-api-key"),
     models: {
       fast: "openai/gpt-6-luna?reasoning.effort=high",
       // Optional: medium, high, embedding, vision
@@ -159,7 +158,7 @@ The construct keeps the key in its own Secrets Manager secret. It gives the back
 
 ```bash
 cdk synth
-cdk deploy -c modelApiKey="$OPENAI_API_KEY"
+cdk deploy
 ```
 
 For **Bedrock**, use the example app in

@@ -1,7 +1,6 @@
 ---
 title: FAQ
 description: Common questions about ctxpipe, connections, MCP, accounts, and self-hosting.
-outline: sections
 ---
 
 ## Product
@@ -97,9 +96,23 @@ Workspaces.
 
 </summary>
 
-No. ctxpipe reads only the repositories and tools that you connect. It installs
-nothing on developer machines. [Local memory](/docs/mcp/local-memory) is
-Markdown in your repository, and it leaves your machine only when you push it.
+No. A Workspace reads the sources that you connect. You can also choose to
+install [local memory](/docs/mcp/local-memory) in a checkout. It uses agent
+hooks and Markdown files. Some hooks can send prompt excerpts to your
+coding agent's provider. See [when a model sees a prompt](/docs/local-memory/capture#when-a-model-sees-a-prompt).
+
+</details>
+
+<details>
+<summary>
+
+### Can I use local memory on its own?
+
+</summary>
+
+Yes. Run `npx ctxpipe memory init` in a Git repository. You can keep project
+rules and decisions there without a ctxpipe account or an MCP connection.
+[Try one rule in two sessions](/docs/mcp/local-memory#try-it-in-two-sessions).
 
 </details>
 

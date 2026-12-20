@@ -16,10 +16,18 @@ async function readMarkdown(url: string, section: string) {
   const text = await response.text()
   if (!text.startsWith("# ")) throw new Error("Missing page title")
   if (!section) return text
-  const start = text.indexOf("\n## " + section + "\n")
+  const start = text.indexOf(`\n## ${section}\n`)
   if (start < 0) throw new Error("Missing section")
   const end = text.indexOf("\n## ", start + 1)
   return text.slice(start + 1, end < 0 ? undefined : end)
+}
+
+const messages = {
+  idle: "",
+  copying: "Copying…",
+  copied: "Copied",
+  linkCopied: "Link copied",
+  failed: "Copy failed. Try again.",
 }
 
 export function DocsCopyMarkdown({
@@ -29,11 +37,11 @@ export function DocsCopyMarkdown({
   markdownUrl: string
   section?: string
 }) {
-  const [status, setStatus] = useState("")
-  const busy = status === "Copying…"
+  const [status, setStatus] = useState<keyof typeof messages>("idle")
+  const busy = status === "copying"
 
   async function copy(link: boolean) {
-    setStatus("Copying…")
+    setStatus("copying")
     try {
       if (link) {
         await navigator.clipboard.writeText(window.location.href)
@@ -51,9 +59,9 @@ export function DocsCopyMarkdown({
           await readMarkdown(markdownUrl, section),
         )
       }
-      setStatus(link ? "Link copied" : "Copied")
+      setStatus(link ? "linkCopied" : "copied")
     } catch {
-      setStatus("Copy failed. Try again.")
+      setStatus("failed")
     }
   }
 
@@ -85,9 +93,9 @@ export function DocsCopyMarkdown({
           Copy link
         </button>
       )}
-      <span role="status" className="text-xs text-fd-muted-foreground">
-        {status}
-      </span>
+      <output className="text-xs text-fd-muted-foreground">
+        {messages[status]}
+      </output>
     </div>
   )
 }

@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3003",
-    "build": "next build && node --test test-build.mjs",
+    "build": "next build && node --test build.test.mjs",
     "start": "next start --port 3003"
   },
   "dependencies": {
