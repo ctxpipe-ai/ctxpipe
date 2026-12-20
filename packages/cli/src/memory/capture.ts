@@ -19,7 +19,7 @@ import {
   stopJudge,
 } from "./judge.js"
 import { resolveEventsRoot, resolveRepoRoot } from "./paths.js"
-import { isRepeatedRun } from "./repeated-runs.js"
+import { recordRun } from "./repeated-runs.js"
 
 export { resolveRepoRoot } from "./paths.js"
 
@@ -506,7 +506,7 @@ export function observeCapture(opts: {
   // A scheduled agent starts each run with the same prompt: no event, no
   // judge call and no cue candidate for it (ADR-024, 2026-12-20).
   try {
-    if (sessionId !== "unknown" && isRepeatedRun(repoRoot, sessionId, prompt))
+    if (sessionId !== "unknown" && recordRun(repoRoot, sessionId, prompt))
       return none
   } catch {
     // The store is only a saving: the prompt still counts.

@@ -953,13 +953,21 @@ describe("memory/judge capture events", () => {
     vi.stubEnv("AWS_PROFILE", "")
     // Another login token for a resumed prompt stops the judge of the old token.
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
-    expect(observeUnderHost(t, { ...payload, session_id: "s-10" }).judge).toBe(
-      true,
-    )
+    // A third session with the same first prompt would be a repeated run.
+    const mirror = "From now on, never use the shared mirror."
+    expect(
+      observeUnderHost(t, { ...payload, session_id: "s-10", prompt: mirror })
+        .judge,
+    ).toBe(true)
     const { route } = sessionFiles({ sessionId: "s-10", cwd: t.repo })
     const first = readFileSync(route, "utf8")
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-2")
-    observeUnderHost(t, { ...payload, session_id: "s-10", prompt_id: "p-2" })
+    observeUnderHost(t, {
+      ...payload,
+      session_id: "s-10",
+      prompt: mirror,
+      prompt_id: "p-2",
+    })
     expect(readFileSync(route, "utf8")).not.toBe(first)
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "")
     // A Console login bills API tokens.
@@ -1436,7 +1444,9 @@ describe("memory/judge Codex", () => {
       return observeUnderHost(
         t,
         {
-          prompt: `From now on, never use the shared runner ${n}.`,
+          // A word, not a number: the same prompt with only another number
+          // is a repeated run from the third session on.
+          prompt: `From now on, never use the shared runner ${String.fromCharCode(96 + n)}.`,
           session_id: `c-${n}`,
           transcript_path: t.transcript,
           cwd: t.repo,

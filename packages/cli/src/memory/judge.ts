@@ -1167,9 +1167,12 @@ export function privateInbox(cwd: string): string {
     events = resolveEventsRoot(cwd)
     eventsRoots.set(cwd, events)
   }
-  const key = createHash("sha256").update(events).digest("hex").slice(0, 16)
-  return join(privateInboxRoot(), key)
+  return join(privateInboxRoot(), shortHash(events))
 }
+
+/** The name of a file of the private inbox for a text: no text, only its hash. */
+export const shortHash = (text: string) =>
+  createHash("sha256").update(text).digest("hex").slice(0, 16)
 
 /** The inbox folder of the repository of each folder, for `privateInbox`. */
 const eventsRoots = new Map<string, string>()
@@ -1184,7 +1187,7 @@ const privateInboxRoot = () => join(homedir(), ".cache", "ctxpipe", "capture")
  * the last failure, and why the latest prompt went to the cues.
  */
 function sessionPaths(dir: string, sessionId: string) {
-  const key = createHash("sha256").update(sessionId).digest("hex").slice(0, 16)
+  const key = shortHash(sessionId)
   const at = (ext: string) => join(dir, `${key}.${ext}`)
   return {
     lock: at("lock"),

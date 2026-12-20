@@ -1,88 +1,82 @@
-import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { privateInbox } from "./judge.js"
+import { privateInbox, shortHash } from "./judge.js"
 
 /**
- * The store of repeated runs in the private inbox (ADR-024, the amendment of
- * 2026-12-20). It holds only hashes: of each normalized prompt that counts,
- * with the count of its sessions and the time of the last one, and of each
- * session id, with the hashes of its counted prompts.
+ * The run files of the private inbox (ADR-024, the amendment of 2026-12-20):
+ * one empty file for each session, `<session>.<first prompt>.first`, or
+ * `.repeat` when capture skipped the session as a repeated run. The name
+ * holds only hashes. The 30-day sweep of the inbox deletes a file 30 days
+ * after the last prompt of its session.
  */
-type Store = {
-  prompts: Record<string, { count: number; at: number }>
-  sessions: Record<string, { prompts: string[]; skip: boolean; at: number }>
-}
-
-const hash = (text: string) =>
-  createHash("sha256").update(text).digest("hex").slice(0, 16)
-
-/** Read the store, without the entries that are older than 30 days. */
-function readStore(path: string, now: number): Store {
-  const store: Store = { prompts: {}, sessions: {} }
-  let raw: Partial<Store> = {}
+function runFiles(dir: string) {
+  let names: string[] = []
   try {
-    raw = JSON.parse(readFileSync(path, "utf8")) as Partial<Store>
+    names = readdirSync(dir)
   } catch {
-    return store
+    return []
   }
-  const after = now - 30 * 24 * 60 * 60_000
-  for (const [key, row] of Object.entries(raw.prompts ?? {}))
-    if (row.at >= after) store.prompts[key] = row
-  for (const [key, row] of Object.entries(raw.sessions ?? {}))
-    if (row.at >= after) store.sessions[key] = row
-  return store
+  return names.flatMap((name) => {
+    const [session, prompt, kind, ...rest] = name.split(".")
+    if (rest.length > 0 || (kind !== "first" && kind !== "repeat")) return []
+    return [{ name, session, prompt, repeat: kind === "repeat" }]
+  })
 }
 
 /**
- * True when this prompt of the session is a repeated run of a scheduled
- * agent: at least 2 earlier sessions sent the same normalized prompt. The
- * first prompt of each session counts. A later prompt counts only in a
- * session whose first prompt was a repeated run, so a later prompt with new
- * text still goes to capture.
+ * Record a prompt of a session, and return true when capture skips it as a
+ * repeated run of a scheduled agent: at least 2 other sessions of the last
+ * 30 days started with the same normalized prompt. Capture runs the 30-day
+ * sweep of the inbox before it calls this. A later prompt of a skipped session
+ * is skipped when it repeats the first prompt of that session or of 2 other
+ * sessions; new text still goes to capture.
  */
-export function isRepeatedRun(
+export function recordRun(
   cwd: string,
   sessionId: string,
   prompt: string,
 ): boolean {
   const dir = privateInbox(cwd)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const path = join(dir, "repeats.json")
-  const now = Date.now()
-  const store = readStore(path, now)
-  const id = hash(sessionId)
-  const session = store.sessions[id]
-  if (session && !session.skip) return false
-  // Each word with a digit (an id, a hex string, a number, a date) is one
-  // token, so that only the id of a run does not make its prompt new.
-  const key = hash(
+  const session = shortHash(sessionId)
+  // Each word with a digit (an id, a number, a date) and each long hex string
+  // is one token, so that only the id of a run does not make its prompt new.
+  const key = shortHash(
     prompt
-      .replace(/\S*\d\S*/g, "#")
+      .replace(/\S*(?:\d|\b[0-9a-f]{8,}\b)\S*/gi, "#")
       .replace(/\s+/g, " ")
       .trim(),
   )
-  // Two copies of the hook for one prompt count the session once.
-  const prompts = session?.prompts ?? []
-  const counted = prompts.includes(key)
-  const earlier = (store.prompts[key]?.count ?? 0) - (counted ? 1 : 0)
-  const repeated = earlier >= 2
-  store.prompts[key] = { count: earlier + 1, at: now }
-  store.sessions[id] = {
-    prompts: counted ? prompts : [...prompts, key],
-    skip: session ? session.skip : repeated,
-    at: now,
+  const files = runFiles(dir)
+  const own = files.find((f) => f.session === session)
+  const earlier = files.filter(
+    (f) => f.prompt === key && f.session !== session,
+  ).length
+  if (own) {
+    try {
+      // The sweep keeps the file of a session that still runs.
+      const now = new Date()
+      utimesSync(join(dir, own.name), now, now)
+    } catch {
+      // The sweep of another hook removed it.
+    }
+    return own.repeat && (own.prompt === key || earlier >= 2)
   }
-  // A whole file in one step: another hook can read the store at this time.
-  const temporary = `${path}.${process.pid}.tmp`
-  writeFileSync(temporary, JSON.stringify(store), { mode: 0o600 })
-  renameSync(temporary, path)
-  return repeated
+  const repeat = earlier >= 2
+  try {
+    writeFileSync(
+      join(dir, `${session}.${key}.${repeat ? "repeat" : "first"}`),
+      "",
+      { flag: "wx", mode: 0o600 },
+    )
+  } catch {
+    // Another copy of the hook recorded the same prompt.
+  }
+  return repeat
 }
 
-/** The count of the sessions of the last 30 days that capture skipped as repeated runs, for `memory doctor`. */
+/** The count of the sessions that capture skipped as repeated runs, for `memory doctor`. */
 export function skippedRuns(cwd: string): number {
-  const store = readStore(join(privateInbox(cwd), "repeats.json"), Date.now())
-  return Object.values(store.sessions).filter((s) => s.skip).length
+  return runFiles(privateInbox(cwd)).filter((f) => f.repeat).length
 }
