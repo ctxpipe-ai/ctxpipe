@@ -243,11 +243,14 @@ export async function runIndexSandbox(
     const ended = await attemptRun(input, attempt, deadline)
     deadline = ended.deadline
     const waitMs = input.capacityWaitMs ?? 60_000
-    // A wait that reaches the deadline gives no attempt: the run ends now.
+    // A later attempt needs the time of a cold start, else the run ends now.
+    // Production, 21 Dec 2026 (codesearch.index.sandbox.report, startMs): the
+    // first cold start took 216 s, and warm starts at most 111 s; the probe
+    // of ADR-081 measured 129 s cold. 5 minutes leaves room above 216 s.
     if (
       ended.result.status !== "no_capacity" ||
       attempt >= 3 ||
-      Date.now() + waitMs >= (deadline?.getTime() ?? 0)
+      Date.now() + waitMs + 5 * 60_000 >= (deadline?.getTime() ?? 0)
     )
       return ended.result
     await new Promise((resolve) => setTimeout(resolve, waitMs))
@@ -360,10 +363,6 @@ async function run(
       await new Promise((resolve) => setTimeout(resolve, pollMs))
     }
 
-    if (task.stoppedReason)
-      trace
-        .getActiveSpan()
-        ?.setAttribute("index.sandbox.stop_reason", task.stoppedReason)
     // No instance could launch (a vCPU quota of the account, or no free
     // instance of the type): the task never ran, so it read no config. The
     // caller starts a new run. A start marker that is there is one that the
@@ -371,11 +370,16 @@ async function run(
     // the alarm, with no new run.
     if (
       task.stopCode === "TaskFailedToStart" &&
-      /VcpuLimitExceeded|InsufficientInstanceCapacity/.test(
+      /\b(VcpuLimitExceeded|InsufficientInstanceCapacity)\b/.test(
         task.stoppedReason ?? "",
       ) &&
       !(await objectExists(s3, Bucket, keys.startMarker))
     ) {
+      // Only this reason goes on the span: another one, such as a failed
+      // pull, can hold the image URI.
+      trace
+        .getActiveSpan()
+        ?.setAttribute("index.sandbox.stop_reason", task.stoppedReason ?? "")
       log.warn({
         step: "codesearch.index.sandbox.no_capacity",
         runId,
