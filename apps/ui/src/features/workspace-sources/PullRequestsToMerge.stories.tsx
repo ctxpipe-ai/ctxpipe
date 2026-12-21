@@ -142,7 +142,7 @@ export const SourceCheckFailed = meta.story({
         url: "https://github.com/acme/docs/pull/8",
         workspaceSlug: "docs",
         path: "sources/slack/slack.md",
-        scope: null,
+        scope: { channels: ["C2"] },
       },
     ],
   },
@@ -160,5 +160,28 @@ export const SourceCheckFailed = meta.story({
       expect(canvas.queryByText("Checking for changes")).toBeNull(),
     )
     await waitFor(() => expect(canvas.queryByText("Merged")).toBeNull())
+  },
+})
+
+/**
+ * Slack setup when GitHub cannot list open pull requests. The admin can
+ * check the pull request on GitHub before the Workspace records the change.
+ */
+export const GithubUnavailable = meta.story({
+  args: SourceCheckFailed.input.args,
+  beforeEach: ({ msw }) => {
+    msw.use(
+      workspaceSourcesHandler(
+        workspaceSourceList({ pendingChangesUnavailable: true }),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() => {
+      expect(canvas.getByText("Could not check GitHub")).toBeVisible()
+      expect(canvas.getByRole("link", { name: /^acme\/docs#8/ })).toBeVisible()
+      expect(canvas.queryByText("Checking for changes")).toBeNull()
+    })
   },
 })

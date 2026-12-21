@@ -156,17 +156,14 @@ export const KeyRefused = meta.story({
 const addCalls: { method: string; path: string; body: unknown }[] = []
 
 /**
- * The admin added a Plain label and merged the pull request on GitHub.
+ * The Plain setup dialog waits after the admin merged a label change on GitHub.
  * The dialog checks for the new source while the Workspace still has the old list.
  */
 export const AddToWorkspaces = meta.story({
   name: "Add Plain to Workspaces",
   args: { connectionId },
   beforeEach: ({ msw }) => {
-    msw.use(
-      ...workspacesHandlers,
-      ...workspaceSourceAddHandlers(addCalls, "plain"),
-    )
+    msw.use(...workspacesHandlers, ...workspaceSourceAddHandlers(addCalls))
   },
   play: async ({ canvasElement, msw }) => {
     addCalls.length = 0

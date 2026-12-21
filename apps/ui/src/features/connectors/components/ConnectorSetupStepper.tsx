@@ -3,7 +3,7 @@ import type { ReactNode } from "react"
 
 import {
   PullRequestsToMerge,
-  usePullRequestMerges,
+  usePullRequestStates,
 } from "@/features/workspace-sources/PullRequestsToMerge"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
 
@@ -177,8 +177,8 @@ function MergeStepItem(props: {
   pullRequests: OpenedPullRequest[]
   detail?: ReactNode
 }) {
-  const pullRequests = usePullRequestMerges(props.orgSlug, props.pullRequests)
-  const done = pullRequests.every((pr) => pr.state === "merged")
+  const states = usePullRequestStates(props.orgSlug, props.pullRequests)
+  const done = states.every((pr) => pr.state === "merged")
   return (
     <li
       className="-mx-3 mt-3 flex items-start gap-3 rounded-md bg-muted/40 p-3 ring-1 ring-border ring-inset"
@@ -188,7 +188,7 @@ function MergeStepItem(props: {
       <span className="shrink-0">
         <StepMarker state={done ? "done" : "current"} number={props.number} />
       </span>
-      <PullRequestsToMerge pullRequests={pullRequests} detail={props.detail} />
+      <PullRequestsToMerge states={states} detail={props.detail} />
     </li>
   )
 }

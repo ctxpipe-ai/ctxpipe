@@ -83,7 +83,7 @@ export function workspaceSourceChangeHandlers(
     path: string
     query?: Record<string, string>
     body: unknown
-  }[] = [],
+  }[],
 ) {
   const answer = async ({ request }: { request: Request }) => {
     const url = new URL(request.url)
@@ -210,25 +210,27 @@ export function connectionUsageItem(
 
 /** The Workspace lists the open pull request after the add. */
 export function workspaceSourceAddHandlers(
-  calls: NonNullable<Parameters<typeof workspaceSourceChangeHandlers>[0]>,
-  provider: SourceProvider,
+  calls: Parameters<typeof workspaceSourceChangeHandlers>[0],
 ) {
   return [
-    workspaceSourcesHandler(() =>
-      workspaceSourceList({
-        pendingChanges: calls.length
-          ? [
-              {
-                path: `sources/${provider}/new.md`,
-                provider,
-                action: "add",
-                pullRequestUrl: "https://github.com/acme/docs/pull/7",
-                createdAt: "2026-10-14T11:53:09Z",
-              },
-            ]
-          : [],
-      }),
-    ),
+    workspaceSourcesHandler(() => {
+      const add = calls[0]?.body as
+        | { source: { provider: SourceProvider } }
+        | undefined
+      if (!add) return workspaceSourceList()
+      const { provider } = add.source
+      return workspaceSourceList({
+        pendingChanges: [
+          {
+            path: `sources/${provider}/new.md`,
+            provider,
+            action: "add",
+            pullRequestUrl: "https://github.com/acme/docs/pull/7",
+            createdAt: "2026-10-14T11:53:09Z",
+          },
+        ],
+      })
+    }),
     ...workspaceSourceChangeHandlers(calls),
   ]
 }

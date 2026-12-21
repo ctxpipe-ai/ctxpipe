@@ -30,17 +30,26 @@ function isMerged(
         stableJson(source.scope) === stableJson(pullRequest.scope)
 }
 
+type PullRequestState = {
+  url: string
+  state:
+    | "merged"
+    | "open"
+    | "checking"
+    | "paused"
+    | "error"
+    | "githubUnavailable"
+}
+
 /**
+ * Return the state of each pull request in the order of the save.
  * A pull request can leave the open list before the Workspace records its
  * change. It can also close without a merge. Only the source confirms the change.
  */
-export function usePullRequestMerges(
+export function usePullRequestStates(
   orgSlug: string,
   pullRequests: OpenedPullRequest[],
-): {
-  url: string
-  state: "merged" | "open" | "checking" | "paused" | "error"
-}[] {
+): PullRequestState[] {
   // Read the sources every 5 seconds for at most 15 minutes. A merge in
   // another window or with the GitHub CLI does not make the tab visible, so a
   // read on focus is not sufficient.
@@ -52,6 +61,7 @@ export function usePullRequestMerges(
   const sourceLists = useQueries({
     queries: pullRequests.map((pullRequest) => ({
       ...workspaceSourcesOptions(orgSlug, pullRequest.workspaceSlug),
+      refetchOnMount: "always" as const,
       refetchInterval: (query: {
         state: { status: string; data: WorkspaceSourceListResponse | undefined }
       }) =>
@@ -60,17 +70,20 @@ export function usePullRequestMerges(
           : pollWhileOk(5_000)(query),
     })),
   })
-  return pullRequests.map((request, index) => {
-    const { url } = request
+  return pullRequests.map((pullRequest, index) => {
+    const { url } = pullRequest
     const query = sourceLists[index]
     const list = query?.data
-    if (isMerged(request, list)) return { url, state: "merged" }
-    if (query?.isError || list?.fileError) return { url, state: "error" }
+    if (query?.isError) return { url, state: "error" }
+    // Manage can have a cached list from before the save.
+    if (query?.isFetchedAfterMount && isMerged(pullRequest, list))
+      return { url, state: "merged" }
     if (expired || query?.isPaused) return { url, state: "paused" }
-    if (
-      !list ||
-      list.pendingChanges.some((change) => change.pullRequestUrl === url)
-    )
+    if (!query?.isFetchedAfterMount || !list) return { url, state: "open" }
+    if (list.fileError) return { url, state: "error" }
+    if (list.pendingChangesUnavailable)
+      return { url, state: "githubUnavailable" }
+    if (list.pendingChanges.some((change) => change.pullRequestUrl === url))
       return { url, state: "open" }
     return { url, state: "checking" }
   })
@@ -83,29 +96,29 @@ export function usePullRequestMerges(
  * step looks the same for each connector.
  */
 export function PullRequestsToMerge(props: {
-  pullRequests: ReturnType<typeof usePullRequestMerges>
+  states: PullRequestState[]
   /** Replaces the default sentence, for a provider-specific note. */
   detail?: ReactNode
 }) {
-  const single = props.pullRequests.length === 1
+  const single = props.states.length === 1
   let title: string
   let description: ReactNode
-  if (props.pullRequests.every((pr) => pr.state === "merged")) {
+  if (props.states.every((pr) => pr.state === "merged")) {
     title = single ? "Pull request merged" : "Pull requests merged"
     description = "The Workspace sources have the change now."
-  } else if (props.pullRequests.some((pr) => pr.state === "open")) {
+  } else if (props.states.some((pr) => pr.state === "open")) {
     title = single ? "Merge the pull request" : "Merge the pull requests"
     description =
       props.detail ??
       "After the merge, the source change can take a few minutes to appear."
-  } else if (props.pullRequests.some((pr) => pr.state === "checking")) {
+  } else if (props.states.some((pr) => pr.state === "checking")) {
     title = "Waiting for Workspace sources"
     description =
-      "After the merge, changes can take a few minutes to appear. You can close this dialog."
+      "If you merged the pull request, you can close this dialog. Changes can take a few minutes to appear."
   } else {
     title = "Check Workspace sources"
     description =
-      "Check the pull request on GitHub, then check Sources in Workspace settings."
+      "Merge any open pull requests on GitHub. Then check Sources in Workspace settings."
   }
   return (
     // The `pt-1` centers the first line (one cap high) on the 18 px step
@@ -116,10 +129,10 @@ export function PullRequestsToMerge(props: {
     >
       <TitleBlock size="step" title={title} description={description} />
       <ul className="flex flex-col gap-pair">
-        {props.pullRequests.map(({ url, state }) => (
+        {props.states.map(({ url, state }) => (
           <li
             key={url}
-            className="flex flex-wrap items-center gap-2 text-sm *:type-body [&>a]:wrap-anywhere"
+            className="flex flex-wrap items-center gap-2 text-sm *:type-body [&>a]:wrap-anywhere [&>a]:font-mono"
           >
             <ExternalLink href={url}>
               {url
@@ -132,14 +145,16 @@ export function PullRequestsToMerge(props: {
                 <span className="type-body">Merged</span>
               </span>
             ) : state === "checking" ? (
-              <span className="ctx-indexing">
+              <span className="ctx-indexing font-sans text-muted-foreground">
                 <span className="ctx-indexing-dot" aria-hidden />
                 Checking for changes
               </span>
-            ) : state === "error" ? (
-              <span className="ctx-indexing-failed">
+            ) : state === "error" || state === "githubUnavailable" ? (
+              <span className="ctx-indexing-failed font-sans text-muted-foreground">
                 <span className="ctx-indexing-failed-dot" aria-hidden />
-                Could not check sources
+                {state === "error"
+                  ? "Could not check sources"
+                  : "Could not check GitHub"}
               </span>
             ) : state === "paused" ? (
               <span className="text-muted-foreground">Checks paused</span>

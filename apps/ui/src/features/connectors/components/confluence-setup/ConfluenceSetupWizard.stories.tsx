@@ -401,7 +401,7 @@ export const AddToWorkspaces = meta.story({
       workspaceListHandler([docsWorkspace]),
       ...confluenceTreeHandlers,
       connectionUsageHandler([]),
-      ...workspaceSourceAddHandlers(addCalls, "confluence"),
+      ...workspaceSourceAddHandlers(addCalls),
     )
   },
   play: async ({ canvasElement }) => {

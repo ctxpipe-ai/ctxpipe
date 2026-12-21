@@ -153,7 +153,7 @@ export const ChooseWorkspaces = meta.story({
       workspaceListHandler([docsWorkspace]),
       connectionUsageHandler([]),
       slackChannelsHandler(),
-      ...workspaceSourceAddHandlers(addCalls, "slack"),
+      ...workspaceSourceAddHandlers(addCalls),
     )
 
     addCalls.length = 0
@@ -254,19 +254,8 @@ const manageHandlers = (calls: typeof addCalls) => [
       ],
     }),
   ]),
-  workspaceSourcesHandler(() =>
+  workspaceSourcesHandler(
     workspaceSourceList({
-      pendingChanges: calls.length
-        ? [
-            {
-              path: "sources/slack/slack.md",
-              provider: "slack",
-              action: calls[0]?.method === "DELETE" ? "remove" : "edit",
-              pullRequestUrl: "https://github.com/acme/docs/pull/7",
-              createdAt: "2026-10-14T11:53:09Z",
-            },
-          ]
-        : [],
       items: [
         workspaceSourceFixture({
           path: "sources/slack/slack.md",
@@ -299,7 +288,7 @@ export const ManageKeepsTheCurrentScope = meta.story({
 
     manageCalls.length = 0
   },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, msw }) => {
     const body = within(canvasElement.ownerDocument.body)
     await waitFor(() =>
       expect(
@@ -312,6 +301,8 @@ export const ManageKeepsTheCurrentScope = meta.story({
     const save = body.getByRole("button", { name: "Save changes" })
     await expect(save).toBeDisabled()
     await userEvent.click(body.getByRole("checkbox", { name: /incidents/ }))
+    // The cached list predates the save. Hold the next read until the story ends.
+    msw.use(workspaceSourcesHandler("loading"))
     await userEvent.click(save)
     await waitFor(() => expect(manageCalls).toHaveLength(1))
     await expect(manageCalls[0]).toMatchObject({
