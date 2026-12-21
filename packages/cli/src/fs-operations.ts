@@ -211,7 +211,10 @@ function inFolderOf<T>(
  */
 function openPlain(
   name: string,
-): { fd: number; ino: number; dev: number; mode: number } | null | undefined {
+):
+  | { fd: number; ino: number; dev: number; mode: number; gid: number }
+  | null
+  | undefined {
   let fd: number
   try {
     fd = openSync(name, "r")
@@ -235,7 +238,7 @@ function openPlain(
     closeSync(fd)
     return undefined
   }
-  return { fd, ino: open.ino, dev: open.dev, mode: open.mode }
+  return { fd, ino: open.ino, dev: open.dev, mode: open.mode, gid: open.gid }
 }
 
 /** Whether `name` in the working folder is still the file that was opened. */
@@ -258,7 +261,7 @@ function stillSame(
 function readPlain(name: string):
   | {
       text: string
-      file: { ino: number; dev: number; mode: number } | null
+      file: { ino: number; dev: number; mode: number; gid: number } | null
     }
   | undefined {
   const opened = openPlain(name)
@@ -309,18 +312,25 @@ function writeInFolder(
       const next = nextText(op, read.file ? read.text : null)
       if (next === null) return false
       const temp = `${name}.${randomUUID()}.tmp`
-      const mode = read.file
-        ? read.file.mode & 0o7777
-        : (op.type === "write-text" && op.executable ? 0o755 : 0o666) &
-          ~process.umask()
       // The temp file starts private, gets its mode through its own handle,
-      // and must still be that file at the rename.
+      // and must still be that file at the rename. The mode keeps only the
+      // permission bits under the umask, and it gives no group access when
+      // the new file has another group than the old one.
       const fd = openSync(temp, "wx", 0o600)
       let made: ReturnType<typeof fstatSync>
       try {
         writeFileSync(fd, next, "utf8")
-        fchmodSync(fd, mode)
         made = fstatSync(fd)
+        const base = read.file
+          ? read.file.mode
+          : op.type === "write-text" && op.executable
+            ? 0o755
+            : 0o666
+        const sameGroup = !read.file || read.file.gid === made.gid
+        fchmodSync(
+          fd,
+          base & 0o777 & ~process.umask() & (sameGroup ? 0o777 : 0o707),
+        )
       } finally {
         closeSync(fd)
       }

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -8,6 +9,7 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -921,6 +923,26 @@ describe("memory init keeps one copy of the memory instructions", () => {
     }
     expect(readFileSync(join(cwd, ".git", "config"), "utf8")).toBe("[core]\n")
     expect(existsSync(missing)).toBe(false)
+  })
+
+  it("keeps no setuid or setgid bit of AGENTS.md when it writes the pointer", () => {
+    const { cwd, home } = freshRepo("pointer-mode")
+    const agents = join(cwd, "AGENTS.md")
+    writeFileSync(agents, "# Rules\n")
+    chmodSync(agents, 0o6775)
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+
+    expect(readFileSync(agents, "utf8")).toContain(".agents/rules/ai-memory.md")
+    const mode = statSync(agents).mode
+    expect(mode & 0o7000).toBe(0)
+    expect(mode & 0o777 & ~0o775).toBe(0)
   })
 
   it("writes the pointer to AGENTS.md for Cursor at user scope too, in place of its older rule", () => {
