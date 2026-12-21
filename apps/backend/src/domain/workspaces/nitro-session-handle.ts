@@ -81,7 +81,11 @@ function textChannel() {
   }
   return {
     push(text: string) {
-      queued.push(text)
+      // Small chunks join the last one: many tiny events make few entries.
+      const last = queued.length - 1
+      if (last >= 0 && (queued[last]?.length ?? 0) < 64 * 1024)
+        queued[last] += text
+      else queued.push(text)
       notify()
     },
     end() {

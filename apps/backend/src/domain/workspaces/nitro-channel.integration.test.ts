@@ -470,6 +470,52 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     ).toBeGreaterThanOrEqual(2)
   }, 20_000)
 
+  it("answers 410 to a poll whose session closed while its body arrived, with no command", async () => {
+    const { sessionId, channelUrl, token } = await bareSession()
+    const pending = holder
+      .handle(sessionId)
+      .process.exec("echo queued", { cwd: workdir })
+      .catch(() => undefined)
+    const body = JSON.stringify({ wait: true, ack: 0, seq: 0, events: [] })
+    const status = new Promise<number | undefined>((resolve, reject) => {
+      const request = httpRequest(
+        new URL(channelUrl),
+        {
+          method: "POST",
+          headers: {
+            authorization: token,
+            "content-length": String(body.length),
+          },
+        },
+        (answer) => {
+          answer.resume()
+          resolve(answer.statusCode)
+        },
+      )
+      request.on("error", reject)
+      request.write(body.slice(0, 5))
+      setTimeout(() => {
+        void holder.close(sessionId).then(() => request.end(body.slice(5)))
+      }, 200)
+    })
+    expect(await status).toBe(410)
+    await pending
+  })
+
+  it("refuses a batch with an answer head of more than 100 headers", async () => {
+    const { post } = await bareSession()
+    const headers = Object.fromEntries(
+      Array.from({ length: 101 }, (_value, n) => [`x-h${n}`, "v"]),
+    )
+    const answer = await post({
+      wait: false,
+      ack: 0,
+      seq: 1,
+      events: [{ id: "0".repeat(32), type: "head", status: 200, headers }],
+    })
+    expect(answer.status).toBe(400)
+  })
+
   it("refuses a second open of a session and keeps the first", async () => {
     const { sessionId, vault, post } = await bareSession()
     await expect(

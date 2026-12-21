@@ -84,7 +84,19 @@ const channelEventSchema = z.discriminatedUnion("type", [
     id: commandId,
     type: z.literal("head"),
     status: z.number().int().min(100).max(599),
-    headers: z.record(z.string().max(256), z.string().max(16 * 1024)),
+    // At most 100 headers and 64 KiB of them, as a server sends.
+    headers: z
+      .record(z.string().max(256), z.string().max(16 * 1024))
+      .refine(
+        (headers) =>
+          Object.keys(headers).length <= 100 &&
+          Object.entries(headers).reduce(
+            (sum, [name, value]) => sum + name.length + value.length,
+            0,
+          ) <=
+            64 * 1024,
+        "Too many headers",
+      ),
   }),
   z.strictObject({ id: commandId, type: z.literal("body"), data: base64 }),
   z.strictObject({ id: commandId, type: z.literal("end") }),
@@ -412,6 +424,7 @@ export function nitroChannel(input: {
     sessions.delete(sessionId)
     tokens.delete(tokenHash(channelToken(sessionId)))
     if (!session) return
+    session.outbox = []
     session.waiter?.("closed")
     for (const [id, sink] of session.sinks) {
       sink.onEvent({ id, type: "error", message: "The sandbox channel closed" })
@@ -440,6 +453,8 @@ export function nitroChannel(input: {
     } catch (error) {
       return answer(response, error instanceof BodyTooLarge ? 413 : 400)
     }
+    // The channel can close while the body arrives.
+    if (sessions.get(sessionId) !== session) return answer(response, 410)
     if (!session.polled) {
       session.polled = true
       const firstPollAt = new Date()
@@ -457,6 +472,7 @@ export function nitroChannel(input: {
             message: `Recording the first channel poll failed: ${String(error)}`,
           })
         })
+      if (sessions.get(sessionId) !== session) return answer(response, 410)
     }
     session.outbox = session.outbox.filter((entry) => entry.seq > poll.ack)
     // A batch that came before (its answer was lost) is not delivered again.
