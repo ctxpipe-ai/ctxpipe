@@ -13,7 +13,7 @@ import {
 import type { AddressInfo } from "node:net"
 
 import type { SandboxHandle } from "@tanstack/ai-sandbox"
-import { and, eq, inArray, isNotNull } from "drizzle-orm"
+import { eq } from "drizzle-orm"
 import { z } from "zod"
 
 import { getSystemDb } from "../../db/client.js"
@@ -179,10 +179,10 @@ export type NitroChannel = {
   /** A handle whose commands, files and ports go through the channel. */
   handle(sessionId: string, options?: { user?: string }): SandboxHandle
   /**
-   * When the holder took the first channel poll of each session of the
-   * list that polled (the clock of the holder, never of the sandbox).
+   * When the holder took the first channel poll of the session (the clock
+   * of the holder, never of the sandbox); undefined before it.
    */
-  firstPolls(sessionIds: string[]): Promise<Map<string, Date>>
+  firstPoll(sessionId: string): Promise<Date | undefined>
   /** Ends the channel: deletes its row, and answers its open poll with 410. */
   close(sessionId: string): Promise<void>
 }
@@ -787,26 +787,16 @@ export function nitroChannel(input: {
         close: () => close(sessionId),
         ...options,
       }),
-    async firstPolls(sessionIds) {
-      if (sessionIds.length === 0) return new Map()
-      const rows = await getSystemDb()
-        .select({ sessionId: sandboxChannels.sessionId, ...rowColumns })
+    async firstPoll(sessionId) {
+      const [row] = await getSystemDb()
+        .select(rowColumns)
         .from(sandboxChannels)
-        .where(
-          and(
-            inArray(sandboxChannels.sessionId, sessionIds),
-            isNotNull(sandboxChannels.firstPollAt),
-          ),
-        )
-      // A first poll whose HMAC does not match did not come: the sweep then
-      // fails the session.
-      return new Map(
-        rows.flatMap((row) =>
-          row.firstPollAt && validRow(row.sessionId, row)
-            ? [[row.sessionId, row.firstPollAt] as const]
-            : [],
-        ),
-      )
+        .where(eq(sandboxChannels.sessionId, sessionId))
+      // A first poll whose HMAC does not match did not come: the handoff
+      // then fails the session.
+      return row?.firstPollAt && validRow(sessionId, row)
+        ? row.firstPollAt
+        : undefined
     },
     close,
     async stop() {

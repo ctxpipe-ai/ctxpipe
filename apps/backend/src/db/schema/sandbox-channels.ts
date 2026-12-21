@@ -22,8 +22,8 @@ export const sandboxChannels = pgTable("sandbox_channels", {
    */
   holderMac: text("holder_mac").notNull(),
   /**
-   * When the holder took the first channel poll (its own clock). The sweep
-   * stops a claimed task with no first poll within 60 s of its claim.
+   * When the holder took the first channel poll (its own clock). The
+   * handoff of a claim waits for it (`firstPoll`).
    */
   firstPollAt: timestamp("first_poll_at", {
     withTimezone: true,

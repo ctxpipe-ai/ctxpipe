@@ -236,9 +236,10 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(await answer.text()).toBe("pong POST /session/x?y=1 hello")
     await server.kill("SIGKILL")
     expect(await server.wait()).toBe(137)
-    const firstPolls = await driver.firstPolls([sessionId, "no-such-session"])
-    expect([...firstPolls.keys()]).toEqual([sessionId])
-    expect(firstPolls.get(sessionId)?.getTime()).toBeLessThanOrEqual(Date.now())
+    expect((await driver.firstPoll(sessionId))?.getTime()).toBeLessThanOrEqual(
+      Date.now(),
+    )
+    expect(await driver.firstPoll("no-such-session")).toBeUndefined()
     // The round trips, for the record of the channel (ADR-082, decision 13).
     process.stdout.write(
       `nitro channel round trips (ms): ${JSON.stringify(timings)}\n`,
@@ -546,7 +547,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(reached).toBe(false)
   })
 
-  it("gives the broker no first poll that another writer of the row made, and the true first polls of the same batch", async () => {
+  it("gives the broker no first poll that another writer of the row made, nor one at infinity, and the true first poll", async () => {
     const polled = await bareSession()
     await polled.post({ wait: false, ack: 0, seq: 0, events: [] })
     const faked = await bareSession()
@@ -559,12 +560,9 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
       .update(sandboxChannels)
       .set({ firstPollAt: sql`'infinity'` })
       .where(eq(sandboxChannels.sessionId, infinite.sessionId))
-    const firstPolls = await driver.firstPolls([
-      polled.sessionId,
-      faked.sessionId,
-      infinite.sessionId,
-    ])
-    expect([...firstPolls.keys()]).toEqual([polled.sessionId])
+    expect(await driver.firstPoll(polled.sessionId)).toBeInstanceOf(Date)
+    expect(await driver.firstPoll(faked.sessionId)).toBeUndefined()
+    expect(await driver.firstPoll(infinite.sessionId)).toBeUndefined()
   })
 
   it("refuses a command to a session above 32 MiB of commands that the sandbox did not take", async () => {
