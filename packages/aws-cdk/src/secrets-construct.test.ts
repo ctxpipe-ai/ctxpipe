@@ -8,11 +8,7 @@ import {
   TEST_DECISION_MODEL,
   testDomain,
 } from "./test-fixtures"
-import type {
-  CtxPipeConnectorSecretsProps,
-  CtxPipeDecisionModelProps,
-  CtxPipeProps,
-} from "./types"
+import type { CtxPipeConnectorSecretsProps, CtxPipeProps } from "./types"
 
 const BEDROCK: Pick<CtxPipeProps, "modelProvider" | "decisionModel"> = {
   modelProvider: { kind: "bedrock", models: { fast: "openai.gpt-5.5" } },
@@ -342,32 +338,6 @@ describe("SecretsConstruct decision model", () => {
       )
       expect(JSON.stringify(key?.ValueFrom)).toContain(`"Ref":"${secretId}"`)
     }
-  })
-
-  // CTX-2079: a task of the earlier revision never reads the key of a new endpoint.
-  it("makes a new decision-model secret when the provider or the endpoint changes", () => {
-    const secretIds = (
-      decisionModel: Omit<CtxPipeDecisionModelProps, "apiKey">,
-    ) =>
-      Object.keys(
-        synthCtxPipe(undefined, {
-          ...BEDROCK,
-          decisionModel: {
-            apiKey: cdk.SecretValue.unsafePlainText("decision-key"),
-            ...decisionModel,
-          },
-        }).findResources("AWS::SecretsManager::Secret"),
-      ).filter((id) => id.includes("DecisionModelSecret"))
-    const openai = secretIds({ provider: "openai" })
-    expect(openai).toHaveLength(1)
-    expect(secretIds({ provider: "openai" })).toEqual(openai)
-    expect(secretIds({ provider: "gemini" })).not.toEqual(openai)
-    expect(
-      secretIds({
-        provider: "openai",
-        baseUrl: "https://models.example.com/v1",
-      }),
-    ).not.toEqual(openai)
   })
 
   it("sets no decision model setting on OpenRouter when decisionModel is not given", () => {

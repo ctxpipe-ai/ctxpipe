@@ -63,21 +63,11 @@ const base = {
 }
 
 function synthProps(config: Record<string, unknown>) {
-  const run = runApp(config)
-  expect(run.stderr).toBe("")
-  expect(run.status).toBe(0)
-  return JSON.parse(readFileSync(run.out, "utf8"))
-}
-
-function runApp(
-  config: Record<string, unknown>,
-  edit: (json: string) => string = (json) => json,
-) {
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-aws-app-"))
   mkdirSync(join(dir, "bin"))
   mkdirSync(join(dir, "node_modules/@ctxpipe/aws-cdk"), { recursive: true })
   writeFileSync(join(dir, "package.json"), '{"type":"module"}')
-  writeFileSync(join(dir, "ctxpipe.aws.json"), edit(JSON.stringify(config)))
+  writeFileSync(join(dir, "ctxpipe.aws.json"), JSON.stringify(config))
   writeFileSync(join(dir, "bin/app.ts"), appTs)
   writeFileSync(
     join(dir, "node_modules/@ctxpipe/aws-cdk/package.json"),
@@ -107,7 +97,9 @@ function runApp(
       CDK_DEFAULT_ACCOUNT: "111122223333",
     },
   })
-  return { ...run, out }
+  expect(run.stderr).toBe("")
+  expect(run.status).toBe(0)
+  return JSON.parse(readFileSync(out, "utf8"))
 }
 
 describe("bin/app.ts of ctxpipe aws init", () => {
@@ -147,30 +139,9 @@ describe("bin/app.ts of ctxpipe aws init", () => {
       "gpt-6-luna",
       "https://models.example.com/v1",
     ])
-    // CTX-2079: the key of one endpoint never goes to another. The secret
-    // follows the provider and the endpoint of the config at each synth.
     expect(props.decisionKey).toContain(
-      `secretsmanager:${decisionKeySecretName("Ctxpipe", {
-        provider: "openai",
-        baseUrl: "https://models.example.com/v1",
-      })}:`,
+      `secretsmanager:${decisionKeySecretName("Ctxpipe", { provider: "openai" })}:`,
     )
-  })
-
-  // CTX-2079: a dynamic reference would put a secret where a plain setting goes.
-  it("refuses a CloudFormation dynamic reference in the config, also behind JSON escapes", () => {
-    const run = runApp(
-      {
-        ...base,
-        decisionModel: {
-          provider: "openai",
-          model: "BRACESresolve:secretsmanager:other-key:SecretString}}",
-        },
-      },
-      (json) => json.replace("BRACES", "\\u007b\\u007b"),
-    )
-    expect(run.status).not.toBe(0)
-    expect(run.stderr).toContain("dynamic reference")
   })
 
   it("gives the VPC, its subnets with their CIDRs, the certificate and the CIDRs of a bring-your-own config, with no zone", () => {

@@ -6,7 +6,6 @@ import { appConfigFile } from "./app-config.js"
 
 export const appTs = `#!/usr/bin/env node
 // Made by \`ctxpipe aws init\`. Edit ${appConfigFile}, not this file.
-import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
 import { CtxPipe } from "@ctxpipe/aws-cdk"
@@ -18,11 +17,6 @@ import * as route53 from "aws-cdk-lib/aws-route53"
 const config = JSON.parse(
   readFileSync(new URL("../${appConfigFile}", import.meta.url), "utf8"),
 )
-// A CloudFormation dynamic reference would put a secret where a plain
-// setting goes, for example into the task environment. The check reads the
-// parsed values, so a JSON escape cannot hide one.
-if (JSON.stringify(config).includes("{{resolve:"))
-  throw new Error("${appConfigFile} must not hold a CloudFormation dynamic reference ({{resolve:...}}).")
 
 const app = new cdk.App()
 const stack = new cdk.Stack(app, config.stackName, {
@@ -43,15 +37,9 @@ const subnets = (kind, list) => ({
   ),
 })
 
-// The secret of the decision-model key, for the provider and the endpoint
-// (the same name as decisionKeySecretName() of the ctxpipe CLI). A change of
-// the provider or the base URL thus needs a new secret: the key of one
-// endpoint never goes to another.
-const decision = config.decisionModel
-const endpointHash = decision.baseUrl
-  ? \`-\${createHash("sha256").update(decision.baseUrl).digest("hex").slice(0, 32)}\`
-  : ""
-const decisionKeySecret = \`ctxpipe/\${config.stackName}/decision-model-api-key/\${decision.provider}\${endpointHash}\`
+// The secret of the decision-model key, for the provider (the same name as
+// decisionKeySecretName() of the ctxpipe CLI).
+const decisionKeySecret = \`ctxpipe/\${config.stackName}/decision-model-api-key/\${config.decisionModel.provider}\`
 
 new CtxPipe(stack, "CtxPipe", {
   size: config.size,

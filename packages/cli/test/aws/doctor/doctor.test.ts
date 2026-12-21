@@ -1016,7 +1016,7 @@ describe("ctxpipe aws doctor", () => {
       const result = await check("decision.key", { dir: appDir })
       expect(result.status).toBe("needs_person")
       expect(result.fix?.say).toMatch(
-        /ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{32}/,
+        "ctxpipe/Ctxpipe/decision-model-api-key/openai",
       )
       expect(result.fix?.say).toContain(
         "decision model of openai at https://models.example.com/v1",

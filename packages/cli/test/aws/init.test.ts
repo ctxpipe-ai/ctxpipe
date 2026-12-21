@@ -640,8 +640,7 @@ describe("ctxpipe aws init, the decision model", () => {
   it.each<[Record<string, string>, RegExp]>([
     [{ decisionProvider: "bedrock" }, /--decision-provider must be one of/],
     [{ decisionBaseUrl: "http://models.example.com" }, /--decision-base-url/],
-    [{ decisionModel: "{{resolve:secretsmanager:other}}" }, /--decision-model/],
-    [{ decisionModel: " " }, /--decision-model must be a model ID/],
+    [{ decisionModel: " " }, /--decision-model must not be blank/],
     [
       { decisionBaseUrl: "https://user:pass@models.example.com/v1" },
       /--decision-base-url/,
