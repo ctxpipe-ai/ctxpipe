@@ -713,6 +713,15 @@ function buildCodexHooksOperation({
   // In the repository, init changes no Codex config through a link: the link
   // can lead to the config of another checkout.
   const repo = !relative(context.cwd, path).startsWith("..")
+  // On Windows, Node cannot hold the folder of the file (fs-operations), so
+  // a junction swapped in after this check could move the write: init names
+  // the hooks to add instead.
+  if (repo && process.platform === "win32")
+    return {
+      type: "manual",
+      description: `add the memory capture hooks to ${relativePath(path, context.cwd)}`,
+      detail: `Codex on Windows: init does not change ${relativePath(path, context.cwd)}. Add these hooks to it yourself:\n${codexHooksToml(context.captureScript).join("\n")}`,
+    }
   if (repo && linkOnPath(context.cwd, path))
     return {
       type: "manual",
@@ -723,9 +732,7 @@ function buildCodexHooksOperation({
     type: "write-text",
     path,
     description: `install Codex memory capture hooks at ${relativePath(path, context.cwd)}`,
-    // On Windows, Node cannot hold the folder of the file (fs-operations), so
-    // the hooks there go in with a plain write after the check above.
-    ...(repo && process.platform !== "win32" ? { noLinkIn: context.cwd } : {}),
+    ...(repo ? { noLinkIn: context.cwd } : {}),
     content(existing) {
       return upsertCodexConfigToml(existing, context.captureScript)
     },

@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path"
 
 import type { Client, McpAuthMode, Scope } from "../constants.js"
 import { CLIENTS, DEFAULT_BASE_URL, MCP_AUTH_MODES } from "../constants.js"
-import { entryExists, linkOnPath } from "../fs-operations.js"
+import { entryExists } from "../fs-operations.js"
 import {
   storedCaptureScript,
   withCaptureRunner,
@@ -238,10 +238,7 @@ function seedText(
     // as it writes.
     ...(olderSeeds.length > 0 && existsSync(path) ? { noLinkIn: cwd } : {}),
     content: (existing) =>
-      existing == null ||
-      (olderSeeds.includes(existing) && !linkOnPath(cwd, path))
-        ? content
-        : existing,
+      existing == null || olderSeeds.includes(existing) ? content : existing,
   }
 }
 

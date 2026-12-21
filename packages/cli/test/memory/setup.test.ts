@@ -1335,3 +1335,34 @@ describe("a cleanup step of memory init on Windows", () => {
     )
   })
 })
+
+describe("the repository Codex hooks on Windows", () => {
+  it("names the hooks to add and changes no Codex config", () => {
+    const { cwd, home } = freshRepo("windows-codex")
+    const config = join(cwd, ".codex", "config.toml")
+    mkdirSync(dirname(config), { recursive: true })
+    writeFileSync(config, 'model = "m"\n')
+    // The CLI runs on one platform; the test sets the platform of the process
+    // for the plan only.
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")
+    Object.defineProperty(process, "platform", { value: "win32" })
+    let ops: ReturnType<typeof buildMemoryHookOperations>
+    try {
+      ops = buildMemoryHookOperations({
+        clients: ["codex"],
+        scope: "repo",
+        context: createOperationContext({ cwd, homeDir: home }),
+      })
+    } finally {
+      if (platform) Object.defineProperty(process, "platform", platform)
+    }
+    expect(ops.some((op) => "path" in op && op.path === config)).toBe(false)
+    const step = ops.find(
+      (op) => op.type === "manual" && op.detail.startsWith("Codex on Windows"),
+    )
+    expect(step?.type === "manual" && step.detail).toContain(
+      "memory capture observe --host codex --event UserPromptSubmit",
+    )
+    expect(readFileSync(config, "utf8")).toBe('model = "m"\n')
+  })
+})
