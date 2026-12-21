@@ -9,10 +9,12 @@ import type { ChannelSend } from "./nitro-channel.js"
 import { nitroSessionHandle } from "./nitro-session-handle.js"
 
 /*
- * A nitro handle gives the caller all the output of a command that it reads.
- * The OpenCode adapter reads the stderr of `opencode serve` for the life of
- * the server, so it must not keep all of it: the sandbox decides how much it
- * writes. The channel here is a stand-in for the transport only.
+ * A nitro handle gives the caller all the output of a command that it reads,
+ * and stops the command when it holds 64 MiB that the caller did not read.
+ * The OpenCode adapter reads the stdout and stderr of `opencode serve` for
+ * the life of the server and keeps none of it after the start: the sandbox
+ * decides how much the server writes. The channel here is a stand-in for the
+ * transport only.
  */
 
 setFlagsFromString("--expose-gc")
@@ -61,6 +63,47 @@ describe("opencode serve on a nitro handle", () => {
     gc()
     const kept = process.memoryUsage().heapUsed - before
     await server.dispose()
-    expect(kept).toBeLessThan(32 * mib)
+    expect(kept).toBeLessThan(1 * mib)
+  }, 60_000)
+
+  it("does not stop a server that writes more than the unread-output limit after ready", async () => {
+    const mib = 1024 * 1024
+    let sent: (aborted: boolean) => void = () => undefined
+    const stdoutSent = new Promise<boolean>((resolve) => (sent = resolve))
+    const send: ChannelSend = async (_session, command, onEvent, signal) => {
+      if (command.type !== "exec") return
+      onEvent({ id: command.id, type: "started", pid: 7 })
+      // The ready line comes in two events, split inside the marker.
+      for (const part of ["opencode server lis", "tening on :4096\n"])
+        onEvent({
+          id: command.id,
+          type: "stdout",
+          data: Buffer.from(part).toString("base64"),
+        })
+      // 96 MiB of stdout after ready: above the 64 MiB that the nitro
+      // handle holds for a caller that does not read.
+      for (let n = 0; n < 96 && !signal?.aborted; n += 1) {
+        onEvent({
+          id: command.id,
+          type: "stdout",
+          data: randomBytes(mib * 0.75).toString("base64"),
+        })
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      sent(signal?.aborted ?? false)
+      await new Promise((resolve) => signal?.addEventListener("abort", resolve))
+    }
+    const handle = nitroSessionHandle({
+      sessionId: randomBytes(16).toString("hex"),
+      send,
+      close: async () => undefined,
+    })
+    const server = await startOpencodeServerInSandbox(handle, {
+      port: 4096,
+      cwd: "/workspace",
+    })
+    const stopped = await stdoutSent
+    await server.dispose()
+    expect(stopped).toBe(false)
   }, 60_000)
 })
