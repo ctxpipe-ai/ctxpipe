@@ -534,7 +534,8 @@ const rows = () => getSystemDb().select().from(agentSandboxPoolTasks)
 async function configSettled() {
   await getSystemDb()
     .update(agentSandboxPoolTasks)
-    .set({ configSettlesAt: new Date(Date.now() - 1000) })
+    // The database clock: a test can move the clock of Node.
+    .set({ configSettlesAt: sql`clock_timestamp() - interval '1 second'` })
 }
 
 /** Moves the claim of the session back by `ms`. */
@@ -930,6 +931,9 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(objects.has(config)).toBe(false)
     expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
     expect(channel.closed).toContain(sessionId)
+    // The row waits for a late config write of its broker.
+    await configSettled()
+    await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
     expect(await rows()).toEqual([])
   })
 
@@ -987,6 +991,9 @@ describe("nitro sandbox provider (Postgres)", () => {
     await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
     expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
+    // The row waits for a late config write of its broker.
+    await configSettled()
+    await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
     expect(await rows()).toEqual([])
   })
 
@@ -1009,6 +1016,9 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     expect(objects.has(`${ready?.taskKey}/config.json`)).toBe(false)
     expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    // The row waits for a late config write of its broker.
+    await configSettled()
+    await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
     expect(await rows()).toEqual([])
   })
 
@@ -1080,6 +1090,33 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(await rows()).toEqual([])
   })
 
+  it("deletes a config that lands after the cleanup, when a sweep failed the session during an unsettled write", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    const task = ecs.tasks.get(ready?.taskArn ?? "")
+    const channel = fakeChannel()
+    const key = `${ready?.taskKey}/config.json`
+    // The task stops while the write is on its way, and a sweep fails the
+    // session and cleans it up. The write gets a 5xx, which S3 can still
+    // store after each cleanup of the broker.
+    configPutErrors = 1
+    onConfigPut = async () => {
+      if (task) task.status = "STOPPED"
+      ecs.autoRun = false
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+    }
+
+    await expect(provider(channel).create({})).rejects.toThrow()
+    objects.set(key, "{}")
+
+    // The row waits for the config, so that a later sweep deletes it.
+    expect((await rows()).map((row) => row.state)).toEqual(["failing"])
+    await configSettled()
+    await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+    expect(objects.has(key)).toBe(false)
+    expect(await rows()).toEqual([])
+  })
+
   it("ends the session that a sweep failed while the broker checked the task", async () => {
     await tickUntil(async () => (await readyRows()).length === 1)
     const [ready] = await readyRows()
@@ -1103,6 +1140,9 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
     expect(configPuts).toEqual([])
 
+    await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+    // The row waits for a late config write of its broker.
+    await configSettled()
     await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
     expect(await rows()).toEqual([])
   })
@@ -1548,6 +1588,9 @@ describe("nitro sandbox provider (Postgres)", () => {
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
       expect(ecs.stopped).toEqual([quietRow?.taskArn])
+      // The row waits for a late config write of its broker.
+      await configSettled()
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       expect(await claimedRow(quiet.id)).toBeUndefined()
       expect(await claimedRow(active.id)).toBeDefined()
       expect(vaultsDeleted).toEqual([runVaultName(quiet.id)])
@@ -1887,6 +1930,9 @@ describe("nitro sandbox provider (Postgres)", () => {
       expect(objects.has(config)).toBe(false)
       expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
       expect(channel.closed).toEqual([handle.id])
+      // The row waits for a late config write of its broker.
+      await configSettled()
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       expect(await claimedRow(handle.id)).toBeUndefined()
     })
 
@@ -1968,6 +2014,9 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       expect(objects.has(config)).toBe(false)
       expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      // The row waits for a late config write of its broker.
+      await configSettled()
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       expect(await claimedRow(handle.id)).toBeUndefined()
     })
   })

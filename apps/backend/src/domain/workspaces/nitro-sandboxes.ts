@@ -845,11 +845,17 @@ async function sweepClaimed(
                 AGENT_EXIT_CODE.startMarkerTaken
             )
               logStartMarkerTaken(row.taskKey)
+            // The broker of a row with no handoff record can still have a
+            // config write in flight, so that row waits for its config.
+            const settle = row.handedOffAt
+              ? {}
+              : { configSettlesMs: CONFIG_SETTLE_MS }
             const failing =
               tasks && !isRunning(task)
-                ? await failSession(row, "the task does not run")
+                ? await failSession(row, "the task does not run", settle)
                 : !row.handedOffAt
                   ? await failSession(row, "the handoff did not end", {
+                      ...settle,
                       handoffMs: HANDOFF_MS,
                     })
                   : claimedAt < now - AGENT_SESSION_MAX_MS
