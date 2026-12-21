@@ -248,7 +248,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
 
   it("streams more than 64 MiB of stdout and stderr from another process, all of it and in order", async () => {
     const { sessionId } = await session()
-    // 9,000,000 numbered lines (about 71 MiB) on stdout, 1,000,000 on
+    // 9,000,000 numbered lines (about 67.6 MiB) on stdout, 1,000,000 on
     // stderr: each stream must arrive whole and in order.
     const job = await driver
       .handle(sessionId)
@@ -899,15 +899,20 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(total).toBeLessThanOrEqual(128 * 1024 * 1024)
   }, 120_000)
 
-  it("kills a command whose caller does not read 64 MiB of output, ends an aborted command at once, and passes no redirect of a sandbox port", async () => {
+  it("kills an exec above 64 MiB of output and a spawn whose caller does not read 64 MiB of it, ends an aborted command at once, and passes no redirect of a sandbox port", async () => {
     const { sessionId } = await session()
     const handle = driver.handle(sessionId)
+    await expect(
+      handle.process.exec("head -c 70000000 /dev/zero | tr '\\0' x", {
+        cwd: workdir,
+      }),
+    ).rejects.toThrow("more output than the backend keeps")
     const unread = await handle.process.spawn(
       "head -c 70000000 /dev/zero | tr '\\0' x",
       { cwd: workdir },
     )
     await expect(unread.wait()).rejects.toThrow(
-      "more output than the backend keeps unread",
+      "more output than the backend keeps",
     )
     const abort = new AbortController()
     const job = await handle.process.spawn("sleep 30", {
