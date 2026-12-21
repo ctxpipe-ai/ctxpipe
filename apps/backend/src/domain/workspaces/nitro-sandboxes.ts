@@ -316,6 +316,9 @@ function lambdaStarter(input: {
         InvocationType: "RequestResponse",
         Payload: JSON.stringify({ configUrl, startMarkerUrl }),
       }),
+      // Long enough for a cold start and a RunTask; a stalled call must not
+      // stop the pool loop.
+      { abortSignal: AbortSignal.timeout(60_000) },
     )
     if (response.FunctionError)
       throw new Error(
