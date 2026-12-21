@@ -18,6 +18,10 @@ import { describe, expect, it } from "vitest"
 import { applyOperation } from "../../src/fs-operations.js"
 import { createOperationContext } from "../../src/mcp/mcp-operations.js"
 import { buildMemoryHookOperations } from "../../src/memory/hooks.js"
+import {
+  MEMORY_README_SEED,
+  MEMORY_README_SEED_0_5,
+} from "../../src/memory/seed.js"
 import { ctxpipe, doctorCheck, freshRepo, plannedChanges } from "./cli.js"
 
 // Each defect here was found when a new customer ran `memory init` in a repository (CTX-1850).
@@ -1143,6 +1147,8 @@ describe("a cleanup step of memory init follows no link that appears after the p
       files.cline,
       "#!/bin/sh\n# ctxpipe memory capture: `memory init` writes this Cline hook.\nexec npx -y ctxpipe memory capture observe --host cline --event SessionStart\n",
     )
+    // The CLI cannot reach the moment between the plan and the apply, so the
+    // test calls the plan and the apply steps of init itself.
     const ops = buildMemoryHookOperations({
       clients: ["vscode", "opencode", "cline"],
       scope: "repo",
@@ -1167,5 +1173,38 @@ describe("a cleanup step of memory init follows no link that appears after the p
     }
     for (const [target, text] of targets)
       expect(readFileSync(target, "utf8"), target).toBe(text)
+  })
+})
+
+describe("the README seed of an older init", () => {
+  it("is replaced in a plain file, and stays when the file is a link", () => {
+    const { cwd, home } = freshRepo("readme-link")
+    const readme = join(cwd, ".ai", "memory", "README.md")
+    mkdirSync(dirname(readme), { recursive: true })
+    writeFileSync(readme, MEMORY_README_SEED_0_5)
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+    expect(readFileSync(readme, "utf8")).toBe(MEMORY_README_SEED)
+
+    // The README of another checkout, behind a link.
+    const other = mkdtempSync(join(tmpdir(), "ctxpipe-readme-other-"))
+    writeFileSync(join(other, "README.md"), MEMORY_README_SEED_0_5)
+    rmSync(readme)
+    symlinkSync(join(other, "README.md"), readme)
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+    expect(readFileSync(join(other, "README.md"), "utf8")).toBe(
+      MEMORY_README_SEED_0_5,
+    )
   })
 })

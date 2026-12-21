@@ -121,7 +121,7 @@ function writeFileAtomic(
 }
 
 /** Whether `path`, or a folder between it and `root`, is a symlink. */
-function linkOnPath(root: string, path: string): boolean {
+export function linkOnPath(root: string, path: string): boolean {
   for (let at = path; at.startsWith(`${root}${sep}`); at = dirname(at)) {
     try {
       if (lstatSync(at).isSymbolicLink()) return true

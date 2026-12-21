@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { Client, Scope } from "../constants.js"
 import {
   isUnreadableJson,
+  linkOnPath,
   operationChanges,
   readJsonObject,
 } from "../fs-operations.js"
@@ -873,16 +874,7 @@ function inRepoWithNoLink(root: string, path: string): boolean {
   const rel = relative(root, path)
   if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
     return false
-  let at = root
-  for (const part of rel.split(sep)) {
-    at = join(at, part)
-    try {
-      if (lstatSync(at).isSymbolicLink()) return false
-    } catch {
-      return true
-    }
-  }
-  return true
+  return !linkOnPath(root, path)
 }
 
 /**

@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path"
 
 import type { Client, McpAuthMode, Scope } from "../constants.js"
 import { CLIENTS, DEFAULT_BASE_URL, MCP_AUTH_MODES } from "../constants.js"
-import { entryExists } from "../fs-operations.js"
+import { entryExists, linkOnPath } from "../fs-operations.js"
 import {
   storedCaptureScript,
   withCaptureRunner,
@@ -233,8 +233,13 @@ function seedText(
     type: "write-text",
     path,
     description: `seed ${relativePath(path, cwd)} (${olderSeeds.length > 0 ? "if absent or an unchanged older seed" : "only if absent"})`,
+    // An older seed is replaced only in a plain file of the repository: a
+    // link can lead to the file of another checkout.
     content: (existing) =>
-      existing == null || olderSeeds.includes(existing) ? content : existing,
+      existing == null ||
+      (olderSeeds.includes(existing) && !linkOnPath(cwd, path))
+        ? content
+        : existing,
   }
 }
 
