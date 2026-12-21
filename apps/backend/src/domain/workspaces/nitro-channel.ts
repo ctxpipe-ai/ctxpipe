@@ -199,6 +199,8 @@ type HeldSession = {
   /** The requests of the session that the holder serves now. */
   requests: number
   polled: boolean
+  /** `<callback host>:<port>` of this process, as in the row. */
+  holder: string
 }
 
 /** The next state of a sink after `event`, or undefined for a wrong order. */
@@ -300,8 +302,9 @@ export function nitroChannel(input: {
   /** The bearer token that Agent Vault adds to the polls of the session. */
   const channelToken = (sessionId: string) => mac("token", sessionId)
   const hopToken = (sessionId: string) => mac("hop", sessionId)
-  const holderMac = (sessionId: string, holder: string) =>
-    mac("holder", sessionId, holder)
+  /** The HMAC of a row: its holder, and the time of its first poll. */
+  const holderMac = (sessionId: string, holder: string, firstPollAt?: Date) =>
+    mac("holder", sessionId, holder, firstPollAt?.toISOString() ?? "")
   const tokenHash = (token: string) =>
     createHash("sha256").update(token).digest("hex")
   // A poll of 120 s passes Agent Vault and the load balancer (the probe).
@@ -355,14 +358,21 @@ export function nitroChannel(input: {
         enqueue(session, command)
         return resolve()
       }
+      // An abort ends the command in the sandbox too: the caller stopped
+      // it, or the internal hop of the caller closed.
       const onAbort = () => {
         if (!session.sinks.delete(command.id)) return
-        if (command.type === "http")
-          enqueue(session, {
-            id: newCommandId(),
-            type: "cancel",
-            target: command.id,
-          })
+        enqueue(
+          session,
+          command.type === "http"
+            ? { id: newCommandId(), type: "cancel", target: command.id }
+            : {
+                id: newCommandId(),
+                type: "signal",
+                target: command.id,
+                signal: "SIGKILL",
+              },
+        )
         reject(signal?.reason)
       }
       session.sinks.set(command.id, {
@@ -418,9 +428,13 @@ export function nitroChannel(input: {
     }
     if (!session.polled) {
       session.polled = true
+      const firstPollAt = new Date()
       await getSystemDb()
         .update(sandboxChannels)
-        .set({ firstPollAt: new Date() })
+        .set({
+          firstPollAt,
+          holderMac: holderMac(sessionId, session.holder, firstPollAt),
+        })
         .where(eq(sandboxChannels.sessionId, sessionId))
         .catch((error: unknown) => {
           session.polled = false
@@ -509,7 +523,14 @@ export function nitroChannel(input: {
     await dispatchHeld(
       session,
       command,
-      (event) => response.write(`${JSON.stringify(event)}\n`),
+      (event) => {
+        response.write(`${JSON.stringify(event)}\n`)
+        // A caller that does not read: the sandbox cannot fill memory here.
+        if (response.writableLength > COMMAND_MAX_BYTES) {
+          left.abort(new Error("The caller of the hop does not read"))
+          response.destroy()
+        }
+      },
       left.signal,
     )
       .catch(() => undefined)
@@ -562,26 +583,36 @@ export function nitroChannel(input: {
     return server
   }
 
+  type ChannelRow = {
+    holder: string
+    holderMac: string
+    firstPollAt: Date | null
+  }
+  const rowColumns = {
+    holder: sandboxChannels.holder,
+    holderMac: sandboxChannels.holderMac,
+    firstPollAt: sandboxChannels.firstPollAt,
+  }
   /**
-   * The holder in the row of a session, when its HMAC matches; undefined
-   * when the channel is closed. Another writer of the row cannot send a
-   * command or a hop credential to a host of its choice.
+   * Whether the HMAC of a row matches its holder and its first poll. Another
+   * writer of the row cannot send a command or a hop credential to a host of
+   * its choice, and cannot make a first poll that did not come.
    */
-  const verifiedHolder = (
-    sessionId: string,
-    row: { holder: string; holderMac: string } | undefined,
-  ) => {
+  const validRow = (sessionId: string, row: ChannelRow) =>
+    sameSecret(
+      row.holderMac,
+      holderMac(sessionId, row.holder, row.firstPollAt ?? undefined),
+    )
+  /** The holder in the row of a session; undefined when it is closed. */
+  const verifiedHolder = (sessionId: string, row: ChannelRow | undefined) => {
     if (!row) return undefined
-    if (!sameSecret(row.holderMac, holderMac(sessionId, row.holder)))
+    if (!validRow(sessionId, row))
       throw new Error("The holder of the sandbox channel has no valid HMAC")
     return row.holder
   }
   const readHolder = async (sessionId: string) => {
     const [row] = await getSystemDb()
-      .select({
-        holder: sandboxChannels.holder,
-        holderMac: sandboxChannels.holderMac,
-      })
+      .select(rowColumns)
       .from(sandboxChannels)
       .where(eq(sandboxChannels.sessionId, sessionId))
     return verifiedHolder(sessionId, row)
@@ -639,10 +670,7 @@ export function nitroChannel(input: {
     const [row] = await getSystemDb()
       .delete(sandboxChannels)
       .where(eq(sandboxChannels.sessionId, sessionId))
-      .returning({
-        holder: sandboxChannels.holder,
-        holderMac: sandboxChannels.holderMac,
-      })
+      .returning(rowColumns)
     const holder = held ? undefined : verifiedHolder(sessionId, row)
     if (!holder) return
     await fetch(`http://${holder}${HOP_PATH}${sessionId}`, {
@@ -675,6 +703,7 @@ export function nitroChannel(input: {
         sinks: new Map(),
         requests: 0,
         polled: false,
+        holder,
       })
       tokens.set(tokenHash(channelToken(sessionId)), sessionId)
       try {
@@ -701,10 +730,7 @@ export function nitroChannel(input: {
     async firstPolls(sessionIds) {
       if (sessionIds.length === 0) return new Map()
       const rows = await getSystemDb()
-        .select({
-          sessionId: sandboxChannels.sessionId,
-          firstPollAt: sandboxChannels.firstPollAt,
-        })
+        .select({ sessionId: sandboxChannels.sessionId, ...rowColumns })
         .from(sandboxChannels)
         .where(
           and(
@@ -712,9 +738,13 @@ export function nitroChannel(input: {
             isNotNull(sandboxChannels.firstPollAt),
           ),
         )
+      // A first poll whose HMAC does not match did not come: the sweep then
+      // fails the session.
       return new Map(
         rows.flatMap((row) =>
-          row.firstPollAt ? [[row.sessionId, row.firstPollAt] as const] : [],
+          row.firstPollAt && validRow(row.sessionId, row)
+            ? [[row.sessionId, row.firstPollAt] as const]
+            : [],
         ),
       )
     },

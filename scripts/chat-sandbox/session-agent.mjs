@@ -511,11 +511,12 @@ async function runChannel(config, env, deadline) {
  * exist (or on a failure), or `false` for an object above the size limit.
  */
 async function readConfig(url, expiry) {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(
-      Math.max(1, Math.min(10_000, expiry - Date.now())),
-    ),
-  }).catch(() => undefined)
+  // One deadline for the answer and its body: a body that stalls ends at
+  // the expiry too.
+  const signal = AbortSignal.timeout(
+    Math.max(1, Math.min(10_000, expiry - Date.now())),
+  )
+  const response = await fetch(url, { signal }).catch(() => undefined)
   if (response?.status !== 200) {
     await response?.body?.cancel().catch(() => undefined)
     return null

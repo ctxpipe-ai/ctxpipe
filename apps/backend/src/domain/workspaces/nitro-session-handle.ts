@@ -46,10 +46,16 @@ const NITRO_CAPS: SandboxCapabilities = {
 const WORKDIR = "/workspace"
 /**
  * The most output of a command that the backend keeps: the output that a
- * reader did not take yet, and all the output of an `exec`. The sandbox
- * decides how much it writes, so a command above it is killed.
+ * reader did not take yet, all the output of an `exec`, and the body of an
+ * answer of a sandbox port. The sandbox decides how much it writes, so the
+ * backend stops a command above it, with no help from the sandbox.
  */
 const OUTPUT_MAX_CHARS = 64 * 1024 * 1024
+
+const outputLimitError = () =>
+  new Error(
+    "The sandbox command wrote more output than the backend keeps (64 MiB), so it was stopped",
+  )
 
 const newCommandId = () => randomBytes(16).toString("hex")
 
@@ -59,8 +65,9 @@ function shellQuote(value: string): string {
 }
 
 /**
- * An async iterable that a producer pushes text into. `push` gives false
- * when the text that no reader took is above {@link OUTPUT_MAX_CHARS}.
+ * An async iterable that a producer pushes text into. `push` keeps no text
+ * and gives false when the text that no reader took would be above
+ * {@link OUTPUT_MAX_CHARS}.
  */
 function textChannel() {
   const queued: string[] = []
@@ -73,10 +80,11 @@ function textChannel() {
   }
   return {
     push(text: string) {
+      if (unread + text.length > OUTPUT_MAX_CHARS) return false
       queued.push(text)
       unread += text.length
       notify()
-      return unread <= OUTPUT_MAX_CHARS
+      return true
     },
     end() {
       ended = true
@@ -123,7 +131,12 @@ export function nitroSessionHandle(input: {
       rejectPid = reject
     })
     let settled = false
-    let overflow = false
+    // The command ends here at once for an abort of the caller, and at the
+    // output limit. The channel then forgets the command and kills it.
+    const local = new AbortController()
+    const stopped = options.signal
+      ? AbortSignal.any([options.signal, local.signal])
+      : local.signal
     const kill = async (signal: NodeJS.Signals | number = "SIGTERM") => {
       if (settled) return
       const name =
@@ -155,6 +168,7 @@ export function nitroSessionHandle(input: {
               : {}),
           },
           (event: ChannelEvent) => {
+            if (stopped.aborted) return
             if (event.type === "started") resolvePid(event.pid)
             else if (event.type === "stdout" || event.type === "stderr") {
               const text = decoders[event.type].decode(
@@ -163,30 +177,23 @@ export function nitroSessionHandle(input: {
               )
               if (
                 text &&
-                !(event.type === "stdout" ? stdout : stderr).push(text) &&
-                !overflow
-              ) {
-                overflow = true
-                void kill("SIGKILL").catch(() => undefined)
-              }
+                !(event.type === "stdout" ? stdout : stderr).push(text)
+              )
+                local.abort(outputLimitError())
             } else if (event.type === "exit") code = event.code
             else if (event.type === "error") failure = event.message
           },
-          options.signal,
+          stopped,
         )
-        if (overflow)
-          throw new Error(
-            "The sandbox command wrote more output than the backend keeps (64 MiB), so it was killed",
-          )
+        if (stopped.aborted) throw stopped.reason
         if (failure !== undefined)
           throw new Error(`The sandbox command failed: ${failure}`)
         if (code === undefined)
           throw new Error("The sandbox command ended with no exit code")
-        if (options.signal?.aborted) throw options.signal.reason
         return code
       } catch (error) {
-        rejectPid(error)
-        throw options.signal?.aborted ? options.signal.reason : error
+        rejectPid(stopped.aborted ? stopped.reason : error)
+        throw stopped.aborted ? stopped.reason : error
       } finally {
         settled = true
         stdout.end()
@@ -195,17 +202,6 @@ export function nitroSessionHandle(input: {
     })()
     // `wait` gives the error; this keeps an unread failure from crashing.
     void exited.catch(() => undefined)
-    if (options.signal) {
-      const { signal } = options
-      const onAbort = () => void kill("SIGKILL").catch(() => undefined)
-      if (signal.aborted) onAbort()
-      else {
-        signal.addEventListener("abort", onAbort, { once: true })
-        void exited
-          .finally(() => signal.removeEventListener("abort", onAbort))
-          .catch(() => undefined)
-      }
-    }
     return {
       pid: await started,
       stdout,
@@ -224,17 +220,22 @@ export function nitroSessionHandle(input: {
     command: string,
     options: ProcessOptions & { stdin?: Uint8Array } = {},
   ): Promise<ExecResult> => {
-    const job = await spawn(command, options)
+    const stop = new AbortController()
+    const job = await spawn(command, {
+      ...options,
+      signal: options.signal
+        ? AbortSignal.any([options.signal, stop.signal])
+        : stop.signal,
+    })
     let total = 0
     const collect = async (stream: AsyncIterable<string>) => {
       let text = ""
       for await (const chunk of stream) {
         total += chunk.length
         if (total > OUTPUT_MAX_CHARS) {
-          await job.kill("SIGKILL")
-          throw new Error(
-            "The sandbox command wrote more output than the backend keeps (64 MiB), so it was killed",
-          )
+          const error = outputLimitError()
+          stop.abort(error)
+          throw error
         }
         text += chunk
       }
@@ -398,12 +399,37 @@ async function forward(
   )
   let failure: string | undefined
   try {
-    const chunks: Buffer[] = []
-    for await (const chunk of request) chunks.push(chunk as Buffer)
-    const body = Buffer.concat(chunks)
+    // A request body above the limit of a channel command is refused, and
+    // the bridge keeps none of it. The rest is read and dropped, so the
+    // client gets the 413.
+    const body = await new Promise<Buffer | undefined>((resolve, reject) => {
+      const chunks: Buffer[] = []
+      let size = 0
+      request.on("data", (chunk: Buffer) => {
+        size += chunk.length
+        if (size > 16 * 1024 * 1024) chunks.length = 0
+        else chunks.push(chunk)
+      })
+      request.on("end", () =>
+        resolve(size > 16 * 1024 * 1024 ? undefined : Buffer.concat(chunks)),
+      )
+      request.on("error", reject)
+    })
+    if (!body) {
+      response.writeHead(413).end()
+      return
+    }
     const headers: Record<string, string> = {}
     for (const [name, value] of Object.entries(request.headers))
       if (typeof value === "string") headers[name] = value
+    // A compressed answer could expand without a limit in the client.
+    headers["accept-encoding"] = "identity"
+    /** An event stream: the limit is for each event, else for the answer. */
+    let eventStream = false
+    /** The bytes of the answer, or of its open event. */
+    let answered = 0
+    /** The last byte of the body before, for an event end across chunks. */
+    let tail = Buffer.alloc(0)
     await route
       .send(
         route.sessionId,
@@ -420,24 +446,48 @@ async function forward(
           if (ended) return
           // The OpenCode client follows a redirect, and a redirect could send
           // it, and the prompt in its body, outside the vault: none passes.
-          if (
-            event.type === "head" &&
-            event.status >= 300 &&
-            event.status < 400
-          ) {
-            failure = "The sandbox port answered with a redirect"
+          const stopWith = (reason: string) => {
+            failure = reason
             ended = true
             aborted.abort()
-          } else if (event.type === "head")
-            response.writeHead(event.status, event.headers)
-          else if (event.type === "body") {
-            response.write(Buffer.from(event.data, "base64"))
-            // A client that does not read: the sandbox cannot fill memory.
-            if (response.writableLength > OUTPUT_MAX_CHARS) {
-              failure =
-                "The client of the sandbox port does not read its answer"
-              ended = true
-              aborted.abort()
+          }
+          if (event.type === "head") {
+            const encoding = Object.entries(event.headers).find(
+              ([name]) => name.toLowerCase() === "content-encoding",
+            )?.[1]
+            if (event.status >= 300 && event.status < 400)
+              stopWith("The sandbox port answered with a redirect")
+            else if (encoding !== undefined && encoding !== "identity")
+              stopWith("The sandbox port answered with a compressed body")
+            else {
+              eventStream = Object.entries(event.headers).some(
+                ([name, value]) =>
+                  name.toLowerCase() === "content-type" &&
+                  value.startsWith("text/event-stream"),
+              )
+              // The client gets the head at once, also of a quiet stream.
+              response.writeHead(event.status, event.headers).flushHeaders()
+            }
+          } else if (event.type === "body") {
+            const data = Buffer.from(event.data, "base64")
+            // The client keeps a whole answer, or a whole event of an event
+            // stream, in memory: each has the output limit.
+            const joined = Buffer.concat([tail, data])
+            const eventEnd = eventStream ? joined.lastIndexOf("\n\n") : -1
+            answered =
+              eventEnd >= 0
+                ? joined.length - eventEnd - 2
+                : answered + data.length
+            if (data.length > 0) tail = data.subarray(-1)
+            if (answered > OUTPUT_MAX_CHARS)
+              stopWith("The sandbox port answer is above 64 MiB")
+            else {
+              response.write(data)
+              // A client that does not read: the sandbox cannot fill memory.
+              if (response.writableLength > OUTPUT_MAX_CHARS)
+                stopWith(
+                  "The client of the sandbox port does not read its answer",
+                )
             }
           } else if (event.type === "error") {
             failure = event.message

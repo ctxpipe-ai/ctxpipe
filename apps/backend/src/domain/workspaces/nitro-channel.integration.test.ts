@@ -437,23 +437,29 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     for (const request of open) request.destroy()
   })
 
+  /** A command on the internal hop of the holder, as another process sends it. */
+  const hopRequest = (
+    sessionId: string,
+    channelUrl: string,
+    command: Record<string, unknown>,
+  ) =>
+    fetch(new URL(`/internal/sandbox-channel/v1/${sessionId}`, channelUrl), {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${createHmac("sha256", AUTH_SECRET)
+          .update(`ctxpipe-sandbox-channel-hop-v1\n${sessionId}`)
+          .digest("hex")}`,
+      },
+      body: JSON.stringify(command),
+    })
+
   it("sends an empty line on a quiet internal hop at each hold time, so no client idle timeout ends it", async () => {
     const { sessionId, channelUrl } = await session()
-    const hopToken = createHmac("sha256", AUTH_SECRET)
-      .update(`ctxpipe-sandbox-channel-hop-v1\n${sessionId}`)
-      .digest("hex")
-    const answer = await fetch(
-      new URL(`/internal/sandbox-channel/v1/${sessionId}`, channelUrl),
-      {
-        method: "POST",
-        headers: { authorization: `Bearer ${hopToken}` },
-        body: JSON.stringify({
-          id: randomBytes(16).toString("hex"),
-          type: "exec",
-          script: "sleep 5",
-        }),
-      },
-    )
+    const answer = await hopRequest(sessionId, channelUrl, {
+      id: randomBytes(16).toString("hex"),
+      type: "exec",
+      script: "sleep 5",
+    })
     expect(answer.status).toBe(200)
     const lines = (await answer.text()).split("\n").slice(0, -1)
     const exit = lines.findIndex((line) => line.includes('"exit"'))
@@ -493,6 +499,149 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     ).rejects.toThrow("no valid HMAC")
     expect(reached).toBe(false)
   })
+
+  it("gives the broker no first poll that another writer of the row made", async () => {
+    const { sessionId } = await bareSession()
+    await getSystemDb()
+      .update(sandboxChannels)
+      .set({ firstPollAt: new Date() })
+      .where(eq(sandboxChannels.sessionId, sessionId))
+    expect(await driver.firstPolls([sessionId])).toEqual(new Map())
+  })
+
+  /**
+   * Events of `type` for the command `id` with `mib` MiB of data in all, as
+   * a sandbox sends them: 1.5 MiB in each event, 3 events in each POST.
+   */
+  async function flood(
+    post: (body: Record<string, unknown>) => Promise<{ status: number }>,
+    input: { id: string; type: string; mib: number; seq: number; ack: number },
+  ) {
+    const data = Buffer.alloc(1536 * 1024, "x").toString("base64")
+    let { seq } = input
+    for (let sent = 0; sent < input.mib; sent += 4.5) {
+      const events = Array.from({ length: 3 }, () => ({
+        id: input.id,
+        type: input.type,
+        data,
+      }))
+      const answer = await post({ wait: false, ack: input.ack, seq, events })
+      expect(answer.status).toBe(200)
+      seq += 1
+    }
+    return seq
+  }
+
+  it("stops a command above the output limit when the sandbox ignores the kill", async () => {
+    const { sessionId, post } = await bareSession()
+    const spawned = holder.handle(sessionId).process.spawn("yes", {
+      cwd: workdir,
+    })
+    const first = await post({ wait: true, ack: 0, seq: 0, events: [] })
+    const id = first.commands[0]?.command.id ?? ""
+    await post({
+      wait: false,
+      ack: 1,
+      seq: 1,
+      events: [{ id, type: "started", pid: 7 }],
+    })
+    const job = await spawned
+    // Nobody reads the output; the sandbox sends 72 MiB and no exit event.
+    const waited = job.wait().then(
+      () => "exited",
+      (error: unknown) => String(error),
+    )
+    await flood(post, { id, type: "stdout", mib: 72, seq: 2, ack: 1 })
+    expect(await waited).toContain("more output than the backend keeps")
+    const kill = await post({ wait: true, ack: 1, seq: 0, events: [] })
+    expect(
+      kill.commands.map(({ command }) => [command.type, command.target]),
+    ).toEqual([["signal", id]])
+  }, 60_000)
+
+  it("kills a command whose caller on the internal hop does not read", async () => {
+    const { sessionId, channelUrl, post } = await bareSession()
+    const id = randomBytes(16).toString("hex")
+    // The answer of the hop is never read.
+    void hopRequest(sessionId, channelUrl, {
+      id,
+      type: "exec",
+      script: "yes",
+    }).catch(() => undefined)
+    const first = await post({ wait: true, ack: 0, seq: 0, events: [] })
+    expect(first.commands[0]?.command.id).toBe(id)
+    await post({
+      wait: false,
+      ack: 1,
+      seq: 1,
+      events: [{ id, type: "started", pid: 7 }],
+    })
+    await flood(post, { id, type: "stdout", mib: 54, seq: 2, ack: 1 })
+    const kill = await post({ wait: true, ack: 1, seq: 0, events: [] })
+    expect(
+      kill.commands.map(({ command }) => [command.type, command.target]),
+    ).toEqual([["signal", id]])
+  }, 60_000)
+
+  it("refuses a large request to a sandbox port, a compressed answer, and an answer above 64 MiB", async () => {
+    const { sessionId, post } = await bareSession()
+    const { url } = await holder.handle(sessionId).ports.connect(4096)
+    const large = await fetch(`${url}/x`, {
+      method: "POST",
+      body: Buffer.alloc(17 * 1024 * 1024),
+    })
+    expect(large.status).toBe(413)
+
+    let ack = 0
+    let seq = 1
+    /** One request through the bridge, and the http command of the sandbox. */
+    const request = async () => {
+      const answer = fetch(`${url}/session`)
+      const polled = await post({ wait: true, ack, seq: 0, events: [] })
+      const command = polled.commands.at(-1)
+      ack = command?.seq ?? ack
+      expect(command?.command.type).toBe("http")
+      return { answer, id: command?.command.id ?? "" }
+    }
+
+    const compressed = await request()
+    await post({
+      wait: false,
+      ack,
+      seq: seq++,
+      events: [
+        {
+          id: compressed.id,
+          type: "head",
+          status: 200,
+          headers: { "content-encoding": "gzip" },
+        },
+      ],
+    })
+    const refused = await compressed.answer
+    expect(refused.status).toBe(502)
+    expect(await refused.text()).toContain("compressed")
+
+    const huge = await request()
+    await post({
+      wait: false,
+      ack,
+      seq: seq++,
+      events: [
+        {
+          id: huge.id,
+          type: "head",
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      ],
+    })
+    const cut = expect(
+      huge.answer.then((answer) => answer.arrayBuffer()),
+    ).rejects.toThrow()
+    seq = await flood(post, { id: huge.id, type: "body", mib: 72, seq, ack })
+    await cut
+  }, 60_000)
 
   it("kills a command above the output limit, ends an aborted command at once, and passes no redirect of a sandbox port", async () => {
     const { sessionId } = await session()

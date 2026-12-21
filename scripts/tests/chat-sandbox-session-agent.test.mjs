@@ -43,6 +43,8 @@ async function fakeBucket() {
     markerPuts: [],
     /** The GET of the config never answers. */
     stall: false,
+    /** The GET of the config sends its head and part of its body, then stops. */
+    stallBody: false,
     /** The PUT of the marker stores it, and its answer is lost. */
     loseMarkerAnswer: false,
   }
@@ -51,6 +53,10 @@ async function fakeBucket() {
     if (request.method === "GET" && path === "/task/config.json") {
       bucket.configGets += 1
       if (bucket.stall) return
+      if (bucket.stallBody) {
+        response.writeHead(200, { "content-length": "100" })
+        return response.write("{")
+      }
       if (bucket.config === undefined) return response.writeHead(404).end()
       return response.writeHead(200).end(bucket.config)
     }
@@ -448,6 +454,19 @@ test("a config GET that never answers ends at the expiry of the URL with exit co
     const started = Date.now()
     assert.equal(await sessionAgent(s3.env(2)), EXIT.configMissing)
     assert.ok(Date.now() - started < 4_000)
+  } finally {
+    s3.close()
+  }
+})
+
+test("a config body that stops after its head ends at the expiry of the URL with exit code 4, and puts no start marker", async () => {
+  const s3 = await fakeBucket()
+  try {
+    s3.bucket.stallBody = true
+    const started = Date.now()
+    assert.equal(await sessionAgent(s3.env(2)), EXIT.configMissing)
+    assert.ok(Date.now() - started < 4_000)
+    assert.equal(s3.bucket.markerPuts.length, 0)
   } finally {
     s3.close()
   }

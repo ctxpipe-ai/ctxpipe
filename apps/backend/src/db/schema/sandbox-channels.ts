@@ -15,9 +15,10 @@ export const sandboxChannels = pgTable("sandbox_channels", {
   /** `<callback host>:<port>` of the internal hop of the holder. */
   holder: text("holder").notNull(),
   /**
-   * An HMAC of the session and the holder with a key from `AUTH_SECRET`. A
-   * process sends a command to the holder only when it matches, so a row
-   * that another writer changed cannot send a command elsewhere.
+   * An HMAC of the session, the holder and the first poll, with a key from
+   * `AUTH_SECRET`. A process sends a command to the holder, and gives a
+   * first poll to the broker, only when it matches: a row that another
+   * writer changed cannot send a command elsewhere or fake a first poll.
    */
   holderMac: text("holder_mac").notNull(),
   /**
