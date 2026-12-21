@@ -21,7 +21,7 @@ import {
 import { openRouterProvider } from "../services/openRouterProvider.js"
 import { planeModelRoute } from "../services/planeModels.js"
 
-/** The Jev model of the OpenRouter Decisions API, the default decision model. */
+/** The Jev model of the OpenRouter Decisions API: the default model of the `openrouter` decision provider. */
 export const JEV_MODEL = `${JEV_PROVIDER}/jev-1.14`
 
 export type DecisionModel = {

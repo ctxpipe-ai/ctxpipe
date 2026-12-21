@@ -63,6 +63,13 @@ const base = {
 }
 
 function synthProps(config: Record<string, unknown>) {
+  const run = runApp(config)
+  expect(run.stderr).toBe("")
+  expect(run.status).toBe(0)
+  return JSON.parse(readFileSync(run.out, "utf8"))
+}
+
+function runApp(config: Record<string, unknown>) {
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-aws-app-"))
   mkdirSync(join(dir, "bin"))
   mkdirSync(join(dir, "node_modules/@ctxpipe/aws-cdk"), { recursive: true })
@@ -97,9 +104,7 @@ function synthProps(config: Record<string, unknown>) {
       CDK_DEFAULT_ACCOUNT: "111122223333",
     },
   })
-  expect(run.stderr).toBe("")
-  expect(run.status).toBe(0)
-  return JSON.parse(readFileSync(out, "utf8"))
+  return { ...run, out }
 }
 
 describe("bin/app.ts of ctxpipe aws init", () => {
@@ -147,6 +152,19 @@ describe("bin/app.ts of ctxpipe aws init", () => {
         baseUrl: "https://models.example.com/v1",
       })}:`,
     )
+  })
+
+  // CTX-2079: a dynamic reference would put a secret where a plain setting goes.
+  it("refuses a CloudFormation dynamic reference in the config", () => {
+    const run = runApp({
+      ...base,
+      decisionModel: {
+        provider: "openai",
+        model: "{{resolve:secretsmanager:other-key:SecretString}}",
+      },
+    })
+    expect(run.status).not.toBe(0)
+    expect(run.stderr).toContain("dynamic reference")
   })
 
   it("gives the VPC, its subnets with their CIDRs, the certificate and the CIDRs of a bring-your-own config, with no zone", () => {

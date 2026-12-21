@@ -211,9 +211,10 @@ const failed = (id: string, error: unknown, hide?: string): CheckResult => {
 }
 
 /**
- * The secret of the decision-model key (`apiKeySecret` of the app), from
- * DECISION_MODEL_API_KEY. Doctor marks this fix only for a secret name, not
- * for an ARN. It never prints the key.
+ * The secret of the decision-model key, for the provider and the endpoint
+ * of the app (`decisionKeySecretName`), from DECISION_MODEL_API_KEY. The
+ * person approves it in the doctor fix, which names the provider and the
+ * endpoint. It never prints the key.
  */
 async function makeDecisionKeySecret(
   context: DoctorContext,
@@ -221,16 +222,9 @@ async function makeDecisionKeySecret(
   const id = "deploy.decisionKey"
   const decision = context.settings.app?.config.decisionModel
   if (!decision) return { id, status: "skip", detail: "No app folder." }
-  // Deploy makes only the default secret of the endpoint: a key never goes
-  // to a secret that the config names.
-  if (decision.apiKeySecret)
-    return {
-      id,
-      status: "skip",
-      detail: `The secret ${decision.apiKeySecret} is not the default secret: put the key in it.`,
-    }
   const name = decisionKeySecretName(context.settings.stackName, decision)
-  const key = process.env[decisionKeyEnv]?.trim() ?? ""
+  // Doctor checked that the value is one plain key.
+  const key = process.env[decisionKeyEnv] ?? ""
   const provider = decision.provider
   try {
     await new SecretsManagerClient(context.aws()).send(

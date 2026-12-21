@@ -13,7 +13,7 @@ import {
 import {
   decisionKeyAdvice,
   decisionKeyEnv,
-  decisionKeySecret,
+  decisionKeySecretName,
 } from "../../app-config.js"
 import type { CheckResult } from "../../result.js"
 import { type DoctorContext, errorName, isAccessDenied } from "../context.js"
@@ -40,7 +40,8 @@ export async function checkDecisionKey(
       detail:
         "Runs after ctxpipe aws init: the key belongs to the decision provider of --decision-provider.",
     }
-  const secretName = decisionKeySecret(context.settings.stackName, decision)
+  const secretName = decisionKeySecretName(context.settings.stackName, decision)
+  const endpoint = `${decision.provider}${decision.baseUrl ? ` at ${decision.baseUrl}` : ""}`
   const client = new SecretsManagerClient(context.aws())
   const needsPerson = (detail: string): CheckResult => ({
     id: ID,
@@ -51,8 +52,10 @@ export async function checkDecisionKey(
       wait: "minutes",
     },
   })
-  const notPlain =
-    "It holds more than one plain API key: put only the key in it."
+  const notPlain = (value: string) =>
+    value.trim() === ""
+      ? "It is empty: put the key in it."
+      : "It holds more than one plain API key: put only the key in it."
 
   let secret: "there" | "missing" | "unknown"
   try {
@@ -78,16 +81,18 @@ export async function checkDecisionKey(
         detail: `The secret ${secretName} is there. Not tested: the AWS credentials may not read it.`,
       }
     }
-    return isPlainKey((value ?? "").trim())
+    // The app gives the value as it is, so a line break at the end is a
+    // wrong key too.
+    return isPlainKey(value ?? "")
       ? {
           id: ID,
           status: "pass",
           detail: `The secret ${secretName} holds a key. Doctor does not test it with the provider.`,
         }
-      : needsPerson(`The secret ${secretName}: ${notPlain}`)
+      : needsPerson(`The secret ${secretName}: ${notPlain(value ?? "")}`)
   }
 
-  const envKey = process.env[decisionKeyEnv]?.trim()
+  const envKey = process.env[decisionKeyEnv]
   if (!envKey) {
     if (secret === "unknown")
       return {
@@ -99,19 +104,15 @@ export async function checkDecisionKey(
       `Neither the secret ${secretName} nor ${decisionKeyEnv} is there.`,
     )
   }
-  // Deploy makes only the default secret: a key never goes to a secret that
-  // the config names.
-  if (decision.apiKeySecret)
-    return needsPerson(
-      `The secret ${secretName} is not there. Put the key in it: deploy makes only the default secret.`,
-    )
-  if (!isPlainKey(envKey)) return needsPerson(`${decisionKeyEnv}: ${notPlain}`)
+  if (!isPlainKey(envKey))
+    return needsPerson(`${decisionKeyEnv}: ${notPlain(envKey)}`)
   return {
     id: ID,
     status: "warn",
     detail: `${decisionKeyEnv} is set.`,
     fix: {
-      say: `\`ctxpipe aws deploy\` copies ${decisionKeyEnv} into the secret ${secretName} after your approval.`,
+      // The person approves the provider and the endpoint that get the key.
+      say: `\`ctxpipe aws deploy\` copies ${decisionKeyEnv} into the secret ${secretName} after your approval. The app then sends that key to the decision model of ${endpoint}: approve only if the key belongs there.`,
       byDeploy: true,
     },
   }

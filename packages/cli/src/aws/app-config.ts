@@ -27,21 +27,14 @@ export interface AppDecisionModel {
   model?: string
   /** The base URL, for example of an OpenAI-compatible server. */
   baseUrl?: string
-  /**
-   * The key source that the user chose (`--decision-key-secret`): the name
-   * or ARN of a Secrets Manager secret. Absent for the default secret of the
-   * provider and the endpoint (`decisionKeySecretName`).
-   */
-  apiKeySecret?: string
 }
 
-/** The secret of the decision-model key of an app: the one that the user chose, else the default one. */
-export function decisionKeySecret(
-  stackName: string,
-  model: AppDecisionModel,
-): string {
-  return model.apiKeySecret ?? decisionKeySecretName(stackName, model)
-}
+/**
+ * A model ID: no space and no brace, so it cannot be a CloudFormation
+ * dynamic reference (`{{resolve:…}}`) that would put a secret in the task
+ * environment.
+ */
+export const modelIdPattern = /^[^\s{}]+$/
 
 /** The environment variable that `ctxpipe aws deploy` copies into the secret of the decision-model key. */
 export const decisionKeyEnv = "DECISION_MODEL_API_KEY"
@@ -115,11 +108,7 @@ export function decisionKeySecretName(
 
 /** The secret of the decision-model key in a text for a person, before init names it. */
 export const decisionKeySecretPlaceholder =
-  "ctxpipe/<stack name>/decision-model-api-key/<provider> (or the secret of --decision-key-secret)"
-
-/** The name or the ARN of a Secrets Manager secret. */
-export const secretIdPattern =
-  /^(?:arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+|[A-Za-z0-9/_+=.@-]{1,512})$/
+  "ctxpipe/<stack name>/decision-model-api-key/<provider>, with -<hash> of the base URL when you gave --decision-base-url (doctor names it)"
 
 /**
  * What the user does to give the decision-model key. The user enters the
@@ -128,7 +117,7 @@ export const secretIdPattern =
  * same text.
  */
 export function decisionKeyAdvice(secretName: string): string {
-  return `Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager in the secret ${secretName} (in the AWS console), or export ${decisionKeyEnv} in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.`
+  return `Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager (in the AWS console) in the secret ${secretName}, or export ${decisionKeyEnv} in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.`
 }
 
 /** Reads `ctxpipe.aws.json` of an app folder. Gives undefined when the file is not there; throws for a file that is not valid. */
@@ -252,19 +241,14 @@ function parseDecisionModel(raw: unknown, source: string): AppDecisionModel {
     throw new Error(
       `${source}: "decisionModel.baseUrl" must be an HTTPS URL with no user, password or query`,
     )
-  const apiKeySecret = value.apiKeySecret
-  if (
-    apiKeySecret !== undefined &&
-    (typeof apiKeySecret !== "string" || !secretIdPattern.test(apiKeySecret))
-  )
+  if (model !== undefined && !modelIdPattern.test(model))
     throw new Error(
-      `${source}: "decisionModel.apiKeySecret" must be the name or ARN of a Secrets Manager secret`,
+      `${source}: "decisionModel.model" must be a model ID with no space and no brace`,
     )
   return {
     provider: provider as DecisionProvider,
     ...(model ? { model } : {}),
     ...(baseUrl ? { baseUrl } : {}),
-    ...(apiKeySecret ? { apiKeySecret } : {}),
   }
 }
 

@@ -170,7 +170,11 @@ describe("decisionModel", () => {
       { baseUrl: "https://models.example.com/v1?key=x" },
       /baseUrl/,
     ],
-    ["an empty key secret", { apiKeySecret: "" }, /apiKeySecret/],
+    [
+      "a dynamic reference as the model",
+      { model: "{{resolve:secretsmanager:other:SecretString}}" },
+      /decisionModel.model/,
+    ],
   ])("throws for %s", (_name, change, message) => {
     const dir = appDir(
       JSON.stringify({

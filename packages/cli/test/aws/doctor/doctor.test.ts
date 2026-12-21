@@ -981,12 +981,21 @@ describe("ctxpipe aws doctor", () => {
       expect(result.detail).toContain("Not tested")
     })
 
-    it("warns, by deploy, when only the variable is set", async () => {
+    it("warns, by deploy, when only the variable is set, and names the endpoint that gets the key", async () => {
+      writeApp(appDir, {
+        decisionModel: {
+          provider: "openai",
+          baseUrl: "https://models.example.com/v1",
+        },
+      })
       world.secret = undefined
       vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
-      const result = await check("decision.key")
+      const result = await check("decision.key", { dir: appDir })
       expect(result.status).toBe("warn")
       expect(result.fix?.byDeploy).toBe(true)
+      expect(result.fix?.say).toContain(
+        "openai at https://models.example.com/v1",
+      )
       expect(JSON.stringify(result)).not.toContain(GOOD_KEY)
     })
 
@@ -994,6 +1003,7 @@ describe("ctxpipe aws doctor", () => {
     it.each([
       ["a JSON object", '{"apiKey":"sk-secret","other":"sk-other"}'],
       ["a line break", "sk-secret\r\nX-Evil: 1"],
+      ["a line break at the end", "sk-secret\n"],
     ])(
       "needs a person for a secret with %s, and never prints it",
       async (_name, value) => {
@@ -1003,6 +1013,13 @@ describe("ctxpipe aws doctor", () => {
         expect(JSON.stringify(result)).not.toContain("sk-secret")
       },
     )
+
+    it("needs a person for an empty secret, and says that it is empty", async () => {
+      world.secret = { value: " ", readable: true }
+      const result = await check("decision.key")
+      expect(result.status).toBe("needs_person")
+      expect(result.detail).toContain("It is empty")
+    })
 
     it("names the secret of the provider and the endpoint of the config", async () => {
       writeApp(appDir, {
@@ -1017,21 +1034,6 @@ describe("ctxpipe aws doctor", () => {
       expect(result.fix?.say).toMatch(
         /ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{8}/,
       )
-    })
-
-    it("does not let deploy copy the key into a secret that the config names", async () => {
-      writeApp(appDir, {
-        decisionModel: {
-          provider: "gemini",
-          apiKeySecret: "team/other-key",
-        },
-      })
-      world.secret = undefined
-      vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
-      const result = await check("decision.key", { dir: appDir })
-      expect(result.status).toBe("needs_person")
-      expect(result.fix?.byDeploy).toBeUndefined()
-      expect(result.fix?.say).toContain("team/other-key")
     })
   })
 })

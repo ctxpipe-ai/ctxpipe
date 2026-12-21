@@ -637,30 +637,15 @@ describe("ctxpipe aws init, the decision model", () => {
     })
   })
 
-  it("writes the secret of --decision-key-secret as the key source", async () => {
-    server.use(
-      hostedZones([{ id: "ZCHILD", name: "ctxpipe.example.com" }]),
-      npmLatest("4.0.0"),
-    )
-    const arn =
-      "arn:aws:secretsmanager:eu-west-1:111122223333:secret:team/decision-key-AbCdEf"
-    const out = await initApp(
-      { ...flags, decisionKeySecret: arn },
-      () => {},
-      work,
-    )
-    expect(out.config?.decisionModel.apiKeySecret).toBe(arn)
-  })
-
   it.each<[Record<string, string>, RegExp]>([
     [{ decisionProvider: "bedrock" }, /--decision-provider must be one of/],
     [{ decisionBaseUrl: "http://models.example.com" }, /--decision-base-url/],
-    [{ decisionModel: " " }, /--decision-model must not be blank/],
+    [{ decisionModel: "{{resolve:secretsmanager:other}}" }, /--decision-model/],
+    [{ decisionModel: " " }, /--decision-model must be a model ID/],
     [
       { decisionBaseUrl: "https://user:pass@models.example.com/v1" },
       /--decision-base-url/,
     ],
-    [{ decisionKeySecret: "not a secret!" }, /--decision-key-secret/],
   ])("refuses %o before any AWS call", async (bad, message) => {
     await expect(initApp({ ...flags, ...bad }, () => {}, work)).rejects.toThrow(
       message,

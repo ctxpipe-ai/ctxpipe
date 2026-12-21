@@ -27,7 +27,11 @@ export async function invokeCommitSubjectModel(
   const { getModel } = await import("../../retrieval/services/modelProvider.js")
   // The fast tier of the operator's provider: a model ID in code would
   // point at one provider (CTX-2079).
-  const model = getModel("fast", { name: "workspace.commit-subject" })
+  // A low effort keeps a reasoning model of the tier inside the deadline.
+  const model = getModel("fast", {
+    effort: "low",
+    name: "workspace.commit-subject",
+  })
   const cancellation = new AbortController()
   // A whole-response deadline (the call does not stream). Normal answers take
   // up to about 5 s; 15 s keeps them and still ends a hung call.

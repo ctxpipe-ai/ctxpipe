@@ -141,7 +141,7 @@ another model provider, the data terms of that provider apply.
 
 Set a decision model (see [Decision model](#decision-model)). The one
 exception is `MODEL_PROVIDER=openrouter`, or `openai-like` on
-`openrouter.ai`: then the knowledge plane has a default decision model
+`openrouter.ai`: then, with no decision settings, the decision model is Jev
 through the same key. On Bedrock, enable the embedding model
 (Cohere Embed v4 in the US and the EU, else Titan Text Embeddings V2) and the
 image model in the Amazon Bedrock console for your region.
@@ -276,7 +276,7 @@ All providers use the same OpenAI-compatible embeddings API. Ollama exposes it a
 MODEL_PROVIDER=azure
 MODEL_PROVIDER_API_KEY=<your-azure-api-key>
 MODEL_PROVIDER_URL=https://YOUR_RESOURCE.openai.azure.com/openai/deployments/YOUR_DEPLOYMENT
-# Set model env vars to your deployment names as needed.
+MODEL_FAST_NAME=<your deployment name>
 ```
 
 ### Amazon Bedrock (native SDK)

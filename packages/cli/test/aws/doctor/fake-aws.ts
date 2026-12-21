@@ -1,5 +1,5 @@
 // A fake AWS account for the doctor and deploy tests: msw handlers for each AWS API,
-// public DNS and OpenRouter call that doctor makes, driven by one state
+// and each public DNS lookup that doctor makes, driven by one state
 // object. The defaults are an account where each check passes.
 
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -51,8 +51,7 @@ export interface World {
   auroraVersions: { version: string; status: string }[]
   secret?: { value: string; readable: boolean }
   describeSecretDenied?: boolean
-  /** The credit left of each OpenRouter key that is valid. */
-  /** Each AWS operation, and each call to OpenRouter and public DNS. */
+  /** Each AWS operation, and each public DNS lookup. */
   calls: string[]
   /** The access key id that signed each Route 53 zone list. */
   zoneListKeys: string[]

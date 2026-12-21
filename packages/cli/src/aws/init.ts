@@ -14,7 +14,7 @@ import {
   appConfigFile,
   type AwsAppConfig,
   certificateArnPattern,
-  secretIdPattern,
+  modelIdPattern,
   type DecisionProvider,
   decisionProviders,
   isPlainHttpsUrl,
@@ -58,8 +58,6 @@ export interface InitFlags {
   decisionProvider?: string
   decisionModel?: string
   decisionBaseUrl?: string
-  /** The key source: the name or ARN of an existing secret with the decision key. */
-  decisionKeySecret?: string
 }
 
 const constructPackage = "@ctxpipe/aws-cdk"
@@ -138,8 +136,13 @@ export async function initApp(
       `--decision-provider must be one of ${decisionProviders.join(", ")}`,
     )
   const decisionModel = flags.decisionModel?.trim()
-  if (flags.decisionModel !== undefined && !decisionModel)
-    throw new UsageError("--decision-model must not be blank")
+  if (
+    flags.decisionModel !== undefined &&
+    !modelIdPattern.test(decisionModel ?? "")
+  )
+    throw new UsageError(
+      "--decision-model must be a model ID with no space and no brace",
+    )
   const decisionBaseUrl = flags.decisionBaseUrl?.trim()
   if (
     flags.decisionBaseUrl !== undefined &&
@@ -147,14 +150,6 @@ export async function initApp(
   )
     throw new UsageError(
       "--decision-base-url must be an HTTPS URL with no user, password or query, for example https://models.example.com/v1",
-    )
-  const decisionKeySecret = flags.decisionKeySecret?.trim()
-  if (
-    flags.decisionKeySecret !== undefined &&
-    !secretIdPattern.test(decisionKeySecret ?? "")
-  )
-    throw new UsageError(
-      "--decision-key-secret must be the name or ARN of a Secrets Manager secret",
     )
   if (
     existsSync(dir) &&
@@ -258,7 +253,6 @@ export async function initApp(
       provider: decisionProvider as DecisionProvider,
       ...(decisionModel ? { model: decisionModel } : {}),
       ...(decisionBaseUrl ? { baseUrl: decisionBaseUrl } : {}),
-      ...(decisionKeySecret ? { apiKeySecret: decisionKeySecret } : {}),
     },
   }
   mkdirSync(join(dir, "bin"), { recursive: true })
