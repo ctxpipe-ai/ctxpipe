@@ -30,6 +30,18 @@ export function parseKind(summary) {
   return { kind: match[1], breaking: match[2] === "!", text: summary.slice(match[0].length) }
 }
 
+// The packages that a changeset file names, and the text after its front
+// matter, or null when the file has no front matter.
+export function parseChangeset(text) {
+  const match = /^---\r?\n([\s\S]*?)^---[ \t]*$/m.exec(text)
+  if (!match || match.index !== 0) return null
+  const packages = match[1]
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => /^\s*["']?([^"':]+)["']?\s*:/.exec(line)?.[1] ?? line.trim())
+  return { packages, body: text.slice(match[0].length) }
+}
+
 // Puts the entries of the newest version of a CHANGELOG in the groups of their
 // kind. A version stays as it is when it has no bump heading (it is grouped
 // already) or no entry with a tag (a published version of a package that this

@@ -8,23 +8,23 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
-import { groups, parseKind } from "./changelog.mjs"
+import { groups, parseChangeset, parseKind } from "./changelog.mjs"
 
 // The problem of one changeset file, or null when it is valid.
 export function changesetProblem(text) {
-  const match = /^---\r?\n([\s\S]*?)^---[ \t]*$/m.exec(text)
-  if (!match || match.index !== 0) return "has no front matter"
-  const hasPackages = match[1].split("\n").some((line) => line.trim() !== "")
-  if (!hasPackages) return null
+  const changeset = parseChangeset(text)
+  if (!changeset) return "has no front matter"
+  if (changeset.packages.length === 0) return null
   // The summary starts after the end of the `---` line and one blank line.
-  const kind = parseKind(text.slice(match[0].length).replace(/^\r?\n(\r?\n)?/, ""))
-  // An entry of a group starts with its bold area label, for example
-  // `fix: **MCP:** …` (ADR-020, item 7).
-  if (kind && groups.some(([group]) => group === kind.kind) && !/^\*\*[^*\n]+:\*\* +\S/.test(kind.text))
+  const kind = parseKind(changeset.body.replace(/^\r?\n(\r?\n)?/, ""))
+  if (!kind) {
+    const tags = groups.map(([name]) => `"${name}: "`).join(", ")
+    return `names a package but has no kind. Start the summary with one of ${tags} (add "!" before the colon for a breaking change)`
+  }
+  // The text starts with its area in bold, for example `fix: **MCP:** …`.
+  if (!/^\*\*[^\s*][^*\n]*:\*\* +\S/.test(kind.text))
     return `has no area label. Start the text after the kind with the area in bold, for example "fix: **MCP:** The tool works again."`
-  if (kind) return null
-  const tags = groups.map(([kind]) => `"${kind}: "`).join(", ")
-  return `names a package but has no kind. Start the summary with one of ${tags} (add "!" before the colon for a breaking change)`
+  return null
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

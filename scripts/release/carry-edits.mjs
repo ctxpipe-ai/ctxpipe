@@ -2,51 +2,73 @@
 // item 8).
 //
 // On each push to main, changesets/action resets the release branch to main
-// and runs `pnpm ci:version` again. Thus `changeset version` writes the notes
-// again from the changesets, and a hand edit of a CHANGELOG.md in the version
-// PR is lost. `pnpm ci:version` runs this script before `changeset version`:
+// and runs `pnpm ci:version` again, so `changeset version` writes the notes
+// again from the changesets. `pnpm ci:version` runs this script after
+// `changeset version` and before the regroup step. For the new version of each
+// packages/*/CHANGELOG.md:
 //
-// 1. It reads the unreleased version of each packages/*/CHANGELOG.md on the
-//    release branch. Each entry has the hidden marker `<!-- cs:<name> -->` of
-//    its changeset.
-// 2. When the text of an entry is not the text of its changeset in the main
-//    commit of the version PR (a person edited it), it writes the edited text
-//    into the changeset. Thus the edit wins over a later change of the
-//    changeset on main.
-// 3. When an entry of such a changeset is not in the notes (a person deleted
-//    it), it removes the package from the changeset. A changeset with no
-//    package gives no entry.
-// 4. It adds the marker of each changeset to the first line of its summary.
+// 1. It adds the hidden marker `<!-- cs:<name> -->` of its changeset to the
+//    first line of each entry. It finds the changeset by its text: the default
+//    changelog writes the summary as it is.
+// 2. It reads the notes of the version PR: the commit `refs/version-pr/notes`,
+//    which the step "Find the edits of the version PR" of the Release job
+//    writes (only commits of a person). With no such commit, it stops here.
+// 3. When an entry of a changeset of the version PR differs from that
+//    changeset (a person edited it), it writes the edited text, with the kind
+//    tag of the changeset. When such an entry is not in the notes of the
+//    version PR (a person deleted it), it removes the entry.
 //
-// Then `changeset version` writes the notes as before. A changeset with no
-// entry yet (a new merge) gives a new entry. The script changes only the
-// changeset files of the checkout. `changeset version` removes them, so the
-// version PR keeps its form.
+// The script changes only the notes. The changesets, and thus the packages and
+// the bumps of the release, stay as they are. A changeset with no entry yet (a
+// new merge) gives a new entry, and an edit wins over a later change of its
+// changeset on main.
 
 import { execFileSync } from "node:child_process"
-import { readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
 
-import { parseKind } from "./changelog.mjs"
+import { parseChangeset, parseKind } from "./changelog.mjs"
 
+const marker = (name) => `<!-- cs:${name} -->`
 const markerPattern = /<!-- cs:([\w.-]+) -->/
 
-// The front matter lines and the summary of a changeset file.
-function parseChangeset(text) {
-  const match = /^---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(text)
-  return {
-    frontMatter: match[1].split("\n").filter((line) => line.trim() !== ""),
-    summary: text.slice(match[0].length).trim(),
+// Each Git error stops the script, and thus the release, so that the Release
+// job does not push notes with no edits.
+const git = (args, input) => execFileSync("git", args, { input, maxBuffer: 1 << 30 })
+
+// The text of each path at a commit, or null for a path that is not there.
+// One `git cat-file` reads all of them.
+function readAt(commit, paths) {
+  const output = git(["cat-file", "--batch"], paths.map((path) => `${commit}:${path}\n`).join(""))
+  const files = new Map()
+  let at = 0
+  for (const path of paths) {
+    const end = output.indexOf("\n", at)
+    const header = output.subarray(at, end).toString()
+    if (header.endsWith(" missing")) {
+      files.set(path, null)
+      at = end + 1
+      continue
+    }
+    const size = Number(header.split(" ")[2])
+    files.set(path, output.subarray(end + 1, end + 1 + size).toString())
+    at = end + 1 + size + 1
   }
+  return files
 }
 
-function formatChangeset({ frontMatter, summary }) {
-  return `---\n${frontMatter.map((line) => `${line}\n`).join("")}---\n${summary ? `\n${summary}\n` : ""}`
+// The changesets of a commit that name a package, by name.
+function changesetsAt(commit) {
+  const paths = git(["ls-tree", "--name-only", commit, ".changeset/"])
+    .toString()
+    .split("\n")
+    .filter((path) => path.endsWith(".md") && path !== ".changeset/README.md")
+  return new Map(
+    [...readAt(commit, paths)]
+      .map(([path, text]) => [basename(path, ".md"), parseChangeset(text)])
+      .filter(([, changeset]) => changeset?.packages.length > 0),
+  )
 }
-
-// The package of a front matter line, for example `"@ctxpipe/aws-cdk": patch`.
-const packageOf = (line) => /^\s*["']?([^"':]+)["']?\s*:/.exec(line)?.[1]
 
 // A text with no space at the end of a line, and no blank line at its start
 // or end, so that the notes and a changeset compare.
@@ -57,110 +79,109 @@ const normalize = (text) =>
     .join("\n")
     .trim()
 
-// The text of a summary after its kind tag, in the form that the notes show.
-const summaryText = (summary) => normalize(parseKind(summary)?.text ?? summary)
-
-// The text of the version section of a CHANGELOG that is not in the
-// published CHANGELOG, or null when the newest section is published.
-function unreleasedSection(notes, published) {
-  const heading = /^## .*$/m.exec(notes)
-  if (!heading || published.split("\n").includes(heading[0])) return null
-  const rest = notes.slice(heading.index + heading[0].length)
-  const next = rest.search(/^## /m)
-  return next === -1 ? rest : rest.slice(0, next)
+// The lines of the newest version of a CHANGELOG, and the entries of that
+// version: the line range of each list item, with its continuation lines. The
+// version is null when the earlier CHANGELOG has its heading too.
+function newestVersion(notes, earlier) {
+  const lines = notes.split("\n")
+  const start = lines.findIndex((line) => line.startsWith("## "))
+  if (start === -1 || earlier.split("\n").includes(lines[start])) return null
+  const next = lines.findIndex((line, index) => index > start && line.startsWith("## "))
+  const end = next === -1 ? lines.length : next
+  const entries = []
+  for (let index = start + 1; index < end; index++) {
+    const line = lines[index]
+    if (line.startsWith("- ")) entries.push({ start: index, end: index + 1 })
+    else if (entries.length > 0 && entries.at(-1).end === index && line.startsWith("  ")) entries.at(-1).end = index + 1
+  }
+  return { lines, start, end, entries }
 }
 
-// The text of each entry of a version section, by the name of its changeset.
-// An entry starts on the line with its marker. A list entry (`- …`) ends
-// before the next line that is not indented. The announcement of a release
-// (a `release: ` changeset) has no list item; it ends before the next
-// heading or marker. The text has no list prefix, Breaking prefix, commit,
-// marker or indent, as the summary of the changeset.
-function sectionEntries(section) {
-  const entries = new Map()
-  let entry = null
-  for (const line of section.split("\n")) {
-    const name = markerPattern.exec(line)?.[1]
-    if (name) {
-      entry = { listItem: line.startsWith("- "), lines: [line] }
-      entries.set(name, entry)
-    } else if (/^#{2,3} /.test(line) || (entry?.listItem && line !== "" && !line.startsWith("  "))) entry = null
-    else entry?.lines.push(line)
+// The text of an entry, as in its changeset: no list prefix, Breaking prefix,
+// commit, marker or indent.
+function entryText(lines) {
+  const [first, ...rest] = lines
+  const head = first.replace(markerPattern, "").replace(/^- (\*\*Breaking:\*\* )?([0-9a-f]{7,40}: )?/, "")
+  return normalize([head, ...rest.map((line) => line.replace(/^ {2}/, ""))].join("\n"))
+}
+
+const summaryOf = (changeset) => normalize(changeset.body)
+
+// The release notes of the version PR for one package: the text of each entry
+// by changeset, and the changesets that have a marker in that version.
+function editedEntries(version) {
+  if (!version) return { texts: new Map(), named: new Set() }
+  const texts = new Map()
+  for (const entry of version.entries) {
+    const lines = version.lines.slice(entry.start, entry.end)
+    const name = markerPattern.exec(lines[0])?.[1]
+    if (name) texts.set(name, entryText(lines))
   }
-  return new Map(
-    [...entries].map(([name, { listItem, lines }]) => {
-      const [first, ...rest] = lines
-      const head = first.replace(markerPattern, "").trimEnd()
-      const text = listItem
-        ? [head.replace(/^- (\*\*Breaking:\*\* )?([0-9a-f]{7,40}: )?/, ""), ...rest.map((line) => line.replace(/^ {2}/, ""))]
-        : [head, ...rest]
-      return [name, normalize(text.join("\n"))]
-    }),
+  const named = new Set(
+    version.lines.slice(version.start, version.end).flatMap((line) => [...line.matchAll(new RegExp(markerPattern, "g"))].map((match) => match[1])),
   )
+  return { texts, named }
 }
 
-// The changeset file with the edits of the version PR for one package: the
-// text of the entry when a person edited it, and no package when a person
-// deleted the entry. `original` is the changeset in the main commit of the
-// version PR.
-function carryEdits(changeset, original, pkg, entry) {
-  const current = parseChangeset(changeset)
-  if (entry === undefined)
-    return formatChangeset({ ...current, frontMatter: current.frontMatter.filter((line) => packageOf(line) !== pkg) })
-  if (entry === summaryText(parseChangeset(original).summary)) return changeset
-  const kind = parseKind(current.summary)
-  const tag = kind ? current.summary.slice(0, current.summary.length - kind.text.length) : ""
-  return formatChangeset({ ...current, summary: `${tag}${entry}` })
-}
+const files = readdirSync("packages")
+  .map((dir) => join("packages", dir, "CHANGELOG.md"))
+  .filter((file) => existsSync(file))
+const changesets = changesetsAt("HEAD")
+const earlierNotes = readAt("HEAD", files)
 
-// The changeset file with the marker of its name on the first line of its
-// summary. A changeset with no package stays as it is.
-function addMarker(changeset, name) {
-  const parsed = parseChangeset(changeset)
-  if (parsed.frontMatter.length === 0) return changeset
-  const [first, ...rest] = parsed.summary.split("\n")
-  return formatChangeset({ ...parsed, summary: [`${first} <!-- cs:${name} -->`, ...rest].join("\n") })
-}
+// The notes of the version PR, and the main commit that they were made from.
+const edited = git(["for-each-ref", "--format=%(objectname)", "refs/version-pr/notes"]).toString().trim()
+const base = edited && git(["merge-base", "HEAD", edited]).toString().trim()
+const editedNotes = edited ? readAt(edited, files) : new Map()
+const publishedNotes = edited ? readAt(base, files) : new Map()
+const originals = edited ? changesetsAt(base) : new Map()
+// Notes from before the markers have no marker: then a missing entry is not a
+// deletion.
+const marked = [...editedNotes.values()].some((notes) => notes && markerPattern.test(notes))
+if (!edited) console.log("carry-edits: no notes of the version PR to keep")
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-  const show = (commit, path) => {
-    try {
-      return git("show", `${commit}:${path}`)
-    } catch {
-      return null
+for (const file of files) {
+  const version = newestVersion(readFileSync(file, "utf8"), earlierNotes.get(file) ?? "")
+  if (!version) continue
+  const pkg = JSON.parse(readFileSync(join(file, "..", "package.json"), "utf8")).name
+  const editedNotesOfFile = editedNotes.get(file)
+  const edits = editedEntries(editedNotesOfFile && newestVersion(editedNotesOfFile, publishedNotes.get(file) ?? ""))
+  const unused = new Set([...changesets].filter(([, changeset]) => changeset.packages.includes(pkg)).map(([name]) => name))
+  const replacements = new Map()
+  for (const entry of version.entries) {
+    const lines = version.lines.slice(entry.start, entry.end)
+    const text = entryText(lines)
+    const name = [...unused].find((candidate) => summaryOf(changesets.get(candidate)) === text)
+    if (!name) continue
+    unused.delete(name)
+    const original = originals.get(name)
+    const inVersionPr = marked && original?.packages.includes(pkg)
+    if (inVersionPr && !edits.named.has(name)) {
+      console.log(`carry-edits: ${pkg}: the version PR deleted the entry of ${name}`)
+      replacements.set(entry.start, { end: entry.end, lines: [] })
+      continue
     }
+    const editedText = inVersionPr && edits.texts.get(name)
+    const kind = parseKind(text)
+    const originalText = original && normalize(parseKind(summaryOf(original))?.text ?? summaryOf(original))
+    const newText = editedText && editedText !== originalText ? editedText : (kind?.text ?? text)
+    if (newText !== (kind?.text ?? text)) console.log(`carry-edits: ${pkg}: the version PR edited the entry of ${name}`)
+    const [first, ...rest] = `${kind ? text.slice(0, text.length - kind.text.length) : ""}${newText}`.split("\n")
+    const prefix = /^- ([0-9a-f]{7,40}: )?/.exec(lines[0])[0]
+    replacements.set(entry.start, {
+      end: entry.end,
+      lines: [`${prefix}${first} ${marker(name)}`, ...rest.map((line) => `  ${line}`)],
+    })
   }
-  const files = readdirSync(".changeset").filter((file) => file.endsWith(".md") && file !== "README.md")
-  const changesets = new Map(files.map((file) => [file.slice(0, -".md".length), readFileSync(join(".changeset", file), "utf8")]))
-
-  // The release branch, and the main commit that its version commit is on.
-  // With no release branch (no open version PR), there is no edit to keep.
-  const release = "refs/remotes/origin/changeset-release/main"
-  let base = null
-  try {
-    git("fetch", "--no-tags", "origin", `+refs/heads/changeset-release/main:${release}`)
-    base = git("merge-base", "HEAD", release).trim()
-  } catch {
-    console.log("carry-edits: no release branch, so no edit to keep")
-  }
-
-  for (const dir of base ? readdirSync("packages") : []) {
-    const notes = show(release, `packages/${dir}/CHANGELOG.md`)
-    const section = notes && unreleasedSection(notes, show(base, `packages/${dir}/CHANGELOG.md`) ?? "")
-    if (!section) continue
-    const entries = sectionEntries(section)
-    // Notes from before the markers: a missing entry is not a deletion.
-    if (entries.size === 0) continue
-    const pkg = JSON.parse(readFileSync(join("packages", dir, "package.json"), "utf8")).name
-    for (const [name, changeset] of changesets) {
-      const original = show(base, `.changeset/${name}.md`)
-      if (!original || !parseChangeset(original).frontMatter.some((line) => packageOf(line) === pkg)) continue
-      const carried = carryEdits(changeset, original, pkg, entries.get(name))
-      if (carried !== changeset) console.log(`carry-edits: ${name} (${pkg}) takes the notes of the version PR`)
-      changesets.set(name, carried)
+  const out = []
+  for (let index = 0; index < version.lines.length; index++) {
+    const replacement = replacements.get(index)
+    if (!replacement) {
+      out.push(version.lines[index])
+      continue
     }
+    out.push(...replacement.lines)
+    index = replacement.end - 1
   }
-
-  for (const [name, changeset] of changesets) writeFileSync(join(".changeset", `${name}.md`), addMarker(changeset, name))
+  writeFileSync(file, out.join("\n"))
 }

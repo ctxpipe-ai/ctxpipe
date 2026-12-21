@@ -50,11 +50,11 @@ fix: **AWS CDK:** The sandbox host starts again after a reboot.
 
 ## Edit the release notes
 
-Edit the release notes in the version PR: change the text of an entry in a `CHANGELOG.md`, or delete an entry. Keep the hidden marker `<!-- cs:<name> -->` at the end of the first line of each entry. The marker links the entry to its changeset.
+Edit the release notes in the version PR, in the GitHub editor or in a commit that you sign: change the text of an entry in a `CHANGELOG.md`, or delete an entry. Keep the hidden marker `<!-- cs:<name> -->` at the end of the first line of each entry. The marker links the entry to its changeset.
 
-On the next merge to `main`, the Release job writes your edits into the changesets before `changeset version` ([`scripts/release/carry-edits.mjs`](../scripts/release/carry-edits.mjs), [ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 8). Thus the new changes come in as new entries, and your edits stay. A deleted entry stays deleted. When your edit and a later change of the same changeset on `main` differ, your edit wins.
+When the Release job writes the version PR again, it keeps your edits ([`scripts/release/carry-edits.mjs`](../scripts/release/carry-edits.mjs), [ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 8). The new changes come in as new entries. A deleted entry stays deleted, and the release keeps its version. When your edit and a later change of the same changeset on `main` differ, your edit wins. The job keeps only the edits of a person: a commit of a bot, or a commit that GitHub did not verify, and each commit after it, is lost.
 
-Your edit adds a commit to the version PR, so its `Merge gate` fails until the next merge to `main` writes the version PR again. Add text only inside an entry, for example as an indented line under a list entry: text with no marker outside an entry is lost. For a new entry, merge a new changeset to `main`.
+Your edit adds a commit to the version PR, so its `Merge gate` fails until the Release job writes the version PR again. This occurs on the next merge to `main`. To do it with no merge, rerun the Release job of the newest Deploy run of `main`. Add text only inside an entry, for example as an indented line under a list entry: text with no marker outside an entry is lost. For a new entry, merge a new changeset to `main`.
 
 ## Snapshot prerelease
 

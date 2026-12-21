@@ -528,6 +528,49 @@ jobs:
         with:
           bun-version: 1.4.5
 
+      # The edits of the version PR that `pnpm ci:version` keeps (ADR-020
+      # item 8, scripts/release/carry-edits.mjs). It keeps only the edits of a
+      # person: the first commit after main must be the signed commit of the
+      # changesets action, as in version_pr_gate, and each later commit one
+      # that GitHub verified, of a user account, made in the GitHub editor or
+      # by that user. The newest such commit becomes refs/version-pr/notes,
+      # which the reset of the changesets action keeps. A commit of another
+      # writer, and each commit after it, is not kept. A Git or API error stops
+      # the job, so that it does not push notes with no edits.
+      - name: Find the edits of the version PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          head=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
+          if [ -z "$head" ]; then
+            echo "No version PR, so no edit to keep."
+            exit 0
+          fi
+          git fetch -q origin "$head"
+          kept=""
+          for commit in $(git rev-list --reverse "$(git merge-base "$GITHUB_SHA" "$head")..$head"); do
+            made=$(gh api "repos/$REPO/commits/$commit" \
+              --jq '[.author.login, .author.type, .committer.login, .commit.verification.verified] | map(tostring) | join(" ")')
+            read -r author type committer verified <<< "$made"
+            if [ -z "$kept" ]; then
+              trusted=$([ "$made" = "github-actions[bot] Bot web-flow true" ] && echo yes || echo no)
+            else
+              trusted=$([ "$type" = User ] && [ "$verified" = true ] &&
+                { [ "$committer" = web-flow ] || [ "$committer" = "$author" ]; } && echo yes || echo no)
+            fi
+            if [ "$trusted" = no ]; then
+              echo "::warning::The version PR keeps no edit from $commit on ($made)."
+              break
+            fi
+            kept=$commit
+          done
+          if [ -n "$kept" ]; then
+            git update-ref refs/version-pr/notes "$kept"
+            echo "The version PR keeps the notes of $kept."
+          fi
+
       # changesets/action v2 pushes the version commit through the GitHub API
       # and takes the token only from `github-token`, not from GITHUB_TOKEN.
       - name: Create Release Pull Request or Publish
