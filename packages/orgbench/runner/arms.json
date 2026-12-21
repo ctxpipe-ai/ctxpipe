@@ -567,16 +567,6 @@
       "mcp": true,
       "sourceTools": true,
       "goldContext": false,
-      "mcpTools": [
-        "list_workspaces",
-        "search_knowledge",
-        "search_code",
-        "find_symbol",
-        "get_related",
-        "follow_links",
-        "read_file",
-        "list_files"
-      ],
       "disallowedTools": ["WebSearch", "WebFetch"],
       "serverReserveUsd": 0.12
     },

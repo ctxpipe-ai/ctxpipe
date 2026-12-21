@@ -40,6 +40,7 @@ const write = (path: string, value: string | object) => {
 type Server = { name: string; url: string }
 type Job = {
   job_name: string
+  extra_instructions: string[]
   environment: {
     extra_docker_compose: string[]
     mounts: object[]
@@ -76,10 +77,10 @@ for name in json.loads(sys.argv[3]):
     out[name] = {
         "job": run.job_config(args, config, twin, name, arm, model, task, "r1", Path("/corpus/view")),
         "env": {k: v for k, v in env.items() if k.startswith(("SOURCE_TWIN", "STORE_TWIN", "GITHUB_SNAPSHOT", "ATLASSIAN_SNAPSHOT", "MCP_PROXY"))},
-        "preamble": run.preamble(config, twin, arm, name, run.task_repos(task)),
         "proxied": run.proxied(arm),
     }
     out[name]["servers"] = run.checked_servers(arm, out[name]["job"])
+    out[name]["preamble"] = out[name]["job"]["extra_instructions"][0]
 print(json.dumps(out))`,
       twin,
       JSON.stringify(arms),
@@ -230,26 +231,6 @@ describe("the runner of the arm tools+ctx", () => {
     expect(files(only.job)).toContain("rovo-tools.yaml")
   })
 
-  it("refuses the hosted Rovo server in the arm, because one proxy holds one credential", () => {
-    const done = spawnSync(
-      "python3",
-      [
-        "-c",
-        `import json, sys; sys.path.insert(0, sys.argv[1]); import run
-from pathlib import Path
-from types import SimpleNamespace
-config = json.load(open(run.BENCH / "arms.json"))
-arm = {**config["arms"]["tools+ctx"], "rovo": "https://mcp.atlassian.com/v2/mcp"}
-task = run.BENCH.parent / "tasks" / "zulip-v2" / "${TASK}"
-run.job_config(SimpleNamespace(out=Path("/runs/x")), config, config["twins"]["zulip-v2"], "tools+ctx", arm, config["models"]["haiku"], task, "r1", Path("/c"))`,
-        BENCH,
-      ],
-      { encoding: "utf8" },
-    )
-    expect(done.status).not.toBe(0)
-    expect(done.stderr).toMatch(/tools\+ctx.*Rovo/)
-  })
-
   it("gives each run an id that Harbor and the span query accept, and reads the build of each name", () => {
     const result = JSON.parse(
       python(
@@ -325,6 +306,17 @@ run.build_arms(["tools", "checkout"], {"kept": "origin/main"}, config, False)`,
       { encoding: "utf8" },
     )
     expect(refused.stderr).toMatch(/need the arm ctx or tools\+ctx/)
+    // With no build, the arm would read the production MCP: run.py stops first.
+    const out = mkdtempSync(join(tmpdir(), "orgbench-combined-run-"))
+    const production = spawnSync(
+      "python3",
+      [join(BENCH, "run.py"), "--out", out, "--arms", `${NEUTRAL},${COMBINED}`],
+      { encoding: "utf8" },
+    )
+    expect(production.status).not.toBe(0)
+    expect(production.stderr).toContain(
+      "the arm tools+ctx reads a build on the bench stack: give --kept REF",
+    )
   })
 })
 
@@ -339,7 +331,7 @@ const use = (id: string, name: string, input: object = {}) => ({
   name,
   input,
 })
-const answer = (id: string, content: unknown, error = false) => ({
+const answer = (id: string, content: string | object[], error = false) => ({
   type: "user",
   message: {
     content: [
@@ -371,7 +363,8 @@ function combinedTrial(
   write(join(out, "sources", "r1", "calls.json"), {
     github: { "search/issues": 1 },
     zulip: { messages: 2 },
-    statuses: { "200": 3 },
+    mail: { "stats.lua": 1 },
+    statuses: { "200": 4 },
   })
   const span = {
     traceId: "t1",
@@ -394,7 +387,7 @@ function combinedTrial(
   )
 }
 
-function recordCombined(out: string, servers = ["github", "ctxpipe"]) {
+function recordCombined(out: string) {
   return JSON.parse(
     python(
       `import record
@@ -402,11 +395,10 @@ from pathlib import Path
 # The recorder waits up to five minutes for a missing span: a clock that jumps.
 record.time = type("Clock", (), {"now": 0, "time": lambda self: setattr(self, "now", self.now + 100) or self.now, "sleep": lambda self, s: None})()
 record.STACK_TELEMETRY = Path(sys.argv[2]) / "otel"
-run = record.record_run(out=Path(sys.argv[2]), run_id="r1", model="haiku", arm="tools+ctx:kept", task="${TASK}", trial=1, attempt=1, repos=8, cap_usd=1, mcp=True, started=0, ended=1, telemetry_env="local-bench-kept", task_dir=Path(sys.argv[3]), snapshot={}, sources=True, servers=json.loads(sys.argv[4]))
+run = record.record_run(out=Path(sys.argv[2]), run_id="r1", model="haiku", arm="tools+ctx:kept", task="${TASK}", trial=1, attempt=1, repos=8, cap_usd=1, mcp=True, started=0, ended=1, telemetry_env="local-bench-kept", task_dir=Path(sys.argv[3]), snapshot={}, sources=True, servers=["github", "ctxpipe"])
 print(json.dumps(run))`,
       out,
       join(BENCH, "../tasks", "zulip-v2", TASK),
-      JSON.stringify(servers),
     ),
   )
 }
@@ -459,6 +451,14 @@ const chooser = [
   answer("c2", '{"content": "text"}'),
   assistant("m4", use("g2", "mcp__github__issue_read", { owner: "zulip" })),
   answer("g2", "MCP error -32602: Invalid arguments for tool issue_read", true),
+  // A late block of message m2: it stays in the first source message.
+  assistant(
+    "m2",
+    use("b2", "Bash", {
+      command: "curl -s 'http://lists-snapshot/api/stats.lua?q=cache'",
+    }),
+  ),
+  answer("b2", '{"emails": []}'),
 ]
 
 describe("the record of a run of the arm tools+ctx", () => {
@@ -485,12 +485,13 @@ describe("the record of a run of the arm tools+ctx", () => {
           ownServiceErrors: 0,
         },
         zulip: { calls: 2 },
+        mail: { calls: 1 },
       },
       choice: {
         servers: { github: "late", ctxpipe: "connected" },
         selected: { ctxpipe: 1, github: 1 },
         firstSelection: { response: 1, providers: ["ctxpipe", "github"] },
-        firstUse: { response: 2, providers: ["github", "zulip"] },
+        firstUse: { response: 2, providers: ["github", "mail", "zulip"] },
         firstCtxpipeUse: 3,
       },
     })
@@ -527,31 +528,73 @@ describe("the record of a run of the arm tools+ctx", () => {
     })
   })
 
-  it("marks a run invalid when a server of the arm is missing", () => {
-    const out = mkdtempSync(join(tmpdir(), "orgbench-combined-record-"))
-    combinedTrial(
-      out,
-      [
-        init(
-          [
-            { name: "github", status: "failed" },
-            { name: "ctxpipe", status: "connected" },
-          ],
-          ["mcp__ctxpipe__search_knowledge"],
-        ),
-        assistant("m1", use("c1", "mcp__ctxpipe__search_knowledge")),
-        answer("c1", '{"hits": []}'),
-      ],
-      { proxy: { statuses: { "200": 3 }, toolCallsAnswered: 1 } },
-    )
-    const run = recordCombined(out)
-    expect(run.valid).toBe(false)
-    expect(run.choice.servers).toEqual({
-      github: "missing",
-      ctxpipe: "connected",
+  it("marks a run invalid only when a server failed or was absent and never showed", () => {
+    const cases = [
+      // GitHub failed at the start and was never seen.
+      {
+        github: "failed",
+        ctxpipe: "connected",
+        statuses: { "200": 3 },
+        answered: 1,
+        calls: 1,
+      },
+      // ctxpipe failed at the start: a 2xx of the proxy to `initialize` is no tool call.
+      {
+        github: "connected",
+        ctxpipe: "failed",
+        statuses: { "200": 2 },
+        answered: 0,
+        calls: 0,
+      },
+      // GitHub was pending and never called: not seen, and still valid.
+      {
+        github: "pending",
+        ctxpipe: "connected",
+        statuses: { "200": 3 },
+        answered: 1,
+        calls: 1,
+      },
+    ]
+    const runs = cases.map((c) => {
+      const out = mkdtempSync(join(tmpdir(), "orgbench-combined-record-"))
+      combinedTrial(
+        out,
+        [
+          init(
+            [
+              { name: "github", status: c.github },
+              { name: "ctxpipe", status: c.ctxpipe },
+            ],
+            [],
+          ),
+          ...(c.calls
+            ? [
+                assistant("m1", use("c1", "mcp__ctxpipe__search_knowledge")),
+                answer("c1", '{"hits": []}'),
+              ]
+            : []),
+        ],
+        {
+          proxy: { statuses: c.statuses, toolCallsAnswered: c.answered },
+          spans: c.answered,
+        },
+      )
+      return recordCombined(out)
     })
-    expect(run.invalidReasons).toEqual([
-      "the MCP server github of the arm was not available (failed)",
+    expect(
+      runs.map((r) => [r.choice.servers, r.valid, r.invalidReasons]),
+    ).toEqual([
+      [
+        { github: "missing", ctxpipe: "connected" },
+        false,
+        ["the MCP server github of the arm was not available (failed)"],
+      ],
+      [
+        { github: "connected", ctxpipe: "missing" },
+        false,
+        ["the MCP server ctxpipe of the arm was not available (failed)"],
+      ],
+      [{ github: "unconfirmed", ctxpipe: "connected" }, true, []],
     ])
   })
 })
@@ -694,6 +737,8 @@ describe("the report of the arm tools+ctx", () => {
       vendorOnlyRuns: 5,
       vendorOnlyPasses: 0,
       noSourceRuns: 1,
+      firstCtxpipeUse: 1,
+      firstSelection: { none: 12 },
       firstUse: { ctxpipe: 6, github: 5, none: 1 },
       servers: { ctxpipe: { connected: 12 }, github: { connected: 12 } },
       providers: {
@@ -732,7 +777,7 @@ describe("the report of the arm tools+ctx", () => {
       "**tools+ctx:kept − tools-neutral:** mean delta 0.15",
     )
     expect(markdown).toContain(
-      "**tools+ctx:kept choice:** ctxpipe used in 6 of 12 runs (adoption 0.5)",
+      "**tools+ctx:kept choice:** ctxpipe used in 6 of 12 runs (adoption 0.5,",
     )
     expect(markdown).toContain(
       "**Generation: each candidate against tools+ctx:kept**",
@@ -750,12 +795,39 @@ describe("the report of the arm tools+ctx", () => {
         dir,
       ),
     )
-    for (const part of Object.values(aggregate["tools+ctx:kept"]).slice(1))
-      expect(Object.keys(part as object).sort()).toEqual([
+    const parts: Record<string, Record<string, object>> = aggregate
+    for (const part of Object.values(parts["tools+ctx:kept"] ?? {}).slice(1))
+      expect(Object.keys(part).sort()).toEqual([
         "ci95",
         "delta",
         "smallestEffect",
         "tasks",
       ])
+  })
+
+  it("rates the ctxpipe argument errors of the arm tools+ctx over its calls, so a trial with no ctxpipe call is no gain", () => {
+    const result = JSON.parse(
+      python(
+        `import analyze
+rules = json.load(open(analyze.Path(analyze.__file__).parent / "tiers.json"))["keep"]
+meta = {f"t{i}": {"family": "T12" if i < 3 else "T5"} for i in range(12)}
+def run(task, trial, calls, errors):
+    return {"task": task, "trial": trial, "score": 0.5, "gatewayCostUsd": 0.1, "runCapUsd": 1, "server": {}, "mcpCalls": calls + 1, "argErrors": errors, "providers": {"ctxpipe": {"calls": calls, "argErrors": errors}}}
+kept = [run(t, n, 2, 1) for t in meta for n in (1, 2)]
+# The same rate in its first trial, and only vendor calls in its second.
+partial = [run(t, 1, 2, 1) for t in meta] + [run(t, 2, 0, 0) for t in meta]
+none = [run(t, n, 0, 0) for t in meta for n in (1, 2)]
+print(json.dumps({name: analyze.keep_rule(runs, kept, meta, rules, False, "tools+ctx") for name, runs in (("partial", partial), ("none", none))}))`,
+      ),
+    )
+    expect(result.partial.process[0]).toMatchObject({
+      metric: "argErrorRate",
+      tasks: 12,
+      gain: 0,
+      win: false,
+    })
+    expect(result.none.process[0]).toMatchObject({ tasks: 0, win: false })
+    for (const rule of [result.partial, result.none])
+      expect(rule.verdict).not.toBe("keep")
   })
 })

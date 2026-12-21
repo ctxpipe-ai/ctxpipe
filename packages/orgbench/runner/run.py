@@ -192,9 +192,6 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
     # The tasks allow no egress in the agent phase (task.toml); the agent
     # reaches only the model gateway, the MCP proxy in the CTX arm, and the
     # source twin in the arm tools. The arm tools+ctx reaches both.
-    if arm["mcp"] and arm.get("rovo"):
-        # One MCP proxy for each trial holds one credential: the bench key or the Atlassian token.
-        raise SystemExit(f"the arm {arm_name} cannot read the hosted Rovo server: the MCP proxy of a trial holds the bench key of ctxpipe or the Atlassian token, not both")
     hosts = ["ctxpipe-model-gateway"]
     servers = []
     agent = {
@@ -402,14 +399,14 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
         # The arm tools-rovo: the hosted server, with the scoped token as
         # Authorization, and each tool of the server. The CTX arm: the stack
         # under test, with the bench key as x-api-key, and the tools of
-        # `mcpTools`.
+        # `mcpTools` of the arm ctx (also for the arm tools+ctx).
         rovo = arm.get("rovo")
         env.update(
             MCP_PROXY_UPSTREAM=(args.rovo_url or rovo) if rovo else endpoint["url"],
             MCP_PROXY_KEY=args.rovo["auth"] if rovo else key,
             MCP_PROXY_AUTH_HEADER="Authorization" if rovo else "x-api-key",
             MCP_PROXY_CONVERSATION_ID=run_id,
-            MCP_PROXY_TOOLS="*" if rovo else ",".join(arm["mcpTools"]),
+            MCP_PROXY_TOOLS="*" if rovo else ",".join(config["arms"]["ctx"]["mcpTools"]),
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
@@ -784,6 +781,9 @@ def main():
     cap_usd = args.cap_usd if args.cap_usd is not None else (tier["capUsd"] if tier else 2.0)
     if tier and cap_usd > tier["capUsd"]:
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
+    if not (args.candidate or args.kept) and (combined := [a for a in arms if config["arms"][a].get("combines") and config["arms"][a]["mcp"]]):
+        # OrgBench 1.1 reads a build on the bench stack, never production: no bench key or query goes out.
+        raise SystemExit(f"the arm {combined[0]} reads a build on the bench stack: give --kept REF (and --candidate REF for a climb)")
     rovo_urls = [config["arms"][arm.split(":")[0]]["rovo"] for arm in arms if config["arms"][arm.split(":")[0]].get("rovo")]
     if rovo_urls and tier and tier["splits"] != ["dev"]:
         # The agent of the arm sends search queries to an outside server.

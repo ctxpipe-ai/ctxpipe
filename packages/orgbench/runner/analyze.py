@@ -37,6 +37,7 @@ import collections
 import json
 import random
 import statistics
+from typing import NamedTuple
 from pathlib import Path
 
 import corpus
@@ -66,24 +67,30 @@ def combined(arm):
     return bool(arm["mcp"] and arm.get("sourceTools"))
 
 
-def ctxpipe(run):
+class Counts(NamedTuple):
+    calls: int
+    arg_errors: int
+
+
+def ctxpipe_counts(run):
     """The ctxpipe MCP calls and argument errors of a run: its entry in `providers`, else (a record of an earlier recorder, with ctxpipe as its only MCP server) the MCP counts."""
     entry = (run.get("providers") or {}).get("ctxpipe")
-    return (entry["calls"], entry["argErrors"]) if entry else (run["mcpCalls"], run["argErrors"])
+    return Counts(entry["calls"], entry["argErrors"]) if entry else Counts(run["mcpCalls"], run["argErrors"])
 
 
 def failure_class(run, arm):
     """The failure class of a failed run; `arm` is its config in arms.json.
 
-    A run of the arm tools+ctx that used only the vendor tools used a tool.
+    "Tool not used": the arm has a route (the ctxpipe MCP, the vendor source
+    tools, or both), and the run called none. A run of the arm tools+ctx that
+    used only the vendor tools used a tool.
     """
     if run["errorClass"] == "own-service":
         return "own-service error"
     if run["errorClass"] == "infra":
         return "infra"
-    if arm["mcp"] and ctxpipe(run)[0] == 0 and not (arm.get("sourceTools") and source_calls(run, arm)):
-        return "tool not used"
-    if arm.get("sourceTools") and not arm["mcp"] and not source_calls(run):
+    used = (arm["mcp"] and ctxpipe_counts(run).calls) or (arm.get("sourceTools") and source_calls(run, arm))
+    if (arm["mcp"] or arm.get("sourceTools")) and not used:
         return "tool not used"
     if arm["goldContext"]:
         return "reasoning with gold opened"
@@ -98,7 +105,7 @@ def failure_class(run, arm):
 
 def source_calls(run, arm=None):
     """The calls of a run to its vendor source tools: the MCP calls (GitHub, Atlassian; not ctxpipe in an `arm` with the ctxpipe MCP), and the requests to the Zulip API and the list archive (curl)."""
-    vendor = run["mcpCalls"] - (ctxpipe(run)[0] if arm and arm["mcp"] else 0)
+    vendor = run["mcpCalls"] - (ctxpipe_counts(run).calls if arm and arm["mcp"] else 0)
     return vendor + sum(sum((run.get("sources") or {}).get(service, {}).values()) for service in ("zulip", "mail"))
 
 
@@ -152,7 +159,7 @@ def arm_summary(runs, pass_at, arm):
         "toolSearchRuns": sum(bool(r.get("toolSearch")) for r in runs),
     }
     # The ctxpipe MCP: in the arm tools+ctx, the other MCP servers are sources.
-    ctx_calls, ctx_args = (sum(ctxpipe(r)[i] for r in runs) for i in (0, 1)) if arm["mcp"] else (0, 0)
+    ctx_calls, ctx_args = (sum(ctxpipe_counts(r).calls for r in runs), sum(ctxpipe_counts(r).arg_errors for r in runs)) if arm["mcp"] else (0, 0)
     if arm.get("sourceTools"):
         sum_routes = lambda service: dict(sum((collections.Counter((r.get("sources") or {}).get(service, {})) for r in runs), collections.Counter()))
         summary["sources"] = {
@@ -160,13 +167,13 @@ def arm_summary(runs, pass_at, arm):
             "tasksWithZeroSourceCalls": sum(all(source_calls(r, arm) == 0 for r in rs) for rs in by_task.values()),
             "requests": {service: routes for service in ("github", "jira", "confluence", "zulip", "mail") if (routes := sum_routes(service))},
         }
-    if combined(arm):
+    if arm.get("combines"):
         summary["choice"] = choice_summary(runs, pass_at, arm)
     if arm["mcp"]:
         summary["mcp"] = {
             "calls": ctx_calls,
             "shareOfToolCalls": round(ctx_calls / tool_calls, 4) if tool_calls else None,
-            "tasksWithZeroMcpCalls": sum(all(ctxpipe(r)[0] == 0 for r in rs) for rs in by_task.values()),
+            "tasksWithZeroMcpCalls": sum(all(ctxpipe_counts(r).calls == 0 for r in rs) for rs in by_task.values()),
             "argErrors": ctx_args,
             "argErrorRate": round(ctx_args / ctx_calls, 4) if ctx_calls else None,
             "serverTools": dict(sum((collections.Counter(r["server"].get("tools", {})) for r in runs), collections.Counter())),
@@ -178,41 +185,50 @@ def arm_summary(runs, pass_at, arm):
 
 
 def choice_summary(runs, pass_at, arm):
-    """The routes of the runs of the arm tools+ctx: the use of ctxpipe, of the vendor tools and of neither, the first source of each run, the state of each server, and the calls and errors of each source apart.
+    """The routes of the runs of an arm of OrgBench 1.1 (tools-neutral, tools+ctx).
 
-    A run that used only the vendor tools is a valid run with no ctxpipe
-    adoption. `selectedNotUsed`: runs in which ToolSearch loaded a ctxpipe
-    tool and the agent never called ctxpipe.
+    For each arm: the first source that each run loaded and called, the runs
+    with no source call, the state of each server, and the calls and errors
+    of each source apart. With the ctxpipe MCP also: the runs with a ctxpipe
+    call (the adoption), the runs in which ToolSearch loaded a ctxpipe tool
+    and the agent never called ctxpipe (`selectedNotUsed`), the runs with
+    only vendor calls (valid runs with no ctxpipe adoption) and how many
+    passed, and the mean number of the first message that called ctxpipe.
     """
-    used = [r for r in runs if ctxpipe(r)[0]]
-    vendor_only = [r for r in runs if not ctxpipe(r)[0] and source_calls(r, arm)]
     choices = [r.get("choice") or {} for r in runs]
     providers = collections.defaultdict(collections.Counter)
     for r in runs:
         for name, entry in (r.get("providers") or {}).items():
             providers[name].update({k: v for k, v in entry.items() if k in ("calls", "argErrors", "ownServiceErrors")})
     for entry in providers.values():
-        if entry.get("calls") and "argErrors" in entry:
-            entry["argErrorRate"] = round(entry["argErrors"] / entry["calls"], 4)
-        elif "argErrors" in entry:
-            entry["argErrorRate"] = None
+        if "argErrors" in entry:
+            entry["argErrorRate"] = round(entry["argErrors"] / entry["calls"], 4) if entry.get("calls") else None
     servers = collections.defaultdict(collections.Counter)
     for c in choices:
         for name, state in (c.get("servers") or {}).items():
             servers[name][state] += 1
-    return {
+    # The sources of the first message of each run that loaded or called a source: parallel calls are one message.
+    first = lambda key: dict(collections.Counter("+".join((c.get(key) or {}).get("providers") or ["none"]) for c in choices))
+    ctxpipe_runs = [bool(arm["mcp"] and ctxpipe_counts(r).calls) for r in runs]
+    summary = {
         "runs": len(runs),
-        "ctxpipeRuns": len(used),
-        "ctxpipeAdoption": mean(float(r in used) for r in runs),
-        "selectedNotUsed": sum(bool((c.get("selected") or {}).get("ctxpipe")) and not ctxpipe(r)[0] for r, c in zip(runs, choices)),
-        "vendorOnlyRuns": len(vendor_only),
-        "vendorOnlyPasses": sum(r["score"] >= pass_at for r in vendor_only),
-        "noSourceRuns": sum(not ctxpipe(r)[0] and not source_calls(r, arm) for r in runs),
-        # The sources of the first message of each run that called a source: parallel calls are one message.
-        "firstUse": dict(collections.Counter("+".join((c.get("firstUse") or {}).get("providers") or ["none"]) for c in choices)),
+        "noSourceRuns": sum(not used and not source_calls(r, arm) for r, used in zip(runs, ctxpipe_runs)),
+        "firstSelection": first("firstSelection"),
+        "firstUse": first("firstUse"),
         "servers": {name: dict(states) for name, states in servers.items()},
         "providers": {name: dict(entry) for name, entry in providers.items()},
     }
+    if arm["mcp"]:
+        vendor_only = [r for r, used in zip(runs, ctxpipe_runs) if not used and source_calls(r, arm)]
+        summary |= {
+            "ctxpipeRuns": sum(ctxpipe_runs),
+            "ctxpipeAdoption": round(sum(ctxpipe_runs) / len(runs), 4),
+            "selectedNotUsed": sum(bool((c.get("selected") or {}).get("ctxpipe")) and not used for c, used in zip(choices, ctxpipe_runs)),
+            "vendorOnlyRuns": len(vendor_only),
+            "vendorOnlyPasses": sum(r["score"] >= pass_at for r in vendor_only),
+            "firstCtxpipeUse": mean(c.get("firstCtxpipeUse") for c in choices),
+        }
+    return summary
 
 
 def arm_config(config, arm):
@@ -247,13 +263,17 @@ def win(name, deltas):
     return {"metric": name, "tasks": len(values), "gain": mean(values), "ci95": ci, "win": bool(ci and ci[0] > 0)}
 
 
-def keep_rule(candidate, kept, tasks_meta, rules, l0_win):
+def keep_rule(candidate, kept, tasks_meta, rules, l0_win, family="ctx"):
     """The keep rule of ADR-075 decision 9 for a candidate build against the kept build of the same batch.
 
     Keep: an L0 win (given) or an L2-process win (argument errors, tool adoption), and
     non-inferiority on success, cost and harm: the 95% bound of each excludes a loss larger
     than its margin. Reject: a bound shows a loss larger than its margin. Else inconclusive,
-    which does not keep the change.
+    which does not keep the change. In the arm tools+ctx (`family`), the
+    argument error rate of a task is its ctxpipe argument errors over its
+    ctxpipe calls, over all its trials, and only the tasks with a ctxpipe
+    call in both builds pair: a trial with no ctxpipe call has no rate, so a
+    candidate that calls ctxpipe less gets no win from it.
     """
     tasks = sorted(set(group(candidate, "task")) & set(group(kept, "task")))
     pick = lambda runs: [r for r in runs if r["task"] in tasks]
@@ -272,11 +292,19 @@ def keep_rule(candidate, kept, tasks_meta, rules, l0_win):
         bound("harm", delta(lambda r: r["score"], harm_tasks), margins["harm"], -1),
     ]
     # The ctxpipe MCP alone: in the arm tools+ctx, a call of a vendor tool is no adoption.
-    arg_rate = lambda r: ctxpipe(r)[1] / ctxpipe(r)[0] if ctxpipe(r)[0] else 0.0
+    calls = lambda r: ctxpipe_counts(r).calls
+    if family == COMBINED:
+        def rates(runs):
+            totals = {t: (sum(ctxpipe_counts(r).arg_errors for r in rs), sum(map(calls, rs))) for t, rs in group(runs, "task").items()}
+            return {t: errors / n for t, (errors, n) in totals.items() if n}
+        c, k = rates(candidate), rates(kept)
+        arg_gains = {t: k[t] - c[t] for t in tasks if t in c and t in k}
+    else:
+        arg_gains = {t: -d for t, d in delta(lambda r: ctxpipe_counts(r).arg_errors / calls(r) if calls(r) else 0.0).items()}
     process = [
         # Fewer argument errors and more tool adoption are gains.
-        win("argErrorRate", {t: -d for t, d in delta(arg_rate).items()}),
-        win("toolAdoption", delta(lambda r: float(ctxpipe(r)[0] > 0))),
+        win("argErrorRate", arg_gains),
+        win("toolAdoption", delta(lambda r: float(calls(r) > 0))),
     ]
     won = l0_win or any(p["win"] for p in process)
     reasons = []
@@ -310,8 +338,8 @@ def generation(by_arm, tasks_meta, rules, l0_wins, builds, family="ctx"):
     for arm in sorted(a for a in by_arm if a.startswith(f"{family}:") and a != kept):
         name = build_of(arm)
         runs = by_arm[arm]
-        mcp_calls = sum(ctxpipe(r)[0] for r in runs)
-        rule = keep_rule(runs, by_arm[kept], tasks_meta, rules, name in l0_wins)
+        mcp_calls = sum(ctxpipe_counts(r).calls for r in runs)
+        rule = keep_rule(runs, by_arm[kept], tasks_meta, rules, name in l0_wins, family)
         build = (builds or {}).get(name, {})
         rows.append({
             "arm": arm,
@@ -321,8 +349,8 @@ def generation(by_arm, tasks_meta, rules, l0_wins, builds, family="ctx"):
             "verdict": "diagnostic" if arm == NO_TOOL_SEARCH else rule["verdict"],
             "score": mean(r["score"] for r in runs),
             "usdPerTask": round(sum(run_cost(r) for r in runs) / len(runs), 4),
-            "adoption": mean(float(ctxpipe(r)[0] > 0) for r in runs),
-            "argErrorRate": round(sum(ctxpipe(r)[1] for r in runs) / mcp_calls, 4) if mcp_calls else None,
+            "adoption": mean(float(ctxpipe_counts(r).calls > 0) for r in runs),
+            "argErrorRate": round(sum(ctxpipe_counts(r).arg_errors for r in runs) / mcp_calls, 4) if mcp_calls else None,
             "keep": rule,
         })
     # A candidate of the invocation with no counted run (each run invalid, or
@@ -354,7 +382,7 @@ def with_facts(run, tasks_dir):
         facts = ("goldListed", "goldOpened", "goldCount", "searches", "linkedOpened", "followLinksCalls", "toolSearchCalls", "inputErrors")
         return {**run, **dict.fromkeys(facts), "emptyResults": run.get("emptyResults")}
     parsed = transcript(path)
-    return {**run, **process_facts(parsed[4], Path(tasks_dir) / run["task"]), "emptyResults": run.get("emptyResults", parsed[6])}
+    return {**run, **process_facts(parsed[3], Path(tasks_dir) / run["task"]), "emptyResults": run.get("emptyResults", parsed[5])}
 
 
 def gold_share(run, key):
@@ -405,13 +433,15 @@ def process_metrics(by_arm):
                 tasks[task].append(v[metric])
         return {t: statistics.fmean(v) for t, v in tasks.items()}
 
-    # The kept build first: the row that each delta compares with.
+    # The kept build first: the row that each delta compares with. A build of
+    # the arm tools+ctx compares with tools+ctx:kept, each other arm with ctx:kept.
+    kept_of = lambda arm: f"{COMBINED}:kept" if arm.startswith(f"{COMBINED}:") else KEPT
     arms = {arm: {m: mean(v[m] for _, v in values[arm]) for m in PROCESS_METRICS} for arm in sorted(by_arm, key=lambda a: (a != KEPT, a))}
     paired = {}
-    for arm in sorted(a for a in by_arm if a != KEPT and KEPT in by_arm):
+    for arm in sorted(a for a in by_arm if a != kept_of(a) and kept_of(a) in by_arm):
         paired[arm] = {}
         for metric in PROCESS_METRICS:
-            other, kept = per_task(arm, metric), per_task(KEPT, metric)
+            other, kept = per_task(arm, metric), per_task(kept_of(arm), metric)
             deltas = [other[t] - kept[t] for t in sorted(other.keys() & kept.keys())]
             paired[arm][metric] = {"tasks": len(deltas), "delta": mean(deltas), "ci95": bootstrap_ci(deltas)}
     return {"arms": arms, "paired": paired}
@@ -509,11 +539,11 @@ def analyze(folder, pass_at, l0_wins=()):
             "model": model,
             "repos": repos,
             "arms": {arm: arm_summary(rs, pass_at, arm_config(config, arm)) for arm, rs in sorted(by_arm.items())},
-            "paired": {arm: paired(by_arm, arm, tasks_meta) for arm in sorted(by_arm) if arm != BASELINE and BASELINE in by_arm},
-            # The primary comparator (ADR-075, revision 2026-12-01). The arm
-            # tools+ctx has other words for the vendor tools: its comparator is `incremental`.
+            # The arm tools+ctx compares only with tools-neutral (`incremental`).
+            "paired": {arm: paired(by_arm, arm, tasks_meta) for arm in sorted(by_arm) if arm != BASELINE and BASELINE in by_arm and not combined(arm_config(config, arm))},
+            # The primary comparator (ADR-075, revision 2026-12-01).
             "pairedTools": {arm: paired(by_arm, arm, tasks_meta, TOOLS) for arm in sorted(by_arm) if arm != TOOLS and TOOLS in by_arm and not combined(arm_config(config, arm))},
-            "pairedCheckout": {arm: paired(by_arm, arm, tasks_meta, CHECKOUT) for arm in sorted(by_arm) if arm != CHECKOUT and CHECKOUT in by_arm},
+            "pairedCheckout": {arm: paired(by_arm, arm, tasks_meta, CHECKOUT) for arm in sorted(by_arm) if arm != CHECKOUT and CHECKOUT in by_arm and not combined(arm_config(config, arm))},
             "runs": [] if aggregate_only else [
                 {k: r[k] for k in ("task", "arm", "trial", "score", "mcpCalls", "argErrors", "errorClass")}
                 # Each search with its refs and the opened ones.
@@ -548,8 +578,10 @@ def analyze(folder, pass_at, l0_wins=()):
     return report
 
 
-def generation_lines(gen, kept, kept_arm, builds, family):
-    """The lines of report.md of a generation in the arm `family`, each candidate against `kept_arm`."""
+def generation_lines(gen, arms, builds, family, twin, model):
+    """The lines of report.md of a generation in the arm `family`, each candidate against the kept build of that arm (`arms`: the summary of each arm)."""
+    kept_arm = f"{family}:kept"
+    kept = arms[kept_arm]
     lines = [f"**Generation: each candidate against {kept_arm}** (score {kept['score']}, ${kept['usdPerTask']}/task). Keep rule of ADR-075 decision 9; a delta is candidate − kept over the paired tasks, with its 95% bootstrap interval.", ""]
     lines += ["| Arm | Build | Verdict | Paired tasks | Score | Score Δ (95% CI) | $/task | $ Δ (95% CI) | Harm Δ (95% CI) | Adoption | Adoption gain (95% CI) | Arg error rate | Arg error gain (95% CI) | L0 win |",
               "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
@@ -571,8 +603,12 @@ def generation_lines(gen, kept, kept_arm, builds, family):
     if gen["top"]:
         refs = " ".join(f"--candidate {next(r['ref'] for r in gen['rows'] if r['arm'] == arm)}" for arm in gen["top"])
         kept_ref = (builds or {}).get("kept", {}).get("ref")
-        arms = f" --arms {NEUTRAL},{COMBINED}" if family == COMBINED else ""
-        lines.append(f"**Top candidates for the holdout confirmation:** {', '.join(gen['top'])}. Run them on the holdout split (aggregates only): `run.py --tier holdout{arms} --kept {kept_ref} {refs} --out RUN`.")
+        if family == COMBINED:
+            # With a candidate, the baseline comes from the cache only: a first run with the kept build alone fills it.
+            base = f"run.py --twin {twin} --models {model} --tier holdout --arms {NEUTRAL},{COMBINED} --kept {kept_ref}"
+            lines.append(f"**Top candidates for the holdout confirmation:** {', '.join(gen['top'])}. Run them on the holdout split (aggregates only): `{base} {refs} --out RUN`. When the holdout runs of {NEUTRAL} are not in the cache, first run `{base} --out RUN`.")
+        else:
+            lines.append(f"**Top candidates for the holdout confirmation:** {', '.join(gen['top'])}. Run them on the holdout split (aggregates only): `run.py --tier holdout --kept {kept_ref} {refs} --out RUN`.")
     else:
         lines.append("**No candidate for the holdout confirmation:** each candidate was rejected.")
     lines.append("")
@@ -608,7 +644,7 @@ def markdown(report):
         lines.append("")
         pm = g["processMetrics"]
         deltas = bool(pm["paired"])
-        lines.append("**Process metrics:** the mean of a run" + (f", and the delta of the arm − {KEPT}, paired by task, with its 95% bootstrap interval over the tasks (n paired tasks)" if deltas else "") + ". Gold listed and gold opened are the shares of the gold sources of the task that a tool result named and that a read returned. Failed tool calls are MCP error results (tool and argument errors). Empty results are MCP searches and lists with no hit. These facts have less noise than the score: use them to judge a bug fix (README, How to judge a change).")
+        lines.append("**Process metrics:** the mean of a run" + (f", and the delta of the arm − {KEPT}" + (f" (a build of {COMBINED}: − {COMBINED}:kept)" if f"{COMBINED}:kept" in pm["arms"] else "") + ", paired by task, with its 95% bootstrap interval over the tasks (n paired tasks)" if deltas else "") + ". Gold listed and gold opened are the shares of the gold sources of the task that a tool result named and that a read returned. Failed tool calls are MCP error results (tool and argument errors). Empty results are MCP searches and lists with no hit. These facts have less noise than the score: use them to judge a bug fix (README, How to judge a change).")
         lines.append("")
         heads = [label for label, _ in PROCESS_METRICS.values() for label in ([label, "Δ (95% CI)"] if deltas else [label])]
         lines += ["| Arm | " + " | ".join(heads) + " |", "| --- " * (len(heads) + 1) + "|"]
@@ -638,10 +674,13 @@ def markdown(report):
                 lines.append("")
             if "choice" in s:
                 c = s["choice"]
+                ctxpipe = (
+                    f"ctxpipe used in {c['ctxpipeRuns']} of {c['runs']} runs (adoption {c['ctxpipeAdoption']}, first in message {c['firstCtxpipeUse']} on average); a ctxpipe tool loaded and never called in {c['selectedNotUsed']} runs; "
+                    f"only the vendor tools in {c['vendorOnlyRuns']} runs ({c['vendorOnlyPasses']} passed); "
+                ) if "ctxpipeRuns" in c else ""
                 lines.append(
-                    f"**{arm} choice:** ctxpipe used in {c['ctxpipeRuns']} of {c['runs']} runs (adoption {c['ctxpipeAdoption']}); a ctxpipe tool loaded and never called in {c['selectedNotUsed']} runs; "
-                    f"only the vendor tools in {c['vendorOnlyRuns']} runs ({c['vendorOnlyPasses']} passed); no source call in {c['noSourceRuns']} runs. "
-                    f"First source called: {c['firstUse']}. MCP servers: {c['servers']}. Each source: {c['providers']}."
+                    f"**{arm} choice:** {ctxpipe}no source call in {c['noSourceRuns']} of {c['runs']} runs. "
+                    f"First source loaded: {c['firstSelection']}. First source called: {c['firstUse']}. MCP servers: {c['servers']}. Each source: {c['providers']}."
                 )
                 lines.append("")
             if "mcp" in s:
@@ -656,7 +695,7 @@ def markdown(report):
             lines.append("")
         for family, key in (("ctx", "generation"), (COMBINED, "combinedGeneration")):
             if key in g:
-                lines += generation_lines(g[key], g["arms"][f"{family}:kept"], f"{family}:kept", report["builds"], family)
+                lines += generation_lines(g[key], g["arms"], report["builds"], family, report["twin"], g["model"])
         if "sentinel" in g:
             x = g["sentinel"]
             lines.append(f"**B1+ sentinel:** {x['runs']} fresh runs, {x['compared']} with a cached record, mean drift {x['drift']} (limit {x['maxDrift']}). " + ("The cache drifted: run the baselines again with --no-cache." if x["drifted"] else "No drift above the limit."))
