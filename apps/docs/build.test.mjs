@@ -14,6 +14,16 @@ test("the production docs expose search results and readable agent guides", asyn
   t.after(() => server.close())
   await once(server, "listening")
   const origin = `http://127.0.0.1:${server.address().port}`
+  const history = "/changelog/2026-12-21"
+  const timeline = await (await fetch(origin + "/changelog")).text()
+  assert.match(timeline, /<details class="changelog-history"/)
+  assert.ok(timeline.includes(`href="${history}"`))
+  const retrospective = await (await fetch(origin + history)).text()
+  assert.match(retrospective, /Retrospective/)
+  assert.match(retrospective, /Catch the rule you forgot to commit/)
+  assert.doesNotMatch(retrospective, /<details class="changelog-history"/)
+  const rss = await (await fetch(origin + "/changelog/rss.xml")).text()
+  assert.equal(rss.split(`${history}</guid>`).length, 2)
   // A visitor can see pages outside the current group before any click.
   for (const [entry, link] of [
     ["/docs/getting-started", "/docs/local-memory/capture"],
