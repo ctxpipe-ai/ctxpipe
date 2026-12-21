@@ -44,10 +44,10 @@ function defineAdminWorkflow<P extends z.ZodRawShape, Output>(
     run: <T>(step: string, work: () => Promise<T>) => Promise<T>,
     request: AdminRequest,
   ) => Promise<Output>,
+  options: { strict?: boolean; logParams?: boolean } = {},
 ) {
-  const linking = name === "admin.link-accounts"
   const schema = adminRequest.extend({
-    params: linking ? z.strictObject(params) : z.object(params),
+    params: options.strict ? z.strictObject(params) : z.object(params),
   })
   return defineWorkflow(
     {
@@ -57,7 +57,7 @@ function defineAdminWorkflow<P extends z.ZodRawShape, Output>(
       // unknown parameter cannot inject fields or replace the request ID.
       logFields: (input) => {
         const parsed = schema.parse(input)
-        if (linking) return { requestId: parsed.requestId }
+        if (options.logParams === false) return { requestId: parsed.requestId }
         const fields = Object.entries(parsed.params).filter(([key]) =>
           key.endsWith("Id"),
         )
@@ -338,4 +338,5 @@ export const adminLinkAccounts = defineAdminWorkflow(
     await run(params.operation, () => changeAccountLink(params))
     return { ok: true as const, ...params }
   },
+  { strict: true, logParams: false },
 )
