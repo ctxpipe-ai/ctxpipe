@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { modelProviderUrl } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import {
   type ModelParams,
   restrictModelParamsForProvider,
@@ -11,7 +12,6 @@ import {
   tierModelNames,
   tierModelSpec,
 } from "../../retrieval/services/modelTierSpecs.js"
-import { modelProviderUrl } from "../../retrieval/services/openRouterProvider.js"
 import {
   modelParamsFromSpec,
   modelSpecBase,
@@ -44,6 +44,7 @@ type WorkspaceChatOpenCodeContract =
       ok: false
       status: 503
       reason:
+        | "missing_provider"
         | "missing_provider_key"
         | "missing_provider_region"
         | "missing_provider_url"
@@ -452,14 +453,20 @@ export function workspaceChatOpenCodeContract(
   tier: ModelTier = "fast",
 ): WorkspaceChatOpenCodeContract {
   const provider = resolveProvider(env.MODEL_PROVIDER)
-  if (!provider || provider === "azure") {
+  if (!provider)
+    return {
+      ok: false,
+      status: 503,
+      reason: "missing_provider",
+      error:
+        "Workspace chat needs MODEL_PROVIDER: openai-like, bedrock or openrouter.",
+    }
+  if (provider === "azure") {
     return {
       ok: false,
       status: 503,
       reason: "unsupported_provider",
-      error: provider
-        ? `Workspace chat does not support MODEL_PROVIDER=${provider}.`
-        : "Workspace chat needs MODEL_PROVIDER: openrouter, openai-like or bedrock.",
+      error: `Workspace chat does not support MODEL_PROVIDER=${provider}.`,
     }
   }
 

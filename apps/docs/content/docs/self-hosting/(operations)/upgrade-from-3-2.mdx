@@ -107,7 +107,11 @@ passes.
      `openai-like` has no default URL and no default model names. With
      `openai-like` or `azure`, also set `MODEL_PROVIDER_URL` and
      `MODEL_FAST_NAME`. Did your 3.2.0 install leave `MODEL_PROVIDER` unset
-     and send its calls to OpenRouter? Then set `MODEL_PROVIDER=openrouter`.
+     and send its calls to OpenRouter? Then set `MODEL_PROVIDER=openrouter`,
+     which also turns on the OpenRouter fallback models, the prompt cache and
+     the reasoning flags. To keep the 3.2.0 behavior exactly, set
+     `MODEL_PROVIDER=openai-like` and
+     `MODEL_PROVIDER_URL=https://openrouter.ai/api/v1`.
      `bedrock` and `openrouter` keep their default tier models.
    - Pick the provider of the decision model: `openai` (or an
      OpenAI-compatible server), `gemini`, or `openrouter`. Put its API key in

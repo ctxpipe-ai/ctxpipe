@@ -97,6 +97,10 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
       "--decision-base-url <url>",
       "Base URL of the decision model, for example of an OpenAI-compatible server",
     )
+    .option(
+      "--decision-key-secret <name-or-arn>",
+      "An existing Secrets Manager secret with the decision-model key (default: a secret of the provider and endpoint, which deploy makes from DECISION_MODEL_API_KEY)",
+    )
     .option("--json", "Print one JSON result object on stdout", false)
     .action(async (opts: InitFlags & { json: boolean }) => {
       const { initApp } = await import("./init.js")

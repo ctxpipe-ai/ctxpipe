@@ -2,6 +2,7 @@
 // `ctxpipe aws init` writes (ADR-076 decision 2.1). The other `aws` commands,
 // the release test and the eval read it. It holds no secret.
 
+import { createHash } from "node:crypto"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { isIPv4 } from "node:net"
 import { join } from "node:path"
@@ -26,6 +27,12 @@ export interface AppDecisionModel {
   model?: string
   /** The base URL, for example of an OpenAI-compatible server. */
   baseUrl?: string
+  /**
+   * The key source: the name or ARN of the Secrets Manager secret that holds
+   * the key. Init writes `--decision-key-secret`, else
+   * `decisionKeySecretName` of the provider and the endpoint.
+   */
+  apiKeySecret: string
 }
 
 /** The environment variable that `ctxpipe aws deploy` copies into the secret of the decision-model key. */
@@ -82,10 +89,33 @@ export interface AppNetwork {
   privateSubnets: AppSubnet[]
 }
 
-/** The Secrets Manager secret that holds the decision-model key. */
-export function decisionKeySecretName(stackName: string): string {
+/**
+ * The default Secrets Manager secret of the decision-model key. Its name
+ * holds the provider and a hash of the base URL, so that a change of either
+ * needs a new key: the key of one endpoint never goes to another.
+ */
+export function decisionKeySecretName(
+  stackName: string,
+  model: Pick<AppDecisionModel, "provider" | "baseUrl">,
+): string {
+  const endpoint = model.baseUrl
+    ? `-${createHash("sha256").update(model.baseUrl).digest("hex").slice(0, 8)}`
+    : ""
+  return `${decisionKeySecretPrefix(stackName)}/${model.provider}${endpoint}`
+}
+
+/** The start of each default secret name of the decision-model key of a stack. */
+export function decisionKeySecretPrefix(stackName: string): string {
   return `ctxpipe/${stackName}/decision-model-api-key`
 }
+
+/** The secret of the decision-model key in a text for a person, before init names it. */
+export const decisionKeySecretPlaceholder =
+  "ctxpipe/<stack name>/decision-model-api-key/<provider>"
+
+/** The name or the ARN of a Secrets Manager secret. */
+export const secretIdPattern =
+  /^(?:arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+|[A-Za-z0-9/_+=.@-]{1,512})$/
 
 /**
  * What the user does to give the decision-model key. The user enters the
@@ -214,19 +244,33 @@ function parseDecisionModel(raw: unknown, source: string): AppDecisionModel {
   }
   const model = optional("model")
   const baseUrl = optional("baseUrl")
-  if (baseUrl !== undefined && !isHttpsUrl(baseUrl))
-    throw new Error(`${source}: "decisionModel.baseUrl" must be an HTTPS URL`)
+  if (baseUrl !== undefined && !isPlainHttpsUrl(baseUrl))
+    throw new Error(
+      `${source}: "decisionModel.baseUrl" must be an HTTPS URL with no user, password or query`,
+    )
+  const apiKeySecret = value.apiKeySecret
+  if (typeof apiKeySecret !== "string" || !secretIdPattern.test(apiKeySecret))
+    throw new Error(
+      `${source}: "decisionModel.apiKeySecret" must be the name or ARN of a Secrets Manager secret. Run ctxpipe aws init again to write it.`,
+    )
   return {
     provider: provider as DecisionProvider,
     ...(model ? { model } : {}),
     ...(baseUrl ? { baseUrl } : {}),
+    apiKeySecret,
   }
 }
 
-/** True for an HTTPS URL. */
-export function isHttpsUrl(value: string): boolean {
+/**
+ * True for an HTTPS URL with no user, no password and no query: a key
+ * goes to Secrets Manager, never into ctxpipe.aws.json or the task env.
+ */
+export function isPlainHttpsUrl(value: string): boolean {
   try {
-    return new URL(value).protocol === "https:"
+    const url = new URL(value)
+    return (
+      url.protocol === "https:" && !url.username && !url.password && !url.search
+    )
   } catch {
     return false
   }

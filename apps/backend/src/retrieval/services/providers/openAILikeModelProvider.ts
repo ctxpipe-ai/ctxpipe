@@ -63,12 +63,8 @@ function bearerFetch(apiKey: string): OpenAiCompatibleFetch {
 export function openAILikeModelProvider(
   opts: ProviderCallOpts,
 ): HostTextAdapter {
-  // No default URL: the model settings check refuses `openai-like` with none.
-  const baseURL = opts.env.MODEL_PROVIDER_URL?.trim()
-  if (!baseURL)
-    throw new Error(
-      "MODEL_PROVIDER_URL is required when MODEL_PROVIDER is openai-like",
-    )
+  // No default URL: `modelEnvSchema` refuses `openai-like` with none.
+  const baseURL = opts.env.MODEL_PROVIDER_URL!.trim()
   const modelKwargs = lowerOpenAiChatCompletionsParams(opts.modelParams)
   const fetchFn = bearerFetch(opts.apiKey)
 

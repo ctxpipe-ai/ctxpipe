@@ -1,7 +1,10 @@
 import { initLogger } from "evlog"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { checkKnowledgePlaneModelSettings } from "./model-settings.js"
+import {
+  checkKnowledgePlaneModelSettings,
+  checkModelSettings,
+} from "./model-settings.js"
 
 const events: Record<string, unknown>[] = []
 
@@ -131,4 +134,37 @@ it.each([
     }),
   ])
   expect(JSON.stringify(events)).not.toContain("test-key")
+})
+
+// CTX-2079: no model setting has a default that points at a provider.
+it.each<[string, Record<string, string>, string[]]>([
+  ["no MODEL_PROVIDER", { MODEL_PROVIDER: "" }, ["MODEL_PROVIDER"]],
+  [
+    "openai-like with no URL and no fast model",
+    {
+      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER_URL: "",
+      MODEL_FAST_NAME: "",
+    },
+    ["MODEL_PROVIDER_URL", "MODEL_FAST_NAME"],
+  ],
+])(
+  "logs the missing model settings at start with %s",
+  (_name, env, missing) => {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+    checkModelSettings()
+    expect(events).toEqual([
+      expect.objectContaining({ step: "model_settings.missing", missing }),
+    ])
+  },
+)
+
+it.each([
+  ["openrouter", { MODEL_PROVIDER: "openrouter" }],
+  ["bedrock", { MODEL_PROVIDER: "bedrock" }],
+])("logs nothing at start with %s and no model names", (_name, env) => {
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+  vi.stubEnv("MODEL_FAST_NAME", "")
+  checkModelSettings()
+  expect(events).toEqual([])
 })

@@ -43,9 +43,12 @@ export function isOpenRouterUrl(url: string): boolean {
 /**
  * True when the model settings choose OpenRouter: `MODEL_PROVIDER`
  * `openrouter` (with any URL, for a gateway in front of OpenRouter), or
- * `openai-like` with a `MODEL_PROVIDER_URL` on OpenRouter. Only then do the OpenRouter defaults apply (the tier models and Jev). The
- * operator must choose OpenRouter: no other setting points at it by default
- * (CTX-2079).
+ * `openai-like` with a `MODEL_PROVIDER_URL` on OpenRouter. Only then do the
+ * OpenRouter defaults apply (the tier models and Jev). The operator must
+ * choose OpenRouter: no other setting points at it by default (CTX-2079).
+ * It differs from `isOpenRouterCall` of the backend on purpose: with no
+ * `MODEL_PROVIDER` and a URL on OpenRouter, a call still gets the ZDR block,
+ * but the settings get no OpenRouter default.
  */
 export function choosesOpenRouter(
   env: Readonly<Record<string, string | undefined>>,
@@ -54,6 +57,36 @@ export function choosesOpenRouter(
   if (kind === "openrouter") return true
   const url = env.MODEL_PROVIDER_URL?.trim()
   return kind === "openai-like" && !!url && isOpenRouterUrl(url)
+}
+
+/**
+ * The base URL of an OpenAI-compatible model provider: `MODEL_PROVIDER_URL`,
+ * else the OpenRouter URL for `MODEL_PROVIDER` `openrouter`. Another
+ * provider has no default URL, and settings with no `MODEL_PROVIDER` have
+ * no URL: then it gives undefined (CTX-2079).
+ */
+export function modelProviderUrl(
+  kind: string | undefined,
+  url: string | undefined,
+): string | undefined {
+  const provider = kind?.trim()
+  if (!provider) return undefined
+  return (
+    url?.trim() ||
+    (provider === "openrouter" ? OPENROUTER_DEFAULT_URL : undefined)
+  )
+}
+
+/**
+ * The provider whose default tier models apply to `env`: `openrouter` when
+ * the settings choose OpenRouter, `bedrock` on Bedrock, else undefined (no
+ * default tier model).
+ */
+export function tierDefaultsProvider(
+  env: Readonly<Record<string, string | undefined>>,
+): "openrouter" | "bedrock" | undefined {
+  if (choosesOpenRouter(env)) return "openrouter"
+  return env.MODEL_PROVIDER?.trim() === "bedrock" ? "bedrock" : undefined
 }
 
 /**
@@ -67,17 +100,19 @@ export const BEDROCK_DEFAULT_FAST_MODEL = "openai.gpt-oss-120b-1:0"
  * no default for them, in the order of the docs. Each provider needs
  * `MODEL_PROVIDER`. OpenRouter and Bedrock have default tier models. Another
  * provider (an OpenAI-compatible API, Azure) needs `MODEL_PROVIDER_URL` and
- * `MODEL_FAST_NAME`. The env contract test
- * applies it to Compose, and the construct applies it at synth.
+ * `MODEL_FAST_NAME`. The model settings check of the backend raises its
+ * issues from it, the backend and the worker log it at start, and the env
+ * contract test applies it to Compose.
  */
 export function missingModelSettings(
   env: Readonly<Record<string, string | undefined>>,
 ): string[] {
   const kind = env.MODEL_PROVIDER?.trim()
   if (!kind) return ["MODEL_PROVIDER"]
-  if (kind === "bedrock" || choosesOpenRouter(env)) return []
+  if (tierDefaultsProvider(env)) return []
   const missing: string[] = []
-  if (!env.MODEL_PROVIDER_URL?.trim()) missing.push("MODEL_PROVIDER_URL")
+  if (!modelProviderUrl(kind, env.MODEL_PROVIDER_URL))
+    missing.push("MODEL_PROVIDER_URL")
   if (!env.MODEL_FAST_NAME?.trim()) missing.push("MODEL_FAST_NAME")
   return missing
 }
@@ -179,9 +214,7 @@ export function knowledgePlaneSettingsProblem(
     )
       return "no-region"
   } else if (kind === "openrouter" || kind === "openai-like") {
-    const url =
-      env.MODEL_PROVIDER_URL?.trim() ||
-      (kind === "openrouter" ? OPENROUTER_DEFAULT_URL : "")
+    const url = modelProviderUrl(kind, env.MODEL_PROVIDER_URL) ?? ""
     let protocol: string
     try {
       protocol = new URL(url).protocol

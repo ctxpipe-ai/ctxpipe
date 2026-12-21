@@ -74,7 +74,10 @@ beforeEach(() => {
       domain: "ctxpipe.example.com",
       adminEmail: ADMIN,
       size: "small",
-      decisionModel: { provider: "gemini" },
+      decisionModel: {
+        provider: "gemini",
+        apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
+      },
       hostedZoneId: "Z0FAKEZONE",
       hostedZoneName: "example.com",
     }),

@@ -9,27 +9,39 @@ import {
 } from "@aws-sdk/client-secrets-manager"
 
 import {
-  type DecisionProvider,
+  type AppDecisionModel,
   decisionKeyAdvice,
   decisionKeyEnv,
   decisionKeySecretName,
+  decisionKeySecretPrefix,
 } from "../../app-config.js"
 import type { CheckResult } from "../../result.js"
 import { type DoctorContext, errorName, isAccessDenied } from "../context.js"
 
 const ID = "decision.key"
 
+/** True when the key goes to the public OpenRouter API, not to a gateway of the user. */
+function onPublicOpenRouter(decision: AppDecisionModel): boolean {
+  if (decision.provider !== "openrouter") return false
+  if (!decision.baseUrl) return true
+  try {
+    return new URL(decision.baseUrl).hostname === "openrouter.ai"
+  } catch {
+    return false
+  }
+}
+
 /**
- * Tests the key of `provider`. When the provider is OpenRouter, it makes
- * one call with the key that costs nothing: OpenRouter's key endpoint
- * answers 401 for a key that is not valid, and gives the credit that is
- * left. Doctor does not test a key of another provider. Each detail is
- * fixed text, never an error message, because an error about a request can
- * hold the key.
+ * Tests the key of `decision`. When the key goes to the public OpenRouter
+ * API, it makes one call with the key that costs nothing: OpenRouter's key
+ * endpoint answers 401 for a key that is not valid, and gives the credit
+ * that is left. Doctor does not test a key of another endpoint. Each detail
+ * is fixed text, never an error message, because an error about a request
+ * can hold the key.
  */
 async function testKey(
   key: string,
-  provider: DecisionProvider | undefined,
+  decision: AppDecisionModel,
 ): Promise<{ status: "pass" | "warn" | "needs_person"; detail: string }> {
   // Only printable ASCII can go into an HTTP header.
   if (!/^[\x21-\x7e]+$/.test(key))
@@ -37,11 +49,8 @@ async function testKey(
       status: "needs_person",
       detail: "The key has characters that a key cannot have.",
     }
-  if (provider !== "openrouter")
-    return {
-      status: "pass",
-      detail: `The key is there. Not tested: doctor tests a key only when the decision provider is OpenRouter${provider ? `, and it is ${provider}` : ""}.`,
-    }
+  if (!onPublicOpenRouter(decision))
+    return { status: "pass", detail: "The key is there. Not tested." }
   let response: Response
   try {
     response = await fetch("https://openrouter.ai/api/v1/key", {
@@ -76,26 +85,22 @@ async function testKey(
   }
 }
 
-/** The key, from a plain secret or a JSON secret with `API_KEY`. */
-function keyOf(secret: string): string {
-  try {
-    const parsed = JSON.parse(secret) as { API_KEY?: unknown }
-    if (typeof parsed.API_KEY === "string") return parsed.API_KEY
-  } catch {
-    // A plain string secret.
-  }
-  return secret.trim()
-}
-
 export async function checkDecisionKey(
   context: DoctorContext,
 ): Promise<CheckResult> {
-  const secretName = decisionKeySecretName(context.settings.stackName)
-  const provider = context.settings.app?.config.decisionModel.provider
+  const decision = context.settings.app?.config.decisionModel
+  if (!decision)
+    return {
+      id: ID,
+      status: "skip",
+      detail:
+        "Runs after ctxpipe aws init: the key belongs to the decision provider of --decision-provider.",
+    }
+  const secretName = decision.apiKeySecret
   const client = new SecretsManagerClient(context.aws())
   const fix = {
     say: `ctxpipe on AWS needs an API key for its decision model. ${decisionKeyAdvice(secretName)}`,
-    ...(provider === "openrouter"
+    ...(onPublicOpenRouter(decision)
       ? { url: "https://openrouter.ai/settings/keys" }
       : {}),
     wait: "minutes",
@@ -106,6 +111,18 @@ export async function checkDecisionKey(
     detail,
     fix,
   })
+
+  // A default secret holds the key of one provider and endpoint. After an
+  // edit of ctxpipe.aws.json, the key of the old endpoint must not go to the
+  // new one.
+  const stackName = context.settings.stackName
+  if (
+    secretName.startsWith(decisionKeySecretPrefix(stackName)) &&
+    secretName !== decisionKeySecretName(stackName, decision)
+  )
+    return needsPerson(
+      `The secret ${secretName} holds the key of another decision provider or endpoint than ctxpipe.aws.json names. Run ctxpipe aws init again with the decision flags, so that the new endpoint gets its own secret and key.`,
+    )
 
   let secret: "there" | "missing" | "unknown"
   try {
@@ -131,7 +148,8 @@ export async function checkDecisionKey(
         detail: `The secret ${secretName} is there. Not tested: the AWS credentials may not read it.`,
       }
     }
-    const tested = await testKey(keyOf(value ?? ""), provider)
+    // The app gives the whole secret as the key, so a JSON secret fails.
+    const tested = await testKey((value ?? "").trim(), decision)
     const detail = `The secret ${secretName}: ${tested.detail}`
     return tested.status === "needs_person"
       ? needsPerson(detail)
@@ -150,7 +168,10 @@ export async function checkDecisionKey(
       `Neither the secret ${secretName} nor ${decisionKeyEnv} is there.`,
     )
   }
-  const tested = await testKey(envKey, provider)
+  // Deploy cannot make a secret of an ARN: the person puts the key there.
+  if (secretName.startsWith("arn:"))
+    return needsPerson(`The secret ${secretName} is not there.`)
+  const tested = await testKey(envKey, decision)
   if (tested.status === "needs_person")
     return needsPerson(`${decisionKeyEnv}: ${tested.detail}`)
   return {

@@ -10,21 +10,6 @@ import {
 export const DEFAULT_OPENROUTER_BASE = OPENROUTER_DEFAULT_URL
 
 /**
- * The base URL of an OpenAI-compatible model provider: `MODEL_PROVIDER_URL`,
- * else the OpenRouter URL for `MODEL_PROVIDER` `openrouter`. Another
- * provider has no default URL, so it gives undefined (CTX-2079).
- */
-export function modelProviderUrl(
-  kind: string | undefined,
-  url: string | undefined,
-): string | undefined {
-  return (
-    url?.trim() ||
-    (kind?.trim() === "openrouter" ? DEFAULT_OPENROUTER_BASE : undefined)
-  )
-}
-
-/**
  * The OpenRouter provider block of each model call of the backend
  * (ADR-070). It allows only ZDR endpoints, and no data collection. When the
  * operator sets `MODEL_PROVIDER_ALLOWLIST`, it also allows only the
@@ -157,11 +142,12 @@ export function proxiedBody(
 
 /**
  * True when the model settings send a call to OpenRouter: the provider kind
- * is `openrouter`, or the base URL is on the OpenRouter host. Another OpenAI-compatible API (for example
- * OpenAI, Azure or a local server) can refuse the unknown `provider` field,
- * so it does not get the block. The clients of the models that are only on
+ * is `openrouter`, or the base URL is on the OpenRouter host (also with no
+ * provider kind: such a call still gets the block). Another
+ * OpenAI-compatible API (for example OpenAI, Azure or a local server) can
+ * refuse the unknown `provider` field, so it does not get the block. The clients of the models that are only on
  * OpenRouter (Jev, the plane embeddings, the vision model) send the block
- * on each call (`openRouterSettings`).
+ * on each call (`openAiCompatibleSettings`).
  */
 export function isOpenRouterCall(
   kind: string | undefined,

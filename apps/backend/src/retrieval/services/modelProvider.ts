@@ -1,6 +1,10 @@
 import { z } from "zod"
 
 import {
+  missingModelSettings,
+  modelProviderUrl,
+} from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
+import {
   type ReasoningEffort,
   restrictModelParamsForProvider,
   withCallEffort,
@@ -11,7 +15,6 @@ import {
   tierModelNames,
   tierModelSpec,
 } from "./modelTierSpecs.js"
-import { modelProviderUrl } from "./openRouterProvider.js"
 import { modelParamsFromSpec, modelSpecBase } from "./parseModelSpec.js"
 import { azureModelProvider } from "./providers/azureModelProvider.js"
 import { bedrockModelProvider } from "./providers/bedrockModelProvider.js"
@@ -26,7 +29,10 @@ import type { ModelTier, ProviderCallOpts } from "./providers/providerTypes.js"
  * null: its content must not go to a provider that the operator did not
  * choose.
  */
-export function openRouterSettings(): { base: string; apiKey: string } | null {
+export function openAiCompatibleSettings(): {
+  base: string
+  apiKey: string
+} | null {
   const settings = z
     .preprocess(
       dropEmptyEnvValues,
@@ -56,43 +62,36 @@ const modelEnvSchema = z.preprocess(
   dropEmptyEnvValues,
   z
     .object({
-      // No default: the operator chooses the provider (CTX-2079).
-      MODEL_PROVIDER: modelProviderSchema,
+      MODEL_PROVIDER: modelProviderSchema.optional(),
       MODEL_PROVIDER_API_KEY: z.string().optional(),
       MODEL_PROVIDER_URL: z.string().url().optional(),
       MODEL_BEDROCK_AWS_REGION: z.string().optional(),
       ...modelNameShape,
     })
-    .superRefine((data, ctx) => {
-      if (
-        data.MODEL_PROVIDER !== "bedrock" &&
-        !modelProviderUrl(data.MODEL_PROVIDER, data.MODEL_PROVIDER_URL)
-      ) {
+    // One rule for the settings that a provider must set
+    // (`missingModelSettings`): the env contract and the start log apply it
+    // too. The result carries the tier models with the provider defaults.
+    .transform((data, ctx) => {
+      const missing = missingModelSettings(data)
+      for (const name of missing)
         ctx.addIssue({
           code: "custom",
-          message: `MODEL_PROVIDER_URL is required when MODEL_PROVIDER is ${data.MODEL_PROVIDER}`,
-          path: ["MODEL_PROVIDER_URL"],
+          message: `${name} is required: MODEL_PROVIDER ${data.MODEL_PROVIDER ?? "(unset)"} has no default for it`,
+          path: [name],
         })
-      }
-
-      if (!tierModelNames(data)) {
-        ctx.addIssue({
-          code: "custom",
-          message: `MODEL_FAST_NAME is required: MODEL_PROVIDER ${data.MODEL_PROVIDER} has no default model`,
-          path: ["MODEL_FAST_NAME"],
-        })
-      }
-
-      if (
+      const keyMissing =
         data.MODEL_PROVIDER !== "bedrock" &&
         !data.MODEL_PROVIDER_API_KEY?.trim()
-      ) {
+      if (keyMissing)
         ctx.addIssue({
           code: "custom",
           message: "MODEL_PROVIDER_API_KEY is required for LLM operations",
           path: ["MODEL_PROVIDER_API_KEY"],
         })
-      }
+      const names = tierModelNames(data)
+      if (missing.length > 0 || keyMissing || !data.MODEL_PROVIDER || !names)
+        return z.NEVER
+      return { ...data, MODEL_PROVIDER: data.MODEL_PROVIDER, ...names }
     }),
 )
 
@@ -134,12 +133,10 @@ function uniqueModelChain(ids: string[]): string[] {
 /** Resolve the shared deployment settings for host and legacy calls. */
 export function modelCallSettings(tier: ModelTier, options?: GetModelOptions) {
   const env = modelEnvSchema.parse(process.env)
-  // The schema refuses settings with no tier models.
-  const names = tierModelNames(env)!
-  const fast = names.MODEL_FAST_NAME
-  const medium = names.MODEL_MEDIUM_NAME
-  const high = names.MODEL_HIGH_NAME
-  const primarySpec = options?.model ?? tierModelSpec(tier, names)
+  const fast = env.MODEL_FAST_NAME
+  const medium = env.MODEL_MEDIUM_NAME
+  const high = env.MODEL_HIGH_NAME
+  const primarySpec = options?.model ?? tierModelSpec(tier, env)
   const rawModels = options?.model
     ? [options.model]
     : tier === "fast"

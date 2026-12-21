@@ -160,7 +160,8 @@ export function validateModelProvider(props: CtxPipeModelProviderProps): void {
     throw new Error("OpenAI-like modelProvider requires baseUrl")
   }
 
-  const fast = props.models.fast?.trim()
+  // An app in JavaScript can omit `models`: no tier model is the default.
+  const fast = props.models?.fast?.trim()
   if (!fast) {
     throw new Error(
       "OpenAI-like modelProvider requires models.fast (non-empty model ID)",

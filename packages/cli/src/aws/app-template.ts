@@ -80,14 +80,13 @@ new CtxPipe(stack, "CtxPipe", {
   // The default Bedrock models are models that a new AWS account can call.
   modelProvider: { kind: "bedrock" },
   // The decision model of the knowledge plane, as chosen at init. The key is
-  // in Secrets Manager; \`ctxpipe aws deploy\` makes the secret from
-  // ${decisionKeyEnv} when it is not there.
+  // in the Secrets Manager secret of apiKeySecret; \`ctxpipe aws deploy\`
+  // makes it from ${decisionKeyEnv} when it is not there.
   decisionModel: {
-    ...config.decisionModel,
-    // The same name as decisionKeySecretName() of the ctxpipe CLI.
-    apiKey: cdk.SecretValue.secretsManager(
-      \`ctxpipe/\${config.stackName}/decision-model-api-key\`,
-    ),
+    provider: config.decisionModel.provider,
+    model: config.decisionModel.model,
+    baseUrl: config.decisionModel.baseUrl,
+    apiKey: cdk.SecretValue.secretsManager(config.decisionModel.apiKeySecret),
   },
 })
 `

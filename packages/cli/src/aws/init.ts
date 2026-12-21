@@ -14,9 +14,11 @@ import {
   appConfigFile,
   type AwsAppConfig,
   certificateArnPattern,
+  secretIdPattern,
   type DecisionProvider,
+  decisionKeySecretName,
   decisionProviders,
-  isHttpsUrl,
+  isPlainHttpsUrl,
   isIpv4Cidr,
   profileName,
   sizes,
@@ -57,6 +59,8 @@ export interface InitFlags {
   decisionProvider?: string
   decisionModel?: string
   decisionBaseUrl?: string
+  /** The key source: the name or ARN of an existing secret with the decision key. */
+  decisionKeySecret?: string
 }
 
 const constructPackage = "@ctxpipe/aws-cdk"
@@ -138,9 +142,20 @@ export async function initApp(
   if (flags.decisionModel !== undefined && !decisionModel)
     throw new UsageError("--decision-model must not be blank")
   const decisionBaseUrl = flags.decisionBaseUrl?.trim()
-  if (flags.decisionBaseUrl !== undefined && !isHttpsUrl(decisionBaseUrl ?? ""))
+  if (
+    flags.decisionBaseUrl !== undefined &&
+    !isPlainHttpsUrl(decisionBaseUrl ?? "")
+  )
     throw new UsageError(
-      "--decision-base-url must be an HTTPS URL, for example https://models.example.com/v1",
+      "--decision-base-url must be an HTTPS URL with no user, password or query, for example https://models.example.com/v1",
+    )
+  const decisionKeySecret = flags.decisionKeySecret?.trim()
+  if (
+    flags.decisionKeySecret !== undefined &&
+    !secretIdPattern.test(decisionKeySecret ?? "")
+  )
+    throw new UsageError(
+      "--decision-key-secret must be the name or ARN of a Secrets Manager secret",
     )
   if (
     existsSync(dir) &&
@@ -244,6 +259,12 @@ export async function initApp(
       provider: decisionProvider as DecisionProvider,
       ...(decisionModel ? { model: decisionModel } : {}),
       ...(decisionBaseUrl ? { baseUrl: decisionBaseUrl } : {}),
+      apiKeySecret:
+        decisionKeySecret ||
+        decisionKeySecretName(stackName, {
+          provider: decisionProvider as DecisionProvider,
+          baseUrl: decisionBaseUrl,
+        }),
     },
   }
   mkdirSync(join(dir, "bin"), { recursive: true })

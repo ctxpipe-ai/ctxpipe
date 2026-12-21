@@ -128,6 +128,14 @@ describe("validateModelProvider", () => {
     ).toThrow(/baseUrl/i)
   })
 
+  it("rejects openai-like with no models, and names models.fast", () => {
+    expect(() =>
+      validateModelProvider(
+        openAiLike({ models: undefined as unknown as { fast: string } }),
+      ),
+    ).toThrow(/models\.fast/)
+  })
+
   it("rejects openai-like without models.fast", () => {
     expect(() =>
       validateModelProvider({

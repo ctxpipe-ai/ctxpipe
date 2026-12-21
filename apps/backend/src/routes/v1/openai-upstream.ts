@@ -3,6 +3,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi"
 import { Sha256 } from "@smithy/core/checksum"
 import { SignatureV4 } from "@smithy/signature-v4"
 
+import { modelProviderUrl } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import type { AppEnv } from "../../app/env.js"
 import { observeWorkspaceChatCompletionStream } from "../../domain/workspaces/workspace-chat-model-proxy.js"
 import {
@@ -12,7 +13,6 @@ import {
 import { getLogger, log } from "../../observability/logger.js"
 import {
   isOpenRouterCall,
-  modelProviderUrl,
   proxiedBody,
 } from "../../retrieval/services/openRouterProvider.js"
 
@@ -95,17 +95,17 @@ async function fetchOpenAiCompatibleUpstream(input: {
   bedrockRegion?: string
 }): Promise<
   | { ok: true; upstream: Response; target: string; startedAt: number }
-  | { ok: false; reason: "no-upstream-key" | "unreachable" }
+  | { ok: false; reason: "no-upstream-key" | "no-upstream-url" | "unreachable" }
 > {
   const apiKey = input.env.MODEL_PROVIDER_API_KEY?.trim()
   if (!apiKey && !input.bedrockRegion)
     return { ok: false, reason: "no-upstream-key" }
-  // Only `openrouter` has a default URL; an `openai-like` provider with no
-  // URL has no upstream (CTX-2079).
+  // Only `openrouter` has a default URL. Settings with no MODEL_PROVIDER, or
+  // `openai-like` with no URL, have no upstream (CTX-2079).
   const configuredOrigin =
     input.origin?.trim() ||
     modelProviderUrl(input.env.MODEL_PROVIDER, input.env.MODEL_PROVIDER_URL)
-  if (!configuredOrigin) return { ok: false, reason: "no-upstream-key" }
+  if (!configuredOrigin) return { ok: false, reason: "no-upstream-url" }
   const upstreamOrigin = configuredOrigin.replace(/\/+$/, "")
   const cleanOrigin = upstreamOrigin.replace(/\/v1$/, "")
   const target = `${cleanOrigin}${input.path}`
@@ -279,11 +279,11 @@ export async function forwardToUpstream(
     await options?.onLostGeneration?.(held.bytes)
   }
   if (!fetched.ok) {
-    if (fetched.reason === "no-upstream-key") {
+    if (fetched.reason !== "unreachable") {
       void options?.onObservedComplete?.(503)
       return c.json(
         unavailableResponse(
-          "no-upstream-key",
+          fetched.reason,
           upstreamAuthUnavailableMessage(env),
         ),
         503,

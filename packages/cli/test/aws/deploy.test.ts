@@ -341,7 +341,7 @@ describe("ctxpipe aws deploy", () => {
       {
         call: "secretsmanager:CreateSecret",
         input: expect.objectContaining({
-          Name: "ctxpipe/Ctxpipe/decision-model-api-key",
+          Name: "ctxpipe/Ctxpipe/decision-model-api-key/openrouter",
           SecretString: GOOD_KEY,
           Tags: [{ Key: "ctxpipe:stack", Value: "Ctxpipe" }],
         }),

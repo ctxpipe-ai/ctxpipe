@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 import {
   decisionKeyAdvice,
   decisionKeySecretName,
+  decisionKeySecretPlaceholder,
   readAppConfig,
 } from "../../src/aws/app-config.js"
 import { allowedQuestions } from "../../src/aws/result.js"
@@ -23,6 +24,7 @@ const config = {
     provider: "openai",
     model: "gpt-6-luna",
     baseUrl: "https://models.example.com/v1",
+    apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openai-0f0f0f0f",
   },
 }
 
@@ -137,17 +139,54 @@ describe("readAppConfig", () => {
 })
 
 describe("decisionKeySecretName", () => {
-  it("is the secret that bin/app.ts reads for the stack", () => {
-    expect(decisionKeySecretName("Ctxpipe")).toBe(
-      "ctxpipe/Ctxpipe/decision-model-api-key",
+  // CTX-2079: the key of one endpoint never goes to another.
+  it("names the provider and the endpoint, so that a change of either needs a new key", () => {
+    expect(decisionKeySecretName("Ctxpipe", { provider: "gemini" })).toBe(
+      "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
     )
+    const a = decisionKeySecretName("Ctxpipe", {
+      provider: "openai",
+      baseUrl: "https://a.example.com/v1",
+    })
+    const b = decisionKeySecretName("Ctxpipe", {
+      provider: "openai",
+      baseUrl: "https://b.example.com/v1",
+    })
+    expect(a).toMatch(
+      /^ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{8}$/,
+    )
+    expect(a).not.toBe(b)
+  })
+})
+
+describe("decisionModel", () => {
+  it.each([
+    [
+      "a base URL with a password",
+      { baseUrl: "https://u:p@models.example.com/v1" },
+      /baseUrl/,
+    ],
+    [
+      "a base URL with a query",
+      { baseUrl: "https://models.example.com/v1?key=x" },
+      /baseUrl/,
+    ],
+    ["no key secret", { apiKeySecret: undefined }, /apiKeySecret/],
+  ])("throws for %s", (_name, change, message) => {
+    const dir = appDir(
+      JSON.stringify({
+        ...config,
+        decisionModel: { ...config.decisionModel, ...change },
+      }),
+    )
+    expect(() => readAppConfig(dir)).toThrow(message)
   })
 })
 
 describe("decisionKeyAdvice", () => {
   it("is the decisionKey question of questions.json, so that the agent says one text", () => {
     expect(allowedQuestions.find((q) => q.id === "decisionKey")?.question).toBe(
-      decisionKeyAdvice(decisionKeySecretName("<stack name>")),
+      decisionKeyAdvice(decisionKeySecretPlaceholder),
     )
   })
 })

@@ -166,7 +166,10 @@ describe("ctxpipe aws init", () => {
       domain: "app.ctxpipe.example.com",
       adminEmail: "admin@example.com",
       size: "small",
-      decisionModel: { provider: "gemini" },
+      decisionModel: {
+        provider: "gemini",
+        apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
+      },
       hostedZoneId: "ZCHILD",
       hostedZoneName: "ctxpipe.example.com",
     }
@@ -182,7 +185,7 @@ describe("ctxpipe aws init", () => {
       constructs: "^10.6.0",
     })
     expect(readFileSync(join(dir, "bin", "app.ts"), "utf8")).toContain(
-      `cdk.SecretValue.secretsManager(\n      \`ctxpipe/\${config.stackName}/decision-model-api-key\`,`,
+      "cdk.SecretValue.secretsManager(config.decisionModel.apiKeySecret)",
     )
     expect(JSON.parse(readFileSync(join(dir, "cdk.json"), "utf8"))).toEqual({
       app: "npx tsx bin/app.ts",
@@ -367,7 +370,10 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       domain: "app.ctxpipe.example.com",
       adminEmail: "admin@example.com",
       size: "small",
-      decisionModel: { provider: "gemini" },
+      decisionModel: {
+        provider: "gemini",
+        apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
+      },
     })
     expect(calls()).toEqual([
       "npm install --ignore-scripts --no-audit --no-fund",
@@ -628,13 +634,36 @@ describe("ctxpipe aws init, the decision model", () => {
       provider: "openai",
       model: "gpt-6-luna",
       baseUrl: "https://models.example.com/v1",
+      apiKeySecret: expect.stringMatching(
+        /^ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{8}$/,
+      ),
     })
+  })
+
+  it("writes the secret of --decision-key-secret as the key source", async () => {
+    server.use(
+      hostedZones([{ id: "ZCHILD", name: "ctxpipe.example.com" }]),
+      npmLatest("4.0.0"),
+    )
+    const arn =
+      "arn:aws:secretsmanager:eu-west-1:111122223333:secret:team/decision-key-AbCdEf"
+    const out = await initApp(
+      { ...flags, decisionKeySecret: arn },
+      () => {},
+      work,
+    )
+    expect(out.config?.decisionModel.apiKeySecret).toBe(arn)
   })
 
   it.each<[Record<string, string>, RegExp]>([
     [{ decisionProvider: "bedrock" }, /--decision-provider must be one of/],
     [{ decisionBaseUrl: "http://models.example.com" }, /--decision-base-url/],
     [{ decisionModel: " " }, /--decision-model must not be blank/],
+    [
+      { decisionBaseUrl: "https://user:pass@models.example.com/v1" },
+      /--decision-base-url/,
+    ],
+    [{ decisionKeySecret: "not a secret!" }, /--decision-key-secret/],
   ])("refuses %o before any AWS call", async (bad, message) => {
     await expect(initApp({ ...flags, ...bad }, () => {}, work)).rejects.toThrow(
       message,

@@ -28,7 +28,7 @@ import {
   bedrockVisionModel,
 } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import { gatewayCost } from "../../observability/gatewayCost.js"
-import { openRouterSettings } from "./modelProvider.js"
+import { openAiCompatibleSettings } from "./modelProvider.js"
 import { defaultVisionModels } from "./modelTierSpecs.js"
 import { isOpenRouterCall, openRouterProvider } from "./openRouterProvider.js"
 import {
@@ -61,7 +61,7 @@ export function planeModelRoute(): PlaneModelRoute | null {
       return null
     }
   }
-  const settings = openRouterSettings()
+  const settings = openAiCompatibleSettings()
   if (!settings) return null
   return {
     kind: isOpenRouterCall(kind, process.env.MODEL_PROVIDER_URL)

@@ -490,6 +490,7 @@ export function stubMergeModel() {
   vi.stubEnv("MODEL_PROVIDER", "openai-like")
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
   vi.stubEnv("MODEL_PROVIDER_URL", MERGE_MODEL_URL)
+  vi.stubEnv("MODEL_FAST_NAME", "fixture-fast")
   vi.stubEnv("MODEL_HIGH_NAME", "fixture-high")
 }
 

@@ -83,7 +83,7 @@ describe("Workspace chat", () => {
   it("names the missing setting instead of a call to OpenRouter", () => {
     expect(workspaceChatOpenCodeContract({})).toMatchObject({
       ok: false,
-      reason: "unsupported_provider",
+      reason: "missing_provider",
     })
     expect(
       workspaceChatOpenCodeContract({

@@ -31,7 +31,7 @@ One CloudFormation stack whose resources are defined entirely by `CtxPipe`. See 
 
 The entrypoint [`bin/app.ts`](./bin/app.ts) reads CDK context and passes **`CtxPipeProps`**: optional `size`, `modelProvider`, and `customDomain`. Service image tag selection is internal to `@ctxpipe/aws-cdk` and release-managed. **Validation is performed inside `CtxPipe`**, not in this example.
 
-At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`, `example.com`, the ARN of the decision key). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
+At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`, `example.com`, the ARN of the decision key). `cdk.json` has no `decisionProvider`: give it with `-c decisionProvider`, else `cdk synth` fails. With the placeholders and a `decisionProvider`, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
 
 | Context key      | Maps to                                                   |
 | ---------------- | --------------------------------------------------------- |
@@ -71,7 +71,9 @@ pnpm --filter @ctxpipe/aws-cdk-self-host e2e -- \
   -c size="small" \
   -c domainName="app.example.com" \
   -c hostedZoneId="Z0123456789ABCDEF" \
-  -c hostedZoneName="example.com"
+  -c hostedZoneName="example.com" \
+  -c decisionProvider="openai" \
+  -c decisionApiKeySecretArn="arn:aws:secretsmanager:us-east-1:123456789012:secret:ctxpipe/decision-model-api-key"
 ```
 
 To keep the stack for debugging, use `e2e:keep` with the same `-c` values. It does not run the teardown.
@@ -178,8 +180,8 @@ Published `@ctxpipe/aws-cdk` versions are the upgrade unit. Bump the package and
 
 ```bash
 pnpm update @ctxpipe/aws-cdk
-pnpm --filter @ctxpipe/aws-cdk-self-host cdk synth
-pnpm --filter @ctxpipe/aws-cdk-self-host cdk deploy
+pnpm --filter @ctxpipe/aws-cdk-self-host cdk synth -c decisionProvider=<your provider> -c decisionApiKeySecretArn=<your secret ARN>
+pnpm --filter @ctxpipe/aws-cdk-self-host cdk deploy -c decisionProvider=<your provider> -c decisionApiKeySecretArn=<your secret ARN>
 ```
 
 `cdk deploy` runs the migrate task (creates `ctxpipe_app` when missing and rewrites the runtime `DATABASE_URL` secret), then rolls ECS. Do not retag images by hand.

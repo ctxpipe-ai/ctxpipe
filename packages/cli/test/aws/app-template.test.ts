@@ -55,7 +55,10 @@ const base = {
   domain: "ctxpipe.example.com",
   adminEmail: "admin@example.com",
   size: "small",
-  decisionModel: { provider: "gemini" },
+  decisionModel: {
+    provider: "gemini",
+    apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
+  },
 }
 
 function synthProps(config: Record<string, unknown>) {
@@ -126,6 +129,7 @@ describe("bin/app.ts of ctxpipe aws init", () => {
         provider: "openai",
         model: "gpt-6-luna",
         baseUrl: "https://models.example.com/v1",
+        apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openai-0f0f0f0f",
       },
     })
     expect(props.decisionModel).toEqual([

@@ -20,12 +20,7 @@ import {
 } from "@aws-sdk/client-secrets-manager"
 import { CreateEmailIdentityCommand, SESv2Client } from "@aws-sdk/client-sesv2"
 
-import {
-  decisionKeyEnv,
-  decisionKeySecretName,
-  readAppConfig,
-  writeAppConfig,
-} from "./app-config.js"
+import { decisionKeyEnv, readAppConfig, writeAppConfig } from "./app-config.js"
 import {
   type DeployFailure,
   deployFailure,
@@ -210,19 +205,25 @@ const failed = (id: string, error: unknown, hide?: string): CheckResult => {
   }
 }
 
-/** The secret of the decision-model key, from DECISION_MODEL_API_KEY. It never prints the key. */
+/**
+ * The secret of the decision-model key (`apiKeySecret` of the app), from
+ * DECISION_MODEL_API_KEY. Doctor marks this fix only for a secret name, not
+ * for an ARN. It never prints the key.
+ */
 async function makeDecisionKeySecret(
   context: DoctorContext,
 ): Promise<CheckResult> {
   const id = "deploy.decisionKey"
-  const name = decisionKeySecretName(context.settings.stackName)
+  const decision = context.settings.app?.config.decisionModel
+  if (!decision) return { id, status: "skip", detail: "No app folder." }
+  const name = decision.apiKeySecret
   const key = process.env[decisionKeyEnv]?.trim() ?? ""
-  const provider = context.settings.app?.config.decisionModel.provider
+  const provider = decision.provider
   try {
     await new SecretsManagerClient(context.aws()).send(
       new CreateSecretCommand({
         Name: name,
-        Description: `The API key of the ctxpipe decision model${provider ? ` (${provider})` : ""}.`,
+        Description: `The API key of the ctxpipe decision model (${provider}${decision.baseUrl ? ` at ${decision.baseUrl}` : ""}).`,
         SecretString: key,
         Tags: [{ ...stackTag, Value: context.settings.stackName }],
       }),

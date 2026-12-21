@@ -679,7 +679,6 @@ const needs = (props, target) => ({
     knowledgeEmbedding: "us.cohere.embed-v4:0",
     bedrockModelIds: ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"],
   },
-  decisionModel: { provider: props.decisionModel.provider },
   auroraPostgresVersion: "16.13",
   cdkBootstrapVersion: 6,
   quotas: [
@@ -717,7 +716,10 @@ export function writeApp(dir: string, config: Record<string, unknown> = {}) {
       size: "small",
       hostedZoneId: ZONE_ID,
       hostedZoneName: ZONE_NAME,
-      decisionModel: { provider: "openrouter" },
+      decisionModel: {
+        provider: "openrouter",
+        apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openrouter",
+      },
       ...config,
     }),
   )

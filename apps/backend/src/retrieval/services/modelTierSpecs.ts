@@ -2,7 +2,7 @@ import { z } from "zod"
 
 import {
   BEDROCK_DEFAULT_FAST_MODEL,
-  choosesOpenRouter,
+  tierDefaultsProvider,
 } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import type { ModelTier } from "./providers/providerTypes.js"
 
@@ -87,11 +87,13 @@ type TierModelNames = Record<
 export function tierModelNames(
   env: Readonly<Record<string, string | undefined>>,
 ): TierModelNames | undefined {
-  const defaults: Partial<TierModelNames> = choosesOpenRouter(env)
-    ? openRouterTierModels
-    : env.MODEL_PROVIDER?.trim() === "bedrock"
-      ? { MODEL_FAST_NAME: BEDROCK_DEFAULT_FAST_MODEL }
-      : {}
+  const provider = tierDefaultsProvider(env)
+  const defaults: Partial<TierModelNames> =
+    provider === "openrouter"
+      ? openRouterTierModels
+      : provider === "bedrock"
+        ? { MODEL_FAST_NAME: BEDROCK_DEFAULT_FAST_MODEL }
+        : {}
   const fast = env.MODEL_FAST_NAME?.trim() || defaults.MODEL_FAST_NAME
   if (!fast) return undefined
   const medium =
