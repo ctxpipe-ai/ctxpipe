@@ -51,7 +51,7 @@ fix: **AWS CDK:** The sandbox host starts again after a reboot.
 
 ## Edit the release notes
 
-Edit the release notes in the version PR: change the text of an entry in a `CHANGELOG.md`, or delete an entry.
+Edit the release notes in the version PR: change the text of an entry of the new version in a `CHANGELOG.md`, or delete an entry. An edit of a published version does not stay.
 
 When the Release job writes the version PR again, it keeps your edits ([`scripts/release/carry-edits.mjs`](../scripts/release/carry-edits.mjs), [ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 8). It merges your notes with the new notes, as `git merge-file` does. The new changes come in as new entries, and a deleted entry stays deleted. When your edit and a later change of the same changeset on `main` differ, your edit wins. Keep the commit at the start of each entry (`- abc1234: …`): it tells a changed entry from a new one.
 

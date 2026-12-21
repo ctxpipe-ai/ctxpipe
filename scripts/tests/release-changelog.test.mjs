@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { test } from "node:test"
@@ -311,4 +311,39 @@ test("a version PR that main has released keeps nothing", () => {
   commitChangesets(dir, { "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** It works.\n' })
   const notes = release(dir)
   assert.equal(notes, plainNotes(dir))
+})
+
+test("an edit of a published version does not carry", () => {
+  const dir = workspace(
+    { "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' },
+    "# @fixture/a\n\n## 1.0.0\n\n### Major Changes\n\n- abc1234: First release.\n",
+  )
+  release(dir)
+  editNotes(dir, (notes) => notes.replace("First release.", "Changed history."))
+  commitChangesets(dir, { "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** It works.\n' })
+  assert.equal(release(dir), plainNotes(dir))
+})
+
+test("a version PR on a commit that is not in the first-parent history of main runs no code of it", () => {
+  const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
+  release(dir)
+  // A branch commit with a release script that nobody reviewed, which a merge
+  // keeps in the history of main.
+  git(dir, "checkout", "-q", "-b", "side", "main")
+  const ran = join(mkdtempSync(join(tmpdir(), "side-")), "ran")
+  writeFileSync(join(dir, "scripts/release/changelog.mjs"), `import { writeFileSync } from "node:fs"\nwriteFileSync(${JSON.stringify(ran)}, "")\n`)
+  git(dir, "commit", "-q", "-am", "side")
+  const side = git(dir, "rev-parse", "HEAD")
+  git(dir, "checkout", "-q", "main")
+  git(dir, "merge", "-q", "--no-ff", "-s", "ours", "-m", "merge", "side")
+  git(dir, "push", "-q", "origin", "main")
+  // A writer pushes a version PR on that commit.
+  git(dir, "checkout", "-q", "-B", "changeset-release/main", side)
+  writeFileSync(join(dir, "packages/a/CHANGELOG.md"), "# @fixture/a\n\nOther notes.\n")
+  git(dir, "commit", "-q", "-am", "notes")
+  git(dir, "push", "-q", "-f", "origin", "changeset-release/main")
+  git(dir, "checkout", "-q", "main")
+  const notes = release(dir)
+  assert.equal(notes, plainNotes(dir))
+  assert.equal(existsSync(ran), false)
 })
