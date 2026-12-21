@@ -1095,9 +1095,6 @@ export const SKIP_REASONS = [
   "symlink_outside_checkout",
   "timeout",
   "indexer_crashed",
-  // Only the broker of an index run in a sandbox gives this reason: no
-  // instance could launch for the run before its deadline.
-  "no_capacity",
 ] as const
 
 export type SkipReason = (typeof SKIP_REASONS)[number]
@@ -1129,8 +1126,12 @@ type ScipGap =
   | Exclude<SkipReason, (typeof CLEAN_SKIPS)[number]>
   | "build_offline"
 
-/** The text of each gap, in words that a user can act on. */
-const GAP_TEXT: Record<ScipGap, string> = {
+/**
+ * The text of each gap, in words that a user can act on, and of
+ * `no_capacity`: only the broker of an index run in a sandbox gives it, when
+ * no instance could launch for the run.
+ */
+const GAP_TEXT: Record<ScipGap | "no_capacity", string> = {
   build_failed: "The build failed",
   build_offline:
     "The build cannot download its plugins or dependencies, because indexers run with no network",
@@ -1157,8 +1158,13 @@ const GAP_TEXT: Record<ScipGap, string> = {
     "scip-ruby stopped with a crash on the code of the repository",
 }
 
-/** The codes of the gaps, for the schema of the run report. */
-export const SCIP_GAPS = Object.keys(GAP_TEXT) as [ScipGap, ...ScipGap[]]
+/**
+ * The codes of the gaps, for the schema of the run report. A run cannot give
+ * `no_capacity`: only the broker knows that no instance could launch.
+ */
+export const SCIP_GAPS = Object.keys(GAP_TEXT).filter(
+  (gap) => gap !== "no_capacity",
+) as [ScipGap, ...ScipGap[]]
 
 /**
  * The gap of a skip, or null for a clean skip. A Java build that cannot
@@ -1229,7 +1235,7 @@ const ISSUE_LABELS: Partial<
  */
 export function scipIssueText(
   indexerId: ScipIndexerId,
-  issue: ScipIssue,
+  issue: ScipIssue | { kind: "missing"; gap: "no_capacity" },
   names: readonly string[] = [],
 ): string {
   const generic = `Code intelligence (${indexerId})`

@@ -408,6 +408,7 @@ describe("runIndexSandbox", () => {
       "index.sandbox.start_ms": 19_096,
       "index.sandbox.pull_ms": 877,
       "index.sandbox.start_kind": "warm",
+      "index.sandbox.stop_reason": "Essential container in task exited",
     })
     expect(events).toContainEqual(
       expect.objectContaining({
@@ -895,11 +896,21 @@ describe("runIndexSandbox", () => {
       expect(await s3Server.keys()).toEqual([])
     })
 
-    it("starts no new run when the wait would pass the deadline of the first", async () => {
+    it("starts no new task and signs no URL when the wait reached the deadline of the first attempt", async () => {
       noCapacityFirst(Number.POSITIVE_INFINITY)
-      const result = await run({ runMs: 5_000, capacityWaitMs: 10_000 })
+      const result = await run({ runMs: 2_000, capacityWaitMs: 2_500 })
       expect(result.status).toBe("no_capacity")
       expect(runTaskBodies).toHaveLength(1)
+      // The second attempt stopped after its upload, before its config.
+      expect(runSpans()).toEqual([
+        expect.objectContaining({ "index.sandbox.attempt": 1 }),
+        expect.objectContaining({
+          "index.sandbox.attempt": 2,
+          "index.sandbox.outcome": "no_capacity",
+        }),
+      ])
+      expect(runSpans()[1]).not.toHaveProperty("index.sandbox.stop_reason")
+      expect(await s3Server.keys()).toEqual([])
     })
 
     it("fails at once, with no new run, when the task did not start for another reason", async () => {
@@ -907,6 +918,34 @@ describe("runIndexSandbox", () => {
         runTask.state = "failedToStart"
       }
       await expect(run()).rejects.toThrow(IndexRunFailedError)
+      expect(runTaskBodies).toHaveLength(1)
+      expect(runSpans()).toEqual([
+        expect.objectContaining({
+          "index.sandbox.outcome": "failed",
+          "index.sandbox.stop_reason": expect.stringMatching(
+            /^CannotPullContainerError/,
+          ),
+        }),
+      ])
+      expect(await s3Server.keys()).toEqual([])
+    })
+
+    it("raises the alarm, with no new run, when a task that did not start has a start marker", async () => {
+      runner = async (configUrl, runTask) => {
+        // Another party read the config and put the marker.
+        await putMarker(await getConfig(configUrl))
+        runTask.state = "noCapacity"
+      }
+      const error: unknown = await run().catch((caught) => caught)
+      expect(error).toBeInstanceOf(IndexRunFailedError)
+      expect(String(error)).toMatch(/start marker/)
+      // The task never ran, so the alarm has no exit code.
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          level: "error",
+          step: "codesearch.index.sandbox.start_marker_taken",
+        }),
+      )
       expect(runTaskBodies).toHaveLength(1)
       expect(await s3Server.keys()).toEqual([])
     })

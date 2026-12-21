@@ -12,8 +12,8 @@
  * 5. It waits for the task. When the task did not start because no instance
  *    could launch, the broker waits and starts the run again as a new run:
  *    a new run id, config and start marker, before the same deadline, at
- *    most `CAPACITY_ATTEMPTS` times. At the deadline it stops the task: the
- *    run is a timeout. On a taken start marker (exit code 3), the run fails and the
+ *    most three times. At the deadline it stops the task: the run is a
+ *    timeout. On a taken start marker (exit code 3), the run fails and the
  *    broker raises an alarm. On exit code 4 the runner got no config. Then a
  *    start marker that is there is one that the run did not put: the run
  *    fails, and the broker raises the same alarm. It reads the output only
@@ -202,23 +202,6 @@ type IndexRunResult =
    */
   | { status: "no_capacity"; runId: string }
 
-/** The attempts of a run when no instance can launch, and the wait between two. */
-const CAPACITY_ATTEMPTS = 3
-const CAPACITY_WAIT_MS = 60_000
-
-/**
- * ECS's reasons for a task that did not start because no instance could
- * launch: a vCPU quota of the account, or no free instance of the type.
- */
-const NO_CAPACITY = /VcpuLimitExceeded|InsufficientInstanceCapacity/
-
-function noCapacity(task: Task): boolean {
-  return (
-    task.stopCode === "TaskFailedToStart" &&
-    NO_CAPACITY.test(task.stoppedReason ?? "")
-  )
-}
-
 /**
  * Does one index run of `commit` of the shared clone in a sandbox task. On
  * `done`, the checked output is in `outputDir` (which must not exist): the
@@ -251,27 +234,32 @@ export async function runIndexSandbox(
   input: RunInput,
 ): Promise<IndexRunResult> {
   // The deadline of the first attempt, from the upload of its checkout
-  // tarball, holds for each attempt.
-  const limit: { deadline?: Date } = {}
-  const waitMs = input.capacityWaitMs ?? CAPACITY_WAIT_MS
+  // tarball, holds for each attempt. At most three attempts, 60 s apart.
+  let deadline: Date | undefined
   for (let attempt = 1; ; attempt += 1) {
-    const result = await attemptRun(input, limit, attempt)
+    const ended = await attemptRun(input, attempt, deadline)
+    deadline = ended.deadline
     if (
-      result.status !== "no_capacity" ||
-      attempt >= CAPACITY_ATTEMPTS ||
-      Date.now() + waitMs >= (limit.deadline?.getTime() ?? 0)
+      ended.result.status !== "no_capacity" ||
+      attempt >= 3 ||
+      Date.now() >= (deadline?.getTime() ?? 0)
     )
-      return result
-    await new Promise((resolve) => setTimeout(resolve, waitMs))
+      return ended.result
+    await new Promise((resolve) =>
+      setTimeout(resolve, input.capacityWaitMs ?? 60_000),
+    )
   }
 }
 
-/** One attempt: a new run, with its own run id, objects and span. */
+/**
+ * One attempt: a new run, with its own run id, objects and span. It gives
+ * the deadline of the run, which the next attempt keeps.
+ */
 function attemptRun(
   input: RunInput,
-  limit: { deadline?: Date },
   attempt: number,
-): Promise<IndexRunResult> {
+  deadline: Date | undefined,
+): Promise<{ result: IndexRunResult; deadline: Date | undefined }> {
   const runId = randomBytes(16).toString("hex")
   // The span of the run. The sandbox exports no telemetry: the spans of its
   // steps come from the run report, under this span (`emitRunReport`).
@@ -284,10 +272,11 @@ function attemptRun(
       },
     },
     async (span) => {
+      const ended = { deadline }
       try {
-        const result = await run(input, runId, limit, attempt)
+        const result = await run(input, runId, attempt, ended)
         span.setAttribute("index.sandbox.outcome", result.status)
-        return result
+        return { result, deadline: ended.deadline }
       } catch (error) {
         span.setAttribute("index.sandbox.outcome", "failed")
         span.setStatus({
@@ -305,8 +294,8 @@ function attemptRun(
 async function run(
   input: RunInput,
   runId: string,
-  limit: { deadline?: Date },
   attempt: number,
+  limit: { deadline: Date | undefined },
 ): Promise<IndexRunResult> {
   const { target } = input
   const { s3, bucket: Bucket } = target
@@ -318,6 +307,10 @@ async function run(
     await putCheckoutTarball(input, keys.tarball)
     limit.deadline ??= new Date(Date.now() + input.runMs)
     const deadline = limit.deadline
+    // A later attempt whose wait or upload reached the deadline signs no URL
+    // and starts no task.
+    if (Date.now() >= deadline.getTime())
+      return { status: "no_capacity", runId }
     const urls = await presignRunUrls({ s3, bucket: Bucket, runId, deadline })
     const config = (input.configSchema ?? indexRunConfigSchema).parse({
       version: 1,
@@ -361,12 +354,22 @@ async function run(
       await new Promise((resolve) => setTimeout(resolve, pollMs))
     }
 
-    // No instance could launch: the task never ran, so it read no config and
-    // put no start marker. The caller starts a new run.
-    if (noCapacity(task)) {
+    if (task.stoppedReason)
       trace
         .getActiveSpan()
-        ?.setAttribute("index.sandbox.stop_reason", task.stoppedReason ?? "")
+        ?.setAttribute("index.sandbox.stop_reason", task.stoppedReason)
+    // No instance could launch (a vCPU quota of the account, or no free
+    // instance of the type): the task never ran, so it read no config. The
+    // caller starts a new run. A start marker that is there is one that the
+    // run did not put: another party read its config, and the run fails with
+    // the alarm, with no new run.
+    if (
+      task.stopCode === "TaskFailedToStart" &&
+      /VcpuLimitExceeded|InsufficientInstanceCapacity/.test(
+        task.stoppedReason ?? "",
+      ) &&
+      !(await objectExists(s3, Bucket, keys.startMarker))
+    ) {
       log.warn({
         step: "codesearch.index.sandbox.no_capacity",
         runId,
@@ -380,11 +383,13 @@ async function run(
     const exitCode = task.containers?.find(
       (container) => container.name === INDEX_SANDBOX_CONTAINER_NAME,
     )?.exitCode
-    // On exit code 4 the runner got no config, so it did not put the start
-    // marker. The alarm comes before the timeout check below.
+    // On exit code 4 the runner got no config, and a task that did not start
+    // never ran: neither put the start marker. The alarm comes before the
+    // timeout check below.
     if (
       exitCode === INDEX_SANDBOX_EXIT_CODE.startMarkerTaken ||
-      (exitCode === INDEX_SANDBOX_EXIT_CODE.configMissing &&
+      ((exitCode === INDEX_SANDBOX_EXIT_CODE.configMissing ||
+        task.stopCode === "TaskFailedToStart") &&
         (await objectExists(s3, Bucket, keys.startMarker)))
     ) {
       log.error({
