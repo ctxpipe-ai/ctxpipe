@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
   closeSync,
-  constants,
   existsSync,
   fstatSync,
   lstatSync,
@@ -15,9 +14,10 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, sep } from "node:path"
+import { basename, dirname, join, relative, sep } from "node:path"
 
 import type { JsonObject } from "./mcp/json.js"
 import { isObject, parseJsonObject } from "./mcp/json.js"
@@ -102,9 +102,8 @@ function writeFileAtomic(
   path: string,
   content: string,
   executable = false,
-  followLink = true,
 ): void {
-  const target = followLink && existsSync(path) ? realpathSync(path) : path
+  const target = existsSync(path) ? realpathSync(path) : path
   mkdirSync(dirname(target), { recursive: true })
   const temp = `${target}.${randomUUID()}.tmp`
   writeFileSync(temp, content, {
@@ -124,44 +123,133 @@ function writeFileAtomic(
   }
 }
 
+/** Whether `path` is a symlink. */
+export function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
 /** Whether `path`, or a folder between it and `root`, is a symlink. */
 export function linkOnPath(root: string, path: string): boolean {
-  for (let at = path; at.startsWith(`${root}${sep}`); at = dirname(at)) {
-    try {
-      if (lstatSync(at).isSymbolicLink()) return true
-    } catch {
-      // A missing part is no link.
-    }
-  }
+  for (let at = path; at.startsWith(`${root}${sep}`); at = dirname(at))
+    if (isLink(at)) return true
   return false
+}
+
+/**
+ * Runs `fn` with the name of the file in the folder of `path`, which is the
+ * working folder while `fn` runs. The process holds that folder, so a folder
+ * name that another process swaps for a link later cannot move the step. The
+ * folder must be the folder of that name in `root`, with no link on the way.
+ * Null when the folder does not exist and `create` is false.
+ */
+function inFolderOf<T>(
+  root: string,
+  path: string,
+  create: boolean,
+  fn: (name: string) => T,
+): T | null {
+  const folder = dirname(path)
+  if (linkOnPath(root, folder))
+    throw new Error(
+      `${path} is in a linked folder, so init did not change it. Run init again.`,
+    )
+  if (!existsSync(folder)) {
+    if (!create) return null
+    mkdirSync(folder, { recursive: true })
+  }
+  const expected = join(realpathSync(root), relative(root, folder))
+  const previous = process.cwd()
+  process.chdir(folder)
+  try {
+    if (realpathSync(".") !== expected)
+      throw new Error(
+        `${path} is in a linked folder, so init did not change it. Run init again.`,
+      )
+    return fn(basename(path))
+  } finally {
+    process.chdir(previous)
+  }
 }
 
 /**
  * The text of the file of a step, null when there is no file, or undefined
  * when the step leaves the file as it is. With `noLinkIn`, the read follows
- * no link at the file, and a link or another kind of file stays as it is: a
- * link swapped in during the read cannot bring the text of another file into
- * the repository.
+ * no link: the open file must be the plain file of that name in its folder,
+ * so a link swapped in during the read cannot bring the text of another file
+ * into the repository.
  */
 function readStepFile(op: {
   path: string
   noLinkIn?: string
 }): string | null | undefined {
-  if (!op.noLinkIn)
-    return existsSync(op.path) ? readFileSync(op.path, "utf8") : null
-  let fd: number
-  try {
-    fd = openSync(op.path, constants.O_RDONLY | constants.O_NOFOLLOW)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
-    if ((error as NodeJS.ErrnoException).code === "ELOOP") return undefined
-    throw error
-  }
-  try {
-    return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : undefined
-  } finally {
-    closeSync(fd)
-  }
+  const root = op.noLinkIn
+  if (!root) return existsSync(op.path) ? readFileSync(op.path, "utf8") : null
+  return inFolderOf(root, op.path, false, (name) => {
+    let fd: number
+    try {
+      fd = openSync(name, "r")
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      throw error
+    }
+    try {
+      const open = fstatSync(fd)
+      const named = lstatSync(name)
+      const same =
+        open.isFile() &&
+        named.isFile() &&
+        open.ino === named.ino &&
+        open.dev === named.dev
+      return same ? readFileSync(fd, "utf8") : undefined
+    } finally {
+      closeSync(fd)
+    }
+  })
+}
+
+/** A write in the held folder of the file: it replaces the file itself. */
+function writeInFolder(
+  root: string,
+  path: string,
+  content: string,
+  executable: boolean,
+): void {
+  inFolderOf(root, path, true, (name) => {
+    const temp = `${name}.${randomUUID()}.tmp`
+    let mode = executable ? 0o755 : 0o666
+    try {
+      const named = lstatSync(name)
+      if (named.isFile()) mode = named.mode
+    } catch {
+      // A new file.
+    }
+    writeFileSync(temp, content, { encoding: "utf8", flag: "wx", mode })
+    try {
+      renameSync(temp, name)
+    } catch (error) {
+      rmSync(temp, { force: true })
+      throw error
+    }
+  })
+}
+
+/** A removal of a plain file in its held folder. False when nothing goes. */
+function removeInFolder(root: string, path: string): boolean {
+  return (
+    inFolderOf(root, path, false, (name) => {
+      try {
+        if (!lstatSync(name).isFile()) return false
+      } catch {
+        return false
+      }
+      unlinkSync(name)
+      return true
+    }) ?? false
+  )
 }
 
 /** The new text of a write operation, or null when the file stays as it is. */
@@ -227,16 +315,9 @@ export function applyOperation(op: Operation): ApplyOperationResult {
       const skipped = op.type === "write-text" && op.skipIfExists
       return { status: skipped ? "skipped" : "unchanged", path: op.path }
     }
-    if (op.noLinkIn && linkOnPath(op.noLinkIn, op.path))
-      throw new Error(
-        `${op.path} is a link, or in a linked folder, so init did not write it. Run init again.`,
-      )
-    writeFileAtomic(
-      op.path,
-      next,
-      op.type === "write-text" && op.executable === true,
-      !op.noLinkIn,
-    )
+    const executable = op.type === "write-text" && op.executable === true
+    if (op.noLinkIn) writeInFolder(op.noLinkIn, op.path, next, executable)
+    else writeFileAtomic(op.path, next, executable)
     return { status: "written", path: op.path }
   }
   if (op.type === "mkdir") {
@@ -247,14 +328,14 @@ export function applyOperation(op: Operation): ApplyOperationResult {
     return { status: "created", path: op.path }
   }
   if (op.type === "remove-path") {
-    if (
-      !existsSync(op.path) ||
-      (op.noLinkIn && linkOnPath(op.noLinkIn, op.path)) ||
-      (op.onlyIf && !op.onlyIf())
-    ) {
+    if (!existsSync(op.path) || (op.onlyIf && !op.onlyIf())) {
       return { status: "unchanged", path: op.path }
     }
-    rmSync(op.path, { recursive: !op.noLinkIn, force: true })
+    if (op.noLinkIn) {
+      const removed = removeInFolder(op.noLinkIn, op.path)
+      return { status: removed ? "removed" : "unchanged", path: op.path }
+    }
+    rmSync(op.path, { recursive: true, force: true })
     return { status: "removed", path: op.path }
   }
   if (op.type === "symlink") {

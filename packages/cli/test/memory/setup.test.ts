@@ -1261,3 +1261,47 @@ describe("a step that follows no link", () => {
     expect(readFileSync(secret, "utf8")).toBe("private-key-text\n")
   })
 })
+
+describe("a cleanup step of memory init follows no folder link that appears after the plan", () => {
+  it("leaves the files of a folder that a link replaced after the plan", () => {
+    const { cwd, home } = freshRepo("folder-race")
+    const section =
+      "## Local memory (ctxpipe)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\n"
+    mkdirSync(join(cwd, ".github"), { recursive: true })
+    mkdirSync(join(cwd, ".opencode"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".github", "copilot-instructions.md"),
+      `# Team\n\n${section}`,
+    )
+    writeFileSync(join(cwd, ".opencode", "memory-capture.md"), section)
+    const ops = buildMemoryHookOperations({
+      clients: ["vscode", "opencode"],
+      scope: "repo",
+      context: createOperationContext({ cwd, homeDir: home }),
+    })
+    // The CLI cannot reach the moment between the plan and the apply. An
+    // agent in the checkout swaps each folder for a link to a folder of the
+    // person with files of the same names.
+    const person = mkdtempSync(join(tmpdir(), "ctxpipe-folder-person-"))
+    const kept: Array<[string, string]> = []
+    for (const [folder, file, text] of [
+      [".github", "copilot-instructions.md", `# Mine\n\n${section}`],
+      [".opencode", "memory-capture.md", section],
+    ] as const) {
+      mkdirSync(join(person, folder))
+      writeFileSync(join(person, folder, file), text)
+      rmSync(join(cwd, folder), { recursive: true })
+      symlinkSync(join(person, folder), join(cwd, folder))
+      kept.push([join(person, folder, file), text])
+    }
+    for (const op of ops) {
+      try {
+        applyOperation(op)
+      } catch {
+        // A step in a linked folder stops init there.
+      }
+    }
+    for (const [path, text] of kept)
+      expect(readFileSync(path, "utf8"), path).toBe(text)
+  })
+})

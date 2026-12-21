@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
 import {
+  isLink,
   isUnreadableJson,
   linkOnPath,
   operationChanges,
@@ -932,9 +933,10 @@ function olderPointerStep(
           path,
           description: `remove the older memory pointer from ${relativePath(path, root)}`,
           noLinkIn: root,
-          content: () => {
-            const next = plan()
-            if (next === null)
+          // `existing` comes from the read of the step, which follows no link.
+          content: (existing) => {
+            const next = existing == null ? null : strip(existing)
+            if (next === null || next === existing)
               throw new Error(
                 `${relativePath(path, root)} changed while init ran. Run init again.`,
               )
@@ -942,15 +944,6 @@ function olderPointerStep(
           },
         },
       ]
-}
-
-/** Whether `path` is a symlink. */
-function isLink(path: string): boolean {
-  try {
-    return lstatSync(path).isSymbolicLink()
-  } catch {
-    return false
-  }
 }
 
 /** An older host rule file of init holds only one of the known texts. */
