@@ -719,6 +719,7 @@ export function writeApp(dir: string, config: Record<string, unknown> = {}) {
       decisionModel: {
         provider: "openrouter",
         apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openrouter",
+        apiKeyEndpoint: "openrouter default",
       },
       ...config,
     }),

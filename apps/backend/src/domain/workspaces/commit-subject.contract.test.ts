@@ -41,7 +41,7 @@ function subjectResponse(content: string) {
   })
 }
 
-it("uses the fixed small model with a non-streaming filename-only request", async () => {
+it("uses the fast tier of the provider with a non-streaming filename-only request", async () => {
   const requests: Record<string, unknown>[] = []
   server.use(
     http.post(completions, async ({ request }) => {
@@ -52,7 +52,7 @@ it("uses the fixed small model with a non-streaming filename-only request", asyn
   const subject = await generateCommitSubject(input)
   expect(requests).toHaveLength(1)
   expect(requests[0]).toMatchObject({
-    model: "anthropic/claude-haiku-4-5",
+    model: "arbitrary-large-tier-model",
     stream: false,
   })
   expect(JSON.stringify(requests[0]?.messages)).toContain(

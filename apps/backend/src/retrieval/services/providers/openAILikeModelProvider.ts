@@ -64,7 +64,7 @@ export function openAILikeModelProvider(
   opts: ProviderCallOpts,
 ): HostTextAdapter {
   // No default URL: `modelEnvSchema` refuses `openai-like` with none.
-  const baseURL = opts.env.MODEL_PROVIDER_URL!.trim()
+  const baseURL = opts.env.MODEL_PROVIDER_URL?.trim() ?? ""
   const modelKwargs = lowerOpenAiChatCompletionsParams(opts.modelParams)
   const fetchFn = bearerFetch(opts.apiKey)
 

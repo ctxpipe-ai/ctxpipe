@@ -77,6 +77,7 @@ beforeEach(() => {
       decisionModel: {
         provider: "gemini",
         apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
+        apiKeyEndpoint: "gemini default",
       },
       hostedZoneId: "Z0FAKEZONE",
       hostedZoneName: "example.com",

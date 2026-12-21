@@ -37,6 +37,17 @@ const subnets = (kind, list) => ({
   ),
 })
 
+// The key of one endpoint never goes to another: run \`ctxpipe aws init\`
+// again after a change of the provider or the base URL.
+const decision = config.decisionModel
+if (
+  decision.apiKeyEndpoint !==
+  \`\${decision.provider} \${decision.baseUrl ?? "default"}\`
+)
+  throw new Error(
+    "The decision provider or base URL of ${appConfigFile} changed after init, so its key secret is of another endpoint. Run ctxpipe aws init again with the decision flags.",
+  )
+
 new CtxPipe(stack, "CtxPipe", {
   size: config.size,
   customDomain: {

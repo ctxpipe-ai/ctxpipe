@@ -12,8 +12,8 @@ import {
   type AppDecisionModel,
   decisionKeyAdvice,
   decisionKeyEnv,
+  decisionEndpoint,
   decisionKeySecretName,
-  decisionKeySecretPrefix,
 } from "../../app-config.js"
 import type { CheckResult } from "../../result.js"
 import { type DoctorContext, errorName, isAccessDenied } from "../context.js"
@@ -25,7 +25,7 @@ function onPublicOpenRouter(decision: AppDecisionModel): boolean {
   if (decision.provider !== "openrouter") return false
   if (!decision.baseUrl) return true
   try {
-    return new URL(decision.baseUrl).hostname === "openrouter.ai"
+    return new URL(decision.baseUrl).origin === "https://openrouter.ai"
   } catch {
     return false
   }
@@ -112,17 +112,17 @@ export async function checkDecisionKey(
     fix,
   })
 
-  // A default secret holds the key of one provider and endpoint. After an
-  // edit of ctxpipe.aws.json, the key of the old endpoint must not go to the
-  // new one.
-  const stackName = context.settings.stackName
-  if (
-    secretName.startsWith(decisionKeySecretPrefix(stackName)) &&
-    secretName !== decisionKeySecretName(stackName, decision)
-  )
+  // The secret holds the key of one endpoint. After an edit of
+  // ctxpipe.aws.json, the key of the old endpoint must not go to the new one.
+  if (decision.apiKeyEndpoint !== decisionEndpoint(decision))
     return needsPerson(
       `The secret ${secretName} holds the key of another decision provider or endpoint than ctxpipe.aws.json names. Run ctxpipe aws init again with the decision flags, so that the new endpoint gets its own secret and key.`,
     )
+
+  // Doctor probes and deploy makes only the default secret of the endpoint,
+  // never a secret that the config names.
+  const ownSecret =
+    secretName === decisionKeySecretName(context.settings.stackName, decision)
 
   let secret: "there" | "missing" | "unknown"
   try {
@@ -149,7 +149,9 @@ export async function checkDecisionKey(
       }
     }
     // The app gives the whole secret as the key, so a JSON secret fails.
-    const tested = await testKey((value ?? "").trim(), decision)
+    const tested = ownSecret
+      ? await testKey((value ?? "").trim(), decision)
+      : { status: "pass" as const, detail: "The key is there. Not tested." }
     const detail = `The secret ${secretName}: ${tested.detail}`
     return tested.status === "needs_person"
       ? needsPerson(detail)
@@ -168,9 +170,10 @@ export async function checkDecisionKey(
       `Neither the secret ${secretName} nor ${decisionKeyEnv} is there.`,
     )
   }
-  // Deploy cannot make a secret of an ARN: the person puts the key there.
-  if (secretName.startsWith("arn:"))
-    return needsPerson(`The secret ${secretName} is not there.`)
+  if (!ownSecret)
+    return needsPerson(
+      `The secret ${secretName} is not there. Put the key in it: deploy makes only the default secret.`,
+    )
   const tested = await testKey(envKey, decision)
   if (tested.status === "needs_person")
     return needsPerson(`${decisionKeyEnv}: ${tested.detail}`)

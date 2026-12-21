@@ -110,7 +110,8 @@ function appWithRoutes(opts: AppOpts): OpenAPIHono<AppEnv> {
   }
   if (opts.upstreamUrl) env.MODEL_PROVIDER_URL = opts.upstreamUrl
   if (opts.apiKey) env.MODEL_PROVIDER_API_KEY = opts.apiKey
-  if (opts.modelProvider) env.MODEL_PROVIDER = opts.modelProvider
+  // No MODEL_PROVIDER is the default (CTX-2079).
+  env.MODEL_PROVIDER = opts.modelProvider ?? "openai-like"
   if (opts.bedrockRegion) env.MODEL_BEDROCK_AWS_REGION = opts.bedrockRegion
   const chat = opts.allowedChatModels ?? ["gpt-5.4-nano", "gpt-5.4-mini"]
   if (chat[0]) env.MODEL_FAST_NAME = chat[0]

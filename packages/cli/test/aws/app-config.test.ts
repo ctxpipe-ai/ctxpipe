@@ -25,6 +25,7 @@ const config = {
     model: "gpt-6-luna",
     baseUrl: "https://models.example.com/v1",
     apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openai-0f0f0f0f",
+    apiKeyEndpoint: "openai https://models.example.com/v1",
   },
 }
 

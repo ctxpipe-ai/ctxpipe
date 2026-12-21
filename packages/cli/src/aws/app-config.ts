@@ -33,6 +33,20 @@ export interface AppDecisionModel {
    * `decisionKeySecretName` of the provider and the endpoint.
    */
   apiKeySecret: string
+  /**
+   * The endpoint that the user chose `apiKeySecret` for
+   * (`decisionEndpoint`). Doctor and `bin/app.ts` refuse a config whose
+   * provider or base URL changed after init, so that the key of one
+   * endpoint never goes to another.
+   */
+  apiKeyEndpoint: string
+}
+
+/** The endpoint of a decision model, as `apiKeyEndpoint` holds it. Keep it the same as in `bin/app.ts`. */
+export function decisionEndpoint(
+  model: Pick<AppDecisionModel, "provider" | "baseUrl">,
+): string {
+  return `${model.provider} ${model.baseUrl ?? "default"}`
 }
 
 /** The environment variable that `ctxpipe aws deploy` copies into the secret of the decision-model key. */
@@ -101,17 +115,12 @@ export function decisionKeySecretName(
   const endpoint = model.baseUrl
     ? `-${createHash("sha256").update(model.baseUrl).digest("hex").slice(0, 8)}`
     : ""
-  return `${decisionKeySecretPrefix(stackName)}/${model.provider}${endpoint}`
-}
-
-/** The start of each default secret name of the decision-model key of a stack. */
-export function decisionKeySecretPrefix(stackName: string): string {
-  return `ctxpipe/${stackName}/decision-model-api-key`
+  return `ctxpipe/${stackName}/decision-model-api-key/${model.provider}${endpoint}`
 }
 
 /** The secret of the decision-model key in a text for a person, before init names it. */
 export const decisionKeySecretPlaceholder =
-  "ctxpipe/<stack name>/decision-model-api-key/<provider>"
+  "that decisionModel.apiKeySecret of ctxpipe.aws.json names"
 
 /** The name or the ARN of a Secrets Manager secret. */
 export const secretIdPattern =
@@ -124,7 +133,7 @@ export const secretIdPattern =
  * same text.
  */
 export function decisionKeyAdvice(secretName: string): string {
-  return `Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager at ${secretName} (in the AWS console), or export ${decisionKeyEnv} in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.`
+  return `Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager in the secret ${secretName} (in the AWS console), or export ${decisionKeyEnv} in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.`
 }
 
 /** Reads `ctxpipe.aws.json` of an app folder. Gives undefined when the file is not there; throws for a file that is not valid. */
@@ -253,11 +262,17 @@ function parseDecisionModel(raw: unknown, source: string): AppDecisionModel {
     throw new Error(
       `${source}: "decisionModel.apiKeySecret" must be the name or ARN of a Secrets Manager secret. Run ctxpipe aws init again to write it.`,
     )
+  const apiKeyEndpoint = value.apiKeyEndpoint
+  if (typeof apiKeyEndpoint !== "string" || !apiKeyEndpoint.trim())
+    throw new Error(
+      `${source}: "decisionModel.apiKeyEndpoint" must name the endpoint of the key. Run ctxpipe aws init again to write it.`,
+    )
   return {
     provider: provider as DecisionProvider,
     ...(model ? { model } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     apiKeySecret,
+    apiKeyEndpoint,
   }
 }
 

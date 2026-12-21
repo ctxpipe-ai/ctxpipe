@@ -169,6 +169,7 @@ describe("ctxpipe aws init", () => {
       decisionModel: {
         provider: "gemini",
         apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
+        apiKeyEndpoint: "gemini default",
       },
       hostedZoneId: "ZCHILD",
       hostedZoneName: "ctxpipe.example.com",
@@ -373,6 +374,7 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       decisionModel: {
         provider: "gemini",
         apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
+        apiKeyEndpoint: "gemini default",
       },
     })
     expect(calls()).toEqual([
@@ -481,9 +483,9 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(network?.detail).toContain(
       "subnet-0a2 (us-east-1a, 10.20.16.0/20), subnet-0b2 (us-east-1b, 10.20.32.0/20)",
     )
-    // The person selects the subnets through question 8, not the agent.
+    // The person selects the subnets through the allowed question vpc, not the agent.
     expect(network?.fix?.say).toContain(
-      "Ask the person question 8: Do you want ctxpipe in a VPC that you have",
+      "Ask the person the allowed question vpc: Do you want ctxpipe in a VPC that you have",
     )
     expect(network?.fix?.say).toContain("does only ctxpipe use?")
     expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
@@ -525,7 +527,7 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
   it("writes nothing when a private subnet of --private-subnet-ids holds a network interface of another app, and passes for the interfaces of the stack", async () => {
     world.vpcs.push(userVpc())
     // Agent Vault on the sandbox host may connect to each address in the
-    // private subnets: the CLI tests the answer to question 8.
+    // private subnets: the CLI tests the answer to the allowed question vpc.
     world.interfaces = [
       {
         id: "eni-0own",
@@ -553,7 +555,9 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(network?.status).toBe("fail")
     expect(network?.detail).toContain("eni-0other (billing database)")
     expect(network?.detail).not.toContain("eni-0own")
-    expect(network?.fix?.say).toContain("Ask the person question 8")
+    expect(network?.fix?.say).toContain(
+      "Ask the person the allowed question vpc",
+    )
     expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
 
     world.interfaces = world.interfaces.filter((i) => i.id === "eni-0own")
@@ -637,6 +641,7 @@ describe("ctxpipe aws init, the decision model", () => {
       apiKeySecret: expect.stringMatching(
         /^ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{8}$/,
       ),
+      apiKeyEndpoint: "openai https://models.example.com/v1",
     })
   })
 

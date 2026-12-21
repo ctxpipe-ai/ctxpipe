@@ -150,7 +150,7 @@ function problemsOf(
  * no security group of the interface has the stack in its tag
  * `aws:cloudformation:stack-name`. Agent Vault on the sandbox host may
  * connect to each address in the private subnets, so they must hold only
- * ctxpipe (question 8).
+ * ctxpipe (the allowed question vpc).
  */
 async function foreignInterfaces(
   aws: AwsConfig,
@@ -209,8 +209,8 @@ function notOnlyCtxpipe(
   }
 }
 
-/** Question 8, for the private subnets that only ctxpipe uses. */
-const askQuestion8 = `Ask the person question 8: ${allowedQuestions.find((q) => q.id === "vpc")?.question}`
+/** The allowed question vpc, for the private subnets that only ctxpipe uses. */
+const askVpcQuestion = `Ask the person the allowed question vpc: ${allowedQuestions.find((q) => q.id === "vpc")?.question}`
 
 /**
  * What `init` writes for `--vpc-id` and `--private-subnet-ids`, or the check
@@ -228,8 +228,8 @@ export async function networkOfVpc(
   const candidates = read.private
     .map((s) => `${s.id} (${s.availabilityZone}, ${s.cidr})`)
     .join(", ")
-  // Question 8: the person selects the subnets, not the agent.
-  const select = `${askQuestion8} Give the answer to --private-subnet-ids.`
+  // The allowed question vpc: the person selects the subnets, not the agent.
+  const select = `${askVpcQuestion} Give the answer to --private-subnet-ids.`
   if (!privateSubnetIds)
     return {
       check: {
@@ -354,7 +354,7 @@ export async function checkNetwork(
         ids,
         foreign,
         stackName,
-        `${askQuestion8} Then run \`ctxpipe aws init --vpc-id ${vpcId} --private-subnet-ids <the answer>\` again.`,
+        `${askVpcQuestion} Then run \`ctxpipe aws init --vpc-id ${vpcId} --private-subnet-ids <the answer>\` again.`,
       )
   }
 
@@ -428,7 +428,7 @@ async function namespacesIn(
 
 /**
  * Before init with no `--vpc-id`: the VPCs of the region other than the
- * default VPC. When there are some, the agent may ask question 8.
+ * default VPC. When there are some, the agent may ask the allowed question vpc.
  */
 export async function otherVpcs(context: DoctorContext): Promise<string[]> {
   const { Vpcs = [] } = await new EC2Client(context.aws()).send(

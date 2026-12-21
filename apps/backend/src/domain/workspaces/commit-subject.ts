@@ -3,9 +3,6 @@ import { chat } from "@tanstack/ai"
 import { oneShotThreadId } from "../../lib/oneShotThreadId.js"
 import { fallbackCommitSubject } from "./write-jobs.js"
 
-/** Small model, chosen in code — not an operator env. */
-export const COMMIT_SUBJECT_MODEL = "anthropic/claude-haiku-4-5"
-
 export function commitSubjectPrompt(input: {
   repoName: string
   trigger?: string
@@ -28,10 +25,9 @@ export async function invokeCommitSubjectModel(
   prompt: string,
 ): Promise<string> {
   const { getModel } = await import("../../retrieval/services/modelProvider.js")
-  const model = getModel("fast", {
-    model: COMMIT_SUBJECT_MODEL,
-    name: "workspace.commit-subject",
-  })
+  // The fast tier of the operator's provider: a model ID in code would
+  // point at one provider (CTX-2079).
+  const model = getModel("fast", { name: "workspace.commit-subject" })
   const cancellation = new AbortController()
   // A whole-response deadline (the call does not stream). Normal answers take
   // up to about 5 s; 15 s keeps them and still ends a hung call.

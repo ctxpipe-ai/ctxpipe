@@ -38,7 +38,7 @@
     {
       "id": "decisionKey",
       "flag": null,
-      "question": "Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager at ctxpipe/<stack name>/decision-model-api-key/<provider> (in the AWS console), or export DECISION_MODEL_API_KEY in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.",
+      "question": "Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager in the secret that decisionModel.apiKeySecret of ctxpipe.aws.json names (in the AWS console), or export DECISION_MODEL_API_KEY in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.",
       "when": "When the check decision.key does not pass. Never ask for the key in the chat.",
       "default": null
     },

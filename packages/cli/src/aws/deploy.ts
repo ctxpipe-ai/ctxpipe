@@ -20,7 +20,12 @@ import {
 } from "@aws-sdk/client-secrets-manager"
 import { CreateEmailIdentityCommand, SESv2Client } from "@aws-sdk/client-sesv2"
 
-import { decisionKeyEnv, readAppConfig, writeAppConfig } from "./app-config.js"
+import {
+  decisionKeyEnv,
+  decisionKeySecretName,
+  readAppConfig,
+  writeAppConfig,
+} from "./app-config.js"
 import {
   type DeployFailure,
   deployFailure,
@@ -217,6 +222,14 @@ async function makeDecisionKeySecret(
   const decision = context.settings.app?.config.decisionModel
   if (!decision) return { id, status: "skip", detail: "No app folder." }
   const name = decision.apiKeySecret
+  // Deploy makes only the default secret of the endpoint: a key never goes
+  // to a secret that the config names.
+  if (name !== decisionKeySecretName(context.settings.stackName, decision))
+    return {
+      id,
+      status: "skip",
+      detail: `The secret ${name} is not the default secret: put the key in it.`,
+    }
   const key = process.env[decisionKeyEnv]?.trim() ?? ""
   const provider = decision.provider
   try {

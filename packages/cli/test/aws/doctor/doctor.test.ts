@@ -669,7 +669,7 @@ describe("ctxpipe aws doctor", () => {
       })
       expect(result.status).toBe("skip")
       expect(result.detail).toContain(VPC_ID)
-      expect(result.detail).toContain("question 8")
+      expect(result.detail).toContain("the allowed question vpc")
       expect(result.detail).not.toContain("vpc-0default")
     })
 
@@ -679,7 +679,7 @@ describe("ctxpipe aws doctor", () => {
         dir: join(home, "none"),
         domain: DOMAIN,
       })
-      expect(result.detail).not.toContain("question 8")
+      expect(result.detail).not.toContain("the allowed question vpc")
     })
 
     it("passes for a VPC with public and private subnets in two zones and no other namespace", async () => {
@@ -835,7 +835,7 @@ describe("ctxpipe aws doctor", () => {
       const result = await check("network.vpc")
       expect(result.status).toBe("fail")
       expect(result.detail).toContain("eni-0other (web server)")
-      expect(result.fix?.say).toContain("question 8")
+      expect(result.fix?.say).toContain("the allowed question vpc")
       expect(result.fix?.say).toContain(`--vpc-id ${VPC_ID}`)
     })
 
@@ -923,6 +923,7 @@ describe("ctxpipe aws doctor", () => {
         decisionModel: {
           provider: "openrouter",
           apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openrouter",
+          apiKeyEndpoint: "openrouter default",
         },
       }),
     )
@@ -1009,8 +1010,10 @@ describe("ctxpipe aws doctor", () => {
     it("needs a person when the secret of the config is the secret of another endpoint", async () => {
       writeApp(appDir, {
         decisionModel: {
+          // The user changed the provider after init.
           provider: "openai",
           apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openrouter",
+          apiKeyEndpoint: "openrouter default",
         },
       })
       world.secret = { value: GOOD_KEY, readable: true }
@@ -1027,6 +1030,7 @@ describe("ctxpipe aws doctor", () => {
           baseUrl: "https://gateway.example.com/v1",
           apiKeySecret:
             "arn:aws:secretsmanager:us-east-1:111122223333:secret:gateway-key",
+          apiKeyEndpoint: "openrouter https://gateway.example.com/v1",
         },
       })
       world.secret = { value: GOOD_KEY, readable: true }
@@ -1035,12 +1039,51 @@ describe("ctxpipe aws doctor", () => {
       expect(world.calls).not.toContain("openrouter:key")
     })
 
+    it("sends no key of an OpenRouter origin on another port, or of a named secret, to OpenRouter", async () => {
+      for (const decisionModel of [
+        {
+          provider: "openrouter",
+          baseUrl: "https://openrouter.ai:8443/api/v1",
+          apiKeySecret:
+            "ctxpipe/Ctxpipe/decision-model-api-key/openrouter-00000000",
+          apiKeyEndpoint: "openrouter https://openrouter.ai:8443/api/v1",
+        },
+        {
+          provider: "openrouter",
+          apiKeySecret: "team/other-key",
+          apiKeyEndpoint: "openrouter default",
+        },
+      ]) {
+        writeApp(appDir, { decisionModel })
+        world.secret = { value: GOOD_KEY, readable: true }
+        const result = await check("decision.key", { dir: appDir })
+        expect(result.status).toBe("pass")
+        expect(world.calls).not.toContain("openrouter:key")
+      }
+    })
+
+    it("does not let deploy copy the key into a secret that the config names", async () => {
+      writeApp(appDir, {
+        decisionModel: {
+          provider: "gemini",
+          apiKeySecret: "team/other-key",
+          apiKeyEndpoint: "gemini default",
+        },
+      })
+      world.secret = undefined
+      vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
+      const result = await check("decision.key", { dir: appDir })
+      expect(result.status).toBe("needs_person")
+      expect(result.fix?.byDeploy).toBeUndefined()
+    })
+
     // CTX-2079: a key of another provider never goes to OpenRouter.
     it("passes a key of another provider with no call to OpenRouter", async () => {
       writeApp(appDir, {
         decisionModel: {
           provider: "gemini",
           apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
+          apiKeyEndpoint: "gemini default",
         },
       })
       world.secret = { value: GOOD_KEY, readable: true }

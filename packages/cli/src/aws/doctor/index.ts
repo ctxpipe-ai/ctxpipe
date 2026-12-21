@@ -129,7 +129,7 @@ export async function runDoctor(
             "network.vpc",
             others.length === 0
               ? "A new VPC: the region has no VPC other than the default VPC."
-              : `A new VPC, unless the user wants one of the VPCs of the region: ${others.join(", ")}. Ask question 8 of the allowed questions, then give --vpc-id to init for a VPC of the user.`,
+              : `A new VPC, unless the user wants one of the VPCs of the region: ${others.join(", ")}. Ask the allowed question vpc, then give --vpc-id to init for a VPC of the user.`,
           )
         })
 

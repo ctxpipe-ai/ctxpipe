@@ -58,10 +58,18 @@ const base = {
   decisionModel: {
     provider: "gemini",
     apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
+    apiKeyEndpoint: "gemini default",
   },
 }
 
 function synthProps(config: Record<string, unknown>) {
+  const run = runApp(config)
+  expect(run.stderr).toBe("")
+  expect(run.status).toBe(0)
+  return JSON.parse(readFileSync(run.out, "utf8"))
+}
+
+function runApp(config: Record<string, unknown>) {
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-aws-app-"))
   mkdirSync(join(dir, "bin"))
   mkdirSync(join(dir, "node_modules/@ctxpipe/aws-cdk"), { recursive: true })
@@ -96,9 +104,7 @@ function synthProps(config: Record<string, unknown>) {
       CDK_DEFAULT_ACCOUNT: "111122223333",
     },
   })
-  expect(run.stderr).toBe("")
-  expect(run.status).toBe(0)
-  return JSON.parse(readFileSync(out, "utf8"))
+  return { ...run, out }
 }
 
 describe("bin/app.ts of ctxpipe aws init", () => {
@@ -118,6 +124,18 @@ describe("bin/app.ts of ctxpipe aws init", () => {
     })
   })
 
+  // CTX-2079: the key of one endpoint never goes to another.
+  it("refuses a decision provider that changed after init", () => {
+    const run = runApp({
+      ...base,
+      hostedZoneId: "Z0FAKEZONE",
+      hostedZoneName: "example.com",
+      decisionModel: { ...base.decisionModel, provider: "openai" },
+    })
+    expect(run.status).not.toBe(0)
+    expect(run.stderr).toContain("Run ctxpipe aws init again")
+  })
+
   // CTX-2079: the app writes the decision model that the user chose, not a
   // default provider.
   it("gives the decision model of the config", () => {
@@ -130,6 +148,7 @@ describe("bin/app.ts of ctxpipe aws init", () => {
         model: "gpt-6-luna",
         baseUrl: "https://models.example.com/v1",
         apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openai-0f0f0f0f",
+        apiKeyEndpoint: "openai https://models.example.com/v1",
       },
     })
     expect(props.decisionModel).toEqual([

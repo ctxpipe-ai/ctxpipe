@@ -4,7 +4,6 @@ import { join } from "node:path"
 import { chat } from "@tanstack/ai"
 import { z } from "zod"
 
-import { COMMIT_SUBJECT_MODEL } from "../../src/domain/workspaces/commit-subject.js"
 import {
   imageTextModel,
   readImage,
@@ -445,8 +444,8 @@ async function probeChecks(
     ),
   )
 
-  // The other models in use (ADR-070): each chat model of the tiers and the
-  // fixed model of the commit subjects, through the real clients. Each chat
+  // The other models in use (ADR-070): each chat model of the tiers, through
+  // the real clients. Each chat
   // model goes out alone, with no fallback model, so that a fallback cannot
   // hide a model with no endpoint at an allowed provider. The answer must
   // name a provider of the allowlist.
@@ -455,7 +454,6 @@ async function probeChecks(
     chatModels.set(model, [...(chatModels.get(model) ?? []), by])
   for (const tier of ["fast", "medium", "high"] as const)
     use(modelCallSettings(tier).callOpts.models[0] ?? "", `the ${tier} tier`)
-  use(COMMIT_SUBJECT_MODEL, "the commit subjects")
   for (const [model, uses] of chatModels) {
     const answer = await observe(calls, () =>
       chat({
