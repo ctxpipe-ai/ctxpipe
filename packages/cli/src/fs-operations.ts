@@ -151,7 +151,7 @@ function inFolderOf<T>(
   root: string,
   path: string,
   create: boolean,
-  fn: (name: string) => T,
+  fn: (name: string, inPlace: () => void) => T,
 ): T | null {
   const folder = dirname(path)
   // On Windows, Node resolves a relative name against the path of the working
@@ -169,12 +169,20 @@ function inFolderOf<T>(
   const expected = join(realpathSync(root), relative(root, folder))
   const previous = process.cwd()
   process.chdir(folder)
-  try {
+  // The held folder can be moved out of the repository by another process.
+  // Each step checks its place again right before and after it changes a
+  // file, and stops when the folder moved.
+  const inPlace = () => {
     if (realpathSync(".") !== expected)
       throw new Error(
-        `${path} is in a linked folder, so init did not change it. Run init again.`,
+        `${path} is in a folder that moved or is linked, so init stopped. Run init again.`,
       )
-    return fn(basename(path))
+  }
+  try {
+    inPlace()
+    const result = fn(basename(path), inPlace)
+    inPlace()
+    return result
   } finally {
     process.chdir(previous)
   }
@@ -196,7 +204,7 @@ function readStepFile(op: {
   // A folder that the platform cannot hold: the step leaves the file.
   if (process.platform === "win32" && dirname(op.path) !== root)
     return undefined
-  return inFolderOf(root, op.path, false, (name) => {
+  return inFolderOf(root, op.path, false, (name, inPlace) => {
     let fd: number
     try {
       fd = openSync(name, "r")
@@ -212,7 +220,10 @@ function readStepFile(op: {
         named.isFile() &&
         open.ino === named.ino &&
         open.dev === named.dev
-      return same ? readFileSync(fd, "utf8") : undefined
+      if (!same) return undefined
+      const text = readFileSync(fd, "utf8")
+      inPlace()
+      return text
     } finally {
       closeSync(fd)
     }
@@ -226,7 +237,7 @@ function writeInFolder(
   content: string,
   executable: boolean,
 ): void {
-  const done = inFolderOf(root, path, true, (name) => {
+  const done = inFolderOf(root, path, true, (name, inPlace) => {
     const temp = `${name}.${randomUUID()}.tmp`
     let mode = executable ? 0o755 : 0o666
     try {
@@ -237,6 +248,7 @@ function writeInFolder(
     }
     writeFileSync(temp, content, { encoding: "utf8", flag: "wx", mode })
     try {
+      inPlace()
       renameSync(temp, name)
     } catch (error) {
       rmSync(temp, { force: true })
@@ -253,12 +265,13 @@ function writeInFolder(
 /** A removal of a plain file in its held folder. False when nothing goes. */
 function removeInFolder(root: string, path: string): boolean {
   return (
-    inFolderOf(root, path, false, (name) => {
+    inFolderOf(root, path, false, (name, inPlace) => {
       try {
         if (!lstatSync(name).isFile()) return false
       } catch {
         return false
       }
+      inPlace()
       unlinkSync(name)
       return true
     }) ?? false
