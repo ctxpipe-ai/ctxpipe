@@ -132,6 +132,22 @@ When an ID is not there, the job refuses and changes nothing.
 `classification_override` shows the override, or null. When you delete a user
 or an organization, Postgres deletes its override too.
 
+The view `console_read.account_links` (`primary_user_id`, `user_id`,
+`linked_at`) shows the accounts that an operator linked because one person has
+more than one verified login. A group is one primary account and 1 to 9
+secondary accounts, and the view has one row for each secondary account. The
+operator job `admin.link-accounts` links (`link`) or unlinks (`unlink`) one
+secondary account (`userId`) in the group of the primary account
+(`primaryUserId`). Only an operator can ask for it. ctxpipe never links
+accounts by itself. Both accounts of a link must have a verified email; an
+unlink does not need one. The job refuses an account that is already in a
+group, a primary account that is the secondary account of another group, a
+secondary account that is the primary account of a group, and an 11th account.
+A link changes no sign-in, email verification, access, membership, permission,
+bill or classification: each account stays a separate account. When you delete
+a secondary account, Postgres deletes its link. When you delete a primary
+account, Postgres deletes its group.
+
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
 `BEFORE INSERT` triggers on `repository_checkouts`, `confluence_spaces`, and

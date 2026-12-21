@@ -112,6 +112,12 @@ describe("copy-database (two Postgres 17 containers)", () => {
     expect(
       report.verify.tables.find((table) => table.table === "public.workspaces"),
     ).toMatchObject({ sourceRows: "30", targetRows: "30", match: true })
+    // Of 30 users, three are primary accounts and 27 have a link.
+    expect(
+      report.verify.tables.find(
+        (table) => table.table === "public.account_links",
+      ),
+    ).toMatchObject({ sourceRows: "27", targetRows: "27", match: true })
     expect(
       report.verify.tables.find(
         (table) => table.table === "cutover_fixture.samples",
