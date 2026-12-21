@@ -269,6 +269,11 @@ function runTaskStarter(input: {
           ],
         },
         enableExecuteCommand: false,
+        // The index runs share the cluster, and ECS takes no condition on the
+        // family of a task at DescribeTasks and StopTask, only its tags: the
+        // hosted role of the broker runs, reads and stops only tasks with
+        // this tag (factory `machines/hosted`, `agent-sandbox.ts`).
+        tags: [{ key: "ctxpipe:sandbox", value: "agent" }],
         clientToken: taskKey,
       }),
       callLimit(),
@@ -401,23 +406,39 @@ function logCleanupFailed(taskKey: string, cleanup: string, error: unknown) {
   log.error({ step: "agent-sandbox.cleanup-failed", cleanup, taskKey, error })
 }
 
-/** The tasks by ARN. A task that ECS does not know is not in the map. */
+/**
+ * The tasks by ARN. A task that ECS does not know is not in the map, and
+ * neither is a task that the role may not read. On hosted, the role reads
+ * only tasks with the agent tag (factory `machines/hosted`), and a task that
+ * ECS no longer knows can have no tag to match: IAM then refuses the whole
+ * call. So a refused call of several tasks is asked again task by task, and
+ * a refused task counts as gone: its session fails and its vault closes.
+ */
 async function describeTasks(
   target: NitroTarget,
   taskArns: string[],
 ): Promise<Map<string, Task>> {
   const tasks = new Map<string, Task>()
-  for (let i = 0; i < taskArns.length; i += 100) {
-    const response = await target.ecs.send(
-      new DescribeTasksCommand({
-        cluster: target.cluster,
-        tasks: taskArns.slice(i, i + 100),
-      }),
-      callLimit(),
-    )
-    for (const task of response.tasks ?? [])
-      if (task.taskArn) tasks.set(task.taskArn, task)
+  const describe = async (arns: string[]) => {
+    try {
+      const response = await target.ecs.send(
+        new DescribeTasksCommand({ cluster: target.cluster, tasks: arns }),
+        callLimit(),
+      )
+      for (const task of response.tasks ?? [])
+        if (task.taskArn) tasks.set(task.taskArn, task)
+    } catch (error) {
+      if ((error as { name?: string }).name !== "AccessDeniedException")
+        throw error
+      if (arns.length > 1) {
+        for (const arn of arns) await describe([arn])
+        return
+      }
+      log.warn({ step: "agent-sandbox.describe-denied", taskArn: arns[0] })
+    }
   }
+  for (let i = 0; i < taskArns.length; i += 100)
+    await describe(taskArns.slice(i, i + 100))
   return tasks
 }
 

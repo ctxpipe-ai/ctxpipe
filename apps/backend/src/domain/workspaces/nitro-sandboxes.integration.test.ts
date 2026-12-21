@@ -79,6 +79,11 @@ type FakeTask = {
   createdAt?: number
   /** DescribeTasks answers MISSING, as ECS can just after a start. */
   hidden?: boolean
+  /**
+   * IAM refuses each DescribeTasks that names the task, as hosted's tag
+   * condition can for a task that ECS no longer knows.
+   */
+  denied?: boolean
   /** The task has no container of the agent name. */
   noAgentContainer?: boolean
   status: "PROVISIONING" | "RUNNING" | "STOPPED"
@@ -251,6 +256,15 @@ useMswServer(
       onDescribe = undefined
       await hook?.()
       const arns = body.tasks as string[]
+      // Written by hand: IAM refuses the whole call.
+      if (arns.some((arn) => ecs.tasks.get(arn)?.denied))
+        return HttpResponse.json(
+          {
+            __type: "AccessDeniedException",
+            message: "User is not authorized to perform: ecs:DescribeTasks",
+          },
+          { status: 400, headers: amzJson },
+        )
       // Written by hand: a failure of ECS.
       if (describeFailsWithout && !arns.includes(describeFailsWithout))
         return HttpResponse.json(
@@ -678,7 +692,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     })
   })
 
-  it("runs each pool task with the agent security group only, in the agent subnet, with no public address and no role override", async () => {
+  it("runs each pool task with the agent security group only, in the agent subnet, with no public address, no role override and the agent tag", async () => {
     await tickUntil(async () => (await readyRows()).length === 1)
 
     expect(ecs.runTaskBodies).toHaveLength(1)
@@ -708,6 +722,8 @@ describe("nitro sandbox provider (Postgres)", () => {
         ],
       },
       enableExecuteCommand: false,
+      // The role of the broker may run, read and stop only tagged tasks.
+      tags: [{ key: "ctxpipe:sandbox", value: "agent" }],
       clientToken: row?.taskKey,
     })
     // No role override, at any depth.
@@ -1643,6 +1659,25 @@ describe("nitro sandbox provider (Postgres)", () => {
       expect(ecs.stopped).toEqual([])
       expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
       expect(await rows()).toEqual([])
+    })
+
+    it("fails the session of a claimed task whose DescribeTasks IAM refuses, and keeps the other sessions of the call", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const gone = await provider(channel).create({})
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const live = await provider(channel).create({})
+      const goneRow = await claimedRow(gone.id)
+      const task = ecs.tasks.get(goneRow?.taskArn ?? "")
+      // The task with no tag to match: hosted's role may not read it.
+      if (task) task.denied = true
+      ecs.autoRun = false
+
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+      expect(vaultsDeleted).toEqual([runVaultName(gone.id)])
+      expect(await claimedRow(gone.id)).toBeUndefined()
+      expect((await claimedRow(live.id))?.state).toBe("claimed")
     })
 
     it("keeps a session whose handoff record comes after the read of the sweep", async () => {
