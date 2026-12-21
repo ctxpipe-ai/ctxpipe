@@ -101,7 +101,7 @@ export interface CtxPipeBedrockModelProviderProps {
  * and another base URL have no decision model, so synth fails without it.
  */
 export interface CtxPipeDecisionModelProps {
-  /** `openrouter` (Jev), `openai` (or a compatible server) or `gemini`. */
+  /** `openai` (or a compatible server), `gemini` or `openrouter`. */
   readonly provider: "openrouter" | "openai" | "gemini"
   /** The API key of the decision provider. */
   readonly apiKey: cdk.SecretValue

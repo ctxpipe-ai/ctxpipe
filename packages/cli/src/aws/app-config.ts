@@ -88,7 +88,7 @@ export interface AppNetwork {
 }
 
 /**
- * The default Secrets Manager secret of the decision-model key. Its name
+ * The Secrets Manager secret of the decision-model key. Its name
  * holds the provider and a hash of the base URL, so that a change of either
  * needs a new key: the key of one endpoint never goes to another.
  * `bin/app.ts` makes the same name at synth (app-template.ts).
