@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "9944c685-e0f2-4edc-8084-dc658f5d3c9c",
+  "id": "328b0f2b-d54f-4623-a8a9-60b2bef4bfc5",
   "prevIds": ["44748775-0da5-4412-93db-dece31aa2852"],
   "ddl": [
     {
@@ -660,6 +660,19 @@
       "generated": null,
       "identity": null,
       "name": "claimed_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_sandbox_pool_tasks"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "cleanup_until",
       "entityType": "columns",
       "schema": "public",
       "table": "agent_sandbox_pool_tasks"
@@ -8731,27 +8744,6 @@
       "entityType": "indexes",
       "schema": "public",
       "table": "account_links"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "state",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "agent_sandbox_pool_tasks_state_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "agent_sandbox_pool_tasks"
     },
     {
       "nameExplicit": true,

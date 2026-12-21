@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 
-import { and, eq, inArray, lt, sql } from "drizzle-orm"
+import { and, eq, inArray, lt, lte, sql } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
 import {
@@ -159,14 +159,17 @@ export async function claimPoolTask(input: {
   })
 }
 
+/** The lease of the broker that cleans up a `failing` row. */
+const cleanupLease = sql`now() + interval '2 minutes'`
+
 /**
- * Moves a claimed row to `failing`. Only one broker wins the move, and only
- * that broker fails the session.
+ * Moves a claimed row to `failing`, with the cleanup lease of the caller.
+ * Only one broker wins the move, and only that broker cleans up the session.
  */
 export async function markPoolTaskFailing(id: string): Promise<boolean> {
   const moved = await getSystemDb()
     .update(agentSandboxPoolTasks)
-    .set({ state: "failing" })
+    .set({ state: "failing", cleanupUntil: cleanupLease })
     .where(
       and(
         eq(agentSandboxPoolTasks.id, id),
@@ -175,6 +178,39 @@ export async function markPoolTaskFailing(id: string): Promise<boolean> {
     )
     .returning({ id: agentSandboxPoolTasks.id })
   return moved.length === 1
+}
+
+/**
+ * Takes the cleanup lease of a `failing` row whose last lease ended: after
+ * a failed cleanup, or after the crash of the broker that cleaned up. Only
+ * one broker wins it.
+ */
+export async function takePoolTaskCleanup(id: string): Promise<boolean> {
+  const taken = await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ cleanupUntil: cleanupLease })
+    .where(
+      and(
+        eq(agentSandboxPoolTasks.id, id),
+        eq(agentSandboxPoolTasks.state, "failing"),
+        lte(agentSandboxPoolTasks.cleanupUntil, sql`now()`),
+      ),
+    )
+    .returning({ id: agentSandboxPoolTasks.id })
+  return taken.length === 1
+}
+
+/** Ends the cleanup lease of a `failing` row, so the next sweep tries again. */
+export async function releasePoolTaskCleanup(id: string): Promise<void> {
+  await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ cleanupUntil: sql`now()` })
+    .where(
+      and(
+        eq(agentSandboxPoolTasks.id, id),
+        eq(agentSandboxPoolTasks.state, "failing"),
+      ),
+    )
 }
 
 export async function claimedPoolTask(
