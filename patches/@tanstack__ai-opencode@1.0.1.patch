@@ -39,10 +39,10 @@ index 4f026e08d8447498f642b88fc15df2a622d2ff01..ef43ad5e270235ca7b3cdb2c28b436e1
  			let lastAssistantText = "";
  			session.prompt(promptText).then(({ message, text }) => {
 diff --git a/dist/esm/process/sandbox-server.js b/dist/esm/process/sandbox-server.js
-index 51278c92b6c5df3627d885c29e8f94b0b50adb1b..5fa8656dc028610e5e12faf84944f4481ae03c5b 100644
+index 51278c92b6c5df3627d885c29e8f94b0b50adb1b..def5c0ae042bfd30088c93e3dd9a2a801eb2d516 100644
 --- a/dist/esm/process/sandbox-server.js
 +++ b/dist/esm/process/sandbox-server.js
-@@ -31,13 +31,13 @@ function waitForReady(proc, timeoutMs) {
+@@ -31,7 +31,7 @@ function waitForReady(proc, timeoutMs) {
  		const timer = setTimeout(() => settle(() => reject(/* @__PURE__ */ new Error(`opencode serve did not become ready within ${timeoutMs}ms${diagnostics() ? `: ${diagnostics()}` : ""}`))), timeoutMs);
  		(async () => {
  			try {
@@ -51,13 +51,14 @@ index 51278c92b6c5df3627d885c29e8f94b0b50adb1b..5fa8656dc028610e5e12faf84944f448
  			} catch {}
  		})();
  		(async () => {
- 			try {
- 				for await (const chunk of proc.stdout) {
--					stdout += chunk;
-+					stdout = (stdout + chunk).slice(-65536);
- 					if (stdout.includes(READY_MARKER)) {
+@@ -42,6 +42,7 @@ function waitForReady(proc, timeoutMs) {
  						settle(resolve);
  						return;
+ 					}
++					stdout = stdout.slice(-65536);
+ 				}
+ 				settle(() => reject(/* @__PURE__ */ new Error(`opencode serve exited before becoming ready${diagnostics() ? `: ${diagnostics()}` : " (no output)"}`)));
+ 			} catch (error) {
 diff --git a/dist/esm/process/server.js b/dist/esm/process/server.js
 index c3f62754a7a2e2dbf6cc4482e188b4bf5d10b37d..b208f69b3c045b3c6cdb39f217885b481763acff 100644
 --- a/dist/esm/process/server.js

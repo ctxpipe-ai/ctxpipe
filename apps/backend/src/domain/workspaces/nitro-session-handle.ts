@@ -49,9 +49,10 @@ const WORKDIR = "/workspace"
  * not read yet (its stdout and stderr), and the most output of one answer of
  * a sandbox port. All the open commands and answers of a session hold twice
  * this together. A `spawn` caller gets all the output if its unread output
- * never goes above this limit: the channel has no flow control. `exec` keeps all the output, so all of it counts. The sandbox
- * decides how much it writes, so the backend stops a command above a
- * limit, with no help from the sandbox.
+ * never goes above this limit: the channel has no flow control. `exec`
+ * keeps all the output, so all of it counts. The sandbox decides how much
+ * it writes, so the backend stops a command above a limit, with no help
+ * from the sandbox.
  */
 const OUTPUT_MAX_BYTES = 64 * 1024 * 1024
 
