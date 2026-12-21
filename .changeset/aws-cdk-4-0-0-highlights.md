@@ -2,13 +2,13 @@
 "@ctxpipe/aws-cdk": major
 ---
 
-release: **ctxpipe 4.0.0.** With 4.0, the knowledge of a team is a set of git repositories that people and agents share. Each change that ctxpipe makes is a commit or a pull request, so a person can see what ctxpipe knows and correct it. Agents get a small set of MCP tools that give a few relevant results and the links to follow. For the operator, ctxpipe runs its chat and ingestion agents and each code indexer in sandboxes that hold no tokens. It also fits into the AWS setup that you have, and it runs on Amazon Bedrock.
+release: **ctxpipe 4.0.0.** With 4.0, the knowledge of a team is a set of git repositories that people and agents share. Each change that ctxpipe makes is a commit or a pull request, so a person can see what ctxpipe knows and correct it. Agents get a small set of MCP tools that give a few relevant results and the links to follow. For the operator, ctxpipe runs its chat and ingestion agents and each code indexer in sandboxes that hold no GitHub token and no model key. It also fits into the AWS setup that you have, and it runs on Amazon Bedrock.
 
 **Why 4.0 matters**
 
 - **Knowledge that people can review.** Workspaces replace the graph database of 3.2.0. Each piece of knowledge is a file in git, with its history.
 - **Better answers for agents.** A knowledge store on ClickHouse, a decision model and the "ask, open, follow" MCP tools replace the one advisor tool of 3.2.0.
-- **A security overhaul.** The agents and the code indexers run in sandboxes with no tokens. Agent Vault adds the credentials to the requests of the agents.
+- **A security overhaul.** The agents and the code indexers run in sandboxes with no GitHub token and no model key. Agent Vault adds the credentials to the requests of the agents.
 - **An easier install.** The stack can use your VPC, DNS zone, certificate and email domain. It runs on Bedrock with models that a new AWS account can call.
 
 This is the first release on npm after 3.2.0. Version 3.3.0 was not published, so its changes are in this release too.
@@ -21,8 +21,8 @@ Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/sel
 - **The knowledge store on ClickHouse.** The worker indexes each Workspace into ClickHouse. Search mixes full-text and semantic results, and a decision model judges which results answer the question. PDF, Office and HTML files and images become searchable text. Thus an agent gets a few relevant results, not a long list. AWS CDK adds one ClickHouse host, and Docker Compose adds the `clickhouse` service.
 - **MCP tools: ask, open, follow.** The MCP server at `/mcp` replaces `ctx_advisor` with read tools: `search_knowledge` (ask), `read_file` (open), `follow_links` (follow), and `list_workspaces`, `list_files`, `search_code` and `find_symbol`. Each result lists its linked items, for example the pull request that closed an issue. Thus an agent follows the links that matter, and does not read everything. The Claude plugin teaches this loop.
 - **Workspace chat.** Each conversation starts from a branch that you pick, and its changes go to a pull request. A turn continues on the server when the user leaves the page.
-- **A security overhaul: sandboxes with no tokens, behind Agent Vault.** This release hardens how ctxpipe runs agents and code:
-  - The agents of Workspace chat and of ingestion run in sandboxes that hold no GitHub token, no model key and no backend secret. Agent Vault keeps the short-lived credentials of each run and adds them to the outbound requests of the sandbox. Model calls go through the model proxy of the backend, which adds the provider key. Thus a prompt-injected agent cannot read a GitHub token or a model key. The GitHub token of a run is revoked when the run ends.
+- **A security overhaul: sandboxes with no GitHub tokens or keys, behind Agent Vault.** This release hardens how ctxpipe runs agents and code:
+  - The agents of Workspace chat and of ingestion run in sandboxes that hold no GitHub token, no model key and no backend secret. Agent Vault keeps the short-lived credentials of each run and adds them to the outbound requests of the sandbox. Model calls go through the model proxy of the backend, which adds the provider key. The sandbox holds only the proxy session of its run, so it can use only the requests that Agent Vault allows for that run. Thus a prompt-injected agent cannot read a GitHub token or a model key. The GitHub token of a run is revoked when the run ends.
   - An ingestion sandbox can fetch only its own repositories, and it cannot push.
   - Each SCIP indexer, each Zoekt index run and each structural search of codesearch runs in the checkout sandbox, under its own user ID. It can read only its own repository (Landlock), cannot open a network socket (seccomp), and gets no credentials. Thus code in a hostile repository cannot read other repositories or send data out during the index.
   - The backend signs its codesearch tokens with an Ed25519 key. This is the first step to a codesearch that holds no key that can sign a token. On Docker Compose, set the key pair in `.env` now (`CODESEARCH_TOKEN_PRIVATE_KEY` and `CODESEARCH_TOKEN_PUBLIC_KEYS`), because a later release requires it.
