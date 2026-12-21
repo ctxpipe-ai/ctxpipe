@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { HttpResponse, http } from "msw"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
+import { Skeleton } from "@/components/ui/Skeleton"
 import { ConnectorSetupStepper } from "@/features/connectors/components/ConnectorSetupStepper"
 import { signedInHandlers } from "@/mocks/handlers"
 import {
@@ -156,7 +157,7 @@ export const SourceCheckFailed = meta.story({
   decorators: [
     function WithOldList(Story) {
       const previous = useQuery(workspaceSourcesOptions("acme", "docs"))
-      return previous.data ? <Story /> : <></>
+      return previous.data ? <Story /> : <Skeleton className="h-24 w-full" />
     },
   ],
   args: {
