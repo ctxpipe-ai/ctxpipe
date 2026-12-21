@@ -2,6 +2,7 @@ import { IconCheck } from "@tabler/icons-react"
 import { useQueries } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useState } from "react"
 
+import { Button } from "@/components/ui/Button"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { pollWhileOk, retryQuery } from "@/lib/api-result"
@@ -32,6 +33,7 @@ function isMerged(
 
 type PullRequestState = {
   url: string
+  retry?: () => void
   state:
     | "merged"
     | "open"
@@ -62,9 +64,7 @@ export function usePullRequestStates(
     queries: pullRequests.map((pullRequest) => ({
       ...workspaceSourcesOptions(orgSlug, pullRequest.workspaceSlug),
       refetchOnMount: "always" as const,
-      // Allow two retries for a network or server error before polling stops.
-      retry: (count: number, error: unknown) =>
-        count < 2 && retryQuery(0, error),
+      retry: retryQuery,
       refetchInterval: (query: {
         state: { status: string; data: WorkspaceSourceListResponse | undefined }
       }) =>
@@ -73,16 +73,21 @@ export function usePullRequestStates(
           : pollWhileOk(5_000)(query),
     })),
   })
+  // A failed fetch also sets isFetchedAfterMount. Only a successful read
+  // changes dataUpdatedAt. A later error keeps the confirmed list.
+  const [cachedAtMount] = useState(() =>
+    sourceLists.map((query) => query.dataUpdatedAt),
+  )
   return pullRequests.map((pullRequest, index) => {
     const { url } = pullRequest
     const query = sourceLists[index]
-    const list = query?.data
-    // Manage can have a cached list from before the save.
-    if (query?.isFetchedAfterMount && isMerged(pullRequest, list))
-      return { url, state: "merged" }
-    if (query?.isError) return { url, state: "error" }
+    const list =
+      query?.dataUpdatedAt !== cachedAtMount[index] ? query?.data : undefined
+    if (isMerged(pullRequest, list)) return { url, state: "merged" }
+    if (query?.isError)
+      return { url, state: "error", retry: () => void query.refetch() }
     if (expired || query?.isPaused) return { url, state: "paused" }
-    if (!query?.isFetchedAfterMount || !list) return { url, state: "open" }
+    if (!list) return { url, state: "open" }
     if (list.fileError) return { url, state: "error" }
     if (list.pendingChangesUnavailable)
       return { url, state: "githubUnavailable" }
@@ -106,24 +111,25 @@ export function PullRequestsToMerge(props: {
   const single = props.states.length === 1
   let title: string
   let description: ReactNode
-  if (props.states.every((pr) => pr.state === "merged")) {
-    title = single ? "Pull request merged" : "Pull requests merged"
-    description = "The Workspace sources have the change now."
-  } else if (props.states.some((pr) => pr.state === "open")) {
+  // One open pull request takes priority over the status of every other row.
+  if (props.states.some((pr) => pr.state === "open")) {
     title = single ? "Merge the pull request" : "Merge the pull requests"
     description =
       props.detail ??
       "After the merge, the source change can take a few minutes to appear."
+  } else if (props.states.every((pr) => pr.state === "merged")) {
+    title = single ? "Pull request merged" : "Pull requests merged"
+    description = "The Workspace sources have the change now."
   } else if (
     props.states.every((pr) => pr.state === "checking" || pr.state === "merged")
   ) {
     title = "Waiting for Workspace sources"
     description = (
       <>
+        The Workspace can take a few minutes to update its sources.{" "}
         {single
-          ? "After you merge, you can close this dialog."
-          : "Merge all open pull requests before you close this dialog."}{" "}
-        Changes can take a few minutes to appear.
+          ? "If you merged the pull request, you can close this dialog."
+          : "If you merged all pull requests, you can close this dialog."}
         {props.detail && <> {props.detail}</>}
       </>
     )
@@ -158,7 +164,7 @@ export function PullRequestsToMerge(props: {
     githubUnavailable: (
       <span className="ctx-indexing-failed font-sans text-muted-foreground">
         <span className="ctx-indexing-failed-dot" aria-hidden />
-        Could not check GitHub
+        Could not check GitHub. Open the link to verify the merge.
       </span>
     ),
   }
@@ -171,10 +177,10 @@ export function PullRequestsToMerge(props: {
     >
       <TitleBlock size="step" title={title} description={description} />
       <ul className="flex flex-col gap-pair">
-        {props.states.map(({ url, state }) => (
+        {props.states.map(({ url, state, retry }) => (
           <li
             key={url}
-            className="flex flex-wrap items-center gap-2 text-sm *:type-body [&>a]:wrap-anywhere [&>a]:font-mono"
+            className="flex flex-wrap items-center gap-2 text-sm [&>span]:type-body [&>a]:type-body [&>a]:wrap-anywhere [&>a]:font-mono"
           >
             <ExternalLink href={url}>
               {url
@@ -182,6 +188,11 @@ export function PullRequestsToMerge(props: {
                 .replace("/pull/", "#")}
             </ExternalLink>
             {status[state]}
+            {retry && (
+              <Button variant="secondary" size="sm" onPress={retry}>
+                Check again
+              </Button>
+            )}
           </li>
         ))}
       </ul>

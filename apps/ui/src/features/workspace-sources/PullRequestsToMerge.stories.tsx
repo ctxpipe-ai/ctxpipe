@@ -1,5 +1,6 @@
+import { useQuery } from "@tanstack/react-query"
 import { HttpResponse, http } from "msw"
-import { expect, waitFor, within } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { ConnectorSetupStepper } from "@/features/connectors/components/ConnectorSetupStepper"
 import { signedInHandlers } from "@/mocks/handlers"
@@ -11,6 +12,7 @@ import {
 
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
 import preview from "../../../.storybook/preview"
+import { workspaceSourcesOptions } from "./queries"
 import type { OpenedPullRequest } from "./useAddToWorkspaces"
 
 /**
@@ -125,13 +127,19 @@ export const RemoveAndScopeChange = meta.story({
           { once: true },
         ),
       )
+    await waitFor(
+      () => expect(canvas.getByText("Could not check sources")).toBeVisible(),
+      { timeout: 10_000 },
+    )
+    await expect(canvas.getByText("Merged")).toBeVisible()
     scopeMerged = true
+    await userEvent.click(canvas.getByRole("button", { name: "Check again" }))
     await waitFor(
       () =>
         expect(
           canvas.getByRole("heading", { name: "Pull requests merged" }),
         ).toBeVisible(),
-      { timeout: 15_000 },
+      { timeout: 5_000 },
     )
     await expect(canvas.getAllByText("Merged")).toHaveLength(2)
     await waitFor(() =>
@@ -142,9 +150,15 @@ export const RemoveAndScopeChange = meta.story({
 
 /**
  * The Workspace source list failed to load after setup opened a pull request.
- * The admin can still open the link to check the pull request on GitHub.
+ * An older list has the same scope. Only a new read can confirm the change.
  */
 export const SourceCheckFailed = meta.story({
+  decorators: [
+    function WithOldList(Story) {
+      const previous = useQuery(workspaceSourcesOptions("acme", "docs"))
+      return previous.data ? <Story /> : null
+    },
+  ],
   args: {
     pullRequests: [
       {
@@ -156,7 +170,25 @@ export const SourceCheckFailed = meta.story({
     ],
   },
   beforeEach: ({ msw }) => {
-    msw.use(workspaceSourcesHandler("error"))
+    msw.use(
+      http.get(
+        "/acme/api/v1/workspaces/docs/sources",
+        () =>
+          HttpResponse.json(
+            workspaceSourceList({
+              items: [
+                workspaceSourceFixture({
+                  path: "sources/slack/slack.md",
+                  provider: "slack",
+                  scope: { channels: ["C2"] },
+                }),
+              ],
+            }),
+          ),
+        { once: true },
+      ),
+      workspaceSourcesHandler("error"),
+    )
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
@@ -225,7 +257,7 @@ export const GithubUnavailable = meta.story({
     )
     await waitFor(
       () => {
-        expect(canvas.getByText("Could not check GitHub")).toBeVisible()
+        expect(canvas.getByText(/Could not check GitHub/)).toBeVisible()
         expect(
           canvas.getByRole("link", { name: /^acme\/docs#8/ }),
         ).toBeVisible()
