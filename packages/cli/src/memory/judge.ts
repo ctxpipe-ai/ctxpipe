@@ -29,7 +29,6 @@ import { basename, delimiter, dirname, join, relative } from "node:path"
 import { isObject, parseJsonObject } from "../mcp/json.js"
 import {
   appendCandidate,
-  type CaptureHost,
   personalDestination,
   redactText,
   replaceQuotedStrings,
@@ -595,12 +594,6 @@ export function judgeRoute(
   host: JudgeHost,
   payload: Record<string, unknown>,
   repoRoot: string,
-  /**
-   * At the start of a session, the rollout can be empty still. Then the
-   * user config of Codex must set no provider, provider table or profile,
-   * so that the session is on the built-in `openai` provider.
-   */
-  start = false,
 ): Route | Cues {
   if (host === "codex") {
     // The adapter reads only the first line of the rollout: the provider.
@@ -609,21 +602,16 @@ export function judgeRoute(
       typeof rollout === "string" && existsSync(rollout)
         ? codexSessionProvider(rollout)
         : undefined
-    if (!provider && !start)
+    if (!provider)
       return {
         cues:
           typeof rollout === "string" && existsSync(rollout)
             ? "the Codex rollout names no model provider"
             : "the hook payload names no transcript file",
       }
-    if (provider && provider !== "openai")
+    if (provider !== "openai")
       return {
         cues: `the Codex session is on the provider ${provider}, not on the ChatGPT login, so the judge would bill tokens`,
-      }
-    const userConfig = join(codexHome(), "config.toml")
-    if (!provider && codexProjectConfigSetsProvider(readText(userConfig)))
-      return {
-        cues: `the Codex rollout names no provider yet, and ${userConfig} can set one`,
       }
   }
   const cli = onPath(host)
@@ -1376,7 +1364,6 @@ export async function runJudge(session: JudgeSession): Promise<void> {
             excerpt: row.quote,
             rule: row.rule,
             host: session.host,
-            route: route.id,
           })
         })
         // A later prompt on another route can have moved the count on.
@@ -1410,21 +1397,6 @@ export async function runJudge(session: JudgeSession): Promise<void> {
   } finally {
     rmSync(files.lock, { force: true })
   }
-}
-
-/**
- * The provider route of a session that starts (ADR-024, the review line):
- * the route of the judge's call when the judge can take the session, else
- * an empty string.
- */
-export function startRoute(
-  host: CaptureHost,
-  payload: Record<string, unknown>,
-  repoRoot: string,
-): string {
-  if (!isJudgeHost(host)) return ""
-  const route = judgeRoute(host, payload, repoRoot, true)
-  return "cues" in route ? "" : route.id
 }
 
 /** The records of one kind of each session, oldest first. */

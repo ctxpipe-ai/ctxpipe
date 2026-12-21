@@ -6,7 +6,7 @@ description: Follow a correction from a prompt to a pull request. Check which da
 <Callout title="Check your CLI" type="info">
   Run `npx ctxpipe memory capture --help`. If it lists `digest`, use the
   review steps below. If it only lists `summary` for review, run
-  `npx ctxpipe memory capture summary` to see candidate data as JSON. The session reminders, repeated-run checks and personal
+  `npx ctxpipe memory capture summary` to see candidate data as JSON. The repeated-run checks and personal
   review rules below describe the newer implementation on the
   [main branch](https://github.com/ctxpipe-ai/ctxpipe/tree/main/packages/cli/src/memory).
 </Callout>
@@ -26,9 +26,11 @@ For a correction that needs review, use the candidate workflow.
 
 ## Review a candidate
 
-A session can start with a count of open candidates. Ask your agent to
-review them when you have enough context to decide. For example, ask it to
-compare the proposed rules with earlier decisions and show a diff.
+No hook starts a review. A review starts only when you ask your agent for
+it, or when a scheduled review job that you set up runs it. Then the agent
+reads the digest and decides each line itself. Ask for a review when you have
+enough context to decide. For example, ask the agent to compare the proposed
+rules with earlier decisions and show a diff.
 
 To inspect the queue yourself, run this command if the CLI lists `digest`.
 
@@ -36,11 +38,8 @@ To inspect the queue yourself, run this command if the CLI lists `digest`.
 npx ctxpipe memory capture digest
 ```
 
-A session reminder can include `--host` and `--route`. Use that command to
-limit review to candidates from the same agent and login. An agent without
-that route gets a count. An unfiltered digest includes open repository
-candidates from other agents and logins. Review the scope before you give
-that text to another provider.
+The digest includes the open repository candidates from all agents and
+logins. Review the scope before you give that text to another provider.
 
 The agent writes a lesson, decision or glossary entry, then marks the
 candidate as promoted. It dismisses an item that applies only to the task.
@@ -54,7 +53,7 @@ A hook cannot prove who typed it. In the current source, the digest gives
 only a count and the path to your private file for personal candidates.
 
 Open the file yourself. Add a preference to your personal instructions only
-if you want it. Close the candidate with `npx ctxpipe memory capture promote <id>`
+if you want it. No agent closes a personal candidate. Close it with `npx ctxpipe memory capture promote <id>`
 or `npx ctxpipe memory capture dismiss <id>`. Closed IDs are in
 `.ai/memory/events/lifecycle.json`. The private file can still contain their text.
 
