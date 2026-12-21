@@ -368,13 +368,14 @@ test("the Release job keeps only the pushes of a release editor after the record
 
   const push = (activity_type, before, after, login, type) => ({ activity_type, before, after, actor: { login, type } })
   const activity = "repos/acme/widgets/activity?ref=refs/heads/changeset-release/main&per_page=100"
-  const runs = "repos/acme/widgets/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=30"
+  const runs = "repos/acme/widgets/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=100"
   const roles = { "repos/acme/widgets/collaborators/an-admin/permission": { role_name: "admin" }, "repos/acme/widgets/collaborators/a-writer/permission": { role_name: "write" } }
   // The activity API gives the newest push first, the runs API the newest run
   // first. Each record is [run, the commit of the run, the version commit].
   const answers = (pushes, records = [[1, main, action]]) => ({
     [activity]: pushes.toReversed(),
     [runs]: { workflow_runs: [{ id: 999, head_sha: main }, ...records.toReversed().map(([id, head_sha]) => ({ id, head_sha }))] },
+    "repos/acme/widgets/actions/runs/999/artifacts": { artifacts: [] },
     ...Object.fromEntries(records.map(([id, , sha]) => [`repos/acme/widgets/actions/runs/${id}/artifacts`, { artifacts: [{ name: "logs" }, { name: `version-commit-${sha}` }] }])),
     ...roles,
   })
@@ -439,6 +440,14 @@ test("the Release job keeps only the pushes of a release editor after the record
   )
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.kept, newer)
+
+  // A rerun uses the record of an earlier attempt of the same run.
+  result = findEdits(dir, {
+    ...answers([push("force_push", person, newer, "github-actions[bot]", "Bot"), push("push", newer, bot, "an-admin", "User")], [[1, main, action]]),
+    "repos/acme/widgets/actions/runs/999/artifacts": { artifacts: [{ name: `version-commit-${newer}` }] },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.kept, bot)
 
   // A version PR that main has released keeps nothing, and the job goes on.
   git(dir, "merge", "-q", "--ff-only", "changeset-release/main")

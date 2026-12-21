@@ -558,6 +558,7 @@ jobs:
             echo "::warning::The version PR keeps no edit: $1."
             exit 0
           }
+          # A commit that is not here yet is fetched; a failed fetch stops the job.
           have() { git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q origin "$1"; }
           head=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
           if [ -z "$head" ]; then
@@ -565,12 +566,13 @@ jobs:
             exit 0
           fi
           git fetch -q origin "$head"
-          # The version commit of the newest Release run of main that recorded one.
-          runs=$(gh api "repos/$REPO/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=30" \
+          # The version commit of the newest Release run of main that recorded
+          # one. A rerun of this run can use the record of an earlier attempt.
+          runs=$(gh api "repos/$REPO/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=100" \
             --jq '.workflow_runs[] | [.id, .head_sha] | join(" ")')
           first=""
           while read -r run sha; do
-            if [ "$run" = "$GITHUB_RUN_ID" ] || ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA" 2>/dev/null; then
+            if ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA" 2>/dev/null; then
               continue
             fi
             names=$(gh api "repos/$REPO/actions/runs/$run/artifacts" --jq '.artifacts[].name')
@@ -580,7 +582,7 @@ jobs:
             fi
           done <<< "$runs"
           [ -n "$first" ] || keep_nothing "no Release run of main recorded a version commit"
-          have "$first" || keep_nothing "the branch no longer has the version commit $first"
+          have "$first"
           if git merge-base --is-ancestor "$first" "$GITHUB_SHA"; then
             echo "The version PR of $first is released, so no edit to keep."
             exit 0
@@ -604,8 +606,12 @@ jobs:
             if [ "$kind" = User ]; then
               role=$(gh api "repos/$REPO/collaborators/$login/permission" --jq .role_name)
             fi
-            if [ "$type" != push ] || [ "$before" != "$kept" ] || { [ "$role" != admin ] && [ "$role" != maintain ]; } ||
-              ! have "$after" || [ -n "$(git rev-list --merges "$before..$after")" ]; then
+            merges=""
+            if [ "$type" = push ] && [ "$before" = "$kept" ]; then
+              have "$after"
+              merges=$(git rev-list --merges "$before..$after")
+            fi
+            if [ "$type" != push ] || [ "$before" != "$kept" ] || { [ "$role" != admin ] && [ "$role" != maintain ]; } || [ -n "$merges" ]; then
               echo "::warning::The version PR keeps no edit from $after on ($type by $login, $role)."
               break
             fi
