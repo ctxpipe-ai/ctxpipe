@@ -10,7 +10,7 @@ import {
   operationChanges,
   readJsonObject,
 } from "../fs-operations.js"
-import { isObject, type JsonObject, parseJsonObject } from "../mcp/json.js"
+import { isObject, type JsonObject } from "../mcp/json.js"
 import type {
   Operation,
   OperationContext,
@@ -1270,7 +1270,15 @@ export function buildMemoryHookOperations({
               path: config,
               description: `remove the older OpenCode config of init at ${relativePath(config, ctx.cwd)}`,
               noLinkIn: ctx.cwd,
-              onlyIfText: (text) => onlySchema(parseJsonObject(text)),
+              // A config that does not parse as a JSON object stays.
+              onlyIfText: (text) => {
+                try {
+                  const json: unknown = JSON.parse(text)
+                  return isObject(json) && onlySchema(json)
+                } catch {
+                  return false
+                }
+              },
             })
         }
         ops.push(

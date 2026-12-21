@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
+  chmodSync,
   closeSync,
   existsSync,
   fstatSync,
@@ -204,11 +205,73 @@ function inFolderOf<T>(
 }
 
 /**
- * The text of the file of a step, null when there is no file, or undefined
- * when the step leaves the file as it is. With `noLinkIn`, the read follows
- * no link: the open file must be the plain file of that name in its folder,
- * so a link swapped in during the read cannot bring the text of another file
- * into the repository.
+ * The plain file of `name` in the working folder, opened: the open file must
+ * be the file of that name, so a link swapped in cannot bring another file.
+ * Null when there is no file, undefined when the name is no plain file.
+ */
+function openPlain(
+  name: string,
+): { fd: number; ino: number; dev: number } | null | undefined {
+  let fd: number
+  try {
+    fd = openSync(name, "r")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    return undefined
+  }
+  const open = fstatSync(fd)
+  let named: ReturnType<typeof lstatSync> | undefined
+  try {
+    named = lstatSync(name)
+  } catch {
+    named = undefined
+  }
+  if (
+    !open.isFile() ||
+    !named?.isFile() ||
+    open.ino !== named.ino ||
+    open.dev !== named.dev
+  ) {
+    closeSync(fd)
+    return undefined
+  }
+  return { fd, ino: open.ino, dev: open.dev }
+}
+
+/** Whether `name` in the working folder is still the file that was opened. */
+function stillSame(
+  name: string,
+  file: { ino: number; dev: number } | null,
+): boolean {
+  try {
+    const now = lstatSync(name)
+    return !!file && now.ino === file.ino && now.dev === file.dev
+  } catch {
+    return file === null
+  }
+}
+
+/**
+ * The text of the plain file of `name` in the working folder, with its
+ * identity; null when there is no file, undefined when it is no plain file.
+ */
+function readPlain(
+  name: string,
+): { text: string; file: { ino: number; dev: number } | null } | undefined {
+  const opened = openPlain(name)
+  if (opened === undefined) return undefined
+  if (opened === null) return { text: "", file: null }
+  try {
+    return { text: readFileSync(opened.fd, "utf8"), file: opened }
+  } finally {
+    closeSync(opened.fd)
+  }
+}
+
+/**
+ * The text of the file of a step for the plan, null when there is no file,
+ * or undefined when the step leaves the file as it is. With `noLinkIn`, the
+ * read follows no link (see `inFolderOf`).
  */
 function readStepFile(op: {
   path: string
@@ -219,68 +282,54 @@ function readStepFile(op: {
   // A folder that the platform cannot hold: the step leaves the file.
   if (process.platform === "win32" && dirname(op.path) !== root)
     return undefined
-  return inFolderOf(root, op.path, false, (name, inPlace) => {
-    let fd: number
-    try {
-      fd = openSync(name, "r")
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
-      throw error
-    }
-    try {
-      const open = fstatSync(fd)
-      const named = lstatSync(name)
-      const same =
-        open.isFile() &&
-        named.isFile() &&
-        open.ino === named.ino &&
-        open.dev === named.dev
-      if (!same) return undefined
-      const text = readFileSync(fd, "utf8")
-      inPlace()
-      return text
-    } finally {
-      closeSync(fd)
-    }
+  return inFolderOf(root, op.path, false, (name) => {
+    const read = readPlain(name)
+    return read === undefined ? undefined : read.file ? read.text : null
   })
 }
 
-/** A write in the held folder of the file: it replaces the file itself. */
+/**
+ * A protected write: in the held folder of the file, it reads the file,
+ * makes the new text from it, and replaces that same file. Before the rename
+ * it checks the place of the folder and that the name still names the file
+ * that it read. False when the file stays as it is.
+ */
 function writeInFolder(
   root: string,
-  path: string,
-  content: string,
-  executable: boolean,
-): void {
-  const done = inFolderOf(root, path, true, (name, inPlace) => {
-    const temp = `${name}.${randomUUID()}.tmp`
-    let mode = executable ? 0o755 : 0o666
-    try {
-      const named = lstatSync(name)
-      if (named.isFile()) mode = named.mode
-    } catch {
-      // A new file.
-    }
-    writeFileSync(temp, content, { encoding: "utf8", flag: "wx", mode })
-    try {
-      inPlace()
-      renameSync(temp, name)
-    } catch (error) {
-      rmSync(temp, { force: true })
-      throw error
-    }
-    return true
-  })
-  if (!done)
-    throw new Error(
-      `${path} is in a folder that init cannot hold on this platform, so init did not change it.`,
-    )
+  op: Extract<Operation, { type: "write-json" | "write-text" }>,
+): boolean {
+  if (process.platform === "win32" && dirname(op.path) !== root) return false
+  return (
+    inFolderOf(root, op.path, true, (name, inPlace) => {
+      const read = readPlain(name)
+      if (read === undefined) return false
+      const next = nextText(op, read.file ? read.text : null)
+      if (next === null) return false
+      const temp = `${name}.${randomUUID()}.tmp`
+      const mode =
+        op.type === "write-text" && op.executable && !read.file ? 0o755 : 0o666
+      writeFileSync(temp, next, { encoding: "utf8", flag: "wx", mode })
+      try {
+        if (read.file) chmodSync(temp, statSync(name).mode)
+        inPlace()
+        if (!stillSame(name, read.file))
+          throw new Error(
+            `${op.path} changed while init ran, so init stopped. Run init again.`,
+          )
+        renameSync(temp, name)
+      } catch (error) {
+        rmSync(temp, { force: true })
+        throw error
+      }
+      return true
+    }) ?? false
+  )
 }
 
 /**
  * A removal of a plain file in its held folder, when `goes` takes its text
- * (or always, with no `goes`). The step reads the file there, and removes it only while the name
- * still names that same file. False when nothing goes.
+ * (or always, with no `goes`). It removes the file only while the name still
+ * names the file that it read. False when nothing goes.
  */
 function removeInFolder(
   root: string,
@@ -289,44 +338,40 @@ function removeInFolder(
 ): boolean {
   return (
     inFolderOf(root, path, false, (name, inPlace) => {
-      let fd: number
-      try {
-        fd = openSync(name, "r")
-      } catch {
-        return false
-      }
-      let file: ReturnType<typeof fstatSync>
-      try {
-        file = fstatSync(fd)
-        const named = lstatSync(name)
-        if (
-          !file.isFile() ||
-          !named.isFile() ||
-          named.ino !== file.ino ||
-          named.dev !== file.dev
-        )
-          return false
-        if (goes && !goes(readFileSync(fd, "utf8"))) return false
-      } finally {
-        closeSync(fd)
-      }
+      const read = readPlain(name)
+      if (!read?.file) return false
+      if (goes && !goes(read.text)) return false
       inPlace()
-      const now = lstatSync(name)
-      if (now.ino !== file.ino || now.dev !== file.dev) return false
+      if (!stillSame(name, read.file)) return false
       unlinkSync(name)
       return true
     }) ?? false
   )
 }
 
+/** The new text of a write step from the text of its file, or null for no change. */
+function nextText(
+  op: Extract<Operation, { type: "write-json" | "write-text" }>,
+  previous: string | null,
+): string | null {
+  if (op.type === "write-json") {
+    const existing = parseJsonObject(previous)
+    const next = op.content(existing)
+    // Equal in content: keep the file with its own format.
+    if (previous !== null && JSON.stringify(next) === JSON.stringify(existing))
+      return null
+    return `${JSON.stringify(next, null, 2)}\n`
+  }
+  if (previous !== null && op.skipIfExists) return null
+  const next = op.content(previous)
+  return next === previous ? null : next
+}
+
 /** The new text of a write operation, or null when the file stays as it is. */
 function plannedWrite(op: Operation): string | null {
-  if (op.type === "write-json") {
-    const text = op.noLinkIn ? readStepFile(op) : undefined
-    if (op.noLinkIn && text === undefined) return null
-    const existing = op.noLinkIn
-      ? parseJsonObject(text ?? null)
-      : readJsonObject(op.path)
+  if (op.type !== "write-json" && op.type !== "write-text") return null
+  if (op.type === "write-json" && !op.noLinkIn) {
+    const existing = readJsonObject(op.path)
     const next = op.content(existing)
     // Equal in content: keep the file with its own format.
     if (
@@ -337,14 +382,8 @@ function plannedWrite(op: Operation): string | null {
     }
     return `${JSON.stringify(next, null, 2)}\n`
   }
-  if (op.type === "write-text") {
-    const previous = readStepFile(op)
-    if (previous === undefined) return null
-    if (previous !== null && op.skipIfExists) return null
-    const next = op.content(previous)
-    return next === previous ? null : next
-  }
-  return null
+  const previous = readStepFile(op)
+  return previous === undefined ? null : nextText(op, previous)
 }
 
 export function entryExists(path: string): boolean {
@@ -376,6 +415,10 @@ function isLinkTo(path: string, target: string): boolean {
 }
 
 export function applyOperation(op: Operation): ApplyOperationResult {
+  if ((op.type === "write-json" || op.type === "write-text") && op.noLinkIn) {
+    const written = writeInFolder(op.noLinkIn, op)
+    return { status: written ? "written" : "unchanged", path: op.path }
+  }
   if (op.type === "write-json" || op.type === "write-text") {
     const next = plannedWrite(op)
     if (next === null) {
@@ -395,8 +438,7 @@ export function applyOperation(op: Operation): ApplyOperationResult {
       }
       return { status: "written", path: op.path }
     }
-    if (op.noLinkIn) writeInFolder(op.noLinkIn, op.path, next, executable)
-    else writeFileAtomic(op.path, next, executable)
+    writeFileAtomic(op.path, next, executable)
     return { status: "written", path: op.path }
   }
   if (op.type === "mkdir") {
