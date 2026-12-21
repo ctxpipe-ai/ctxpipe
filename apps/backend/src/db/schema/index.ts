@@ -1,6 +1,7 @@
 export * from "../schema.js"
 export * from "./account_classifications.js"
 export * from "./account_links.js"
+export * from "./agent_sandbox_pool.js"
 export * from "./api_key_request_windows.js"
 export * from "./auth.js"
 export * from "./chat-persistence.js"

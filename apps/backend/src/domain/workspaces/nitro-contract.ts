@@ -17,6 +17,9 @@
  */
 import { z } from "zod"
 
+/** The name of the one container of the agent task definition. */
+export const AGENT_SANDBOX_CONTAINER_NAME = "agent"
+
 /** The env names of the two presigned URLs: the only overrides of a task. */
 export const AGENT_CONFIG_URL_ENV = "AGENT_CONFIG_URL"
 export const AGENT_START_MARKER_URL_ENV = "AGENT_START_MARKER_URL"
