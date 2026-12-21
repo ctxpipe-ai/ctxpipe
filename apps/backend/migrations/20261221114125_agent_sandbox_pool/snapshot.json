@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "328b0f2b-d54f-4623-a8a9-60b2bef4bfc5",
+  "id": "1ead2da2-81f1-4398-aa50-94e26d074a5a",
   "prevIds": ["44748775-0da5-4412-93db-dece31aa2852"],
   "ddl": [
     {
@@ -639,19 +639,6 @@
       "table": "agent_sandbox_pool_tasks"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "vault_name",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent_sandbox_pool_tasks"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": false,
@@ -672,7 +659,33 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "name": "handed_off_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_sandbox_pool_tasks"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
       "name": "cleanup_until",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_sandbox_pool_tasks"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 1,
+      "default": "'{}'",
+      "generated": null,
+      "identity": null,
+      "name": "cleaned",
       "entityType": "columns",
       "schema": "public",
       "table": "agent_sandbox_pool_tasks"

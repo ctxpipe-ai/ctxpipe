@@ -123,7 +123,6 @@ export async function deletePoolTask(
  */
 export async function claimPoolTask(input: {
   sessionId: string
-  vaultName: string
   urlsEndAfter: Date
   waitId: string | undefined
 }): Promise<PoolTask | null> {
@@ -146,7 +145,6 @@ export async function claimPoolTask(input: {
       .set({
         state: "claimed",
         sessionId: input.sessionId,
-        vaultName: input.vaultName,
         claimedAt: sql`now()`,
       })
       .where(eq(t.id, sql`(${ready})`))
@@ -163,11 +161,32 @@ export async function claimPoolTask(input: {
 const cleanupLease = sql`now() + interval '2 minutes'`
 
 /**
+ * Records the end of a handoff that succeeded. Gives false when the row is
+ * no longer claimed: then a sweep failed the session first.
+ */
+export async function markPoolTaskHandedOff(id: string): Promise<boolean> {
+  const marked = await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ handedOffAt: sql`now()` })
+    .where(
+      and(
+        eq(agentSandboxPoolTasks.id, id),
+        eq(agentSandboxPoolTasks.state, "claimed"),
+      ),
+    )
+    .returning({ id: agentSandboxPoolTasks.id })
+  return marked.length === 1
+}
+
+/**
  * Moves a claimed row to `failing`, with the cleanup lease of the caller.
  * Only one broker wins the move, and only that broker cleans up the session.
+ * Gives the row, or null when another broker won.
  */
-export async function markPoolTaskFailing(id: string): Promise<boolean> {
-  const moved = await getSystemDb()
+export async function markPoolTaskFailing(
+  id: string,
+): Promise<PoolTask | null> {
+  const [moved] = await getSystemDb()
     .update(agentSandboxPoolTasks)
     .set({ state: "failing", cleanupUntil: cleanupLease })
     .where(
@@ -176,17 +195,19 @@ export async function markPoolTaskFailing(id: string): Promise<boolean> {
         eq(agentSandboxPoolTasks.state, "claimed"),
       ),
     )
-    .returning({ id: agentSandboxPoolTasks.id })
-  return moved.length === 1
+    .returning()
+  return moved ?? null
 }
 
 /**
  * Takes the cleanup lease of a `failing` row whose last lease ended: after
  * a failed cleanup, or after the crash of the broker that cleaned up. Only
- * one broker wins it.
+ * one broker wins it. Gives the row as it is now, or null.
  */
-export async function takePoolTaskCleanup(id: string): Promise<boolean> {
-  const taken = await getSystemDb()
+export async function takePoolTaskCleanup(
+  id: string,
+): Promise<PoolTask | null> {
+  const [taken] = await getSystemDb()
     .update(agentSandboxPoolTasks)
     .set({ cleanupUntil: cleanupLease })
     .where(
@@ -196,8 +217,26 @@ export async function takePoolTaskCleanup(id: string): Promise<boolean> {
         lte(agentSandboxPoolTasks.cleanupUntil, sql`now()`),
       ),
     )
-    .returning({ id: agentSandboxPoolTasks.id })
-  return taken.length === 1
+    .returning()
+  return taken ?? null
+}
+
+/** Records a cleanup step of a `failing` row that succeeded. */
+export async function recordPoolTaskCleaned(
+  id: string,
+  step: PoolTask["cleaned"][number],
+): Promise<void> {
+  await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({
+      cleaned: sql`array_append(${agentSandboxPoolTasks.cleaned}, ${step})`,
+    })
+    .where(
+      and(
+        eq(agentSandboxPoolTasks.id, id),
+        eq(agentSandboxPoolTasks.state, "failing"),
+      ),
+    )
 }
 
 /** Ends the cleanup lease of a `failing` row, so the next sweep tries again. */
