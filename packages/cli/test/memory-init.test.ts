@@ -1191,6 +1191,13 @@ if (args[0] === "mcp" && args[1] === "remove") {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-repair-current-"))
     const home = mkdtempSync(join(tmpdir(), "ctxpipe-mem-repair-current-home-"))
     runMemoryInit(cwd, ["--agents", "claude", "--non-interactive"], home)
+    // A Cursor rule of an older init stays: the repair writes no pointer in
+    // its place.
+    mkdirSync(join(cwd, ".cursor", "rules"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".cursor", "rules", "ai-memory.mdc"),
+      readFileSync(join(cwd, "AGENTS.md"), "utf8"),
+    )
     const before = snapshot(cwd, home)
 
     const result = runRemoved(cwd, home, "mcp")

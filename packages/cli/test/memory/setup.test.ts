@@ -772,7 +772,8 @@ describe("memory init keeps one copy of the memory instructions", () => {
       mkdirSync(dirname(join(cwd, path)), { recursive: true })
       writeFileSync(join(cwd, path), text)
     }
-    write(".claude/rules/ai-memory.md", rule)
+    // A checkout can turn the line ends of a rule file into CRLF.
+    write(".claude/rules/ai-memory.md", rule.replace(/\n/g, "\r\n"))
     write(
       ".cursor/rules/ai-memory.mdc",
       `---\ndescription: Local .ai/memory load order, indexes, and candidate-first capture\nalwaysApply: true\n---\n\n${rule}`,
@@ -866,7 +867,7 @@ describe("memory init keeps one copy of the memory instructions", () => {
     expect(readFileSync(join(outside, "ai-memory.mdc"), "utf8")).toBe(rule)
   })
 
-  it("writes no pointer through an AGENTS.md that links out of the repository, and names the step", () => {
+  it("writes no pointer through an AGENTS.md that is a link, and names the step", () => {
     const { cwd, home } = freshRepo("pointer-link")
     const outside = mkdtempSync(join(tmpdir(), "ctxpipe-agents-outside-"))
     writeFileSync(join(outside, "AGENTS.md"), "# Global rules\n")
@@ -883,22 +884,51 @@ describe("memory init keeps one copy of the memory instructions", () => {
     expect(readFileSync(join(outside, "AGENTS.md"), "utf8")).toBe(
       "# Global rules\n",
     )
-    expect(output).toContain(
-      "AGENTS.md is a link out of the repository, or to no file, so init did not change it.",
+    expect(output).toContain("AGENTS.md is a link, so init did not change it.")
+
+    // A link in the repository, to its Git config, or to no file stays too.
+    mkdirSync(join(cwd, ".git"), { recursive: true })
+    writeFileSync(join(cwd, ".git", "config"), "[core]\n")
+    const missing = join(outside, "later", "AGENTS.md")
+    for (const target of [join(cwd, ".git", "config"), missing]) {
+      rmSync(join(cwd, "AGENTS.md"))
+      symlinkSync(target, join(cwd, "AGENTS.md"))
+      ctxpipe(cwd, home, [
+        "memory",
+        "init",
+        "--agents",
+        "codex",
+        "--non-interactive",
+      ])
+    }
+    expect(readFileSync(join(cwd, ".git", "config"), "utf8")).toBe("[core]\n")
+    expect(existsSync(missing)).toBe(false)
+  })
+
+  it("writes the pointer to AGENTS.md for Cursor at user scope too, in place of its older rule", () => {
+    const { cwd, home } = freshRepo("pointer-cursor-user")
+    mkdirSync(join(cwd, ".cursor", "rules"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".cursor", "rules", "ai-memory.mdc"),
+      "---\ndescription: Local .ai/memory load order, indexes, and candidate-first capture\nalwaysApply: true\n---\n\n# Local memory (`.ai/memory`)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\nWhen the person states a lasting rule of this repository, write it in that turn with its capture skill. It is a normal change and goes through the usual review. Do not write a personal rule in this way.\n",
     )
 
-    // A link to no file: a later step could make its target anywhere.
-    rmSync(join(cwd, "AGENTS.md"))
-    const missing = join(outside, "later", "AGENTS.md")
-    symlinkSync(missing, join(cwd, "AGENTS.md"))
     ctxpipe(cwd, home, [
       "memory",
       "init",
       "--agents",
-      "codex",
+      "cursor",
+      "--scope",
+      "user",
       "--non-interactive",
     ])
-    expect(existsSync(missing)).toBe(false)
+
+    expect(existsSync(join(cwd, ".cursor", "rules", "ai-memory.mdc"))).toBe(
+      false,
+    )
+    expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
+      "Read `.agents/rules/ai-memory.md`",
+    )
   })
 
   it("follows no link of the Cline hooks folder when it removes the task-start hooks of an older init", () => {

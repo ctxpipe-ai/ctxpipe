@@ -176,6 +176,8 @@ describe("memory init upgrades the layout of an older CLI", () => {
         ),
       ).toEqual([])
     },
+    // Each case runs memory init two times and memory doctor two times.
+    20_000,
   )
 })
 

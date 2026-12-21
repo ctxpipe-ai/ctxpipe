@@ -170,7 +170,7 @@ describe("memory/capture personal destination", () => {
     // The digest routes a rule of one component as the capture-lesson skill
     // and the README of init do (CTX-2224).
     expect(lesson).toContain(
-      "a rule for one component goes to a doc of that component.",
+      "a rule for one component goes to a doc of that component. Update an index.md when the skill says so.",
     )
   })
 })

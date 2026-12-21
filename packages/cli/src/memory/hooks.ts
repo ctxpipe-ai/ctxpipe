@@ -1,16 +1,9 @@
 import { createHash } from "node:crypto"
-import {
-  existsSync,
-  lstatSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-} from "node:fs"
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
 import {
-  entryExists,
   isUnreadableJson,
   operationChanges,
   readJsonObject,
@@ -543,6 +536,10 @@ function upsertInstructionMarkdown(
   return `${prev.trimEnd()}\n\n${section}\n`
 }
 
+/** The front matter of the Copilot instructions file of init. */
+const COPILOT_FRONT_MATTER =
+  '---\napplyTo: "**"\ndescription: "ctxpipe local Markdown memory capture"\n---\n'
+
 /** Modular Copilot `*.instructions.md` with applyTo so the host auto-attaches. */
 function upsertCopilotInstructionsMd(
   existing: string | null | undefined,
@@ -551,7 +548,7 @@ function upsertCopilotInstructionsMd(
   const body = upsertInstructionMarkdown(existing, scope)
   // Idempotent: generated header is `---\napplyTo: ...` (no blank line after ---).
   if (/^---\r?\napplyTo:/m.test(body) || /^applyTo:/m.test(body)) return body
-  return `---\napplyTo: "**"\ndescription: "ctxpipe local Markdown memory capture"\n---\n\n${body}`
+  return `${COPILOT_FRONT_MATTER}\n${body}`
 }
 
 /** The name of the TOML table that a header line opens, or undefined. */
@@ -842,7 +839,8 @@ function scopeContext(
 /**
  * The SHA-256 of each text that CLI 0.3.0 to 0.5.x, or a canary of main,
  * wrote to `.cursor/rules/ai-memory.mdc` or `.claude/rules/ai-memory.md`,
- * with `npx -y ctxpipe` as the command.
+ * with `npx -y ctxpipe` as the command and LF line ends. A fixed table: each
+ * call of `olderRuleStep` reads it.
  */
 const OLDER_RULE_HASHES = new Set([
   "fd96725a99cea835e5ef3928b85f10f4ac3027cb7ad6355b210172df703faa53",
@@ -869,10 +867,6 @@ const OLDER_RULE_HASHES = new Set([
   "b5e17bd9c283a71807f76ba668cee93b260e25bb3c3bc4639a5fa9edba130ddd",
   "efcfeabe52fd735c8d39e1919efeee59a464e27df4a5625fac55d02cbd9e7fa9",
 ])
-
-/** The front matter of the Copilot instructions file of init. */
-const COPILOT_FRONT_MATTER =
-  /^---\r?\napplyTo: "\*\*"\r?\ndescription: "ctxpipe local Markdown memory capture"\r?\n---\r?\n/
 
 /** Whether `path` is in `root`, and no part of the path below `root` is a symlink. */
 function inRepoWithNoLink(root: string, path: string): boolean {
@@ -933,6 +927,7 @@ function olderPointerStep(
 function olderRuleStep(root: string, path: string, runner: string) {
   return olderPointerStep(root, path, (text) => {
     const plain = text
+      .replace(/\r\n/g, "\n")
       .replaceAll(runner, "npx -y ctxpipe")
       .replace(/npx -y ctxpipe@[^\s`]+/g, "npx -y ctxpipe")
     const hash = createHash("sha256").update(plain).digest("hex")
@@ -942,25 +937,22 @@ function olderRuleStep(root: string, path: string, runner: string) {
 
 /**
  * The repository AGENTS.md section: the one pointer of the repository
- * (ADR-024, CTX-2224). A link out of the repository stays as it is.
+ * (ADR-024, CTX-2224). Init writes no AGENTS.md that is a link: a link can
+ * lead out of the repository or into its Git files, now or after a later step.
  */
 function agentsMdOperation(context: OperationContext): Operation {
   const path = resolve(context.cwd, "AGENTS.md")
-  let outside = false
-  if (entryExists(path)) {
-    try {
-      const rel = relative(realpathSync(context.cwd), realpathSync(path))
-      outside = rel.startsWith("..") || isAbsolute(rel)
-    } catch {
-      // A link to no file: a later step can make its target anywhere.
-      outside = true
-    }
+  let link = false
+  try {
+    link = lstatSync(path).isSymbolicLink()
+  } catch {
+    // No AGENTS.md yet: init writes a new file.
   }
-  return outside
+  return link
     ? {
         type: "manual",
-        description: "keep AGENTS.md, which links out of the repository",
-        detail: `AGENTS.md is a link out of the repository, or to no file, so init did not change it. Add the memory pointer to it yourself: ${memoryRulePointerText(MEMORY_RULE_PATH).trim()}`,
+        description: "keep AGENTS.md, which is a link",
+        detail: `AGENTS.md is a link, so init did not change it. Add the memory pointer to the file that it links to yourself: ${memoryRulePointerText(MEMORY_RULE_PATH).trim()}`,
       }
     : buildInstructionFileOperation({
         path,
@@ -1204,46 +1196,42 @@ export function buildMemoryHookOperations({
           resolve(ctx.cwd, instructionRel),
           (text) => replaceMemorySection(text, ""),
         )
-        const listed = (json: JsonObject) =>
+        const listed = (
+          json: JsonObject,
+        ): json is JsonObject & { instructions: unknown[] } =>
           Array.isArray(json.instructions) &&
           json.instructions.includes(instructionRel)
         const removesFile = removed.some((op) => op.type === "remove-path")
-        const configHasEntry =
-          entryExists(config) &&
-          (!inRepoWithNoLink(ctx.cwd, config) ||
-            isUnreadableJson(config) ||
-            listed(readJsonObject(config)))
-        if (!removesFile || !configHasEntry) ops.push(...removed)
-        else if (
-          inRepoWithNoLink(ctx.cwd, config) &&
-          !isUnreadableJson(config)
-        ) {
-          ops.push(
-            ...removed,
-            {
-              type: "write-json",
-              path: config,
-              description: `remove the older memory instructions from ${relativePath(config, ctx.cwd)}`,
-              content: (existing = {}) => {
-                if (!listed(existing)) return existing
-                const { instructions, ...rest } = existing
-                const kept = (instructions as unknown[]).filter(
-                  (entry) => entry !== instructionRel,
-                )
-                return kept.length > 0 ? { ...rest, instructions: kept } : rest
-              },
-            },
-            {
-              // A config that init made holds nothing else.
+        const configSafe =
+          inRepoWithNoLink(ctx.cwd, config) && !isUnreadableJson(config)
+        const current = configSafe ? readJsonObject(config) : {}
+        if (!removesFile || (configSafe && !listed(current)))
+          ops.push(...removed)
+        else if (configSafe) {
+          const strip = (json: JsonObject): JsonObject => {
+            if (!listed(json)) return json
+            const { instructions, ...rest } = json
+            const kept = instructions.filter(
+              (entry) => entry !== instructionRel,
+            )
+            return kept.length > 0 ? { ...rest, instructions: kept } : rest
+          }
+          // A config that init made holds nothing else, and goes.
+          const onlySchema = (json: JsonObject) =>
+            Object.keys(strip(json)).every((key) => key === "$schema")
+          ops.push(...removed, {
+            type: "write-json",
+            path: config,
+            description: `remove the older memory instructions from ${relativePath(config, ctx.cwd)}`,
+            content: (existing = {}) => strip(existing),
+          })
+          if (onlySchema(current))
+            ops.push({
               type: "remove-path",
               path: config,
               description: `remove the older OpenCode config of init at ${relativePath(config, ctx.cwd)}`,
-              onlyIf: () =>
-                Object.keys(readJsonObject(config)).every(
-                  (key) => key === "$schema",
-                ),
-            },
-          )
+              onlyIf: () => onlySchema(readJsonObject(config)),
+            })
         }
         ops.push(
           buildOpenCodePluginOperation({
@@ -1326,7 +1314,9 @@ export function buildMemoryHookOperations({
               "ctxpipe-memory.instructions.md",
             ),
             (text) => {
-              const front = COPILOT_FRONT_MATTER.exec(text)?.[0] ?? ""
+              const front = text.startsWith(COPILOT_FRONT_MATTER)
+                ? COPILOT_FRONT_MATTER
+                : ""
               const rest = replaceMemorySection(text.slice(front.length), "")
               if (rest === null) return null
               return rest.trim() === "" ? "" : `${front}${rest}`
@@ -1372,25 +1362,31 @@ export function buildMemoryHookOperations({
     }
   }
 
-  // An older init wrote this Cursor rule in each repository, at each scope.
-  ops.push(
-    ...olderRuleStep(
-      context.cwd,
-      resolve(context.cwd, ".cursor", "rules", "ai-memory.mdc"),
-      captureRunner(context.captureScript),
-    ),
-  )
-  if (scopes.includes("repo")) {
-    const agentsMdHosts: Client[] = [
-      "antigravity",
-      "claude",
-      "codex",
-      "cursor",
-      "opencode",
-      "vscode",
-    ]
-    if (clients.some((c) => agentsMdHosts.includes(c)))
-      ops.push(agentsMdOperation(scopeContext(context, "repo")))
+  // The one pointer of the repository goes to AGENTS.md for each host that
+  // reads it at repository scope. Cursor has no user instructions file, so
+  // its pointer goes there at each scope, as its rule of an older init did.
+  // That rule goes only when AGENTS.md takes its place.
+  const agentsMdHosts: Client[] = [
+    "antigravity",
+    "claude",
+    "codex",
+    "cursor",
+    "opencode",
+    "vscode",
+  ]
+  if (
+    clients.includes("cursor") ||
+    (scopes.includes("repo") && clients.some((c) => agentsMdHosts.includes(c)))
+  ) {
+    const repo = scopeContext(context, "repo")
+    ops.push(
+      ...olderRuleStep(
+        repo.cwd,
+        resolve(repo.cwd, ".cursor", "rules", "ai-memory.mdc"),
+        captureRunner(repo.captureScript),
+      ),
+      agentsMdOperation(repo),
+    )
   }
 
   return ops
