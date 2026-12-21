@@ -275,6 +275,20 @@ test("the deletion of the last entry of a package stays", () => {
   assert.doesNotMatch(notes, /Faster|cs:cli-w/)
 })
 
+test("an edit saved with CRLF line ends, or with spaces after a marker, stays", () => {
+  const dir = workspace({
+    "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n',
+    "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** It works.\n',
+  })
+  release(dir)
+  editNotes(dir, (notes) =>
+    notes.replace("Faster.", "Much faster.").replace("<!-- cs:cli-u -->", "<!-- cs:cli-u -->  ").replace(/\n/g, "\r\n"),
+  )
+  const notes = release(dir)
+  assert.match(notes, /^- \*\*CLI:\*\* Much faster\. <!-- cs:cli-w -->$/m)
+  assert.match(notes, /^- \*\*CLI:\*\* It works\. <!-- cs:cli-u -->$/m)
+})
+
 test("the deletion of each entry of a release stays", () => {
   const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
   release(dir)
@@ -368,7 +382,7 @@ test("the Release job keeps only the pushes of a release editor after the record
 
   const push = (activity_type, before, after, login, type) => ({ activity_type, before, after, actor: { login, type } })
   const activity = "repos/acme/widgets/activity?ref=refs/heads/changeset-release/main&per_page=100"
-  const runs = "repos/acme/widgets/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=100"
+  const runs = "repos/acme/widgets/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=20"
   const roles = { "repos/acme/widgets/collaborators/an-admin/permission": { role_name: "admin" }, "repos/acme/widgets/collaborators/a-writer/permission": { role_name: "write" } }
   // The activity API gives the newest push first, the runs API the newest run
   // first. Each record is [run, the commit of the run, the version commit].
@@ -403,12 +417,12 @@ test("the Release job keeps only the pushes of a release editor after the record
   result = findEdits(dir, answers([actionPush], [[1, bot, action]]))
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.kept, "")
-  assert.match(result.stdout, /no Release run of main recorded/)
+  assert.match(result.stdout, /recorded a version commit/)
 
   // A commit that the action did not push keeps nothing.
   result = findEdits(dir, answers([push("force_push", main, action, "a-writer", "User")]))
   assert.equal(result.kept, "")
-  assert.match(result.stdout, /did not push/)
+  assert.match(result.stdout, /no push of/)
 
   // A push with a merge ends the kept pushes.
   git(dir, "checkout", "-q", "-b", "side", action)

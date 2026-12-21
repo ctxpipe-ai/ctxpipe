@@ -567,8 +567,10 @@ jobs:
           fi
           git fetch -q origin "$head"
           # The version commit of the newest Release run of main that recorded
-          # one. A rerun of this run can use the record of an earlier attempt.
-          runs=$(gh api --paginate "repos/$REPO/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=100" \
+          # one, in the newest 20 runs: one page, so that the first run after
+          # the record step does not read the whole history. A rerun of this
+          # run can use the record of an earlier attempt.
+          runs=$(gh api "repos/$REPO/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=20" \
             --jq '.workflow_runs[] | [.id, .head_sha] | join(" ")')
           first=""
           while read -r run sha; do
@@ -583,14 +585,15 @@ jobs:
               break
             fi
           done <<< "$runs"
-          [ -n "$first" ] || keep_nothing "no Release run of main recorded a version commit"
+          [ -n "$first" ] || keep_nothing "none of the newest 20 Release runs of main recorded a version commit"
           have "$first"
           if git merge-base --is-ancestor "$first" "$GITHUB_SHA"; then
             echo "The version PR of $first is released, so no edit to keep."
             exit 0
           fi
-          # The pushes to the branch, newest first, as "type before after pusher kind".
-          pushes=$(gh api --paginate "repos/$REPO/activity?ref=refs/heads/changeset-release/main&per_page=100" \
+          # The newest 100 pushes to the branch (one page), newest first, as
+          # "type before after pusher kind".
+          pushes=$(gh api "repos/$REPO/activity?ref=refs/heads/changeset-release/main&per_page=100" \
             --jq '.[] | [.activity_type, .before, .after, .actor.login, .actor.type] | join(" ")')
           if [ "$(awk 'NR == 1 { print $3 }' <<< "$pushes")" != "$head" ]; then
             echo "::error::The activity of the version PR does not show its head $head yet. Rerun the job."
@@ -600,7 +603,7 @@ jobs:
           # action, oldest first.
           later=$(awk -v first="$first" '$3 == first && $4 == "github-actions[bot]" { found = 1; exit } { lines[NR] = $0 }
             END { if (found) for (i = NR - 1; i > 0; i--) print lines[i]; else print "none" }' <<< "$pushes")
-          [ "$later" != none ] || keep_nothing "the changesets action did not push $first"
+          [ "$later" != none ] || keep_nothing "the newest 100 pushes have no push of $first by the changesets action"
           kept=$first
           while read -r type before after login kind; do
             [ -n "$type" ] || continue
