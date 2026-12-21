@@ -133,3 +133,20 @@ test("the Visual version holds the code of the command and the lockfile, not its
   for (const file of files.filter((file) => file.endsWith(".test.ts")))
     assert.ok(!counted(file), file)
 })
+
+test("Security runs on a diff that touches only agent instruction text", () => {
+  const { triggers } = critic("security")
+  for (const path of [
+    ".ai/memory/lessons-learned.md",
+    "AGENTS.md",
+    "apps/ui/AGENTS.md",
+    ".agents/rules/ai-memory.md",
+    ".agents/skills/tdd/SKILL.md",
+    ".claude/rules/ai-memory.md",
+    ".cursor/rules/ai-memory.mdc",
+  ])
+    assert.ok(
+      triggers.some((trigger) => matchesGlob(path, trigger)),
+      path,
+    )
+})
