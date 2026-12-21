@@ -55,6 +55,12 @@ function partsOf(lines) {
   return parts
 }
 
+// Adds each line to a list, one at a time: push(...lines) stops at the
+// argument limit for a long list, and concat in a loop copies the list again.
+function append(list, lines) {
+  for (const line of lines) list.push(line)
+}
+
 // One conflict of the merge: the edit wins. From the new notes, it keeps only
 // what they add: an entry with a commit that the base does not show (a new
 // changeset), and a heading that the base does not have. Each addition goes
@@ -66,21 +72,23 @@ function resolve(edited, base, added) {
   for (const part of partsOf(added)) {
     const commit = commitOf(part[0])
     const isAddition = commit ? !known.has(commit) : part[0].startsWith("#") && !base.includes(part[0])
-    if (isAddition) additions.set(anchor, (additions.get(anchor) ?? []).concat(part))
-    else anchor = commit ?? anchor
+    if (isAddition) {
+      if (!additions.has(anchor)) additions.set(anchor, [])
+      append(additions.get(anchor), part)
+    } else anchor = commit ?? anchor
   }
-  // Concat, not push(...): a long list must not reach the argument limit.
-  let out = additions.get(null) ?? []
+  const out = []
+  append(out, additions.get(null) ?? [])
   additions.delete(null)
   for (const part of partsOf(edited)) {
-    out = out.concat(part)
+    append(out, part)
     const commit = commitOf(part[0])
     if (additions.has(commit)) {
-      out = out.concat(additions.get(commit))
+      append(out, additions.get(commit))
       additions.delete(commit)
     }
   }
-  for (const rest of additions.values()) out = out.concat(rest)
+  for (const rest of additions.values()) append(out, rest)
   return out
 }
 
@@ -101,12 +109,18 @@ function merge(dir, edited, base, added) {
     ["merge-file", "-p", "--diff3", `--marker-size=${size}`, "-L", "edited", "-L", "base", "-L", "new", "edited", "base", "new"],
     { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28 },
   )
-  // The exit code is the number of conflicts, or more than 127 for an error.
-  if (result.status === null || result.status > 127) throw new Error(`git merge-file failed: ${result.stderr}`)
+  // The exit code is the number of conflicts, or more than 127 for an error,
+  // for example for notes that are not text. The writer of the version PR
+  // controls the notes, so a failed merge keeps the new notes and does not
+  // stop the release.
+  if (result.status === null || result.status > 127) {
+    console.log(`::warning::The notes of the version PR do not merge (${result.stderr.trim()}), so no edit is kept.`)
+    return added
+  }
   if (result.status === 0) return result.stdout
   const [start, middle, divider, end] = ["<", "|", "=", ">"].map((letter) => letter.repeat(size))
   const lines = result.stdout.split("\n")
-  let out = []
+  const out = []
   for (let index = 0; index < lines.length; index++) {
     if (lines[index] !== `${start} edited`) {
       out.push(lines[index])
@@ -119,7 +133,7 @@ function merge(dir, edited, base, added) {
       else if (lines[index] === divider) side = sides.new
       else side.push(lines[index])
     }
-    out = out.concat(resolve(sides.edited, sides.base, sides.new))
+    append(out, resolve(sides.edited, sides.base, sides.new))
   }
   return out.join("\n")
 }
