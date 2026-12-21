@@ -13,10 +13,7 @@ import type { SandboxHandle } from "@tanstack/ai-sandbox"
 import { isPublicAddress } from "../../../../../shared/plain-git.js"
 import { sandboxProxyHostSchema } from "../../config/env.js"
 import { log } from "../../observability/logger.js"
-import {
-  isHostedSandboxProvider,
-  isOwnCallbackHost,
-} from "./sandbox-callback-host.js"
+import { isHostedProvider, isOwnCallbackHost } from "./sandbox-callback-host.js"
 import type { SandboxCredentialRule } from "./sandbox-credential-rules.js"
 
 /**
@@ -80,7 +77,7 @@ export function agentVaultAccess(
   )
   return {
     address: address.replace(/\/$/, ""),
-    ...(isHostedSandboxProvider(env)
+    ...(isHostedProvider(env.SANDBOX_PROVIDER?.trim())
       ? {
           hosted: {
             isCallbackHost: isOwnCallbackHost(env),

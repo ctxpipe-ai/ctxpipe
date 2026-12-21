@@ -82,10 +82,3 @@ export function isHostedProvider(
 ): provider is "agentcore" | "nitro" {
   return provider === "agentcore" || provider === "nitro"
 }
-
-/** {@link isHostedProvider} for the `SANDBOX_PROVIDER` of `env`. */
-export function isHostedSandboxProvider(
-  env: Record<string, string | undefined>,
-): boolean {
-  return isHostedProvider(env.SANDBOX_PROVIDER?.trim())
-}

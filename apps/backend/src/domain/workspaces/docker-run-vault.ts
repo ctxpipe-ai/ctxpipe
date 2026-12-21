@@ -220,7 +220,7 @@ export async function openDockerRunVault(input: {
 
 /**
  * The rules of one turn (or one prepare) in the session vault of a nitro
- * task (ADR-082). The session vault lives as long as its task, and holds
+ * task (ADR-082, amendment of decision 11). The session vault lives as long as its task, and holds
  * only the rules of the turn that runs: `bind` replaces the rules of the
  * vault with the rules of this turn, and `endRules` replaces them with none.
  * The channel rule of the session always stays. Before `bind`, the rules
@@ -279,6 +279,8 @@ export function nitroTurnVault(input: {
       return github
     },
     bind: async (id) => {
+      // A turn that ended gives no rules to a session.
+      if (ended) throw new Error("The turn ended before it had its sandbox")
       sessionId = id
       await write()
     },

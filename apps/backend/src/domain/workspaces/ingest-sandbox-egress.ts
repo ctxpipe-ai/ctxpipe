@@ -200,7 +200,7 @@ export function revokeIngestGitTokens(input: {
  * the host name again when it connects. The backend checks the host before it makes the rule (`shardRepositories`):
  * on self-host too, it refuses a host that resolves to a cloud metadata or
  * link-local address. A DNS answer that changes after that check is not
- * covered here. On hosted AgentCore, the vault writer gives each rule
+ * covered here. On a hosted sandbox, the vault writer gives each rule
  * except the callback rules port 443, so a changed answer cannot reach the
  * backend's callback ports (`hostedRules` in `agent-vault.ts`).
  */
@@ -252,7 +252,8 @@ const INGEST_VAULT_TTL_SECONDS = INGEST_SHARD_LIMIT_MS / 1000 + 15 * 60
  * A direct connection (not through the proxy) must fail: HTTP and HTTPS to
  * a public IPv4 address, and HTTP to a public IPv6 address. The DinD and AWS
  * sandbox hosts drop it with iptables; an internal Docker network and the
- * AgentCore sandbox subnets have no route. Only these hosts are supported;
+ * AgentCore and nitro sandbox subnets have no route. Only these hosts are
+ * supported;
  * host dev is refused.
  */
 async function assertEgressForcedThroughProxy(
@@ -267,7 +268,7 @@ echo closed`,
   )
   if (probe.stdout.trim() !== "closed")
     throw new Error(
-      `Ingest sandboxes need a host that forces each connection through Agent Vault (the DinD or AWS sandbox host, an internal network, or AgentCore sandbox subnets with no internet route); a direct connection was not refused (${probe.stdout.trim() || probe.stderr.trim()})`,
+      `Ingest sandboxes need a host that forces each connection through Agent Vault (the DinD or AWS sandbox host, an internal network, or the AgentCore or nitro sandbox subnets with no internet route); a direct connection was not refused (${probe.stdout.trim() || probe.stderr.trim()})`,
     )
 }
 

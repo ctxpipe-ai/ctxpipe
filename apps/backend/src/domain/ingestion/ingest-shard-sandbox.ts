@@ -450,14 +450,17 @@ function shardRuntime(spec: IngestShardSpec): IngestShardRuntime {
           toolBridgeUrl: egress.bridge.url,
         })
         const existing = await box.sandbox.ensureExisting()
-        const existingRoot = existing ? await box.root(existing.id) : null
+        const current = existing
+          ? {
+              handle: existing,
+              id: existing.id,
+              root: await box.root(existing.id),
+            }
+          : null
         // A process of an earlier step must not get this step's credentials.
-        if (existingRoot) await stopIngestAgentProcesses(existingRoot)
+        if (current) await stopIngestAgentProcesses(current.root)
         return withShardStep({
-          existing:
-            existing && existingRoot
-              ? { id: existing.id, root: existingRoot }
-              : null,
+          existing: current,
           bundle: spec.bundle.name,
           plainGitSource: spec.source.kind === "git",
           refresh: (fetchSource, sandboxId) =>
@@ -471,8 +474,8 @@ function shardRuntime(spec: IngestShardSpec): IngestShardRuntime {
             }),
           destroy: () => box.sandbox.destroy(),
           attach: async () => {
-            const handle = existing ?? (await box.sandbox.ensure())
-            const root = existingRoot ?? (await box.root(handle.id))
+            const handle = current?.handle ?? (await box.sandbox.ensure())
+            const root = current?.root ?? (await box.root(handle.id))
             const agentEnv = await ingestAgentEnv(root, {
               modelProxyUrl: egress.modelProxyUrl,
             })

@@ -1084,6 +1084,20 @@ async function claimTask(
 }
 
 /**
+ * True when a command reaches the task through the channel of its session:
+ * two tries of 15 seconds each.
+ */
+async function answers(sandbox: SandboxHandle): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await sandbox.process
+      .exec("true", { signal: AbortSignal.timeout(15_000) })
+      .catch(() => undefined)
+    if (result?.exitCode === 0) return true
+  }
+  return false
+}
+
+/**
  * Sandboxes on pool tasks. `create` opens the run vault of a new session
  * (named by its random session id, with no rule and with each other host
  * refused), opens its channel, and claims a task for it. The id of a
@@ -1094,8 +1108,8 @@ export function nitroSandboxProvider(input: {
   target: NitroTarget
   channel: NitroChannel
   vaultAccess: AgentVaultAccess
-  /** The user of each command; the default is the root of the image. */
-  user?: string
+  /** The user of each command (a root command uses the channel handle). */
+  user: string
 }): SandboxProvider {
   const { target, channel } = input
   const services = { channel, vaultAccess: input.vaultAccess }
@@ -1171,7 +1185,16 @@ export function nitroSandboxProvider(input: {
       }
     },
     async resume({ id }) {
-      return (await claimedPoolTask(id)) ? handle(id) : null
+      if (!(await claimedPoolTask(id))) return null
+      const sandbox = handle(id)
+      // The channel of a session lives in the process that claimed its
+      // task. When that process is gone (a deploy, a scale-in), no command
+      // reaches the task: the session ends, and the next turn or step starts
+      // a new task.
+      if (await answers(sandbox)) return sandbox
+      log.warn({ step: "agent-sandbox.session-lost", sessionId: id })
+      await destroy(id)
+      return null
     },
     destroy: ({ id }) => destroy(id),
   }

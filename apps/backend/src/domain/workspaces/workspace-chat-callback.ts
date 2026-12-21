@@ -15,7 +15,7 @@ import {
 import type { RunVault } from "./agent-vault.js"
 import {
   callbackDnsName,
-  isHostedSandboxProvider,
+  isHostedProvider,
   parseSandboxCallbackHost,
 } from "./sandbox-callback-host.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
@@ -41,7 +41,8 @@ export async function sandboxCallbackHost(
   if (!raw) {
     const routeTarget =
       remoteDockerHost(env) ??
-      (isHostedSandboxProvider(env) && env.AGENT_VAULT_ADDR?.trim()
+      (isHostedProvider(env.SANDBOX_PROVIDER?.trim()) &&
+      env.AGENT_VAULT_ADDR?.trim()
         ? new URL(env.AGENT_VAULT_ADDR.trim()).hostname
         : undefined)
     const address = routeTarget
