@@ -1095,6 +1095,9 @@ export const SKIP_REASONS = [
   "symlink_outside_checkout",
   "timeout",
   "indexer_crashed",
+  // Only the broker of an index run in a sandbox gives this reason: no
+  // instance could launch for the run before its deadline.
+  "no_capacity",
 ] as const
 
 export type SkipReason = (typeof SKIP_REASONS)[number]
@@ -1147,6 +1150,8 @@ const GAP_TEXT: Record<ScipGap, string> = {
   php_parser_conflict:
     "The vendor folder has nikic/php-parser 5, which scip-php cannot run with",
   timeout: "The indexer did not end in its time limit",
+  no_capacity:
+    "No sandbox could start for the index run in its time limit, and the next index run tries again",
   // Only scip-ruby gives this gap (`ScipRubyCrashError`).
   indexer_crashed:
     "scip-ruby stopped with a crash on the code of the repository",

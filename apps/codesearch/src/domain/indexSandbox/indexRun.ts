@@ -9,8 +9,11 @@
  *    minutes), and no other override.
  * 4. When the start marker is there, it deletes the config object, so its
  *    URL is single use in effect.
- * 5. It waits for the task. At the deadline it stops the task: the run is a
- *    timeout. On a taken start marker (exit code 3), the run fails and the
+ * 5. It waits for the task. When the task did not start because no instance
+ *    could launch, the broker waits and starts the run again as a new run:
+ *    a new run id, config and start marker, before the same deadline, at
+ *    most `CAPACITY_ATTEMPTS` times. At the deadline it stops the task: the
+ *    run is a timeout. On a taken start marker (exit code 3), the run fails and the
  *    broker raises an alarm. On exit code 4 the runner got no config. Then a
  *    start marker that is there is one that the run did not put: the run
  *    fails, and the broker raises the same alarm. It reads the output only
@@ -193,6 +196,28 @@ type IndexRunResult =
     }
   /** The run did not end before its deadline: a skip with the reason `timeout`. */
   | { status: "timeout"; runId: string }
+  /**
+   * No instance could launch for the task of any attempt before the deadline:
+   * a skip with the reason `no_capacity`.
+   */
+  | { status: "no_capacity"; runId: string }
+
+/** The attempts of a run when no instance can launch, and the wait between two. */
+const CAPACITY_ATTEMPTS = 3
+const CAPACITY_WAIT_MS = 60_000
+
+/**
+ * ECS's reasons for a task that did not start because no instance could
+ * launch: a vCPU quota of the account, or no free instance of the type.
+ */
+const NO_CAPACITY = /VcpuLimitExceeded|InsufficientInstanceCapacity/
+
+function noCapacity(task: Task): boolean {
+  return (
+    task.stopCode === "TaskFailedToStart" &&
+    NO_CAPACITY.test(task.stoppedReason ?? "")
+  )
+}
 
 /**
  * Does one index run of `commit` of the shared clone in a sandbox task. On
@@ -212,6 +237,8 @@ type RunInput = {
   /** The time of the run, from the upload of its checkout tarball. */
   runMs: number
   pollMs?: number
+  /** The wait before the next attempt when no instance could launch. */
+  capacityWaitMs?: number
   /**
    * Tests only: the config schema with the loopback URLs of the S3 test
    * server. A production file cannot make that schema: the contract test
@@ -223,34 +250,64 @@ type RunInput = {
 export async function runIndexSandbox(
   input: RunInput,
 ): Promise<IndexRunResult> {
+  // The deadline of the first attempt, from the upload of its checkout
+  // tarball, holds for each attempt.
+  const limit: { deadline?: Date } = {}
+  const waitMs = input.capacityWaitMs ?? CAPACITY_WAIT_MS
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await attemptRun(input, limit, attempt)
+    if (
+      result.status !== "no_capacity" ||
+      attempt >= CAPACITY_ATTEMPTS ||
+      Date.now() + waitMs >= (limit.deadline?.getTime() ?? 0)
+    )
+      return result
+    await new Promise((resolve) => setTimeout(resolve, waitMs))
+  }
+}
+
+/** One attempt: a new run, with its own run id, objects and span. */
+function attemptRun(
+  input: RunInput,
+  limit: { deadline?: Date },
+  attempt: number,
+): Promise<IndexRunResult> {
   const runId = randomBytes(16).toString("hex")
   // The span of the run. The sandbox exports no telemetry: the spans of its
   // steps come from the run report, under this span (`emitRunReport`).
-  return trace
-    .getTracer("codesearch")
-    .startActiveSpan(
-      "index.sandbox.run",
-      { attributes: { "index.sandbox.run_id": runId } },
-      async (span) => {
-        try {
-          const result = await run(input, runId)
-          span.setAttribute("index.sandbox.outcome", result.status)
-          return result
-        } catch (error) {
-          span.setAttribute("index.sandbox.outcome", "failed")
-          span.setStatus({
-            code: SpanStatusCode.ERROR,
-            message: error instanceof Error ? error.message : String(error),
-          })
-          throw error
-        } finally {
-          span.end()
-        }
+  return trace.getTracer("codesearch").startActiveSpan(
+    "index.sandbox.run",
+    {
+      attributes: {
+        "index.sandbox.run_id": runId,
+        "index.sandbox.attempt": attempt,
       },
-    )
+    },
+    async (span) => {
+      try {
+        const result = await run(input, runId, limit, attempt)
+        span.setAttribute("index.sandbox.outcome", result.status)
+        return result
+      } catch (error) {
+        span.setAttribute("index.sandbox.outcome", "failed")
+        span.setStatus({
+          code: SpanStatusCode.ERROR,
+          message: error instanceof Error ? error.message : String(error),
+        })
+        throw error
+      } finally {
+        span.end()
+      }
+    },
+  )
 }
 
-async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
+async function run(
+  input: RunInput,
+  runId: string,
+  limit: { deadline?: Date },
+  attempt: number,
+): Promise<IndexRunResult> {
   const { target } = input
   const { s3, bucket: Bucket } = target
   const keys = runKeys(runId)
@@ -259,7 +316,8 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
   let stopped = false
   try {
     await putCheckoutTarball(input, keys.tarball)
-    const deadline = new Date(Date.now() + input.runMs)
+    limit.deadline ??= new Date(Date.now() + input.runMs)
+    const deadline = limit.deadline
     const urls = await presignRunUrls({ s3, bucket: Bucket, runId, deadline })
     const config = (input.configSchema ?? indexRunConfigSchema).parse({
       version: 1,
@@ -277,7 +335,7 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
       }),
     )
     taskArn = await startTask(target, runId, urls.configGetUrl)
-    log.info({ step: "codesearch.index.sandbox.started", runId })
+    log.info({ step: "codesearch.index.sandbox.started", runId, attempt })
 
     let configDeleted = false
     let task: Task | undefined
@@ -301,6 +359,21 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
         return { status: "timeout", runId }
       }
       await new Promise((resolve) => setTimeout(resolve, pollMs))
+    }
+
+    // No instance could launch: the task never ran, so it read no config and
+    // put no start marker. The caller starts a new run.
+    if (noCapacity(task)) {
+      trace
+        .getActiveSpan()
+        ?.setAttribute("index.sandbox.stop_reason", task.stoppedReason ?? "")
+      log.warn({
+        step: "codesearch.index.sandbox.no_capacity",
+        runId,
+        attempt,
+        stoppedReason: task.stoppedReason,
+      })
+      return { status: "no_capacity", runId }
     }
 
     const taskStart = recordTaskStart(task)
@@ -378,7 +451,7 @@ async function run(input: RunInput, runId: string): Promise<IndexRunResult> {
       await rm(input.outputDir, { recursive: true, force: true })
       throw error
     }
-    emitRunReport(report, endedAt.getTime(), taskStart)
+    emitRunReport(report, endedAt.getTime(), taskStart, attempt)
     return { status: "done", runId, report, files }
   } finally {
     // An error of the broker while the task runs: the task must not run on.

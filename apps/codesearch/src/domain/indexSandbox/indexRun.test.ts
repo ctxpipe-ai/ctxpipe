@@ -62,7 +62,9 @@ import {
  * address and name is a placeholder (`recordings/ecs/`, the wire JSON). The
  * exit codes 3 and 4 (2026-12-11) and the stop at the deadline are recorded
  * too, and two exits with 0 on Managed Instances with ISOLATED_SANDBOX
- * (2026-12-11), for the start of a task. The failure states that a healthy task cannot show are marked where
+ * (2026-12-11), for the start of a task, and a task that did not start
+ * because no instance could launch (2026-12-21, production, Managed
+ * Instances). The failure states that a healthy task cannot show are marked where
  * they are made.
  */
 
@@ -110,6 +112,8 @@ type TaskState =
   | "exit1"
   | "exit4"
   | "stopped"
+  | "noCapacity"
+  | "failedToStart"
 type Task = { state: TaskState }
 let describeAnswers: Record<TaskState, Recorded>
 let runTaskAnswer: Recorded
@@ -247,7 +251,7 @@ function target() {
 }
 
 let outputCount = 0
-function run(overrides: { runMs?: number } = {}) {
+function run(overrides: { runMs?: number; capacityWaitMs?: number } = {}) {
   outputCount += 1
   return runIndexSandbox({
     target: target(),
@@ -257,6 +261,7 @@ function run(overrides: { runMs?: number } = {}) {
     outputDir: join(root, `output-${outputCount}`),
     runMs: overrides.runMs ?? 30_000,
     pollMs: 20,
+    capacityWaitMs: overrides.capacityWaitMs ?? 20,
     configSchema: loopbackConfig,
   })
 }
@@ -298,6 +303,9 @@ beforeAll(async () => {
   stopTaskAnswer = await recording("stoptask")
   const exit0 = await recording("describetasks-exit0")
   const exit4 = await recording("describetasks-exit4")
+  const noCapacity = await recording(
+    "describetasks-failed-to-start-no-capacity",
+  )
   describeAnswers = {
     provisioning: await recording("describetasks-provisioning"),
     running: await recording("describetasks-running"),
@@ -319,6 +327,15 @@ beforeAll(async () => {
     // start on a new instance.
     exit0WarmInstance: await recording("describetasks-exit0-warm-instance"),
     exit0NewInstance: await recording("describetasks-exit0-new-instance"),
+    noCapacity,
+    // Made by hand: the recorded task that did not start, with a reason
+    // that is not about capacity.
+    failedToStart: JSON.parse(
+      JSON.stringify(noCapacity).replace(
+        /"stoppedReason":"[^"]*"/,
+        '"stoppedReason":"CannotPullContainerError: pull image manifest has been retried 1 time(s)"',
+      ),
+    ) as Recorded,
   }
 })
 
@@ -386,6 +403,7 @@ describe("runIndexSandbox", () => {
     // with a pull of 0.9 s, so warm).
     expect(runSpan?.attributes).toEqual({
       "index.sandbox.run_id": result.runId,
+      "index.sandbox.attempt": 1,
       "index.sandbox.outcome": "done",
       "index.sandbox.start_ms": 19_096,
       "index.sandbox.pull_ms": 877,
@@ -801,6 +819,97 @@ describe("runIndexSandbox", () => {
     )
     await expect(run()).rejects.toThrow(/RESOURCE:CPU/)
     expect(await s3Server.keys()).toEqual([])
+  })
+
+  describe("a task that did not start because no instance could launch", () => {
+    /** The runner of each attempt: the first `failures` find no instance. */
+    function noCapacityFirst(failures: number) {
+      const configUrls: string[] = []
+      runner = async (configUrl, runTask) => {
+        configUrls.push(configUrl)
+        if (configUrls.length <= failures) runTask.state = "noCapacity"
+        else await honestRunner(configUrl, runTask)
+      }
+      return configUrls
+    }
+    const runSpans = () =>
+      spans
+        .getFinishedSpans()
+        .filter((span) => span.name === "index.sandbox.run")
+        .map((span) => span.attributes)
+
+    it("waits and starts a new run: a new run id, config and start marker", async () => {
+      const configUrls = noCapacityFirst(1)
+      const result = await run()
+      expect(result.status).toBe("done")
+      // Two RunTask calls, each with its own run id and config URL.
+      const tokens = runTaskBodies.map((body) => body["clientToken"])
+      expect(tokens).toHaveLength(2)
+      expect(new Set(tokens).size).toBe(2)
+      expect(tokens[1]).toBe(result.runId)
+      expect(new Set(configUrls).size).toBe(2)
+      // The first run's config is gone: no attempt can read it.
+      expect((await fetch(configUrls[0] ?? "")).status).toBe(404)
+      expect(runSpans()).toEqual([
+        expect.objectContaining({
+          "index.sandbox.run_id": tokens[0],
+          "index.sandbox.attempt": 1,
+          "index.sandbox.outcome": "no_capacity",
+          "index.sandbox.stop_reason":
+            expect.stringMatching(/VcpuLimitExceeded/),
+        }),
+        expect.objectContaining({
+          "index.sandbox.run_id": tokens[1],
+          "index.sandbox.attempt": 2,
+          "index.sandbox.outcome": "done",
+        }),
+      ])
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          step: "codesearch.index.sandbox.no_capacity",
+          runId: tokens[0],
+          attempt: 1,
+        }),
+      )
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          step: "codesearch.index.sandbox.report",
+          runId: result.runId,
+          attempt: 2,
+        }),
+      )
+      expect(await s3Server.keys()).toEqual([])
+    })
+
+    it("gives no_capacity after its last attempt, and deletes the objects of each run", async () => {
+      noCapacityFirst(Number.POSITIVE_INFINITY)
+      const result = await run()
+      expect(result.status).toBe("no_capacity")
+      expect(runTaskBodies).toHaveLength(3)
+      expect(runSpans().map((span) => span["index.sandbox.outcome"])).toEqual([
+        "no_capacity",
+        "no_capacity",
+        "no_capacity",
+      ])
+      expect(await s3Server.keys()).toEqual([])
+    })
+
+    it("starts no new run when the wait would pass the deadline of the first", async () => {
+      noCapacityFirst(Number.POSITIVE_INFINITY)
+      const result = await run({ runMs: 5_000, capacityWaitMs: 10_000 })
+      expect(result.status).toBe("no_capacity")
+      expect(runTaskBodies).toHaveLength(1)
+    })
+
+    it("fails at once, with no new run, when the task did not start for another reason", async () => {
+      runner = async (_configUrl, runTask) => {
+        runTask.state = "failedToStart"
+      }
+      await expect(run()).rejects.toThrow(IndexRunFailedError)
+      expect(runTaskBodies).toHaveLength(1)
+      expect(await s3Server.keys()).toEqual([])
+    })
   })
 })
 
