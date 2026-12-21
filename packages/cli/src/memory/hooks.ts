@@ -21,17 +21,14 @@ import { activeTomlCommands, hookCommands } from "./harness.js"
 import {
   AI_MEMORY_RULE_BODY,
   MEMORY_RULE_PATH,
-  MEMORY_RULE_POINTER,
   memoryRulePointerText,
 } from "./seed.js"
 
 // Capture observes the prompts of a person. Claude Code and Codex also get a
 // reply hook (`Stop`), which only records the agent's last reply for the
-// capture event of the next prompt. Claude Code, Codex, Cursor, GitHub
-// Copilot, Gemini CLI and Antigravity get a session-start hook, and Cline a
-// task-start hook, which adds one line of context when candidates wait
-// (ADR-024). Init strips our hooks of other events, which older versions
-// installed.
+// capture event of the next prompt (ADR-024). No hook runs at the start of a
+// session (CTX-2224). Init strips our hooks of other events, which older
+// versions installed.
 const observe = (script: string | null, host: Client, event: string) =>
   `${captureRunner(script, host)} memory capture observe --host ${host} --event ${event}`
 
@@ -40,8 +37,6 @@ function cursorHooks(script: string | null) {
     beforeSubmitPrompt: [
       { command: observe(script, "cursor", "beforeSubmitPrompt") },
     ],
-    // The review line (ADR-024). Cursor has no runner, so no reply hook.
-    sessionStart: [{ command: observe(script, "cursor", "sessionStart") }],
   }
 }
 
@@ -86,7 +81,6 @@ function buildAntigravityHooksOperation({
         ...groups,
         "ctxpipe-memory": {
           PreInvocation: hook("PreInvocation"),
-          SessionStart: hook("SessionStart"),
         },
       }
     },
@@ -119,13 +113,6 @@ function vscodeHooks(script: string | null) {
         {
           type: "command",
           command: observe(script, "vscode", "UserPromptSubmit"),
-        },
-      ],
-      // The review line (ADR-024). GitHub Copilot has no runner, so no reply hook.
-      SessionStart: [
-        {
-          type: "command",
-          command: observe(script, "vscode", "SessionStart"),
         },
       ],
     },
@@ -322,7 +309,7 @@ function memorySectionRanges(lines: string[]): Array<[number, number]> {
  * apart from the section, or a doubled blank line where a section was. Null
  * when the text has no memory section.
  */
-export function replaceMemorySection(
+function replaceMemorySection(
   text: string,
   replacement: string,
 ): string | null {
@@ -333,11 +320,11 @@ export function replaceMemorySection(
 }
 
 /** The events of our Codex hooks. */
-const CODEX_HOOK_EVENTS = ["UserPromptSubmit", "Stop", "SessionStart"] as const
+const CODEX_HOOK_EVENTS = ["UserPromptSubmit", "Stop"] as const
 
 /** Our Codex hook entry of one event. Init finds it again by its `command` line. */
 function codexHookEntry(
-  event: (typeof CODEX_HOOK_EVENTS)[number],
+  event: (typeof CODEX_HOOK_EVENTS)[number] | "SessionStart",
   script: string | null,
 ): string[] {
   return [
@@ -348,10 +335,7 @@ function codexHookEntry(
   ]
 }
 
-/**
- * Our Codex hook entries: the prompt hook, the reply hook and the
- * session-start hook (ADR-024).
- */
+/** Our Codex hook entries: the prompt hook and the reply hook (ADR-024). */
 function codexHooksToml(script: string | null): string[] {
   return CODEX_HOOK_EVENTS.flatMap((event) => codexHookEntry(event, script))
 }
@@ -441,8 +425,7 @@ function stripRetiredHooks(
 /**
  * The `hooks` of a host's settings with our hooks in them. With another
  * capture hook, init adds none of ours, and it also strips our hooks of the
- * `foreignRetired` events: a session-start hook of ours would then count the
- * candidates of capture that the other hook does.
+ * `retired.foreign` events.
  */
 function mergeHooks(
   existing: Record<string, unknown>,
@@ -479,8 +462,8 @@ function mergeCursorHooks(
       existing,
       cursorHooks(script),
       {
-        always: ["afterFileEdit", "postToolUse", "stop"],
-        foreign: ["sessionStart"],
+        always: ["afterFileEdit", "postToolUse", "stop", "sessionStart"],
+        foreign: [],
       },
       script,
     ),
@@ -497,12 +480,8 @@ function mergeClaudeHooks(
     ...existing,
     hooks: mergeHooks(
       existing,
-      hookGroups(script, "claude", [
-        "UserPromptSubmit",
-        "Stop",
-        "SessionStart",
-      ]),
-      { always: ["PostToolUse"], foreign: ["Stop", "SessionStart"] },
+      hookGroups(script, "claude", ["UserPromptSubmit", "Stop"]),
+      { always: ["PostToolUse", "SessionStart"], foreign: ["Stop"] },
       script,
     ),
   }
@@ -528,11 +507,8 @@ function buildGeminiHooksOperation({
         ...existing,
         hooks: mergeHooks(
           existing,
-          hookGroups(context.captureScript, "gemini", [
-            "BeforeAgent",
-            "SessionStart",
-          ]),
-          { always: [], foreign: ["SessionStart"] },
+          hookGroups(context.captureScript, "gemini", ["BeforeAgent"]),
+          { always: ["SessionStart"], foreign: [] },
           context.captureScript,
         ),
       }
@@ -561,6 +537,44 @@ function upsertCopilotInstructionsMd(
   // Idempotent: generated header is `---\napplyTo: ...` (no blank line after ---).
   if (/^---\r?\napplyTo:/m.test(body) || /^applyTo:/m.test(body)) return body
   return `---\napplyTo: "**"\ndescription: "ctxpipe local Markdown memory capture"\n---\n\n${body}`
+}
+
+/**
+ * Removes our `SessionStart` hook of an older init from the lines of a Codex
+ * config (ADR-024, CTX-2224): its `[[hooks.SessionStart.hooks]]` table, and
+ * the `[[hooks.SessionStart]]` group above it when no other hook stays in
+ * that group.
+ */
+function removeCodexSessionStart(lines: string[], script: string | null) {
+  const table = (line: string | undefined) =>
+    /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line ?? "")?.[1]
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (table(lines[i]) !== "hooks.SessionStart.hooks") continue
+    let end = i + 1
+    while (end < lines.length && table(lines[end]) === undefined) end++
+    const body = lines.slice(i + 1, end)
+    if (
+      !body.some(
+        (line) =>
+          /^\s*command\s*=/.test(line) && commandIsCtxpipeCapture(line, script),
+      )
+    )
+      continue
+    let start = i
+    let group = i - 1
+    while (group >= 0 && table(lines[group]) === undefined) group--
+    // The group goes too when it holds no other hook: no hook table before
+    // ours (the nearest table is the group) and none after it.
+    if (
+      table(lines[group]) === "hooks.SessionStart" &&
+      table(lines[end]) !== "hooks.SessionStart.hooks"
+    )
+      start = group
+    // A blank line or a comment after the last key stays with the next table.
+    while (end > i + 1 && /^\s*(#.*)?$/.test(lines[end - 1] ?? "")) end--
+    lines.splice(start, end - start)
+    i = start
+  }
 }
 
 function upsertCodexConfigToml(
@@ -608,6 +622,7 @@ function upsertCodexConfigToml(
     if (ours >= 0) lines[ours] = entry.at(-1) ?? ""
     else missing.push(...entry)
   }
+  removeCodexSessionStart(lines, script)
   const prev = lines.join("\n")
   if (missing.length === 0) return prev
   if (!prev.trim()) return `${missing.join("\n")}\n`
@@ -862,34 +877,40 @@ export function buildMemoryHookOperations({
         })
         continue
       }
-      // The prompt hook, and the review line when a task starts or resumes.
-      // Cline has no runner, so no reply hook (ADR-024).
-      const hooks = {
-        UserPromptSubmit: "UserPromptSubmit",
-        TaskStart: "SessionStart",
-        TaskResume: "SessionStart",
-      }
-      for (const [name, event] of Object.entries(hooks)) {
-        const path = join(root, s === "repo" ? "hooks" : "Hooks", name)
-        const command = observe(ctx.captureScript, "cline", event)
-        const own = existsSync(path) ? readFileSync(path, "utf8") : undefined
-        if (own !== undefined && !isOurClineHook(own)) {
-          // A hook of the person with the same name stays as it is. One that
-          // already runs capture needs no step.
-          if (!own.includes("memory capture"))
-            ops.push({
-              type: "manual",
-              description: `keep your Cline hook ${relativePath(path, ctx.cwd)}`,
-              detail: `Cline: ${relativePath(path, ctx.cwd)} is your own hook, so init did not change it. For memory capture, add this command to it: ${command}`,
-            })
-          continue
-        }
+      // Only the prompt hook: Cline has no runner, so no reply hook
+      // (ADR-024). The task-start hooks of an older init go (CTX-2224).
+      const hookPath = (name: string) =>
+        join(root, s === "repo" ? "hooks" : "Hooks", name)
+      const hookText = (path: string) =>
+        existsSync(path) ? readFileSync(path, "utf8") : undefined
+      const path = hookPath("UserPromptSubmit")
+      const own = hookText(path)
+      if (own !== undefined && !isOurClineHook(own)) {
+        // A hook of the person with the same name stays as it is. One that
+        // already runs capture needs no step.
+        if (!own.includes("memory capture"))
+          ops.push({
+            type: "manual",
+            description: `keep your Cline hook ${relativePath(path, ctx.cwd)}`,
+            detail: `Cline: ${relativePath(path, ctx.cwd)} is your own hook, so init did not change it. For memory capture, add this command to it: ${observe(ctx.captureScript, "cline", "UserPromptSubmit")}`,
+          })
+      } else {
         ops.push({
           type: "write-text",
           path,
           executable: true,
-          description: `install the Cline ${name} capture hook at ${relativePath(path, ctx.cwd)}`,
-          content: () => clineHook(ctx.captureScript, event),
+          description: `install the Cline UserPromptSubmit capture hook at ${relativePath(path, ctx.cwd)}`,
+          content: () => clineHook(ctx.captureScript, "UserPromptSubmit"),
+        })
+      }
+      for (const name of ["TaskStart", "TaskResume"]) {
+        const retired = hookPath(name)
+        const text = hookText(retired)
+        if (text === undefined || !isOurClineHook(text)) continue
+        ops.push({
+          type: "remove-path",
+          path: retired,
+          description: `remove the retired Cline ${name} hook at ${relativePath(retired, ctx.cwd)}`,
         })
       }
       ops.push(
@@ -935,6 +956,13 @@ export function buildMemoryHookOperations({
             path: resolve(ctx.cwd, ".cursor", "hooks.json"),
             context: ctx,
           }),
+          // Cursor reads the pointer in AGENTS.md (ADR-024, CTX-2224).
+          buildInstructionFileOperation({
+            path: resolve(ctx.cwd, "AGENTS.md"),
+            context: ctx,
+            label: "Cursor",
+            scope: "repo",
+          }),
         )
       } else if (s === "user") {
         ops.push(
@@ -960,19 +988,25 @@ export function buildMemoryHookOperations({
           path: join(claudeRoot, "settings.json"),
           context: ctx,
         }),
-        // Claude Code loads .claude/rules every session, whether it reads
-        // CLAUDE.md or falls back to AGENTS.md; never create CLAUDE.md, which
-        // would switch that fallback off. The user rule imports the one copy
-        // of the user instructions: Claude Code loads the import of a user
-        // memory file at launch, with no tool call and no approval dialog
+        // In a repository, the pointer goes only to AGENTS.md, which Claude
+        // Code reads with no CLAUDE.md (ADR-024, CTX-2224); never create
+        // CLAUDE.md, which would switch that off. The user rule imports the
+        // one copy of the user instructions: Claude Code loads the import of a
+        // user memory file at launch, with no tool call and no approval dialog
         // (https://code.claude.com/docs/en/memory).
-        {
-          type: "write-text",
-          path: rulePath,
-          description: `install Claude Code memory rule at ${relativePath(rulePath, ctx.cwd)}`,
-          content: () =>
-            s === "repo" ? MEMORY_RULE_POINTER : `@${memoryRulePath("user")}\n`,
-        },
+        s === "repo"
+          ? buildInstructionFileOperation({
+              path: resolve(ctx.cwd, "AGENTS.md"),
+              context: ctx,
+              label: "Claude Code",
+              scope: "repo",
+            })
+          : {
+              type: "write-text",
+              path: rulePath,
+              description: `install Claude Code memory rule at ${relativePath(rulePath, ctx.cwd)}`,
+              content: () => `@${memoryRulePath("user")}\n`,
+            },
         ...(s === "repo"
           ? buildHostSkillOperations(join(claudeRoot, "skills"), ctx)
           : buildMemorySkillOperations(join(claudeRoot, "skills"), ctx)),

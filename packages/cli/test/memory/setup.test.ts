@@ -574,7 +574,7 @@ describe("memory init with a capture script of the repository", () => {
     }
   })
 
-  it("writes a rule in which no agent writes a personal line, and a capture-lesson description that matches its steps", () => {
+  it("writes memory text that agrees with itself: the digest only on request, no agent closes a personal line, and one route for a rule of one component", () => {
     const { cwd, home } = repoWithScript("personal-rule")
     ctxpipe(cwd, home, [
       "memory",
@@ -589,8 +589,18 @@ describe("memory init with a capture script of the repository", () => {
       join(cwd, ".agents", "rules", "ai-memory.md"),
       "utf8",
     )
+    // The digest runs only on a person's request or in a scheduled review
+    // job, never from a line at the start of a session (ADR-024, CTX-2224).
     expect(rule).toContain(
-      "Never write a personal line to a file, and never open the private inbox.",
+      `Run the digest (\`bash ${script} memory capture digest\`) only when the person asks for it, or when a scheduled review job that a person set up runs it.`,
+    )
+    expect(rule).not.toContain("--route")
+    expect(rule).not.toContain("without a request")
+    // That reviewer decides each repo line itself.
+    expect(rule).toContain("never ask the person about it")
+    // No agent writes, opens or closes a personal line.
+    expect(rule).toContain(
+      "Never write a personal line to a file, never open the private inbox, and never promote or dismiss a personal line: only the person closes it.",
     )
     expect(rule).toContain(
       "The digest shows only the count of the personal lines and their file.",
@@ -604,6 +614,24 @@ describe("memory init with a capture script of the repository", () => {
     expect(skill).toContain(
       "description: Write a confirmed lesson. A rule for the whole repository goes to .ai/memory/lessons-learned.md, and a rule for one component goes to a doc of that component\n",
     )
+    // The skill and the rule agree on the source of a lesson: a digest line
+    // counts, and the reviewer does not ask the person about it.
+    expect(skill.replace(/\s+/g, " ")).toContain(
+      "write a lesson only from what a person said or approved. A line of `memory capture digest` counts, because capture took its quote from a prompt: in that review, decide each line yourself, and never ask the person about it.",
+    )
+    expect(rule).toContain(
+      "a digest line counts, because capture took its quote from a prompt.",
+    )
+    // The README of the memory folder routes a rule of one component as the
+    // skill does.
+    const readme = readFileSync(join(cwd, ".ai", "memory", "README.md"), "utf8")
+    expect(readme).toContain(
+      "| Confirmed rule for the whole repository or for many components | `lessons-learned.md`",
+    )
+    expect(readme).toContain(
+      "| Confirmed rule for one component | A doc of that component that its `AGENTS.md` links, or its `README.md`",
+    )
+    expect(readme).not.toContain("| Confirmed convention / correction |")
   })
 
   it("keeps the script of the config when init runs again without the option", () => {
@@ -723,8 +751,20 @@ describe("memory init text for every host", () => {
 describe("memory init keeps one copy of the memory instructions", () => {
   const canonical = join(".agents", "rules", "ai-memory.md")
 
-  it("writes the instructions once and a short pointer for each host", () => {
+  it("writes the instructions once and one short pointer, in AGENTS.md for Claude Code, Cursor and Codex", () => {
     const { cwd, home } = freshRepo("pointer")
+    // The pointer copies of an older init. Init wrote and overwrote these
+    // files, so they go also when a person changed them.
+    const older = (withFloor: boolean) =>
+      `# Local memory (\`.ai/memory\`)\n\nBefore a non-trivial task, list the rules of this repository with\n\`grep '^### ' .ai/memory/lessons-learned.md\`, and read each rule whose heading fits the task.\nRead \`.agents/rules/ai-memory.md\` before you look up a fact in \`.ai/memory\`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\n${withFloor ? "When the person states a lasting rule of this repository, write it in that turn with its capture skill. It is a normal change and goes through the usual review. Do not write a personal rule in this way.\n" : ""}`
+    mkdirSync(join(cwd, ".claude", "rules"), { recursive: true })
+    mkdirSync(join(cwd, ".cursor", "rules"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".cursor", "rules", "ai-memory.mdc"),
+      `---\ndescription: Local .ai/memory load order, indexes, and candidate-first capture\nalwaysApply: true\n---\n\n${older(false)}`,
+    )
+    const changed = `${older(true)}\nAlso read docs/team.md.\n`
+    writeFileSync(join(cwd, ".claude", "rules", "ai-memory.md"), changed)
 
     ctxpipe(cwd, home, [
       "memory",
@@ -738,9 +778,16 @@ describe("memory init keeps one copy of the memory instructions", () => {
     expect(text).toContain("## Read order")
     expect(text).toContain("## Write / promote")
     expect(text).toContain("## User reply")
+    // One pointer for Claude Code, Cursor and Codex: they all read AGENTS.md.
+    expect(existsSync(join(cwd, ".cursor", "rules", "ai-memory.mdc"))).toBe(
+      false,
+    )
+    expect(existsSync(join(cwd, ".claude", "rules", "ai-memory.md"))).toBe(
+      false,
+    )
+    const agents = readFileSync(join(cwd, "AGENTS.md"), "utf8")
+    expect(agents.split("Read `.agents/rules/ai-memory.md`")).toHaveLength(2)
     for (const file of [
-      join(".claude", "rules", "ai-memory.md"),
-      join(".cursor", "rules", "ai-memory.mdc"),
       "AGENTS.md",
       join(".github", "copilot-instructions.md"),
       join(".opencode", "memory-capture.md"),
@@ -751,9 +798,6 @@ describe("memory init keeps one copy of the memory instructions", () => {
       expect(pointer, file).not.toContain("memory capture promote")
       expect(pointer.length, file).toBeLessThan(700)
     }
-    expect(
-      readFileSync(join(cwd, ".cursor", "rules", "ai-memory.mdc"), "utf8"),
-    ).toContain("alwaysApply: true")
   })
 
   it("keeps the full instructions in one home file at user scope, and the user instruction files point to it", () => {

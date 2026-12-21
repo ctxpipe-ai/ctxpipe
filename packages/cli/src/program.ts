@@ -518,16 +518,8 @@ MCP auth:
     .description(
       "Print each open memory candidate as one ready line for an agent's review (does not write durable Markdown).",
     )
-    .option(
-      "--host <host>",
-      "With --route: only the candidates of this host (claude or codex), as the review line of a session names them",
-    )
-    .option(
-      "--route <route>",
-      "With --host: only the candidates of this provider route",
-    )
-    .action(async (opts: { host?: string; route?: string }) => {
-      await runMemoryCaptureDigest(opts)
+    .action(async () => {
+      await runMemoryCaptureDigest()
     })
 
   capture

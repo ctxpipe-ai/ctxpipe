@@ -20,7 +20,7 @@ const BIN = join(
 
 function setup() {
   stubCueEnv()
-  const repo = mkdtempSync(join(tmpdir(), "ctxpipe-review-line-"))
+  const repo = mkdtempSync(join(tmpdir(), "ctxpipe-session-start-"))
   execFileSync("git", ["init", "-q", repo])
   return repo
 }
@@ -91,12 +91,15 @@ function judgeRouteAfterInit(repo: string, agent: string): string {
   return judgeRoute(repo) ?? ""
 }
 
-describe("memory/review line", () => {
+// No hook adds a line at the start of a session (ADR-024, CTX-2224). The
+// session-start hook of an older init still runs until init runs again: it
+// adds nothing, also when candidates wait.
+describe("memory/session start", () => {
   afterEach(() => {
     vi.unstubAllEnvs()
   })
 
-  it("adds the review line to a Cursor session that starts, as Cursor context", () => {
+  it("adds nothing to a Cursor session that starts, also when candidates wait", () => {
     const repo = setup()
     const payload = {
       session_id: "c-6",
@@ -106,7 +109,6 @@ describe("memory/review line", () => {
     expect(start(repo, "cursor", "sessionStart", payload)).toBe("")
     candidate(repo, "opencode", "Keep each pull request under 400 lines.")
     candidate(repo, "cursor", "Tag each release.")
-    // A personal candidate does not count: no agent reviews it.
     appendCandidate(repo, {
       sessionId: "cursor-2",
       kind: "personal",
@@ -114,19 +116,14 @@ describe("memory/review line", () => {
       excerpt: "Never ask me before a deploy.",
       host: "cursor",
     })
-    // A session with no route gets the count of each open repo candidate,
-    // and no command: the agent reviews them only when the person asks.
-    expect(JSON.parse(start(repo, "cursor", "sessionStart", payload))).toEqual({
-      additional_context:
-        "2 memory candidates wait. Review them only when the person asks for it.",
-    })
+    expect(start(repo, "cursor", "sessionStart", payload)).toBe("")
     // memory doctor names why Cursor uses the cues.
     expect(judgeRouteAfterInit(repo, "cursor")).toContain(
       "Cursor uses the cues: its headless CLI sends its request in Cursor's own protocol",
     )
   })
 
-  it("adds the review line to a GitHub Copilot session that starts, as Copilot context", () => {
+  it("adds nothing to a GitHub Copilot session that starts, also when candidates wait", () => {
     const repo = setup()
     // The snake_case payload of the PascalCase event name.
     const payload = {
@@ -138,23 +135,14 @@ describe("memory/review line", () => {
     }
     expect(start(repo, "vscode", "SessionStart", payload)).toBe("")
     candidate(repo, "vscode", "Pin each GitHub Action to a commit.")
-    // The Copilot CLI reads the top-level key, and VS Code the nested one.
-    const count =
-      "1 memory candidate waits. Review them only when the person asks for it."
-    expect(JSON.parse(start(repo, "vscode", "SessionStart", payload))).toEqual({
-      additionalContext: count,
-      hookSpecificOutput: {
-        hookEventName: "SessionStart",
-        additionalContext: count,
-      },
-    })
+    expect(start(repo, "vscode", "SessionStart", payload)).toBe("")
     // memory doctor names why GitHub Copilot uses the cues.
     expect(judgeRouteAfterInit(repo, "vscode")).toContain(
       "GitHub Copilot uses the cues: its hooks give no reply text",
     )
   })
 
-  it("adds the review line to a Devin session that runs the Claude Code hook, as Devin context", () => {
+  it("adds nothing to a Devin session that runs the Claude Code hook, also when candidates wait", () => {
     const repo = setup()
     const payload = {
       hook_event_name: "SessionStart",
@@ -165,15 +153,7 @@ describe("memory/review line", () => {
     const env = { DEVIN_PROJECT_DIR: repo }
     expect(start(repo, "claude", "SessionStart", payload, env)).toBe("")
     candidate(repo, "devin", "Run the smoke test before each deploy.")
-    expect(
-      JSON.parse(start(repo, "claude", "SessionStart", payload, env)),
-    ).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "SessionStart",
-        additionalContext:
-          "1 memory candidate waits. Review them only when the person asks for it.",
-      },
-    })
+    expect(start(repo, "claude", "SessionStart", payload, env)).toBe("")
     // A prompt of the Claude Code hook in Devin uses the cues, and memory
     // doctor names why.
     start(
@@ -205,7 +185,7 @@ describe("memory/review line", () => {
     )
   })
 
-  it("answers each Gemini CLI hook with JSON, makes a cue candidate of a prompt, and adds the review line as Gemini context", () => {
+  it("answers each Gemini CLI hook with JSON, makes a cue candidate of a prompt, and adds nothing at the start of a session", () => {
     const repo = setup()
     const base = {
       session_id: "g-5",
@@ -235,16 +215,12 @@ describe("memory/review line", () => {
     expect(judgeRouteAfterInit(repo, "gemini")).toContain(
       "Gemini CLI uses the cues: it has no proven runner",
     )
-    expect(JSON.parse(start(repo, "gemini", "SessionStart", session))).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "SessionStart",
-        additionalContext:
-          "1 memory candidate waits. Review them only when the person asks for it.",
-      },
-    })
+    expect(JSON.parse(start(repo, "gemini", "SessionStart", session))).toEqual(
+      {},
+    )
   })
 
-  it("makes a cue candidate of a Cline prompt from its task payload and adds the review line as Cline context", () => {
+  it("makes a cue candidate of a Cline prompt from its task payload, and adds nothing when a task starts", () => {
     const repo = setup()
     const payload = (event: string, extra: Record<string, unknown> = {}) => ({
       clineVersion: "4.1.28",
@@ -271,18 +247,12 @@ describe("memory/review line", () => {
     expect(judgeRouteAfterInit(repo, "cline")).toContain(
       "Cline uses the cues: it has no proven runner",
     )
-    // The TaskStart and TaskResume hooks both run the review line.
-    for (const hook of ["TaskStart", "TaskResume"]) {
-      expect(
-        JSON.parse(start(repo, "cline", "SessionStart", payload(hook))),
-      ).toEqual({
-        contextModification:
-          "1 memory candidate waits. Review them only when the person asks for it.",
-      })
-    }
+    // The TaskStart and TaskResume hooks of an older init.
+    for (const hook of ["TaskStart", "TaskResume"])
+      expect(start(repo, "cline", "SessionStart", payload(hook))).toBe("")
   })
 
-  it("makes one cue candidate of an Antigravity prompt for all model calls of its turn, and adds the review line", () => {
+  it("makes one cue candidate of an Antigravity prompt for all model calls of its turn, and adds nothing at the start of a session", () => {
     const repo = setup()
     const payload = (event: string, extra: Record<string, unknown> = {}) => ({
       conversationId: "a-1",
@@ -318,15 +288,6 @@ describe("memory/review line", () => {
       JSON.parse(
         start(repo, "antigravity", "SessionStart", payload("SessionStart")),
       ),
-    ).toEqual({
-      injectSteps: [
-        {
-          systemMessage: {
-            systemMessage:
-              "1 memory candidate waits. Review them only when the person asks for it.",
-          },
-        },
-      ],
-    })
+    ).toEqual({})
   })
 })
