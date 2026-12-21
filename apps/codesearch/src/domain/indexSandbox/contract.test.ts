@@ -397,6 +397,37 @@ describe("the run report", () => {
     ).toBe(true)
   })
 
+  // Only the broker knows that no instance could launch: a run that claims
+  // it gives no skip and no issue.
+  it.each([
+    ["the skip reason", { skipReason: "no_capacity" }],
+    ["the skip count", { skips: { no_capacity: 1 } }],
+    ["the gap", { issue: { kind: "missing", gap: "no_capacity" } }],
+    [
+      "a gap of an incomplete index",
+      {
+        issue: {
+          kind: "incomplete",
+          missing: 1,
+          total: 2,
+          timedOut: 0,
+          gaps: ["no_capacity"],
+        },
+      },
+    ],
+  ])("refuses no_capacity as %s", (_label, fields) => {
+    const entry = {
+      indexer: "go",
+      outcome: "skipped",
+      skipReason: "build_failed",
+      durationMs: 1_000,
+      ...fields,
+    }
+    expect(
+      indexRunReportSchema.safeParse(report({ indexers: [entry] })).success,
+    ).toBe(false)
+  })
+
   it("accepts the skip reason timeout", () => {
     const entry = {
       indexer: "typescript",
