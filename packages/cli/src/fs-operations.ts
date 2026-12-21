@@ -144,7 +144,8 @@ export function linkOnPath(root: string, path: string): boolean {
  * working folder while `fn` runs. The process holds that folder, so a folder
  * name that another process swaps for a link later cannot move the step. The
  * folder must be the folder of that name in `root`, with no link on the way.
- * Null when the folder does not exist and `create` is false.
+ * Null when the folder does not exist and `create` is false, or when the
+ * platform cannot hold the folder.
  */
 function inFolderOf<T>(
   root: string,
@@ -153,6 +154,10 @@ function inFolderOf<T>(
   fn: (name: string) => T,
 ): T | null {
   const folder = dirname(path)
+  // On Windows, Node resolves a relative name against the path of the working
+  // folder, so a junction can still move a step in a folder below the root:
+  // there the step changes nothing.
+  if (process.platform === "win32" && folder !== root) return null
   if (linkOnPath(root, folder))
     throw new Error(
       `${path} is in a linked folder, so init did not change it. Run init again.`,
@@ -188,6 +193,9 @@ function readStepFile(op: {
 }): string | null | undefined {
   const root = op.noLinkIn
   if (!root) return existsSync(op.path) ? readFileSync(op.path, "utf8") : null
+  // A folder that the platform cannot hold: the step leaves the file.
+  if (process.platform === "win32" && dirname(op.path) !== root)
+    return undefined
   return inFolderOf(root, op.path, false, (name) => {
     let fd: number
     try {
@@ -218,7 +226,7 @@ function writeInFolder(
   content: string,
   executable: boolean,
 ): void {
-  inFolderOf(root, path, true, (name) => {
+  const done = inFolderOf(root, path, true, (name) => {
     const temp = `${name}.${randomUUID()}.tmp`
     let mode = executable ? 0o755 : 0o666
     try {
@@ -234,7 +242,12 @@ function writeInFolder(
       rmSync(temp, { force: true })
       throw error
     }
+    return true
   })
+  if (!done)
+    throw new Error(
+      `${path} is in a folder that init cannot hold on this platform, so init did not change it.`,
+    )
 }
 
 /** A removal of a plain file in its held folder. False when nothing goes. */

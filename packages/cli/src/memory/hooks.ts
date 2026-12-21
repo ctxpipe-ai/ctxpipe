@@ -723,7 +723,9 @@ function buildCodexHooksOperation({
     type: "write-text",
     path,
     description: `install Codex memory capture hooks at ${relativePath(path, context.cwd)}`,
-    ...(repo ? { noLinkIn: context.cwd } : {}),
+    // On Windows, Node cannot hold the folder of the file (fs-operations), so
+    // the hooks there go in with a plain write after the check above.
+    ...(repo && process.platform !== "win32" ? { noLinkIn: context.cwd } : {}),
     content(existing) {
       return upsertCodexConfigToml(existing, context.captureScript)
     },

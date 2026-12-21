@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
@@ -236,7 +236,7 @@ function seedText(
     // An older seed is replaced only in a plain file of the repository: a
     // link can lead to the file of another checkout. The step checks again
     // as it writes.
-    ...(olderSeeds.length > 0 ? { noLinkIn: cwd } : {}),
+    ...(olderSeeds.length > 0 && existsSync(path) ? { noLinkIn: cwd } : {}),
     content: (existing) =>
       existing == null ||
       (olderSeeds.includes(existing) && !linkOnPath(cwd, path))

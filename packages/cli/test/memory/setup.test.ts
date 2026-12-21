@@ -1305,3 +1305,33 @@ describe("a cleanup step of memory init follows no folder link that appears afte
       expect(readFileSync(path, "utf8"), path).toBe(text)
   })
 })
+
+describe("a cleanup step of memory init on Windows", () => {
+  it("changes no file below the root, where Node cannot hold the folder", () => {
+    const { cwd, home } = freshRepo("windows-cleanup")
+    const section =
+      "## Local memory (ctxpipe)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\n"
+    const copilot = join(cwd, ".github", "copilot-instructions.md")
+    mkdirSync(dirname(copilot), { recursive: true })
+    writeFileSync(copilot, `# Team\n\n${section}`)
+    const ops = buildMemoryHookOperations({
+      clients: ["vscode"],
+      scope: "repo",
+      context: createOperationContext({ cwd, homeDir: home }),
+    })
+    // The CLI runs on one platform; the test sets the platform of the process
+    // for the apply steps only.
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")
+    Object.defineProperty(process, "platform", { value: "win32" })
+    try {
+      for (const op of ops) applyOperation(op)
+    } finally {
+      if (platform) Object.defineProperty(process, "platform", platform)
+    }
+    expect(readFileSync(copilot, "utf8")).toBe(`# Team\n\n${section}`)
+    // The pointer in AGENTS.md, in the root, goes in.
+    expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
+      "Read `.agents/rules/ai-memory.md`",
+    )
+  })
+})
