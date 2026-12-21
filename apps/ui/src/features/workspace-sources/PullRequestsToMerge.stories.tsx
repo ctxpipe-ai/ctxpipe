@@ -156,7 +156,7 @@ export const SourceCheckFailed = meta.story({
   decorators: [
     function WithOldList(Story) {
       const previous = useQuery(workspaceSourcesOptions("acme", "docs"))
-      return previous.data ? <Story /> : null
+      return previous.data ? <Story /> : <></>
     },
   ],
   args: {
