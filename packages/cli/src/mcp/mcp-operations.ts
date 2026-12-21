@@ -287,16 +287,6 @@ export function buildMemoryArtifactOperations({
       content: () =>
         withCaptureRunner(AI_MEMORY_RULE_BODY, context.captureScript),
     },
-    // The pointer goes only to AGENTS.md (ADR-024, CTX-2224). An older init
-    // wrote and overwrote these host rule copies, so they are its own files.
-    ...[
-      resolve(context.cwd, ".cursor", "rules", "ai-memory.mdc"),
-      resolve(context.cwd, ".claude", "rules", "ai-memory.md"),
-    ].map((path): Operation => ({
-      type: "remove-path",
-      path,
-      description: `remove the older memory rule at ${relativePath(path, context.cwd)}`,
-    })),
     ...buildMemorySkillOperations(sharedSkillsRoot(context), context),
     ...buildHostSkillOperations(
       resolve(context.cwd, ".cursor", "skills"),

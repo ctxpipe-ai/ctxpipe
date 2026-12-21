@@ -161,7 +161,7 @@ describe("memory init (end-to-end)", () => {
     expect(settings.hooks.BeforeAgent?.[0]?.hooks?.[0]?.command).toMatch(
       /memory capture observe --host gemini --event BeforeAgent$/,
     )
-    // No session-start hook (CTX-2224), and no reply hook
+    // No session-start hook (CTX-2224).
     expect(settings.hooks.SessionStart).toBeUndefined()
     // No reply hook: Gemini CLI has no runner (ADR-024).
     expect(settings.hooks.AfterAgent).toBeUndefined()
@@ -410,23 +410,15 @@ describe("memory init (end-to-end)", () => {
       "## Local memory (ctxpipe)",
     )
 
-    expect(existsSync(join(cwd, ".opencode", "memory-capture.md"))).toBe(true)
-    const opencode = JSON.parse(
-      readFileSync(join(cwd, "opencode.json"), "utf8"),
-    ) as { instructions?: string[] }
-    expect(opencode.instructions).toContain(".opencode/memory-capture.md")
-
-    expect(existsSync(join(cwd, ".github", "copilot-instructions.md"))).toBe(
-      true,
-    )
-    const vscodeModular = join(
-      cwd,
-      ".github",
-      "instructions",
-      "ctxpipe-memory.instructions.md",
-    )
-    expect(existsSync(vscodeModular)).toBe(true)
-    expect(readFileSync(vscodeModular, "utf8")).toMatch(/applyTo:\s*"\*\*"/)
+    // OpenCode and GitHub Copilot read the one pointer in AGENTS.md
+    // (CTX-2224).
+    for (const file of [
+      [".opencode", "memory-capture.md"],
+      ["opencode.json"],
+      [".github", "copilot-instructions.md"],
+      [".github", "instructions", "ctxpipe-memory.instructions.md"],
+    ])
+      expect(existsSync(join(cwd, ...file)), file.join("/")).toBe(false)
 
     const vscodeHooks = JSON.parse(
       readFileSync(
@@ -1211,11 +1203,7 @@ if (args[0] === "mcp" && args[1] === "remove") {
   })
 
   it.each([
-    [
-      ".claude/rules",
-      "outside",
-      "a directory of hook files out of the repository",
-    ],
+    [".claude", "outside", "a directory of hook files out of the repository"],
     [
       ".ai/memory/patterns.md",
       "outside",
@@ -1256,7 +1244,7 @@ if (args[0] === "mcp" && args[1] === "remove") {
       expect(result.status).toBe(0)
       expect(result.stdout).toBe("")
       expect(result.stderr.trim().split("\n")).toEqual([
-        `ctxpipe: \`memory mcp\` was removed in 0.3.0. The repair of the memory setup failed (${rel === ".claude/rules" ? ".claude/rules/ai-memory.md" : rel} goes through a symlink). Run \`npx ctxpipe memory init\`.`,
+        `ctxpipe: \`memory mcp\` was removed in 0.3.0. The repair of the memory setup failed (${rel === ".claude" ? ".claude/settings.json" : rel} goes through a symlink). Run \`npx ctxpipe memory init\`.`,
       ])
       expect(snapshot(cwd, home, outside)).toEqual(before)
     },

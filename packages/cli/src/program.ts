@@ -482,7 +482,7 @@ MCP auth:
   const capture = memory
     .command("capture")
     .description(
-      "Candidate capture pipeline invoked by host hooks (observe/judge/digest).",
+      "Candidate capture: the host hooks run observe and judge; a person or a scheduled review job runs digest.",
     )
 
   capture

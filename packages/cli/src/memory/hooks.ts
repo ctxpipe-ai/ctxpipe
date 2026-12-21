@@ -1,8 +1,15 @@
-import { existsSync, readFileSync, statSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { createHash } from "node:crypto"
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
-import { operationChanges } from "../fs-operations.js"
+import { operationChanges, readJsonObject } from "../fs-operations.js"
 import { isObject } from "../mcp/json.js"
 import type {
   Operation,
@@ -64,9 +71,6 @@ function buildAntigravityHooksOperation({
   context: OperationContext
 }): WriteJsonOperation {
   const script = context.captureScript
-  const hook = (event: string) => [
-    { type: "command", command: observe(script, "antigravity", event) },
-  ]
   return {
     type: "write-json",
     path,
@@ -80,7 +84,12 @@ function buildAntigravityHooksOperation({
       return {
         ...groups,
         "ctxpipe-memory": {
-          PreInvocation: hook("PreInvocation"),
+          PreInvocation: [
+            {
+              type: "command",
+              command: observe(script, "antigravity", "PreInvocation"),
+            },
+          ],
         },
       }
     },
@@ -88,13 +97,14 @@ function buildAntigravityHooksOperation({
 }
 
 /**
- * A Cline hook: a program named after its event, in `.clinerules/hooks/`
- * (or `~/Documents/Cline/Hooks/`). It gets the payload on stdin.
+ * The Cline prompt hook: a program named after its event, in
+ * `.clinerules/hooks/` (or `~/Documents/Cline/Hooks/`). It gets the payload
+ * on stdin.
  */
-function clineHook(script: string | null, event: string): string {
+function clineHook(script: string | null): string {
   return `#!/bin/sh
 # ctxpipe memory capture: \`memory init\` writes this Cline hook.
-exec ${observe(script, "cline", event)}
+exec ${observe(script, "cline", "UserPromptSubmit")}
 `
 }
 
@@ -324,7 +334,7 @@ const CODEX_HOOK_EVENTS = ["UserPromptSubmit", "Stop"] as const
 
 /** Our Codex hook entry of one event. Init finds it again by its `command` line. */
 function codexHookEntry(
-  event: (typeof CODEX_HOOK_EVENTS)[number] | "SessionStart",
+  event: (typeof CODEX_HOOK_EVENTS)[number],
   script: string | null,
 ): string[] {
   return [
@@ -539,6 +549,11 @@ function upsertCopilotInstructionsMd(
   return `---\napplyTo: "**"\ndescription: "ctxpipe local Markdown memory capture"\n---\n\n${body}`
 }
 
+/** The name of the TOML table that a header line opens, or undefined. */
+function tomlTable(line: string | undefined): string | undefined {
+  return /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line ?? "")?.[1]
+}
+
 /**
  * Removes our `SessionStart` hook of an older init from the lines of a Codex
  * config (ADR-024, CTX-2224): its `[[hooks.SessionStart.hooks]]` table, and
@@ -546,12 +561,10 @@ function upsertCopilotInstructionsMd(
  * that group.
  */
 function removeCodexSessionStart(lines: string[], script: string | null) {
-  const table = (line: string | undefined) =>
-    /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line ?? "")?.[1]
   for (let i = lines.length - 1; i >= 0; i--) {
-    if (table(lines[i]) !== "hooks.SessionStart.hooks") continue
+    if (tomlTable(lines[i]) !== "hooks.SessionStart.hooks") continue
     let end = i + 1
-    while (end < lines.length && table(lines[end]) === undefined) end++
+    while (end < lines.length && tomlTable(lines[end]) === undefined) end++
     const body = lines.slice(i + 1, end)
     if (
       !body.some(
@@ -562,12 +575,12 @@ function removeCodexSessionStart(lines: string[], script: string | null) {
       continue
     let start = i
     let group = i - 1
-    while (group >= 0 && table(lines[group]) === undefined) group--
+    while (group >= 0 && tomlTable(lines[group]) === undefined) group--
     // The group goes too when it holds no other hook: no hook table before
     // ours (the nearest table is the group) and none after it.
     if (
-      table(lines[group]) === "hooks.SessionStart" &&
-      table(lines[end]) !== "hooks.SessionStart.hooks"
+      tomlTable(lines[group]) === "hooks.SessionStart" &&
+      tomlTable(lines[end]) !== "hooks.SessionStart.hooks"
     )
       start = group
     // A blank line or a comment after the last key stays with the next table.
@@ -581,12 +594,15 @@ function upsertCodexConfigToml(
   existing: string | null | undefined,
   script: string | null,
 ): string {
+  // Our session-start hook of an older init goes also when another capture
+  // hook stays (ADR-024, CTX-2224).
+  const lines = (existing ?? "").split("\n")
+  removeCodexSessionStart(lines, script)
   const commands = activeTomlCommands(existing ?? "")
   if (commands.some((cmd) => isForeignCaptureCommand(cmd, script))) {
-    return existing ?? ""
+    return lines.join("\n")
   }
   const block = codexHooksToml(script)
-  const lines = (existing ?? "").split("\n")
   // Remove the fenced block of an older CLI (also a lone comment line), and
   // put our entry where it was.
   const fences: Array<[number, number]> = []
@@ -611,8 +627,7 @@ function upsertCodexConfigToml(
     const entry = codexHookEntry(event, script)
     let table = ""
     const ours = lines.findIndex((line) => {
-      const header = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line)
-      if (header?.[1]) table = header[1]
+      table = tomlTable(line) ?? table
       return (
         table === `hooks.${event}.hooks` &&
         /^\s*command\s*=/.test(line) &&
@@ -622,7 +637,6 @@ function upsertCodexConfigToml(
     if (ours >= 0) lines[ours] = entry.at(-1) ?? ""
     else missing.push(...entry)
   }
-  removeCodexSessionStart(lines, script)
   const prev = lines.join("\n")
   if (missing.length === 0) return prev
   if (!prev.trim()) return `${missing.join("\n")}\n`
@@ -820,6 +834,134 @@ function scopeContext(
   return scope === "repo" ? context : { ...context, captureScript: null }
 }
 
+/**
+ * The SHA-256 of each text that CLI 0.3.0 to 0.5.x, or a canary of main,
+ * wrote to `.cursor/rules/ai-memory.mdc` or `.claude/rules/ai-memory.md`,
+ * with `npx -y ctxpipe` as the command.
+ */
+const OLDER_RULE_HASHES = new Set([
+  "fd96725a99cea835e5ef3928b85f10f4ac3027cb7ad6355b210172df703faa53",
+  "1a65384c83f9e0953ff830ab87bdc21e757e8f5fb998cdb8758637b11d3a9c63",
+  "4da5218fc6eff142d855e62503cf07419911baab6dd3fe10fa7be9f837764d29",
+  "a7f75c46c26814aae7c933e140bdf7ede88b46f1b87ca4dd3ae4ba58634ac188",
+  "3df6aeb0d7cdc2819742b6169b8cd41cd385752a307f28d5a496e3c4f93e8947",
+  "76f359ebb4538bb0e7e3f3bfa39b896c1713d29c59ffa008a1c4f3f0943f18f4",
+  "6352054f2f3eaf31dbfb427930ce2dcd3e85ebc1842dfacefc4917272eee9dce",
+  "c1ca2cb2de428403a7b00dc81b521ffb14b2b0d96c73d7304c673a6260b0e27f",
+  "07d90a860e70db5ec7eaf2acfff8a9194dc1e52ea971013c17a932a9dc9d9db7",
+  "c23f9dcca9032b9e51424f3acfbcd603b65955a829d00c5cf2e757c25fccd52b",
+  "724ba9218b4deb013c59a47902602427be1eec0f44d20f45737fedc06986a59f",
+  "54a0e06b7c9a47c5c7aac2dd10e5cf56df8e1dcf396588c7197a79edcdc6969d",
+  "124e8c4e6d237110b7473e39a7e488bfbc5c037be66ec9b4aef669e9fe90f936",
+  "cf2e2eb616c5b06b741e75b45369645552e889beab9920ddc120f22aded8daf4",
+  "6c38de3632aadc485a0bd830b6a63b8b9690a2c09b37ac92acde1827782403d1",
+  "df62692dcf466fc29092e91468072191d63c848fda3e4c301dfa3b6eab77c0e3",
+  "a3734d773848ff3c8c30b300f444bbca49194c4f2b77036cab23ae744a859f8f",
+  "50e64b34fe276f4e88e86d1a5e8a5b92ae8ce36f19ab9155115ab7ce18e863ef",
+  "7ab3c658630d0c69841d0bc1a7e74424f56859e7ab2ba9b9a0862a9f633242e8",
+  "0cea370f5931e19ef10e4d8fde1f3a2d6312379d48028140357c2dd80f9b890b",
+  "c07d8dbfe87a8cfb177037b3139eea04e7f5f98b7bf2aa6811374937eb333049",
+  "b5e17bd9c283a71807f76ba668cee93b260e25bb3c3bc4639a5fa9edba130ddd",
+  "efcfeabe52fd735c8d39e1919efeee59a464e27df4a5625fac55d02cbd9e7fa9",
+])
+
+/** The front matter of the Copilot instructions file of init. */
+const COPILOT_FRONT_MATTER =
+  /^---\r?\napplyTo: "\*\*"\r?\ndescription: "ctxpipe local Markdown memory capture"\r?\n---\r?\n/
+
+/** Whether `path` is in `root`, and no part of the path below `root` is a symlink. */
+function inRepoWithNoLink(root: string, path: string): boolean {
+  const rel = relative(root, path)
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false
+  let at = root
+  for (const part of rel.split(sep)) {
+    at = join(at, part)
+    try {
+      if (lstatSync(at).isSymbolicLink()) return false
+    } catch {
+      return true
+    }
+  }
+  return true
+}
+
+/**
+ * The step that takes the memory pointer of an older init out of a file of
+ * the repository (ADR-024, CTX-2224). `strip` gives the text with no pointer,
+ * or null when the file holds text that init did not write: then the file
+ * stays. A file with only the pointer goes. No step follows a symlink.
+ */
+function olderPointerStep(
+  root: string,
+  path: string,
+  strip: (text: string) => string | null,
+): Operation[] {
+  if (!inRepoWithNoLink(root, path)) return []
+  let text: string
+  try {
+    if (!lstatSync(path).isFile()) return []
+    text = readFileSync(path, "utf8")
+  } catch {
+    return []
+  }
+  const rest = strip(text)
+  if (rest === null || rest === text) return []
+  return rest.trim() === ""
+    ? [
+        {
+          type: "remove-path",
+          path,
+          description: `remove the older memory pointer at ${relativePath(path, root)}`,
+        },
+      ]
+    : [
+        {
+          type: "write-text",
+          path,
+          description: `remove the older memory pointer from ${relativePath(path, root)}`,
+          content: () => rest,
+        },
+      ]
+}
+
+/** An older host rule file of init holds only one of the known texts. */
+function olderRuleStep(root: string, path: string, runner: string) {
+  return olderPointerStep(root, path, (text) => {
+    const plain = text
+      .replaceAll(runner, "npx -y ctxpipe")
+      .replace(/npx -y ctxpipe@[^\s`]+/g, "npx -y ctxpipe")
+    const hash = createHash("sha256").update(plain).digest("hex")
+    return OLDER_RULE_HASHES.has(hash) ? "" : null
+  })
+}
+
+/**
+ * The repository AGENTS.md section: the one pointer of the repository
+ * (ADR-024, CTX-2224). A link out of the repository stays as it is.
+ */
+function agentsMdOperation(context: OperationContext): Operation {
+  const path = resolve(context.cwd, "AGENTS.md")
+  let outside = false
+  try {
+    const rel = relative(realpathSync(context.cwd), realpathSync(path))
+    outside = rel.startsWith("..") || isAbsolute(rel)
+  } catch {
+    // No AGENTS.md yet: init writes a new file.
+  }
+  return outside
+    ? {
+        type: "manual",
+        description: "keep AGENTS.md, which links out of the repository",
+        detail: `AGENTS.md is a link to a file out of the repository, so init did not change it. Add the memory pointer to it yourself: ${memoryRulePointerText(MEMORY_RULE_PATH).trim()}`,
+      }
+    : buildInstructionFileOperation({
+        path,
+        context,
+        label: "repository",
+        scope: "repo",
+      })
+}
+
 /** Install host hooks / instruction artifacts for selected agents. */
 export function buildMemoryHookOperations({
   clients,
@@ -844,18 +986,20 @@ export function buildMemoryHookOperations({
               : join(ctx.homeDir, ".gemini", "config", "hooks.json"),
           context: ctx,
         }),
-        buildInstructionFileOperation({
-          // The Antigravity rules docs name `~/.gemini/GEMINI.md` as a global
-          // rules file of the app, the CLI and the IDE. Gemini CLI reads it
-          // too, and both kits write the same block.
-          path:
-            s === "repo"
-              ? join(ctx.cwd, "AGENTS.md")
-              : join(ctx.homeDir, ".gemini", "GEMINI.md"),
-          context: ctx,
-          label: s === "repo" ? "Antigravity" : "Antigravity user",
-          scope: s,
-        }),
+        // In the repository, Antigravity reads the AGENTS.md pointer. The
+        // Antigravity rules docs name `~/.gemini/GEMINI.md` as a global rules
+        // file of the app, the CLI and the IDE. Gemini CLI reads it too, and
+        // both kits write the same block.
+        ...(s === "repo"
+          ? []
+          : [
+              buildInstructionFileOperation({
+                path: join(ctx.homeDir, ".gemini", "GEMINI.md"),
+                context: ctx,
+                label: "Antigravity user",
+                scope: s,
+              }),
+            ]),
       )
     }
   }
@@ -900,7 +1044,7 @@ export function buildMemoryHookOperations({
           path,
           executable: true,
           description: `install the Cline UserPromptSubmit capture hook at ${relativePath(path, ctx.cwd)}`,
-          content: () => clineHook(ctx.captureScript, "UserPromptSubmit"),
+          content: () => clineHook(ctx.captureScript),
         })
       }
       for (const name of ["TaskStart", "TaskResume"]) {
@@ -956,13 +1100,6 @@ export function buildMemoryHookOperations({
             path: resolve(ctx.cwd, ".cursor", "hooks.json"),
             context: ctx,
           }),
-          // Cursor reads the pointer in AGENTS.md (ADR-024, CTX-2224).
-          buildInstructionFileOperation({
-            path: resolve(ctx.cwd, "AGENTS.md"),
-            context: ctx,
-            label: "Cursor",
-            scope: "repo",
-          }),
         )
       } else if (s === "user") {
         ops.push(
@@ -994,19 +1131,16 @@ export function buildMemoryHookOperations({
         // one copy of the user instructions: Claude Code loads the import of a
         // user memory file at launch, with no tool call and no approval dialog
         // (https://code.claude.com/docs/en/memory).
-        s === "repo"
-          ? buildInstructionFileOperation({
-              path: resolve(ctx.cwd, "AGENTS.md"),
-              context: ctx,
-              label: "Claude Code",
-              scope: "repo",
-            })
-          : {
-              type: "write-text",
-              path: rulePath,
-              description: `install Claude Code memory rule at ${relativePath(rulePath, ctx.cwd)}`,
-              content: () => `@${memoryRulePath("user")}\n`,
-            },
+        ...(s === "repo"
+          ? olderRuleStep(ctx.cwd, rulePath, captureRunner(ctx.captureScript))
+          : [
+              {
+                type: "write-text",
+                path: rulePath,
+                description: `install Claude Code memory rule at ${relativePath(rulePath, ctx.cwd)}`,
+                content: () => `@${memoryRulePath("user")}\n`,
+              } satisfies WriteTextOperation,
+            ]),
         ...(s === "repo"
           ? buildHostSkillOperations(join(claudeRoot, "skills"), ctx)
           : buildMemorySkillOperations(join(claudeRoot, "skills"), ctx)),
@@ -1022,14 +1156,6 @@ export function buildMemoryHookOperations({
           buildCodexHooksOperation({
             path: resolve(ctx.cwd, ".codex", "config.toml"),
             context: ctx,
-          }),
-        )
-        ops.push(
-          buildInstructionFileOperation({
-            path: resolve(ctx.cwd, "AGENTS.md"),
-            context: ctx,
-            label: "Codex",
-            scope: "repo",
           }),
         )
       } else if (s === "user") {
@@ -1055,30 +1181,41 @@ export function buildMemoryHookOperations({
     for (const s of scopes) {
       const ctx = scopeContext(context, s)
       if (s === "repo") {
+        // OpenCode reads the AGENTS.md pointer. The instructions file of an
+        // older init goes, with its entry in opencode.json (CTX-2224).
         const instructionRel = ".opencode/memory-capture.md"
-        ops.push(
-          buildInstructionFileOperation({
-            path: resolve(ctx.cwd, instructionRel),
-            context: ctx,
-            label: "OpenCode",
-            scope: "repo",
-          }),
+        const removed = olderPointerStep(
+          ctx.cwd,
+          resolve(ctx.cwd, instructionRel),
+          (text) => replaceMemorySection(text, ""),
         )
-        ops.push(
-          buildOpenCodeConfigOperation({
-            path: resolve(ctx.cwd, "opencode.json"),
-            context: ctx,
-            instructionPath: instructionRel,
-          }),
-        )
-        ops.push(
-          buildInstructionFileOperation({
-            path: resolve(ctx.cwd, "AGENTS.md"),
-            context: ctx,
-            label: "OpenCode AGENTS",
-            scope: "repo",
-          }),
-        )
+        ops.push(...removed)
+        const config = resolve(ctx.cwd, "opencode.json")
+        const { instructions, ...rest } = readJsonObject(config)
+        if (
+          removed.some((op) => op.type === "remove-path") &&
+          inRepoWithNoLink(ctx.cwd, config) &&
+          Array.isArray(instructions) &&
+          instructions.includes(instructionRel)
+        ) {
+          const kept = instructions.filter((entry) => entry !== instructionRel)
+          const next = kept.length > 0 ? { ...rest, instructions: kept } : rest
+          // A config that init made holds nothing else.
+          ops.push(
+            Object.keys(next).every((key) => key === "$schema")
+              ? {
+                  type: "remove-path",
+                  path: config,
+                  description: `remove the older OpenCode config of init at ${relativePath(config, ctx.cwd)}`,
+                }
+              : {
+                  type: "write-json",
+                  path: config,
+                  description: `remove the older memory instructions from ${relativePath(config, ctx.cwd)}`,
+                  content: () => next,
+                },
+          )
+        }
         ops.push(
           buildOpenCodePluginOperation({
             path: resolve(ctx.cwd, ".opencode", "plugins", "ctxpipe-memory.js"),
@@ -1143,27 +1280,30 @@ export function buildMemoryHookOperations({
     for (const s of scopes) {
       const ctx = scopeContext(context, s)
       if (s === "repo") {
+        // GitHub Copilot reads the AGENTS.md pointer. The copies of an older
+        // init go (CTX-2224).
         ops.push(
-          buildInstructionFileOperation({
-            path: resolve(ctx.cwd, ".github", "copilot-instructions.md"),
-            context: ctx,
-            label: "VS Code Copilot",
-            scope: "repo",
-          }),
-        )
-        ops.push(
-          buildInstructionFileOperation({
-            path: resolve(
+          ...olderPointerStep(
+            ctx.cwd,
+            resolve(ctx.cwd, ".github", "copilot-instructions.md"),
+            (text) => replaceMemorySection(text, ""),
+          ),
+          ...olderPointerStep(
+            ctx.cwd,
+            resolve(
               ctx.cwd,
               ".github",
               "instructions",
               "ctxpipe-memory.instructions.md",
             ),
-            context: ctx,
-            label: "VS Code modular",
-            scope: "repo",
-            copilotInstructionsMd: true,
-          }),
+            (text) => {
+              const rest = replaceMemorySection(
+                text.replace(COPILOT_FRONT_MATTER, ""),
+                "",
+              )
+              return rest?.trim() === "" ? "" : null
+            },
+          ),
         )
         ops.push(
           buildVscodeHooksOperation({
@@ -1202,6 +1342,27 @@ export function buildMemoryHookOperations({
         )
       }
     }
+  }
+
+  // An older init wrote this Cursor rule in each repository, at each scope.
+  ops.push(
+    ...olderRuleStep(
+      context.cwd,
+      resolve(context.cwd, ".cursor", "rules", "ai-memory.mdc"),
+      captureRunner(context.captureScript),
+    ),
+  )
+  if (scopes.includes("repo")) {
+    const agentsMdHosts: Client[] = [
+      "antigravity",
+      "claude",
+      "codex",
+      "cursor",
+      "opencode",
+      "vscode",
+    ]
+    if (clients.some((c) => agentsMdHosts.includes(c)))
+      ops.push(agentsMdOperation(scopeContext(context, "repo")))
   }
 
   return ops

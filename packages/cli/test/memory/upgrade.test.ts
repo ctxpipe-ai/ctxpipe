@@ -230,6 +230,25 @@ describe("the upgrade keeps what a person changed", () => {
     expect(readFileSync(config, "utf8")).toBe(once)
   })
 
+  it("removes our older Codex session-start hook also when another capture hook stays", () => {
+    const repo = freshRoots("codex-foreign")
+    const config = join(repo.cwd, ".codex", "config.toml")
+    mkdirSync(dirname(config), { recursive: true })
+    // A capture hook of the person, through a wrapper of their own.
+    const foreign =
+      '[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "./wrap.sh memory capture observe --host codex"\n'
+    writeFileSync(
+      config,
+      `${foreign}\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"\n`,
+    )
+    init(repo.cwd, repo.home, "repo")
+    const text = readFileSync(config, "utf8")
+    expect(text).toContain(foreign)
+    expect(text).not.toContain("SessionStart")
+    // Init adds no capture hook of ours beside the other one.
+    expect(text).not.toContain("npx -y ctxpipe memory capture")
+  })
+
   it.each(["0.3.0-repo", "0.5.1-repo"])(
     "%s: replaces the fenced AGENTS.md block with the plain section, and keeps each other line",
     (name) => {
@@ -328,10 +347,8 @@ describe("the upgrade keeps what a person changed", () => {
     init(fresh.cwd, fresh.home, "both")
     const files = tree(fresh.root)
     const instructions = [
+      // In the repository, AGENTS.md holds the one pointer (CTX-2224).
       "repo/AGENTS.md",
-      "repo/.opencode/memory-capture.md",
-      "repo/.github/copilot-instructions.md",
-      "repo/.github/instructions/ctxpipe-memory.instructions.md",
       "home/.codex/AGENTS.md",
       "home/.config/opencode/AGENTS.md",
       "home/.config/opencode/memory-capture.md",

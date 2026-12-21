@@ -103,7 +103,6 @@ npx ctxpipe memory init --agents cursor,claude --non-interactive
 
 ```bash
 npx ctxpipe memory capture observe --host <agent> --event <type>
-npx ctxpipe memory capture digest
 ```
 
 Observe appends candidates under `.ai/memory/events/` (fail-open). In Claude Code and Codex, it writes each prompt that goes to the judge to a private inbox under `~/.cache/ctxpipe/capture/`. In Claude Code and Codex, a judge after the turn writes them, and a `Stop` hook keeps the end of the agent's reply for the judge. A personal candidate stays in the private inbox. Digest prints each open candidate as one ready line (`summary` prints the same); it does **not** write durable ADRs. No hook runs it: run it when you ask for a review, or from a scheduled review job. Agents promote via capture skills and update `index.md` files.

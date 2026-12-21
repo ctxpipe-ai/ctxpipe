@@ -126,8 +126,15 @@ describe("memory doctor and the Claude Code AGENTS.md setting", () => {
     expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
     writeFileSync(join(cwd, "CLAUDE.md"), "# Rules\n\n@AGENTS.md\n")
     expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
-    // A CLAUDE.local.md alone makes Claude Code skip AGENTS.md too.
+    // An import resolves from the folder of its file.
     rmSync(join(cwd, "CLAUDE.md"))
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(join(cwd, ".claude", "CLAUDE.md"), "@AGENTS.md\n")
+    expect(doctorCheck(cwd, home, "claude-agents-md")?.status).toBe("warn")
+    writeFileSync(join(cwd, ".claude", "CLAUDE.md"), "@../AGENTS.md\n")
+    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    rmSync(join(cwd, ".claude", "CLAUDE.md"))
+    // A CLAUDE.local.md alone makes Claude Code skip AGENTS.md too.
     writeFileSync(join(cwd, "CLAUDE.local.md"), "# Mine\n")
     expect(doctorCheck(cwd, home, "claude-agents-md")?.status).toBe("warn")
   })

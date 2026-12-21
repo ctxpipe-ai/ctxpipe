@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
 import { readJsonObject } from "../fs-operations.js"
@@ -104,27 +104,26 @@ export async function planClaudeInstructionFiles({
 /**
  * Whether Claude Code can skip the AGENTS.md of the repository: the
  * repository has an AGENTS.md, and a CLAUDE.md, `.claude/CLAUDE.md` or
- * CLAUDE.local.md, and no such file imports `@AGENTS.md`.
+ * CLAUDE.local.md, and no such file imports that AGENTS.md. An import
+ * resolves from the folder of its file.
  */
 function claudeCanSkipAgentsMd(repoRoot: string): boolean {
-  const read = (path: string) => {
-    try {
-      return readFileSync(join(repoRoot, path), "utf8")
-    } catch {
-      return null
-    }
-  }
-  if (read("AGENTS.md") === null) return false
+  const agentsMd = join(repoRoot, "AGENTS.md")
+  if (!existsSync(agentsMd)) return false
   const claudeFiles = [
     "CLAUDE.md",
     join(".claude", "CLAUDE.md"),
     "CLAUDE.local.md",
   ]
-    .map(read)
-    .filter((text): text is string => text !== null)
+    .map((path) => join(repoRoot, path))
+    .filter((path) => existsSync(path))
   return (
     claudeFiles.length > 0 &&
-    !claudeFiles.some((text) => /^\s*@(\.\/)?AGENTS\.md\s*$/m.test(text))
+    !claudeFiles.some((path) =>
+      [...readFileSync(path, "utf8").matchAll(/^\s*@(\S+)\s*$/gm)].some(
+        ([, target]) => resolve(dirname(path), target ?? "") === agentsMd,
+      ),
+    )
   )
 }
 
