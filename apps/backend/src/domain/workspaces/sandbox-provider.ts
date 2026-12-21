@@ -48,7 +48,7 @@ export function lockedSandboxProvider(
     throw new Error(`Unknown SANDBOX_PROVIDER "${locked}"`)
   if (locked === "unsandboxed" && env.NODE_ENV === "production")
     throw new Error(
-      "SANDBOX_PROVIDER=unsandboxed is for local development only. Use docker or agentcore.",
+      "SANDBOX_PROVIDER=unsandboxed is for local development only. Use docker, agentcore or nitro.",
     )
   return locked as SandboxProvider
 }
@@ -308,9 +308,7 @@ export async function destroyDetachedProviderSandbox(input: {
   if (input.provider === "nitro") {
     await (
       await nitroRuntime()
-    )
-      .provider()
-      .destroy({ id: input.providerSandboxId })
+    ).provider.destroy({ id: input.providerSandboxId })
     return
   }
   if (
@@ -367,11 +365,11 @@ export async function attachProviderSandbox(input: {
     })
   }
   // A nitro session runs until it ends: a session with no claimed pool task
-  // gives null. The commands run as node, as in a chat turn.
+  // gives null.
   if (input.provider === "nitro")
-    return (await nitroRuntime())
-      .provider("node")
-      .resume({ id: input.providerSandboxId })
+    return (await nitroRuntime()).provider.resume({
+      id: input.providerSandboxId,
+    })
   // A session that ended gives null; a stopped one does not exist.
   return configuredAgentCoreProvider().resume({
     id: input.providerSandboxId,

@@ -54,8 +54,8 @@ export type AgentVaultAccess = {
    */
   proxyHost?: string
   ownerPassword: () => Promise<string>
-  /** Hosted AgentCore and nitro only; see {@link agentCoreRules}. */
-  agentCore?: {
+  /** Hosted AgentCore and nitro only; see {@link hostedRules}. */
+  hosted?: {
     /** True for the backend's own callback name. */
     isCallbackHost: (hostname: string) => boolean
     /** Each address of a host name. Tests give their own answers. */
@@ -82,7 +82,7 @@ export function agentVaultAccess(
     address: address.replace(/\/$/, ""),
     ...(isHostedSandboxProvider(env)
       ? {
-          agentCore: {
+          hosted: {
             isCallbackHost: isOwnCallbackHost(env),
             lookup: async (hostname: string) =>
               (await lookup(hostname, { all: true, verbatim: true })).map(
@@ -359,7 +359,7 @@ function servicesFor(rules: RunVaultRule[]): {
 const CALLBACK_RULE =
   /^(model-proxy-(chat|models)|tool-bridge|sandbox-channel)$/
 
-/** A rule that the run vault of a hosted AgentCore sandbox must not hold. */
+/** A rule that the run vault of a hosted sandbox (AgentCore, nitro) must not hold. */
 export class RunVaultRuleRefusedError extends Error {
   constructor(message: string) {
     super(message)
@@ -391,8 +391,8 @@ function isLostVault(error: unknown): boolean {
 }
 
 /**
- * The rules as the run vault of a hosted AgentCore sandbox may hold them
- * (CTX-1287). Other deployments get `rules` as they are.
+ * The rules as the run vault of a hosted sandbox (AgentCore or nitro) may
+ * hold them (CTX-1287). Other deployments get `rules` as they are.
  *
  * On AWS, Agent Vault's network allowlist (`AGENT_VAULT_NETWORK_ALLOWLIST`)
  * holds the backend's own subnets, so that a sandbox can call back the
@@ -419,12 +419,12 @@ function isLostVault(error: unknown): boolean {
  * {@link AgentVaultUnavailableError}. The vault must also refuse each
  * request that no rule matches ({@link openRunVault}).
  */
-async function agentCoreRules(
+async function hostedRules(
   access: AgentVaultAccess,
   rules: RunVaultRule[],
 ): Promise<RunVaultRule[]> {
-  const agentCore = access.agentCore
-  if (!agentCore) return rules
+  const hosted = access.hosted
+  if (!hosted) return rules
   return Promise.all(
     rules.map(async (rule) => {
       const [, hostname, port] = /^([^:]+)(?::(\d+))?$/.exec(rule.host) ?? []
@@ -432,13 +432,13 @@ async function agentCoreRules(
         throw new RunVaultRuleRefusedError(
           `The host of the vault rule ${rule.name} is not "<name>" or "<name>:<port>"`,
         )
-      if (CALLBACK_RULE.test(rule.name) && agentCore.isCallbackHost(hostname))
+      if (CALLBACK_RULE.test(rule.name) && hosted.isCallbackHost(hostname))
         return rule
       if (port !== undefined && Number(port) !== 443)
         throw new RunVaultRuleRefusedError(
-          `The vault rule ${rule.name} names port ${port}: on AgentCore, only the backend's callback rules can use a port other than 443`,
+          `The vault rule ${rule.name} names port ${port}: on a hosted sandbox, only the backend's callback rules can use a port other than 443`,
         )
-      const addresses = await agentCore.lookup(hostname).catch((error) => {
+      const addresses = await hosted.lookup(hostname).catch((error) => {
         throw new AgentVaultUnavailableError(
           `The host ${hostname} of the vault rule ${rule.name} does not resolve`,
           { cause: error },
@@ -461,8 +461,10 @@ export function runVaultName(runKey: string): string {
 /**
  * Add `rules` to the run's vault, or replace the rules with the same names
  * (Agent Vault keys a service by its name). With `replace`, the vault keeps
- * no other rule. A later step of the same run calls this from any process:
- * the session of the sandbox stays the same. Throws
+ * no other rule but its `sandbox-channel` rule: the session vault of a
+ * nitro task keeps the command channel of the task, which only the process
+ * that opened the channel can make again. A later step of the same run calls
+ * this from any process: the session of the sandbox stays the same. Throws
  * {@link RunVaultLostError} when Agent Vault no longer has the vault.
  */
 export async function setRunVaultRules(
@@ -474,12 +476,12 @@ export async function setRunVaultRules(
   await writeRunVaultRules(
     access,
     runKey,
-    await agentCoreRules(access, rules),
+    await hostedRules(access, rules),
     options,
   )
 }
 
-/** {@link setRunVaultRules} with rules that {@link agentCoreRules} gave. */
+/** {@link setRunVaultRules} with rules that {@link hostedRules} gave. */
 async function writeRunVaultRules(
   access: AgentVaultAccess,
   runKey: string,
@@ -487,53 +489,29 @@ async function writeRunVaultRules(
   options: { replace?: boolean } = {},
 ): Promise<void> {
   if (rules.length === 0 && !options.replace) return
+  if (options.replace && rules.some((rule) => rule.name === "sandbox-channel"))
+    throw new RunVaultRuleRefusedError(
+      "Only the channel of the session can set its sandbox-channel rule",
+    )
   const { credentials, services } = servicesFor(rules)
   try {
     await asOwner(access, async (client) => {
       const vault = client.vault(runVaultName(runKey))
-      await vault.credentials?.set(credentials)
-      if (options.replace) await vault.services?.replaceAll(services)
-      else await vault.services?.set(services)
-    })
-  } catch (error) {
-    if (isLostVault(error)) throw new RunVaultLostError({ cause: error })
-    throw error
-  }
-}
-
-/**
- * Replace the rules of the session vault of a nitro task with `rules`. The
- * vault keeps its `sandbox-channel` rule: the channel is the only path to
- * the task, and only the process that opened the channel can make that rule
- * again. Agent Vault checked the kept rule when the channel opened it, so it
- * is not checked again here. Throws {@link RunVaultLostError} when Agent
- * Vault no longer has the vault.
- */
-export async function replaceSessionVaultRules(
-  access: AgentVaultAccess,
-  sessionId: string,
-  rules: RunVaultRule[],
-): Promise<void> {
-  if (rules.some((rule) => rule.name === "sandbox-channel"))
-    throw new RunVaultRuleRefusedError(
-      "Only the channel of the session can set its sandbox-channel rule",
-    )
-  const { credentials, services } = servicesFor(
-    await agentCoreRules(access, rules),
-  )
-  try {
-    await asOwner(access, async (client) => {
-      const vault = client.vault(runVaultName(sessionId))
-      const listed = (await vault.services?.list())?.services ?? []
-      const channel = listed
+      // Agent Vault refuses an empty credentials map.
+      if (Object.keys(credentials).length > 0)
+        await vault.credentials?.set(credentials)
+      if (!options.replace) {
+        await vault.services?.set(services)
+        return
+      }
+      // Agent Vault checked the channel rule when the channel added it.
+      const channel = ((await vault.services?.list())?.services ?? [])
         .filter((service) => service.name === "sandbox-channel")
         .map((service): ServiceInput => ({
           name: "sandbox-channel",
           host: service.host,
           auth: service.auth,
         }))
-      if (Object.keys(credentials).length > 0)
-        await vault.credentials?.set(credentials)
       await vault.services?.replaceAll([...channel, ...services])
     })
   } catch (error) {
@@ -549,8 +527,8 @@ export async function replaceSessionVaultRules(
  * `unmatchedHosts` is what the proxy does with a request that no rule
  * matches: `passthrough` (the default) forwards it with no credential, and
  * `deny` refuses it with a 403. A rule with a path matches that exact path
- * only, so `deny` also refuses the other paths of a rule's host. On hosted
- * AgentCore, a vault must use `deny` (see {@link agentCoreRules}), and a
+ * only, so `deny` also refuses the other paths of a rule's host. On a hosted
+ * sandbox, a vault must use `deny` (see {@link hostedRules}), and a
  * rule that it refuses stops the open before a vault exists.
  */
 export async function openRunVault(input: {
@@ -561,11 +539,11 @@ export async function openRunVault(input: {
   unmatchedHosts?: "passthrough" | "deny"
 }): Promise<RunVault> {
   const { access } = input
-  if (access.agentCore && input.unmatchedHosts !== "deny")
+  if (access.hosted && input.unmatchedHosts !== "deny")
     throw new RunVaultRuleRefusedError(
-      "On AgentCore, a run vault must refuse each host that no rule names",
+      "On a hosted sandbox, a run vault must refuse each host that no rule names",
     )
-  const checked = await agentCoreRules(access, input.rules)
+  const checked = await hostedRules(access, input.rules)
   const name = runVaultName(input.runKey)
   const proxyAt = await proxyHost(access)
   const addRules = (rules: RunVaultRule[]) =>

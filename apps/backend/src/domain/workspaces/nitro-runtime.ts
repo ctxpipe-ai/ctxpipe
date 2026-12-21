@@ -21,8 +21,11 @@ type NitroRuntime = {
   target: NitroTarget
   channel: NitroChannel
   vaultAccess: AgentVaultAccess
-  /** The provider of the sessions; `user` runs each command (default root). */
-  provider: (user?: string) => SandboxProvider
+  /**
+   * The provider of the sessions. Each command runs as node, as on AgentCore;
+   * a root command uses the channel handle of the session.
+   */
+  provider: SandboxProvider
 }
 
 let runtime: Promise<NitroRuntime> | undefined
@@ -53,13 +56,12 @@ export function nitroRuntime(): Promise<NitroRuntime> {
       target,
       channel,
       vaultAccess,
-      provider: (user) =>
-        nitroSandboxProvider({
-          target,
-          channel,
-          vaultAccess,
-          ...(user ? { user } : {}),
-        }),
+      provider: nitroSandboxProvider({
+        target,
+        channel,
+        vaultAccess,
+        user: "node",
+      }),
     }
   })().catch((error: unknown) => {
     runtime = undefined
@@ -71,11 +73,20 @@ export function nitroRuntime(): Promise<NitroRuntime> {
 /**
  * Starts the pool loop (each second) and the sweep (each minute) of this
  * process when `SANDBOX_PROVIDER` is `nitro`. The backend and the worker
- * call it at their start. A run that has not ended skips the next one. The
- * timers do not keep the process alive.
+ * call it at their start. A missing setting logs one error, and no loop
+ * starts. A run that has not ended skips the next one. The timers do not
+ * keep the process alive.
  */
-export function startNitroBroker(): void {
+export async function startNitroBroker(): Promise<void> {
   if (process.env.SANDBOX_PROVIDER?.trim() !== "nitro") return
+  let started: NitroRuntime
+  try {
+    started = await nitroRuntime()
+  } catch (error) {
+    log.error({ step: "agent-sandbox.broker-not-started", error })
+    return
+  }
+  const { target, channel, vaultAccess } = started
   const every = (ms: number, step: string, run: () => Promise<void>) => {
     let running = false
     setInterval(() => {
@@ -88,11 +99,8 @@ export function startNitroBroker(): void {
         })
     }, ms).unref()
   }
-  every(1000, "agent-sandbox.pool-tick-failed", async () =>
-    poolTick((await nitroRuntime()).target),
+  every(1000, "agent-sandbox.pool-tick-failed", () => poolTick(target))
+  every(60_000, "agent-sandbox.sweep-failed", () =>
+    sweepAgentTasks(target, { channel, vaultAccess }),
   )
-  every(60_000, "agent-sandbox.sweep-failed", async () => {
-    const { target, channel, vaultAccess } = await nitroRuntime()
-    await sweepAgentTasks(target, { channel, vaultAccess })
-  })
 }

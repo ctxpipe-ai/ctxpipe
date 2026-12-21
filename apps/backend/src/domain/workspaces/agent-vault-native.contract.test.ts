@@ -421,11 +421,11 @@ ${fetchStatus("http://example.com/")}
           SANDBOX_CALLBACK_HOST: backend,
         }
         const fromEnv = agentVaultAccess(env)
-        if (!fromEnv?.agentCore) throw new Error("No AgentCore access")
+        if (!fromEnv?.hosted) throw new Error("No AgentCore access")
         const access = {
           ...fixture.access,
-          agentCore: {
-            ...fromEnv.agentCore,
+          hosted: {
+            ...fromEnv.hosted,
             lookup: async () => ["93.184.215.14"],
           },
         }

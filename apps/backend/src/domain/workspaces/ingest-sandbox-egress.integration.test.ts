@@ -1,6 +1,5 @@
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
 import { eq } from "drizzle-orm"
-import { HttpResponse, http } from "msw"
 import {
   afterAll,
   afterEach,
@@ -24,6 +23,7 @@ import { organizations } from "../../db/schema/auth.js"
 import { connections } from "../../db/schema/connections.js"
 import { generateObjectId } from "../../lib/id.js"
 import { sandboxGitTokenStore } from "../../models/sandbox-git-tokens.js"
+import { agentVaultServices } from "../../test/agent-vault-services.js"
 import {
   type GithubTokenLog,
   githubTokenHandlers,
@@ -44,30 +44,11 @@ const beta = generateObjectId("con")
 const log: GithubTokenLog = { minted: [], revoked: [], mintedPermissions: [] }
 
 const vaultAddress = "http://agent-vault-nitro-ingest.test"
-/** Each services write of Agent Vault: the vault and the hosts of its rules. */
-const vaultWrites: { vault: string; hosts: string[] }[] = []
+const vault = agentVaultServices(vaultAddress)
+const vaultWrites = vault.writes
 
 useMswServer(
-  http.post(`${vaultAddress}/v1/auth/login`, () =>
-    HttpResponse.json({ token: "owner-token" }),
-  ),
-  http.get(`${vaultAddress}/v1/vaults/:name/services`, ({ params }) =>
-    HttpResponse.json({ vault: params.name, services: [] }),
-  ),
-  http.post(`${vaultAddress}/v1/credentials`, () =>
-    HttpResponse.json({ set: [] }),
-  ),
-  http.put(
-    `${vaultAddress}/v1/vaults/:name/services`,
-    async ({ params, request }) => {
-      const body = (await request.json()) as { services: { host: string }[] }
-      vaultWrites.push({
-        vault: String(params.name),
-        hosts: body.services.map((service) => service.host),
-      })
-      return HttpResponse.json({ vault: params.name, servicesCount: 0 })
-    },
-  ),
+  ...vault.handlers,
   ...githubTokenHandlers(
     log,
     (installationId) => `ghs_${installationId}`,
@@ -286,7 +267,7 @@ describe("the nitro provider of an ingest shard", () => {
         bridge: { url: "https://app.example.test/next", token: "n" },
       },
       access,
-      sessionId: handle.id,
+      runKey: handle.id,
     })
     expect(vaultWrites.map((write) => write.vault)).toEqual([session, session])
     expect(vaultWrites[1]?.hosts).toContain("app.example.test/next")

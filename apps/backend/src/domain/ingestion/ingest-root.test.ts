@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { ingestAgentCommand } from "./ingest-opencode.js"
 import { assertIngestProvider } from "./ingest-prepare.js"
+import { ingestIsolation } from "./ingest-shard-sandbox.js"
 
 /*
  * The Docker contract test runs the root scripts for real
@@ -21,6 +22,17 @@ describe("assertIngestProvider", () => {
     expect(() => assertIngestProvider("local-process")).toThrow(
       /needs a Docker, AgentCore or nitro sandbox/,
     )
+  })
+})
+
+describe("ingestIsolation", () => {
+  it("runs ingest in a nitro sandbox when SANDBOX_PROVIDER is nitro", () => {
+    vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+    try {
+      expect(ingestIsolation()).toBe("nitro")
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
 

@@ -20,7 +20,6 @@ import {
   type RunVault,
   type RunVaultRule,
   runVaultName,
-  replaceSessionVaultRules,
   setRunVaultRules,
   writeProxyCa,
 } from "./agent-vault.js"
@@ -203,7 +202,7 @@ export function revokeIngestGitTokens(input: {
  * link-local address. A DNS answer that changes after that check is not
  * covered here. On hosted AgentCore, the vault writer gives each rule
  * except the callback rules port 443, so a changed answer cannot reach the
- * backend's callback ports (`agentCoreRules` in `agent-vault.ts`).
+ * backend's callback ports (`hostedRules` in `agent-vault.ts`).
  */
 export function ingestCredentialRules(
   egress: IngestEgress,
@@ -505,10 +504,11 @@ export function nitroIngestSandboxProvider(
         })
         handle = await sessions.create(createInput)
         // A new sandbox is prepared next: it fetches its source first.
-        await replaceSessionVaultRules(
+        await setRunVaultRules(
           access,
           handle.id,
           ingestCredentialRules(egress, git, { fetchSource: true }),
+          { replace: true },
         )
         await assertEgressForcedThroughProxy(handle)
         return handle
@@ -546,24 +546,23 @@ export async function refreshIngestSandboxEgress(input: {
   egress: IngestEgress
   fetchSource?: boolean
   access?: AgentVaultAccess
-  /** Nitro: the session of the shard sandbox, whose vault holds the rules. */
-  sessionId?: string
+  /**
+   * The run key of the vault. The default is the shard thread id (the
+   * shard's own vault on Docker and AgentCore); nitro gives the session id
+   * of the sandbox.
+   */
+  runKey?: string
 }): Promise<void> {
   const git = await ingestGitAccess({
     ...input,
     repositories: input.egress.repositories,
   })
-  const access = requireAccess(input.access)
-  const rules = ingestCredentialRules(input.egress, git, {
-    fetchSource: input.fetchSource === true,
-  })
-  if (input.sessionId)
-    await replaceSessionVaultRules(access, input.sessionId, rules)
-  else
-    await setRunVaultRules(
-      access,
-      ingestSandboxThreadId(input.runId, input.shard),
-      rules,
-      { replace: true },
-    )
+  await setRunVaultRules(
+    requireAccess(input.access),
+    input.runKey ?? ingestSandboxThreadId(input.runId, input.shard),
+    ingestCredentialRules(input.egress, git, {
+      fetchSource: input.fetchSource === true,
+    }),
+    { replace: true },
+  )
 }

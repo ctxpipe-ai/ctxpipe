@@ -34,8 +34,9 @@ const app = createApp()
 // Before the server serves a request: `createApp` opened the database. The
 // top-level await holds the export, so Bun does not listen on a refusal.
 await refuseVercelSandboxRows()
-// Nitro: the pool of agent tasks and its sweep (ADR-082).
-startNitroBroker()
+// Nitro: the pool of agent tasks and its sweep (ADR-082). A missing setting
+// logs one error; the chat turns then fail with it.
+void startNitroBroker()
 // Start the secret scrubber now, but do not wait for it. Its rule compile
 // takes about 40 s on 0.25 vCPU, and a server that listens that late fails
 // the health check of the load balancer (CTX-1774). A model call before the

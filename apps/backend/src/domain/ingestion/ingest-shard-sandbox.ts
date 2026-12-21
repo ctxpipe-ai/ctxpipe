@@ -292,7 +292,7 @@ function withShardLock<T>(
 }
 
 /** The deployment's ingest provider: Docker (the default), AgentCore or nitro. */
-function ingestIsolation(): "docker" | "agentcore" | "nitro" {
+export function ingestIsolation(): "docker" | "agentcore" | "nitro" {
   const isolation = lockedSandboxProvider(process.env) ?? "docker"
   assertIngestProvider(isolation)
   return isolation === "agentcore" || isolation === "nitro"
@@ -304,8 +304,8 @@ type ShardBox = {
   sandbox: ReturnType<typeof ingestSandbox>
   /** Root commands in the sandbox `id`. */
   root: (id: string) => Promise<RootExec>
-  /** Nitro: the rules of a step go into the session vault of the sandbox. */
-  sessionVault?: true
+  /** The run key of the vault that holds the rules of a step. */
+  vaultKey: () => Promise<string>
 }
 
 /** The shard's sandbox; without `egress` it can only attach and destroy. */
@@ -331,23 +331,32 @@ async function shardSandbox(
       image,
       ...(signal ? { signal } : {}),
     })
+  // The shard's own vault (Docker, AgentCore) has the shard thread id as
+  // its run key.
+  const shardVault = async () =>
+    ingestSandboxThreadId(target.runId, target.shard)
   if (isolation === "nitro") {
-    // The session vault of the task adds each credential.
+    // The session vault of the task adds each credential: its run key is
+    // the session id, which is the id of the sandbox.
     const nitro = await nitroRuntime()
+    const sandbox = sandboxFor(
+      nitroIngestSandboxProvider({
+        orgId: target.orgId,
+        runId: target.runId,
+        shard: target.shard,
+        sessions: nitro.provider,
+        ...(egress ? { egress } : {}),
+      }),
+      "nitro-agent",
+    )
     return {
-      sandbox: sandboxFor(
-        nitroIngestSandboxProvider({
-          orgId: target.orgId,
-          runId: target.runId,
-          shard: target.shard,
-          // As on AgentCore, the user of the handle is node.
-          sessions: nitro.provider("node"),
-          ...(egress ? { egress } : {}),
-        }),
-        "nitro-agent",
-      ),
+      sandbox,
       root: async (id) => nitroRootExec(nitro.channel.handle(id)),
-      sessionVault: true,
+      vaultKey: async () => {
+        const session = await sandbox.ensureExisting()
+        if (!session) throw new Error("The shard has no sandbox for its rules")
+        return session.id
+      },
     }
   }
   if (isolation === "agentcore") {
@@ -368,6 +377,7 @@ async function shardSandbox(
         "agentcore-agent",
       ),
       root: async (id) => agentCoreRootExec(runtime, id),
+      vaultKey: shardVault,
     }
   }
   const image = workspaceChatDockerImage()
@@ -383,6 +393,7 @@ async function shardSandbox(
       image,
     ),
     root: async (id) => dockerRootExec(id),
+    vaultKey: shardVault,
   }
 }
 
@@ -446,29 +457,24 @@ function shardRuntime(spec: IngestShardSpec): IngestShardRuntime {
         })
         const existing = await box.sandbox.ensureExisting()
         const existingRoot = existing ? await box.root(existing.id) : null
-        let sandboxId = existing?.id
         // A process of an earlier step must not get this step's credentials.
         if (existingRoot) await stopIngestAgentProcesses(existingRoot)
         return withShardStep({
           existingRoot,
           bundle: spec.bundle.name,
           plainGitSource: spec.source.kind === "git",
-          refresh: async (fetchSource) => {
-            if (box.sessionVault && !sandboxId)
-              throw new Error("A nitro shard has no session for its rules")
-            await refreshIngestSandboxEgress({
+          refresh: async (fetchSource) =>
+            refreshIngestSandboxEgress({
               orgId: spec.orgId,
               runId: spec.runId,
               shard: spec.shard,
               egress,
               fetchSource,
-              ...(box.sessionVault ? { sessionId: sandboxId } : {}),
-            })
-          },
+              runKey: await box.vaultKey(),
+            }),
           destroy: () => box.sandbox.destroy(),
           attach: async () => {
             const handle = existing ?? (await box.sandbox.ensure())
-            sandboxId = handle.id
             const root = existingRoot ?? (await box.root(handle.id))
             const agentEnv = await ingestAgentEnv(root, {
               modelProxyUrl: egress.modelProxyUrl,

@@ -14,7 +14,7 @@ import {
   openRunVault,
   type RunVault,
   type RunVaultRule,
-  replaceSessionVaultRules,
+  setRunVaultRules,
 } from "./agent-vault.js"
 import { GITHUB_PENDING_GUARD } from "./chat-runtime.js"
 import type { WorkspaceRevision } from "./revision.js"
@@ -222,7 +222,7 @@ export async function openDockerRunVault(input: {
  * The rules of one turn (or one prepare) in the session vault of a nitro
  * task (ADR-082). The session vault lives as long as its task, and holds
  * only the rules of the turn that runs: `bind` replaces the rules of the
- * vault with the rules of this turn, and `close` replaces them with none.
+ * vault with the rules of this turn, and `endRules` replaces them with none.
  * The channel rule of the session always stays. Before `bind`, the rules
  * wait in this object. The GitHub rules come on first use, as in a lazy
  * {@link openDockerRunVault}.
@@ -232,38 +232,43 @@ export function nitroTurnVault(input: {
   conversationId: string
   label: string
   revision: WorkspaceRevision
-  /** Defaults to the deployment's (`AGENT_VAULT_ADDR`). */
-  access?: AgentVaultAccess
+  access: AgentVaultAccess
 }): NitroTurnVault {
-  const access = input.access ?? agentVaultAccess()
-  if (!access)
-    throw new AgentVaultUnavailableError(
-      "Nitro chat sandboxes need Agent Vault (AGENT_VAULT_ADDR is not set)",
-    )
+  const { access } = input
   const githubRules = runGithubRules(input)
   const rules = new Map<string, RunVaultRule>()
   let sessionId: string | undefined
-  let closed = false
+  let ended = false
   // One write at a time, in order, so that the last write holds each rule.
   let writes: Promise<void> = Promise.resolve()
   const write = () => {
     const session = sessionId
     if (!session) return Promise.resolve()
     const next = writes.then(() =>
-      replaceSessionVaultRules(access, session, [...rules.values()]),
+      setRunVaultRules(access, session, [...rules.values()], { replace: true }),
     )
     writes = next.catch(() => undefined)
     return next
   }
   const addRules = async (added: RunVaultRule[]) => {
     // A mint that ends after the turn adds nothing.
-    if (closed) return
+    if (ended) return
     for (const rule of added) rules.set(rule.name, rule)
     await write()
   }
   let github: Promise<void> | undefined
+  const endRules = async () => {
+    if (ended) return
+    ended = true
+    rules.clear()
+    await write().catch((error: unknown) =>
+      log.warn({
+        step: "agent-vault-turn-close",
+        message: `Removing the rules of a turn from its session vault failed: ${String(error)}`,
+      }),
+    )
+  }
   return {
-    env: {},
     addRules,
     github: () => {
       github ??= githubRules
@@ -275,33 +280,30 @@ export function nitroTurnVault(input: {
       sessionId = id
       await write()
     },
+    endRules,
     close: async () => {
-      closed = true
-      await github?.catch(() => undefined)
-      rules.clear()
-      await write().catch((error: unknown) =>
-        log.warn({
-          step: "agent-vault-turn-close",
-          message: `Removing the rules of a turn from its session vault failed: ${String(error)}`,
-        }),
-      )
+      await endRules()
       // No mint, no token: a turn that never reached GitHub revokes nothing.
-      if (github) await githubRules.revoke()
+      // A mint that the turn started can still run: its token is recorded
+      // first, so the revoke finds it.
+      if (!github) return
+      await github.catch(() => undefined)
+      await githubRules.revoke()
     },
   }
 }
 
 /** See {@link nitroTurnVault}. */
 export type NitroTurnVault = Pick<DockerRunVault, "addRules" | "github"> & {
-  /**
-   * None: the session agent gives each command the proxy env of the session
-   * vault, and writes its CA.
-   */
-  env: Record<string, never>
-  caPem?: undefined
   /** Binds the turn to the session of its sandbox, and writes its rules. */
   bind: (sessionId: string) => Promise<void>
-  /** Leaves only the channel rule, then revokes the GitHub token. Never throws. */
+  /**
+   * Leaves only the channel rule in the session vault. Call it while the
+   * turn still holds the conversation, so that it never removes the rules
+   * of the next turn. Never throws.
+   */
+  endRules: () => Promise<void>
+  /** {@link endRules} if not done, then revokes the GitHub token. Never throws. */
   close: () => Promise<void>
 }
 

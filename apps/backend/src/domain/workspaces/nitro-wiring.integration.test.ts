@@ -1,0 +1,207 @@
+import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
+import { eq } from "drizzle-orm"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+
+import { useMswServer } from "../../../test/msw.js"
+import {
+  closeDb,
+  getSystemDb,
+  initDb,
+  withOrgDbContext,
+} from "../../db/client.js"
+import { organizations } from "../../db/schema/auth.js"
+import { connections } from "../../db/schema/connections.js"
+import { generateObjectId } from "../../lib/id.js"
+import { agentVaultServices } from "../../test/agent-vault-services.js"
+import {
+  type GithubTokenLog,
+  githubTokenHandlers,
+  insertGithubConnection,
+  stubGithubApp,
+} from "../../test/ingest-github.js"
+import { runVaultName } from "./agent-vault.js"
+import { nitroTurnVault } from "./docker-run-vault.js"
+import { bearerUrlRule } from "./sandbox-credential-rules.js"
+import { attachProviderSandbox } from "./sandbox-provider.js"
+import { nitroConversationProvider } from "./tanstack-workspace-chat.js"
+
+const address = "http://agent-vault-nitro-wiring.test"
+const orgId = generateObjectId("org")
+const connectionId = generateObjectId("con")
+const log: GithubTokenLog = { minted: [], revoked: [], mintedPermissions: [] }
+// The session vault keeps its channel rule.
+const vault = agentVaultServices(address, [
+  { name: "sandbox-channel", host: "backend.test:14330/sandbox-channel/v1" },
+])
+useMswServer(
+  ...vault.handlers,
+  ...githubTokenHandlers(log, (installationId) => `ghs_${installationId}`),
+)
+
+beforeAll(async () => {
+  const url = process.env.DATABASE_URL
+  if (!url) throw new Error("DATABASE_URL is required for the nitro wiring")
+  initDb(url)
+  stubGithubApp()
+  await getSystemDb().insert(organizations).values({
+    id: orgId,
+    slug: orgId,
+    name: "Nitro wiring",
+    createdAt: new Date(),
+  })
+  await insertGithubConnection({
+    orgId,
+    id: connectionId,
+    installationId: 333,
+    accountSlug: "acme",
+  })
+})
+
+afterAll(async () => {
+  vi.unstubAllEnvs()
+  await withOrgDbContext(orgId, (db) =>
+    db.delete(connections).where(eq(connections.orgId, orgId)),
+  )
+  await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
+  await closeDb()
+})
+
+/** What happened, in order: the commands in the session and the vault writes. */
+const events: string[] = []
+
+/** The sessions of the nitro provider, as a turn sees them. */
+const sessions: SandboxProvider = {
+  name: "nitro",
+  capabilities: () => {
+    throw new Error("not used")
+  },
+  create: async () => handle("session-new"),
+  resume: async ({ id }) => handle(id),
+  destroy: async () => undefined,
+}
+
+function handle(id: string): SandboxHandle {
+  return {
+    id,
+    process: {
+      exec: async (command: string) => {
+        events.push(`exec ${command.split("\n")[0]}`)
+        return { stdout: "", stderr: "", exitCode: 0 }
+      },
+    },
+    env: {
+      set: async (values: Record<string, string>) => {
+        events.push(`env ${Object.keys(values).join(",")}`)
+      },
+    },
+  } as unknown as SandboxHandle
+}
+
+const turnVault = () =>
+  nitroTurnVault({
+    access: { address, ownerPassword: async () => "owner-password" },
+    orgId,
+    conversationId: crypto.randomUUID(),
+    label: `clone:${crypto.randomUUID()}`,
+    revision: {
+      workspaceId: "wks_nitro_wiring",
+      generation: 1,
+      remote: { url: "https://github.com/acme/repo", connectionId },
+      defaultBranch: "main",
+      sha: "0".repeat(40),
+      access: "read",
+    },
+  })
+
+const lastWrite = () => vault.writes.at(-1)
+
+describe("the rules of a nitro turn in the session vault", () => {
+  it("writes them at create, keeps the channel rule, and at the turn end leaves only the channel rule and revokes the turn's token", async () => {
+    const first = turnVault()
+    // A rule before the turn has its sandbox waits for it.
+    await first.addRules([
+      bearerUrlRule("model-proxy-chat", "http://backend.test:8080/one", "one"),
+    ])
+    expect(vault.writes).toEqual([])
+    const created = await nitroConversationProvider({
+      sessions,
+      agentPassword: "agent-password",
+      vault: first,
+    }).create({})
+    expect(created.id).toBe("session-new")
+    const session = runVaultName("session-new")
+    expect(lastWrite()).toEqual({
+      vault: session,
+      hosts: ["backend.test:14330/sandbox-channel/v1", "backend.test:8080/one"],
+    })
+    // The turn mints its GitHub token; its rules join the turn's rules.
+    await first.github()
+    expect(log.minted).toEqual([
+      { installationId: 333, repositories: ["repo"] },
+    ])
+    expect(
+      lastWrite()?.hosts.some((host) => host.startsWith("github.com")),
+    ).toBe(true)
+    expect(lastWrite()?.hosts).toContain("backend.test:8080/one")
+
+    await first.close()
+    expect(lastWrite()).toEqual({
+      vault: session,
+      hosts: ["backend.test:14330/sandbox-channel/v1"],
+    })
+    expect(log.revoked).toEqual(["ghs_333"])
+  })
+
+  it("stops the processes of an earlier turn before a resumed session gets the rules of the next turn", async () => {
+    const next = turnVault()
+    await next.addRules([
+      bearerUrlRule("tool-bridge", "http://backend.test:41234/two", "two"),
+    ])
+    events.length = 0
+    const writes = vault.writes.length
+    const resumed = await nitroConversationProvider({
+      sessions,
+      agentPassword: "agent-password",
+      vault: {
+        ...next,
+        bind: async (id) => {
+          events.push("bind")
+          await next.bind(id)
+        },
+      },
+    }).resume({ id: "session-old" })
+    expect(resumed?.id).toBe("session-old")
+    expect(events[0]).toMatch(/^exec /)
+    expect(events[1]).toBe("bind")
+    expect(vault.writes.slice(writes)).toEqual([
+      {
+        vault: runVaultName("session-old"),
+        hosts: [
+          "backend.test:14330/sandbox-channel/v1",
+          "backend.test:41234/two",
+        ],
+      },
+    ])
+    await next.close()
+  })
+})
+
+describe("a detached nitro session", () => {
+  it("gives no handle for a session with no claimed pool task", async () => {
+    vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+    vi.stubEnv("AGENT_SANDBOX_CLUSTER", "agent")
+    vi.stubEnv("AGENT_SANDBOX_TASK_FAMILY", "agent")
+    vi.stubEnv("AGENT_SANDBOX_BUCKET", "agent-config")
+    vi.stubEnv("AGENT_SANDBOX_RUN_FUNCTION", "agent-run")
+    vi.stubEnv("AGENT_VAULT_ADDR", address)
+    vi.stubEnv("AGENT_VAULT_OWNER_PASSWORD", "owner-password")
+    vi.stubEnv("AUTH_SECRET", "a".repeat(40))
+    vi.stubEnv("SANDBOX_CALLBACK_HOST", "backend.test")
+    await expect(
+      attachProviderSandbox({
+        provider: "nitro",
+        providerSandboxId: crypto.randomUUID(),
+      }),
+    ).resolves.toBeNull()
+  })
+})
