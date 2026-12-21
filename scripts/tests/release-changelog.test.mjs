@@ -311,7 +311,7 @@ jq -r "$3" "$FAKE_GH_DIR/$(printf '%s' "$1" | tr '/?&=' '____')"
   return spawnSync("bash", ["-c", step.run], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, PATH: `${api}${delimiter}${process.env.PATH}`, FAKE_GH_DIR: api, REPO: "acme/widgets", GITHUB_RUN_ID: "999", GITHUB_SHA: git(dir, "rev-parse", "main"), ...env },
+    env: { ...process.env, PATH: `${api}${delimiter}${process.env.PATH}`, FAKE_GH_DIR: api, REPO: "acme/widgets", GITHUB_SHA: git(dir, "rev-parse", "main"), ...env },
   })
 }
 
@@ -376,7 +376,7 @@ test("the Release job keeps only the pushes of a release editor after the record
     [activity]: pushes.toReversed(),
     [runs]: { workflow_runs: [{ id: 999, head_sha: main }, ...records.toReversed().map(([id, head_sha]) => ({ id, head_sha }))] },
     "repos/acme/widgets/actions/runs/999/artifacts": { artifacts: [] },
-    ...Object.fromEntries(records.map(([id, , sha]) => [`repos/acme/widgets/actions/runs/${id}/artifacts`, { artifacts: [{ name: "logs" }, { name: `version-commit-${sha}` }] }])),
+    ...Object.fromEntries(records.map(([id, , sha]) => [`repos/acme/widgets/actions/runs/${id}/artifacts`, { artifacts: [{ name: "logs", created_at: "2026-12-21T01:00:00Z" }, { name: `version-commit-${sha}`, created_at: "2026-12-21T01:00:00Z" }] }])),
     ...roles,
   })
   const actionPush = push("force_push", main, action, "github-actions[bot]", "Bot")
@@ -444,7 +444,13 @@ test("the Release job keeps only the pushes of a release editor after the record
   // A rerun uses the record of an earlier attempt of the same run.
   result = findEdits(dir, {
     ...answers([push("force_push", person, newer, "github-actions[bot]", "Bot"), push("push", newer, bot, "an-admin", "User")], [[1, main, action]]),
-    "repos/acme/widgets/actions/runs/999/artifacts": { artifacts: [{ name: `version-commit-${newer}` }] },
+    // The second attempt recorded the newer commit.
+    "repos/acme/widgets/actions/runs/999/artifacts": {
+      artifacts: [
+        { name: `version-commit-${action}`, created_at: "2026-12-21T01:00:00Z" },
+        { name: `version-commit-${newer}`, created_at: "2026-12-21T02:00:00Z" },
+      ],
+    },
   })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.kept, bot)

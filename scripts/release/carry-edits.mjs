@@ -55,9 +55,10 @@ function readAt(commit, paths) {
 
 // The changesets of a commit that name a package, by name.
 function changesetsAt(commit) {
-  const paths = git(["ls-tree", "-r", "--name-only", commit, "--", ".changeset"])
+  // NUL ends each path, so that Git does not quote a path with other letters.
+  const paths = git(["ls-tree", "-r", "-z", "--name-only", commit, "--", ".changeset"])
     .toString()
-    .split("\n")
+    .split("\0")
     .filter((path) => path.endsWith(".md") && path !== ".changeset/README.md")
   return new Map(
     [...readAt(commit, paths)]
