@@ -78,9 +78,9 @@ const normalize = (text) =>
 // The lines of the newest version of a CHANGELOG, and the line range of each
 // list item of that version, with its indented lines. A blank line is part of
 // an entry when an indented line follows it. The version is null when the
-// earlier CHANGELOG has its heading too.
+// earlier CHANGELOG has its heading too. An editor can save CRLF line ends.
 function newestVersion(notes, earlier) {
-  const lines = notes.split("\n")
+  const lines = notes.replace(/\r\n?/g, "\n").split("\n")
   const start = lines.findIndex((line) => line.startsWith("## "))
   if (start === -1 || earlier.split("\n").includes(lines[start])) return null
   const next = lines.findIndex((line, index) => index > start && line.startsWith("## "))
@@ -113,17 +113,13 @@ const files = readdirSync("packages")
 const edited = git(["for-each-ref", "--format=%(objectname)", "refs/version-pr/notes"]).toString().trim()
 if (!edited) console.log("carry-edits: no notes of the version PR to keep")
 // The notes of the version PR, and the main commit that they were made from.
-// Notes from before the markers come from a main commit whose changelog wrote
-// no marker: then a missing entry is not a deletion.
 const base = edited && git(["merge-base", "HEAD", edited]).toString().trim()
-const config = ".changeset/config.json"
-const marked = edited && String(JSON.parse(readAt(base, [config]).get(config)).changelog).includes("changelog-marker.mjs")
-const editedNotes = marked ? readAt(edited, files) : new Map()
-const publishedNotes = marked ? readAt(base, files) : new Map()
-const originals = marked ? changesetsAt(base) : new Map()
+const editedNotes = edited ? readAt(edited, files) : new Map()
+const publishedNotes = edited ? readAt(base, files) : new Map()
+const originals = edited ? changesetsAt(base) : new Map()
 const earlierNotes = readAt("HEAD", files)
 
-for (const file of marked ? files : []) {
+for (const file of edited ? files : []) {
   const version = newestVersion(readFileSync(file, "utf8"), earlierNotes.get(file) ?? "")
   if (!version) continue
   const pkg = JSON.parse(readFileSync(join(file, "..", "package.json"), "utf8")).name

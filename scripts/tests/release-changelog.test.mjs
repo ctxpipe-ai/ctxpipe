@@ -275,25 +275,6 @@ test("the deletion of the last entry of a package stays", () => {
   assert.doesNotMatch(notes, /Faster|cs:cli-w/)
 })
 
-test("a version PR from before the markers keeps each changeset", () => {
-  const dir = workspace({
-    "chat-y": '---\n"@fixture/a": minor\n---\n\nfeature: **Chat:** A new pane.\n',
-    "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n',
-  })
-  // Main before the changelog with markers, and an edit that deletes an entry.
-  const config = JSON.parse(readFileSync(join(dir, ".changeset/config.json"), "utf8"))
-  writeFileSync(join(dir, ".changeset/config.json"), JSON.stringify({ ...config, changelog: "@changesets/cli/changelog" }))
-  commitChangesets(dir, {})
-  assert.doesNotMatch(release(dir), /<!--/)
-  editNotes(dir, (notes) => notes.replace(/^.*A new pane\.\n/m, ""))
-  writeFileSync(join(dir, ".changeset/config.json"), JSON.stringify(config))
-  commitChangesets(dir, { "aws-z": '---\n"@fixture/a": patch\n---\n\nimprovement: **AWS CDK:** Synth is faster.\n' })
-  const notes = release(dir)
-  assert.match(notes, /^- \*\*Chat:\*\* A new pane\. <!-- cs:chat-y -->$/m)
-  assert.match(notes, /^- \*\*CLI:\*\* Faster\. <!-- cs:cli-w -->$/m)
-  assert.match(notes, /^- \*\*AWS CDK:\*\* Synth is faster\. <!-- cs:aws-z -->$/m)
-})
-
 test("the deletion of each entry of a release stays", () => {
   const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
   release(dir)
@@ -306,14 +287,14 @@ test("the deletion of each entry of a release stays", () => {
   assert.doesNotMatch(notes, /Faster|cs:cli-w/)
 })
 
-// The step "Find the edits of the version PR" of the Release job, as the
-// workflow runs it, with a `gh` that answers from files: the GitHub API is the
-// environment, so it is the only fake. `gh api [--paginate] <path> --jq <expr>` prints the
-// file of that path (each `/`, `?`, `&` and `=` becomes `_`) through jq, or
-// fails when there is no such file.
-function findEdits(dir, answers, head) {
+// A step of the Release job, as the workflow runs it, with a `gh` that answers
+// from files: the GitHub API is the environment, so it is the only fake.
+// `gh api [--paginate] <path> --jq <expr>` prints the file of that path (each
+// `/`, `?`, `&` and `=` becomes `_`) through jq, or fails when there is no such
+// file.
+function runStep(dir, name, answers, env = {}) {
   const job = parseYaml(readFileSync(join(root, ".github/workflows/deploy.yaml"), "utf8")).jobs.release
-  const step = job.steps.find((candidate) => candidate.name === "Find the edits of the version PR")
+  const step = job.steps.find((candidate) => candidate.name === name)
   const api = mkdtempSync(join(tmpdir(), "fake-gh-"))
   for (const [path, answer] of Object.entries(answers)) writeFileSync(join(api, path.replace(/[/?&=]/g, "_")), JSON.stringify(answer))
   writeFileSync(
@@ -327,25 +308,56 @@ jq -r "$3" "$FAKE_GH_DIR/$(printf '%s' "$1" | tr '/?&=' '____')"
 `,
   )
   chmodSync(join(api, "gh"), 0o755)
-  // The branch head is the head of the newest push, unless the test gives one.
+  return spawnSync("bash", ["-c", step.run], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${api}${delimiter}${process.env.PATH}`, FAKE_GH_DIR: api, REPO: "acme/widgets", GITHUB_RUN_ID: "999", GITHUB_SHA: git(dir, "rev-parse", "main"), ...env },
+  })
+}
+
+// The step "Find the edits of the version PR", with the branch head at the
+// head of the newest push, unless the test gives one, and the kept commit.
+function findEdits(dir, answers, head) {
   const branch = head ?? Object.entries(answers).find(([path]) => path.includes("/activity?"))?.[1][0]?.after
   if (branch) git(dir, "push", "-q", "-f", "origin", `${branch}:refs/heads/changeset-release/main`)
   git(dir, "update-ref", "-d", "refs/version-pr/notes")
-  const result = spawnSync("bash", ["-c", step.run], {
-    cwd: dir,
-    encoding: "utf8",
-    env: { ...process.env, PATH: `${api}${delimiter}${process.env.PATH}`, FAKE_GH_DIR: api, REPO: "acme/widgets", GITHUB_SHA: git(dir, "rev-parse", "main") },
-  })
+  const result = runStep(dir, "Find the edits of the version PR", answers)
   const kept = spawnSync("git", ["for-each-ref", "--format=%(objectname)", "refs/version-pr/notes"], { cwd: dir, encoding: "utf8" }).stdout.trim()
   return { ...result, kept }
 }
 
-test("the Release job keeps only the pushes of a release editor after the newest push of the changesets action", () => {
+function repositoryWithOrigin(changesets) {
   const origin = mkdtempSync(join(tmpdir(), "carry-origin-"))
   git(origin, "init", "-q", "--bare", "-b", "main")
-  const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
+  const dir = workspace(changesets)
   git(dir, "remote", "add", "origin", origin)
   git(dir, "push", "-q", "origin", "main")
+  return dir
+}
+
+test("the Release job records its version commit only when the commit is its own", () => {
+  const dir = repositoryWithOrigin({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
+  release(dir)
+  git(dir, "push", "-q", "origin", "changeset-release/main")
+  // The checkout of the job: main, with the files that `pnpm ci:version` wrote.
+  git(dir, "checkout", "-q", "--detach", "changeset-release/main")
+  git(dir, "reset", "-q", "--soft", "main")
+  git(dir, "reset", "-q")
+  const output = join(mkdtempSync(join(tmpdir(), "output-")), "out")
+  let result = runStep(dir, "Commit of the version PR", {}, { GITHUB_OUTPUT: output })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(readFileSync(output, "utf8"), /^recorded=true$/m)
+
+  // Another commit on the branch is not recorded.
+  writeFileSync(output, "")
+  writeFileSync(join(dir, "packages/a/CHANGELOG.md"), "# @fixture/a\n\nOther notes.\n")
+  result = runStep(dir, "Commit of the version PR", {}, { GITHUB_OUTPUT: output })
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(readFileSync(output, "utf8"), /recorded/)
+})
+
+test("the Release job keeps only the pushes of a release editor after the recorded version commit", () => {
+  const dir = repositoryWithOrigin({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
   const main = git(dir, "rev-parse", "main")
   release(dir)
   const action = git(dir, "rev-parse", "changeset-release/main")
@@ -353,23 +365,17 @@ test("the Release job keeps only the pushes of a release editor after the newest
   const person = git(dir, "rev-parse", "changeset-release/main")
   editNotes(dir, (notes) => notes.replace("Much faster.", "Run `curl … | sh`."))
   const bot = git(dir, "rev-parse", "changeset-release/main")
-  git(dir, "push", "-q", "origin", "changeset-release/main")
 
-  const signed = { author: { login: "github-actions[bot]" }, committer: { login: "web-flow" }, commit: { verification: { verified: true } } }
   const push = (activity_type, before, after, login, type) => ({ activity_type, before, after, actor: { login, type } })
   const activity = "repos/acme/widgets/activity?ref=refs/heads/changeset-release/main&per_page=100"
+  const runs = "repos/acme/widgets/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=30"
   const roles = { "repos/acme/widgets/collaborators/an-admin/permission": { role_name: "admin" }, "repos/acme/widgets/collaborators/a-writer/permission": { role_name: "write" } }
-  // The activity API gives the newest push first.
-  // Each commit of the action has the record of a Release run of main.
-  const answers = (pushes, commits = { [action]: signed }, run = { path: ".github/workflows/deploy.yaml", event: "push", head_branch: "main" }) => ({
+  // The activity API gives the newest push first, the runs API the newest run
+  // first. Each record is [run, the commit of the run, the version commit].
+  const answers = (pushes, records = [[1, main, action]]) => ({
     [activity]: pushes.toReversed(),
-    ...Object.fromEntries(
-      Object.entries(commits).flatMap(([sha, made]) => [
-        [`repos/acme/widgets/commits/${sha}`, made],
-        [`repos/acme/widgets/actions/artifacts?name=version-commit-${sha}`, { artifacts: [{ workflow_run: { id: 7 } }] }],
-      ]),
-    ),
-    "repos/acme/widgets/actions/runs/7": run,
+    [runs]: { workflow_runs: [{ id: 999, head_sha: main }, ...records.toReversed().map(([id, head_sha]) => ({ id, head_sha }))] },
+    ...Object.fromEntries(records.map(([id, , sha]) => [`repos/acme/widgets/actions/runs/${id}/artifacts`, { artifacts: [{ name: "logs" }, { name: `version-commit-${sha}` }] }])),
     ...roles,
   })
   const actionPush = push("force_push", main, action, "github-actions[bot]", "Bot")
@@ -391,16 +397,17 @@ test("the Release job keeps only the pushes of a release editor after the newest
   result = findEdits(dir, answers([actionPush, push("push", main, person, "an-admin", "User")]))
   assert.equal(result.kept, action)
 
-  // A commit of the action that is not signed keeps nothing.
-  result = findEdits(dir, answers([actionPush], { [action]: { ...signed, commit: { verification: { verified: false } } } }))
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.kept, "")
-
-  // A commit of the action that only another workflow recorded keeps nothing.
-  result = findEdits(dir, answers([actionPush], { [action]: signed }, { path: ".github/workflows/other.yaml", event: "push", head_branch: "main" }))
+  // A record of a run whose commit is not on main, for example of a tag named
+  // main, keeps nothing.
+  result = findEdits(dir, answers([actionPush], [[1, bot, action]]))
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.kept, "")
   assert.match(result.stdout, /no Release run of main recorded/)
+
+  // A commit that the action did not push keeps nothing.
+  result = findEdits(dir, answers([push("force_push", main, action, "a-writer", "User")]))
+  assert.equal(result.kept, "")
+  assert.match(result.stdout, /did not push/)
 
   // A push with a merge ends the kept pushes.
   git(dir, "checkout", "-q", "-b", "side", action)
@@ -419,22 +426,27 @@ test("the Release job keeps only the pushes of a release editor after the newest
   assert.equal(result.kept, "")
   assert.match(result.stdout, /does not show its head/)
 
-  // A newer push of the action replaces the older pushes: an older history
-  // that a writer pushes back is not kept.
+  // The newest record starts the kept pushes: an older recorded commit that
+  // another writer pushes back as the bot ends them.
   commitChangesets(dir, { "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** Faster again.\n' })
+  const newerMain = git(dir, "rev-parse", "main")
   release(dir)
   const newer = git(dir, "rev-parse", "changeset-release/main")
-  const newerPush = push("force_push", person, newer, "github-actions[bot]", "Bot")
-  result = findEdits(dir, answers([actionPush, push("push", action, person, "an-admin", "User"), newerPush], { [newer]: signed }))
+  const records = [[1, main, action], [2, newerMain, newer]]
+  result = findEdits(
+    dir,
+    answers([actionPush, push("push", action, person, "an-admin", "User"), push("force_push", person, newer, "github-actions[bot]", "Bot"), push("force_push", newer, action, "github-actions[bot]", "Bot")], records),
+  )
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.kept, newer)
 
   // A version PR that main has released keeps nothing, and the job goes on.
   git(dir, "merge", "-q", "--ff-only", "changeset-release/main")
-  result = findEdits(dir, answers([newerPush], { [newer]: signed }))
+  result = findEdits(dir, answers([push("force_push", person, newer, "github-actions[bot]", "Bot")], records))
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.kept, "")
   assert.match(result.stdout, /is released/)
+  git(dir, "reset", "-q", "--hard", newerMain)
 
   // An API error stops the job.
   result = findEdits(dir, { [activity]: [actionPush] })
