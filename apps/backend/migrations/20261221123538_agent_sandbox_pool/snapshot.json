@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "6f997ab4-de76-4f56-b872-244868e8b1a3",
+  "id": "0eb8576b-76ee-4432-8ebe-57730b7358d5",
   "prevIds": ["44748775-0da5-4412-93db-dece31aa2852"],
   "ddl": [
     {
@@ -660,45 +660,6 @@
       "generated": null,
       "identity": null,
       "name": "handed_off_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent_sandbox_pool_tasks"
-    },
-    {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "cleanup_until",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent_sandbox_pool_tasks"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "cleanup_token",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent_sandbox_pool_tasks"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 1,
-      "default": "'{}'",
-      "generated": null,
-      "identity": null,
-      "name": "cleaned",
       "entityType": "columns",
       "schema": "public",
       "table": "agent_sandbox_pool_tasks"

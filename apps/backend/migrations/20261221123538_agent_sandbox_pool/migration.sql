@@ -7,10 +7,7 @@ CREATE TABLE "agent_sandbox_pool_tasks" (
 	"url_expires_at" timestamp with time zone,
 	"session_id" text UNIQUE,
 	"claimed_at" timestamp with time zone,
-	"handed_off_at" timestamp with time zone,
-	"cleanup_until" timestamp with time zone,
-	"cleanup_token" text,
-	"cleaned" text[] DEFAULT '{}'::text[] NOT NULL
+	"handed_off_at" timestamp with time zone
 );
 --> statement-breakpoint
 CREATE TABLE "agent_sandbox_waits" (

@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm"
 import { pgTable, text, timestamp } from "drizzle-orm/pg-core"
 
 /**
@@ -14,11 +13,8 @@ import { pgTable, text, timestamp } from "drizzle-orm/pg-core"
  * - `claimed`: one session took the task. It never goes back to the pool.
  *   `handedOffAt` records the end of a handoff that succeeded.
  * - `failing`: a broker fails or ends the session of the task. The row
- *   stays until each cleanup step succeeded, so the sweep tries again after
- *   a failure. `cleanupUntil` is the end of the lease of the broker that
- *   cleans up, and `cleanupToken` names that broker: no other broker cleans
- *   up the row before the lease ends. `cleaned` names the steps
- *   that succeeded, so a retry does only the others.
+ *   stays until each cleanup step succeeded, and each sweep runs the steps
+ *   again until then. Each step is safe to run twice.
  *
  * Each stop of an unclaimed task deletes its row.
  */
@@ -49,18 +45,6 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
     withTimezone: true,
     mode: "date",
   }),
-  /** The end of the lease of the cleanup of a `failing` row. */
-  cleanupUntil: timestamp("cleanup_until", {
-    withTimezone: true,
-    mode: "date",
-  }),
-  /** The random token of the broker that holds the cleanup lease. */
-  cleanupToken: text("cleanup_token"),
-  /** The cleanup steps of a `failing` row that succeeded. */
-  cleaned: text("cleaned", { enum: ["vault", "config", "channel", "task"] })
-    .array()
-    .notNull()
-    .default(sql`'{}'::text[]`),
 })
 
 /**
