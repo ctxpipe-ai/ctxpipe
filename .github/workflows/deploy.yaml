@@ -484,10 +484,7 @@ jobs:
     needs:
       - publish_images
       - ecr_digests
-    # actions: read for the step "Find the edits of the version PR": it reads
-    # the artifacts and the runs of this workflow.
     permissions:
-      actions: read
       contents: write
       pull-requests: write
       id-token: write
@@ -531,101 +528,6 @@ jobs:
         with:
           bun-version: 1.4.5
 
-      # The edits of the version PR that `pnpm ci:version` keeps (ADR-020
-      # item 8, scripts/release/carry-edits.mjs). It keeps only the edits of a
-      # release editor after the version commit of the newest Release run of
-      # main that recorded one (step "Record the commit of the version PR").
-      # Another workflow can push a signed commit as github-actions[bot] too,
-      # but it cannot add an artifact to a push run of this workflow on a
-      # commit of main. The version commit must not be released yet. In the
-      # activity of the branch, the push of that commit by the changesets
-      # action starts the kept pushes. Each later push must add commits with
-      # no merge on the push before it, and its pusher must be a user with the
-      # admin or maintain role. The pusher comes from the activity, not from
-      # the commit, so a commit cannot give itself another author. The head of
-      # the newest such push becomes refs/version-pr/notes, which the reset of
-      # the changesets action keeps. Another push, and each push after it, is
-      # not kept. A Git or API error, or an activity that does not show the
-      # branch head yet, stops the job, so that it does not push notes with no
-      # edits.
-      - name: Find the edits of the version PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          keep_nothing() {
-            echo "::warning::The version PR keeps no edit: $1."
-            exit 0
-          }
-          # A commit that is not here yet is fetched; a failed fetch stops the job.
-          have() { git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q origin "$1"; }
-          head=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
-          if [ -z "$head" ]; then
-            echo "No version PR, so no edit to keep."
-            exit 0
-          fi
-          git fetch -q origin "$head"
-          # The version commit of the newest Release run of main that recorded
-          # one, in the newest 20 runs: one page, so that the first run after
-          # the record step does not read the whole history. A rerun of this
-          # run can use the record of an earlier attempt.
-          runs=$(gh api "repos/$REPO/actions/workflows/deploy.yaml/runs?branch=main&event=push&per_page=20" \
-            --jq '.workflow_runs[] | [.id, .head_sha] | join(" ")')
-          first=""
-          while read -r run sha; do
-            if ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA" 2>/dev/null; then
-              continue
-            fi
-            # The record of the newest attempt of the run.
-            name=$(gh api "repos/$REPO/actions/runs/$run/artifacts" \
-              --jq '[.artifacts[] | select(.name | startswith("version-commit-"))] | sort_by(.created_at) | last | .name // ""')
-            first=${name#version-commit-}
-            if [ -n "$first" ]; then
-              break
-            fi
-          done <<< "$runs"
-          [ -n "$first" ] || keep_nothing "none of the newest 20 Release runs of main recorded a version commit"
-          have "$first"
-          if git merge-base --is-ancestor "$first" "$GITHUB_SHA"; then
-            echo "The version PR of $first is released, so no edit to keep."
-            exit 0
-          fi
-          # The newest 100 pushes to the branch (one page), newest first, as
-          # "type before after pusher kind".
-          pushes=$(gh api "repos/$REPO/activity?ref=refs/heads/changeset-release/main&per_page=100" \
-            --jq '.[] | [.activity_type, .before, .after, .actor.login, .actor.type] | join(" ")')
-          if [ "$(awk 'NR == 1 { print $3 }' <<< "$pushes")" != "$head" ]; then
-            echo "::error::The activity of the version PR does not show its head $head yet. Rerun the job."
-            exit 1
-          fi
-          # The pushes after the newest push of the version commit by the
-          # action, oldest first.
-          later=$(awk -v first="$first" '$3 == first && $4 == "github-actions[bot]" { found = 1; exit } { lines[NR] = $0 }
-            END { if (found) for (i = NR - 1; i > 0; i--) print lines[i]; else print "none" }' <<< "$pushes")
-          [ "$later" != none ] || keep_nothing "the newest 100 pushes have no push of $first by the changesets action"
-          kept=$first
-          while read -r type before after login kind; do
-            [ -n "$type" ] || continue
-            role=none
-            if [ "$kind" = User ]; then
-              role=$(gh api "repos/$REPO/collaborators/$login/permission" --jq .role_name)
-            fi
-            merges=""
-            if [ "$type" = push ] && [ "$before" = "$kept" ]; then
-              have "$after"
-              merges=$(git rev-list --merges "$before..$after")
-            fi
-            if [ "$type" != push ] || [ "$before" != "$kept" ] || { [ "$role" != admin ] && [ "$role" != maintain ]; } || [ -n "$merges" ]; then
-              echo "::warning::The version PR keeps no edit from $after on ($type by $login, $role)."
-              break
-            fi
-            echo "- $login: $before..$after" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-            kept=$after
-          done <<< "$later"
-          git update-ref refs/version-pr/notes "$kept"
-          echo "The version PR keeps the notes of $kept."
-
       # changesets/action v2 pushes the version commit through the GitHub API
       # and takes the token only from `github-token`, not from GITHUB_TOKEN.
       - name: Create Release Pull Request or Publish
@@ -639,10 +541,6 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         env:
           IMAGE_TAG: ${{ github.sha }}
-      # `recorded` is true when the commit is the one that this job made: its
-      # parent is the commit of this run, and its tree is the tree that
-      # `pnpm ci:version` wrote here. Another commit with the same tree holds
-      # the same notes.
       - name: Commit of the version PR
         id: version-commit
         if: steps.changesets.outputs.pr-number != ''
@@ -651,23 +549,6 @@ jobs:
           sha=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
           [ -n "$sha" ]
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          git fetch -q origin "$sha"
-          git add -A
-          if [ "$(git rev-parse "$sha^")" = "$GITHUB_SHA" ] && [ "$(git rev-parse "$sha^{tree}")" = "$(git write-tree)" ]; then
-            echo "recorded=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::The version PR head $sha is not the commit of this job, so no edit of it is kept."
-          fi
-      # The record that a Release run of main made this commit, for the step
-      # "Find the edits of the version PR" of a later run. The artifact holds
-      # only the root package.json; its name holds the commit.
-      - name: Record the commit of the version PR
-        if: steps.version-commit.outputs.recorded == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: version-commit-${{ steps.version-commit.outputs.sha }}
-          path: package.json
-          retention-days: 90
 
   # The Merge gate of the version PR (CTX-1736). The changesets action pushes
   # it with GITHUB_TOKEN, and GitHub starts no workflow for that push. So this

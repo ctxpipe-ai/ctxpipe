@@ -18,15 +18,16 @@ App packages (`@ctxpipe/backend`, `@ctxpipe/ui`, etc.) may appear in the changes
 
 ## Kind
 
-A changeset that names a package starts its summary with a kind tag. The release notes list the changes in three groups by kind.
+A changeset that names a package starts its summary with a kind tag. The release notes list the changes in three groups by kind. The text of a `release: ` changeset opens the version section, before the groups. In each group, the entries are sorted by the bold area label at the start of their text, for example `**MCP:**`.
 
 | Tag | Use it for |
 |-----|------------|
 | `feature: ` | A new capability: a new connector, prop, page, tool, or command |
 | `improvement: ` | A change that makes an existing capability better: speed, quality, text, layout, or a dependency update |
 | `fix: ` | A correction of a defect: something that failed or gave a wrong result |
+| `release: ` | The announcement of a release, for example the highlights of a major version. Its text opens the version section, before the groups, with no heading and no commit. It takes no `!` |
 
-After the tag, start the text with the area in bold, for example `**MCP:**`, `**AWS CDK:**` or `**CLI:**`. Write one or two sentences that an operator or a user can act on; a breaking change may add its upgrade steps after them. A change that only touches tests, CI or internal structure, or that fixes a feature that no published version has, gets an empty changeset.
+After a `feature`, `improvement` or `fix` tag, start the text with the area in bold, for example `**MCP:**`, `**AWS CDK:**` or `**CLI:**`. Write one or two sentences that an operator or a user can act on; a breaking change may add its upgrade steps after them. A change that only touches tests, CI or internal structure, or that fixes a feature that no published version has, gets an empty changeset.
 
 Add `!` before the colon for a breaking change, for example `fix!: `. A breaking change needs an action from the operator or the user. A major bump is also breaking. With `pnpm changeset`, type the tag at the start of the summary prompt. An empty changeset has no kind. The changeset guard fails for a changeset that names a package and has no kind, or has no bold area label after the tag ([ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 7).
 
@@ -50,11 +51,11 @@ fix: **AWS CDK:** The sandbox host starts again after a reboot.
 
 ## Edit the release notes
 
-Edit the release notes in the version PR: change the text of an entry in a `CHANGELOG.md`, or delete an entry. Push each edit as a new commit on the version PR, with no force push and no merge. Only a user with the admin or maintain role can edit the notes. Keep the hidden marker `<!-- cs:<name> -->` at the end of the first line of each entry. The marker links the entry to its changeset.
+Edit the release notes in the version PR: change the text of an entry in a `CHANGELOG.md`, or delete an entry.
 
-When the Release job writes the version PR again, it keeps your edits ([`scripts/release/carry-edits.mjs`](../scripts/release/carry-edits.mjs), [ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 8). The new changes come in as new entries. A deleted entry stays deleted, and the release keeps its version. When your edit and a later change of the same changeset on `main` differ, your edit wins. The job keeps only the pushes of a release editor: a push of another writer, for example a bot, and each push after it, is lost.
+When the Release job writes the version PR again, it keeps your edits ([`scripts/release/carry-edits.mjs`](../scripts/release/carry-edits.mjs), [ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 8). It merges your notes with the new notes, as `git merge-file` does. The new changes come in as new entries, and a deleted entry stays deleted. When your edit and a later change of the same changeset on `main` differ, your edit wins. Keep the commit at the start of each entry (`- abc1234: …`): it tells a changed entry from a new one.
 
-Your edit adds a commit to the version PR, so its `Merge gate` fails until the Release job writes the version PR again. This occurs on the next merge to `main`. To do it with no merge, rerun the Release job of the newest Deploy run of `main`. Add text only inside an entry, for example as an indented line under a list entry: text with no marker outside an entry is lost. For a new entry, merge a new changeset to `main`.
+Your edit adds a commit to the version PR, so its `Merge gate` fails until the Release job writes the version PR again. This occurs on the next merge to `main`. To do it with no merge, rerun the Release job of the newest Deploy run of `main`. For a new entry, merge a new changeset to `main`.
 
 ## Snapshot prerelease
 

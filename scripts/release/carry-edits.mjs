@@ -2,174 +2,141 @@
 // item 8).
 //
 // On each push to main, changesets/action resets the release branch to main
-// and runs `pnpm ci:version` again, so `changeset version` writes the notes
-// again from the changesets. Each entry has the hidden marker of its changeset
-// (changelog-marker.mjs). `pnpm ci:version` runs this script after
-// `changeset version` and before the regroup step. It reads the notes of the
-// version PR: the commit `refs/version-pr/notes`, which the step "Find the
-// edits of the version PR" of the Release job writes. With no such commit, it
-// changes nothing. For the new version of each packages/*/CHANGELOG.md:
+// and runs `pnpm ci:version` again, so the notes are written again from the
+// changesets, and a hand edit of the version PR is lost. Thus `pnpm ci:version`
+// runs this script last. For each packages/*/CHANGELOG.md, it merges three
+// texts with `git merge-file`:
 //
-// - When an entry of a changeset of the version PR differs from that
-//   changeset (a person edited it), it writes the edited text, with the kind
-//   tag of the changeset. Thus the edit wins over a later change of the
-//   changeset on main.
-// - When such an entry is not in the notes of the version PR (a person
-//   deleted it), it removes the entry.
+// - base: the notes that `changeset version` and the regroup step write on the
+//   main commit that the version PR was made from (the merge base of HEAD and
+//   the branch), in a temporary worktree.
+// - edited: the notes on the head of the version PR.
+// - new: the notes that this run wrote.
 //
-// The script changes only the notes, for one package at a time. The
-// changesets, and thus the packages and the bumps of the release, stay as they
-// are. A changeset with no entry yet (a new merge) gives a new entry.
+// With no edit, edited is base, and the notes stay as this run wrote them. An
+// edit or a deletion in the version PR stays, and a new changeset adds its
+// entry. In a conflict, the edit wins, and the lines that only the new notes
+// add (new entries) stay next to it. The script changes no changeset.
 
-import { execFileSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
-
-import { parseChangeset, parseKind } from "./changelog.mjs"
-import { marker, markerPattern } from "./changelog-marker.mjs"
+import { execFileSync, spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 // Each Git error stops the script, and thus the release, so that the Release
 // job does not push notes with no edits.
-const git = (args, input) => execFileSync("git", args, { input, maxBuffer: 1 << 30 })
+const git = (args, options = {}) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, ...options })
 
-// The text of each path at a commit, or null for a path that is not there.
-// One `git cat-file` reads all of them.
-function readAt(commit, paths) {
-  const output = git(["cat-file", "--batch"], paths.map((path) => `${commit}:${path}\n`).join(""))
-  const files = new Map()
-  let at = 0
-  for (const path of paths) {
-    const end = output.indexOf("\n", at)
-    const header = output.subarray(at, end).toString()
-    if (header.endsWith(" missing")) {
-      files.set(path, null)
-      at = end + 1
+// The text of a file at a commit, or null when the commit has no such file.
+function show(commit, path) {
+  if (spawnSync("git", ["cat-file", "-e", `${commit}:${path}`]).status !== 0) return null
+  return git(["show", `${commit}:${path}`])
+}
+
+// The commit that the notes show at the start of an entry: the commit that
+// added its changeset. A later change of the changeset keeps it.
+const commitOf = (line) => /^- (?:\*\*Breaking:\*\* )?([0-9a-f]{7,40}): /.exec(line)?.[1]
+
+// One conflict of the merge: the edit wins. From the new notes, it keeps only
+// what they add: an entry with a commit that the base does not show (a new
+// changeset), or a heading or text that the base does not have. Those stay
+// before or after the edit, as in the new notes.
+function resolve(edited, base, added) {
+  const known = new Set(base.map(commitOf).filter(Boolean))
+  const parts = []
+  for (const line of added) {
+    if (parts.length === 0 || line.startsWith("- ") || line.startsWith("#")) parts.push([line])
+    else parts.at(-1).push(line)
+  }
+  const before = []
+  const after = []
+  let seen = false
+  for (const part of parts) {
+    const commit = commitOf(part[0])
+    const text = part.filter((line) => line.trim() !== "")
+    const isNew = commit ? !known.has(commit) : text.length > 0 && text.every((line) => !base.includes(line))
+    if (isNew) (seen ? after : before).push(...part)
+    else seen = true
+  }
+  return [...before, ...edited, ...after]
+}
+
+// The three-way merge of one CHANGELOG, with the conflicts resolved. The
+// heading of the new version comes from the new notes, so that a new bump
+// does not conflict with an edit.
+function merge(edited, base, added) {
+  const heading = /^## .*$/m.exec(added)?.[0]
+  const withHeading = (text) => (heading ? text.replace(/^## .*$/m, heading) : text)
+  const dir = mkdtempSync(join(tmpdir(), "version-pr-merge-"))
+  const texts = { edited: withHeading(edited), base: withHeading(base), new: added }
+  const files = Object.entries(texts).map(([name, text]) => {
+    writeFileSync(join(dir, name), text)
+    return join(dir, name)
+  })
+  const result = spawnSync("git", ["merge-file", "-p", "--diff3", "-L", "edited", "-L", "base", "-L", "new", ...files], {
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+  })
+  // The exit code is the number of conflicts, or more than 127 for an error.
+  if (result.status === null || result.status > 127) throw new Error(`git merge-file failed: ${result.stderr}`)
+  const lines = result.stdout.split("\n")
+  const out = []
+  for (let index = 0; index < lines.length; index++) {
+    if (!lines[index].startsWith("<<<<<<< edited")) {
+      out.push(lines[index])
       continue
     }
-    const size = Number(header.split(" ")[2])
-    files.set(path, output.subarray(end + 1, end + 1 + size).toString())
-    at = end + 1 + size + 1
-  }
-  return files
-}
-
-// The changesets of a commit that name a package, by name.
-function changesetsAt(commit) {
-  // NUL ends each path, so that Git does not quote a path with other letters.
-  const paths = git(["ls-tree", "-r", "-z", "--name-only", commit, "--", ".changeset"])
-    .toString()
-    .split("\0")
-    .filter((path) => path.endsWith(".md") && path !== ".changeset/README.md")
-  return new Map(
-    [...readAt(commit, paths)]
-      .map(([path, text]) => [basename(path, ".md"), parseChangeset(text)])
-      .filter(([, changeset]) => changeset?.packages.length > 0),
-  )
-}
-
-// A text with no space at the end of a line, and no blank line at its start
-// or end, so that the notes and a changeset compare.
-const normalize = (text) =>
-  text
-    .split("\n")
-    .map((line) => line.trimEnd())
-    .join("\n")
-    .trim()
-
-// The lines of the newest version of a CHANGELOG, and the line range of each
-// list item of that version, with its indented lines. A blank line is part of
-// an entry when an indented line follows it. The version is null when the
-// earlier CHANGELOG has its heading too. An editor can save CRLF line ends.
-function newestVersion(notes, earlier) {
-  const lines = notes.replace(/\r\n?/g, "\n").split("\n")
-  const start = lines.findIndex((line) => line.startsWith("## "))
-  if (start === -1 || earlier.split("\n").includes(lines[start])) return null
-  const next = lines.findIndex((line, index) => index > start && line.startsWith("## "))
-  const end = next === -1 ? lines.length : next
-  const entries = []
-  for (let index = start + 1; index < end; index++) {
-    if (lines[index].startsWith("- ")) entries.push({ start: index, end: index + 1 })
-    else if (lines[index].startsWith("  ") && entries.at(-1)?.end <= index) {
-      const entry = entries.at(-1)
-      if (lines.slice(entry.end, index).every((line) => line.trim() === "")) entry.end = index + 1
+    const parts = { edited: [], base: [], new: [] }
+    let part = parts.edited
+    for (index++; !lines[index].startsWith(">>>>>>> new"); index++) {
+      if (lines[index].startsWith("||||||| base")) part = parts.base
+      else if (lines[index] === "=======") part = parts.new
+      else part.push(lines[index])
     }
+    out.push(...resolve(parts.edited, parts.base, parts.new))
   }
-  return { lines, start, end, entries }
+  return out.join("\n")
 }
 
-// The text of an entry, as in its changeset: no list prefix, Breaking prefix,
-// commit, marker or indent.
-function entryText(lines) {
-  const [first, ...rest] = lines
-  const head = first.replace(markerPattern, "").replace(/^- (\*\*Breaking:\*\* )?([0-9a-f]{7,40}: )?/, "")
-  return normalize([head, ...rest.map((line) => line.replace(/^ {2}/, ""))].join("\n"))
+const branch = "refs/heads/changeset-release/main"
+const remote = "refs/remotes/origin/changeset-release/main"
+// `git ls-remote --exit-code` exits with 2 when the branch is not there.
+const listed = spawnSync("git", ["ls-remote", "--exit-code", "origin", branch], { encoding: "utf8" })
+if (listed.status === 2) {
+  console.log("carry-edits: no version PR, so no edit to keep")
+  process.exit(0)
 }
-
-// The text of a summary after its kind tag, as the notes show it.
-const summaryText = (summary) => normalize(parseKind(normalize(summary))?.text ?? normalize(summary))
+if (listed.status !== 0) throw new Error(`git ls-remote failed: ${listed.stderr}`)
+git(["fetch", "-q", "--no-tags", "origin", `+${branch}:${remote}`])
+if (spawnSync("git", ["merge-base", "--is-ancestor", remote, "HEAD"]).status === 0) {
+  console.log("carry-edits: main has the version PR, so no edit to keep")
+  process.exit(0)
+}
 
 const files = readdirSync("packages")
   .map((dir) => join("packages", dir, "CHANGELOG.md"))
   .filter((file) => existsSync(file))
-const edited = git(["for-each-ref", "--format=%(objectname)", "refs/version-pr/notes"]).toString().trim()
-if (!edited) console.log("carry-edits: no notes of the version PR to keep")
-// The notes of the version PR, and the main commit that they were made from.
-const base = edited && git(["merge-base", "HEAD", edited]).toString().trim()
-const editedNotes = edited ? readAt(edited, files) : new Map()
-const publishedNotes = edited ? readAt(base, files) : new Map()
-const originals = edited ? changesetsAt(base) : new Map()
-const earlierNotes = readAt("HEAD", files)
+const edited = new Map(files.map((file) => [file, show(remote, file)]))
 
-for (const file of edited ? files : []) {
-  const version = newestVersion(readFileSync(file, "utf8"), earlierNotes.get(file) ?? "")
-  if (!version) continue
-  const pkg = JSON.parse(readFileSync(join(file, "..", "package.json"), "utf8")).name
-  const editedVersion = editedNotes.get(file) && newestVersion(editedNotes.get(file), publishedNotes.get(file) ?? "")
-  // The text of each list entry of the version PR, and each changeset with a
-  // marker at the end of a line of that version.
-  const editedTexts = new Map()
-  const named = new Set()
-  for (const entry of editedVersion?.entries ?? []) {
-    const lines = editedVersion.lines.slice(entry.start, entry.end)
-    const name = markerPattern.exec(lines[0])?.[1]
-    if (name) editedTexts.set(name, entryText(lines))
-  }
-  for (const line of editedVersion?.lines.slice(editedVersion.start, editedVersion.end) ?? []) {
-    const name = markerPattern.exec(line)?.[1]
-    if (name) named.add(name)
-  }
+// The notes of the main commit of the version PR, as `pnpm ci:version` writes
+// them there, with no format step: the format step of this run changes the
+// same lines in the new notes and in the version PR, so the merge keeps it.
+const base = new Map()
+const worktree = mkdtempSync(join(tmpdir(), "version-pr-base-"))
+git(["worktree", "add", "-q", "--detach", worktree, git(["merge-base", "HEAD", remote]).trim()])
+try {
+  const config = join(worktree, ".changeset/config.json")
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), format: false }))
+  execFileSync("changeset", ["version"], { cwd: worktree, stdio: ["ignore", "ignore", "inherit"] })
+  execFileSync(process.execPath, ["scripts/release/changelog.mjs"], { cwd: worktree, stdio: "inherit" })
+  for (const file of files) base.set(file, existsSync(join(worktree, file)) ? readFileSync(join(worktree, file), "utf8") : "")
+} finally {
+  git(["worktree", "remove", "--force", worktree])
+}
 
-  const replacements = new Map()
-  for (const entry of version.entries) {
-    const lines = version.lines.slice(entry.start, entry.end)
-    const name = markerPattern.exec(lines[0])?.[1]
-    const original = originals.get(name)
-    if (!original?.packages.includes(pkg)) continue
-    if (!named.has(name)) {
-      console.log(`carry-edits: ${pkg}: the version PR deleted the entry of ${name}`)
-      replacements.set(entry.start, { end: entry.end, lines: [] })
-      continue
-    }
-    const editedText = editedTexts.get(name)
-    if (!editedText || editedText === summaryText(original.body)) continue
-    console.log(`carry-edits: ${pkg}: the version PR edited the entry of ${name}`)
-    const text = entryText(lines)
-    const kind = parseKind(text)
-    const [head, ...rest] = `${kind ? text.slice(0, text.length - kind.text.length) : ""}${editedText}`.split("\n")
-    const prefix = /^- ([0-9a-f]{7,40}: )?/.exec(lines[0])[0]
-    replacements.set(entry.start, {
-      end: entry.end,
-      lines: [`${prefix}${head} ${marker(name)}`, ...rest.map((line) => `  ${line}`)],
-    })
-  }
-  const out = []
-  for (let index = 0; index < version.lines.length; index++) {
-    const replacement = replacements.get(index)
-    if (!replacement) out.push(version.lines[index])
-    else {
-      out.push(...replacement.lines)
-      index = replacement.end - 1
-    }
-  }
-  writeFileSync(file, out.join("\n"))
+for (const file of files) {
+  const text = edited.get(file)
+  if (text === null || text === base.get(file)) continue
+  console.log(`carry-edits: ${file} keeps the edits of the version PR`)
+  writeFileSync(file, merge(text, base.get(file), readFileSync(file, "utf8")))
 }

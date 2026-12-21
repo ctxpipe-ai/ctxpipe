@@ -88,7 +88,7 @@ behavior.
 | `MODEL_EMBEDDING_NAME` | Optional embedding model ID. |
 | `MODEL_VISION_NAME` | Optional. The image model of the knowledge plane, on your model provider. It must take image input. The default depends on the provider: see [Model configuration](/docs/self-hosting/models#the-knowledge-store). |
 | `MODEL_PROVIDER_ALLOWLIST` | Optional. The OpenRouter providers that a model call can go to, separated by commas. When the decision model is Jev, the list must include `typesafe`. A bad value stops the backend at start. See [Model configuration](/docs/self-hosting/models#environment-variables). |
-| `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY` | Optional. The decision model of the knowledge plane. Without them, it is Jev on OpenRouter. See [Decision model](/docs/self-hosting/models#decision-model). |
+| `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY` | The decision model of the knowledge plane. Required, except when the model provider is on OpenRouter: then a default decision model uses the same key. See [Decision model](/docs/self-hosting/models#decision-model). |
 
 See [Model configuration](/docs/self-hosting/models) for provider-specific
 examples and embedding requirements.
@@ -109,12 +109,12 @@ first projection, and the readiness of each Workspace.
 The knowledge store needs:
 
 - ClickHouse. Docker Compose and `@ctxpipe/aws-cdk` include it.
-- A model provider for the embedding model and the image model: `openrouter`
-  or `openai-like` with `MODEL_PROVIDER_API_KEY`, or `bedrock` with an AWS
-  region. Azure is not supported.
-- A decision model. It is Jev on OpenRouter by default. With a model provider
-  that is not OpenRouter, set `DECISION_MODEL_PROVIDER` and
-  `DECISION_MODEL_API_KEY`. See
+- A model provider for the embedding model and the image model: `bedrock`
+  with an AWS region, or `openai-like` or `openrouter` with
+  `MODEL_PROVIDER_API_KEY`. Azure is not supported.
+- A decision model: set `DECISION_MODEL_PROVIDER` and
+  `DECISION_MODEL_API_KEY`. When the model provider is on OpenRouter, they are
+  optional: a default decision model uses the same key. See
   [Model configuration](/docs/self-hosting/models#the-knowledge-store).
 
 | Variable | Description |
