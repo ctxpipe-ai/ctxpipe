@@ -357,7 +357,8 @@ test("an edit of a package that the release does not bump does not carry", () =>
   commitChangesets(dir, {})
   release(dir)
   git(dir, "checkout", "-q", "changeset-release/main")
-  writeFileSync(join(dir, "packages/b/CHANGELOG.md"), published.replace("First release.", "Changed history."))
+  // A new heading does not make the published version an unreleased one.
+  writeFileSync(join(dir, "packages/b/CHANGELOG.md"), published.replace("First release.", "Changed history.").replace("## 1.0.0", "## 1.0.0 (x)"))
   git(dir, "commit", "-q", "-am", "Edit a published version")
   git(dir, "push", "-q", "origin", "changeset-release/main")
   git(dir, "checkout", "-q", "main")

@@ -91,7 +91,9 @@ function merge(dir, edited, base, added) {
   const heading = /^## .*$/m.exec(added)?.[0]
   const withHeading = (text) => (heading ? text.replace(/^## .*$/m, heading) : text)
   const texts = { edited: withHeading(edited), base: withHeading(base), new: added }
-  const size = Math.max(7, ...Object.values(texts).flatMap((text) => [...text.matchAll(/^([<|=>])\1*/gm)].map((match) => match[0].length))) + 1
+  let size = 8
+  for (const text of Object.values(texts))
+    for (const match of text.matchAll(/^([<|=>])\1*/gm)) size = Math.max(size, match[0].length + 1)
   for (const [name, text] of Object.entries(texts)) writeFileSync(join(dir, name), text)
   const result = spawnSync(
     "git",
@@ -163,9 +165,12 @@ try {
   for (const file of files) {
     const baseNotes = existsSync(join(worktree, file)) ? readFileSync(join(worktree, file), "utf8") : ""
     const editedNotes = show(remote, file)
-    // A package that this release does not bump has no unreleased version.
-    const newest = /^## .*$/m.exec(editedNotes ?? "")?.[0]
+    // A package that the version PR does not bump has no unreleased version:
+    // the base, which this job rendered, decides it, and the version PR must
+    // show the same version.
+    const newest = /^## .*$/m.exec(baseNotes)?.[0]
     if (!newest || (show("HEAD", file) ?? "").split("\n").includes(newest)) continue
+    if (/^## .*$/m.exec(editedNotes ?? "")?.[0] !== newest) continue
     // Only the unreleased version of the version PR counts.
     const edited = [...split(editedNotes)[0], ...split(baseNotes)[1]].join("\n")
     if (edited === baseNotes) continue
