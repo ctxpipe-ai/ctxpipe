@@ -229,8 +229,6 @@ export function nitroTarget(): NitroTarget {
 const URL_LIFETIME_S = 5 * 3600
 /** A pool task is replaced this long before the end of its URLs. */
 const URL_MARGIN_MS = 10 * 60_000
-/** A failed start pauses the starts of this broker this long. */
-const START_PAUSE_MS = 30_000
 /** The sweep stops a `starting` task after this time. */
 const START_LIMIT_MS = 5 * 60_000
 /** A session waits this long for a pool task. */
@@ -557,22 +555,19 @@ async function revokeVault(
  * proxy credential stops working; then the config (none after a handoff
  * that ended: the broker deleted it), the channel and the task. Each step
  * is safe to run twice, has a time limit, and runs also when another step
- * fails. `done` names the steps that the caller did just now. The row goes
- * when each step succeeded; else the next sweep runs them again.
+ * fails. The row goes when each step succeeded; else the next sweep runs
+ * them again.
  */
 async function cleanUpSession(
   target: NitroTarget,
   services: NitroServices,
   row: PoolTask,
-  done: { vault?: boolean; config?: boolean } = {},
 ): Promise<void> {
   const { sessionId, taskArn } = row
-  let cleaned =
-    done.vault || !sessionId ? true : await revokeVault(services, sessionId)
+  let cleaned = sessionId ? await revokeVault(services, sessionId) : true
   const steps = {
     config: async () => {
-      if (!done.config && !row.handedOffAt)
-        await deleteConfig(target, row.taskKey)
+      if (!row.handedOffAt) await deleteConfig(target, row.taskKey)
     },
     channel: async () => {
       if (sessionId) await services.channel.close(sessionId)
@@ -617,30 +612,25 @@ async function endSession(
   input: {
     sessionId: string
     cause: string
-    configDeleted: boolean
     /** A config write whose result is not known can still land. */
     configUnsettled?: boolean
   },
 ): Promise<void> {
-  const vault = await revokeVault(services, input.sessionId)
-  let config = input.configDeleted
-  if (!config)
-    try {
-      await withinLimit(deleteConfig(target, row.taskKey), CLEANUP_STEP_MS)
-      config = true
-    } catch (error) {
-      logCleanupFailed(row.taskKey, "config", error)
-    }
+  await revokeVault(services, input.sessionId)
+  try {
+    await withinLimit(deleteConfig(target, row.taskKey), CLEANUP_STEP_MS)
+  } catch (error) {
+    logCleanupFailed(row.taskKey, "config", error)
+  }
   const failing = await failSession(row, input.cause, {
     configSettlesMs: input.configUnsettled ? CONFIG_SETTLE_MS : undefined,
   })
-  if (failing)
-    await cleanUpSession(target, services, failing, { vault, config })
+  if (failing) await cleanUpSession(target, services, failing)
 }
 
 /**
  * Starts one task for each new `starting` row. A row whose start fails is
- * deleted, and the starts of this broker pause for `START_PAUSE_MS`.
+ * deleted, and the starts of this broker pause for 30 seconds.
  */
 async function refill(target: NitroTarget): Promise<void> {
   if (Date.now() < target.startsPausedUntil) return
@@ -663,7 +653,7 @@ async function refill(target: NitroTarget): Promise<void> {
         })
       } catch (error) {
         log.error({ step: "agent-sandbox.start-failed", error })
-        target.startsPausedUntil = Date.now() + START_PAUSE_MS
+        target.startsPausedUntil = Date.now() + 30_000
         await deletePoolTask(row.id, "starting")
       }
     }),
@@ -953,7 +943,6 @@ async function handOff(
     : undefined
   if (!isRunning(task)) return "discard"
   if (!(await ask(() => isClaimOpen(row.id, HANDOFF_MS)))) return "discard"
-  let configDeleted = false
   /** The write failed, but S3 may still store it: no answer, or a 5xx. */
   let configUnsettled = false
   try {
@@ -1000,12 +989,11 @@ async function handOff(
         return poll !== undefined && poll.getTime() <= until
       }),
     ])
-    configDeleted = deleted === true
     if (!polled) {
       logStartMarkerTaken(row.taskKey)
       throw new Error("The agent task did not poll its channel in time")
     }
-    if (!configDeleted)
+    if (!deleted)
       throw new Error("The config of the agent task was not deleted in time")
     if (!(await markPoolTaskHandedOff(row.id, HANDOFF_MS)))
       throw new Error(
@@ -1019,7 +1007,6 @@ async function handOff(
     await endSession(target, services, row, {
       sessionId: input.sessionId,
       cause: "the config handoff failed",
-      configDeleted,
       configUnsettled,
     }).catch((cleanupError: unknown) =>
       logCleanupFailed(row.taskKey, "session", cleanupError),
@@ -1128,10 +1115,10 @@ export function nitroSandboxProvider(input: {
   const services = { channel, vaultAccess: input.vaultAccess }
   /** Ends the session. Its vault goes first, before Postgres. */
   const destroy = async (sessionId: string) => {
-    const vault = await revokeVault(services, sessionId)
+    await revokeVault(services, sessionId)
     const row = await claimedPoolTask(sessionId)
     const failing = row && (await failSession(row, "the session ended"))
-    if (failing) await cleanUpSession(target, services, failing, { vault })
+    if (failing) await cleanUpSession(target, services, failing)
   }
   /** The channel handle, whose `destroy` ends the session too. */
   const handle = (sessionId: string): SandboxHandle =>
