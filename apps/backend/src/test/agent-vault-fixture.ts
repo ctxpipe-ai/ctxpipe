@@ -215,6 +215,7 @@ export async function withAgentVault<T>(
   const network = `ctxpipe-av-test-${id}`
   const closedNetwork = `ctxpipe-av-closed-${id}`
   const forwarderName = `ctxpipe-av-forward-${id}`
+  const apiForwarderName = `ctxpipe-av-api-${id}`
   const vaultName = `ctxpipe-av-test-${id}`
   const upstreamName = `ctxpipe-av-upstream-${id}`
   const gitToken = `ghs_${randomBytes(12).toString("hex")}`
@@ -350,35 +351,40 @@ exec node /tmp/upstream.cjs`,
     const extraCaDirectory = join(tls, "extra-ca")
     await mkdir(extraCaDirectory)
     await copyFile(join(tls, "ca.crt"), join(extraCaDirectory, "ca.crt"))
-    // One forwarder for the life of the fixture holds the host port, which
-    // Docker selects. A replaced Agent Vault answers at the same address, and
-    // nothing binds the host port again. Sandboxes on the closed network
-    // reach the proxy port through it too.
-    await docker(
-      "run",
-      "-d",
-      ...testLabelArgs(),
-      "--name",
-      forwarderName,
-      "--network",
-      network,
-      "-p",
-      "127.0.0.1::14321",
-      "-e",
-      `VAULT=${vaultName}`,
-      "--entrypoint",
-      "node",
-      input.image,
-      "-e",
-      `const net = require("node:net")
-for (const port of [14321, 14322]) net.createServer((client) => {
+    // A TCP forwarder to `port` of the vault, by its name on the test
+    // network: a replaced vault is behind the same forwarder.
+    const forward = (name: string, port: number, publish: string[] = []) =>
+      docker(
+        "run",
+        "-d",
+        ...testLabelArgs(),
+        "--name",
+        name,
+        "--network",
+        network,
+        ...publish,
+        "-e",
+        `VAULT=${vaultName}`,
+        "-e",
+        `PORT=${port}`,
+        "--entrypoint",
+        "node",
+        input.image,
+        "-e",
+        `const net = require("node:net")
+const port = Number(process.env.PORT)
+net.createServer((client) => {
   const vault = net.connect(port, process.env.VAULT)
   client.pipe(vault).pipe(client)
   vault.on("error", () => client.destroy())
   client.on("error", () => vault.destroy())
 }).listen(port, "0.0.0.0")`,
-    )
-    const address = `http://127.0.0.1:${await publishedPort(forwarderName, 14321)}`
+      )
+    // The API forwarder holds a host port that Docker selects, for the life
+    // of the fixture. A replaced Agent Vault answers at the same address, and
+    // nothing binds a host port again.
+    await forward(apiForwarderName, 14321, ["-p", "127.0.0.1::14321"])
+    const address = `http://127.0.0.1:${await publishedPort(apiForwarderName, 14321)}`
     const startVault = async () => {
       await dockerRunWithFiles(
         vaultName,
@@ -422,6 +428,8 @@ for (const port of [14321, 14322]) net.createServer((client) => {
     await startVault()
     if (input.closed) {
       await docker("network", "create", "--internal", closedNetwork)
+      // Only the proxy port: the closed network does not reach the API.
+      await forward(forwarderName, 14322)
       await docker("network", "connect", closedNetwork, forwarderName)
     }
     const sandboxNetwork = input.closed ? closedNetwork : network
@@ -522,6 +530,7 @@ for (const port of [14321, 14322]) net.createServer((client) => {
       vaultName,
       upstreamName,
       forwarderName,
+      apiForwarderName,
     ).catch(() => "")
     await docker("network", "rm", network).catch(() => "")
     if (input.closed)
@@ -613,8 +622,8 @@ export async function startTestAgentVaultEnv(
         )
         break
       } catch (error) {
-        if (attempt === 5 || !/address already in use/.test(String(error)))
-          throw error
+        const portTaken = /address already in use|port is already allocated/i
+        if (attempt === 5 || !portTaken.test(String(error))) throw error
         await docker("rm", "-f", "-v", name)
       }
     }
