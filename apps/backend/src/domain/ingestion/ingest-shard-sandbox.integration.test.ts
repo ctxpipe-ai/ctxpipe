@@ -231,7 +231,13 @@ describe("shard step egress", () => {
         expect(egress.modelProxyUrl).toBe(
           `https://backend.example.com/${orgSlug}/api/v1/workspace-chat/openai/v1`,
         )
-        await refreshIngestSandboxEgress({ orgId, runId, shard: 0, egress })
+        await refreshIngestSandboxEgress({
+          orgId,
+          runId,
+          shard: 0,
+          egress,
+          runKey: ingestSandboxThreadId(runId, 0),
+        })
         await inLock(egress.capability)
         return { owner, capability: egress.capability }
       })

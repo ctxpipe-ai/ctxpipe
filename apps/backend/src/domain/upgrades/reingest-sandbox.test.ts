@@ -26,6 +26,14 @@ describe("ingestSandboxUnavailable", () => {
     )
   })
 
+  it("lets re-ingestion run on nitro only with its cluster, and names the missing setting", () => {
+    const nitro = { SANDBOX_PROVIDER: "nitro" }
+    expect(
+      ingestSandboxUnavailable({ ...nitro, AGENT_SANDBOX_CLUSTER: "agent" }),
+    ).toBeNull()
+    expect(ingestSandboxUnavailable(nitro)).toContain("AGENT_SANDBOX_CLUSTER")
+  })
+
   it("blocks an unsandboxed deployment", () => {
     expect(
       ingestSandboxUnavailable({ SANDBOX_PROVIDER: "unsandboxed" }),

@@ -1563,6 +1563,7 @@ describe("mergeIngestPublish", () => {
       vi.stubEnv("MODEL_PROVIDER", "openai-like")
       vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
       vi.stubEnv("MODEL_PROVIDER_URL", "https://merge.test/v1")
+      vi.stubEnv("MODEL_FAST_NAME", "fast-model")
       vi.stubEnv("MODEL_HIGH_NAME", "high-model")
       // The model keeps each rule and lists both sources, as in production.
       const merged = area([OTHER, SOURCE_PATH], [...theirs, ...ours])

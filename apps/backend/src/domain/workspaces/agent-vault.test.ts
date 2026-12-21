@@ -187,12 +187,12 @@ function agentCoreAccess(
     SANDBOX_PROVIDER: "agentcore",
     SANDBOX_CALLBACK_HOST: "backend.ctxpipe.test",
   })
-  if (!access?.agentCore) throw new Error("No AgentCore access")
+  if (!access?.hosted) throw new Error("No AgentCore access")
   return {
     ...access,
     proxyHost: "10.0.0.1",
-    agentCore: {
-      ...access.agentCore,
+    hosted: {
+      ...access.hosted,
       lookup: async (hostname) => answers[hostname] ?? ["93.184.215.14"],
     },
   }
@@ -313,7 +313,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
       setRunVaultRules(
         {
           ...access,
-          agentCore: {
+          hosted: {
             isCallbackHost: () => false,
             lookup: () => Promise.reject(new Error("ESERVFAIL")),
           },
@@ -342,13 +342,83 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
     expect(calls.created).toBe(0)
   })
 
+  it("gives a nitro deployment the same checks: a private host, another port and the channel name are refused before a write", async () => {
+    const address = "http://agent-vault-nitro.test"
+    const calls = agentVault(address, () =>
+      HttpResponse.json({ unmatched_host_policy: "deny" }),
+    )
+    const access = agentVaultAccess({
+      AGENT_VAULT_ADDR: address,
+      AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+      SANDBOX_PROVIDER: "nitro",
+      SANDBOX_CALLBACK_HOST: "backend.ctxpipe.test",
+    })
+    if (!access?.hosted) throw new Error("No hosted checks for nitro")
+    const nitro: AgentVaultAccess = {
+      ...access,
+      hosted: {
+        ...access.hosted,
+        lookup: async (hostname) =>
+          hostname === "git.example.test" ? ["10.20.64.5"] : ["93.184.215.14"],
+      },
+    }
+    const sessionId = crypto.randomUUID()
+    await expect(
+      setRunVaultRules(
+        nitro,
+        sessionId,
+        ingestCredentialRules(plainGitEgress("git.example.test"), [], {
+          fetchSource: true,
+        }),
+        { replace: true },
+      ),
+    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
+    await expect(
+      setRunVaultRules(
+        nitro,
+        sessionId,
+        ingestCredentialRules(plainGitEgress("git.other.test", 8080), [], {
+          fetchSource: true,
+        }),
+        { replace: true },
+      ),
+    ).rejects.toThrow("names port 8080")
+    // Only the channel of the session sets its rule.
+    await expect(
+      setRunVaultRules(
+        nitro,
+        sessionId,
+        [
+          bearerUrlRule(
+            "sandbox-channel",
+            "http://backend.ctxpipe.test:14330/sandbox-channel/v1",
+            "t",
+          ),
+        ],
+        { replace: true },
+      ),
+    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
+    // A vault that forwards hosts with no rule is refused too.
+    await expect(
+      openRunVault({
+        access: nitro,
+        runKey: sessionId,
+        ttlSeconds: 60,
+        rules: [],
+        unmatchedHosts: "passthrough",
+      }),
+    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
+    expect(calls.created).toBe(0)
+    expect(calls.hosts).toEqual([])
+  })
+
   it("knows the backend's own callback name under the VPC DNS suffix only for a local address", () => {
     const access = agentVaultAccess({
       AGENT_VAULT_ADDR: "http://agent-vault.test",
       SANDBOX_PROVIDER: "agentcore",
       SANDBOX_CALLBACK_DNS_SUFFIX: "us-west-2.compute.internal",
     })
-    const isCallbackHost = access?.agentCore?.isCallbackHost
+    const isCallbackHost = access?.hosted?.isCallbackHost
     expect(isCallbackHost?.("ip-127-0-0-1.us-west-2.compute.internal")).toBe(
       true,
     )
@@ -373,7 +443,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
         AGENT_VAULT_OWNER_PASSWORD: "owner-password",
         ...(provider ? { SANDBOX_PROVIDER: provider } : {}),
       })
-      expect(access?.agentCore).toBeUndefined()
+      expect(access?.hosted).toBeUndefined()
       if (!access) throw new Error("No access")
       await setRunVaultRules(
         access,

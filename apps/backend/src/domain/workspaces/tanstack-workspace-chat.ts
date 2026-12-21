@@ -75,16 +75,20 @@ import { checkoutSessionBranch } from "./conversation-session-branch.js"
 import { nameConversationIfUnnamed } from "./conversation-title.js"
 import {
   type DockerRunVault,
+  type NitroTurnVault,
+  nitroTurnVault,
   openDockerRunVault,
   withGithubBeforeNetworkGit,
 } from "./docker-run-vault.js"
 import { adaptTanstackHandle, SANDBOX_GIT_GUARD } from "./job-sandbox.js"
 import type { JobSandboxHandle } from "./job-worktree.js"
 import { createChunkMasker, maskCredentials } from "./mask-credentials.js"
+import { nitroRuntime } from "./nitro-runtime.js"
 import { withOpencodeWarmup } from "./opencode-warmup.js"
 import { type WorkspaceRevision, workspaceRevisionSchema } from "./revision.js"
 import { workspaceRootPath } from "./root-path.js"
 import { recordedRunGitToken, revokeRunGitTokens } from "./run-git-tokens.js"
+import { isHostedProvider } from "./sandbox-callback-host.js"
 import { modelProxyCredentialRules } from "./sandbox-credential-rules.js"
 import { postgresSandboxInstanceStore } from "./sandbox-instance-store.js"
 import {
@@ -336,6 +340,50 @@ export function conversationSandboxProvider(
       ),
     ),
     proxyCaPem,
+  )
+}
+
+/**
+ * Nitro conversation sandboxes: a session is a pool task with its own vault
+ * (ADR-082). No warm pool and no Workspace base; the session agent writes
+ * the proxy CA and gives each command the proxy env of the session vault.
+ * With `vault`, the turn's rules go into the session vault when the turn has
+ * its sandbox. On a resumed session, each process of an earlier turn stops
+ * first: such a process must not get this turn's rules.
+ */
+export function nitroConversationProvider(input: {
+  sessions: SandboxProvider
+  /** This turn's OpenCode password (`turnAgentPassword`). */
+  agentPassword: string
+  vault?: NitroTurnVault
+}): SandboxProvider {
+  const { sessions, vault } = input
+  const bound: SandboxProvider = vault
+    ? {
+        ...sessions,
+        create: async (options) => {
+          const handle = await sessions.create(options)
+          try {
+            await vault.bind(handle.id)
+          } catch (error) {
+            // A session that cannot get its rules ends: no task stays
+            // claimed with no owner.
+            await sessions.destroy({ id: handle.id }).catch(() => undefined)
+            throw error
+          }
+          return handle
+        },
+        resume: async (options) => {
+          const handle = await sessions.resume(options)
+          if (!handle) return handle
+          await stopEarlierTurnProcesses(handle)
+          await vault.bind(handle.id)
+          return handle
+        },
+      }
+    : sessions
+  return withSessionOnlyEnv(
+    withDockerAgentPort(bound, { agentPassword: input.agentPassword }),
   )
 }
 
@@ -693,24 +741,33 @@ export async function endWorkspaceChatTurn(input: {
 }
 
 /**
- * The middleware that store the thread, hold the conversation lock, and
- * revoke the turn's GitHub tokens, in the order TanStack runs `onFinish`:
- * the final thread is stored before the lock is released (the lock comes
- * after `withPersistence`), and the lock is released before the tokens are
- * revoked, so a run capability can mint nothing after the revoke. A mint
- * already in flight is recorded for the sweep, and the route does not return
- * it.
+ * The middleware that store the thread, end the turn's rules in a nitro
+ * session vault, hold the conversation lock, and revoke the turn's GitHub
+ * tokens, in the order TanStack runs `onFinish`: the final thread is stored
+ * before the lock is released (the lock comes after `withPersistence`). The
+ * turn's rules end while the turn still holds the conversation, so that
+ * they never remove the rules of the next turn. The lock is released before
+ * the tokens are revoked, so a run capability can mint nothing after the
+ * revoke. A mint already in flight is recorded for the sweep, and the route
+ * does not return it.
  */
 export function workspaceChatLockMiddleware<
   Persistence extends ChatMiddleware,
   Lock extends ChatMiddleware,
 >(parts: {
   persistence: Persistence
+  endRules: () => Promise<void>
   lock: Lock
   revokeGitTokens: () => Promise<void>
-}): [Persistence, Lock, ChatMiddleware] {
+}): [Persistence, ChatMiddleware, Lock, ChatMiddleware] {
   return [
     parts.persistence,
+    defineChatMiddleware({
+      name: "workspace-chat-turn-rules",
+      onFinish: parts.endRules,
+      onError: parts.endRules,
+      onAbort: parts.endRules,
+    }),
     parts.lock,
     defineChatMiddleware({
       name: "workspace-chat-run-git-tokens",
@@ -773,15 +830,20 @@ async function startWorkspaceChat(
   // Revoke this turn's GitHub tokens once, as soon as it ends. A failure is
   // left for the sandbox sweep and never fails the turn.
   let revokeTurnGitTokens = async () => {}
+  // Nitro: the turn's rules leave the session vault before the turn
+  // releases the conversation.
+  let endTurnRules = async () => {}
   // The conversation is released first, so a run capability can mint
   // nothing after the revoke.
-  const end = (failure?: { error: unknown }) =>
-    endWorkspaceChatTurn({
+  const end = async (failure?: { error: unknown }) => {
+    await endTurnRules()
+    await endWorkspaceChatTurn({
       turn,
       aborted: abortController.signal.aborted,
       failure,
       revoke: () => revokeTurnGitTokens(),
     })
+  }
   try {
     // One label per turn: the turn end revokes exactly its own token.
     const cloneLabel = `clone:${input.runId}`
@@ -799,6 +861,7 @@ async function startWorkspaceChat(
       revoked ??= built.release()
       return revoked
     }
+    endTurnRules = built.endRules
     // Read in parallel with the sandbox setup; the agent gets it as a system
     // prompt. A failed read only leaves the orientation out.
     const orientation = loadWorkspaceChatOrientation({
@@ -1003,6 +1066,7 @@ async function startWorkspaceChat(
           persistence: withPersistence(persistence, {
             snapshotStreaming: true,
           }),
+          endRules: () => endTurnRules(),
           lock: turn.middleware,
           revokeGitTokens: () => revokeTurnGitTokens(),
         }),
@@ -1295,10 +1359,12 @@ async function buildWorkspaceChatSandbox(
       error: error instanceof Error ? error.message : String(error),
     }
   }
-  // An AgentCore sandbox reaches only the hosts of its vault's rules
-  // (ADR-049 amendment): GitHub needs a connection that mints the token.
+  // A hosted sandbox (AgentCore, nitro) reaches only the hosts of its
+  // vault's rules (ADR-049 amendment): GitHub needs a connection that mints
+  // the token.
+  const hosted = isHostedProvider(selectedProvider)
   if (
-    selectedProvider === "agentcore" &&
+    hosted &&
     (!githubRepoFullNameFromWorkspaceUrl(desiredUrl) ||
       !input.githubConnectionId)
   )
@@ -1306,15 +1372,15 @@ async function buildWorkspaceChatSandbox(
       ok: false as const,
       status: 503 as const,
       error:
-        "AgentCore sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
+        "Hosted sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
     }
-  // An AgentCore session reaches the backend only by its private name.
-  if (selectedProvider === "agentcore" && !callbackHost)
+  // A hosted session reaches the backend only by its private name.
+  if (hosted && !callbackHost)
     return {
       ok: false as const,
       status: 503 as const,
       error:
-        "AgentCore sandboxes need SANDBOX_CALLBACK_HOST: the backend's name on the private network",
+        "Hosted sandboxes need SANDBOX_CALLBACK_HOST: the backend's name on the private network",
     }
   const session = await resolveWorkspaceChatSession(
     input,
@@ -1324,10 +1390,10 @@ async function buildWorkspaceChatSandbox(
   if (!session.ok) return session
   // `image` is part of the sandbox key, and Docker bases are built on it.
   let image = "local-process"
-  if (selectedProvider === "agentcore") {
+  if (hosted) {
     // One fixed value: a new image never orphans a conversation, which
     // starts again from git anyway.
-    image = "agentcore-agent"
+    image = `${selectedProvider}-agent`
   } else if (selectedProvider !== "unsandboxed") {
     try {
       // The chat image's id, so a new image gives new sandboxes.
@@ -1362,6 +1428,18 @@ async function buildWorkspaceChatSandbox(
   const repoFullName = githubRepoFullNameFromWorkspaceUrl(desiredUrl)
   // Docker: the run's vault holds the GitHub token and Agent Vault adds it.
   // A Files read (no label) runs no network command and gets no vault.
+  // Nitro: the turn's rules go into the session vault of its task.
+  const nitro = selectedProvider === "nitro" ? await nitroRuntime() : undefined
+  const nitroTurn =
+    nitro && cloneLabel
+      ? nitroTurnVault({
+          orgId: input.orgId,
+          conversationId: input.conversationId,
+          label: cloneLabel,
+          revision: revision.data,
+          access: nitro.vaultAccess,
+        })
+      : undefined
   let vault: DockerRunVault | undefined
   if (
     (selectedProvider === "docker" || selectedProvider === "agentcore") &&
@@ -1392,7 +1470,8 @@ async function buildWorkspaceChatSandbox(
       }
     }
   }
-  // Docker and AgentCore sandboxes never hold the token: Agent Vault adds it.
+  // Docker, AgentCore and nitro sandboxes never hold the token: Agent Vault
+  // adds it.
   const cloneToken =
     selectedProvider !== "unsandboxed"
       ? ""
@@ -1434,26 +1513,43 @@ async function buildWorkspaceChatSandbox(
     workspaceId: input.workspaceId,
     revision: revision.data,
   }
-  const stockProvider = conversationSandboxProvider(
-    selectedProvider,
-    agentPassword,
-    baseImage,
-    vault?.caPem,
-    pool,
-  )
-  const provider = vault
-    ? withGithubBeforeNetworkGit(stockProvider, vault.github)
+  const stockProvider = nitro
+    ? nitroConversationProvider({
+        sessions: nitro.provider,
+        agentPassword,
+        ...(nitroTurn ? { vault: nitroTurn } : {}),
+      })
+    : conversationSandboxProvider(
+        selectedProvider,
+        agentPassword,
+        baseImage,
+        vault?.caPem,
+        pool,
+      )
+  /** The rules of this call: in its run vault, or in the session vault. */
+  const turnVault = vault ?? nitroTurn
+  const provider = turnVault
+    ? withGithubBeforeNetworkGit(stockProvider, turnVault.github)
     : stockProvider
   return {
     ok: true as const,
     isolation: selectedProvider,
-    vault,
+    vault: turnVault,
+    /**
+     * Nitro: remove this call's rules from the session vault. Call it while
+     * the call holds the conversation, so that it never removes the rules of
+     * the next turn. Never throws.
+     */
+    endRules: async () => {
+      await nitroTurn?.endRules()
+    },
     /**
      * End this call's credentials: a Docker vault (its session stops, then
-     * its GitHub token is revoked) or a local run's clone token. Never throws.
+     * its GitHub token is revoked), the rules of a nitro call and its GitHub
+     * token, or a local run's clone token. Never throws.
      */
     release: async () => {
-      if (vault) return vault.close()
+      if (turnVault) return turnVault.close()
       if (selectedProvider === "unsandboxed" && cloneLabel)
         await revokeRunGitTokens({
           orgId: input.orgId,
@@ -1550,7 +1646,7 @@ export function conversationSandboxWorkspace(input: {
       ? { [WORKSPACE_CHAT_SESSION_BRANCH_SECRET]: chatInput.lastBranch }
       : {}),
     ...opencodeHome.homeEnv,
-    ...(input.isolation === "docker" || input.isolation === "agentcore"
+    ...(input.isolation !== "unsandboxed"
       ? {
           ...input.proxyEnv,
           // `gh` sends no request without a token; Agent Vault replaces the header.
@@ -1559,11 +1655,12 @@ export function conversationSandboxWorkspace(input: {
       : { [WORKSPACE_CHAT_CLONE_TOKEN_SECRET]: cloneToken }),
   })
   const setup = [
-    ...(input.isolation === "docker" || input.isolation === "agentcore"
+    ...(input.isolation !== "unsandboxed"
       ? WORKSPACE_CHAT_DOCKER_SETUP
       : WORKSPACE_CHAT_SANDBOX_SETUP),
     ...WORKSPACE_CHAT_THREAD_SETUP,
-    // AgentCore: the size cap runs last, after the fetches and checkouts.
+    // AgentCore: the size cap of its session disk runs last, after the
+    // fetches and checkouts.
     ...(input.isolation === "agentcore" ? [agentCoreSizeCapCommand()] : []),
   ]
   const setupNames = [
@@ -1584,10 +1681,11 @@ export function conversationSandboxWorkspace(input: {
       // token, and stock clone only authenticates when the token is non-empty.
       auth: { token: cloneToken },
     }),
-    // AgentCore: each command is a round trip of 150-800 ms. The setup steps
-    // run as one command. A chat installs no packages, so a fixed package
-    // manager stops the four lock-file probes.
-    ...(input.isolation === "agentcore"
+    // Hosted: each command is a round trip (AgentCore: 150-800 ms; nitro:
+    // through the channel). The setup steps run as one command. A chat
+    // installs no packages, so a fixed package manager stops the four
+    // lock-file probes.
+    ...(isHostedProvider(input.isolation)
       ? {
           packageManager: "npm" as const,
           setup: [steps.map((step) => `{\n${step}\n}`).join(" &&\n")],

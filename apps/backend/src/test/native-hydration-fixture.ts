@@ -190,6 +190,7 @@ async function createNativeHydrationFixture(
     MODEL_PROVIDER: process.env.MODEL_PROVIDER,
     MODEL_PROVIDER_API_KEY: process.env.MODEL_PROVIDER_API_KEY,
     MODEL_PROVIDER_URL: process.env.MODEL_PROVIDER_URL,
+    MODEL_FAST_NAME: process.env.MODEL_FAST_NAME,
     CLICKHOUSE_URL: process.env.CLICKHOUSE_URL,
   }
   Object.assign(process.env, {
@@ -201,6 +202,8 @@ async function createNativeHydrationFixture(
     MODEL_PROVIDER: options.knowledgePlane ? "openrouter" : "openai-like",
     MODEL_PROVIDER_API_KEY: "fixture-only",
     MODEL_PROVIDER_URL: "https://hydrate-model.test/v1",
+    // openai-like has no default tier model (CTX-2079).
+    ...(options.knowledgePlane ? {} : { MODEL_FAST_NAME: "fixture-fast" }),
     ...(options.knowledgePlane
       ? { CLICKHOUSE_URL: options.knowledgePlane.clickhouseUrl }
       : {}),

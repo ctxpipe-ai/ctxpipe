@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
+
 import { describe, expect, it } from "vitest"
 
 import { withAgentVault } from "../../test/agent-vault-fixture.js"
@@ -421,11 +424,11 @@ ${fetchStatus("http://example.com/")}
           SANDBOX_CALLBACK_HOST: backend,
         }
         const fromEnv = agentVaultAccess(env)
-        if (!fromEnv?.agentCore) throw new Error("No AgentCore access")
+        if (!fromEnv?.hosted) throw new Error("No AgentCore access")
         const access = {
           ...fixture.access,
-          agentCore: {
-            ...fromEnv.agentCore,
+          hosted: {
+            ...fromEnv.hosted,
             lookup: async () => ["93.184.215.14"],
           },
         }
@@ -660,6 +663,30 @@ ${retryAfterProbeCommand(url)}`,
           }
         },
       )
+    },
+  )
+})
+
+describe("the Agent Vault test fixture", () => {
+  it(
+    "replaces Agent Vault at the same address and binds no host port again, so a busy host port cannot fail the replacement (CTX-2239)",
+    { timeout: 180_000 },
+    async () => {
+      await withAgentVault({ image }, async (fixture) => {
+        const published = async () =>
+          (
+            await promisify(execFile)("docker", [
+              "port",
+              fixture.agentVaultName,
+            ])
+          ).stdout.trim()
+        // The forwarder holds the host port for the life of the fixture.
+        expect(await published()).toBe("")
+        await fixture.replaceAgentVault()
+        expect(await published()).toBe("")
+        const health = await fetch(`${fixture.access.address}/health`)
+        expect(health.ok).toBe(true)
+      })
     },
   )
 })

@@ -27,7 +27,9 @@ A changeset that names a package starts its summary with a kind tag. The release
 | `fix: ` | A correction of a defect: something that failed or gave a wrong result |
 | `release: ` | The announcement of a release, for example the highlights of a major version. Its text opens the version section, before the groups, with no heading and no commit. It takes no `!` |
 
-Add `!` before the colon for a breaking change, for example `fix!: `. A breaking change needs an action from the operator or the user. A major bump is also breaking. With `pnpm changeset`, type the tag at the start of the summary prompt. An empty changeset has no kind. The changeset guard fails for a changeset that names a package and has no kind ([ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 7).
+After a `feature`, `improvement` or `fix` tag, start the text with the area in bold, for example `**MCP:**`, `**AWS CDK:**` or `**CLI:**`. Write one or two sentences that an operator or a user can act on; a breaking change may add its upgrade steps after them. A change that only touches tests, CI or internal structure, or that fixes a feature that no published version has, gets an empty changeset.
+
+Add `!` before the colon for a breaking change, for example `fix!: `. A breaking change needs an action from the operator or the user. A major bump is also breaking. With `pnpm changeset`, type the tag at the start of the summary prompt. An empty changeset has no kind. The changeset guard fails for a changeset that names a package and has no kind, or has no bold area label after the tag ([ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 7).
 
 Example:
 
@@ -36,7 +38,7 @@ Example:
 "@ctxpipe/aws-cdk": patch
 ---
 
-fix: The sandbox host starts again after a reboot.
+fix: **AWS CDK:** The sandbox host starts again after a reboot.
 ```
 
 ## Release flow
@@ -46,6 +48,14 @@ fix: The sandbox host starts again after a reboot.
 3. The changesets action pushes that PR with `GITHUB_TOKEN`, so no CI starts on it, and it gets no critics. The job `version_pr_gate` of the same run writes its `Merge gate` check ([`scripts/ci/version-pr-gate.mjs`](../scripts/ci/version-pr-gate.mjs), [CTX-1736](https://linear.app/ctxpipe/issue/CTX-1736)). The check passes when the diff only releases versions and the release notes of `@ctxpipe/aws-cdk` have the new section.
 4. Before the merge, the agent of the release ([CTX-1747](https://linear.app/ctxpipe/issue/CTX-1747)) runs the release test on the release canary ([example app README](../examples/aws-cdk-self-host/README.md), "Release test"). This is a step of the release, not a check of the merge gate.
 5. Merge that version PR; the same workflow then publishes changed publishable packages to npm.
+
+## Edit the release notes
+
+Edit the release notes in the version PR: change the text of an entry of the new version in a `CHANGELOG.md`, or delete an entry. An edit of a published version does not stay.
+
+When the Release job writes the version PR again, it keeps your edits ([`scripts/release/carry-edits.mjs`](../scripts/release/carry-edits.mjs), [ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 8). It merges your notes with the new notes, as `git merge-file` does. The new changes come in as new entries, and a deleted entry stays deleted. When your edit and a later change of the same changeset on `main` differ, your edit wins. Keep the commit at the start of each entry (`- abc1234: …`): it tells a changed entry from a new one.
+
+Your edit adds a commit to the version PR, so its `Merge gate` fails until the Release job writes the version PR again. This occurs on the next merge to `main`. To do it with no merge, rerun the Release job of the newest Deploy run of `main`. For a new entry, merge a new changeset to `main`.
 
 ## Snapshot prerelease
 

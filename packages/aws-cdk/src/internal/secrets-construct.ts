@@ -346,10 +346,10 @@ export class SecretsConstruct extends Construct {
         })
       : undefined
 
-    const decisionModelSecret = props.decisionModelApiKey
+    const decisionModelSecret = props.decisionModel
       ? new secretsmanager.Secret(this, "DecisionModelSecret", {
           secretObjectValue: {
-            API_KEY: props.decisionModelApiKey,
+            API_KEY: props.decisionModel.apiKey,
           },
         })
       : undefined

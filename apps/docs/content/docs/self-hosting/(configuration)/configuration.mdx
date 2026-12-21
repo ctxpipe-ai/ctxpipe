@@ -16,8 +16,8 @@ values as production secrets.
   uses Aurora PostgreSQL 16.
 - ClickHouse 26.10 for the knowledge store. Compose and AWS CDK both deploy
   ClickHouse.
-- A model provider: OpenRouter, Amazon Bedrock, or another
-  OpenAI-compatible API.
+- A model provider: Amazon Bedrock, an OpenAI-compatible API, or
+  OpenRouter. There is no default provider.
 - A public HTTPS origin for auth callbacks, webhooks, MCP, and Forge.
 - Optional: an SMTP provider for email.
 
@@ -80,15 +80,15 @@ behavior.
 
 | Variable | Description |
 |---|---|
-| `MODEL_PROVIDER` | Optional. `openai-like` (default), `openrouter` or `bedrock`. [Azure only works with the model proxy](/docs/self-hosting/models#azure-openai). |
+| `MODEL_PROVIDER` | Required. `openai-like`, `bedrock` or `openrouter`; there is no default. [Azure only works with the model proxy](/docs/self-hosting/models#azure-openai). |
 | `MODEL_PROVIDER_API_KEY` | API key for OpenAI-compatible providers. Omit for native Bedrock IAM. |
-| `MODEL_PROVIDER_URL` | Optional for `openai-like` and `openrouter`; required for Azure; not used by native Bedrock. |
+| `MODEL_PROVIDER_URL` | Required for `openai-like` and Azure; optional for `openrouter`; not used by native Bedrock. |
 | `MODEL_BEDROCK_AWS_REGION` | Optional explicit region for native Bedrock; otherwise use the AWS runtime region. |
-| `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME` | Optional model names per tier. |
+| `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME` | The model names per tier. `MODEL_FAST_NAME` is required for `openai-like` and Azure; `bedrock` and `openrouter` have defaults. See [LLM tiers](/docs/self-hosting/models#llm-tiers). |
 | `MODEL_EMBEDDING_NAME` | Optional embedding model ID. |
 | `MODEL_VISION_NAME` | Optional. The image model of the knowledge plane, on your model provider. It must take image input. The default depends on the provider: see [Model configuration](/docs/self-hosting/models#the-knowledge-store). |
 | `MODEL_PROVIDER_ALLOWLIST` | Optional. The OpenRouter providers that a model call can go to, separated by commas. When the decision model is Jev, the list must include `typesafe`. A bad value stops the backend at start. See [Model configuration](/docs/self-hosting/models#environment-variables). |
-| `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY` | The decision model of the knowledge plane. Required, except when the model provider is on OpenRouter: then a default decision model uses the same key. See [Decision model](/docs/self-hosting/models#decision-model). |
+| `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY` | The decision model of the knowledge plane. Required, except when the model provider is on OpenRouter: then the decision model can be Jev with the same key. See [Decision model](/docs/self-hosting/models#decision-model). |
 
 See [Model configuration](/docs/self-hosting/models) for provider-specific
 examples and embedding requirements.
@@ -114,7 +114,7 @@ The knowledge store needs:
   `MODEL_PROVIDER_API_KEY`. Azure is not supported.
 - A decision model: set `DECISION_MODEL_PROVIDER` and
   `DECISION_MODEL_API_KEY`. When the model provider is on OpenRouter, they are
-  optional: a default decision model uses the same key. See
+  optional: then the decision model is Jev with the same key. See
   [Model configuration](/docs/self-hosting/models#the-knowledge-store).
 
 | Variable | Description |
@@ -236,7 +236,7 @@ the worker.
 
 | Variable | Description |
 |---|---|
-| `SANDBOX_PROVIDER` | `docker`, `agentcore`, or `unsandboxed`. Set it to `docker` on a self-hosted deployment; Docker Compose and AWS CDK set it. Without a value, chat uses Docker, but the plain git rules then use the strict hosted rule: they use the self-host rule only when the value is exactly `docker` (see below). If the Docker daemon does not answer, chat returns 503. The backend and worker images refuse `unsandboxed`: it is only for local development. |
+| `SANDBOX_PROVIDER` | `docker`, `agentcore`, `nitro`, or `unsandboxed`. Set it to `docker` on a self-hosted deployment; Docker Compose and AWS CDK set it. Without a value, chat uses Docker, but the plain git rules then use the strict hosted rule: they use the self-host rule only when the value is exactly `docker` (see below). If the Docker daemon does not answer, chat returns 503. The backend and worker images refuse `unsandboxed`: it is only for local development. |
 | `DOCKER_HOST` | Docker API address, for example `tcp://dind:2376`. If you do not set it, the backend uses the local Docker socket. |
 | `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` | Mutual TLS to the Docker API. Set `DOCKER_TLS_VERIFY=1`. `DOCKER_CERT_PATH` is a directory with `ca.pem`, `cert.pem`, and `key.pem`. |
 | `SANDBOX_CHAT_IMAGE` | Chat sandbox image on that daemon. The default is `ctxpipe-chat-sandbox:opencode-<version>`, which is in no registry. On other platforms, build `scripts/chat-sandbox` on that daemon, or use `ghcr.io/ctxpipe-ai/chat-sandbox:<backend commit SHA>`, a public image. Compose builds `ctxpipe-chat-sandbox:local`. AWS CDK uses `ghcr.io/ctxpipe-ai/chat-sandbox` at the commit SHA tag that the package pins. |
@@ -246,10 +246,15 @@ the worker.
 | `AGENT_VAULT_OWNER_PASSWORD`, `AGENT_VAULT_OWNER_PASSWORD_FILE` | The Agent Vault owner password, as a value or as a file. Compose and AWS CDK generate it; do not set it there. On other platforms, generate one and keep it: the backend registers it on its first login, and an Agent Vault with an owner refuses another password. |
 | `AGENT_VAULT_SANDBOX_PROXY_HOST` | Optional. The host name that sandboxes use to connect to the Agent Vault proxy, when sandboxes cannot use the host of `AGENT_VAULT_ADDR`. Give only a host name: no scheme, no port, and no path. The port is the proxy port that Agent Vault reports (`14322`). Hosted ctxpipe on AWS sets it to the DNS name of the Agent Vault endpoint in the sandbox VPC, because AgentCore sandboxes cannot connect to the private name of the API. That endpoint must forward only the proxy port, never the API port (`14321`): code in a sandbox must not get access to the Agent Vault API. If you do not set it, sandboxes use the address of the `AGENT_VAULT_ADDR` host. Docker Compose and AWS CDK do not set it. |
 | `AGENTCORE_RUNTIME_ARN`, `AGENTCORE_RUNTIME_QUALIFIER` | Required when `SANDBOX_PROVIDER=agentcore`. Hosted ctxpipe uses this provider; AWS CDK does not support it yet. The ARN of the Amazon Bedrock AgentCore runtime that runs the `agentcore` target of the chat sandbox image, and its endpoint name (default `DEFAULT`). The backend also needs Agent Vault, `AGENT_VAULT_SANDBOX_PROXY_HOST` when the sandboxes are in a different VPC, and `SANDBOX_CALLBACK_DNS_SUFFIX` or `SANDBOX_CALLBACK_HOST`. Each process in the sandbox can read the credentials of the runtime's execution role at `169.254.169.254`. Thus that role must allow only the pull from the sandbox image's repository. It must also allow log group creation and log writes, only on the runtime's own log group. It must refuse each request that does not come through the sandbox VPC endpoints. AgentCore's own `BedrockAgentCore-*` sessions are the exception: AgentCore creates the log group from its own network. The ingest check allows that address because of this rule. |
+| `AGENT_SANDBOX_CLUSTER`, `AGENT_SANDBOX_TASK_FAMILY`, `AGENT_SANDBOX_BUCKET` | Required when `SANDBOX_PROVIDER=nitro`. Hosted ctxpipe uses this provider; AWS CDK does not support it. Each agent session runs in an ECS task of the task family, on the cluster, from a pool of started tasks. The bucket holds the config of each task for a short time. The backend and the worker keep the pool and stop the tasks that no session uses. They also need Agent Vault, `AUTH_SECRET`, and `SANDBOX_CALLBACK_DNS_SUFFIX` or `SANDBOX_CALLBACK_HOST`, and they listen on port 14330 for the command channel of the tasks. |
+| `AGENT_SANDBOX_POOL_SIZE` | Optional, with `SANDBOX_PROVIDER=nitro`. The number of started tasks that wait for a session. The default is 1. |
+| `AGENT_SANDBOX_RUN_FUNCTION` | With `SANDBOX_PROVIDER=nitro`: the function that starts each task. Set it, or set the three settings below. |
+| `AGENT_SANDBOX_CAPACITY_PROVIDER`, `AGENT_SANDBOX_SUBNET`, `AGENT_SANDBOX_SECURITY_GROUP` | With `SANDBOX_PROVIDER=nitro` and no `AGENT_SANDBOX_RUN_FUNCTION`: the backend starts each task itself, with this capacity provider, in this subnet, with this security group. |
 
-### Agent Vault rules on AgentCore
+### Agent Vault rules on AgentCore and nitro
 
-With `SANDBOX_PROVIDER=agentcore`, the Agent Vault network allowlist
+With `SANDBOX_PROVIDER=agentcore` or `SANDBOX_PROVIDER=nitro`, the Agent
+Vault network allowlist
 (`AGENT_VAULT_NETWORK_ALLOWLIST`) holds the backend's own subnets. Thus a
 sandbox can send requests to the backend task that runs its turn: to the
 model proxy on `PORT`, and to the tool bridge on a port that the kernel
@@ -262,7 +267,8 @@ resolved to a public address at the time when the backend wrote the rule.
 The backend uses the port to keep these rules away from the backend's ports:
 
 - Only a callback rule can use a port other than 443. A callback rule is a
-  model proxy or tool bridge rule that the backend makes, and its host is
+  model proxy, tool bridge, or command channel (nitro) rule that the
+  backend makes, and its host is
   the backend's own callback name: `SANDBOX_CALLBACK_HOST`, or
   `ip-<a>-<b>-<c>-<d>.<SANDBOX_CALLBACK_DNS_SUFFIX>` for an address of the
   backend. Each other rule gets port 443.
@@ -281,7 +287,8 @@ each address in the allowlist. Do not run a service that listens on port
 443 in the backend's subnets, and do not add other subnets to the
 allowlist. Agent Vault 0.40.2 has no network allowlist for each rule, and no
 way to pin a rule to the addresses that the backend checked. With the other
-values of `SANDBOX_PROVIDER`, the backend writes the rules as they are.
+values of `SANDBOX_PROVIDER` (`docker` and `unsandboxed`), the backend writes
+the rules as they are.
 
 ### Plain git repositories
 

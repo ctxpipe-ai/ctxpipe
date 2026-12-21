@@ -19,7 +19,10 @@ import {
   ElasticLoadBalancingV2Client,
 } from "@aws-sdk/client-elastic-load-balancing-v2"
 
-import { decisionKeyAdvice, decisionKeySecretName } from "./app-config.js"
+import {
+  decisionKeyAdvice,
+  decisionKeySecretPlaceholder,
+} from "./app-config.js"
 
 /*
  * Why a deploy failed. After a rollback, the stack events, the events and
@@ -199,7 +202,7 @@ const causes: { check: string; pattern: RegExp; say: string }[] = [
   {
     check: "decision.key",
     pattern: /Secrets Manager can't find the specified secret/i,
-    say: `The secret of the decision-model key is not there. ${decisionKeyAdvice(decisionKeySecretName("<stack name>"))} ${doctorFirst}`,
+    say: `The secret of the decision-model key is not there. ${decisionKeyAdvice(decisionKeySecretPlaceholder)} ${doctorFirst}`,
   },
   {
     check: "quotas.compute",

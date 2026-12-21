@@ -74,6 +74,9 @@ beforeEach(() => {
       domain: "ctxpipe.example.com",
       adminEmail: ADMIN,
       size: "small",
+      decisionModel: {
+        provider: "gemini",
+      },
       hostedZoneId: "Z0FAKEZONE",
       hostedZoneName: "example.com",
     }),

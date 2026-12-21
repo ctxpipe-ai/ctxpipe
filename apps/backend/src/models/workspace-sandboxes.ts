@@ -319,24 +319,25 @@ export async function listSandboxInstances(input: {
  * Providers whose sandboxes keep running (and cost) until they are stopped.
  * Unsandboxed runs have no sandbox.
  */
-const RUNNING_SANDBOX_PROVIDERS = ["docker", "agentcore"] as const
+const RUNNING_SANDBOX_PROVIDERS = ["docker", "agentcore", "nitro"] as const
 
 export type RunningSandboxProvider = (typeof RUNNING_SANDBOX_PROVIDERS)[number]
 
 /**
  * The providers that keep a sandbox's files when it stops, and so can hold a
- * Workspace base. An AgentCore session loses its files when it stops: an idle
- * one is pushed and deleted, and the next turn starts again from git.
+ * Workspace base. An AgentCore session and a nitro task lose their files
+ * when they stop: an idle one is pushed and deleted, and the next turn starts
+ * again from git.
  */
 export type FileKeepingSandboxProvider = Exclude<
   RunningSandboxProvider,
-  "agentcore"
+  "agentcore" | "nitro"
 >
 
 export function keepsFilesWhenStopped(
   provider: RunningSandboxProvider,
 ): provider is FileKeepingSandboxProvider {
-  return provider !== "agentcore"
+  return provider === "docker"
 }
 
 export function isRunningSandboxProvider(

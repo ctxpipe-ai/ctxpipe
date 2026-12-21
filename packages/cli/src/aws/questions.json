@@ -38,7 +38,7 @@
     {
       "id": "decisionKey",
       "flag": null,
-      "question": "Make an API key at openrouter.ai. Put it in AWS Secrets Manager at ctxpipe/<stack name>/decision-model-api-key (in the AWS console), or export OPENROUTER_API_KEY in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.",
+      "question": "Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager in the secret ctxpipe/<stack name>/decision-model-api-key/<provider>, in the AWS console or in a terminal of your own. Do not paste the key into this chat, and do not type it in a command that I run.",
       "when": "When the check decision.key does not pass. Never ask for the key in the chat.",
       "default": null
     },
@@ -55,6 +55,13 @@
       "question": "Do you want ctxpipe in a VPC that you have, or in a new VPC? For a VPC that you have: which VPC, and which of its private subnets, in two Availability Zones or more, does only ctxpipe use? The sandbox host of ctxpipe may connect to each address in those subnets, so do not give subnets that other workloads use.",
       "when": "Only when the region has a VPC other than the default VPC (the check network.vpc names them). The answer gives --vpc-id and --private-subnet-ids.",
       "default": "A new VPC."
+    },
+    {
+      "id": "decisionProvider",
+      "flag": "--decision-provider",
+      "question": "The knowledge plane of ctxpipe needs a decision model, and Bedrock has none. Which provider do you want for it: openai (or an OpenAI-compatible server), gemini or openrouter? Do you want a model other than the default model of that provider, or a base URL of your own?",
+      "when": "Always. There is no default. The answer gives --decision-provider, and optionally --decision-model and --decision-base-url. The key source is the question decisionKey.",
+      "default": null
     }
   ]
 }

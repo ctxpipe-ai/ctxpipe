@@ -131,7 +131,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 ### 4. The network (hosted)
 
-- **The agent task subnet** is a new subnet of the hosted VPC, beside the task subnet of the index runs, in the zone of the NAT instance. It has a route table of its own, which holds only the `local` route and the S3 prefix list to an S3 gateway endpoint of its own. It has no `0.0.0.0/0` route: the sessions reach Agent Vault through its PrivateLink endpoint in the subnet, and nothing else needs a path out. The factory has the same rule for the index task subnet (factory #935). The text of ADR-081 decision 3 still names a NAT route there, and factory #935 is the newer state.
+- **The agent task subnet** is a new subnet of the hosted VPC, beside the task subnet of the index runs, in the zone of the NAT instance. It has a route table of its own, which holds only the `local` route and the S3 prefix list to an S3 gateway endpoint of its own. It has no `0.0.0.0/0` route: the sessions reach Agent Vault through its PrivateLink endpoint in the subnet, and nothing else needs a path out. The index task subnet has the same rule (ADR-081 decision 3).
 - **An S3 gateway endpoint of its own**, as the index task subnet has in ADR-081. The broker of the agent tasks is the backend and the worker, not codesearch. So the agent config needs a bucket that the role of that broker owns. Each task subnet then has its own route table and its own endpoint, as in ADR-081.
   - The agent config bucket is private. Only the role of the agent broker has S3 rights on it.
   - **The policy of the agent endpoint**, in the form of the index endpoint of ADR-081: it allows only `s3:GetObject` and `s3:PutObject` on the objects of the agent config bucket. The principal must be the role of the agent broker (the backend or the worker). `aws:PrincipalAccount` and `aws:ResourceAccount` must be the hosted account. So tenant code in a session cannot write to a bucket of its own in another account through the regional gateway endpoint.
@@ -221,6 +221,11 @@ When all sessions run on Nitro, these go:
 ### 11. What stays
 
 - Agent Vault and the run vault model: one vault for each run, `unmatchedHosts: deny`, the port rule, and the callback rules.
+- **Amendment (2026-12-22, lead ruling for CTX-2089):** a nitro session has one vault for the session, not one for each
+  run. The vault lives as long as its task, and it closes when the task stops and when the session ends. At each turn
+  (and each ingest step), the broker replaces the rules of the vault with exactly the rules of that turn; the
+  `sandbox-channel` rule of the session stays. The turn removes its rules before it releases the conversation. A
+  resumed session stops the processes of an earlier turn before it gets the rules of the next turn.
 - The sandbox provider interface (`SandboxProvider`), with a new `nitro` value of `SANDBOX_PROVIDER`.
 - The lifecycle sweep, the idle stop, the organization limits, and git as the durable state.
 - Self-host: the Docker provider of ADR-049 does not change.

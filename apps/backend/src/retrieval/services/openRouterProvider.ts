@@ -6,7 +6,7 @@ import {
   OPENROUTER_PROVIDER_SLUG,
 } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 
-/** The OpenRouter base URL, the default of `MODEL_PROVIDER_URL`. */
+/** The OpenRouter base URL, the `MODEL_PROVIDER_URL` default of `openrouter`. */
 export const DEFAULT_OPENROUTER_BASE = OPENROUTER_DEFAULT_URL
 
 /**
@@ -142,12 +142,13 @@ export function proxiedBody(
 
 /**
  * True when the model settings send a call to OpenRouter: the provider kind
- * is `openrouter`, or the base URL is on the OpenRouter host (also the
- * default URL of `openai-like`). Another OpenAI-compatible API (for example
- * OpenAI, Azure or a local server) can refuse the unknown `provider` field,
- * so it does not get the block. The clients of the models that are only on
- * OpenRouter (Jev, the plane embeddings, the vision model) send the block
- * on each call (`openRouterSettings`).
+ * is `openrouter`, or the base URL is on the OpenRouter host (also with no
+ * provider kind: such a call still gets the block). Another
+ * OpenAI-compatible API (for example OpenAI, Azure or a local server) can
+ * refuse the unknown `provider` field, so it does not get the block. The
+ * clients of the models that are only on OpenRouter (Jev, the plane
+ * embeddings, the vision model) send the block on each call
+ * (`openAiCompatibleSettings`).
  */
 export function isOpenRouterCall(
   kind: string | undefined,
@@ -155,5 +156,6 @@ export function isOpenRouterCall(
 ): boolean {
   if (kind === "openrouter") return true
   if (kind === "azure" || kind === "bedrock") return false
-  return isOpenRouterUrl(baseUrl?.trim() || DEFAULT_OPENROUTER_BASE)
+  const url = baseUrl?.trim()
+  return !!url && isOpenRouterUrl(url)
 }

@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { ingestAgentCommand } from "./ingest-opencode.js"
 import { assertIngestProvider } from "./ingest-prepare.js"
+import { ingestIsolation } from "./ingest-shard-sandbox.js"
 
 /*
  * The Docker contract test runs the root scripts for real
@@ -11,15 +12,27 @@ import { assertIngestProvider } from "./ingest-prepare.js"
  */
 
 describe("assertIngestProvider", () => {
-  it("accepts Docker and AgentCore", () => {
+  it("accepts Docker, AgentCore and nitro", () => {
     expect(() => assertIngestProvider("docker")).not.toThrow()
     expect(() => assertIngestProvider("agentcore")).not.toThrow()
+    expect(() => assertIngestProvider("nitro")).not.toThrow()
   })
 
   it("refuses ingest in unsandboxed mode", () => {
     expect(() => assertIngestProvider("local-process")).toThrow(
-      /needs a Docker or AgentCore sandbox/,
+      /needs a Docker, AgentCore or nitro sandbox/,
     )
+  })
+})
+
+describe("ingestIsolation", () => {
+  it("runs ingest in a nitro sandbox when SANDBOX_PROVIDER is nitro", () => {
+    vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+    try {
+      expect(ingestIsolation()).toBe("nitro")
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
 

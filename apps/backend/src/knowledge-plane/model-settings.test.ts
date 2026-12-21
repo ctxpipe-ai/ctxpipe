@@ -1,7 +1,10 @@
 import { initLogger } from "evlog"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { checkKnowledgePlaneModelSettings } from "./model-settings.js"
+import {
+  checkKnowledgePlaneModelSettings,
+  checkModelSettings,
+} from "./model-settings.js"
 
 const events: Record<string, unknown>[] = []
 
@@ -23,7 +26,6 @@ afterEach(() => {
 
 it.each([
   ["openrouter", { MODEL_PROVIDER: "openrouter", MODEL_PROVIDER_URL: "" }],
-  ["openai-like, default URL", { MODEL_PROVIDER: "", MODEL_PROVIDER_URL: "" }],
   [
     "openai-like, OpenRouter URL",
     {
@@ -85,6 +87,19 @@ it.each([
   ["bedrock", { MODEL_PROVIDER: "bedrock", MODEL_PROVIDER_API_KEY: "" }],
   ["azure", { MODEL_PROVIDER: "azure", MODEL_PROVIDER_API_KEY: "test-key" }],
   ["no key", { MODEL_PROVIDER: "openrouter", MODEL_PROVIDER_API_KEY: "" }],
+  // No provider and no URL is the default (CTX-2079).
+  [
+    "no MODEL_PROVIDER",
+    { MODEL_PROVIDER: "", MODEL_PROVIDER_API_KEY: "test-key" },
+  ],
+  [
+    "openai-like, no URL",
+    {
+      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER_URL: "",
+      MODEL_PROVIDER_API_KEY: "test-key",
+    },
+  ],
   [
     "openai-like, another API",
     {
@@ -119,4 +134,37 @@ it.each([
     }),
   ])
   expect(JSON.stringify(events)).not.toContain("test-key")
+})
+
+// CTX-2079: no model setting has a default that points at a provider.
+it.each<[string, Record<string, string>, string[]]>([
+  ["no MODEL_PROVIDER", { MODEL_PROVIDER: "" }, ["MODEL_PROVIDER"]],
+  [
+    "openai-like with no URL and no fast model",
+    {
+      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER_URL: "",
+      MODEL_FAST_NAME: "",
+    },
+    ["MODEL_PROVIDER_URL", "MODEL_FAST_NAME"],
+  ],
+])(
+  "logs the missing model settings at start with %s",
+  (_name, env, missing) => {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+    checkModelSettings()
+    expect(events).toEqual([
+      expect.objectContaining({ step: "model_settings.missing", missing }),
+    ])
+  },
+)
+
+it.each([
+  ["openrouter", { MODEL_PROVIDER: "openrouter" }],
+  ["bedrock", { MODEL_PROVIDER: "bedrock" }],
+])("logs nothing at start with %s and no model names", (_name, env) => {
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+  vi.stubEnv("MODEL_FAST_NAME", "")
+  checkModelSettings()
+  expect(events).toEqual([])
 })

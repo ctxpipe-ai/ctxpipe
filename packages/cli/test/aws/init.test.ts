@@ -129,6 +129,7 @@ afterEach(() => {
 const flags = {
   domain: "App.Ctxpipe.Example.com.",
   adminEmail: "admin@example.com",
+  decisionProvider: "gemini",
 }
 
 function calls(): string[] {
@@ -165,6 +166,9 @@ describe("ctxpipe aws init", () => {
       domain: "app.ctxpipe.example.com",
       adminEmail: "admin@example.com",
       size: "small",
+      decisionModel: {
+        provider: "gemini",
+      },
       hostedZoneId: "ZCHILD",
       hostedZoneName: "ctxpipe.example.com",
     }
@@ -180,7 +184,7 @@ describe("ctxpipe aws init", () => {
       constructs: "^10.6.0",
     })
     expect(readFileSync(join(dir, "bin", "app.ts"), "utf8")).toContain(
-      `cdk.SecretValue.secretsManager(\n      \`ctxpipe/\${config.stackName}/decision-model-api-key\`,`,
+      "cdk.SecretValue.secretsManager(decisionKeySecret)",
     )
     expect(JSON.parse(readFileSync(join(dir, "cdk.json"), "utf8"))).toEqual({
       app: "npx tsx bin/app.ts",
@@ -308,6 +312,8 @@ describe("ctxpipe aws init", () => {
         flags.domain,
         "--admin-email",
         flags.adminEmail,
+        "--decision-provider",
+        flags.decisionProvider,
         "--dir",
         "other",
         "--json",
@@ -363,6 +369,9 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       domain: "app.ctxpipe.example.com",
       adminEmail: "admin@example.com",
       size: "small",
+      decisionModel: {
+        provider: "gemini",
+      },
     })
     expect(calls()).toEqual([
       "npm install --ignore-scripts --no-audit --no-fund",
@@ -470,9 +479,9 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(network?.detail).toContain(
       "subnet-0a2 (us-east-1a, 10.20.16.0/20), subnet-0b2 (us-east-1b, 10.20.32.0/20)",
     )
-    // The person selects the subnets through question 8, not the agent.
+    // The person selects the subnets through the allowed question vpc, not the agent.
     expect(network?.fix?.say).toContain(
-      "Ask the person question 8: Do you want ctxpipe in a VPC that you have",
+      "Ask the person the allowed question vpc: Do you want ctxpipe in a VPC that you have",
     )
     expect(network?.fix?.say).toContain("does only ctxpipe use?")
     expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
@@ -514,7 +523,7 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
   it("writes nothing when a private subnet of --private-subnet-ids holds a network interface of another app, and passes for the interfaces of the stack", async () => {
     world.vpcs.push(userVpc())
     // Agent Vault on the sandbox host may connect to each address in the
-    // private subnets: the CLI tests the answer to question 8.
+    // private subnets: the CLI tests the answer to the allowed question vpc.
     world.interfaces = [
       {
         id: "eni-0own",
@@ -542,7 +551,9 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(network?.status).toBe("fail")
     expect(network?.detail).toContain("eni-0other (billing database)")
     expect(network?.detail).not.toContain("eni-0own")
-    expect(network?.fix?.say).toContain("Ask the person question 8")
+    expect(network?.fix?.say).toContain(
+      "Ask the person the allowed question vpc",
+    )
     expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
 
     world.interfaces = world.interfaces.filter((i) => i.id === "eni-0own")
@@ -601,6 +612,46 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
   })
 })
 
+// CTX-2079: init writes the decision model that the user chose; no provider
+// is the default.
+describe("ctxpipe aws init, the decision model", () => {
+  it("writes the provider, the model and the base URL of the flags", async () => {
+    server.use(
+      hostedZones([{ id: "ZCHILD", name: "ctxpipe.example.com" }]),
+      npmLatest("4.0.0"),
+    )
+    const out = await initApp(
+      {
+        ...flags,
+        decisionProvider: "openai",
+        decisionModel: "gpt-6-luna",
+        decisionBaseUrl: "https://models.example.com/v1",
+      },
+      () => {},
+      work,
+    )
+    expect(out.config?.decisionModel).toEqual({
+      provider: "openai",
+      model: "gpt-6-luna",
+      baseUrl: "https://models.example.com/v1",
+    })
+  })
+
+  it.each<[Record<string, string>, RegExp]>([
+    [{ decisionProvider: "bedrock" }, /--decision-provider must be one of/],
+    [{ decisionBaseUrl: "http://models.example.com" }, /--decision-base-url/],
+    [{ decisionModel: " " }, /--decision-model must not be blank/],
+    [
+      { decisionBaseUrl: "https://user:pass@models.example.com/v1" },
+      /--decision-base-url/,
+    ],
+  ])("refuses %o before any AWS call", async (bad, message) => {
+    await expect(initApp({ ...flags, ...bad }, () => {}, work)).rejects.toThrow(
+      message,
+    )
+  })
+})
+
 describe("ctxpipe aws init from the command line", () => {
   it("never prompts: a missing flag gives exit code 3 and its allowed question", () => {
     const result = spawnSync(
@@ -613,6 +664,7 @@ describe("ctxpipe aws init from the command line", () => {
     expect(out.missing.map((m: { flag: string }) => m.flag)).toEqual([
       "--domain",
       "--admin-email",
+      "--decision-provider",
     ])
     expect(out.missing[0].ask).toContain("Which domain name")
   })

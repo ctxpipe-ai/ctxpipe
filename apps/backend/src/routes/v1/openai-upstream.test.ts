@@ -164,3 +164,37 @@ describe("model proxy completion", () => {
     expect(statuses).toEqual([499])
   })
 })
+
+// CTX-2079: no model setting points at a provider by default.
+describe("model proxy with no MODEL_PROVIDER", () => {
+  it("forwards nothing, also with a URL and a key, and names the cause", async () => {
+    let calls = 0
+    server.use(
+      http.post("http://gateway.test/v1/chat/completions", () => {
+        calls += 1
+        return HttpResponse.json({})
+      }),
+    )
+    const app = new OpenAPIHono<AppEnv>()
+    app.use(contextStorage())
+    app.use(withTestRequestLogger)
+    app.use("*", async (c, next) => {
+      c.set(
+        "env",
+        parseEnv({
+          NODE_ENV: "test",
+          DATABASE_URL: "postgres://localhost/fixture",
+          AUTH_SECRET: "abcdefghijklmnopqrstuvwxyz123456",
+          MODEL_PROVIDER_URL: "http://gateway.test/v1",
+          MODEL_PROVIDER_API_KEY: "fixture-key",
+        }),
+      )
+      await next()
+    })
+    app.post("/", (c) => forwardToUpstream(c, "/v1/chat/completions", {}))
+    const res = await app.request("/", { method: "POST" })
+    expect(res.status).toBe(503)
+    expect(await res.json()).toMatchObject({ reason: "no-upstream-url" })
+    expect(calls).toBe(0)
+  })
+})

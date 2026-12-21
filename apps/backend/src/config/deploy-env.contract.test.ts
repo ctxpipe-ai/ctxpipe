@@ -138,18 +138,49 @@ describe("the env contract of the Compose deploy profile", () => {
       MODEL_PROVIDER_ALLOWLIST: "",
     })
     // An OpenAI-compatible API serves the embeddings and the images, but
-    // not Jev: the decision model needs a key of its own.
-    expect(openAi).toContain("compose backend: plane no-decision-key")
+    // not Jev: the decision model needs settings of its own.
+    expect(openAi).toContain("compose backend: plane no-decision-model")
     const openAiWithDecisions = await composeFindings({
       ...operatorEnv(),
       MODEL_PROVIDER: "openai-like",
       MODEL_PROVIDER_URL: "https://api.openai.com/v1",
       MODEL_PROVIDER_ALLOWLIST: "",
+      MODEL_FAST_NAME: "gpt-6-luna",
       DECISION_MODEL_PROVIDER: "openai",
       DECISION_MODEL_API_KEY: "decision-key",
     })
-    expect(
-      openAiWithDecisions.filter((finding) => finding.includes(" plane ")),
-    ).toEqual([])
+    expect(openAiWithDecisions).toEqual(knownFindings("compose"))
+  })
+
+  // CTX-2079: no model setting points at OpenRouter by default.
+  it("fails Compose with no model settings, and names them", async () => {
+    const findings = await composeFindings({
+      ...operatorEnv(),
+      MODEL_PROVIDER: "",
+      MODEL_PROVIDER_ALLOWLIST: "",
+    })
+    expect(findings).toContain("compose backend: missing MODEL_PROVIDER")
+    expect(findings).toContain("compose worker: missing MODEL_PROVIDER")
+    expect(findings).toContain("compose worker: plane no-provider")
+
+    const openAi = await composeFindings({
+      ...operatorEnv(),
+      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER_ALLOWLIST: "",
+      DECISION_MODEL_PROVIDER: "openai",
+      DECISION_MODEL_API_KEY: "decision-key",
+    })
+    expect(openAi).toContain("compose backend: missing MODEL_PROVIDER_URL")
+    expect(openAi).toContain("compose backend: missing MODEL_FAST_NAME")
+    // A decision key alone does not select Jev on OpenRouter.
+    const keyOnly = await composeFindings({
+      ...operatorEnv(),
+      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER_URL: "https://api.openai.com/v1",
+      MODEL_PROVIDER_ALLOWLIST: "",
+      MODEL_FAST_NAME: "gpt-6-luna",
+      DECISION_MODEL_API_KEY: "decision-key",
+    })
+    expect(keyOnly).toContain("compose worker: plane no-decision-model")
   })
 })
