@@ -312,25 +312,26 @@ function writeInFolder(
       const next = nextText(op, read.file ? read.text : null)
       if (next === null) return false
       const temp = `${name}.${randomUUID()}.tmp`
-      // The temp file starts private, gets its mode through its own handle,
-      // and must still be that file at the rename. The mode keeps only the
-      // permission bits under the umask, and it gives no group access when
-      // the new file has another group than the old one.
-      const fd = openSync(temp, "wx", 0o600)
-      let made: ReturnType<typeof fstatSync>
-      try {
-        writeFileSync(fd, next, "utf8")
-        made = fstatSync(fd)
-        const base = read.file
+      // The temp file gets the permission bits of the old file at create
+      // time, so the umask and an inherited ACL apply as for a new file.
+      // When it gets another group than the old file, it loses the group
+      // access before it holds text. The mode only narrows: no fchmod widens
+      // the access that the folder gives.
+      const fd = openSync(
+        temp,
+        "wx",
+        (read.file
           ? read.file.mode
           : op.type === "write-text" && op.executable
             ? 0o755
-            : 0o666
-        const sameGroup = !read.file || read.file.gid === made.gid
-        fchmodSync(
-          fd,
-          base & 0o777 & ~process.umask() & (sameGroup ? 0o777 : 0o707),
-        )
+            : 0o666) & 0o777,
+      )
+      let made: ReturnType<typeof fstatSync>
+      try {
+        made = fstatSync(fd)
+        if (read.file && made.gid !== read.file.gid)
+          fchmodSync(fd, made.mode & 0o707)
+        writeFileSync(fd, next, "utf8")
       } finally {
         closeSync(fd)
       }
