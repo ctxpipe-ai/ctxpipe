@@ -181,7 +181,10 @@ example also reads `decisionProvider` (`openai`, `gemini`, or `openrouter`)
 and
 `decisionApiKeySecretArn` (the ARN of the Secrets Manager secret that holds
 its API key). The ARN in `cdk.json` is a placeholder: give the ARN of your
-secret with `-c decisionApiKeySecretArn`. `auroraEngineVersion`
+secret with `-c decisionApiKeySecretArn`. Set `-c decisionProvider` to the
+provider of that key. Without it, the example uses the value of `cdk.json`
+(`openrouter`), and sends the key and the Workspace text to OpenRouter.
+`auroraEngineVersion`
 is only for an older version whose pinned Aurora minor AWS no longer offers
 for a new cluster. The README of the example lists each value:
 
