@@ -989,6 +989,29 @@ describe("memory init keeps one copy of the memory instructions", () => {
     expect(after.mode).toBe(before.mode)
   })
 
+  it("changes no settings file with a second hard link, so a home file cannot write a repository file", () => {
+    const { cwd, home } = freshRepo("settings-hardlink")
+    const repoSettings = join(cwd, ".claude", "settings.json")
+    mkdirSync(dirname(repoSettings), { recursive: true })
+    writeFileSync(repoSettings, "{}\n")
+    const settings = join(home, ".claude", "settings.json")
+    mkdirSync(dirname(settings), { recursive: true })
+    linkSync(repoSettings, settings)
+
+    expect(() =>
+      ctxpipe(cwd, home, [
+        "memory",
+        "init",
+        "--agents",
+        "claude",
+        "--scope",
+        "user",
+        "--non-interactive",
+      ]),
+    ).toThrow(/second hard link/)
+    expect(readFileSync(repoSettings, "utf8")).toBe("{}\n")
+  })
+
   it("writes the pointer to AGENTS.md for Cursor at user scope too, in place of its older rule", () => {
     const { cwd, home } = freshRepo("pointer-cursor-user")
     mkdirSync(join(cwd, ".cursor", "rules"), { recursive: true })

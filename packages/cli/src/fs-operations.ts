@@ -112,6 +112,12 @@ function writeFileInPlace(
     fd = openSync(path, "r+")
   }
   try {
+    // A second hard link can tie the file to another file, such as a home
+    // file to a repository file.
+    if (fstatSync(fd).nlink > 1)
+      throw new Error(
+        `${path} has a second hard link, so init did not change it. Remove the link and run init again.`,
+      )
     writeOpenFile(fd, content)
   } finally {
     closeSync(fd)
@@ -119,10 +125,12 @@ function writeFileInPlace(
 }
 
 /**
- * Write `content` into the open file with one write of the new text, filled
- * with blanks up to the old length, and then cut the file to the new text. A
+ * Write `content` into the open file: the new text, filled with blanks up to
+ * the old length, from the start of the file, and then a cut to the new
+ * text. POSIX makes one write to a regular file atomic for a reader, so a
  * reader in another process sees the old text, the new text, or the new text
- * with blanks at the end, which parse the same. Never a part of a text.
+ * with blanks at the end, which parse the same. A short write continues from
+ * where it stopped.
  */
 function writeOpenFile(fd: number, content: string): void {
   const text = Buffer.from(content, "utf8")
@@ -131,7 +139,9 @@ function writeOpenFile(fd: number, content: string): void {
     old > text.length
       ? Buffer.concat([text, Buffer.alloc(old - text.length, " ")])
       : text
-  writeSync(fd, filled, 0, filled.length, 0)
+  let done = 0
+  while (done < filled.length)
+    done += writeSync(fd, filled, done, filled.length - done, done)
   ftruncateSync(fd, text.length)
 }
 
