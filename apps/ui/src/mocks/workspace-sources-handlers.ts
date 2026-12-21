@@ -1,5 +1,9 @@
-import type { SourceProvider } from "backend/domain/workspace-sources/sources-file"
+import {
+  type SourceProvider,
+  sourceProviderSchema,
+} from "backend/domain/workspace-sources/sources-file"
 import { delay, HttpResponse, http } from "msw"
+import { z } from "zod"
 
 import type { OrgConnectionListItem } from "@/features/connectors/queries/org-connections"
 import type {
@@ -214,11 +218,14 @@ export function workspaceSourceAddHandlers(
 ) {
   return [
     workspaceSourcesHandler(() => {
-      const add = calls[0]?.body as
-        | { source: { provider: SourceProvider } }
-        | undefined
-      if (!add) return workspaceSourceList()
-      const { provider } = add.source
+      if (!calls[0]) return workspaceSourceList()
+      const {
+        source: { provider },
+      } = z
+        .object({
+          source: z.object({ provider: sourceProviderSchema }),
+        })
+        .parse(calls[0].body)
       return workspaceSourceList({
         pendingChanges: [
           {

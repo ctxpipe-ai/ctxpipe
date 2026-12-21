@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useState } from "react"
 
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { TitleBlock } from "@/components/ui/TitleBlock"
-import { pollWhileOk } from "@/lib/api-result"
+import { pollWhileOk, retryQuery } from "@/lib/api-result"
 
 import { stableJson } from "./choose-workspaces"
 import {
@@ -62,6 +62,9 @@ export function usePullRequestStates(
     queries: pullRequests.map((pullRequest) => ({
       ...workspaceSourcesOptions(orgSlug, pullRequest.workspaceSlug),
       refetchOnMount: "always" as const,
+      // Allow two retries for a network or server error before polling stops.
+      retry: (count: number, error: unknown) =>
+        count < 2 && retryQuery(0, error),
       refetchInterval: (query: {
         state: { status: string; data: WorkspaceSourceListResponse | undefined }
       }) =>
@@ -74,10 +77,10 @@ export function usePullRequestStates(
     const { url } = pullRequest
     const query = sourceLists[index]
     const list = query?.data
-    if (query?.isError) return { url, state: "error" }
     // Manage can have a cached list from before the save.
     if (query?.isFetchedAfterMount && isMerged(pullRequest, list))
       return { url, state: "merged" }
+    if (query?.isError) return { url, state: "error" }
     if (expired || query?.isPaused) return { url, state: "paused" }
     if (!query?.isFetchedAfterMount || !list) return { url, state: "open" }
     if (list.fileError) return { url, state: "error" }
@@ -111,14 +114,53 @@ export function PullRequestsToMerge(props: {
     description =
       props.detail ??
       "After the merge, the source change can take a few minutes to appear."
-  } else if (props.states.some((pr) => pr.state === "checking")) {
+  } else if (
+    props.states.every((pr) => pr.state === "checking" || pr.state === "merged")
+  ) {
     title = "Waiting for Workspace sources"
-    description =
-      "If you merged the pull request, you can close this dialog. Changes can take a few minutes to appear."
+    description = (
+      <>
+        {single
+          ? "After you merge, you can close this dialog."
+          : "Merge all open pull requests before you close this dialog."}{" "}
+        Changes can take a few minutes to appear.
+        {props.detail && <> {props.detail}</>}
+      </>
+    )
   } else {
     title = "Check Workspace sources"
     description =
       "Merge any open pull requests on GitHub. Then check Sources in Workspace settings."
+  }
+  // Keep body text beside the monospace link. Only the dot needs the status
+  // color here. The setup guide uses smaller, colored labels on their own.
+  const status: Record<PullRequestState["state"], ReactNode> = {
+    open: single ? null : <span className="text-muted-foreground">Open</span>,
+    paused: <span className="text-muted-foreground">Checks paused</span>,
+    merged: (
+      <span className="flex items-center gap-1 text-muted-foreground">
+        <IconCheck className="cap-icon" aria-hidden />
+        <span className="type-body">Merged</span>
+      </span>
+    ),
+    checking: (
+      <span className="ctx-indexing font-sans text-muted-foreground">
+        <span className="ctx-indexing-dot" aria-hidden />
+        Checking for changes
+      </span>
+    ),
+    error: (
+      <span className="ctx-indexing-failed font-sans text-muted-foreground">
+        <span className="ctx-indexing-failed-dot" aria-hidden />
+        Could not check sources
+      </span>
+    ),
+    githubUnavailable: (
+      <span className="ctx-indexing-failed font-sans text-muted-foreground">
+        <span className="ctx-indexing-failed-dot" aria-hidden />
+        Could not check GitHub
+      </span>
+    ),
   }
   return (
     // The `pt-1` centers the first line (one cap high) on the 18 px step
@@ -139,26 +181,7 @@ export function PullRequestsToMerge(props: {
                 .replace(/^https:\/\/github\.com\//, "")
                 .replace("/pull/", "#")}
             </ExternalLink>
-            {state === "merged" ? (
-              <span className="flex items-center gap-1 text-muted-foreground">
-                <IconCheck className="cap-icon" aria-hidden />
-                <span className="type-body">Merged</span>
-              </span>
-            ) : state === "checking" ? (
-              <span className="ctx-indexing font-sans text-muted-foreground">
-                <span className="ctx-indexing-dot" aria-hidden />
-                Checking for changes
-              </span>
-            ) : state === "error" || state === "githubUnavailable" ? (
-              <span className="ctx-indexing-failed font-sans text-muted-foreground">
-                <span className="ctx-indexing-failed-dot" aria-hidden />
-                {state === "error"
-                  ? "Could not check sources"
-                  : "Could not check GitHub"}
-              </span>
-            ) : state === "paused" ? (
-              <span className="text-muted-foreground">Checks paused</span>
-            ) : null}
+            {status[state]}
           </li>
         ))}
       </ul>

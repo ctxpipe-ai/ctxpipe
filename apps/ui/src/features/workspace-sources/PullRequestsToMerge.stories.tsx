@@ -81,7 +81,7 @@ let scopeMerged = false
  * Last step of the Slack connector setup, which lists the pull requests that
  * the setup opened: the user merged both on GitHub, so the step says Pull
  * requests merged and each link says Merged. One pull request removes a source,
- * and the other changes a scope. The remove merges first.
+ * and the other changes a scope. Two reads fail after the first merge.
  */
 export const RemoveAndScopeChange = meta.story({
   beforeEach: ({ msw }) => {
@@ -105,7 +105,7 @@ export const RemoveAndScopeChange = meta.story({
     )
     scopeMerged = false
   },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, msw }) => {
     const canvas = within(canvasElement)
     await waitFor(() => {
       expect(
@@ -116,13 +116,22 @@ export const RemoveAndScopeChange = meta.story({
     await waitFor(() => expect(canvas.getByText("Merged")).toBeVisible())
     await expect(canvas.getAllByText("Merged")).toHaveLength(1)
 
+    // The server recovers after the first read and its usual retry fail.
+    for (let i = 0; i < 2; i++)
+      msw.use(
+        http.get(
+          "/acme/api/v1/workspaces/eng/sources",
+          () => HttpResponse.json({}, { status: 503 }),
+          { once: true },
+        ),
+      )
     scopeMerged = true
     await waitFor(
       () =>
         expect(
           canvas.getByRole("heading", { name: "Pull requests merged" }),
         ).toBeVisible(),
-      { timeout: 10_000 },
+      { timeout: 15_000 },
     )
     await expect(canvas.getAllByText("Merged")).toHaveLength(2)
     await waitFor(() =>
@@ -164,24 +173,67 @@ export const SourceCheckFailed = meta.story({
 })
 
 /**
- * Slack setup when GitHub cannot list open pull requests. The admin can
- * check the pull request on GitHub before the Workspace records the change.
+ * Slack setup waits for a scope change in one Workspace. GitHub cannot list
+ * the open pull requests for the other Workspace, so the admin must check it.
  */
 export const GithubUnavailable = meta.story({
-  args: SourceCheckFailed.input.args,
   beforeEach: ({ msw }) => {
     msw.use(
-      workspaceSourcesHandler(
-        workspaceSourceList({ pendingChangesUnavailable: true }),
+      http.get("/acme/api/v1/workspaces/docs/sources", () =>
+        HttpResponse.json(
+          workspaceSourceList({
+            items: [
+              workspaceSourceFixture({ path: "slack", provider: "slack" }),
+            ],
+            pendingChanges: [
+              {
+                path: "slack",
+                provider: "slack",
+                action: "remove",
+                pullRequestUrl: "https://github.com/acme/docs/pull/8",
+                createdAt: "2026-10-14T11:53:09Z",
+              },
+            ],
+          }),
+        ),
+      ),
+      http.get("/acme/api/v1/workspaces/eng/sources", () =>
+        HttpResponse.json(workspaceSourceList()),
       ),
     )
   },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, msw }) => {
     const canvas = within(canvasElement)
     await waitFor(() => {
-      expect(canvas.getByText("Could not check GitHub")).toBeVisible()
-      expect(canvas.getByRole("link", { name: /^acme\/docs#8/ })).toBeVisible()
-      expect(canvas.queryByText("Checking for changes")).toBeNull()
+      expect(
+        canvas.getByRole("heading", { name: "Merge the pull requests" }),
+      ).toBeVisible()
+      expect(canvas.getByText("Checking for changes")).toBeVisible()
+      expect(canvas.getByText("Open")).toBeVisible()
     })
+    msw.use(
+      http.get("/acme/api/v1/workspaces/docs/sources", () =>
+        HttpResponse.json(
+          workspaceSourceList({
+            items: [
+              workspaceSourceFixture({ path: "slack", provider: "slack" }),
+            ],
+            pendingChangesUnavailable: true,
+          }),
+        ),
+      ),
+    )
+    await waitFor(
+      () => {
+        expect(canvas.getByText("Could not check GitHub")).toBeVisible()
+        expect(
+          canvas.getByRole("link", { name: /^acme\/docs#8/ }),
+        ).toBeVisible()
+        expect(canvas.getByText("Checking for changes")).toBeVisible()
+        expect(canvas.getByText(/Merge any open pull requests/)).toBeVisible()
+        expect(canvas.queryByText(/close this dialog/)).toBeNull()
+      },
+      { timeout: 10_000 },
+    )
   },
 })
