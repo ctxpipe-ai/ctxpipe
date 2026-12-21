@@ -20,19 +20,6 @@ import { z } from "zod"
 /** The name of the one container of the agent task definition. */
 export const AGENT_SANDBOX_CONTAINER_NAME = "agent"
 
-/**
- * The tag of each agent task on hosted, set at its `RunTask`. The index runs
- * share the cluster, and ECS takes no condition on the family of a task at
- * `DescribeTasks` and `StopTask`, only its tags. So the role of the broker
- * may start a task only with this tag, and may read and stop only tagged
- * tasks; codesearch may read and stop none (factory `machines/hosted`,
- * `agent-sandbox.ts`).
- */
-export const AGENT_SANDBOX_TASK_TAG = {
-  key: "ctxpipe:sandbox",
-  value: "agent",
-} as const
-
 /** The env names of the two presigned URLs: the only overrides of a task. */
 export const AGENT_CONFIG_URL_ENV = "AGENT_CONFIG_URL"
 export const AGENT_START_MARKER_URL_ENV = "AGENT_START_MARKER_URL"
