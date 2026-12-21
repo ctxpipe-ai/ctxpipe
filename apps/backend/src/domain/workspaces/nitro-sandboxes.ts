@@ -116,7 +116,10 @@ export type NitroTarget = {
    * end (ADR-082, decision 6 (a)).
    */
   freshCredentials: () => Promise<AwsCredentials>
-  /** Starts one agent task with these URLs. Gives the task ARN. */
+  /**
+   * Starts one agent task with these URLs. Gives the task ARN. `taskKey` is
+   * the idempotency token of a `RunTask` call.
+   */
   startTask: (input: {
     configUrl: string
     startMarkerUrl: string
@@ -152,7 +155,7 @@ export function nitroTarget(
   return {
     ecs,
     s3: new S3Client({ requestChecksumCalculation: "WHEN_REQUIRED" }),
-    bucket: setting("AGENT_SANDBOX_CONFIG_BUCKET"),
+    bucket: setting("AGENT_SANDBOX_BUCKET"),
     cluster,
     taskFamily,
     poolSize,
@@ -177,6 +180,8 @@ const URL_LIFETIME_S = 5 * 3600
 const URL_MARGIN_MS = 10 * 60_000
 /** The sweep stops a `starting` task after this time. */
 const START_LIMIT_MS = 5 * 60_000
+/** The sweep stops an agent task with no pool row after this time. */
+const ORPHAN_AGE_MS = 60_000
 /** The sweep stops a claimed task with no channel poll after this time. */
 const FIRST_POLL_LIMIT_MS = 60_000
 /** A session waits this long for a pool task. */
@@ -227,7 +232,6 @@ function runTaskStarter(input: {
           ],
         },
         enableExecuteCommand: false,
-        startedBy: taskKey,
         clientToken: taskKey,
       }),
     )
@@ -245,19 +249,19 @@ function runTaskStarter(input: {
 /**
  * The start of a task on a preview: the broker runs unmerged code, so it
  * has no `ecs:RunTask` right. A fixed Lambda of the preview runs the task
- * with the fixed network settings, and its only input is the two URLs and
- * the task key (CTX-2087).
+ * with the fixed network settings, and its only input is the two URLs
+ * (CTX-2087).
  */
 function lambdaStarter(input: {
   lambda: LambdaClient
   functionName: string
 }): NitroTarget["startTask"] {
-  return async ({ configUrl, startMarkerUrl, taskKey }) => {
+  return async ({ configUrl, startMarkerUrl }) => {
     const response = await input.lambda.send(
       new InvokeCommand({
         FunctionName: input.functionName,
         InvocationType: "RequestResponse",
-        Payload: JSON.stringify({ configUrl, startMarkerUrl, taskKey }),
+        Payload: JSON.stringify({ configUrl, startMarkerUrl }),
       }),
     )
     if (response.FunctionError)
@@ -544,6 +548,7 @@ export async function sweepAgentTasks(
   target: NitroTarget,
   services: { channel: NitroChannel; vaultAccess: AgentVaultAccess },
 ): Promise<void> {
+  const now = Date.now()
   // The tasks first: a row exists before its task starts, so each task
   // that a row owns is in the rows that come after.
   const listed = await listAgentTasks(target)
@@ -552,15 +557,12 @@ export async function sweepAgentTasks(
     rows.flatMap((row) => (row.taskArn ? [row.taskArn] : [])),
   )
   const unknown = listed.filter((arn) => !byArn.has(arn))
-  if (unknown.length > 0) {
-    // A task whose row has no ARN yet has the task key of its row.
-    const keys = new Set(rows.map((row) => row.taskKey))
-    for (const [arn, task] of await describeTasks(target, unknown))
-      if (!task.startedBy || !keys.has(task.startedBy))
-        await stopTask(target, arn, "The agent task has no pool row")
-  }
+  // The broker writes the ARN to the row just after the start answers, so
+  // only a task older than a minute with no row has no owner.
+  for (const [arn, task] of await describeTasks(target, unknown))
+    if (!task.createdAt || task.createdAt.getTime() < now - ORPHAN_AGE_MS)
+      await stopTask(target, arn, "The agent task has no pool row")
 
-  const now = Date.now()
   for (const row of rows)
     if (
       row.state === "starting" &&

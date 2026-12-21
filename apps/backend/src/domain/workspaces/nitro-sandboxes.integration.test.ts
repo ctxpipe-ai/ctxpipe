@@ -56,7 +56,8 @@ const channelUrl = "http://10.0.1.5:14330/sandbox-channel/v1"
 
 type FakeTask = {
   arn: string
-  startedBy: string
+  /** Epoch seconds, as ECS gives it. */
+  createdAt: number
   status: "PROVISIONING" | "RUNNING" | "STOPPED"
   exitCode?: number
   env: Record<string, string>
@@ -93,7 +94,7 @@ function describedTask(task: FakeTask): Task {
           : describeStopped
   const answer = structuredClone(recording.tasks[0]) as unknown as Task
   answer.taskArn = task.arn
-  answer.startedBy = task.startedBy
+  ;(answer as { createdAt: unknown }).createdAt = task.createdAt
   for (const container of answer.containers ?? []) container.taskArn = task.arn
   return answer
 }
@@ -129,11 +130,11 @@ async function runAgent(task: FakeTask): Promise<void> {
   }
 }
 
-function startFakeTask(env: Record<string, string>, startedBy: string) {
+function startFakeTask(env: Record<string, string>, ageSeconds = 0) {
   taskCount += 1
   const task: FakeTask = {
     arn: `arn:aws:ecs:${region}:000000000000:task/agent-sessions/${String(taskCount).padStart(32, "0")}`,
-    startedBy,
+    createdAt: Date.now() / 1000 - ageSeconds,
     status: ecs.autoRun ? "RUNNING" : "PROVISIONING",
     env,
   }
@@ -173,7 +174,7 @@ useMswServer(
           entry.value,
         ]),
       )
-      const task = startFakeTask(env, String(body.startedBy))
+      const task = startFakeTask(env)
       return HttpResponse.json(
         { failures: [], tasks: [describedTask(task)] },
         { headers: amzJson },
@@ -222,13 +223,10 @@ useMswServer(
     async ({ request }) => {
       const payload = (await request.json()) as Record<string, string>
       invokes.push(payload)
-      const task = startFakeTask(
-        {
-          AGENT_CONFIG_URL: payload.configUrl ?? "",
-          AGENT_START_MARKER_URL: payload.startMarkerUrl ?? "",
-        },
-        payload.taskKey ?? "",
-      )
+      const task = startFakeTask({
+        AGENT_CONFIG_URL: payload.configUrl ?? "",
+        AGENT_START_MARKER_URL: payload.startMarkerUrl ?? "",
+      })
       return HttpResponse.json({ taskArn: task.arn })
     },
   ),
@@ -397,7 +395,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       AWS_SHARED_CREDENTIALS_FILE: "/nonexistent/aws-credentials",
       AGENT_SANDBOX_CLUSTER: "agent-sessions",
       AGENT_SANDBOX_TASK_FAMILY: "agent-session",
-      AGENT_SANDBOX_CONFIG_BUCKET: bucket,
+      AGENT_SANDBOX_BUCKET: bucket,
       AGENT_SANDBOX_CAPACITY_PROVIDER: "index-runs-nitro",
       AGENT_SANDBOX_SUBNET: "subnet-0agent",
       AGENT_SANDBOX_SECURITY_GROUP: "sg-0agent",
@@ -451,7 +449,6 @@ describe("nitro sandbox provider (Postgres)", () => {
         ],
       },
       enableExecuteCommand: false,
-      startedBy: row?.taskKey,
       clientToken: row?.taskKey,
     })
     // No role override, at any depth.
@@ -469,7 +466,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     ).toContain("if-none-match")
   })
 
-  it("starts a preview task through its start function, with only the two URLs and the task key", async () => {
+  it("starts a preview task through its start function, with only the two URLs", async () => {
     vi.stubEnv("AGENT_SANDBOX_RUN_FUNCTION", "pr-1-agent-run")
     for (const name of [
       "AGENT_SANDBOX_CAPACITY_PROVIDER",
@@ -486,7 +483,6 @@ describe("nitro sandbox provider (Postgres)", () => {
       {
         configUrl: expect.stringContaining(`/${row?.taskKey}/config.json?`),
         startMarkerUrl: expect.stringContaining(`/${row?.taskKey}/start?`),
-        taskKey: row?.taskKey,
       },
     ])
     expect(row?.taskArn).toBe([...ecs.tasks.keys()][0])
@@ -657,18 +653,11 @@ describe("nitro sandbox provider (Postgres)", () => {
   })
 
   describe("the lifecycle sweep", () => {
-    it("stops each agent task with no pool row, but not a task whose row waits for its ARN", async () => {
+    it("stops each agent task with no pool row after a minute, but not a task that just started", async () => {
       ecs.autoRun = false
-      const orphan = startFakeTask({}, "0".repeat(32))
-      const [starting] = await getSystemDb()
-        .insert(agentSandboxPoolTasks)
-        .values({
-          id: "apt_test_starting",
-          taskKey: "1".repeat(32),
-          state: "starting",
-        })
-        .returning()
-      const owned = startFakeTask({}, starting?.taskKey ?? "")
+      const orphan = startFakeTask({}, 61)
+      // Its broker writes its ARN to its row in a moment.
+      const starting = startFakeTask({})
 
       await sweepAgentTasks(nitroTarget(), {
         channel: fakeChannel(),
@@ -676,7 +665,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       })
 
       expect(ecs.stopped).toEqual([orphan.arn])
-      expect(ecs.stopped).not.toContain(owned.arn)
+      expect(ecs.stopped).not.toContain(starting.arn)
     })
 
     it("stops a starting task after 5 minutes, and not before", async () => {
