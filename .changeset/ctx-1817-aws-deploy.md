@@ -2,4 +2,4 @@
 "ctxpipe": minor
 ---
 
-feature: `ctxpipe aws deploy --yes` deploys the app of `ctxpipe aws init`. It runs `ctxpipe aws doctor` and stops on a blocker. It makes the decision-key secret and the SES identity of the admin address, and it runs `cdk bootstrap` when doctor says so. Then it runs `cdk deploy` with the stack tag and writes `cdk-outputs.json`. When the deploy fails, it reads the failed stack events, the stopped ECS tasks and the target health before the rollback removes them, and it names the doctor check of each known cause.
+feature: **AWS:** `ctxpipe aws deploy --yes` runs `ctxpipe aws doctor` and stops on a blocker. Then it makes the secret of the decision model key and the SES identity, runs `cdk bootstrap` when needed, and runs `cdk deploy`. Without a Route 53 zone, it requests the certificate and gives the DNS records for your DNS admin. When the deploy fails, it reads the failed stack events and tasks before the rollback removes them, and names the doctor check of each known cause.

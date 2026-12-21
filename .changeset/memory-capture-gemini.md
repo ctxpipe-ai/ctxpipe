@@ -2,4 +2,4 @@
 "ctxpipe": minor
 ---
 
-feature: `memory init --agents gemini` installs memory capture for Gemini CLI: a prompt hook and the session-start count line in `.gemini/settings.json`, and the memory instructions in `GEMINI.md`. `init` also writes the ctxpipe MCP server to the Gemini CLI settings. Gemini CLI has no judge: it uses the cues.
+feature: **Memory:** `memory init --agents` installs capture for Gemini CLI (`gemini`), Antigravity (`antigravity`) and Cline (`cline`), with the memory instructions and the ctxpipe MCP server of each host. GitHub Copilot, Cursor and Devin get a session-start line with the count of open candidates. The wizard and `ctxpipe doctor` also find Antigravity, Cline and GitHub Copilot Chat by their editor extension or app. These hosts use the rule cues, and capture works on OpenCode 2.x again.
