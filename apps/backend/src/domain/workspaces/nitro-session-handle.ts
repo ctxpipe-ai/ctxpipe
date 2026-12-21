@@ -46,11 +46,22 @@ const NITRO_CAPS: SandboxCapabilities = {
 const WORKDIR = "/workspace"
 /**
  * The most output of one command that the backend takes (all its stdout and
- * stderr), and of one answer of a sandbox port. The sandbox decides how much
- * it writes, so the backend stops a command above it, with no help from the
- * sandbox.
+ * stderr), and of one answer of a sandbox port. All the open commands and
+ * answers of a session have twice this together. The sandbox decides how
+ * much it writes, so the backend stops a command above a limit, with no
+ * help from the sandbox.
  */
 const OUTPUT_MAX_CHARS = 64 * 1024 * 1024
+
+/** The output of the open commands and answers of each session. */
+const sessionOutput = new Map<string, number>()
+/** Adds `bytes` to the output of a session; false above its limit. */
+function holdOutput(sessionId: string, bytes: number): boolean {
+  const total = (sessionOutput.get(sessionId) ?? 0) + bytes
+  if (total > 0) sessionOutput.set(sessionId, total)
+  else sessionOutput.delete(sessionId)
+  return total <= 2 * OUTPUT_MAX_CHARS
+}
 
 const newCommandId = () => randomBytes(16).toString("hex")
 
@@ -162,10 +173,13 @@ export function nitroSessionHandle(input: {
                 { stream: true },
               )
               received += text.length
-              if (received > OUTPUT_MAX_CHARS)
+              if (
+                !holdOutput(sessionId, text.length) ||
+                received > OUTPUT_MAX_CHARS
+              )
                 local.abort(
                   new Error(
-                    "The sandbox command wrote more output than the backend keeps (64 MiB), so it was stopped",
+                    "The sandbox command wrote more output than the backend keeps (64 MiB for a command, 128 MiB for a session), so it was stopped",
                   ),
                 )
               else if (text)
@@ -185,6 +199,7 @@ export function nitroSessionHandle(input: {
         rejectPid(stopped.aborted ? stopped.reason : error)
         throw stopped.aborted ? stopped.reason : error
       } finally {
+        holdOutput(sessionId, -received)
         settled = true
         stdout.end()
         stderr.end()
@@ -304,6 +319,17 @@ export function nitroSessionHandle(input: {
   }
 }
 
+/** Headers of the framing of one answer, which the bridge makes itself. */
+const FRAMING_HEADERS = new Set([
+  "connection",
+  "content-length",
+  "keep-alive",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+])
+
 /** One port of one session behind the loopback bridge. */
 type BridgeRoute = {
   sessionId: string
@@ -316,8 +342,6 @@ type BridgeRoute = {
 const BRIDGE_ROUTE_IDLE_MS = 8 * 60 * 60_000
 
 const bridgeRoutes = new Map<string, BridgeRoute>()
-/** The bytes of the open answers of the sandbox ports of each session. */
-const openAnswerBytes = new Map<string, number>()
 let bridge: Promise<Server> | undefined
 
 /**
@@ -406,9 +430,9 @@ async function forward(
     /**
      * The OpenCode client keeps an answer, and the parts of the events of
      * its subscription of a turn, in memory. So each answer has the output
-     * limit, and all the open answers of a session have 128 MiB together.
-     * An event subscription has only the limit of the session: the request
-     * decides that, never a header from the sandbox.
+     * limit, and it counts in the limit of its session. An event
+     * subscription has only the limit of the session: the request decides
+     * that, never a header from the sandbox.
      */
     const subscription =
       request.method === "GET" &&
@@ -433,27 +457,40 @@ async function forward(
             aborted.abort()
           }
           if (event.type === "head") {
-            const encoding = Object.entries(event.headers).find(
-              ([name]) => name.toLowerCase() === "content-encoding",
-            )?.[1]
+            // One value for each name, and none for the framing of the
+            // answer: the bridge makes its own.
+            const answerHeaders: Record<string, string> = {}
+            let duplicate = false
+            for (const [name, value] of Object.entries(event.headers)) {
+              const key = name.toLowerCase()
+              if (key in answerHeaders) duplicate = true
+              if (!FRAMING_HEADERS.has(key)) answerHeaders[key] = value
+            }
+            const encoding = answerHeaders["content-encoding"]
             // The OpenCode client follows a redirect, and a redirect could
             // send it, and the prompt in its body, outside the vault: none
             // passes.
             if (event.status >= 300 && event.status < 400)
               stopWith("The sandbox port answered with a redirect")
+            else if (duplicate)
+              stopWith("The sandbox port answered with a header two times")
             else if (encoding !== undefined && encoding !== "identity")
               stopWith("The sandbox port answered with a compressed body")
-            // The client gets the head at once, also of a quiet stream.
-            else response.writeHead(event.status, event.headers).flushHeaders()
+            else
+              try {
+                // The client gets the head at once, also of a quiet stream.
+                response.writeHead(event.status, answerHeaders).flushHeaders()
+              } catch {
+                stopWith(
+                  "The sandbox port answered with a header that is not valid",
+                )
+              }
           } else if (event.type === "body") {
             const data = Buffer.from(event.data, "base64")
             answered += data.length
-            const open =
-              (openAnswerBytes.get(route.sessionId) ?? 0) + data.length
-            openAnswerBytes.set(route.sessionId, open)
             if (
-              (!subscription && answered > OUTPUT_MAX_CHARS) ||
-              open > 2 * OUTPUT_MAX_CHARS
+              !holdOutput(route.sessionId, data.length) ||
+              (!subscription && answered > OUTPUT_MAX_CHARS)
             )
               stopWith("The sandbox port answer is above its limit")
             else {
@@ -487,8 +524,6 @@ async function forward(
         .end(String(error))
     else response.destroy(error instanceof Error ? error : undefined)
   } finally {
-    const open = (openAnswerBytes.get(route.sessionId) ?? 0) - answered
-    if (open > 0) openAnswerBytes.set(route.sessionId, open)
-    else openAnswerBytes.delete(route.sessionId)
+    holdOutput(route.sessionId, -answered)
   }
 }

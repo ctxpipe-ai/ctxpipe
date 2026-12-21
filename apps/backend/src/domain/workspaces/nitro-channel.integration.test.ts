@@ -605,6 +605,39 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     ).toEqual([["signal", id]])
   }, 60_000)
 
+  it("stops a command when the open commands of its session pass 128 MiB of output, each below 64 MiB", async () => {
+    const { sessionId, post } = await bareSession()
+    const handle = holder.handle(sessionId)
+    const spawned = [1, 2, 3].map(() =>
+      handle.process.spawn("yes", { cwd: workdir }),
+    )
+    const polled = await post({ wait: true, ack: 0, seq: 0, events: [] })
+    const ids = polled.commands.map(({ command }) => command.id)
+    expect(ids).toHaveLength(3)
+    let seq = 1
+    await post({
+      wait: false,
+      ack: 3,
+      seq: seq++,
+      events: ids.map((id, n) => ({ id, type: "started", pid: n + 7 })),
+    })
+    const results = (await Promise.all(spawned)).map((job) => {
+      void (async () => {
+        for await (const _chunk of job.stdout);
+      })()
+      return job.wait().then(
+        () => "exited",
+        (error: unknown) => String(error),
+      )
+    })
+    for (const id of ids)
+      seq = await flood(post, { id, type: "stdout", mib: 45, seq, ack: 3 })
+    expect(await results[2]).toContain("128 MiB for a session")
+    await holder.close(sessionId)
+    expect(await results[0]).toContain("channel closed")
+    expect(await results[1]).toContain("channel closed")
+  }, 60_000)
+
   it("kills a command whose caller on the internal hop does not read", async () => {
     const { sessionId, channelUrl, post } = await bareSession()
     const id = randomBytes(16).toString("hex")
@@ -667,6 +700,28 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     const refused = await compressed.answer
     expect(refused.status).toBe(502)
     expect(await refused.text()).toContain("compressed")
+
+    // A name in two cases: one value of each name passes, or none.
+    const twice = await request()
+    await post({
+      wait: false,
+      ack,
+      seq: seq++,
+      events: [
+        {
+          id: twice.id,
+          type: "head",
+          status: 200,
+          headers: {
+            "Content-Encoding": "identity",
+            "content-encoding": "gzip",
+          },
+        },
+      ],
+    })
+    const doubled = await twice.answer
+    expect(doubled.status).toBe(502)
+    expect(await doubled.text()).toContain("two times")
 
     const huge = await request()
     await post({
