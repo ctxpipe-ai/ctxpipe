@@ -138,23 +138,10 @@ describe("readAppConfig", () => {
 })
 
 describe("decisionKeySecretName", () => {
-  // CTX-2079: the key of one endpoint never goes to another.
-  it("names the provider and the endpoint, so that a change of either needs a new key", () => {
+  it("names the provider", () => {
     expect(decisionKeySecretName("Ctxpipe", { provider: "gemini" })).toBe(
       "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
     )
-    const a = decisionKeySecretName("Ctxpipe", {
-      provider: "openai",
-      baseUrl: "https://a.example.com/v1",
-    })
-    const b = decisionKeySecretName("Ctxpipe", {
-      provider: "openai",
-      baseUrl: "https://b.example.com/v1",
-    })
-    expect(a).toMatch(
-      /^ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{32}$/,
-    )
-    expect(a).not.toBe(b)
   })
 })
 
@@ -170,16 +157,7 @@ describe("decisionModel", () => {
       { baseUrl: "https://models.example.com/v1?key=x" },
       /baseUrl/,
     ],
-    [
-      "a dynamic reference in the base URL",
-      { baseUrl: "https://models.example.com/{{resolve:ssm:other}}" },
-      /baseUrl/,
-    ],
-    [
-      "a dynamic reference as the model",
-      { model: "{{resolve:secretsmanager:other:SecretString}}" },
-      /decisionModel.model/,
-    ],
+    ["a blank model", { model: " " }, /decisionModel.model/],
   ])("throws for %s", (_name, change, message) => {
     const dir = appDir(
       JSON.stringify({

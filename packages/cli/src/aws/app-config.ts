@@ -2,7 +2,6 @@
 // `ctxpipe aws init` writes (ADR-076 decision 2.1). The other `aws` commands,
 // the release test and the eval read it. It holds no secret.
 
-import { createHash } from "node:crypto"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { isIPv4 } from "node:net"
 import { join } from "node:path"
@@ -28,13 +27,6 @@ export interface AppDecisionModel {
   /** The base URL, for example of an OpenAI-compatible server. */
   baseUrl?: string
 }
-
-/**
- * A model ID: no space and no brace, so it cannot be a CloudFormation
- * dynamic reference (`{{resolve:…}}`) that would put a secret in the task
- * environment.
- */
-export const modelIdPattern = /^[^\s{}]+$/
 
 /** An AWS profile name. Fix commands put it in a shell command, so it holds no shell character. */
 export const profileName = /^[A-Za-z0-9_.+@-]+$/
@@ -88,24 +80,19 @@ export interface AppNetwork {
 }
 
 /**
- * The Secrets Manager secret of the decision-model key. Its name
- * holds the provider and a hash of the base URL, so that a change of either
- * needs a new key: the key of one endpoint never goes to another.
- * `bin/app.ts` makes the same name at synth (app-template.ts).
+ * The Secrets Manager secret of the decision-model key, for the provider
+ * of the app. `bin/app.ts` makes the same name at synth (app-template.ts).
  */
 export function decisionKeySecretName(
   stackName: string,
-  model: Pick<AppDecisionModel, "provider" | "baseUrl">,
+  model: Pick<AppDecisionModel, "provider">,
 ): string {
-  const endpoint = model.baseUrl
-    ? `-${createHash("sha256").update(model.baseUrl).digest("hex").slice(0, 32)}`
-    : ""
-  return `ctxpipe/${stackName}/decision-model-api-key/${model.provider}${endpoint}`
+  return `ctxpipe/${stackName}/decision-model-api-key/${model.provider}`
 }
 
 /** The secret of the decision-model key in a text for a person, before init names it. */
 export const decisionKeySecretPlaceholder =
-  "ctxpipe/<stack name>/decision-model-api-key/<provider>, with -<hash> of the base URL when you gave --decision-base-url (doctor names it)"
+  "ctxpipe/<stack name>/decision-model-api-key/<provider>"
 
 /**
  * What the user does to give the decision-model key. The user enters the
@@ -236,11 +223,7 @@ function parseDecisionModel(raw: unknown, source: string): AppDecisionModel {
   const baseUrl = optional("baseUrl")
   if (baseUrl !== undefined && !isPlainHttpsUrl(baseUrl))
     throw new Error(
-      `${source}: "decisionModel.baseUrl" must be an HTTPS URL with no user, password, query, space or brace`,
-    )
-  if (model !== undefined && !modelIdPattern.test(model))
-    throw new Error(
-      `${source}: "decisionModel.model" must be a model ID with no space and no brace`,
+      `${source}: "decisionModel.baseUrl" must be an HTTPS URL with no user, password or query`,
     )
   return {
     provider: provider as DecisionProvider,
@@ -252,11 +235,8 @@ function parseDecisionModel(raw: unknown, source: string): AppDecisionModel {
 /**
  * True for an HTTPS URL with no user, no password and no query: a key
  * goes to Secrets Manager, never into ctxpipe.aws.json or the task env.
- * It has no space and no brace, so it cannot hold a CloudFormation dynamic
- * reference.
  */
 export function isPlainHttpsUrl(value: string): boolean {
-  if (/[\s{}]/.test(value)) return false
   try {
     const url = new URL(value)
     return (

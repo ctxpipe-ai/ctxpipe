@@ -18,7 +18,6 @@ import {
   decisionProviders,
   isIpv4Cidr,
   isPlainHttpsUrl,
-  modelIdPattern,
   profileName,
   sizes,
   vpcIdPattern,
@@ -136,13 +135,8 @@ export async function initApp(
       `--decision-provider must be one of ${decisionProviders.join(", ")}`,
     )
   const decisionModel = flags.decisionModel?.trim()
-  if (
-    flags.decisionModel !== undefined &&
-    !modelIdPattern.test(decisionModel ?? "")
-  )
-    throw new UsageError(
-      "--decision-model must be a model ID with no space and no brace",
-    )
+  if (flags.decisionModel !== undefined && !decisionModel)
+    throw new UsageError("--decision-model must not be blank")
   const decisionBaseUrl = flags.decisionBaseUrl?.trim()
   if (
     flags.decisionBaseUrl !== undefined &&
