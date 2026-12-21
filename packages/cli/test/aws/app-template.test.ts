@@ -69,12 +69,15 @@ function synthProps(config: Record<string, unknown>) {
   return JSON.parse(readFileSync(run.out, "utf8"))
 }
 
-function runApp(config: Record<string, unknown>) {
+function runApp(
+  config: Record<string, unknown>,
+  edit: (json: string) => string = (json) => json,
+) {
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-aws-app-"))
   mkdirSync(join(dir, "bin"))
   mkdirSync(join(dir, "node_modules/@ctxpipe/aws-cdk"), { recursive: true })
   writeFileSync(join(dir, "package.json"), '{"type":"module"}')
-  writeFileSync(join(dir, "ctxpipe.aws.json"), JSON.stringify(config))
+  writeFileSync(join(dir, "ctxpipe.aws.json"), edit(JSON.stringify(config)))
   writeFileSync(join(dir, "bin/app.ts"), appTs)
   writeFileSync(
     join(dir, "node_modules/@ctxpipe/aws-cdk/package.json"),
@@ -155,14 +158,17 @@ describe("bin/app.ts of ctxpipe aws init", () => {
   })
 
   // CTX-2079: a dynamic reference would put a secret where a plain setting goes.
-  it("refuses a CloudFormation dynamic reference in the config", () => {
-    const run = runApp({
-      ...base,
-      decisionModel: {
-        provider: "openai",
-        model: "{{resolve:secretsmanager:other-key:SecretString}}",
+  it("refuses a CloudFormation dynamic reference in the config, also behind JSON escapes", () => {
+    const run = runApp(
+      {
+        ...base,
+        decisionModel: {
+          provider: "openai",
+          model: "BRACESresolve:secretsmanager:other-key:SecretString}}",
+        },
       },
-    })
+      (json) => json.replace("BRACES", "\\u007b\\u007b"),
+    )
     expect(run.status).not.toBe(0)
     expect(run.stderr).toContain("dynamic reference")
   })

@@ -2,7 +2,8 @@
 // user chose at init. A Bedrock install has no decision model, so the
 // knowledge plane needs this key. Doctor never prints or logs the key, and
 // it never sends it anywhere: it checks only that the key is there, as one
-// plain line (CTX-2079).
+// plain line (CTX-2079). The person puts the key in the secret: no command
+// copies a key into it.
 
 import {
   DescribeSecretCommand,
@@ -10,11 +11,7 @@ import {
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager"
 
-import {
-  decisionKeyAdvice,
-  decisionKeyEnv,
-  decisionKeySecretName,
-} from "../../app-config.js"
+import { decisionKeyAdvice, decisionKeySecretName } from "../../app-config.js"
 import type { CheckResult } from "../../result.js"
 import { type DoctorContext, errorName, isAccessDenied } from "../context.js"
 
@@ -48,7 +45,8 @@ export async function checkDecisionKey(
     status: "needs_person",
     detail,
     fix: {
-      say: `ctxpipe on AWS needs an API key for its decision model. ${decisionKeyAdvice(secretName)}`,
+      // The person sees where the key goes before they put it in.
+      say: `ctxpipe on AWS needs an API key for its decision model. ${decisionKeyAdvice(secretName)} The app sends this key to the decision model of ${endpoint}: put in only a key for it.`,
       wait: "minutes",
     },
   })
@@ -92,28 +90,11 @@ export async function checkDecisionKey(
       : needsPerson(`The secret ${secretName}: ${notPlain(value ?? "")}`)
   }
 
-  const envKey = process.env[decisionKeyEnv]
-  if (!envKey) {
-    if (secret === "unknown")
-      return {
-        id: ID,
-        status: "warn",
-        detail: `Not tested: the AWS credentials may not read the secret ${secretName}, and ${decisionKeyEnv} is not set.`,
-      }
-    return needsPerson(
-      `Neither the secret ${secretName} nor ${decisionKeyEnv} is there.`,
-    )
-  }
-  if (!isPlainKey(envKey))
-    return needsPerson(`${decisionKeyEnv}: ${notPlain(envKey)}`)
-  return {
-    id: ID,
-    status: "warn",
-    detail: `${decisionKeyEnv} is set.`,
-    fix: {
-      // The person approves the provider and the endpoint that get the key.
-      say: `\`ctxpipe aws deploy\` copies ${decisionKeyEnv} into the secret ${secretName} after your approval. The app then sends that key to the decision model of ${endpoint}: approve only if the key belongs there.`,
-      byDeploy: true,
-    },
-  }
+  if (secret === "unknown")
+    return {
+      id: ID,
+      status: "warn",
+      detail: `Not tested: the AWS credentials may not read the secret ${secretName}.`,
+    }
+  return needsPerson(`The secret ${secretName} is not there.`)
 }

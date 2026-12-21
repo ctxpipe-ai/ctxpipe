@@ -152,7 +152,7 @@ describe("decisionKeySecretName", () => {
       baseUrl: "https://b.example.com/v1",
     })
     expect(a).toMatch(
-      /^ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{8}$/,
+      /^ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{32}$/,
     )
     expect(a).not.toBe(b)
   })
@@ -168,6 +168,11 @@ describe("decisionModel", () => {
     [
       "a base URL with a query",
       { baseUrl: "https://models.example.com/v1?key=x" },
+      /baseUrl/,
+    ],
+    [
+      "a dynamic reference in the base URL",
+      { baseUrl: "https://models.example.com/{{resolve:ssm:other}}" },
       /baseUrl/,
     ],
     [

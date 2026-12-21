@@ -955,8 +955,10 @@ describe("ctxpipe aws doctor", () => {
   })
 
   describe("decision.key", () => {
-    it("needs a person when neither the secret nor DECISION_MODEL_API_KEY is there", async () => {
+    it("needs a person when the secret is not there, also with DECISION_MODEL_API_KEY set", async () => {
       world.secret = undefined
+      // No command copies a key from the environment into the secret.
+      vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
       const result = await check("decision.key")
       expect(result.status).toBe("needs_person")
       expect(result.fix?.say).toContain(
@@ -981,24 +983,6 @@ describe("ctxpipe aws doctor", () => {
       expect(result.detail).toContain("Not tested")
     })
 
-    it("warns, by deploy, when only the variable is set, and names the endpoint that gets the key", async () => {
-      writeApp(appDir, {
-        decisionModel: {
-          provider: "openai",
-          baseUrl: "https://models.example.com/v1",
-        },
-      })
-      world.secret = undefined
-      vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
-      const result = await check("decision.key", { dir: appDir })
-      expect(result.status).toBe("warn")
-      expect(result.fix?.byDeploy).toBe(true)
-      expect(result.fix?.say).toContain(
-        "openai at https://models.example.com/v1",
-      )
-      expect(JSON.stringify(result)).not.toContain(GOOD_KEY)
-    })
-
     // CTX-2079: the app gives the whole secret to the provider as the key.
     it.each([
       ["a JSON object", '{"apiKey":"sk-secret","other":"sk-other"}'],
@@ -1021,7 +1005,7 @@ describe("ctxpipe aws doctor", () => {
       expect(result.detail).toContain("It is empty")
     })
 
-    it("names the secret of the provider and the endpoint of the config", async () => {
+    it("names the secret, and the provider and the endpoint that get the key", async () => {
       writeApp(appDir, {
         decisionModel: {
           provider: "openai",
@@ -1032,7 +1016,10 @@ describe("ctxpipe aws doctor", () => {
       const result = await check("decision.key", { dir: appDir })
       expect(result.status).toBe("needs_person")
       expect(result.fix?.say).toMatch(
-        /ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{8}/,
+        /ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{32}/,
+      )
+      expect(result.fix?.say).toContain(
+        "decision model of openai at https://models.example.com/v1",
       )
     })
   })

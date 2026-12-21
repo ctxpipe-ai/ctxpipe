@@ -445,10 +445,9 @@ async function probeChecks(
   )
 
   // The other models in use (ADR-070): each chat model of the tiers, through
-  // the real clients. Each chat
-  // model goes out alone, with no fallback model, so that a fallback cannot
-  // hide a model with no endpoint at an allowed provider. The answer must
-  // name a provider of the allowlist.
+  // the real clients. Each chat model goes out alone, with no fallback
+  // model, so that a fallback cannot hide a model with no endpoint at an
+  // allowed provider. The answer must name a provider of the allowlist.
   const chatModels = new Map<string, string[]>()
   const use = (model: string, by: string) =>
     chatModels.set(model, [...(chatModels.get(model) ?? []), by])

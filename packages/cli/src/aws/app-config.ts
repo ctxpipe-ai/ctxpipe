@@ -36,9 +36,6 @@ export interface AppDecisionModel {
  */
 export const modelIdPattern = /^[^\s{}]+$/
 
-/** The environment variable that `ctxpipe aws deploy` copies into the secret of the decision-model key. */
-export const decisionKeyEnv = "DECISION_MODEL_API_KEY"
-
 /** An AWS profile name. Fix commands put it in a shell command, so it holds no shell character. */
 export const profileName = /^[A-Za-z0-9_.+@-]+$/
 
@@ -101,7 +98,7 @@ export function decisionKeySecretName(
   model: Pick<AppDecisionModel, "provider" | "baseUrl">,
 ): string {
   const endpoint = model.baseUrl
-    ? `-${createHash("sha256").update(model.baseUrl).digest("hex").slice(0, 8)}`
+    ? `-${createHash("sha256").update(model.baseUrl).digest("hex").slice(0, 32)}`
     : ""
   return `ctxpipe/${stackName}/decision-model-api-key/${model.provider}${endpoint}`
 }
@@ -117,7 +114,7 @@ export const decisionKeySecretPlaceholder =
  * same text.
  */
 export function decisionKeyAdvice(secretName: string): string {
-  return `Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager (in the AWS console) in the secret ${secretName}, or export ${decisionKeyEnv} in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.`
+  return `Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager in the secret ${secretName}, in the AWS console or in a terminal of your own. Do not paste the key into this chat, and do not type it in a command that I run.`
 }
 
 /** Reads `ctxpipe.aws.json` of an app folder. Gives undefined when the file is not there; throws for a file that is not valid. */
@@ -239,7 +236,7 @@ function parseDecisionModel(raw: unknown, source: string): AppDecisionModel {
   const baseUrl = optional("baseUrl")
   if (baseUrl !== undefined && !isPlainHttpsUrl(baseUrl))
     throw new Error(
-      `${source}: "decisionModel.baseUrl" must be an HTTPS URL with no user, password or query`,
+      `${source}: "decisionModel.baseUrl" must be an HTTPS URL with no user, password, query, space or brace`,
     )
   if (model !== undefined && !modelIdPattern.test(model))
     throw new Error(
@@ -255,8 +252,11 @@ function parseDecisionModel(raw: unknown, source: string): AppDecisionModel {
 /**
  * True for an HTTPS URL with no user, no password and no query: a key
  * goes to Secrets Manager, never into ctxpipe.aws.json or the task env.
+ * It has no space and no brace, so it cannot hold a CloudFormation dynamic
+ * reference.
  */
 export function isPlainHttpsUrl(value: string): boolean {
+  if (/[\s{}]/.test(value)) return false
   try {
     const url = new URL(value)
     return (

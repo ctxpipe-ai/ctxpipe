@@ -145,9 +145,10 @@ export function proxiedBody(
  * is `openrouter`, or the base URL is on the OpenRouter host (also with no
  * provider kind: such a call still gets the block). Another
  * OpenAI-compatible API (for example OpenAI, Azure or a local server) can
- * refuse the unknown `provider` field, so it does not get the block. The clients of the models that are only on
- * OpenRouter (Jev, the plane embeddings, the vision model) send the block
- * on each call (`openAiCompatibleSettings`).
+ * refuse the unknown `provider` field, so it does not get the block. The
+ * clients of the models that are only on OpenRouter (Jev, the plane
+ * embeddings, the vision model) send the block on each call
+ * (`openAiCompatibleSettings`).
  */
 export function isOpenRouterCall(
   kind: string | undefined,

@@ -202,11 +202,11 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md
 
-### Default model tiers: keep the fast, medium and high MODEL_*_NAME defaults; do not revert them
+### OpenRouter model tiers: keep the fast, medium and high MODEL_*_NAME defaults of OpenRouter settings; do not revert them
 - **Rule:** when the model settings choose OpenRouter (`MODEL_PROVIDER=openrouter`, or `openai-like` with a URL on `openrouter.ai`), unset `MODEL_*_NAME` defaults are fast `openai/gpt-6-luna?reasoning.effort=high`, medium `openai/gpt-6-luna?reasoning.effort=xhigh`, and high `openai/gpt-6-luna?reasoning.effort=xhigh`. The fast tier is the low slot. Do not revert these to GPT-5.6 Terra. No other provider gets them ([CTX-2079](https://linear.app/ctxpipe/issue/CTX-2079)): Bedrock has its own fast default (`BEDROCK_DEFAULT_FAST_MODEL`), and each other provider must set `MODEL_FAST_NAME`. The OpenRouter tier table lives only in `modelTierSpecs.ts` (`tierModelNames`). `packages/aws-cdk/src/internal/knowledge-plane-settings.ts` holds the Bedrock default and the rule of which provider has defaults (`tierDefaultsProvider`, `missingModelSettings`). Workspace chat reads the tiers from `tierModelNames`. Do not add a second table of model ids.
 - **Category:** convention
 - **Date:** 2026-09-28
-- **Source:** product default model update
+- **Source:** product default model update; amended 2026-12-21 (CTX-2079, CTO: no self-host default points at OpenRouter)
 
 ### Ingestion does not round-trip per item
 - **Rule:** Do not issue one Postgres or embedding round trip per extracted item, claim or object. Prefetch by deduplication key or claim triple in chunks, merge in memory, and write in batches. Embed in batches (`embedTexts` in `apps/backend/src/retrieval/embeddings/textEmbeddings.ts`). Long steps emit progress and `flushWorkflowLog`.
@@ -755,4 +755,4 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Rule:** This rule applies to a changeset, the release notes, and each self-hosting docs page. Do not call OpenRouter the default, the recommended, or the usual model provider. Do not use it as the example provider ("for example Jev on OpenRouter"). Hosted ctxpipe uses OpenRouter. A self-hoster picks the provider and the model: Amazon Bedrock, an OpenAI-compatible endpoint, Gemini for the decision model, or OpenRouter. Describe each one in the same neutral words. Some true facts apply only to OpenRouter, for example a rule for a `baseUrl` on `openrouter.ai`, the zero data retention routing, or `MODEL_PROVIDER_ALLOWLIST`. For such a fact, name OpenRouter plainly as the condition ("when the `baseUrl` is on OpenRouter, …"), not as a default or a suggestion. The code follows the same rule ([CTX-2079](https://linear.app/ctxpipe/issue/CTX-2079)): no self-host model setting points at OpenRouter by default. `MODEL_PROVIDER` has no default, `openai-like` has no default URL, and the OpenRouter tier models and Jev apply only when the model settings choose OpenRouter.
 - **Category:** docs
 - **Date:** 2026-12-11
-- **Source:** CTO, review of the 4.0.0 release notes of `@ctxpipe/aws-cdk` (CTX-1747): the highlights said "By default, this model is Jev on OpenRouter".
+- **Source:** CTO, review of the 4.0.0 release notes of `@ctxpipe/aws-cdk` (CTX-1747): the highlights said "By default, this model is Jev on OpenRouter". Amended 2026-12-21 (CTX-2079, CTO: no self-host default points at OpenRouter).

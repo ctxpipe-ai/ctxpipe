@@ -2,7 +2,7 @@
 // ctxpipe.aws.json and makes one CtxPipe. It makes no CDK lookup, so
 // `cdk synth` needs no AWS call.
 
-import { appConfigFile, decisionKeyEnv } from "./app-config.js"
+import { appConfigFile } from "./app-config.js"
 
 export const appTs = `#!/usr/bin/env node
 // Made by \`ctxpipe aws init\`. Edit ${appConfigFile}, not this file.
@@ -15,15 +15,14 @@ import * as acm from "aws-cdk-lib/aws-certificatemanager"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as route53 from "aws-cdk-lib/aws-route53"
 
-const configText = readFileSync(
-  new URL("../${appConfigFile}", import.meta.url),
-  "utf8",
+const config = JSON.parse(
+  readFileSync(new URL("../${appConfigFile}", import.meta.url), "utf8"),
 )
 // A CloudFormation dynamic reference would put a secret where a plain
-// setting goes, for example into the task environment.
-if (configText.includes("{{resolve:"))
+// setting goes, for example into the task environment. The check reads the
+// parsed values, so a JSON escape cannot hide one.
+if (JSON.stringify(config).includes("{{resolve:"))
   throw new Error("${appConfigFile} must not hold a CloudFormation dynamic reference ({{resolve:...}}).")
-const config = JSON.parse(configText)
 
 const app = new cdk.App()
 const stack = new cdk.Stack(app, config.stackName, {
@@ -50,7 +49,7 @@ const subnets = (kind, list) => ({
 // endpoint never goes to another.
 const decision = config.decisionModel
 const endpointHash = decision.baseUrl
-  ? \`-\${createHash("sha256").update(decision.baseUrl).digest("hex").slice(0, 8)}\`
+  ? \`-\${createHash("sha256").update(decision.baseUrl).digest("hex").slice(0, 32)}\`
   : ""
 const decisionKeySecret = \`ctxpipe/\${config.stackName}/decision-model-api-key/\${decision.provider}\${endpointHash}\`
 
@@ -97,8 +96,7 @@ new CtxPipe(stack, "CtxPipe", {
   // The default Bedrock models are models that a new AWS account can call.
   modelProvider: { kind: "bedrock" },
   // The decision model of the knowledge plane, as chosen at init. The key is
-  // in decisionKeySecret; \`ctxpipe aws deploy\` makes it
-  // from ${decisionKeyEnv} when it is not there.
+  // in decisionKeySecret, which the person fills (ctxpipe aws doctor).
   decisionModel: {
     provider: config.decisionModel.provider,
     model: config.decisionModel.model,

@@ -199,7 +199,7 @@ function retryAfterSeconds(value: string | null): number | null {
 export function modelProviderProblem(
   env: Record<string, string | undefined>,
 ): string | null {
-  const provider = env.MODEL_PROVIDER || "openai-like"
+  const provider = env.MODEL_PROVIDER ?? ""
   return ["openrouter", "openai-like"].includes(provider) &&
     env.MODEL_PROVIDER_API_KEY
     ? null

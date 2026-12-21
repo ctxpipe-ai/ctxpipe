@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+
 import * as cdk from "aws-cdk-lib"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as lambda from "aws-cdk-lib/aws-lambda"
@@ -346,12 +348,19 @@ export class SecretsConstruct extends Construct {
         })
       : undefined
 
-    const decisionModelSecret = props.decisionModelApiKey
-      ? new secretsmanager.Secret(this, "DecisionModelSecret", {
-          secretObjectValue: {
-            API_KEY: props.decisionModelApiKey,
-          },
-        })
+    // One secret for each provider and endpoint (CTX-2079). A change of the
+    // endpoint makes a new secret, so a task of the earlier revision (in a
+    // rollout or a rollback) never reads the key of the new endpoint.
+    const decision = props.decisionModel
+    const decisionModelSecret = decision
+      ? new secretsmanager.Secret(
+          this,
+          `DecisionModelSecret${createHash("sha256")
+            .update(`${decision.provider} ${decision.baseUrl ?? ""}`)
+            .digest("hex")
+            .slice(0, 16)}`,
+          { secretObjectValue: { API_KEY: decision.apiKey } },
+        )
       : undefined
 
     // The SES domain identity. With a hosted zone that holds the domain, the
