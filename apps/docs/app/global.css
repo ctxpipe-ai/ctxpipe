@@ -1739,14 +1739,6 @@ pre {
   height: 1rem;
 }
 
-.changelog-empty {
-  padding: 2.5rem 1rem;
-  border: 1px dashed var(--color-fd-border);
-  color: var(--color-fd-muted-foreground);
-  font-size: 0.875rem;
-  text-align: center;
-}
-
 .changelog-timeline {
   --changelog-gutter: 1.5rem;
   position: relative;
@@ -1818,10 +1810,6 @@ pre {
 
 .changelog-history[open] > summary {
   margin-bottom: 0.875rem;
-}
-
-.changelog-history[open] > summary .changelog-chevron {
-  transform: rotate(180deg);
 }
 
 #nd-page .changelog-story {

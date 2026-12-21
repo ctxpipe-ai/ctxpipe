@@ -39,13 +39,7 @@ export default function ChangelogPage() {
         </div>
         <RssLink />
       </header>
-      {changelogEntries.length > 0 ? (
-        <ChangelogTimeline entries={changelogEntries} />
-      ) : (
-        <p className="changelog-empty">
-          No entries yet. The first weekly entry comes soon.
-        </p>
-      )}
+      <ChangelogTimeline entries={changelogEntries} />
     </DocsPage>
   )
 }

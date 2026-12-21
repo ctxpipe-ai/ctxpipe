@@ -9,7 +9,7 @@ We started this changelog in December. The dates below mark the work in our repo
 
 ## February and March · Find the code from your editor
 
-Where does this request go after it leaves the browser? We built code search to help answer questions like that. In March we [added MCP](https://github.com/ctxpipe-ai/ctxpipe/pull/4) so an agent could ask from the editor where you already worked.
+Where does this request go after it leaves the browser? In February we [started work on code search](https://github.com/ctxpipe-ai/ctxpipe/commit/f028abdca17cf5ef5590a5efb9c32eacc476ddd6) to help answer questions like that. In March we [added MCP](https://github.com/ctxpipe-ai/ctxpipe/pull/4) so an agent could ask from the editor where you already worked.
 
 ## April · Follow a connection
 
@@ -17,19 +17,19 @@ A list of matches made it hard to see how two results fit together. We [added a 
 
 ## May · Read the design behind the code
 
-A function can show you how a retry works. The reason for the limit might be on a design page. We added support for [Confluence](https://github.com/ctxpipe-ai/ctxpipe/pull/132) so teams could bring that explanation into the same search.
+A function can show you how a retry works. A design page can explain why the team chose that limit. We added support for [Confluence](https://github.com/ctxpipe-ai/ctxpipe/pull/132) so teams could bring that explanation into the same search.
 
 ## June · Keep a correction for the next session
 
-“Use the test database for this suite” is useful long after a chat ends. With [ctxpipe CLI 0.2.0](https://www.npmjs.com/package/ctxpipe/v/0.2.0), you could keep project knowledge in local files. You could open a file to check what your agent would read next time.
+“Use the test database for this suite” is useful long after a chat ends. On June 3, we released [ctxpipe CLI 0.2.0](https://www.npmjs.com/package/ctxpipe/v/0.2.0). It let you keep project knowledge in local files. You could open a file to check what your agent would read next time.
 
 ## August · Save the thread where you decided
 
-Some decisions never reach a design page. We added connectors for [Linear](https://github.com/ctxpipe-ai/ctxpipe/pull/271) and [Notion](https://github.com/ctxpipe-ai/ctxpipe/pull/153). For Slack we chose a smaller unit. [Mention the bot in a thread](/docs/connections/source-connectors/slack) to save the exchange that explains a decision.
+Some decisions never reach a design page. We added connectors for [Linear](https://github.com/ctxpipe-ai/ctxpipe/pull/271) and [Notion](https://github.com/ctxpipe-ai/ctxpipe/pull/153). For [Slack](https://github.com/ctxpipe-ai/ctxpipe/pull/267) we chose a smaller unit. [Mention the bot in a thread](/docs/connections/source-connectors/slack) to save the exchange that explains a decision.
 
 ## September · Catch the rule you forgot to commit
 
-A correction on one laptop helps one person. In [CLI 0.5.0](https://www.npmjs.com/package/ctxpipe/v/0.5.0), `ctxpipe memory status` started to flag memory files that you had yet to commit. You could include the rule in the same review as the code that needed it.
+A correction on one laptop helps one person. We released [CLI 0.5.0](https://www.npmjs.com/package/ctxpipe/v/0.5.0) on September 24. With that release, `ctxpipe memory status` started to list uncommitted memory files. You could include the rule in the same review as the code that needed it.
 
 ## December · Keep the reason a check failed
 
