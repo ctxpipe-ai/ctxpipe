@@ -223,15 +223,6 @@ export async function markPoolTaskFailing(
   return moved ?? null
 }
 
-/** True while the row exists, in any state. */
-export async function poolTaskExists(id: string): Promise<boolean> {
-  const [row] = await getSystemDb()
-    .select({ id: agentSandboxPoolTasks.id })
-    .from(agentSandboxPoolTasks)
-    .where(eq(agentSandboxPoolTasks.id, id))
-  return row !== undefined
-}
-
 export async function claimedPoolTask(
   sessionId: string,
 ): Promise<PoolTask | null> {
