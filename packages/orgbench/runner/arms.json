@@ -550,6 +550,36 @@
       "disallowedTools": ["WebSearch", "WebFetch"],
       "serverReserveUsd": 0.12
     },
+    "tools-neutral": {
+      "combines": ["tools"],
+      "mountCorpus": false,
+      "mountRepos": true,
+      "mcp": false,
+      "sourceTools": true,
+      "goldContext": false,
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0
+    },
+    "tools+ctx": {
+      "combines": ["tools-neutral", "ctx"],
+      "mountCorpus": false,
+      "mountRepos": true,
+      "mcp": true,
+      "sourceTools": true,
+      "goldContext": false,
+      "mcpTools": [
+        "list_workspaces",
+        "search_knowledge",
+        "search_code",
+        "find_symbol",
+        "get_related",
+        "follow_links",
+        "read_file",
+        "list_files"
+      ],
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0.12
+    },
     "oracle": {
       "where": "The sources that you need are below this text, as files of the organization. The folder /app is empty.",
       "mountCorpus": false,

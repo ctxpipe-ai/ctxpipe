@@ -354,13 +354,19 @@ def empty_result(name, block):
 
 
 def transcript(stream_path):
-    """The result event, the tool call counts, the MCP error codes, the served snapshots, the calls, the session tools and the empty results of a Claude Code transcript.
+    """The result event, the tool call counts, the MCP error codes, the served snapshots, the calls, the session tools, the empty results and the MCP servers of the session of a Claude Code transcript.
 
-    Each call has its name, its input, its result text and its error flag, in the order of the transcript.
+    Each call has its name, its input, its result text and its error flag, in
+    the order of the transcript, and its `response`: the number of its
+    assistant message (1, 2, …). Parallel calls are blocks of one message, so
+    they share the number. A `ToolSearch` call also has the tools that it
+    loaded (`loaded`). The MCP servers are the name and the status of each
+    server at the start of the session (`mcp_servers` of the init event).
     """
     result, tools, names, errors, calls, served, init_tools, empty = {}, collections.Counter(), {}, [], {}, collections.Counter(), [], 0
+    init_servers, responses = [], {}
     if not stream_path.is_file():
-        return result, tools, errors, served, [], init_tools, None
+        return result, tools, errors, served, [], init_tools, None, init_servers
     for line in stream_path.read_text(errors="replace").splitlines():
         if not line.startswith("{"):
             continue
@@ -372,21 +378,137 @@ def transcript(stream_path):
             result = event
         if event.get("type") == "system" and event.get("subtype") == "init" and isinstance(event.get("tools"), list):
             init_tools = event["tools"]
+            init_servers = [s for s in event.get("mcp_servers") or [] if isinstance(s, dict)]
+        if event.get("type") == "assistant":
+            # Claude Code writes each block of a message as its own event, with the id of the message.
+            message_id = event.get("message", {}).get("id") or f"event-{len(responses)}"
+            responses.setdefault(message_id, len(responses) + 1)
         content = event.get("message", {}).get("content", [])
         for block in content if isinstance(content, list) else []:
             if block.get("type") == "tool_use":
                 tools[block["name"]] += 1
                 names[block["id"]] = block["name"]
-                calls[block["id"]] = {"name": block["name"], "input": block.get("input") or {}, "result": "", "error": False}
+                calls[block["id"]] = {"name": block["name"], "input": block.get("input") or {}, "result": "", "error": False, "response": len(responses)}
             if block.get("type") == "tool_result":
                 if call := calls.get(block.get("tool_use_id")):
                     call["result"], call["error"] = result_text(block), bool(block.get("is_error"))
+                    if call["name"] == "ToolSearch" and isinstance(block.get("content"), list):
+                        call["loaded"] = [c.get("tool_name") for c in block["content"] if isinstance(c, dict) and c.get("type") == "tool_reference"]
                 if names.get(block.get("tool_use_id"), "").startswith("mcp__"):
                     if block.get("is_error"):
                         errors.append(result_code(block))
                     empty += empty_result(names[block["tool_use_id"]], block)
                     served.update(f"{branch}@{sha}" for branch, sha in SERVED.findall(result_text(block)))
-    return result, tools, errors, served, list(calls.values()), init_tools, empty
+    return result, tools, errors, served, list(calls.values()), init_tools, empty, init_servers
+
+
+# The aliases of the source twin of the arm tools, and the service of each:
+# a Bash request (curl) to one of them is a call of that source.
+TWIN_HOSTS = {"github-snapshot": "github", "zulip-snapshot": "zulip", "lists-snapshot": "mail", "atlassian-snapshot": "atlassian"}
+
+
+def routes(call):
+    """The sources that a call reads: the MCP server of an MCP tool, or each source twin service that a Bash command names."""
+    if call["name"].startswith("mcp__"):
+        return {call["name"].split("__")[1]}
+    if call["name"] == "Bash":
+        command = str(call["input"].get("command", ""))
+        return {service for host, service in TWIN_HOSTS.items() if host in command}
+    return set()
+
+
+def provider_facts(calls, proxy, twin, mcp):
+    """The calls and the errors of each source of a run, apart (OrgBench 1.1).
+
+    Each MCP server has its calls, its error codes, its argument errors and
+    its own-service errors. The ctxpipe MCP (`mcp`) also has the 5xx,
+    timeouts and connection errors of its proxy, and an entry with no call.
+    The Zulip API and the list archive have the requests of the source twin;
+    the 5xx of the twin are `sourceTwin`.
+    """
+    out = {}
+    for call in calls:
+        if call["name"].startswith("mcp__"):
+            entry = out.setdefault(call["name"].split("__")[1], {"calls": 0, "errors": collections.Counter()})
+            entry["calls"] += 1
+            if call["error"]:
+                entry["errors"][error_code(call["result"])] += 1
+    if mcp:
+        out.setdefault("ctxpipe", {"calls": 0, "errors": collections.Counter()})
+    for name, entry in out.items():
+        codes = entry["errors"]
+        entry |= {
+            "errors": dict(codes),
+            "argErrors": sum(n for code, n in codes.items() if code not in OWN_SERVICE_CODES and code != "other"),
+            "ownServiceErrors": sum(n for code, n in codes.items() if code in OWN_SERVICE_CODES),
+        }
+    if mcp:
+        statuses = proxy.get("statuses", {})
+        out["ctxpipe"]["ownServiceErrors"] += sum(n for code, n in statuses.items() if code.startswith("5")) + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0)
+    for service in ("zulip", "mail"):
+        if requests := sum((twin.get(service) or {}).values()):
+            out[service] = {"calls": requests}
+    if errors := sum(n for code, n in (twin.get("statuses") or {}).items() if code.startswith("5")):
+        out["sourceTwin"] = {"ownServiceErrors": errors}
+    return out
+
+
+def server_states(required, init_servers, init_tools, calls, proxy):
+    """The state of each MCP server of the arm in a run.
+
+    - `connected`: connected at the start of the session.
+    - `late`: pending at the start, and then seen: a call of it, a tool of it
+      that `ToolSearch` loaded, or (ctxpipe) a 2xx answer of its proxy.
+    - `recovered`: failed or absent at the start, and then seen.
+    - `unconfirmed`: pending at the start, and never seen. Claude Code
+      connects a server after the start, and an agent that does not need a
+      server never shows it, so the run stays valid.
+    - `missing`: failed or absent at the start, and never seen: the run did
+      not have that server.
+    """
+    status = {s.get("name"): s.get("status") for s in init_servers}
+    seen = {name.split("__")[1] for name in init_tools if name.startswith("mcp__")}
+    for call in calls:
+        seen |= {route for route in routes(call) if call["name"].startswith("mcp__")}
+        seen |= {name.split("__")[1] for name in call.get("loaded") or [] if isinstance(name, str) and name.startswith("mcp__")}
+    if any(code.startswith("2") for code in proxy.get("statuses", {})):
+        seen.add("ctxpipe")
+    states = {}
+    for name in required:
+        if status.get(name) == "connected":
+            states[name] = "connected"
+        elif name in seen:
+            states[name] = "late" if status.get(name) == "pending" else "recovered"
+        else:
+            states[name] = "unconfirmed" if status.get(name) == "pending" else "missing"
+    return states, status
+
+
+def choice(calls, states):
+    """The choice of the agent between the routes of a run with more than one (the arm tools+ctx).
+
+    - `selected`: for each MCP server, the tools that `ToolSearch` loaded
+      (the agent picked the tool, and did not call it yet).
+    - `firstSelection`, `firstUse`: the first assistant message (`response`)
+      that loaded a tool, or that called a source, with each source of that
+      message: parallel calls are one message.
+    - `firstCtxpipeUse`: the first message that called ctxpipe, or None.
+    """
+    selected, picks, uses = collections.Counter(), collections.defaultdict(set), collections.defaultdict(set)
+    for call in calls:
+        if call["name"] == "ToolSearch":
+            loaded = [name.split("__")[1] for name in call.get("loaded") or [] if isinstance(name, str) and name.startswith("mcp__")]
+            selected.update(loaded)
+            picks[call["response"]] |= set(loaded)
+        uses[call["response"]] |= routes(call)
+    first = lambda groups: next(({"response": r, "providers": sorted(p)} for r, p in sorted(groups.items()) if p), None)
+    return {
+        "servers": states,
+        "selected": dict(selected),
+        "firstSelection": first(picks),
+        "firstUse": first(uses),
+        "firstCtxpipeUse": next((r for r, p in sorted(uses.items()) if "ctxpipe" in p), None),
+    }
 
 
 def tree_hash(folder):
@@ -656,14 +778,17 @@ def own_service_errors(proxy, twin, calls, mcp_errors, vendor):
     return proxy_errors + twin_errors + sum(code in OWN_SERVICE_CODES for code in codes)
 
 
-def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None, panel_and_agent_usd=None):
+def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None, panel_and_agent_usd=None, servers=None):
     """The record of one run. `rovo` is the site of the arm tools-rovo (site.json of rovo_load.py), else None.
 
     `panel_and_agent_usd`: the judges get at most what the agent left of it (--run-total-usd of run.py).
+    `servers`: the MCP servers of the arm tools+ctx. The record then has the
+    state of each server and the choice of the agent (`choice`), and a run
+    with a missing server is not valid.
     """
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
-    result, tools, mcp_errors, served, calls, init_tools, empty = transcript(trial_dir / "agent" / "claude-code.txt")
+    result, tools, mcp_errors, served, calls, init_tools, empty, init_servers = transcript(trial_dir / "agent" / "claude-code.txt")
     usage = result.get("usage", {})
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
@@ -678,16 +803,18 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     proxy = read_json(out / "mcp" / run_id / "calls.json") if proxied else {}
     # The arm tools: the requests that the source twin answered (source_twin.py).
     twin = read_json(out / "sources" / run_id / "calls.json") if sources else {}
-    # Each tool call that the server answered has a span, except a call with
-    # bad arguments: the MCP SDK refuses it before the tool runs.
-    expected_spans = proxy.get("toolCallsAnswered", 0) - mcp_errors.count("schema")
+    providers = provider_facts(calls, proxy, twin, mcp)
+    # Each ctxpipe tool call that the server answered has a span, except a
+    # call with bad arguments: the MCP SDK refuses it before the tool runs. A
+    # call of another MCP server of the run has no ctxpipe span.
+    expected_spans = proxy.get("toolCallsAnswered", 0) - providers.get("ctxpipe", {}).get("errors", {}).get("schema", 0)
     server = {}
     if mcp:
         server = server_spans(run_id, env=telemetry_env, started=started, ended=ended, expected_calls=expected_spans)
     mcp_calls = sum(n for name, n in tools.items() if name.startswith("mcp__"))
-    # The proxy of the arm tools-rovo serves only the Atlassian tools: a call
-    # of the GitHub twin is no call of that server.
-    server_calls = sum(n for name, n in tools.items() if name.startswith("mcp__atlassian__")) if vendor else mcp_calls
+    # The proxy serves one server: the Atlassian tools in the arm tools-rovo,
+    # else ctxpipe. A call of the GitHub twin is no call of that server.
+    server_calls = sum(n for name, n in tools.items() if name.startswith("mcp__atlassian__" if vendor else "mcp__ctxpipe__"))
     refusal = server_refusal(proxy, server_calls, vendor) if proxied else None
     own_service = own_service_errors(proxy, twin, calls, mcp_errors, vendor)
     error = exception or (None if result else "no result event") or (None if reward_path.is_file() else "no reward")
@@ -734,6 +861,8 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         else:
             if server["toolSpans"] < expected_spans:
                 invalid.append(f"{server['toolSpans']} tool spans for {expected_spans} answered calls with valid arguments")
+    states, status = server_states(servers or [], init_servers, init_tools, calls, proxy)
+    invalid += [f"the MCP server {name} of the arm was not available ({status.get(name) or 'absent'})" for name, state in states.items() if state == "missing"]
     # With no transcript, the run has no process facts (not zero).
     stream = trial_dir / "agent" / "claude-code.txt"
     facts_of_process = process_facts(calls, task_dir) if stream.is_file() else dict.fromkeys(("goldListed", "goldOpened", "goldCount", "searches", "linkedOpened", "followLinksCalls", "toolSearchCalls", "inputErrors"))
@@ -785,6 +914,10 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "mcpErrors": dict(collections.Counter(mcp_errors)),
         "argErrors": sum(code not in OWN_SERVICE_CODES and code != "other" for code in mcp_errors),
         "ownServiceErrors": own_service,
+        # The calls and the errors of each MCP server and source twin service, apart.
+        "providers": providers,
+        # The arm tools+ctx: the state of each server, and the route that the agent picked and used first.
+        **({"choice": choice(calls, states)} if servers else {}),
         # The MCP searches and lists that returned no hit.
         "emptyResults": empty,
         # The gold sources that the run listed and opened, and the other
