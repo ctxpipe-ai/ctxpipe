@@ -42,7 +42,7 @@ diff --git a/dist/esm/process/sandbox-server.js b/dist/esm/process/sandbox-serve
 index 51278c92b6c5df3627d885c29e8f94b0b50adb1b..9d9b0eca7e68fe1b492f76f4bb8bbfd4ce69f9c4 100644
 --- a/dist/esm/process/sandbox-server.js
 +++ b/dist/esm/process/sandbox-server.js
-@@ -29,19 +29,30 @@ function waitForReady(proc, timeoutMs) {
+@@ -29,19 +29,29 @@ function waitForReady(proc, timeoutMs) {
  		};
  		const diagnostics = () => [stdout, stderr].map((s) => s.trim()).filter(Boolean).join("\n").slice(-500);
  		const timer = setTimeout(() => settle(() => reject(/* @__PURE__ */ new Error(`opencode serve did not become ready within ${timeoutMs}ms${diagnostics() ? `: ${diagnostics()}` : ""}`))), timeoutMs);
@@ -53,7 +53,7 @@ index 51278c92b6c5df3627d885c29e8f94b0b50adb1b..9d9b0eca7e68fe1b492f76f4bb8bbfd4
 +		// the reads continue after the start. Before the start settles, each
 +		// stream keeps its last 500 characters: they hold the error text and
 +		// the start of a ready line that the next chunk completes. After it
-+		// settles, the reads keep nothing.
++		// settles, the reads add nothing to them.
  		(async () => {
  			try {
 -				for await (const chunk of proc.stderr) stderr += chunk;
@@ -66,7 +66,6 @@ index 51278c92b6c5df3627d885c29e8f94b0b50adb1b..9d9b0eca7e68fe1b492f76f4bb8bbfd4
 +					if (state.settled) continue;
  					stdout += chunk;
  					if (stdout.includes(READY_MARKER)) {
-+						stdout = stderr = "";
  						settle(resolve);
 -						return;
 +						continue;
