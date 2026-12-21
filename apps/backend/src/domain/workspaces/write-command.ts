@@ -324,7 +324,7 @@ export async function prepareSemanticMergeCommit(
       // A GitHub pull request or issue file is a provider render: each path
       // keeps one whole file, with no model and no text merge (ADR-031,
       // revision 2026-12-22).
-      if (input.mirror?.provider === "github") {
+      if (input.mirror && "gitUrl" in input.mirror) {
         const ordered = await withGitDirectory(
           pack.sha,
           (directory) =>

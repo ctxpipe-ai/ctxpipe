@@ -100,7 +100,7 @@ export const workspaceConnectorMirror = defineWorkflow(
           >
           for (;;) {
             const candidate = await step.run(
-              { name: "acquire-revision-v2" },
+              { name: "acquire-revision-v3" },
               () =>
                 acquireWorkspaceWriteRevision(
                   input,
@@ -108,10 +108,7 @@ export const workspaceConnectorMirror = defineWorkflow(
                   env,
                   // A GitHub mirror also reads the revision that the sync
                   // read before it asked GitHub (ADR-031, 2026-12-22).
-                  input.mirror.provider === "github" &&
-                    revision.sha !== input.revision.sha
-                    ? input.revision.sha
-                    : undefined,
+                  "gitUrl" in input.mirror ? input.revision.sha : undefined,
                 ),
             )
             if (candidate) {
@@ -142,6 +139,17 @@ export const workspaceConnectorMirror = defineWorkflow(
                     return withGitDirectory(
                       revision.sha,
                       async (directory) => {
+                        // A GitHub pull request or issue file keeps the newer
+                        // provider render (ADR-031, revision 2026-12-22).
+                        if ("gitUrl" in input.mirror)
+                          return orderGithubMirrorChange({
+                            directory,
+                            root: acquired.pack.root ?? "",
+                            base: input.revision.sha,
+                            tip: revision.sha,
+                            files: input.files,
+                            deletePaths: input.deletePaths,
+                          })
                         const tree = await packRootTree(
                           directory,
                           acquired.pack,
@@ -170,21 +178,12 @@ export const workspaceConnectorMirror = defineWorkflow(
                           if (!existing?.equals(gitFileBytes(file)))
                             files.push(file)
                         }
-                        const deletePaths = input.deletePaths.filter((path) =>
-                          paths.includes(path),
-                        )
-                        // A GitHub pull request or issue file keeps the newer
-                        // provider render (ADR-031, revision 2026-12-22).
-                        if (input.mirror.provider === "github")
-                          return orderGithubMirrorChange({
-                            directory,
-                            root: acquired.pack.root ?? "",
-                            base: input.revision.sha,
-                            tip: revision.sha,
-                            files,
-                            deletePaths,
-                          })
-                        return { files, deletePaths }
+                        return {
+                          files,
+                          deletePaths: input.deletePaths.filter((path) =>
+                            paths.includes(path),
+                          ),
+                        }
                       },
                       acquired.pack,
                       read,

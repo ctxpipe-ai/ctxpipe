@@ -17,6 +17,8 @@ const OLD = render("2026-03-02T00:00:00.000Z", "Old.")
 const NEW = render("2026-03-04T00:00:00.000Z", "New.")
 const MARKERS = `${render("2026-03-02T00:00:00.000Z", "Old.")}<<<<<<< default branch\nA\n=======\nB\n>>>>>>> ctxpipe write\n`
 const NO_TIME = "# Title\n\nA person removed the front matter.\n"
+/** A Git conflict that a person pasted into a pull request on GitHub. */
+const AUTHORED_BLOCK = "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature"
 
 const directories: string[] = []
 afterEach(() => {
@@ -117,7 +119,21 @@ it.each([
     "write",
   ],
   ["a new item is written", null, null, NEW, "write"],
-  ["a new item with no time stops the write", null, null, NO_TIME, "stop"],
+  ["a new item is written also with no time", null, null, NO_TIME, "write"],
+  [
+    "a conflict block that a person wrote on GitHub is text, not damage",
+    OLD,
+    OLD,
+    render("2026-03-04T00:00:00.000Z", AUTHORED_BLOCK),
+    "write",
+  ],
+  [
+    "a newer file with an authored conflict block keeps its time",
+    OLD,
+    render("2026-03-04T00:00:00.000Z", AUTHORED_BLOCK),
+    OLD,
+    "keep",
+  ],
   ["a file that another writer removed stays removed", OLD, null, NEW, "keep"],
   [
     "a file that another writer created first is compared by time",
@@ -135,7 +151,13 @@ it.each([
       deletePaths: [],
     })
     if (outcome === "stop") {
-      expect(result).toEqual({ stopped: expect.stringContaining(PULL) })
+      expect(result).toEqual({
+        stopped: expect.stringContaining(
+          incoming === NO_TIME
+            ? `the new GitHub render of ${PULL} has no update time`
+            : `another write changed ${PULL} at the same time`,
+        ),
+      })
       continue
     }
     expect(result).toEqual({

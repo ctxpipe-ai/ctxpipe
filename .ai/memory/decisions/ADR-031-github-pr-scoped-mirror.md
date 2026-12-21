@@ -12,36 +12,43 @@ renders, and a sync that wrote again on a moved tip could write an older
 render over a newer one. The sync still reported success. Decision of the
 CTO (2026-12-22): fix this for the pull request and issue mirrors only.
 
-- **Scope:** each connector mirror write with `provider: "github"`. Its
-  paths are all under `github/`. Other connectors, user writes, ingestion and
-  host jobs keep the semantic merge.
+- **Scope:** each connector mirror write with `mirror: { provider:
+  "github", gitUrl }`. Its paths are all under `github/`. A Workspace
+  sources write with provider `github` (a source cleanup with
+  `removedTargets`), other connectors, user writes, ingestion and host jobs
+  keep their current path.
 - **One whole file:** each path keeps the file on the tip or the incoming
   render or delete, byte for byte. No model and no Git text merge change a
   mirror file. The merge child keeps its lease and its backoff (ADR-047), so
   a burst of writes still merges one at a time.
 - **Rule** (`domain/workspaces/github-mirror-order.ts`). B is the file at the
   revision that the run read before it asked GitHub; in the merge child it is
-  the parent's revision. T is the file on the tip. A complete render has a
-  front matter `updatedAt` that parses and no conflict markers.
+  the parent's revision. T is the file on the tip. The time of a file is its
+  front matter `updatedAt`. T has no time when its front matter does not
+  parse, or when it has the conflict label of a merge with no model answer
+  (`>>>>>>> ctxpipe write`). Other conflict markers are text that a person
+  wrote on GitHub.
   1. A delete (GitHub has no issue at that number) removes T when T equals B.
      When another write changed T after B, the order is not known.
   2. A render over an absent T: write it when B is absent too (a new item).
      When B exists, another write removed the file (a deletion, a cleanup,
      an unlink, a rename, a person): it stays removed.
-  3. Two complete renders: the newer `updatedAt` wins. On equal times, the
-     incoming render (a restamp of `sources`, a new renderer) replaces T only
-     when T equals B. Else T stays: it is a render of the same provider
-     version.
-  4. A complete render repairs an incomplete T that equals B. An incomplete
-     render never replaces a complete T; it lands only on an incomplete T
-     that equals B (a restamp). Each other case has no known order.
-- **No known order:** the write stops. Nothing changes, the write job is
-  `failed` with a reason that names the paths, the merge lease is free at
-  once, and the run fails. The next sync of the item writes it again.
-- **Where:** the `prepare-commit` step of the mirror (the write on a moved
-  tip after a no-op check) and the `prepare-merge-commit` step of the merge
+  3. T has no time: the incoming render replaces T when T equals B (this
+     repairs a damaged file). Else the order is not known.
+  4. T has a time and the incoming render has none: the write stops.
+  5. Both have a time: the newer one wins. On equal times, the incoming
+     render (a restamp of `sources`, a new renderer) replaces T only when T
+     equals B. Else T stays: it is a render of the same provider version.
+- **Stop:** when the order is not known, or a render with no time would
+  replace a file with a time, the write stops. Nothing changes, the write
+  job is `failed` with a reason that names the paths and the cause, the
+  merge lease is free at once, and the run fails. The next sync of the item
+  writes it again.
+- **Where:** the `prepare-commit` step of the mirror (also the write on a
+  moved tip after a no-op check; its acquire step is `acquire-revision-v3`,
+  because it also reads B) and the `prepare-merge-commit` step of the merge
   child.
-- **Known limits:** one path with no known order stops the whole write,
+- **Known limits:** one stopped path stops the whole write,
   also the other items of a backfill page. A provider change that does not
   move `updatedAt` keeps the tip render until the next event of the item.
   Files that an earlier merge damaged stay until the next sync of their item.

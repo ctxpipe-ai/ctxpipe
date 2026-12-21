@@ -939,20 +939,18 @@ const NEWER = pullAt("2026-03-04T00:00:00.000Z", [
   "Approved.",
   "Follow-up is in the next pull request.",
 ])
-/** The provider version of NEWER, rendered another way (no third comment). */
-const NEWER_TWIN = pullAt("2026-03-04T00:00:00.000Z", [
-  "Keep the order.",
-  "Approved, with one edit.",
-])
 
 /**
  * Two syncs of pull request #7 overlap (ADR-047, ADR-031 revision
- * 2026-12-21). Run A reads `first` and builds its commit on the tip. While A
+ * 2026-12-22). Run A reads `first` and builds its commit on the tip. While A
  * asks for its commit subject, `interleave` changes the default branch (run B
  * reads `second` and lands, or a host commit). Then A loses the push race.
  */
+type Pull = ReturnType<typeof pullAt>
+type SyncResult = Awaited<ReturnType<typeof githubSyncPullRequest.fn>>
+
 async function raceTwoSyncs(input: {
-  first: Record<string, unknown>
+  first: Pull
   /**
    * `fetch`: the change comes while run A reads GitHub, before A reads the
    * tip; A then finds no change on its revision and writes on the new tip,
@@ -961,14 +959,15 @@ async function raceTwoSyncs(input: {
   at?: "fetch"
   interleave: (
     f: NativeHydrationFixture,
-    sync: (pull: Record<string, unknown>) => Promise<unknown>,
+    sync: (pull: Pull) => Promise<SyncResult>,
   ) => Promise<void>
   check: (
     f: NativeHydrationFixture,
     result: {
-      run: unknown
+      /** The result of run A, or the error of its failed run. */
+      run: SyncResult | Error
       mergeRequests: number
-      sync: (pull: Record<string, unknown>) => Promise<unknown>
+      sync: (pull: Pull) => Promise<SyncResult>
     },
   ) => Promise<void>
 }) {
@@ -982,7 +981,7 @@ async function raceTwoSyncs(input: {
     },
     async (f) => {
       await f.runner.cancelWorkflowRun(f.handle.workflowRun.id)
-      let pull: Record<string, unknown> = BASE
+      let pull: Pull = BASE
       let armed = false
       f.server.use(
         http.post("https://api.github.com/graphql", async () => {
@@ -996,7 +995,7 @@ async function raceTwoSyncs(input: {
       )
       let mergeRequests = 0
       const runner = new OpenWorkflow({ backend: f.backend })
-      const sync = async (next: Record<string, unknown>) => {
+      const sync = async (next: Pull): Promise<SyncResult> => {
         pull = next
         const handle = await runner.runWorkflow(githubSyncPullRequest.spec, {
           orgId: f.org.id,
@@ -1041,7 +1040,7 @@ async function raceTwoSyncs(input: {
         await worker.start()
         await expect(sync(pull)).resolves.toEqual({ written: 1 })
         armed = true
-        const run = await sync(input.first).catch((error: unknown) => error)
+        const run = await sync(input.first).catch((error: Error) => error)
         // Run A lost the push race and handed its write to the merge child.
         // A change before A read the tip gives no race.
         expect(
@@ -1108,7 +1107,12 @@ it(
     await raceTwoSyncs({
       first: NEWER,
       interleave: async (_f, sync) => {
-        await expect(sync(NEWER_TWIN)).resolves.toEqual({ written: 1 })
+        // The same provider version, rendered with other comments.
+        const twin = pullAt("2026-03-04T00:00:00.000Z", [
+          "Keep the order.",
+          "Approved, with one edit.",
+        ])
+        await expect(sync(twin)).resolves.toEqual({ written: 1 })
       },
       check: async (f, { run, mergeRequests }) => {
         expect(mergeRequests).toBe(0)
@@ -1170,7 +1174,10 @@ it(
   "stops with a visible reason when another write leaves the file with no known order, and the next sync repairs it",
   { timeout: 180_000 },
   async () => {
-    const MARKED = "<<<<<<< default branch\nA\n=======\nB\n>>>>>>> other\n"
+    // The label of a merge that had no model answer (before ADR-031,
+    // revision 2026-12-22).
+    const MARKED =
+      "<<<<<<< default branch\nA\n=======\nB\n>>>>>>> ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)\n"
     await raceTwoSyncs({
       first: NEWER,
       interleave: async (f) => {
@@ -1197,10 +1204,10 @@ it(
             child.workflowName === "workspace-write-connector-mirror" &&
             child.status === "failed",
         )
+        if (!mirror) throw new Error("No failed mirror run")
+        const { jobId } = mirror.input as { jobId: string }
         const job = await withOrgIdContext(f.org, () =>
-          reconcileWorkspaceWriteJob(
-            (mirror?.input as { jobId: string }).jobId,
-          ),
+          reconcileWorkspaceWriteJob(jobId),
         )
         expect(job).toMatchObject({
           status: "failed",

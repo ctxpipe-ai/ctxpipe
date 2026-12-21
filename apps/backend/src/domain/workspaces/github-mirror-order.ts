@@ -3,23 +3,21 @@ import {
   gitFileBytes,
 } from "../../services/git/file-change.js"
 import { nativeGit } from "../../services/git/pack.js"
-import { hasConflictMarkers } from "./conflict-markers.js"
 import { parseSimpleFrontMatter } from "./layout.js"
 import { documentTimes } from "./source-time.js"
 
-/**
- * The `updatedAt` of a complete GitHub mirror render, in milliseconds. Null
- * when the file has conflict markers or no front matter time that parses.
- */
-function renderTime(path: string, bytes: Buffer): number | null {
-  const text = bytes.toString("utf8")
-  if (hasConflictMarkers(text)) return null
-  const parsed = parseSimpleFrontMatter(text)
-  if (parsed.malformed) return null
-  const time = documentTimes({ path, ...parsed }).updatedAt
-  const ms = time === null ? Number.NaN : Date.parse(time)
-  return Number.isNaN(ms) ? null : ms
+/** The provider `updatedAt` of a mirror file, as an ISO time, or null. */
+function updatedAt(path: string, bytes: Buffer) {
+  const parsed = parseSimpleFrontMatter(bytes.toString("utf8"))
+  return parsed.malformed ? null : documentTimes({ path, ...parsed }).updatedAt
 }
+
+/**
+ * The conflict label of a semantic merge that had no model answer
+ * (`markGitConflict`). A GitHub render copies authored text as it is, so only
+ * this label, not any marker, shows a damaged file.
+ */
+const MERGE_MARKER = /^>{7} ctxpipe write/m
 
 /**
  * Decide each path of a GitHub pull request or issue mirror write against
@@ -62,35 +60,36 @@ export async function orderGithubMirrorChange(input: {
     const unchanged = base === null ? tip === null : !!tip?.equals(base)
     return { tip, base, unchanged }
   }
-  const unknown: string[] = []
+  /** Paths that another write changed after this run read them. */
+  const concurrent: string[] = []
+  /** Paths whose new render has no time to compare with the tip. */
+  const untimed: string[] = []
   const files: GitFileChange[] = []
   for (const file of input.files) {
     const incoming = gitFileBytes(file)
     const { tip, base, unchanged } = await sides(file.path)
     if (tip?.equals(incoming)) continue
-    const incomingTime = renderTime(file.path, incoming)
     if (!tip) {
       // Another writer removed the file after this run read it (a provider
       // deletion, a cleanup, an unlink, a rename, a person): it stays
-      // removed. A new item needs a complete render.
-      if (base) continue
-      if (incomingTime === null) unknown.push(file.path)
-      else files.push(file)
+      // removed. Else it is a new item.
+      if (!base) files.push(file)
       continue
     }
-    const tipTime = renderTime(file.path, tip)
-    if (incomingTime === null) {
-      // An incomplete render never replaces a complete file. It lands only
-      // on an incomplete file that no other writer changed (a restamp).
-      if (tipTime === null && unchanged) files.push(file)
-      else unknown.push(file.path)
-      continue
-    }
+    const tipTime = MERGE_MARKER.test(tip.toString("utf8"))
+      ? null
+      : updatedAt(file.path, tip)
     if (tipTime === null) {
-      // A complete render repairs an incomplete file (conflict markers, no
-      // time) that no other writer changed.
+      // A damaged file or a file with no time: the incoming file replaces
+      // it when no other writer changed it.
       if (unchanged) files.push(file)
-      else unknown.push(file.path)
+      else concurrent.push(file.path)
+      continue
+    }
+    const incomingTime = updatedAt(file.path, incoming)
+    if (incomingTime === null) {
+      // A render with no time never replaces a file that has one.
+      untimed.push(file.path)
       continue
     }
     // The newer provider version wins. On the same version, the incoming
@@ -106,11 +105,23 @@ export async function orderGithubMirrorChange(input: {
     // A delete is based on what this run read: another writer that changed
     // the file since then may hold a newer version.
     if (unchanged) deletePaths.push(path)
-    else unknown.push(path)
+    else concurrent.push(path)
   }
-  if (unknown.length)
+  const reasons = [
+    ...(concurrent.length
+      ? [
+          `another write changed ${concurrent.join(", ")} at the same time, and the order of the two versions is not known`,
+        ]
+      : []),
+    ...(untimed.length
+      ? [
+          `the new GitHub render of ${untimed.join(", ")} has no update time, so it cannot replace the file on the default branch`,
+        ]
+      : []),
+  ]
+  if (reasons.length)
     return {
-      stopped: `The GitHub mirror write stopped: another write changed ${unknown.join(", ")} at the same time, and the order of the two versions is not known. The default branch keeps its version. The next sync of the pull request or issue writes it again.`,
+      stopped: `The GitHub mirror write stopped: ${reasons.join("; ")}. The default branch keeps its version. The next sync of the pull request or issue writes it again.`,
     }
   return { files, deletePaths }
 }
