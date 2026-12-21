@@ -187,13 +187,7 @@ const lanes = {
     inputs: [...backendInputs, "apps/backend/vitest.upgrade.config.ts"],
     traceInputs: backendTraceInputs,
     env: [...backendEnv, { name: "RELEASE_TREE", mode: "presence" }],
-    prerequisites: [
-      "postgres",
-      "bun",
-      "zoekt",
-      "ast-grep",
-      "previous-release",
-    ],
+    prerequisites: ["postgres", "bun", "zoekt", "ast-grep", "previous-release"],
     portable: true,
     programs: ["git", "zoekt", "ast-grep"],
     ciOnly: true,
@@ -314,6 +308,13 @@ const filePrograms = {
     ["bun"],
   // It runs the capture shell script with the host bash.
   "packages/cli/test/memory/memory-capture-sh.test.ts": ["bash"],
+  // It starts the source tools of OrgBench with Docker Compose.
+  "packages/orgbench/src/source-tools.test.ts": ["container-platform"],
+}
+
+// The prerequisites that one test file needs in addition to those of its lane.
+const filePrerequisites = {
+  "packages/orgbench/src/source-tools.test.ts": ["docker"],
 }
 
 const json = async (script, args) => {
@@ -369,11 +370,14 @@ export async function listVitest() {
         runtime,
         env,
         traceInputs,
-        prerequisites,
         stochastic,
         portable,
         ciOnly,
       } = lanes[lane]
+      const prerequisites = [
+        ...(lanes[lane].prerequisites ?? []),
+        ...(filePrerequisites[file] ?? []),
+      ]
       const programs = [
         ...(lanes[lane].programs ?? []),
         ...(filePrograms[file] ?? []),
@@ -392,7 +396,7 @@ export async function listVitest() {
         runtime,
         ...(env && { env }),
         ...(traceInputs && { traceInputs }),
-        ...(prerequisites && { prerequisites }),
+        ...(prerequisites.length && { prerequisites }),
         ...(stochastic && { stochastic }),
         ...(portable && { portable }),
         ...(ciOnly && { ciOnly }),
@@ -632,7 +636,8 @@ async function shardDatabase(laneConfig, index, log) {
 }
 
 // Why a child process did not pass: its error, its signal or its exit code.
-const exitCause = (run) => run.error?.message ?? run.signal ?? `exit ${run.status}`
+const exitCause = (run) =>
+  run.error?.message ?? run.signal ?? `exit ${run.status}`
 
 const codesearchLanes = ["codesearch", "codesearch-bun"]
 

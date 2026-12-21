@@ -1,13 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process"
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
-import { homedir, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -145,8 +139,8 @@ messages: ${messages.length}
 # ${name}
 ${messages.map(([who, at, text]) => `\n### ${who} · ${at}\n\n${text}\n`).join("")}`
 
-function writeCorpus(base = tmpdir()): string {
-  const dir = mkdtempSync(join(base, "orgbench-twin-"))
+function writeCorpus(): string {
+  const dir = mkdtempSync(join(tmpdir(), "orgbench-twin-"))
   mkdirSync(join(dir, "github", "issues", "acme", "server"), {
     recursive: true,
   })
@@ -498,100 +492,6 @@ describe("the source twin of the arm tools", () => {
     expect(calls.zulip.messages).toBe(3)
     expect(calls.statuses["404"]).toBe(1)
   })
-})
-
-describe("the start of the source tools of a trial", () => {
-  // Harbor 0.27 starts a trial with `docker compose up --detach --wait`, and
-  // starts Claude Code when that command returns. Claude Code connects to
-  // each MCP server one time. The GitHub MCP server asks the twin for the
-  // scopes of the token (GET /api/v3/) before it answers, and the twin
-  // answers only after it loads the corpus. This test runs source-tools.yaml
-  // with the real images on a corpus that takes some seconds to load.
-  const project = `orgbench-source-tools-${process.pid}`
-  const compose = (args: string[], env: NodeJS.ProcessEnv) =>
-    execFileSync(
-      "docker",
-      [
-        "compose",
-        "-p",
-        project,
-        "-f",
-        join(BENCH, "source-tools.yaml"),
-        ...args,
-      ],
-      { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] },
-    )
-  let env: NodeJS.ProcessEnv
-  let out: string
-  // Under the home folder: Colima shares only that folder with Docker.
-  let base: string
-
-  beforeAll(() => {
-    mkdirSync(join(homedir(), ".cache"), { recursive: true })
-    base = mkdtempSync(join(homedir(), ".cache", "orgbench-source-tools-"))
-    const corpus = writeCorpus(base)
-    const filler = "The preview cache keys on the URL only. ".repeat(40)
-    for (let i = 0; i < 10_000; i++)
-      writeFileSync(
-        join(corpus, "github", "issues", "acme", "server", `${1000 + i}.md`),
-        ISSUE.replaceAll("number: 7", `number: ${1000 + i}`)
-          .replaceAll("issues/7", `issues/${1000 + i}`)
-          .replace(/^# .*$/m, `# Filler issue ${i}\n\n${filler}`),
-      )
-    writeFileSync(
-      join(corpus, "frontmatter.json"),
-      JSON.stringify(twinFrontmatter(corpus)),
-    )
-    out = join(base, "out")
-    mkdirSync(out)
-    env = {
-      ...process.env,
-      SOURCE_TWIN_SCRIPT: join(BENCH, "source_twin.py"),
-      SOURCE_TWIN_GITHUB: join(corpus, "github"),
-      SOURCE_TWIN_CHAT: join(corpus, "chat"),
-      SOURCE_TWIN_FRONTMATTER: join(corpus, "frontmatter.json"),
-      SOURCE_TWIN_OUT: out,
-    }
-  }, 300_000)
-
-  afterAll(() => {
-    if (env) compose(["down", "--volumes", "--remove-orphans"], env)
-    if (base) rmSync(base, { recursive: true, force: true })
-  }, 120_000)
-
-  it("serves the GitHub MCP server on the loaded twin when `up --wait` returns", () => {
-    compose(["up", "--detach", "--wait"], env)
-    // The first connection of Claude Code, from the network of the trial,
-    // with a short timeout and no second attempt; then a tool call.
-    const probe = `
-import json, urllib.request
-def post(body, sid=None):
-    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "Authorization": "Bearer ghp_orgbench-snapshot", **({"Mcp-Session-Id": sid} if sid else {})}
-    with urllib.request.urlopen(urllib.request.Request("http://github-snapshot:8082/", json.dumps(body).encode(), headers), timeout=2) as response:
-        return response.headers.get("Mcp-Session-Id"), [json.loads(line[5:]) for line in response.read().decode().splitlines() if line.startswith("data:")]
-sid, init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "probe", "version": "0"}}})
-post({"jsonrpc": "2.0", "method": "notifications/initialized"}, sid)
-_, call = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "search_issues", "arguments": {"query": "repo:acme/server content type"}}}, sid)
-print(json.dumps({"server": init[0]["result"]["serverInfo"]["name"], "search": call[0]["result"]["content"][0]["text"]}))
-`
-    const answer = JSON.parse(
-      compose(
-        ["exec", "-T", "ctxpipe-source-twin", "python", "-c", probe],
-        env,
-      ),
-    )
-    expect(answer.server).toBe("github-mcp-server")
-    expect(answer.search).toContain("https://github.com/acme/server/issues/7")
-    // The readiness checks are no request of the agent: each counted
-    // request is a GitHub request of the MCP server.
-    const calls = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
-    expect(calls.requests).toBe(
-      Object.values(calls.github as Record<string, number>).reduce(
-        (sum, n) => sum + n,
-        0,
-      ),
-    )
-  }, 300_000)
 })
 
 const python = (code: string, ...args: string[]) =>
