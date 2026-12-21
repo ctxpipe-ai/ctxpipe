@@ -47,35 +47,41 @@ export const AGENT_SESSION_MAX_MS = 8 * 3600_000
 export const AGENT_CONFIG_MAX_BYTES = 16 * 1024
 
 /**
- * An `http:` or `https:` URL with no query and no fragment. With
+ * A URL with one of `protocols`, no query and no fragment. With
  * `credentials`, it must hold a user name (the session credential of the
  * proxy); without, it must hold no user name and no password.
  */
-function plainUrl(options: { credentials: boolean }) {
-  return z.url().refine((value) => {
-    const url = new URL(value)
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      url.search === "" &&
-      url.hash === "" &&
-      (options.credentials
-        ? url.username !== ""
-        : url.username === "" && url.password === "")
-    )
-  }, "Not a plain http or https URL")
+function plainUrl(options: { credentials: boolean; protocols: string[] }) {
+  return z.url().refine(
+    (value) => {
+      const url = new URL(value)
+      return (
+        options.protocols.includes(url.protocol) &&
+        url.search === "" &&
+        url.hash === "" &&
+        (options.credentials
+          ? url.username !== ""
+          : url.username === "" && url.password === "")
+      )
+    },
+    `Not a plain ${options.protocols.join(" or ")} URL`,
+  )
 }
 
 export const agentConfigSchema = z.strictObject({
   version: z.literal(1),
   /** The proxy of the run vault, with the session credential in it. */
-  proxyUrl: plainUrl({ credentials: true }),
+  proxyUrl: plainUrl({ credentials: true, protocols: ["http:", "https:"] }),
   /** The CA of the proxy (public). */
   proxyCaPem: z
     .string()
     .max(8 * 1024)
     .startsWith("-----BEGIN CERTIFICATE-----"),
-  /** The channel route, which the agent reaches through the proxy. */
-  channelUrl: plainUrl({ credentials: false }),
+  /**
+   * The channel route, which the agent reaches through the proxy: plain
+   * HTTP on the callback port of the backend.
+   */
+  channelUrl: plainUrl({ credentials: false, protocols: ["http:"] }),
 })
 
 export type AgentConfig = z.infer<typeof agentConfigSchema>

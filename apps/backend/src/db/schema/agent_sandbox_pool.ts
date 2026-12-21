@@ -11,19 +11,24 @@ import { index, pgTable, text, timestamp } from "drizzle-orm/pg-core"
  * - `ready`: ECS shows the task `RUNNING`, and its container has no exit
  *   code (the admission).
  * - `claimed`: one session took the task. It never goes back to the pool.
+ * - `failing`: a broker fails the session of the task. The row keeps the
+ *   name of the run vault until the broker deleted the vault, so the sweep
+ *   tries the delete again after a failure.
  *
- * Each stop of a task deletes its row.
+ * Each stop of an unclaimed task deletes its row.
  */
 export const agentSandboxPoolTasks = pgTable(
   "agent_sandbox_pool_tasks",
   {
     id: text("id").primaryKey(),
     /**
-     * 32 random hex characters: the prefix of the S3 keys of the task and
-     * the `startedBy` of its `RunTask` call.
+     * 32 random hex characters: the prefix of the S3 keys of the task, and
+     * the `clientToken` of its hosted `RunTask` call.
      */
     taskKey: text("task_key").notNull().unique(),
-    state: text("state", { enum: ["starting", "ready", "claimed"] }).notNull(),
+    state: text("state", {
+      enum: ["starting", "ready", "claimed", "failing"],
+    }).notNull(),
     /** Null until `RunTask` answers. */
     taskArn: text("task_arn").unique(),
     startedAt: timestamp("started_at", { withTimezone: true, mode: "date" })

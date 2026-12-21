@@ -34,11 +34,15 @@ import describeStopped from "./recordings/ecs/describetasks-stopped-by-user.json
 import runTaskAnswer from "./recordings/ecs/runtask.json" with { type: "json" }
 
 /**
- * The broker of the nitro provider against a real Postgres. msw answers ECS
- * (with answers recorded from the index-run stack of ADR-081, on the same
- * platform), S3 (an object store in memory that keeps the
- * `If-None-Match: *` rule of S3), the Lambda that starts a preview task,
- * the container credentials endpoint, and Agent Vault. A fake session agent
+ * The broker of the nitro provider against a real Postgres. msw answers ECS,
+ * S3 (an object store in memory that keeps the `If-None-Match: *` rule of
+ * S3, with the answers of a role that has `s3:ListBucket`, so a missing key
+ * gives 404), the Lambda that starts a preview task, the container
+ * credentials endpoint, and Agent Vault. The RunTask and DescribeTasks
+ * answers are recorded from the index-run stack of ADR-081 (the same
+ * platform and API), with the container and family names of the agent
+ * task. Each other AWS answer is written by hand and marked so: no agent
+ * stack exists yet (CTX-2087); the trap run of CTX-2090 records them. A fake session agent
  * polls its config URL and puts its start marker, as the agent in the image
  * does (CTX-2088).
  */
@@ -57,7 +61,11 @@ const channelUrl = "http://10.0.1.5:14330/sandbox-channel/v1"
 type FakeTask = {
   arn: string
   /** Epoch seconds, as ECS gives it. */
-  createdAt: number
+  createdAt?: number
+  /** DescribeTasks answers MISSING, as ECS can just after a start. */
+  hidden?: boolean
+  /** The task has no container of the agent name. */
+  noAgentContainer?: boolean
   status: "PROVISIONING" | "RUNNING" | "STOPPED"
   exitCode?: number
   env: Record<string, string>
@@ -79,6 +87,9 @@ let configPuts: Array<{ key: string; ifNoneMatch: string | null }> = []
 let invokes: Array<Record<string, unknown>> = []
 let vaultsDeleted: string[] = []
 let credentialFetches = 0
+/** The HEADs of a start marker that answer before S3 answers 500. */
+let markerHeadsBeforeError = Infinity
+let vaultDeleteErrors = 0
 let credentialHours = 6
 let taskCount = 0
 
@@ -96,6 +107,7 @@ function describedTask(task: FakeTask): Task {
   answer.taskArn = task.arn
   ;(answer as { createdAt: unknown }).createdAt = task.createdAt
   for (const container of answer.containers ?? []) container.taskArn = task.arn
+  if (task.noAgentContainer) answer.containers = []
   return answer
 }
 
@@ -184,12 +196,13 @@ useMswServer(
       const arns = body.tasks as string[]
       return HttpResponse.json(
         {
+          // Written by hand: the MISSING failure of an unknown task.
           failures: arns
-            .filter((arn) => !ecs.tasks.has(arn))
+            .filter((arn) => !ecs.tasks.get(arn) || ecs.tasks.get(arn)?.hidden)
             .map((arn) => ({ arn, reason: "MISSING" })),
           tasks: arns.flatMap((arn) => {
             const task = ecs.tasks.get(arn)
-            return task ? [describedTask(task)] : []
+            return task && !task.hidden ? [describedTask(task)] : []
           }),
         },
         { headers: amzJson },
@@ -204,6 +217,7 @@ useMswServer(
         { headers: amzJson },
       )
     }
+    // Written by hand: the shape of the ListTasks answer.
     if (action === "ListTasks")
       return HttpResponse.json(
         {
@@ -227,6 +241,7 @@ useMswServer(
         AGENT_CONFIG_URL: payload.configUrl ?? "",
         AGENT_START_MARKER_URL: payload.startMarkerUrl ?? "",
       })
+      // Written by hand: the answer of the start function of CTX-2087.
       return HttpResponse.json({ taskArn: task.arn })
     },
   ),
@@ -234,6 +249,7 @@ useMswServer(
     const key = s3Key(request)
     const ifNoneMatch = request.headers.get("if-none-match")
     if (key.endsWith("/config.json")) configPuts.push({ key, ifNoneMatch })
+    // Written by hand: the 412 of a conditional write (a failure state).
     if (ifNoneMatch === "*" && objects.has(key))
       return new HttpResponse(
         "<Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message></Error>",
@@ -244,6 +260,7 @@ useMswServer(
   }),
   http.get(`${s3Host}/*`, ({ request }) => {
     const body = objects.get(s3Key(request))
+    // Written by hand: the 404 of a missing key.
     if (body === undefined)
       return new HttpResponse(
         "<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>",
@@ -253,11 +270,14 @@ useMswServer(
       headers: { "content-type": "application/json" },
     })
   }),
-  http.head(`${s3Host}/*`, ({ request }) =>
-    objects.has(s3Key(request))
+  http.head(`${s3Host}/*`, ({ request }) => {
+    const key = s3Key(request)
+    if (key.endsWith("/start") && markerHeadsBeforeError-- <= 0)
+      return new HttpResponse(null, { status: 500 })
+    return objects.has(key)
       ? new HttpResponse(null, { status: 200 })
-      : new HttpResponse(null, { status: 404 }),
-  ),
+      : new HttpResponse(null, { status: 404 })
+  }),
   http.delete(`${s3Host}/*`, ({ request }) => {
     objects.delete(s3Key(request))
     return new HttpResponse(null, { status: 204 })
@@ -265,6 +285,7 @@ useMswServer(
   http.post(`${s3Host}/`, async ({ request }) => {
     for (const match of (await request.text()).matchAll(/<Key>([^<]+)<\/Key>/g))
       objects.delete(match[1] ?? "")
+    // Written by hand: a DeleteObjects answer with no error.
     return new HttpResponse(
       '<?xml version="1.0" encoding="UTF-8"?><DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></DeleteResult>',
       { headers: { "content-type": "application/xml" } },
@@ -274,6 +295,8 @@ useMswServer(
     HttpResponse.json({ token: "owner-token" }),
   ),
   http.delete(`${vaultAddress}/v1/vaults/:name`, ({ params }) => {
+    if (vaultDeleteErrors-- > 0)
+      return HttpResponse.json({ error: "unavailable" }, { status: 503 })
     vaultsDeleted.push(String(params.name))
     return HttpResponse.json({})
   }),
@@ -283,14 +306,15 @@ function fakeChannel() {
   const channel = {
     opened: [] as string[],
     closed: [] as string[],
-    polledSessions: new Set<string>(),
+    /** The first channel poll of each session. */
+    polls: new Map<string, Date>(),
     open: async ({ sessionId }: { sessionId: string }) => {
       channel.opened.push(sessionId)
       return { channelUrl }
     },
     handle: (sessionId: string) => ({ id: sessionId }) as SandboxHandle,
-    polled: async (ids: string[]) =>
-      new Set(ids.filter((id) => channel.polledSessions.has(id))),
+    firstPolls: async (ids: string[]) =>
+      new Map([...channel.polls].filter(([id]) => ids.includes(id))),
     close: async (sessionId: string) => {
       channel.closed.push(sessionId)
     },
@@ -322,6 +346,24 @@ function provider(
 }
 
 const rows = () => getSystemDb().select().from(agentSandboxPoolTasks)
+
+/** Moves the claim of the session back by `ms`. */
+async function claimedBefore(sessionId: string, ms: number) {
+  await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ claimedAt: new Date(Date.now() - ms) })
+    .where(eq(agentSandboxPoolTasks.sessionId, sessionId))
+}
+
+/** The first channel poll of the session, `ms` after its claim. */
+async function polledAfter(
+  channel: ReturnType<typeof fakeChannel>,
+  sessionId: string,
+  ms: number,
+) {
+  const row = await claimedRow(sessionId)
+  channel.polls.set(sessionId, new Date((row?.claimedAt?.getTime() ?? 0) + ms))
+}
 
 /** Runs the pool loop until `done` holds, at most 10 s. */
 async function tickUntil(
@@ -388,6 +430,8 @@ describe("nitro sandbox provider (Postgres)", () => {
     vaultsDeleted = []
     credentialFetches = 0
     credentialHours = 6
+    markerHeadsBeforeError = Infinity
+    vaultDeleteErrors = 0
     for (const [name, value] of Object.entries({
       AWS_REGION: region,
       AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: "/v2/credentials/test",
@@ -589,22 +633,62 @@ describe("nitro sandbox provider (Postgres)", () => {
     )
   })
 
-  it("never uses a pool task whose config object exists already, and takes another", async () => {
+  it("fails the session when the config object of its task exists already, and deletes that config", async () => {
     await tickUntil(async () => (await readyRows()).length === 1)
     const [taken] = await readyRows()
     const takenTask = ecs.tasks.get(taken?.taskArn ?? "")
     if (takenTask) takenTask.paused = true
-    // Another party wrote the config of this task first.
+    // Another party wrote the config of this task first, or the answer of
+    // the first write was lost and the SDK wrote again.
     objects.set(`${taken?.taskKey}/config.json`, "{}")
+    const channel = fakeChannel()
+
+    await expect(provider(channel).create({})).rejects.toThrow()
+
+    expect(configPuts).toEqual([
+      { key: `${taken?.taskKey}/config.json`, ifNoneMatch: "*" },
+    ])
+    expect(objects.has(`${taken?.taskKey}/config.json`)).toBe(false)
+    expect(ecs.stopped).toEqual([taken?.taskArn])
+    expect(vaultsDeleted).toEqual(["ctxpipe-run-test"])
+    expect(channel.closed).toEqual(channel.opened)
+    expect(await rows()).toEqual([])
+    expect(takenTask?.config).toBeUndefined()
+  })
+
+  it("never hands the config to a task whose start marker is there before the claim", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [planted] = await readyRows()
+    // A holder of the marker URL put the marker while the task waited.
+    objects.set(`${planted?.taskKey}/start`, "")
 
     const handle = await withPoolLoop(() => provider(fakeChannel()).create({}))
 
     const [claimed] = (await rows()).filter((row) => row.state === "claimed")
     expect(claimed?.sessionId).toBe(handle.id)
-    expect(claimed?.taskArn).not.toBe(taken?.taskArn)
-    expect(ecs.stopped).toContain(taken?.taskArn)
-    expect((await rows()).find((row) => row.id === taken?.id)).toBeUndefined()
-    expect(ecs.tasks.get(taken?.taskArn ?? "")?.config).toBeUndefined()
+    expect(claimed?.taskArn).not.toBe(planted?.taskArn)
+    expect(ecs.stopped).toContain(planted?.taskArn)
+    expect(configPuts.map((put) => put.key)).not.toContain(
+      `${planted?.taskKey}/config.json`,
+    )
+    expect(vaultsDeleted).toEqual([])
+  })
+
+  it("fails the session when the handoff fails after the config write", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    const task = ecs.tasks.get(ready?.taskArn ?? "")
+    if (task) task.paused = true
+    // The check before the write answers; each later HEAD fails.
+    markerHeadsBeforeError = 1
+    const channel = fakeChannel()
+
+    await expect(provider(channel).create({})).rejects.toThrow()
+
+    expect(objects.has(`${ready?.taskKey}/config.json`)).toBe(false)
+    expect(ecs.stopped).toEqual([ready?.taskArn])
+    expect(vaultsDeleted).toEqual(["ctxpipe-run-test"])
+    expect(await rows()).toEqual([])
   })
 
   it("never claims a task that stopped after its admission", async () => {
@@ -640,6 +724,39 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(ecs.runTaskBodies).toHaveLength(2)
   })
 
+  it("keeps a starting row that ECS does not know yet, and admits it when it runs", async () => {
+    ecs.autoRun = false
+    await poolTick(nitroTarget())
+    const [starting] = await rows()
+    const task = ecs.tasks.get(starting?.taskArn ?? "")
+    if (task) task.hidden = true
+
+    await poolTick(nitroTarget())
+    expect((await rows()).map((row) => row.state)).toEqual(["starting"])
+
+    if (task) {
+      task.hidden = false
+      task.status = "RUNNING"
+    }
+    await poolTick(nitroTarget())
+    expect((await rows()).map((row) => row.state)).toEqual(["ready"])
+  })
+
+  it("never admits a running task that has no agent container", async () => {
+    ecs.autoRun = false
+    await poolTick(nitroTarget())
+    const [starting] = await rows()
+    const task = ecs.tasks.get(starting?.taskArn ?? "")
+    if (task) {
+      task.status = "RUNNING"
+      task.noAgentContainer = true
+    }
+
+    await poolTick(nitroTarget())
+
+    expect((await rows()).map((row) => row.state)).toEqual(["starting"])
+  })
+
   it("deletes the row of a pool task that stopped", async () => {
     await tickUntil(async () => (await readyRows()).length === 1)
     const [ready] = await readyRows()
@@ -657,7 +774,9 @@ describe("nitro sandbox provider (Postgres)", () => {
       ecs.autoRun = false
       const orphan = startFakeTask({}, 61)
       // Its broker writes its ARN to its row in a moment.
-      const starting = startFakeTask({})
+      startFakeTask({})
+      const unknownAge = startFakeTask({})
+      delete unknownAge.createdAt
 
       await sweepAgentTasks(nitroTarget(), {
         channel: fakeChannel(),
@@ -665,7 +784,6 @@ describe("nitro sandbox provider (Postgres)", () => {
       })
 
       expect(ecs.stopped).toEqual([orphan.arn])
-      expect(ecs.stopped).not.toContain(starting.arn)
     })
 
     it("stops a starting task after 5 minutes, and not before", async () => {
@@ -729,12 +847,10 @@ describe("nitro sandbox provider (Postgres)", () => {
       ecs.autoRun = true
       await tickUntil(async () => (await readyRows()).length === 1)
       const active = await provider(channel, "ctxpipe-run-active").create({})
-      channel.polledSessions.add(active.id)
       const quietRow = await claimedRow(quiet.id)
-      await getSystemDb()
-        .update(agentSandboxPoolTasks)
-        .set({ claimedAt: new Date(Date.now() - 61_000) })
-        .where(eq(agentSandboxPoolTasks.state, "claimed"))
+      await claimedBefore(quiet.id, 61_000)
+      await claimedBefore(active.id, 61_000)
+      await polledAfter(channel, active.id, 2000)
       ecs.autoRun = false
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
@@ -746,23 +862,72 @@ describe("nitro sandbox provider (Postgres)", () => {
       expect(channel.closed).toEqual([quiet.id])
     })
 
+    it("fails a session whose first channel poll came later than 60 s after the claim", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      await claimedBefore(handle.id, 90_000)
+      await polledAfter(channel, handle.id, 75_000)
+      ecs.autoRun = false
+
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+      expect(await claimedRow(handle.id)).toBeUndefined()
+      expect(vaultsDeleted).toEqual(["ctxpipe-run-test"])
+    })
+
+    it("fails a session once when two sweeps run at the same time", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      const row = await claimedRow(handle.id)
+      const task = ecs.tasks.get(row?.taskArn ?? "")
+      if (task) task.status = "STOPPED"
+      ecs.autoRun = false
+
+      await Promise.all([
+        sweepAgentTasks(nitroTarget(), { channel, vaultAccess }),
+        sweepAgentTasks(nitroTarget(), { channel, vaultAccess }),
+      ])
+
+      expect(vaultsDeleted).toEqual(["ctxpipe-run-test"])
+      expect(channel.closed).toEqual([handle.id])
+    })
+
+    it("keeps a failed session until its vault is deleted", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      const row = await claimedRow(handle.id)
+      const task = ecs.tasks.get(row?.taskArn ?? "")
+      if (task) task.status = "STOPPED"
+      ecs.autoRun = false
+      // Agent Vault refuses the first delete.
+      vaultDeleteErrors = 1
+
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      expect((await claimedRow(handle.id))?.state).toBe("failing")
+      expect(vaultsDeleted).toEqual([])
+
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      expect(vaultsDeleted).toEqual(["ctxpipe-run-test"])
+      expect(await claimedRow(handle.id)).toBeUndefined()
+    })
+
     it("ends a session 8 hours after its claim", async () => {
       await tickUntil(async () => (await readyRows()).length === 1)
       const channel = fakeChannel()
       const handle = await provider(channel).create({})
-      channel.polledSessions.add(handle.id)
       const row = await claimedRow(handle.id)
       const services = { channel, vaultAccess }
 
-      await getSystemDb()
-        .update(agentSandboxPoolTasks)
-        .set({ claimedAt: new Date(Date.now() - 8 * 3600_000 + 60_000) })
+      await claimedBefore(handle.id, 8 * 3600_000 - 60_000)
+      await polledAfter(channel, handle.id, 2000)
       await sweepAgentTasks(nitroTarget(), services)
       expect(await claimedRow(handle.id)).toBeDefined()
 
-      await getSystemDb()
-        .update(agentSandboxPoolTasks)
-        .set({ claimedAt: new Date(Date.now() - 8 * 3600_000 - 1000) })
+      await claimedBefore(handle.id, 8 * 3600_000 + 1000)
+      await polledAfter(channel, handle.id, 2000)
       await sweepAgentTasks(nitroTarget(), services)
 
       expect(ecs.stopped).toEqual([row?.taskArn])
@@ -770,17 +935,24 @@ describe("nitro sandbox provider (Postgres)", () => {
       expect(vaultsDeleted).toEqual(["ctxpipe-run-test"])
     })
 
-    it("deletes the config object of each claimed task, which a broker that stopped after its write left", async () => {
+    it("deletes the config object of each claimed task, which a broker that stopped after its write left, but not during a handoff", async () => {
       await tickUntil(async () => (await readyRows()).length === 1)
       const channel = fakeChannel()
       const handle = await provider(channel).create({})
       const row = await claimedRow(handle.id)
-      channel.polledSessions.add(handle.id)
-      objects.set(`${row?.taskKey}/config.json`, "{}")
+      await polledAfter(channel, handle.id, 1000)
+      const config = `${row?.taskKey}/config.json`
+      objects.set(config, "{}")
 
+      // A claim of a moment ago: its agent may not have read the config.
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      expect(objects.has(config)).toBe(true)
+
+      await claimedBefore(handle.id, 31_000)
+      await polledAfter(channel, handle.id, 1000)
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
-      expect(objects.has(`${row?.taskKey}/config.json`)).toBe(false)
+      expect(objects.has(config)).toBe(false)
       expect(await claimedRow(handle.id)).toBeDefined()
     })
   })

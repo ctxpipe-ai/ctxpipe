@@ -95,57 +95,86 @@ export async function admitPoolTask(id: string): Promise<void> {
 }
 
 /**
- * Deletes the row, only while it is in `state` when one is given. Gives the
- * deleted row, or null when no row matched: then another broker changed or
- * deleted it first.
+ * Deletes the row while it is in `state`. Gives false when no row matched:
+ * then another broker changed or deleted it first.
  */
 export async function deletePoolTask(
   id: string,
-  state?: PoolTaskState,
-): Promise<PoolTask | null> {
-  const [deleted] = await getSystemDb()
+  state: PoolTaskState,
+): Promise<boolean> {
+  const deleted = await getSystemDb()
     .delete(agentSandboxPoolTasks)
     .where(
       and(
         eq(agentSandboxPoolTasks.id, id),
-        state ? eq(agentSandboxPoolTasks.state, state) : undefined,
+        eq(agentSandboxPoolTasks.state, state),
       ),
     )
-    .returning()
-  return deleted ?? null
+    .returning({ id: agentSandboxPoolTasks.id })
+  return deleted.length === 1
 }
 
 /**
  * The claim: one statement that only one broker can win. `skip locked`
  * passes over a row that a parallel claim holds, and the scalar subquery
  * runs once. Only a `ready` row whose URLs end after `urlsEndAfter` matches.
+ * The claim deletes the wait of its session in the same transaction, so
+ * that the pool loop stops counting the session as waiting.
  */
 export async function claimPoolTask(input: {
   sessionId: string
   vaultName: string
   urlsEndAfter: Date
+  waitId: string | undefined
 }): Promise<PoolTask | null> {
   const t = agentSandboxPoolTasks
-  const ready = getSystemDb()
-    .select({ id: t.id })
-    .from(t)
+  return getSystemDb().transaction(async (tx) => {
+    const ready = tx
+      .select({ id: t.id })
+      .from(t)
+      .where(
+        and(
+          eq(t.state, "ready"),
+          sql`${t.urlExpiresAt} > ${input.urlsEndAfter}`,
+        ),
+      )
+      .orderBy(t.startedAt)
+      .limit(1)
+      .for("update", { skipLocked: true })
+    const [claimed] = await tx
+      .update(t)
+      .set({
+        state: "claimed",
+        sessionId: input.sessionId,
+        vaultName: input.vaultName,
+        claimedAt: sql`now()`,
+      })
+      .where(eq(t.id, sql`(${ready})`))
+      .returning()
+    if (claimed && input.waitId)
+      await tx
+        .delete(agentSandboxWaits)
+        .where(eq(agentSandboxWaits.id, input.waitId))
+    return claimed ?? null
+  })
+}
+
+/**
+ * Moves a claimed row to `failing`. Only one broker wins the move, and only
+ * that broker fails the session.
+ */
+export async function markPoolTaskFailing(id: string): Promise<boolean> {
+  const moved = await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ state: "failing" })
     .where(
-      and(eq(t.state, "ready"), sql`${t.urlExpiresAt} > ${input.urlsEndAfter}`),
+      and(
+        eq(agentSandboxPoolTasks.id, id),
+        eq(agentSandboxPoolTasks.state, "claimed"),
+      ),
     )
-    .orderBy(t.startedAt)
-    .limit(1)
-    .for("update", { skipLocked: true })
-  const [claimed] = await getSystemDb()
-    .update(t)
-    .set({
-      state: "claimed",
-      sessionId: input.sessionId,
-      vaultName: input.vaultName,
-      claimedAt: sql`now()`,
-    })
-    .where(eq(t.id, sql`(${ready})`))
-    .returning()
-  return claimed ?? null
+    .returning({ id: agentSandboxPoolTasks.id })
+  return moved.length === 1
 }
 
 export async function claimedPoolTask(
