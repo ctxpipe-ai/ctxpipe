@@ -52,7 +52,6 @@ export interface World {
   secret?: { value: string; readable: boolean }
   describeSecretDenied?: boolean
   /** The credit left of each OpenRouter key that is valid. */
-  openRouterKeys: Record<string, number | null>
   /** Each AWS operation, and each call to OpenRouter and public DNS. */
   calls: string[]
   /** The access key id that signed each Route 53 zone list. */
@@ -172,7 +171,6 @@ export function healthyWorld(): World {
     },
     auroraVersions: [{ version: "16.13", status: "available" }],
     secret: { value: GOOD_KEY, readable: true },
-    openRouterKeys: { [GOOD_KEY]: 12.5 },
     calls: [],
     zoneListKeys: [],
     vpcs: [
@@ -639,21 +637,6 @@ export function awsHandlers(world: World) {
         },
       })
     }),
-
-    http.get("https://openrouter.ai/api/v1/key", ({ request }) => {
-      world.calls.push("openrouter:key")
-      const key =
-        request.headers.get("authorization")?.replace(/^Bearer /, "") ?? ""
-      if (!(key in world.openRouterKeys))
-        return HttpResponse.json({ error: { code: 401 } }, { status: 401 })
-      return HttpResponse.json({
-        data: {
-          label: "k",
-          limit: 20,
-          limit_remaining: world.openRouterKeys[key],
-        },
-      })
-    }),
   ]
 }
 
@@ -718,8 +701,6 @@ export function writeApp(dir: string, config: Record<string, unknown> = {}) {
       hostedZoneName: ZONE_NAME,
       decisionModel: {
         provider: "openrouter",
-        apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openrouter",
-        apiKeyEndpoint: "openrouter default",
       },
       ...config,
     }),

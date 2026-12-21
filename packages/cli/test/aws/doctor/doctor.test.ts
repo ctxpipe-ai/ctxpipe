@@ -107,10 +107,10 @@ describe("ctxpipe aws doctor", () => {
       output.checks.filter((c) => c.status !== "pass").map((c) => c.id),
     ).toEqual(["network.vpc", "dns.certificate"])
     expect(output.monthlyCostUsd).toBe(286)
-    // Doctor changes nothing: each AWS call is a read, or one small model call.
+    // Doctor changes nothing: each AWS call is a read, or one small call to a Bedrock model.
     const writes = world.calls.filter(
       (call) =>
-        !/^(\w+:(Get|List|Describe)|bedrock:(converse|invoke) |dns:|openrouter:key)/.test(
+        !/^(\w+:(Get|List|Describe)|bedrock:(converse|invoke) |dns:)/.test(
           call,
         ),
     )
@@ -922,8 +922,6 @@ describe("ctxpipe aws doctor", () => {
         hostedZoneName: ZONE_NAME,
         decisionModel: {
           provider: "openrouter",
-          apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openrouter",
-          apiKeyEndpoint: "openrouter default",
         },
       }),
     )
@@ -966,100 +964,59 @@ describe("ctxpipe aws doctor", () => {
       )
       // The user never gives the key to a shell of the agent.
       expect(result.fix?.say).toContain("in a terminal of your own")
-      expect(world.calls).not.toContain("openrouter:key")
     })
 
-    it("warns ('not tested') and makes no call when the caller cannot read the secret", async () => {
+    it("passes a secret that holds one plain key, and does not test it with the provider", async () => {
+      world.secret = { value: GOOD_KEY, readable: true }
+      const result = await check("decision.key")
+      expect(result.status).toBe("pass")
+      expect(result.detail).toContain("does not test it")
+      expect(JSON.stringify(result)).not.toContain(GOOD_KEY)
+    })
+
+    it("warns ('not tested') when the caller cannot read the secret", async () => {
       world.secret = { value: GOOD_KEY, readable: false }
       const result = await check("decision.key")
       expect(result.status).toBe("warn")
       expect(result.detail).toContain("Not tested")
-      expect(world.calls).not.toContain("openrouter:key")
     })
 
-    it("warns, by deploy, when only the variable is set and OpenRouter accepts it", async () => {
+    it("warns, by deploy, when only the variable is set", async () => {
       world.secret = undefined
       vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
       const result = await check("decision.key")
       expect(result.status).toBe("warn")
       expect(result.fix?.byDeploy).toBe(true)
-      expect(world.calls).toContain("openrouter:key")
+      expect(JSON.stringify(result)).not.toContain(GOOD_KEY)
     })
 
-    it("needs a person when OpenRouter does not accept the key, and never prints it", async () => {
-      world.secret = { value: "sk-or-revoked", readable: true }
-      const result = await check("decision.key")
-      expect(result.status).toBe("needs_person")
-      expect(JSON.stringify(result)).not.toContain("sk-or-revoked")
-    })
+    // CTX-2079: the app gives the whole secret to the provider as the key.
+    it.each([
+      ["a JSON object", '{"apiKey":"sk-secret","other":"sk-other"}'],
+      ["a line break", "sk-secret\r\nX-Evil: 1"],
+    ])(
+      "needs a person for a secret with %s, and never prints it",
+      async (_name, value) => {
+        world.secret = { value, readable: true }
+        const result = await check("decision.key")
+        expect(result.status).toBe("needs_person")
+        expect(JSON.stringify(result)).not.toContain("sk-secret")
+      },
+    )
 
-    it("needs a person for a key with a line break, makes no call and never prints it", async () => {
-      world.secret = { value: "sk-or-secret\r\nX-Evil: 1", readable: true }
-      const result = await check("decision.key")
-      expect(result.status).toBe("needs_person")
-      expect(JSON.stringify(result)).not.toContain("sk-or-secret")
-      expect(world.calls).not.toContain("openrouter:key")
-    })
-
-    it("needs a person when the key has no credit left", async () => {
-      world.openRouterKeys[GOOD_KEY] = 0
-      expect((await check("decision.key")).status).toBe("needs_person")
-    })
-
-    // CTX-2079: the key of one endpoint never goes to another.
-    it("needs a person when the secret of the config is the secret of another endpoint", async () => {
+    it("names the secret of the provider and the endpoint of the config", async () => {
       writeApp(appDir, {
         decisionModel: {
-          // The user changed the provider after init.
           provider: "openai",
-          apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openrouter",
-          apiKeyEndpoint: "openrouter default",
+          baseUrl: "https://models.example.com/v1",
         },
       })
-      world.secret = { value: GOOD_KEY, readable: true }
+      world.secret = undefined
       const result = await check("decision.key", { dir: appDir })
       expect(result.status).toBe("needs_person")
-      expect(result.detail).toContain("another decision provider or endpoint")
-      expect(world.calls).not.toContain("openrouter:key")
-    })
-
-    it("sends no key of a gateway to OpenRouter", async () => {
-      writeApp(appDir, {
-        decisionModel: {
-          provider: "openrouter",
-          baseUrl: "https://gateway.example.com/v1",
-          apiKeySecret:
-            "arn:aws:secretsmanager:us-east-1:111122223333:secret:gateway-key",
-          apiKeyEndpoint: "openrouter https://gateway.example.com/v1",
-        },
-      })
-      world.secret = { value: GOOD_KEY, readable: true }
-      const result = await check("decision.key", { dir: appDir })
-      expect(result.status).toBe("pass")
-      expect(world.calls).not.toContain("openrouter:key")
-    })
-
-    it("sends no key of an OpenRouter origin on another port, or of a named secret, to OpenRouter", async () => {
-      for (const decisionModel of [
-        {
-          provider: "openrouter",
-          baseUrl: "https://openrouter.ai:8443/api/v1",
-          apiKeySecret:
-            "ctxpipe/Ctxpipe/decision-model-api-key/openrouter-00000000",
-          apiKeyEndpoint: "openrouter https://openrouter.ai:8443/api/v1",
-        },
-        {
-          provider: "openrouter",
-          apiKeySecret: "team/other-key",
-          apiKeyEndpoint: "openrouter default",
-        },
-      ]) {
-        writeApp(appDir, { decisionModel })
-        world.secret = { value: GOOD_KEY, readable: true }
-        const result = await check("decision.key", { dir: appDir })
-        expect(result.status).toBe("pass")
-        expect(world.calls).not.toContain("openrouter:key")
-      }
+      expect(result.fix?.say).toMatch(
+        /ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{8}/,
+      )
     })
 
     it("does not let deploy copy the key into a secret that the config names", async () => {
@@ -1067,7 +1024,6 @@ describe("ctxpipe aws doctor", () => {
         decisionModel: {
           provider: "gemini",
           apiKeySecret: "team/other-key",
-          apiKeyEndpoint: "gemini default",
         },
       })
       world.secret = undefined
@@ -1075,22 +1031,7 @@ describe("ctxpipe aws doctor", () => {
       const result = await check("decision.key", { dir: appDir })
       expect(result.status).toBe("needs_person")
       expect(result.fix?.byDeploy).toBeUndefined()
-    })
-
-    // CTX-2079: a key of another provider never goes to OpenRouter.
-    it("passes a key of another provider with no call to OpenRouter", async () => {
-      writeApp(appDir, {
-        decisionModel: {
-          provider: "gemini",
-          apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
-          apiKeyEndpoint: "gemini default",
-        },
-      })
-      world.secret = { value: GOOD_KEY, readable: true }
-      const result = await check("decision.key", { dir: appDir })
-      expect(result.status).toBe("pass")
-      expect(result.detail).toContain("Not tested")
-      expect(world.calls).not.toContain("openrouter:key")
+      expect(result.fix?.say).toContain("team/other-key")
     })
   })
 })

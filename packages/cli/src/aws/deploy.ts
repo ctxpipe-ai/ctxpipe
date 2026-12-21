@@ -221,15 +221,15 @@ async function makeDecisionKeySecret(
   const id = "deploy.decisionKey"
   const decision = context.settings.app?.config.decisionModel
   if (!decision) return { id, status: "skip", detail: "No app folder." }
-  const name = decision.apiKeySecret
   // Deploy makes only the default secret of the endpoint: a key never goes
   // to a secret that the config names.
-  if (name !== decisionKeySecretName(context.settings.stackName, decision))
+  if (decision.apiKeySecret)
     return {
       id,
       status: "skip",
-      detail: `The secret ${name} is not the default secret: put the key in it.`,
+      detail: `The secret ${decision.apiKeySecret} is not the default secret: put the key in it.`,
     }
+  const name = decisionKeySecretName(context.settings.stackName, decision)
   const key = process.env[decisionKeyEnv]?.trim() ?? ""
   const provider = decision.provider
   try {

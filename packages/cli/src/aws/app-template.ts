@@ -6,6 +6,7 @@ import { appConfigFile, decisionKeyEnv } from "./app-config.js"
 
 export const appTs = `#!/usr/bin/env node
 // Made by \`ctxpipe aws init\`. Edit ${appConfigFile}, not this file.
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
 import { CtxPipe } from "@ctxpipe/aws-cdk"
@@ -37,16 +38,18 @@ const subnets = (kind, list) => ({
   ),
 })
 
-// The key of one endpoint never goes to another: run \`ctxpipe aws init\`
-// again after a change of the provider or the base URL.
+// The secret of the decision-model key: the one of --decision-key-secret,
+// else the default secret of the provider and the endpoint (the same name as
+// decisionKeySecretName() of the ctxpipe CLI). A change of the provider or
+// the base URL thus needs a new secret: the key of one endpoint never goes
+// to another.
 const decision = config.decisionModel
-if (
-  decision.apiKeyEndpoint !==
-  \`\${decision.provider} \${decision.baseUrl ?? "default"}\`
-)
-  throw new Error(
-    "The decision provider or base URL of ${appConfigFile} changed after init, so its key secret is of another endpoint. Run ctxpipe aws init again with the decision flags.",
-  )
+const endpointHash = decision.baseUrl
+  ? \`-\${createHash("sha256").update(decision.baseUrl).digest("hex").slice(0, 8)}\`
+  : ""
+const decisionKeySecret =
+  decision.apiKeySecret ??
+  \`ctxpipe/\${config.stackName}/decision-model-api-key/\${decision.provider}\${endpointHash}\`
 
 new CtxPipe(stack, "CtxPipe", {
   size: config.size,
@@ -91,13 +94,13 @@ new CtxPipe(stack, "CtxPipe", {
   // The default Bedrock models are models that a new AWS account can call.
   modelProvider: { kind: "bedrock" },
   // The decision model of the knowledge plane, as chosen at init. The key is
-  // in the Secrets Manager secret of apiKeySecret; \`ctxpipe aws deploy\`
-  // makes it from ${decisionKeyEnv} when it is not there.
+  // in decisionKeySecret; \`ctxpipe aws deploy\` makes the default secret
+  // from ${decisionKeyEnv} when it is not there.
   decisionModel: {
     provider: config.decisionModel.provider,
     model: config.decisionModel.model,
     baseUrl: config.decisionModel.baseUrl,
-    apiKey: cdk.SecretValue.secretsManager(config.decisionModel.apiKeySecret),
+    apiKey: cdk.SecretValue.secretsManager(decisionKeySecret),
   },
 })
 `

@@ -24,8 +24,6 @@ const config = {
     provider: "openai",
     model: "gpt-6-luna",
     baseUrl: "https://models.example.com/v1",
-    apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openai-0f0f0f0f",
-    apiKeyEndpoint: "openai https://models.example.com/v1",
   },
 }
 
@@ -172,7 +170,7 @@ describe("decisionModel", () => {
       { baseUrl: "https://models.example.com/v1?key=x" },
       /baseUrl/,
     ],
-    ["no key secret", { apiKeySecret: undefined }, /apiKeySecret/],
+    ["an empty key secret", { apiKeySecret: "" }, /apiKeySecret/],
   ])("throws for %s", (_name, change, message) => {
     const dir = appDir(
       JSON.stringify({

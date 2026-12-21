@@ -168,8 +168,6 @@ describe("ctxpipe aws init", () => {
       size: "small",
       decisionModel: {
         provider: "gemini",
-        apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
-        apiKeyEndpoint: "gemini default",
       },
       hostedZoneId: "ZCHILD",
       hostedZoneName: "ctxpipe.example.com",
@@ -186,7 +184,7 @@ describe("ctxpipe aws init", () => {
       constructs: "^10.6.0",
     })
     expect(readFileSync(join(dir, "bin", "app.ts"), "utf8")).toContain(
-      "cdk.SecretValue.secretsManager(config.decisionModel.apiKeySecret)",
+      "cdk.SecretValue.secretsManager(decisionKeySecret)",
     )
     expect(JSON.parse(readFileSync(join(dir, "cdk.json"), "utf8"))).toEqual({
       app: "npx tsx bin/app.ts",
@@ -373,8 +371,6 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       size: "small",
       decisionModel: {
         provider: "gemini",
-        apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
-        apiKeyEndpoint: "gemini default",
       },
     })
     expect(calls()).toEqual([
@@ -638,10 +634,6 @@ describe("ctxpipe aws init, the decision model", () => {
       provider: "openai",
       model: "gpt-6-luna",
       baseUrl: "https://models.example.com/v1",
-      apiKeySecret: expect.stringMatching(
-        /^ctxpipe\/Ctxpipe\/decision-model-api-key\/openai-[0-9a-f]{8}$/,
-      ),
-      apiKeyEndpoint: "openai https://models.example.com/v1",
     })
   })
 

@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
+import { decisionKeySecretName } from "../../src/aws/app-config.js"
 import { appTs } from "../../src/aws/app-template.js"
 
 /*
@@ -43,6 +44,7 @@ exports.CtxPipe = class CtxPipe {
       allowedCidrs: loadBalancer?.allowedCidrs,
       size: props.size,
       decisionModel: [props.decisionModel.provider, props.decisionModel.model, props.decisionModel.baseUrl],
+      decisionKey: require("aws-cdk-lib").Stack.of(scope).resolve(props.decisionModel.apiKey),
       modelProvider: props.modelProvider.kind,
     }))
   }
@@ -57,19 +59,10 @@ const base = {
   size: "small",
   decisionModel: {
     provider: "gemini",
-    apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
-    apiKeyEndpoint: "gemini default",
   },
 }
 
 function synthProps(config: Record<string, unknown>) {
-  const run = runApp(config)
-  expect(run.stderr).toBe("")
-  expect(run.status).toBe(0)
-  return JSON.parse(readFileSync(run.out, "utf8"))
-}
-
-function runApp(config: Record<string, unknown>) {
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-aws-app-"))
   mkdirSync(join(dir, "bin"))
   mkdirSync(join(dir, "node_modules/@ctxpipe/aws-cdk"), { recursive: true })
@@ -104,7 +97,9 @@ function runApp(config: Record<string, unknown>) {
       CDK_DEFAULT_ACCOUNT: "111122223333",
     },
   })
-  return { ...run, out }
+  expect(run.stderr).toBe("")
+  expect(run.status).toBe(0)
+  return JSON.parse(readFileSync(out, "utf8"))
 }
 
 describe("bin/app.ts of ctxpipe aws init", () => {
@@ -120,20 +115,10 @@ describe("bin/app.ts of ctxpipe aws init", () => {
       hostedZone: ["Z0FAKEZONE", "example.com"],
       size: "small",
       decisionModel: ["gemini", null, null],
+      decisionKey:
+        "{{resolve:secretsmanager:ctxpipe/Ctxpipe/decision-model-api-key/gemini:SecretString:::}}",
       modelProvider: "bedrock",
     })
-  })
-
-  // CTX-2079: the key of one endpoint never goes to another.
-  it("refuses a decision provider that changed after init", () => {
-    const run = runApp({
-      ...base,
-      hostedZoneId: "Z0FAKEZONE",
-      hostedZoneName: "example.com",
-      decisionModel: { ...base.decisionModel, provider: "openai" },
-    })
-    expect(run.status).not.toBe(0)
-    expect(run.stderr).toContain("Run ctxpipe aws init again")
   })
 
   // CTX-2079: the app writes the decision model that the user chose, not a
@@ -147,8 +132,6 @@ describe("bin/app.ts of ctxpipe aws init", () => {
         provider: "openai",
         model: "gpt-6-luna",
         baseUrl: "https://models.example.com/v1",
-        apiKeySecret: "ctxpipe/Ctxpipe/decision-model-api-key/openai-0f0f0f0f",
-        apiKeyEndpoint: "openai https://models.example.com/v1",
       },
     })
     expect(props.decisionModel).toEqual([
@@ -156,6 +139,14 @@ describe("bin/app.ts of ctxpipe aws init", () => {
       "gpt-6-luna",
       "https://models.example.com/v1",
     ])
+    // CTX-2079: the key of one endpoint never goes to another. The secret
+    // follows the provider and the endpoint of the config at each synth.
+    expect(props.decisionKey).toContain(
+      `secretsmanager:${decisionKeySecretName("Ctxpipe", {
+        provider: "openai",
+        baseUrl: "https://models.example.com/v1",
+      })}:`,
+    )
   })
 
   it("gives the VPC, its subnets with their CIDRs, the certificate and the CIDRs of a bring-your-own config, with no zone", () => {
@@ -205,6 +196,8 @@ describe("bin/app.ts of ctxpipe aws init", () => {
       allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"],
       size: "small",
       decisionModel: ["gemini", null, null],
+      decisionKey:
+        "{{resolve:secretsmanager:ctxpipe/Ctxpipe/decision-model-api-key/gemini:SecretString:::}}",
       modelProvider: "bedrock",
     })
   })

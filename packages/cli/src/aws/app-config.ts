@@ -28,25 +28,19 @@ export interface AppDecisionModel {
   /** The base URL, for example of an OpenAI-compatible server. */
   baseUrl?: string
   /**
-   * The key source: the name or ARN of the Secrets Manager secret that holds
-   * the key. Init writes `--decision-key-secret`, else
-   * `decisionKeySecretName` of the provider and the endpoint.
+   * The key source that the user chose (`--decision-key-secret`): the name
+   * or ARN of a Secrets Manager secret. Absent for the default secret of the
+   * provider and the endpoint (`decisionKeySecretName`).
    */
-  apiKeySecret: string
-  /**
-   * The endpoint that the user chose `apiKeySecret` for
-   * (`decisionEndpoint`). Doctor and `bin/app.ts` refuse a config whose
-   * provider or base URL changed after init, so that the key of one
-   * endpoint never goes to another.
-   */
-  apiKeyEndpoint: string
+  apiKeySecret?: string
 }
 
-/** The endpoint of a decision model, as `apiKeyEndpoint` holds it. Keep it the same as in `bin/app.ts`. */
-export function decisionEndpoint(
-  model: Pick<AppDecisionModel, "provider" | "baseUrl">,
+/** The secret of the decision-model key of an app: the one that the user chose, else the default one. */
+export function decisionKeySecret(
+  stackName: string,
+  model: AppDecisionModel,
 ): string {
-  return `${model.provider} ${model.baseUrl ?? "default"}`
+  return model.apiKeySecret ?? decisionKeySecretName(stackName, model)
 }
 
 /** The environment variable that `ctxpipe aws deploy` copies into the secret of the decision-model key. */
@@ -107,6 +101,7 @@ export interface AppNetwork {
  * The default Secrets Manager secret of the decision-model key. Its name
  * holds the provider and a hash of the base URL, so that a change of either
  * needs a new key: the key of one endpoint never goes to another.
+ * `bin/app.ts` makes the same name at synth (app-template.ts).
  */
 export function decisionKeySecretName(
   stackName: string,
@@ -120,7 +115,7 @@ export function decisionKeySecretName(
 
 /** The secret of the decision-model key in a text for a person, before init names it. */
 export const decisionKeySecretPlaceholder =
-  "that decisionModel.apiKeySecret of ctxpipe.aws.json names"
+  "ctxpipe/<stack name>/decision-model-api-key/<provider> (or the secret of --decision-key-secret)"
 
 /** The name or the ARN of a Secrets Manager secret. */
 export const secretIdPattern =
@@ -258,21 +253,18 @@ function parseDecisionModel(raw: unknown, source: string): AppDecisionModel {
       `${source}: "decisionModel.baseUrl" must be an HTTPS URL with no user, password or query`,
     )
   const apiKeySecret = value.apiKeySecret
-  if (typeof apiKeySecret !== "string" || !secretIdPattern.test(apiKeySecret))
+  if (
+    apiKeySecret !== undefined &&
+    (typeof apiKeySecret !== "string" || !secretIdPattern.test(apiKeySecret))
+  )
     throw new Error(
-      `${source}: "decisionModel.apiKeySecret" must be the name or ARN of a Secrets Manager secret. Run ctxpipe aws init again to write it.`,
-    )
-  const apiKeyEndpoint = value.apiKeyEndpoint
-  if (typeof apiKeyEndpoint !== "string" || !apiKeyEndpoint.trim())
-    throw new Error(
-      `${source}: "decisionModel.apiKeyEndpoint" must name the endpoint of the key. Run ctxpipe aws init again to write it.`,
+      `${source}: "decisionModel.apiKeySecret" must be the name or ARN of a Secrets Manager secret`,
     )
   return {
     provider: provider as DecisionProvider,
     ...(model ? { model } : {}),
     ...(baseUrl ? { baseUrl } : {}),
-    apiKeySecret,
-    apiKeyEndpoint,
+    ...(apiKeySecret ? { apiKeySecret } : {}),
   }
 }
 

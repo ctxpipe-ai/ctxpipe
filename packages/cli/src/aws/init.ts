@@ -16,8 +16,6 @@ import {
   certificateArnPattern,
   secretIdPattern,
   type DecisionProvider,
-  decisionEndpoint,
-  decisionKeySecretName,
   decisionProviders,
   isPlainHttpsUrl,
   isIpv4Cidr,
@@ -260,16 +258,7 @@ export async function initApp(
       provider: decisionProvider as DecisionProvider,
       ...(decisionModel ? { model: decisionModel } : {}),
       ...(decisionBaseUrl ? { baseUrl: decisionBaseUrl } : {}),
-      apiKeySecret:
-        decisionKeySecret ||
-        decisionKeySecretName(stackName, {
-          provider: decisionProvider as DecisionProvider,
-          baseUrl: decisionBaseUrl,
-        }),
-      apiKeyEndpoint: decisionEndpoint({
-        provider: decisionProvider as DecisionProvider,
-        baseUrl: decisionBaseUrl,
-      }),
+      ...(decisionKeySecret ? { apiKeySecret: decisionKeySecret } : {}),
     },
   }
   mkdirSync(join(dir, "bin"), { recursive: true })
