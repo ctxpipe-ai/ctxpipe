@@ -103,7 +103,8 @@ function runKeys(runId: string) {
  * The presigned URLs of a run, from `s3Client()` (no checksum in a PUT URL:
  * the checksum would be the one of an empty body). Each URL is for one
  * object of the run, and each URL in the config object ends at the run
- * deadline. The PUTs of the start marker and of the Zoekt shards sign
+ * deadline: each signature counts its lifetime when it is made, and no URL
+ * is signed after the deadline. The PUTs of the start marker and of the Zoekt shards sign
  * `If-None-Match: *`, so S3 refuses each without that header, and the second
  * PUT gives 412. The GET URL
  * of the config object ends after 5 minutes (a cold start takes about
@@ -119,18 +120,21 @@ export async function presignRunUrls(input: {
   configGetUrl: string
 }> {
   const keys = runKeys(input.runId)
-  const expiresIn = Math.max(
-    1,
-    Math.ceil((input.deadline.getTime() - Date.now()) / 1000),
-  )
   const Bucket = input.bucket
   const sign = async (
     command: GetObjectCommand | PutObjectCommand,
-    seconds = expiresIn,
     signableHeaders?: Set<string>,
+    maxSeconds = Number.POSITIVE_INFINITY,
   ) => {
+    // S3 counts the lifetime in whole seconds: it ends less than 1 s after
+    // the deadline at most.
+    const left = input.deadline.getTime() - Date.now()
+    if (left <= 0)
+      throw new IndexRunFailedError(
+        "The deadline of the index run passed: the broker signs no URL",
+      )
     const url = await getSignedUrl(input.s3, command, {
-      expiresIn: seconds,
+      expiresIn: Math.min(maxSeconds, Math.ceil(left / 1000)),
       signableHeaders,
     })
     if (/[?&]x-amz-(?:checksum-[a-z0-9]+|sdk-checksum-algorithm)=/i.test(url))
@@ -151,7 +155,6 @@ export async function presignRunUrls(input: {
             Key: keys.startMarker,
             IfNoneMatch: "*",
           }),
-          expiresIn,
           new Set(["if-none-match"]),
         ),
       },
@@ -163,7 +166,6 @@ export async function presignRunUrls(input: {
               Key: keys.zoekt,
               IfNoneMatch: "*",
             }),
-            expiresIn,
             new Set(["if-none-match"]),
           ),
         },
@@ -181,7 +183,8 @@ export async function presignRunUrls(input: {
     },
     configGetUrl: await sign(
       new GetObjectCommand({ Bucket, Key: keys.config }),
-      Math.min(300, expiresIn),
+      undefined,
+      300,
     ),
   }
 }
@@ -327,6 +330,9 @@ async function run(
         ContentType: "application/json",
       }),
     )
+    // The signatures and the config PUT take time too.
+    if (Date.now() >= deadline.getTime())
+      return { status: "no_capacity", runId }
     taskArn = await startTask(target, runId, urls.configGetUrl)
     log.info({ step: "codesearch.index.sandbox.started", runId, attempt })
 

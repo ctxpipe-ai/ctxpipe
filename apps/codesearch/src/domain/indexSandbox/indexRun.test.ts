@@ -991,6 +991,32 @@ describe("presignRunUrls", () => {
       ).toContain("if-none-match")
   })
 
+  it("ends each URL at the deadline, and signs no URL after it", async () => {
+    const urls = await presignRunUrls({
+      s3: awsClient(),
+      bucket: "ctxpipe-index-runs",
+      runId,
+      deadline: new Date(Date.now() + 120_000),
+    })
+    for (const url of [
+      urls.config.tarball.getUrl,
+      urls.config.startMarker.putUrl,
+      urls.config.outputs.report.putUrl,
+      urls.configGetUrl,
+    ])
+      expect(
+        Number(new URL(url).searchParams.get("X-Amz-Expires")),
+      ).toBeLessThanOrEqual(120)
+    await expect(
+      presignRunUrls({
+        s3: awsClient(),
+        bucket: "ctxpipe-index-runs",
+        runId,
+        deadline: new Date(Date.now() - 1_000),
+      }),
+    ).rejects.toThrow(IndexRunFailedError)
+  })
+
   it("refuses a client that signs a checksum into a PUT URL", async () => {
     // The checksum of an empty body: S3 would refuse each output upload.
     const client = new S3Client({ region: "us-west-2", credentials })
