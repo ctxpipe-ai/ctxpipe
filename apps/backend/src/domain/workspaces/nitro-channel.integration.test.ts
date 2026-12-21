@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process"
-import { createHmac, randomBytes } from "node:crypto"
+import { createHash, createHmac, randomBytes } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import {
   createServer,
@@ -245,6 +245,48 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
       `nitro channel round trips (ms): ${JSON.stringify(timings)}\n`,
     )
   })
+
+  it("streams more than 64 MiB of stdout and stderr from another process, all of it and in order", async () => {
+    const { sessionId } = await session()
+    // 9,000,000 numbered lines (about 71 MiB) on stdout, 1,000,000 on
+    // stderr: each stream must arrive whole and in order.
+    const job = await driver
+      .handle(sessionId)
+      .process.spawn(
+        "awk 'BEGIN { for (n = 1; n <= 9000000; n++) print n; for (n = 1; n <= 1000000; n++) print n > \"/dev/stderr\" }'",
+        { cwd: workdir },
+      )
+    const digest = async (stream: AsyncIterable<string>) => {
+      const hash = createHash("sha256")
+      let bytes = 0
+      for await (const chunk of stream) {
+        hash.update(chunk)
+        bytes += Buffer.byteLength(chunk)
+      }
+      return { bytes, sha256: hash.digest("hex") }
+    }
+    const expected = (count: number) => {
+      const hash = createHash("sha256")
+      let bytes = 0
+      for (let start = 1; start <= count; start += 10_000) {
+        let lines = ""
+        for (let n = start; n < start + 10_000 && n <= count; n += 1)
+          lines += `${n}\n`
+        hash.update(lines)
+        bytes += lines.length
+      }
+      return { bytes, sha256: hash.digest("hex") }
+    }
+    const [stdout, stderr, code] = await Promise.all([
+      digest(job.stdout),
+      digest(job.stderr),
+      job.wait(),
+    ])
+    expect(code).toBe(0)
+    expect(stdout.bytes).toBeGreaterThan(64 * 1024 * 1024)
+    expect(stdout).toEqual(expected(9_000_000))
+    expect(stderr).toEqual(expected(1_000_000))
+  }, 120_000)
 
   it("keeps the channel across held polls that end with no command", async () => {
     const { sessionId } = await session()
@@ -618,7 +660,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     return seq
   }
 
-  it("stops a command above the output limit when the sandbox ignores the kill", async () => {
+  it("stops a command whose caller does not read 64 MiB of its output, when the sandbox ignores the kill", async () => {
     const { sessionId, post } = await bareSession()
     const spawned = holder.handle(sessionId).process.spawn("yes", {
       cwd: workdir,
@@ -632,11 +674,8 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
       events: [{ id, type: "started", pid: 7 }],
     })
     const job = await spawned
-    // A reader takes all the output; the sandbox sends 72 MiB and no exit
-    // event: the limit is on all the output of the command.
-    void (async () => {
-      for await (const _chunk of job.stdout);
-    })()
+    // No reader takes the output; the sandbox sends 72 MiB and no exit
+    // event: the limit is on the output that the caller did not read.
     const waited = job.wait().then(
       () => "exited",
       (error: unknown) => String(error),
@@ -649,7 +688,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     ).toEqual([["signal", id]])
   }, 60_000)
 
-  it("stops a command when the open commands of its session pass 128 MiB of output, each below 64 MiB", async () => {
+  it("stops a command when the open commands of its session hold 128 MiB of unread output, each below 64 MiB", async () => {
     const { sessionId, post } = await bareSession()
     const handle = holder.handle(sessionId)
     const spawned = [1, 2, 3].map(() =>
@@ -665,15 +704,13 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
       seq: seq++,
       events: ids.map((id, n) => ({ id, type: "started", pid: n + 7 })),
     })
-    const results = (await Promise.all(spawned)).map((job) => {
-      void (async () => {
-        for await (const _chunk of job.stdout);
-      })()
-      return job.wait().then(
+    // No reader takes the output of the commands.
+    const results = (await Promise.all(spawned)).map((job) =>
+      job.wait().then(
         () => "exited",
         (error: unknown) => String(error),
-      )
-    })
+      ),
+    )
     for (const id of ids)
       seq = await flood(post, { id, type: "stdout", mib: 45, seq, ack: 3 })
     expect(await results[2]).toContain("128 MiB for a session")
@@ -862,14 +899,16 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(total).toBeLessThanOrEqual(128 * 1024 * 1024)
   }, 120_000)
 
-  it("kills a command above the output limit, ends an aborted command at once, and passes no redirect of a sandbox port", async () => {
+  it("kills a command whose caller does not read 64 MiB of output, ends an aborted command at once, and passes no redirect of a sandbox port", async () => {
     const { sessionId } = await session()
     const handle = driver.handle(sessionId)
-    await expect(
-      handle.process.exec("head -c 70000000 /dev/zero | tr '\\0' x", {
-        cwd: workdir,
-      }),
-    ).rejects.toThrow("more output than the backend keeps")
+    const unread = await handle.process.spawn(
+      "head -c 70000000 /dev/zero | tr '\\0' x",
+      { cwd: workdir },
+    )
+    await expect(unread.wait()).rejects.toThrow(
+      "more output than the backend keeps unread",
+    )
     const abort = new AbortController()
     const job = await handle.process.spawn("sleep 30", {
       cwd: workdir,

@@ -45,11 +45,12 @@ const NITRO_CAPS: SandboxCapabilities = {
 
 const WORKDIR = "/workspace"
 /**
- * The most output of one command that the backend takes (all its stdout and
- * stderr), and of one answer of a sandbox port. All the open commands and
- * answers of a session have twice this together. The sandbox decides how
- * much it writes, so the backend stops a command above a limit, with no
- * help from the sandbox.
+ * The most output of one command that the backend holds and the caller did
+ * not read yet (its stdout and stderr), and the most output of one answer of
+ * a sandbox port. All the open commands and answers of a session hold twice
+ * this together. A command streams its output: a caller that reads it gets
+ * all of it, with no limit. The sandbox decides how much it writes, so the
+ * backend stops a command above a limit, with no help from the sandbox.
  */
 const OUTPUT_MAX_BYTES = 64 * 1024 * 1024
 
@@ -70,9 +71,12 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
-/** An async iterable that a producer pushes text into. */
-function textChannel() {
-  const queued: string[] = []
+/**
+ * An async iterable that a producer pushes text into. It gives the byte
+ * count of each text that the reader takes to `onRead`.
+ */
+function textChannel(onRead: (bytes: number) => void) {
+  const queued: { text: string; bytes: number }[] = []
   let ended = false
   let wake: (() => void) | undefined
   const notify = () => {
@@ -80,12 +84,13 @@ function textChannel() {
     wake = undefined
   }
   return {
-    push(text: string) {
+    push(text: string, bytes: number) {
       // Small chunks join the last one: many tiny events make few entries.
-      const last = queued.length - 1
-      if (last >= 0 && (queued[last]?.length ?? 0) < 64 * 1024)
-        queued[last] += text
-      else queued.push(text)
+      const last = queued.at(-1)
+      if (last && last.bytes < 64 * 1024) {
+        last.text += text
+        last.bytes += bytes
+      } else queued.push({ text, bytes })
       notify()
     },
     end() {
@@ -95,8 +100,10 @@ function textChannel() {
     async *[Symbol.asyncIterator]() {
       for (;;) {
         const next = queued.shift()
-        if (next !== undefined) yield next
-        else if (ended) return
+        if (next !== undefined) {
+          onRead(next.bytes)
+          yield next.text
+        } else if (ended) return
         else await new Promise<void>((resolve) => (wake = resolve))
       }
     },
@@ -121,8 +128,16 @@ export function nitroSessionHandle(input: {
     options: ProcessOptions & { stdin?: Uint8Array } = {},
   ): Promise<SpawnHandle> => {
     const id = newCommandId()
-    const stdout = textChannel()
-    const stderr = textChannel()
+    let settled = false
+    /** The output bytes that the backend holds and the caller did not read. */
+    let unread = 0
+    const read = (bytes: number) => {
+      if (settled) return
+      unread -= bytes
+      holdOutput(sessionId, -bytes)
+    }
+    const stdout = textChannel(read)
+    const stderr = textChannel(read)
     const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
     let resolvePid: (pid: number) => void = () => undefined
     let rejectPid: (error: unknown) => void = () => undefined
@@ -130,8 +145,6 @@ export function nitroSessionHandle(input: {
       resolvePid = resolve
       rejectPid = reject
     })
-    let settled = false
-    let received = 0
     // The command ends here at once for an abort of the caller, and at the
     // output limit. The channel then forgets the command and kills it.
     const local = new AbortController()
@@ -172,23 +185,20 @@ export function nitroSessionHandle(input: {
             if (stopped.aborted) return
             if (event.type === "started") resolvePid(event.pid)
             else if (event.type === "stdout" || event.type === "stderr") {
-              const data = Buffer.from(event.data, "base64")
-              received += data.length
-              if (
-                !holdOutput(sessionId, data.length) ||
-                received > OUTPUT_MAX_BYTES
+              const text = decoders[event.type].decode(
+                Buffer.from(event.data, "base64"),
+                { stream: true },
               )
+              const bytes = Buffer.byteLength(text)
+              unread += bytes
+              if (!holdOutput(sessionId, bytes) || unread > OUTPUT_MAX_BYTES)
                 local.abort(
                   new Error(
-                    "The sandbox command wrote more output than the backend keeps (64 MiB for a command, 128 MiB for a session), so it was stopped",
+                    "The sandbox command wrote more output than the backend keeps unread (64 MiB for a command, 128 MiB for a session), so it was stopped",
                   ),
                 )
-              else {
-                const text = decoders[event.type].decode(data, {
-                  stream: true,
-                })
-                if (text) (event.type === "stdout" ? stdout : stderr).push(text)
-              }
+              else if (text)
+                (event.type === "stdout" ? stdout : stderr).push(text, bytes)
             } else if (event.type === "exit") code = event.code
             else if (event.type === "error") failure = event.message
           },
@@ -204,7 +214,7 @@ export function nitroSessionHandle(input: {
         rejectPid(stopped.aborted ? stopped.reason : error)
         throw stopped.aborted ? stopped.reason : error
       } finally {
-        holdOutput(sessionId, -received)
+        holdOutput(sessionId, -unread)
         settled = true
         stdout.end()
         stderr.end()
@@ -230,7 +240,7 @@ export function nitroSessionHandle(input: {
     command: string,
     options: ProcessOptions & { stdin?: Uint8Array } = {},
   ): Promise<ExecResult> => {
-    // `spawn` limits the output, so the text here has the same limit.
+    // The caller asked for all the output as text, so it reads all of it.
     const job = await spawn(command, options)
     const collect = async (stream: AsyncIterable<string>) => {
       let text = ""
