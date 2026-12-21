@@ -157,8 +157,21 @@ export async function claimPoolTask(input: {
   })
 }
 
-/** The lease of the broker that cleans up a `failing` row. */
-const cleanupLease = sql`now() + interval '2 minutes'`
+/**
+ * The lease of the broker that cleans up a `failing` row. Its end is also
+ * its token: each cleanup statement names it, so a broker whose lease ended
+ * changes nothing. The end is cut to milliseconds, as a JavaScript date.
+ */
+const cleanupLease = sql`date_trunc('milliseconds', now() + interval '2 minutes')`
+
+/** The `failing` row while the caller holds the lease that ends at `lease`. */
+function underLease(id: string, lease: Date) {
+  return and(
+    eq(agentSandboxPoolTasks.id, id),
+    eq(agentSandboxPoolTasks.state, "failing"),
+    eq(agentSandboxPoolTasks.cleanupUntil, lease),
+  )
+}
 
 /**
  * Records the end of a handoff that succeeded. Gives false when the row is
@@ -221,9 +234,10 @@ export async function takePoolTaskCleanup(
   return taken ?? null
 }
 
-/** Records a cleanup step of a `failing` row that succeeded. */
+/** Records a cleanup step that succeeded, under the lease of the caller. */
 export async function recordPoolTaskCleaned(
   id: string,
+  lease: Date,
   step: PoolTask["cleaned"][number],
 ): Promise<void> {
   await getSystemDb()
@@ -231,25 +245,26 @@ export async function recordPoolTaskCleaned(
     .set({
       cleaned: sql`array_append(${agentSandboxPoolTasks.cleaned}, ${step})`,
     })
-    .where(
-      and(
-        eq(agentSandboxPoolTasks.id, id),
-        eq(agentSandboxPoolTasks.state, "failing"),
-      ),
-    )
+    .where(underLease(id, lease))
 }
 
-/** Ends the cleanup lease of a `failing` row, so the next sweep tries again. */
-export async function releasePoolTaskCleanup(id: string): Promise<void> {
+/** Ends the lease of the caller, so the next sweep tries again. */
+export async function releasePoolTaskCleanup(
+  id: string,
+  lease: Date,
+): Promise<void> {
   await getSystemDb()
     .update(agentSandboxPoolTasks)
     .set({ cleanupUntil: sql`now()` })
-    .where(
-      and(
-        eq(agentSandboxPoolTasks.id, id),
-        eq(agentSandboxPoolTasks.state, "failing"),
-      ),
-    )
+    .where(underLease(id, lease))
+}
+
+/** Deletes a cleaned-up row, under the lease of the caller. */
+export async function deleteCleanedPoolTask(
+  id: string,
+  lease: Date,
+): Promise<void> {
+  await getSystemDb().delete(agentSandboxPoolTasks).where(underLease(id, lease))
 }
 
 export async function claimedPoolTask(
