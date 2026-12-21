@@ -10,7 +10,7 @@ import {
   operationChanges,
   readJsonObject,
 } from "../fs-operations.js"
-import { isObject, type JsonObject } from "../mcp/json.js"
+import { isObject, type JsonObject, parseJsonObject } from "../mcp/json.js"
 import type {
   Operation,
   OperationContext,
@@ -934,7 +934,7 @@ function olderPointerStep(
           path,
           description: `remove the older memory pointer at ${relativePath(path, root)}`,
           noLinkIn: root,
-          onlyIf: () => plan()?.trim() === "",
+          onlyIfText: (text) => strip(text)?.trim() === "",
         },
       ]
     : [
@@ -1087,11 +1087,14 @@ export function buildMemoryHookOperations({
           path: retired,
           description: `remove the retired Cline ${name} hook at ${relativePath(retired, ctx.cwd)}`,
           // At apply time, the file can be another file, or under a link.
-          ...(s === "repo" ? { noLinkIn: ctx.cwd } : {}),
-          onlyIf: () => {
-            const now = hookText(retired)
-            return now !== undefined && isOurClineHook(now)
-          },
+          ...(s === "repo"
+            ? { noLinkIn: ctx.cwd, onlyIfText: isOurClineHook }
+            : {
+                onlyIf: () => {
+                  const now = hookText(retired)
+                  return now !== undefined && isOurClineHook(now)
+                },
+              }),
         })
       }
       ops.push(
@@ -1267,7 +1270,7 @@ export function buildMemoryHookOperations({
               path: config,
               description: `remove the older OpenCode config of init at ${relativePath(config, ctx.cwd)}`,
               noLinkIn: ctx.cwd,
-              onlyIf: () => onlySchema(readJsonObject(config)),
+              onlyIfText: (text) => onlySchema(parseJsonObject(text)),
             })
         }
         ops.push(

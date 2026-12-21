@@ -172,8 +172,23 @@ function inFolderOf<T>(
   // The held folder can be moved out of the repository by another process.
   // Each step checks its place again right before and after it changes a
   // file, and stops when the folder moved.
+  // The folder at the expected path must be the held folder itself, by its
+  // device and inode, with no link on the way.
   const inPlace = () => {
-    if (realpathSync(".") !== expected)
+    const held = statSync(".")
+    let there: ReturnType<typeof lstatSync> | undefined
+    try {
+      there = lstatSync(expected)
+    } catch {
+      there = undefined
+    }
+    if (
+      !there ||
+      there.isSymbolicLink() ||
+      there.ino !== held.ino ||
+      there.dev !== held.dev ||
+      linkOnPath(root, folder)
+    )
       throw new Error(
         `${path} is in a folder that moved or is linked, so init stopped. Run init again.`,
       )
@@ -262,16 +277,42 @@ function writeInFolder(
     )
 }
 
-/** A removal of a plain file in its held folder. False when nothing goes. */
-function removeInFolder(root: string, path: string): boolean {
+/**
+ * A removal of a plain file in its held folder, when `goes` takes its text
+ * (or always, with no `goes`). The step reads the file there, and removes it only while the name
+ * still names that same file. False when nothing goes.
+ */
+function removeInFolder(
+  root: string,
+  path: string,
+  goes: ((text: string) => boolean) | undefined,
+): boolean {
   return (
     inFolderOf(root, path, false, (name, inPlace) => {
+      let fd: number
       try {
-        if (!lstatSync(name).isFile()) return false
+        fd = openSync(name, "r")
       } catch {
         return false
       }
+      let file: ReturnType<typeof fstatSync>
+      try {
+        file = fstatSync(fd)
+        const named = lstatSync(name)
+        if (
+          !file.isFile() ||
+          !named.isFile() ||
+          named.ino !== file.ino ||
+          named.dev !== file.dev
+        )
+          return false
+        if (goes && !goes(readFileSync(fd, "utf8"))) return false
+      } finally {
+        closeSync(fd)
+      }
       inPlace()
+      const now = lstatSync(name)
+      if (now.ino !== file.ino || now.dev !== file.dev) return false
       unlinkSync(name)
       return true
     }) ?? false
@@ -366,12 +407,12 @@ export function applyOperation(op: Operation): ApplyOperationResult {
     return { status: "created", path: op.path }
   }
   if (op.type === "remove-path") {
+    if (op.noLinkIn) {
+      const removed = removeInFolder(op.noLinkIn, op.path, op.onlyIfText)
+      return { status: removed ? "removed" : "unchanged", path: op.path }
+    }
     if (!existsSync(op.path) || (op.onlyIf && !op.onlyIf())) {
       return { status: "unchanged", path: op.path }
-    }
-    if (op.noLinkIn) {
-      const removed = removeInFolder(op.noLinkIn, op.path)
-      return { status: removed ? "removed" : "unchanged", path: op.path }
     }
     rmSync(op.path, { recursive: true, force: true })
     return { status: "removed", path: op.path }

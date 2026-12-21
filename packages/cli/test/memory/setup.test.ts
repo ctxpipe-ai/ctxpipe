@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1388,5 +1389,31 @@ describe("the README seed when no README exists at the plan", () => {
     symlinkSync(other, join(cwd, ".ai", "memory", "README.md"))
     for (const op of ops) applyOperation(op)
     expect(readFileSync(other, "utf8")).toBe(MEMORY_README_SEED_0_5)
+  })
+})
+
+describe("a removal step of memory init after a folder swap", () => {
+  it("removes no file of the person that a renamed folder put at the same name", () => {
+    const { cwd, home } = freshRepo("swap-removal")
+    const hooks = join(cwd, ".clinerules", "hooks")
+    mkdirSync(hooks, { recursive: true })
+    writeFileSync(
+      join(hooks, "TaskStart"),
+      "#!/bin/sh\n# ctxpipe memory capture: `memory init` writes this Cline hook.\nexec npx -y ctxpipe memory capture observe --host cline --event SessionStart\n",
+    )
+    const ops = buildMemoryHookOperations({
+      clients: ["cline"],
+      scope: "repo",
+      context: createOperationContext({ cwd, homeDir: home }),
+    })
+    // The CLI cannot reach the moment between the plan and the apply. An
+    // agent in the checkout renames the folder away and puts a folder with a
+    // hook of the person at that name.
+    renameSync(hooks, join(cwd, ".clinerules", "old-hooks"))
+    mkdirSync(hooks)
+    const own = "#!/bin/sh\necho my own start hook\n"
+    writeFileSync(join(hooks, "TaskStart"), own)
+    for (const op of ops) applyOperation(op)
+    expect(readFileSync(join(hooks, "TaskStart"), "utf8")).toBe(own)
   })
 })

@@ -98,6 +98,11 @@ type RemovePathOperation = {
   /** Checked as the removal runs; false leaves the path. */
   onlyIf?: () => boolean
   /**
+   * With `noLinkIn`, in place of `onlyIf`: checked on the text of the file
+   * that the removal reads in its held folder; false leaves the file.
+   */
+  onlyIfText?: (text: string) => boolean
+  /**
    * The repository root. The step follows no symlink below it: at apply time,
    * a write with a link on its path fails, a write replaces the file itself,
    * and a removal with a link on its path does nothing.
