@@ -45,6 +45,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -158,10 +159,31 @@ def checkout(repos, twin):
     return f"The repositories of the question are checked out at the snapshot commit: {places}."
 
 
+def sources_text(config, twin, arm, base):
+    """The sources sentence of an arm, with `{checkout}` in front: the one of the twin (`where` of the twin), else the one of the arm.
+
+    An arm that `combines` arms (OrgBench 1.1: `tools-neutral`, `tools+ctx`)
+    and has no text of its own in the twin gets the sentences of its arms
+    after one `{checkout}`, each with its scope, ids and API details. A
+    sentence of the arm tools tells the agent to use a tool (": use the
+    GitHub MCP tools"); here it says that the source is "available through"
+    that tool, as the sentence of the arm ctx does. So no word tells the
+    agent which route to take, and `tools-neutral` and `tools+ctx` have the
+    same sentence of the vendor tools. A sentence that still tells the agent
+    to use a tool stops the run: give the twin a neutral `where` of the arm.
+    """
+    if base in twin.get("where", {}) or not arm.get("combines"):
+        return twin.get("where", {}).get(base, arm.get("where"))
+    texts = [sources_text(config, twin, config["arms"][part], part).removeprefix("{checkout}").strip().replace(": use ", ", available through ") for part in arm["combines"]]
+    text = " ".join(["{checkout}", *texts])
+    if re.search(r"\buse\b", text, re.IGNORECASE):
+        raise SystemExit(f"the sources text of the arm {base} tells the agent to use one route: give the twin a neutral `where` of the arm {base}")
+    return text
+
+
 def preamble(config, twin, arm, arm_name, repos):
-    # A twin can give an arm its own sources text (`where` of the twin). A
-    # build of a generation (`ctx:kept`, `ctx:c1`) is its arm (`ctx`).
-    where = twin.get("where", {}).get(arm_name.split(":")[0], arm["where"])
+    # A build of a generation (`ctx:kept`, `tools+ctx:c1`) is its arm (`ctx`, `tools+ctx`).
+    where = sources_text(config, twin, arm, arm_name.split(":")[0])
     where = where.format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"], checkout=checkout(repos, twin))
     return config["preamble"].format(about=twin["about"], where=where)
 
@@ -169,8 +191,9 @@ def preamble(config, twin, arm, arm_name, repos):
 def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpus_dir):
     # The tasks allow no egress in the agent phase (task.toml); the agent
     # reaches only the model gateway, the MCP proxy in the CTX arm, and the
-    # source twin in the arm tools.
+    # source twin in the arm tools. The arm tools+ctx reaches both.
     hosts = ["ctxpipe-model-gateway"]
+    servers = []
     agent = {
         "name": "claude-code",
         "model_name": model["id"],
@@ -195,7 +218,6 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         # (mcp-proxy.yaml): the agent container has no key.
         environment["extra_docker_compose"].append(str(BENCH / "mcp-proxy.yaml"))
         hosts.append("ctxpipe-mcp-proxy")
-        agent["mcp_servers"] = [{"name": "ctxpipe", "transport": "streamable-http", "url": "http://ctxpipe-mcp-proxy/mcp"}]
     if arm["mountCorpus"]:
         environment["mounts"] = [{"type": "bind", "source": str(corpus_dir), "target": "/app/org", "read_only": True}]
     if arm.get("mountRepos"):
@@ -233,20 +255,25 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
             # An org with GitHub only: a server with no data would be noise for the baseline.
             environment["extra_docker_compose"].append(str(BENCH / "rovo-tools.yaml"))
             atlassian = None
-        agent["mcp_servers"] = [github, *([atlassian] if atlassian else [])]
+        servers += [github, *([atlassian] if atlassian else [])]
     elif arm.get("sourceTools"):
         # The GitHub MCP server and the Zulip API of the source twin
         # (source-tools.yaml): the twin serves the snapshot, so the agent
         # reaches no real GitHub or Zulip host.
         environment["extra_docker_compose"].append(str(BENCH / "source-tools.yaml"))
         hosts += ["github-snapshot", "zulip-snapshot"]
-        agent["mcp_servers"] = [{
+        servers.append({
             "name": "github",
             "transport": "streamable-http",
             "url": "http://github-snapshot:8082/",
             # The server takes a token of each request; the twin needs none, so this one is not a credential.
             "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
-        }]
+        })
+    if arm["mcp"]:
+        # The ctxpipe MCP, after the source tools in the arm tools+ctx: each server of the arm.
+        servers.append({"name": "ctxpipe", "transport": "streamable-http", "url": "http://ctxpipe-mcp-proxy/mcp"})
+    if servers:
+        agent["mcp_servers"] = servers
     instructions = [preamble(config, twin, arm, arm_name, task_repos(task_dir))]
     if arm["goldContext"]:
         instructions.append(gold_context(task_dir, corpus_dir))
@@ -372,14 +399,14 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
         # The arm tools-rovo: the hosted server, with the scoped token as
         # Authorization, and each tool of the server. The CTX arm: the stack
         # under test, with the bench key as x-api-key, and the tools of
-        # `mcpTools`.
+        # `mcpTools` of the arm ctx (also for the arm tools+ctx).
         rovo = arm.get("rovo")
         env.update(
             MCP_PROXY_UPSTREAM=(args.rovo_url or rovo) if rovo else endpoint["url"],
             MCP_PROXY_KEY=args.rovo["auth"] if rovo else key,
             MCP_PROXY_AUTH_HEADER="Authorization" if rovo else "x-api-key",
             MCP_PROXY_CONVERSATION_ID=run_id,
-            MCP_PROXY_TOOLS="*" if rovo else ",".join(arm["mcpTools"]),
+            MCP_PROXY_TOOLS="*" if rovo else ",".join(config["arms"]["ctx"]["mcpTools"]),
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
@@ -395,6 +422,24 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             # answer gives them to the agent.
             env["MCP_PROXY_REDACT"] = args.rovo["redact"]
     return env
+
+
+def checked_servers(arm, job):
+    """The MCP servers that a run of an arm of OrgBench 1.1 (`combines`: tools-neutral, tools+ctx) must show (record.py), else None.
+
+    Both arms of the pair get the check, so a missing vendor server cannot
+    bias one side. The earlier arms keep their records as they are.
+    """
+    return [s["name"] for s in job["agents"][0].get("mcp_servers", [])] if arm.get("combines") else None
+
+
+def run_id_of(model_name, arm_name, task, trial):
+    """The id of a run: the Harbor job name and the conversation id of the MCP proxy, so only `[A-Za-z0-9._-]`.
+
+    An arm name can hold `:` (a build) and `+` (tools+ctx): each becomes `-`.
+    """
+    arm = arm_name.replace(":", "-").replace("+", "-")
+    return f"bench-{model_name}-{arm}-{task}-t{trial}-{int(time.time())}"
 
 
 def proxied(arm):
@@ -615,13 +660,29 @@ def folder_spent(out, config, runs, run_cap=None):
 
 
 def interleaved(arms, index):
-    """The arms of the task at `index`: the CTX arms of a generation take turns to run first, so no build always runs first."""
-    ctx = [a for a in arms if a.startswith("ctx:")]
-    if not ctx:
-        return arms
-    shift = index % len(ctx)
-    turn = iter(ctx[shift:] + ctx[:shift])
-    return [next(turn) if a.startswith("ctx:") else a for a in arms]
+    """The arms of the task at `index`: the builds of each arm of a generation (`ctx:…`, `tools+ctx:…`) take turns to run first, so no build always runs first."""
+    turns = {}
+    for base in dict.fromkeys(a.split(":")[0] for a in arms if ":" in a):
+        family = [a for a in arms if a.startswith(f"{base}:")]
+        shift = index % len(family)
+        turns[base] = iter(family[shift:] + family[:shift])
+    return [next(turns[a.split(":")[0]]) if ":" in a else a for a in arms]
+
+
+def build_arms(arms, builds, config, no_tool_search):
+    """The arms of a generation: each arm with the ctxpipe MCP (`ctx`, `tools+ctx`) becomes one arm for each build (`ctx:kept`, `tools+ctx:c1`, …).
+
+    The other arms come first. `no_tool_search` adds the diagnostic arm of the kept build of `ctx`.
+    """
+    built = [a for a in arms if config["arms"][a]["mcp"]]
+    if not built:
+        raise SystemExit("--candidate and --kept need the arm ctx or tools+ctx")
+    if no_tool_search and "ctx" not in built:
+        raise SystemExit("--no-tool-search-arm needs the arm ctx")
+    out = [a for a in arms if a not in built]
+    for arm in built:
+        out += [f"{arm}:{name}" for name in builds] + ([NO_TOOL_SEARCH] if arm == "ctx" and no_tool_search else [])
+    return out
 
 
 def stack(*args):
@@ -720,6 +781,9 @@ def main():
     cap_usd = args.cap_usd if args.cap_usd is not None else (tier["capUsd"] if tier else 2.0)
     if tier and cap_usd > tier["capUsd"]:
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
+    if not (args.candidate or args.kept) and (combined := [a for a in arms if config["arms"][a].get("combines") and config["arms"][a]["mcp"]]):
+        # OrgBench 1.1 reads a build on the bench stack, never production: no bench key or query goes out.
+        raise SystemExit(f"the arm {combined[0]} reads a build on the bench stack: give --kept REF (and --candidate REF for a climb)")
     rovo_urls = [config["arms"][arm.split(":")[0]]["rovo"] for arm in arms if config["arms"][arm.split(":")[0]].get("rovo")]
     if rovo_urls and tier and tier["splits"] != ["dev"]:
         # The agent of the arm sends search queries to an outside server.
@@ -756,11 +820,8 @@ def main():
         # Production cannot serve unmerged code (D4): each build of a
         # generation, the kept one too, is a backend of the bench stack on the
         # same hydrated store (RUNNER.md, "Generations").
-        if "ctx" not in arms:
-            raise SystemExit("--candidate and --kept need the arm ctx")
         builds = {build_of(KEPT): args.kept or "origin/main"} | {f"c{i}": ref for i, ref in enumerate(args.candidate, 1)}
-        ctx_arms = [f"ctx:{name}" for name in builds] + ([NO_TOOL_SEARCH] if args.no_tool_search_arm else [])
-        arms = [a for a in arms if a != "ctx"] + ctx_arms
+        arms = build_arms(arms, builds, config, args.no_tool_search_arm)
     elif args.no_tool_search_arm:
         raise SystemExit("--no-tool-search-arm needs --candidate")
     if args.tier == "release" and twin.get("sealed"):
@@ -934,10 +995,11 @@ def main():
                 if not renew(reserve):
                     return
                 held[0] = reserve
-            run_id = f"bench-{model_name}-{arm_name.replace(':', '-')}-{task}-t{trial}-{int(time.time())}"
+            run_id = run_id_of(model_name, arm_name, task, trial)
             config_path = args.out / "configs" / f"{run_id}.json"
             config_path.parent.mkdir(exist_ok=True)
-            config_path.write_text(json.dumps(job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, files), indent=2))
+            job = job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, files)
+            config_path.write_text(json.dumps(job, indent=2))
             (args.out / "gateway" / run_id).mkdir(parents=True)
             (args.out / "gateway" / run_id / "reserve.txt").write_text(str(full_reserve(model, arm, task)))
             # The cap of the run in the gateway: the cost of a stopped run reads it, not the cap of a later invocation.
@@ -973,6 +1035,8 @@ def main():
                 started=started, ended=ended, telemetry_env=endpoint["telemetry"] if endpoint else args.telemetry_env,
                 task_dir=task_dir, snapshot=snapshot, rovo=args.rovo["site"] if arm.get("rovo") else None,
                 panel_and_agent_usd=None if args.run_total_usd is None else reserve - server,
+                # An arm of OrgBench 1.1 measures nothing when one of its servers is missing.
+                servers=checked_servers(arm, job),
             )
             # Each Claude generation of the run must use the Anthropic key of
             # the account (BYOK). The judge panel checks its own calls, and
