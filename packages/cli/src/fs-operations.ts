@@ -112,8 +112,10 @@ function writeFileAtomic(
   writeFileSync(temp, content, {
     encoding: "utf8",
     flag: "wx",
+    // A rewrite keeps only the owner bits: a rename cannot carry the access
+    // ACL of the old file, so the new file stays private.
     mode: existsSync(target)
-      ? statSync(target).mode
+      ? statSync(target).mode & 0o700
       : executable
         ? 0o755
         : 0o666,

@@ -963,6 +963,27 @@ describe("memory init keeps one copy of the memory instructions", () => {
     expect(readFileSync(join(outside, "notes.md"), "utf8")).toBe("# Notes\n")
   })
 
+  it("keeps a rewritten settings file private, because a rename cannot carry its access ACL", () => {
+    const { cwd, home } = freshRepo("settings-private")
+    const settings = join(home, ".claude", "settings.json")
+    mkdirSync(dirname(settings), { recursive: true })
+    writeFileSync(settings, '{\n  "model": "opus"\n}\n')
+    chmodSync(settings, 0o644)
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--scope",
+      "user",
+      "--non-interactive",
+    ])
+
+    expect(readFileSync(settings, "utf8")).toContain('"model": "opus"')
+    expect(statSync(settings).mode & 0o777).toBe(0o600)
+  })
+
   it("writes the pointer to AGENTS.md for Cursor at user scope too, in place of its older rule", () => {
     const { cwd, home } = freshRepo("pointer-cursor-user")
     mkdirSync(join(cwd, ".cursor", "rules"), { recursive: true })
