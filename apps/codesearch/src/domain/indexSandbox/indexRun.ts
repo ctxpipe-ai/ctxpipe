@@ -243,18 +243,25 @@ export async function runIndexSandbox(
     const ended = await attemptRun(input, attempt, deadline)
     deadline = ended.deadline
     const waitMs = input.capacityWaitMs ?? 60_000
-    // A later attempt needs the time of a cold start, else the run ends now.
-    // Production, 21 Dec 2026 (codesearch.index.sandbox.report, startMs): the
-    // first cold start took 216 s, and warm starts at most 111 s; the probe
-    // of ADR-081 measured 129 s cold. 5 minutes leaves room above 216 s.
     if (
       ended.result.status !== "no_capacity" ||
       attempt >= 3 ||
-      Date.now() + waitMs + 5 * 60_000 >= (deadline?.getTime() ?? 0)
+      Date.now() + waitMs > latestRetryStart(deadline)
     )
       return ended.result
     await new Promise((resolve) => setTimeout(resolve, waitMs))
   }
+}
+
+/**
+ * The latest time at which a later attempt may start its task: it needs the
+ * time of a cold start before the deadline. Production, 21 Dec 2026
+ * (codesearch.index.sandbox.report, startMs): the first cold start took
+ * 216 s, and warm starts at most 111 s; the probe of ADR-081 measured 129 s
+ * cold. 5 minutes leaves room above 216 s.
+ */
+function latestRetryStart(deadline: Date | undefined): number {
+  return (deadline?.getTime() ?? 0) - 5 * 60_000
 }
 
 /**
@@ -313,10 +320,12 @@ async function run(
     await putCheckoutTarball(input, keys.tarball)
     firstDeadline.deadline ??= new Date(Date.now() + input.runMs)
     const deadline = firstDeadline.deadline
-    // A later attempt whose wait or upload reached the deadline signs no URL
-    // and starts no task.
-    if (Date.now() >= deadline.getTime())
-      return { status: "no_capacity", runId }
+    // A later attempt whose wait or upload left less than a cold start signs
+    // no URL and starts no task (`latestRetryStart`).
+    const late = () =>
+      Date.now() >= deadline.getTime() ||
+      (attempt > 1 && Date.now() > latestRetryStart(deadline))
+    if (late()) return { status: "no_capacity", runId }
     const urls = await presignRunUrls({ s3, bucket: Bucket, runId, deadline })
     const config = (input.configSchema ?? indexRunConfigSchema).parse({
       version: 1,
@@ -334,8 +343,7 @@ async function run(
       }),
     )
     // The signatures and the config PUT take time too.
-    if (Date.now() >= deadline.getTime())
-      return { status: "no_capacity", runId }
+    if (late()) return { status: "no_capacity", runId }
     taskArn = await startTask(target, runId, urls.configGetUrl)
     log.info({ step: "codesearch.index.sandbox.started", runId, attempt })
 
@@ -422,7 +430,9 @@ async function run(
     if (exitCode !== INDEX_SANDBOX_EXIT_CODE.ok)
       throw new IndexRunFailedError(
         exitCode === undefined
-          ? `The index run stopped with no exit code: ${task.stoppedReason ?? "no reason"}`
+          ? // The stop code only: a reason such as a failed pull can hold the
+            // image URI, and the message goes on the span.
+            `The index run stopped with no exit code: ${task.stopCode ?? "no stop code"}`
           : `The index run failed with exit code ${exitCode}`,
       )
 
