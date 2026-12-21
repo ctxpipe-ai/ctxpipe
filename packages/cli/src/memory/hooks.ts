@@ -1,12 +1,10 @@
 import { createHash } from "node:crypto"
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs"
-import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { join, resolve } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
 import {
-  isLink,
   isUnreadableJson,
-  linkOnPath,
   operationChanges,
   readJsonObject,
 } from "../fs-operations.js"
@@ -23,6 +21,7 @@ import {
   createOperationContext,
 } from "../mcp/mcp-operations.js"
 import { relativePath, scopesFor } from "../mcp/paths.js"
+import { goesThroughSymlink } from "../system.js"
 import { captureRunner, withCaptureRunner } from "./capture-runner.js"
 import { activeTomlCommands, hookCommands } from "./harness.js"
 import {
@@ -709,31 +708,11 @@ function buildCodexHooksOperation({
 }: {
   path: string
   context: OperationContext
-}): Operation {
-  // In the repository, init changes no Codex config through a link: the link
-  // can lead to the config of another checkout.
-  const rel = relative(context.cwd, path)
-  const repo = rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
-  // On Windows, Node cannot hold the folder of the file (fs-operations), so
-  // a junction swapped in after this check could move the write: init names
-  // the hooks to add instead.
-  if (repo && process.platform === "win32")
-    return {
-      type: "manual",
-      description: `add the memory capture hooks to ${relativePath(path, context.cwd)}`,
-      detail: `Codex on Windows: init does not change ${relativePath(path, context.cwd)}. Add these hooks to it yourself:\n${codexHooksToml(context.captureScript).join("\n")}`,
-    }
-  if (repo && linkOnPath(context.cwd, path))
-    return {
-      type: "manual",
-      description: `keep ${relativePath(path, context.cwd)}, which is a link`,
-      detail: `${relativePath(path, context.cwd)} is a link, or in a linked folder, so init did not change it. Add the memory capture hooks to the file that it links to yourself.`,
-    }
+}): WriteTextOperation {
   return {
     type: "write-text",
     path,
     description: `install Codex memory capture hooks at ${relativePath(path, context.cwd)}`,
-    ...(repo ? { noLinkIn: context.cwd } : {}),
     content(existing) {
       return upsertCodexConfigToml(existing, context.captureScript)
     },
@@ -890,14 +869,6 @@ const OLDER_RULE_HASHES = new Set([
   "efcfeabe52fd735c8d39e1919efeee59a464e27df4a5625fac55d02cbd9e7fa9",
 ])
 
-/** Whether `path` is in `root`, and no part of the path below `root` is a symlink. */
-function inRepoWithNoLink(root: string, path: string): boolean {
-  const rel = relative(root, path)
-  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-    return false
-  return !linkOnPath(root, path)
-}
-
 /**
  * The step that takes the memory pointer of an older init out of a file of
  * the repository (ADR-024, CTX-2224). `strip` gives the text with no pointer,
@@ -909,32 +880,28 @@ function olderPointerStep(
   path: string,
   strip: (text: string) => string | null,
 ): Operation[] {
-  // The copy goes only when the AGENTS.md pointer takes its place.
-  if (isLink(join(root, "AGENTS.md"))) return []
-  // The text with no pointer, or null when the file is no longer a plain
-  // file of the repository with that pointer.
-  const plan = (): string | null => {
-    if (!inRepoWithNoLink(root, path)) return null
+  // The text with no pointer, or null when the file holds no pointer of init.
+  const rest = (): string | null => {
     try {
-      if (!lstatSync(path).isFile()) return null
+      if (goesThroughSymlink(root, path) || !lstatSync(path).isFile())
+        return null
       const text = readFileSync(path, "utf8")
-      const rest = strip(text)
-      return rest === text ? null : rest
+      const next = strip(text)
+      return next === text ? null : next
     } catch {
       return null
     }
   }
-  const rest = plan()
-  if (rest === null) return []
-  // At apply time, the file can be a link or have other text: check again.
-  return rest.trim() === ""
+  const planned = rest()
+  if (planned === null) return []
+  // At apply time, the file can hold other text: the step checks again.
+  return planned.trim() === ""
     ? [
         {
           type: "remove-path",
           path,
           description: `remove the older memory pointer at ${relativePath(path, root)}`,
-          noLinkIn: root,
-          onlyIfText: (text) => strip(text)?.trim() === "",
+          onlyIf: () => rest()?.trim() === "",
         },
       ]
     : [
@@ -942,8 +909,6 @@ function olderPointerStep(
           type: "write-text",
           path,
           description: `remove the older memory pointer from ${relativePath(path, root)}`,
-          noLinkIn: root,
-          // `existing` comes from the read of the step, which follows no link.
           content: (existing) => {
             const next = existing == null ? null : strip(existing)
             if (next === null || next === existing)
@@ -968,27 +933,14 @@ function olderRuleStep(root: string, path: string, runner: string) {
   })
 }
 
-/**
- * The repository AGENTS.md section: the one pointer of the repository
- * (ADR-024, CTX-2224). Init writes no AGENTS.md that is a link: a link can
- * lead out of the repository or into its Git files, now or after a later step.
- */
+/** The repository AGENTS.md section: the one pointer of the repository (ADR-024, CTX-2224). */
 function agentsMdOperation(context: OperationContext): Operation {
-  const path = resolve(context.cwd, "AGENTS.md")
-  if (isLink(path))
-    return {
-      type: "manual",
-      description: "keep AGENTS.md, which is a link",
-      detail: `AGENTS.md is a link, so init did not change it. Add the memory pointer to the file that it links to yourself: ${memoryRulePointerText(MEMORY_RULE_PATH).trim()}`,
-    }
-  const op = buildInstructionFileOperation({
-    path,
+  return buildInstructionFileOperation({
+    path: resolve(context.cwd, "AGENTS.md"),
     context,
     label: "repository",
     scope: "repo",
   })
-  // At apply time, AGENTS.md can be a link: the write follows none.
-  return { ...op, noLinkIn: context.cwd }
 }
 
 /** Install host hooks / instruction artifacts for selected agents. */
@@ -1079,22 +1031,18 @@ export function buildMemoryHookOperations({
       for (const name of ["TaskStart", "TaskResume"]) {
         const retired = hookPath(name)
         // In the repository, no step follows a link out of it.
-        if (s === "repo" && !inRepoWithNoLink(ctx.cwd, retired)) continue
+        if (s === "repo" && goesThroughSymlink(ctx.cwd, retired)) continue
         const text = hookText(retired)
         if (text === undefined || !isOurClineHook(text)) continue
         ops.push({
           type: "remove-path",
           path: retired,
           description: `remove the retired Cline ${name} hook at ${relativePath(retired, ctx.cwd)}`,
-          // At apply time, the file can be another file, or under a link.
-          ...(s === "repo"
-            ? { noLinkIn: ctx.cwd, onlyIfText: isOurClineHook }
-            : {
-                onlyIf: () => {
-                  const now = hookText(retired)
-                  return now !== undefined && isOurClineHook(now)
-                },
-              }),
+          // At apply time, the file can hold other text.
+          onlyIf: () => {
+            const now = hookText(retired)
+            return now !== undefined && isOurClineHook(now)
+          },
         })
       }
       ops.push(
@@ -1241,7 +1189,7 @@ export function buildMemoryHookOperations({
           json.instructions.includes(instructionRel)
         const removesFile = removed.some((op) => op.type === "remove-path")
         const configSafe =
-          inRepoWithNoLink(ctx.cwd, config) && !isUnreadableJson(config)
+          !goesThroughSymlink(ctx.cwd, config) && !isUnreadableJson(config)
         const current = configSafe ? readJsonObject(config) : {}
         if (!removesFile || (configSafe && !listed(current)))
           ops.push(...removed)
@@ -1261,7 +1209,6 @@ export function buildMemoryHookOperations({
             type: "write-json",
             path: config,
             description: `remove the older memory instructions from ${relativePath(config, ctx.cwd)}`,
-            noLinkIn: ctx.cwd,
             content: (existing = {}) => strip(existing),
           })
           if (onlySchema(current))
@@ -1269,16 +1216,9 @@ export function buildMemoryHookOperations({
               type: "remove-path",
               path: config,
               description: `remove the older OpenCode config of init at ${relativePath(config, ctx.cwd)}`,
-              noLinkIn: ctx.cwd,
               // A config that does not parse as a JSON object stays.
-              onlyIfText: (text) => {
-                try {
-                  const json: unknown = JSON.parse(text)
-                  return isObject(json) && onlySchema(json)
-                } catch {
-                  return false
-                }
-              },
+              onlyIf: () =>
+                !isUnreadableJson(config) && onlySchema(readJsonObject(config)),
             })
         }
         ops.push(

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs"
+import { lstatSync, readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
@@ -40,12 +40,6 @@ export type WriteJsonOperation = {
   type: "write-json"
   path: string
   description: string
-  /**
-   * The repository root. The step follows no symlink below it: at apply time,
-   * a write with a link on its path fails, a write replaces the file itself,
-   * and a removal with a link on its path does nothing.
-   */
-  noLinkIn?: string
   content: (existing?: JsonObject) => JsonObject
 }
 
@@ -71,17 +65,6 @@ export type WriteTextOperation = {
   skipIfExists?: boolean
   /** A new file is a program that the host runs (a Cline hook). */
   executable?: boolean
-  /**
-   * Only a new file: the write creates the file and fails on any entry of
-   * that name, also a link. A file that appears first stays.
-   */
-  createOnly?: boolean
-  /**
-   * The repository root. The step follows no symlink below it: at apply time,
-   * a write with a link on its path fails, a write replaces the file itself,
-   * and a removal with a link on its path does nothing.
-   */
-  noLinkIn?: string
   content: (existing?: string | null) => string
 }
 
@@ -97,17 +80,6 @@ type RemovePathOperation = {
   description: string
   /** Checked as the removal runs; false leaves the path. */
   onlyIf?: () => boolean
-  /**
-   * With `noLinkIn`, in place of `onlyIf`: checked on the text of the file
-   * that the removal reads in its held folder; false leaves the file.
-   */
-  onlyIfText?: (text: string) => boolean
-  /**
-   * The repository root. The step follows no symlink below it: at apply time,
-   * a write with a link on its path fails, a write replaces the file itself,
-   * and a removal with a link on its path does nothing.
-   */
-  noLinkIn?: string
 }
 
 /** A relative symlink at `path` that points to `target`. */
@@ -243,14 +215,6 @@ function seedText(
     type: "write-text",
     path,
     description: `seed ${relativePath(path, cwd)} (${olderSeeds.length > 0 ? "if absent or an unchanged older seed" : "only if absent"})`,
-    // An older seed is replaced only in a plain file of the repository: a
-    // link can lead to the file of another checkout. The step checks again
-    // as it writes. With no file yet, the step only creates one.
-    ...(olderSeeds.length === 0
-      ? {}
-      : existsSync(path)
-        ? { noLinkIn: cwd }
-        : { createOnly: true }),
     content: (existing) =>
       existing == null || olderSeeds.includes(existing) ? content : existing,
   }

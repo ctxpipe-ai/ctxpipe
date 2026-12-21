@@ -1,4 +1,10 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -126,6 +132,11 @@ describe("memory doctor and the Claude Code AGENTS.md setting", () => {
     expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
     writeFileSync(join(cwd, "CLAUDE.md"), "# Rules\n\n@AGENTS.md\n")
     expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    // A CLAUDE.md that is a link to AGENTS.md gives Claude Code its text.
+    rmSync(join(cwd, "CLAUDE.md"))
+    symlinkSync("AGENTS.md", join(cwd, "CLAUDE.md"))
+    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    rmSync(join(cwd, "CLAUDE.md"))
     writeFileSync(
       join(cwd, "CLAUDE.md"),
       "# Rules\n\nSee @AGENTS.md for the rules.\n",

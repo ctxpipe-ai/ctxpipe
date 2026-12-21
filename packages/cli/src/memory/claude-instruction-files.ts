@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
@@ -104,8 +104,8 @@ export async function planClaudeInstructionFiles({
 /**
  * Whether Claude Code can skip the AGENTS.md of the repository: the
  * repository has an AGENTS.md, and a CLAUDE.md, `.claude/CLAUDE.md` or
- * CLAUDE.local.md, and no such file imports that AGENTS.md. An import
- * resolves from the folder of its file.
+ * CLAUDE.local.md, and no such file is that AGENTS.md (a link to it) or
+ * imports it. An import resolves from the folder of its file.
  */
 function claudeCanSkipAgentsMd(repoRoot: string): boolean {
   const agentsMd = join(repoRoot, "AGENTS.md")
@@ -119,15 +119,19 @@ function claudeCanSkipAgentsMd(repoRoot: string): boolean {
     .filter((path) => existsSync(path))
   return (
     claudeFiles.length > 0 &&
-    !claudeFiles.some((path) =>
-      // Claude Code imports an `@path` anywhere in the text, but not in a
-      // code block or a code span.
-      [
-        ...readFileSync(path, "utf8")
-          .replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "")
-          .replace(/`[^`\n]*`/g, "")
-          .matchAll(/(?:^|\s)@([^\s`]+)/g),
-      ].some(([, target]) => resolve(dirname(path), target ?? "") === agentsMd),
+    !claudeFiles.some(
+      (path) =>
+        realpathSync(path) === realpathSync(agentsMd) ||
+        // Claude Code imports an `@path` anywhere in the text, but not in a
+        // code block or a code span.
+        [
+          ...readFileSync(path, "utf8")
+            .replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "")
+            .replace(/`[^`\n]*`/g, "")
+            .matchAll(/(?:^|\s)@([^\s`]+)/g),
+        ].some(
+          ([, target]) => resolve(dirname(path), target ?? "") === agentsMd,
+        ),
     )
   )
 }

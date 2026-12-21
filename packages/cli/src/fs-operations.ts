@@ -1,24 +1,19 @@
 import { spawnSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import {
-  closeSync,
-  constants,
   existsSync,
-  fstatSync,
-  ftruncateSync,
   lstatSync,
-  openSync,
   mkdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
-  unlinkSync,
   writeFileSync,
-  writeSync,
 } from "node:fs"
-import { basename, dirname, join, relative, sep } from "node:path"
+import { dirname } from "node:path"
 
 import type { JsonObject } from "./mcp/json.js"
 import { isObject, parseJsonObject } from "./mcp/json.js"
@@ -92,342 +87,41 @@ export function applyOperations(operations: Operation[]): ApplyResult {
 }
 
 /**
- * Write into the file itself, so its owner, mode and ACL stay. A write goes to
- * the target of a symlink, so the link stays. A new file is made only when no
- * file or link has the name. The memory repair can run in two processes at
- * once (a session hook and an MCP server): see `writeOpenFile` for what a
- * reader sees.
+ * Write through a temp file and a rename. The memory repair can run in two
+ * processes at once (a session hook and an MCP server). A reader then sees the
+ * old or the new file, never a partial one that parses as an empty object.
+ * Writes go to the target of a symlink, so the link stays. The temp file has a
+ * random name and is created only when it does not exist, so a planted file or
+ * link at that name is never written through.
  */
-function writeFileInPlace(
+function writeFileAtomic(
   path: string,
   content: string,
   executable = false,
 ): void {
-  mkdirSync(dirname(path), { recursive: true })
-  let fd: number
-  try {
-    fd = openSync(path, "wx", executable ? 0o755 : 0o666)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-    fd = openSync(path, constants.O_RDWR | constants.O_NONBLOCK)
-  }
-  try {
-    if (!fstatSync(fd).isFile())
-      throw new Error(`${path} is not a plain file, so init did not change it.`)
-    // A second hard link can tie the file to another file, such as a home
-    // file to a repository file.
-    if (fstatSync(fd).nlink > 1)
-      throw new Error(
-        `${path} has a second hard link, so init did not change it. Remove the link and run init again.`,
-      )
-    writeOpenFile(fd, content)
-  } finally {
-    closeSync(fd)
-  }
-}
-
-/**
- * Write `content` into the open file: the new text, filled with blanks up to
- * the old length, from the start of the file, and then a cut to the new
- * text. POSIX makes one write to a regular file atomic for a reader, so when
- * the first call writes all of it, a reader in another process sees the old
- * text, the new text, or the new text with blanks at the end, which parse the
- * same. Only a short call (a full disk or a signal) can show a mix of the two
- * texts until the next call completes it.
- */
-function writeOpenFile(fd: number, content: string): void {
-  const text = Buffer.from(content, "utf8")
-  const old = fstatSync(fd).size
-  const filled =
-    old > text.length
-      ? Buffer.concat([text, Buffer.alloc(old - text.length, " ")])
-      : text
-  let done = 0
-  while (done < filled.length)
-    done += writeSync(fd, filled, done, filled.length - done, done)
-  ftruncateSync(fd, text.length)
-}
-
-/** Whether `path` is a symlink. */
-export function isLink(path: string): boolean {
-  try {
-    return lstatSync(path).isSymbolicLink()
-  } catch {
-    return false
-  }
-}
-
-/** Whether `path`, or a folder between it and `root`, is a symlink. */
-export function linkOnPath(root: string, path: string): boolean {
-  for (let at = path; at.startsWith(`${root}${sep}`); at = dirname(at))
-    if (isLink(at)) return true
-  return false
-}
-
-/**
- * Runs `fn` with the name of the file in the folder of `path`, which is the
- * working folder while `fn` runs. The process holds that folder, so a folder
- * name that another process swaps for a link later cannot move the step. The
- * folder must be the folder of that name in `root`, with no link on the way.
- * Null when the folder does not exist and `create` is false, or when the
- * platform cannot hold the folder.
- */
-function inFolderOf<T>(
-  root: string,
-  path: string,
-  create: boolean,
-  fn: (name: string, inPlace: () => void) => T,
-): T | null {
-  const folder = dirname(path)
-  // On Windows, Node resolves a relative name against the path of the working
-  // folder, so a junction can still move a step in a folder below the root:
-  // there the step changes nothing.
-  if (process.platform === "win32" && folder !== root) return null
-  if (linkOnPath(root, folder))
-    throw new Error(
-      `${path} is in a linked folder, so init did not change it. Run init again.`,
-    )
-  if (!existsSync(folder)) {
-    if (!create) return null
-    mkdirSync(folder, { recursive: true })
-  }
-  const expected = join(realpathSync(root), relative(root, folder))
-  const previous = process.cwd()
-  process.chdir(folder)
-  // The held folder can be moved out of the repository by another process.
-  // Each step checks its place again right before and after it changes a
-  // file, and stops when the folder moved.
-  // The folder at the expected path must be the held folder itself, by its
-  // device and inode, with no link on the way.
-  const inPlace = () => {
-    const held = statSync(".")
-    let there: ReturnType<typeof lstatSync> | undefined
-    try {
-      there = lstatSync(expected)
-    } catch {
-      there = undefined
-    }
-    if (
-      !there ||
-      there.isSymbolicLink() ||
-      there.ino !== held.ino ||
-      there.dev !== held.dev ||
-      linkOnPath(root, folder)
-    )
-      throw new Error(
-        `${path} is in a folder that moved or is linked, so init stopped. Run init again.`,
-      )
-  }
-  try {
-    inPlace()
-    const result = fn(basename(path), inPlace)
-    inPlace()
-    return result
-  } finally {
-    process.chdir(previous)
-  }
-}
-
-/**
- * The plain file of `name` in the working folder, opened: the open file must
- * be the file of that name, so a link swapped in cannot bring another file.
- * Null when there is no file, undefined when the name is no plain file.
- */
-function openPlain(
-  name: string,
-): { fd: number; ino: number; dev: number } | null | undefined {
-  let fd: number
-  try {
-    // No block on a FIFO, and no link: the checks below refuse both.
-    fd = openSync(
-      name,
-      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
-    )
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
-    return undefined
-  }
-  const open = fstatSync(fd)
-  let named: ReturnType<typeof lstatSync> | undefined
-  try {
-    named = lstatSync(name)
-  } catch {
-    named = undefined
-  }
-  if (
-    !open.isFile() ||
-    !named?.isFile() ||
-    open.ino !== named.ino ||
-    open.dev !== named.dev
-  ) {
-    closeSync(fd)
-    return undefined
-  }
-  return { fd, ino: open.ino, dev: open.dev }
-}
-
-/** Whether `name` in the working folder is still the file that was opened. */
-function stillSame(
-  name: string,
-  file: { ino: number; dev: number } | null,
-): boolean {
-  try {
-    const now = lstatSync(name)
-    return !!file && now.ino === file.ino && now.dev === file.dev
-  } catch {
-    return file === null
-  }
-}
-
-/**
- * The text of the plain file of `name` in the working folder, with its
- * identity; null when there is no file, undefined when it is no plain file.
- */
-function readPlain(name: string):
-  | {
-      text: string
-      file: { ino: number; dev: number } | null
-    }
-  | undefined {
-  const opened = openPlain(name)
-  if (opened === undefined) return undefined
-  if (opened === null) return { text: "", file: null }
-  try {
-    return { text: readFileSync(opened.fd, "utf8"), file: opened }
-  } finally {
-    closeSync(opened.fd)
-  }
-}
-
-/**
- * The text of the file of a step for the plan, null when there is no file,
- * or undefined when the step leaves the file as it is. With `noLinkIn`, the
- * read follows no link (see `inFolderOf`).
- */
-function readStepFile(op: {
-  path: string
-  noLinkIn?: string
-}): string | null | undefined {
-  const root = op.noLinkIn
-  if (!root) return existsSync(op.path) ? readFileSync(op.path, "utf8") : null
-  // A folder that the platform cannot hold: the step leaves the file.
-  if (process.platform === "win32" && dirname(op.path) !== root)
-    return undefined
-  return inFolderOf(root, op.path, false, (name) => {
-    const read = readPlain(name)
-    return read === undefined ? undefined : read.file ? read.text : null
+  const target = existsSync(path) ? realpathSync(path) : path
+  mkdirSync(dirname(target), { recursive: true })
+  const temp = `${target}.${randomUUID()}.tmp`
+  writeFileSync(temp, content, {
+    encoding: "utf8",
+    flag: "wx",
+    mode: existsSync(target)
+      ? statSync(target).mode
+      : executable
+        ? 0o755
+        : 0o666,
   })
-}
-
-/**
- * A protected write: in the held folder of the file, it opens the file with
- * no link, reads it, and writes the new text into that same open file. So
- * the owner, the mode and the ACL of the file stay, and a swap of the name
- * cannot bring another file. A file with a second hard link stays as it is.
- * A new file is made only when no file has the name. False when the file
- * stays as it is.
- */
-function writeInFolder(
-  root: string,
-  op: Extract<Operation, { type: "write-json" | "write-text" }>,
-): boolean {
-  if (process.platform === "win32" && dirname(op.path) !== root) return false
-  const { O_CREAT, O_EXCL, O_NOFOLLOW, O_NONBLOCK, O_RDWR, O_WRONLY } =
-    constants
-  return (
-    inFolderOf(root, op.path, true, (name, inPlace) => {
-      let fd: number | null
-      try {
-        fd = openSync(name, O_RDWR | O_NONBLOCK | O_NOFOLLOW)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false
-        fd = null
-      }
-      try {
-        if (fd !== null) {
-          // The name must still be the plain file that is open: Windows has
-          // no O_NOFOLLOW.
-          const file = fstatSync(fd)
-          const named = lstatSync(name, { throwIfNoEntry: false })
-          if (
-            !file.isFile() ||
-            file.nlink !== 1 ||
-            !named?.isFile() ||
-            named.ino !== file.ino ||
-            named.dev !== file.dev
-          )
-            return false
-        }
-        const next = nextText(op, fd === null ? null : readFileSync(fd, "utf8"))
-        if (next === null) return false
-        inPlace()
-        if (fd === null) {
-          try {
-            fd = openSync(
-              name,
-              O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
-              op.type === "write-text" && op.executable ? 0o755 : 0o666,
-            )
-          } catch {
-            throw new Error(
-              `${op.path} changed while init ran, so init stopped. Run init again.`,
-            )
-          }
-        }
-        writeOpenFile(fd, next)
-        return true
-      } finally {
-        if (fd !== null) closeSync(fd)
-      }
-    }) ?? false
-  )
-}
-
-/**
- * A removal of a plain file in its held folder, when `goes` takes its text
- * (or always, with no `goes`). It removes the file only while the name still
- * names the file that it read. False when nothing goes.
- */
-function removeInFolder(
-  root: string,
-  path: string,
-  goes: ((text: string) => boolean) | undefined,
-): boolean {
-  return (
-    inFolderOf(root, path, false, (name, inPlace) => {
-      const read = readPlain(name)
-      if (!read?.file) return false
-      if (goes && !goes(read.text)) return false
-      inPlace()
-      if (!stillSame(name, read.file)) return false
-      unlinkSync(name)
-      return true
-    }) ?? false
-  )
-}
-
-/** The new text of a write step from the text of its file, or null for no change. */
-function nextText(
-  op: Extract<Operation, { type: "write-json" | "write-text" }>,
-  previous: string | null,
-): string | null {
-  if (op.type === "write-json") {
-    const existing = parseJsonObject(previous)
-    const next = op.content(existing)
-    // Equal in content: keep the file with its own format.
-    if (previous !== null && JSON.stringify(next) === JSON.stringify(existing))
-      return null
-    return `${JSON.stringify(next, null, 2)}\n`
+  try {
+    renameSync(temp, target)
+  } catch (error) {
+    rmSync(temp, { force: true })
+    throw error
   }
-  if (previous !== null && op.skipIfExists) return null
-  const next = op.content(previous)
-  return next === previous ? null : next
 }
 
 /** The new text of a write operation, or null when the file stays as it is. */
 function plannedWrite(op: Operation): string | null {
-  if (op.type !== "write-json" && op.type !== "write-text") return null
-  if (op.type === "write-json" && !op.noLinkIn) {
+  if (op.type === "write-json") {
     const existing = readJsonObject(op.path)
     const next = op.content(existing)
     // Equal in content: keep the file with its own format.
@@ -439,8 +133,13 @@ function plannedWrite(op: Operation): string | null {
     }
     return `${JSON.stringify(next, null, 2)}\n`
   }
-  const previous = readStepFile(op)
-  return previous === undefined ? null : nextText(op, previous)
+  if (op.type === "write-text") {
+    const previous = existsSync(op.path) ? readFileSync(op.path, "utf8") : null
+    if (previous !== null && op.skipIfExists) return null
+    const next = op.content(previous)
+    return next === previous ? null : next
+  }
+  return null
 }
 
 export function entryExists(path: string): boolean {
@@ -472,30 +171,17 @@ function isLinkTo(path: string, target: string): boolean {
 }
 
 export function applyOperation(op: Operation): ApplyOperationResult {
-  if ((op.type === "write-json" || op.type === "write-text") && op.noLinkIn) {
-    const written = writeInFolder(op.noLinkIn, op)
-    return { status: written ? "written" : "unchanged", path: op.path }
-  }
   if (op.type === "write-json" || op.type === "write-text") {
     const next = plannedWrite(op)
     if (next === null) {
       const skipped = op.type === "write-text" && op.skipIfExists
       return { status: skipped ? "skipped" : "unchanged", path: op.path }
     }
-    const executable = op.type === "write-text" && op.executable === true
-    if (op.type === "write-text" && op.createOnly) {
-      mkdirSync(dirname(op.path), { recursive: true })
-      try {
-        // An exclusive create follows no link and replaces no file.
-        writeFileSync(op.path, next, { encoding: "utf8", flag: "wx" })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST")
-          return { status: "unchanged", path: op.path }
-        throw error
-      }
-      return { status: "written", path: op.path }
-    }
-    writeFileInPlace(op.path, next, executable)
+    writeFileAtomic(
+      op.path,
+      next,
+      op.type === "write-text" && op.executable === true,
+    )
     return { status: "written", path: op.path }
   }
   if (op.type === "mkdir") {
@@ -506,10 +192,6 @@ export function applyOperation(op: Operation): ApplyOperationResult {
     return { status: "created", path: op.path }
   }
   if (op.type === "remove-path") {
-    if (op.noLinkIn) {
-      const removed = removeInFolder(op.noLinkIn, op.path, op.onlyIfText)
-      return { status: removed ? "removed" : "unchanged", path: op.path }
-    }
     if (!existsSync(op.path) || (op.onlyIf && !op.onlyIf())) {
       return { status: "unchanged", path: op.path }
     }

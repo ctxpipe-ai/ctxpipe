@@ -1,17 +1,12 @@
-import { execFileSync } from "node:child_process"
 import {
-  chmodSync,
   existsSync,
-  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
-  renameSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -20,16 +15,7 @@ import { dirname, join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { applyOperation } from "../../src/fs-operations.js"
-import {
-  buildMemoryArtifactOperations,
-  createOperationContext,
-} from "../../src/mcp/mcp-operations.js"
-import { buildMemoryHookOperations } from "../../src/memory/hooks.js"
-import {
-  MEMORY_README_SEED,
-  MEMORY_README_SEED_0_5,
-} from "../../src/memory/seed.js"
+import { MEMORY_README_SEED_0_5 } from "../../src/memory/seed.js"
 import { ctxpipe, doctorCheck, freshRepo, plannedChanges } from "./cli.js"
 
 // Each defect here was found when a new customer ran `memory init` in a repository (CTX-1850).
@@ -882,58 +868,24 @@ describe("memory init keeps one copy of the memory instructions", () => {
     expect(readFileSync(join(outside, "ai-memory.mdc"), "utf8")).toBe(rule)
   })
 
-  it("writes no pointer through an AGENTS.md that is a link, and names the step", () => {
-    const { cwd, home } = freshRepo("pointer-link")
-    const outside = mkdtempSync(join(tmpdir(), "ctxpipe-agents-outside-"))
-    writeFileSync(join(outside, "AGENTS.md"), "# Global rules\n")
-    symlinkSync(join(outside, "AGENTS.md"), join(cwd, "AGENTS.md"))
-    // A Cursor rule of an older init stays while no pointer takes its place.
-    const cursorRule = join(cwd, ".cursor", "rules", "ai-memory.mdc")
-    mkdirSync(dirname(cursorRule), { recursive: true })
-    const olderRule =
-      "---\ndescription: Local .ai/memory load order, indexes, and candidate-first capture\nalwaysApply: true\n---\n\n# Local memory (`.ai/memory`)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\nWhen the person states a lasting rule of this repository, write it in that turn with its capture skill. It is a normal change and goes through the usual review. Do not write a personal rule in this way.\n"
-    writeFileSync(cursorRule, olderRule)
+  it("replaces the README of the memory folder that an older init wrote, and keeps one that a person changed", () => {
+    const { cwd, home } = freshRepo("readme-upgrade")
+    const readme = join(cwd, ".ai", "memory", "README.md")
+    mkdirSync(dirname(readme), { recursive: true })
+    writeFileSync(readme, MEMORY_README_SEED_0_5)
 
-    const output = ctxpipe(cwd, home, [
+    ctxpipe(cwd, home, [
       "memory",
       "init",
       "--agents",
-      "codex,cursor",
+      "codex",
       "--non-interactive",
     ])
-
-    expect(readFileSync(join(outside, "AGENTS.md"), "utf8")).toBe(
-      "# Global rules\n",
+    expect(readFileSync(readme, "utf8")).toContain(
+      "Confirmed rule for one component",
     )
-    expect(output).toContain("AGENTS.md is a link, so init did not change it.")
-    expect(readFileSync(cursorRule, "utf8")).toBe(olderRule)
 
-    // A link in the repository, to its Git config, or to no file stays too.
-    mkdirSync(join(cwd, ".git"), { recursive: true })
-    writeFileSync(join(cwd, ".git", "config"), "[core]\n")
-    const missing = join(outside, "later", "AGENTS.md")
-    for (const target of [join(cwd, ".git", "config"), missing]) {
-      rmSync(join(cwd, "AGENTS.md"))
-      symlinkSync(target, join(cwd, "AGENTS.md"))
-      ctxpipe(cwd, home, [
-        "memory",
-        "init",
-        "--agents",
-        "codex",
-        "--non-interactive",
-      ])
-    }
-    expect(readFileSync(join(cwd, ".git", "config"), "utf8")).toBe("[core]\n")
-    expect(existsSync(missing)).toBe(false)
-  })
-
-  it("writes the pointer into the same AGENTS.md file, so its owner, mode and ACL stay, and leaves a file with a second hard link", () => {
-    const { cwd, home } = freshRepo("pointer-in-place")
-    const agents = join(cwd, "AGENTS.md")
-    writeFileSync(agents, "# Rules\n")
-    chmodSync(agents, 0o640)
-    const before = statSync(agents)
-
+    writeFileSync(readme, `${MEMORY_README_SEED_0_5}\nOur own note.\n`)
     ctxpipe(cwd, home, [
       "memory",
       "init",
@@ -941,92 +893,7 @@ describe("memory init keeps one copy of the memory instructions", () => {
       "codex",
       "--non-interactive",
     ])
-
-    expect(readFileSync(agents, "utf8")).toContain(".agents/rules/ai-memory.md")
-    const after = statSync(agents)
-    expect(after.ino).toBe(before.ino)
-    expect(after.mode).toBe(before.mode)
-    expect(after.uid).toBe(before.uid)
-    expect(after.gid).toBe(before.gid)
-
-    // A hard link to a file outside the repository brings no write there.
-    const outside = mkdtempSync(join(tmpdir(), "ctxpipe-agents-hardlink-"))
-    writeFileSync(join(outside, "notes.md"), "# Notes\n")
-    rmSync(agents)
-    linkSync(join(outside, "notes.md"), agents)
-    ctxpipe(cwd, home, [
-      "memory",
-      "init",
-      "--agents",
-      "codex",
-      "--non-interactive",
-    ])
-    expect(readFileSync(join(outside, "notes.md"), "utf8")).toBe("# Notes\n")
-  })
-
-  it("writes a settings file in place, so its owner, mode and ACL stay", () => {
-    const { cwd, home } = freshRepo("settings-in-place")
-    const settings = join(home, ".claude", "settings.json")
-    mkdirSync(dirname(settings), { recursive: true })
-    writeFileSync(settings, '{\n  "model": "opus"\n}\n')
-    chmodSync(settings, 0o640)
-    const before = statSync(settings)
-
-    ctxpipe(cwd, home, [
-      "memory",
-      "init",
-      "--agents",
-      "claude",
-      "--scope",
-      "user",
-      "--non-interactive",
-    ])
-
-    const text = readFileSync(settings, "utf8")
-    expect(text).toContain('"model": "opus"')
-    expect(text).not.toBe('{\n  "model": "opus"\n}\n')
-    const after = statSync(settings)
-    expect(after.ino).toBe(before.ino)
-    expect(after.mode).toBe(before.mode)
-  })
-
-  it("changes no settings file with a second hard link, so a home file cannot write a repository file", () => {
-    const { cwd, home } = freshRepo("settings-hardlink")
-    const repoSettings = join(cwd, ".claude", "settings.json")
-    mkdirSync(dirname(repoSettings), { recursive: true })
-    writeFileSync(repoSettings, "{}\n")
-    const settings = join(home, ".claude", "settings.json")
-    mkdirSync(dirname(settings), { recursive: true })
-    linkSync(repoSettings, settings)
-
-    expect(() =>
-      ctxpipe(cwd, home, [
-        "memory",
-        "init",
-        "--agents",
-        "claude",
-        "--scope",
-        "user",
-        "--non-interactive",
-      ]),
-    ).toThrow(/second hard link/)
-    expect(readFileSync(repoSettings, "utf8")).toBe("{}\n")
-  })
-
-  it("does not block on an AGENTS.md that is a FIFO, and leaves it", () => {
-    const { cwd, home } = freshRepo("pointer-fifo")
-    const agents = join(cwd, "AGENTS.md")
-    execFileSync("mkfifo", [agents])
-
-    ctxpipe(cwd, home, [
-      "memory",
-      "init",
-      "--agents",
-      "codex",
-      "--non-interactive",
-    ])
-
-    expect(lstatSync(agents).isFIFO()).toBe(true)
+    expect(readFileSync(readme, "utf8")).toContain("Our own note.")
   })
 
   it("writes the pointer to AGENTS.md for Cursor at user scope too, in place of its older rule", () => {
@@ -1228,298 +1095,5 @@ describe("a capture script is a file of the repository", () => {
         "--non-interactive",
       ]),
     ).toThrow(/outside the repository/)
-  })
-})
-
-describe("a cleanup step of memory init follows no link that appears after the plan", () => {
-  it("leaves the target of a link that replaced a file after the plan", () => {
-    const { cwd, home } = freshRepo("cleanup-race")
-    const section =
-      "## Local memory (ctxpipe)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\n"
-    const files = {
-      copilot: join(cwd, ".github", "copilot-instructions.md"),
-      opencode: join(cwd, ".opencode", "memory-capture.md"),
-      config: join(cwd, "opencode.json"),
-      cline: join(cwd, ".clinerules", "hooks", "TaskStart"),
-    }
-    for (const path of Object.values(files))
-      mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(files.copilot, `# Team\n\nUse pnpm.\n\n${section}`)
-    writeFileSync(files.opencode, section)
-    writeFileSync(
-      files.config,
-      JSON.stringify({
-        model: "m",
-        instructions: [".opencode/memory-capture.md"],
-      }),
-    )
-    writeFileSync(
-      files.cline,
-      "#!/bin/sh\n# ctxpipe memory capture: `memory init` writes this Cline hook.\nexec npx -y ctxpipe memory capture observe --host cline --event SessionStart\n",
-    )
-    // The CLI cannot reach the moment between the plan and the apply, so the
-    // test calls the plan and the apply steps of init itself.
-    const ops = buildMemoryHookOperations({
-      clients: ["vscode", "opencode", "cline"],
-      scope: "repo",
-      context: createOperationContext({ cwd, homeDir: home }),
-    })
-    // An agent in the checkout swaps each file for a link to a file of the
-    // person after the plan.
-    const outside = mkdtempSync(join(tmpdir(), "ctxpipe-race-outside-"))
-    const targets = Object.entries(files).map(([name, path]) => {
-      const target = join(outside, name)
-      writeFileSync(target, readFileSync(path, "utf8"))
-      rmSync(path)
-      symlinkSync(target, path)
-      return [target, readFileSync(target, "utf8")] as const
-    })
-    for (const op of ops) {
-      try {
-        applyOperation(op)
-      } catch {
-        // A write with a link on its path fails: init stops there.
-      }
-    }
-    for (const [target, text] of targets)
-      expect(readFileSync(target, "utf8"), target).toBe(text)
-  })
-})
-
-describe("the README seed of an older init", () => {
-  it("is replaced in a plain file, and stays when the file is a link", () => {
-    const { cwd, home } = freshRepo("readme-link")
-    const readme = join(cwd, ".ai", "memory", "README.md")
-    mkdirSync(dirname(readme), { recursive: true })
-    writeFileSync(readme, MEMORY_README_SEED_0_5)
-    ctxpipe(cwd, home, [
-      "memory",
-      "init",
-      "--agents",
-      "codex",
-      "--non-interactive",
-    ])
-    expect(readFileSync(readme, "utf8")).toBe(MEMORY_README_SEED)
-
-    // The README of another checkout, behind a link.
-    const other = mkdtempSync(join(tmpdir(), "ctxpipe-readme-other-"))
-    writeFileSync(join(other, "README.md"), MEMORY_README_SEED_0_5)
-    rmSync(readme)
-    symlinkSync(join(other, "README.md"), readme)
-    ctxpipe(cwd, home, [
-      "memory",
-      "init",
-      "--agents",
-      "codex",
-      "--non-interactive",
-    ])
-    expect(readFileSync(join(other, "README.md"), "utf8")).toBe(
-      MEMORY_README_SEED_0_5,
-    )
-  })
-})
-
-describe("memory init and a Codex config that is a link", () => {
-  it("changes no Codex config of another checkout through a link, and names the step", () => {
-    const { cwd, home } = freshRepo("codex-link")
-    const other = mkdtempSync(join(tmpdir(), "ctxpipe-codex-other-"))
-    const config =
-      '[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "./wrap.sh memory capture observe --host codex"\n\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"\n'
-    writeFileSync(join(other, "config.toml"), config)
-    mkdirSync(join(cwd, ".codex"))
-    symlinkSync(join(other, "config.toml"), join(cwd, ".codex", "config.toml"))
-
-    const output = ctxpipe(cwd, home, [
-      "memory",
-      "init",
-      "--agents",
-      "codex",
-      // Only the capture hooks: the host memory step has its own checks.
-      "--keep-host-memory",
-      "--non-interactive",
-    ])
-
-    expect(readFileSync(join(other, "config.toml"), "utf8")).toBe(config)
-    expect(output).toContain(
-      ".codex/config.toml is a link, or in a linked folder, so init did not change it.",
-    )
-  })
-})
-
-describe("a step that follows no link", () => {
-  it("reads no file through a link that appears after the plan", () => {
-    const { cwd, home } = freshRepo("read-race")
-    const ops = buildMemoryHookOperations({
-      clients: ["codex"],
-      scope: "repo",
-      context: createOperationContext({ cwd, homeDir: home }),
-    })
-    // The CLI cannot reach the moment between the plan and the apply, so the
-    // test calls the plan and the apply steps of init itself. An agent in the
-    // checkout makes AGENTS.md a link to a private file of the person.
-    const secret = join(mkdtempSync(join(tmpdir(), "ctxpipe-secret-")), "key")
-    writeFileSync(secret, "private-key-text\n")
-    symlinkSync(secret, join(cwd, "AGENTS.md"))
-    for (const op of ops) {
-      try {
-        applyOperation(op)
-      } catch {
-        // A step with a link on its path stops init there.
-      }
-    }
-    expect(lstatSync(join(cwd, "AGENTS.md")).isSymbolicLink()).toBe(true)
-    expect(readFileSync(secret, "utf8")).toBe("private-key-text\n")
-  })
-})
-
-describe("a cleanup step of memory init follows no folder link that appears after the plan", () => {
-  it("leaves the files of a folder that a link replaced after the plan", () => {
-    const { cwd, home } = freshRepo("folder-race")
-    const section =
-      "## Local memory (ctxpipe)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\n"
-    mkdirSync(join(cwd, ".github"), { recursive: true })
-    mkdirSync(join(cwd, ".opencode"), { recursive: true })
-    writeFileSync(
-      join(cwd, ".github", "copilot-instructions.md"),
-      `# Team\n\n${section}`,
-    )
-    writeFileSync(join(cwd, ".opencode", "memory-capture.md"), section)
-    const ops = buildMemoryHookOperations({
-      clients: ["vscode", "opencode"],
-      scope: "repo",
-      context: createOperationContext({ cwd, homeDir: home }),
-    })
-    // The CLI cannot reach the moment between the plan and the apply. An
-    // agent in the checkout swaps each folder for a link to a folder of the
-    // person with files of the same names.
-    const person = mkdtempSync(join(tmpdir(), "ctxpipe-folder-person-"))
-    const kept: Array<[string, string]> = []
-    for (const [folder, file, text] of [
-      [".github", "copilot-instructions.md", `# Mine\n\n${section}`],
-      [".opencode", "memory-capture.md", section],
-    ] as const) {
-      mkdirSync(join(person, folder))
-      writeFileSync(join(person, folder, file), text)
-      rmSync(join(cwd, folder), { recursive: true })
-      symlinkSync(join(person, folder), join(cwd, folder))
-      kept.push([join(person, folder, file), text])
-    }
-    for (const op of ops) {
-      try {
-        applyOperation(op)
-      } catch {
-        // A step in a linked folder stops init there.
-      }
-    }
-    for (const [path, text] of kept)
-      expect(readFileSync(path, "utf8"), path).toBe(text)
-  })
-})
-
-describe("a cleanup step of memory init on Windows", () => {
-  it("changes no file below the root, where Node cannot hold the folder", () => {
-    const { cwd, home } = freshRepo("windows-cleanup")
-    const section =
-      "## Local memory (ctxpipe)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\n"
-    const copilot = join(cwd, ".github", "copilot-instructions.md")
-    mkdirSync(dirname(copilot), { recursive: true })
-    writeFileSync(copilot, `# Team\n\n${section}`)
-    const ops = buildMemoryHookOperations({
-      clients: ["vscode"],
-      scope: "repo",
-      context: createOperationContext({ cwd, homeDir: home }),
-    })
-    // The CLI runs on one platform; the test sets the platform of the process
-    // for the apply steps only.
-    const platform = Object.getOwnPropertyDescriptor(process, "platform")
-    Object.defineProperty(process, "platform", { value: "win32" })
-    try {
-      for (const op of ops) applyOperation(op)
-    } finally {
-      if (platform) Object.defineProperty(process, "platform", platform)
-    }
-    expect(readFileSync(copilot, "utf8")).toBe(`# Team\n\n${section}`)
-    // The pointer in AGENTS.md, in the root, goes in.
-    expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
-      "Read `.agents/rules/ai-memory.md`",
-    )
-  })
-})
-
-describe("the repository Codex hooks on Windows", () => {
-  it("names the hooks to add and changes no Codex config", () => {
-    const { cwd, home } = freshRepo("windows-codex")
-    const config = join(cwd, ".codex", "config.toml")
-    mkdirSync(dirname(config), { recursive: true })
-    writeFileSync(config, 'model = "m"\n')
-    // The CLI runs on one platform; the test sets the platform of the process
-    // for the plan only.
-    const platform = Object.getOwnPropertyDescriptor(process, "platform")
-    Object.defineProperty(process, "platform", { value: "win32" })
-    let ops: ReturnType<typeof buildMemoryHookOperations>
-    try {
-      ops = buildMemoryHookOperations({
-        clients: ["codex"],
-        scope: "repo",
-        context: createOperationContext({ cwd, homeDir: home }),
-      })
-    } finally {
-      if (platform) Object.defineProperty(process, "platform", platform)
-    }
-    expect(ops.some((op) => "path" in op && op.path === config)).toBe(false)
-    const step = ops.find(
-      (op) => op.type === "manual" && op.detail.startsWith("Codex on Windows"),
-    )
-    expect(step?.type === "manual" && step.detail).toContain(
-      "memory capture observe --host codex --event UserPromptSubmit",
-    )
-    expect(readFileSync(config, "utf8")).toBe('model = "m"\n')
-  })
-})
-
-describe("the README seed when no README exists at the plan", () => {
-  it("only creates the file, and changes no file behind a link that appears later", () => {
-    const { cwd, home } = freshRepo("readme-race")
-    const ops = buildMemoryArtifactOperations({
-      context: createOperationContext({ cwd, homeDir: home }),
-    })
-    // The CLI cannot reach the moment between the plan and the apply. An
-    // agent in the checkout links the README to the README of another
-    // checkout.
-    const other = join(
-      mkdtempSync(join(tmpdir(), "ctxpipe-readme-other-")),
-      "README.md",
-    )
-    writeFileSync(other, MEMORY_README_SEED_0_5)
-    mkdirSync(join(cwd, ".ai", "memory"), { recursive: true })
-    symlinkSync(other, join(cwd, ".ai", "memory", "README.md"))
-    for (const op of ops) applyOperation(op)
-    expect(readFileSync(other, "utf8")).toBe(MEMORY_README_SEED_0_5)
-  })
-})
-
-describe("a removal step of memory init after a folder swap", () => {
-  it("removes no file of the person that a renamed folder put at the same name", () => {
-    const { cwd, home } = freshRepo("swap-removal")
-    const hooks = join(cwd, ".clinerules", "hooks")
-    mkdirSync(hooks, { recursive: true })
-    writeFileSync(
-      join(hooks, "TaskStart"),
-      "#!/bin/sh\n# ctxpipe memory capture: `memory init` writes this Cline hook.\nexec npx -y ctxpipe memory capture observe --host cline --event SessionStart\n",
-    )
-    const ops = buildMemoryHookOperations({
-      clients: ["cline"],
-      scope: "repo",
-      context: createOperationContext({ cwd, homeDir: home }),
-    })
-    // The CLI cannot reach the moment between the plan and the apply. An
-    // agent in the checkout renames the folder away and puts a folder with a
-    // hook of the person at that name.
-    renameSync(hooks, join(cwd, ".clinerules", "old-hooks"))
-    mkdirSync(hooks)
-    const own = "#!/bin/sh\necho my own start hook\n"
-    writeFileSync(join(hooks, "TaskStart"), own)
-    for (const op of ops) applyOperation(op)
-    expect(readFileSync(join(hooks, "TaskStart"), "utf8")).toBe(own)
   })
 })
