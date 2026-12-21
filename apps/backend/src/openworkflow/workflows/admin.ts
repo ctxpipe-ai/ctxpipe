@@ -27,10 +27,6 @@ import { defineWorkflow } from "../defineObservedWorkflow.js"
  * `org_features.set` names the operator who asked and approved.
  */
 
-function adminInput<P extends z.ZodRawShape>(params: P) {
-  return adminRequest.extend({ params: z.object(params) })
-}
-
 const id = z.string().min(1)
 /** The ids that the console and the CRM intake accept for an account. */
 const accountId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, "is not an id")
@@ -49,7 +45,10 @@ function defineAdminWorkflow<P extends z.ZodRawShape, Output>(
     request: AdminRequest,
   ) => Promise<Output>,
 ) {
-  const schema = adminInput(params)
+  const linking = name === "admin.link-accounts"
+  const schema = adminRequest.extend({
+    params: linking ? z.strictObject(params) : z.object(params),
+  })
   return defineWorkflow(
     {
       name,
@@ -58,6 +57,7 @@ function defineAdminWorkflow<P extends z.ZodRawShape, Output>(
       // unknown parameter cannot inject fields or replace the request ID.
       logFields: (input) => {
         const parsed = schema.parse(input)
+        if (linking) return { requestId: parsed.requestId }
         const fields = Object.entries(parsed.params).filter(([key]) =>
           key.endsWith("Id"),
         )

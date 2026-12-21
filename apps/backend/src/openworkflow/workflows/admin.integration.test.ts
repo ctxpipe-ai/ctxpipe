@@ -940,6 +940,22 @@ describe("the fast path to off (admin.set-org-feature)", () => {
   })
 })
 
+/** The rows of sign-in, membership and permission of a user. */
+async function authState(userId: string) {
+  const db = getSystemDb()
+  return {
+    user: await db.select().from(users).where(eq(users.id, userId)),
+    memberships: await db
+      .select()
+      .from(members)
+      .where(eq(members.userId, userId)),
+    sessions: await db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.userId, userId)),
+  }
+}
+
 describe("admin.classify-accounts", () => {
   const userIds: string[] = []
   const organizationIds: string[] = []
@@ -1007,22 +1023,6 @@ describe("admin.classify-accounts", () => {
       expect(second).toEqual({ previous: { [a]: "internal", [b]: "internal" } })
     }
   })
-
-  /** The rows of sign-in, membership and permission of a user. */
-  async function authState(userId: string) {
-    const db = getSystemDb()
-    return {
-      user: await db.select().from(users).where(eq(users.id, userId)),
-      memberships: await db
-        .select()
-        .from(members)
-        .where(eq(members.userId, userId)),
-      sessions: await db
-        .select()
-        .from(sessions)
-        .where(eq(sessions.userId, userId)),
-    }
-  }
 
   afterAll(async () => {
     const db = getSystemDb()
@@ -1401,22 +1401,14 @@ describe("admin.link-accounts", () => {
   }
 
   /** The rows of sign-in, verification, access and classification of a user. */
-  async function authState(userId: string) {
+  async function linkState(userId: string) {
     const db = getSystemDb()
     return {
-      user: await db.select().from(users).where(eq(users.id, userId)),
+      ...(await authState(userId)),
       accounts: await db
         .select()
         .from(accounts)
         .where(eq(accounts.userId, userId)),
-      sessions: await db
-        .select()
-        .from(sessions)
-        .where(eq(sessions.userId, userId)),
-      memberships: await db
-        .select()
-        .from(members)
-        .where(eq(members.userId, userId)),
       classification: await db
         .select()
         .from(userClassifications)
@@ -1435,9 +1427,7 @@ describe("admin.link-accounts", () => {
     await getSystemDb()
       .insert(userClassifications)
       .values({ userId: third, override: "internal" })
-    const before = await Promise.all(
-      [primary, second, third].map((id) => authState(id)),
-    )
+    const before = await Promise.all([primary, second, third].map(linkState))
 
     expect(await link("link", primary, second)).toEqual({
       ok: true,
@@ -1452,9 +1442,9 @@ describe("admin.link-accounts", () => {
         [primary, third],
       ].sort(),
     )
-    expect(
-      await Promise.all([primary, second, third].map((id) => authState(id))),
-    ).toEqual(before)
+    expect(await Promise.all([primary, second, third].map(linkState))).toEqual(
+      before,
+    )
 
     expect(await link("unlink", primary, third)).toEqual({
       ok: true,
@@ -1482,8 +1472,8 @@ describe("admin.link-accounts", () => {
     for (const [operation, primaryUserId, userId, refusal] of [
       ["link", primary, primary, /cannot link to itself/],
       ["unlink", primary, primary, /cannot link to itself/],
-      ["link", primary, "user_missing", /User user_missing not found/],
-      ["link", "user_missing", member, /User user_missing not found/],
+      ["link", primary, "user_missing", /User not found/],
+      ["link", "user_missing", member, /User not found/],
       ["unlink", primary, "user_missing", /not found/],
       ["link", primary, unverified, /verified email/],
       ["link", unverified, otherMember, /verified email/],
@@ -1530,6 +1520,12 @@ describe("admin.link-accounts", () => {
     const member = await insertUser()
     for (const params of [
       { primaryUserId: primary, userId: member },
+      {
+        operation: "link",
+        primaryUserId: primary,
+        userId: member,
+        unexpected: true,
+      },
       { operation: "merge", primaryUserId: primary, userId: member },
       { operation: "link", userId: member },
       { operation: "link", primaryUserId: primary },
@@ -1589,8 +1585,10 @@ describe("admin.link-accounts", () => {
       .from(accountLinks)
       .where(inArray(accountLinks.userId, [a, b, c]))
     expect(rows).toHaveLength(1)
-    const [only] = rows
-    expect(rows.some((row) => row.primaryUserId === only?.userId)).toBe(false)
+    const [linkRow] = rows
+    expect(rows.some((row) => row.primaryUserId === linkRow?.userId)).toBe(
+      false,
+    )
 
     const primary = await insertUser()
     for (let i = 0; i < 7; i++)

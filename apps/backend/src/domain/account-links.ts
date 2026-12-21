@@ -1,4 +1,4 @@
-import { eq, inArray, or, type SQLWrapper, sql } from "drizzle-orm"
+import { eq, inArray, or } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
 import { accountLinks } from "../db/schema/account_links.js"
@@ -44,7 +44,7 @@ export async function changeAccountLink(input: {
       .for("no key update")
     for (const id of ids)
       if (!found.some((user) => user.id === id))
-        throw new AdminRefusal(`User ${id} not found`)
+        throw new AdminRefusal("User not found")
     const links = await tx
       .select()
       .from(accountLinks)
@@ -61,27 +61,20 @@ export async function changeAccountLink(input: {
       // Also for an account that is not verified now: an unlink only
       // separates accounts.
       if (current?.primaryUserId !== primaryUserId)
-        throw new AdminRefusal(
-          `User ${userId} is not linked to ${primaryUserId}`,
-        )
+        throw new AdminRefusal("Account is not linked to this primary account")
       await tx.delete(accountLinks).where(eq(accountLinks.userId, userId))
       return
     }
 
     if (found.some((user) => !user.emailVerified))
       throw new AdminRefusal("Only accounts with a verified email can link")
-    if (current)
-      throw new AdminRefusal(
-        `User ${userId} is already linked to ${current.primaryUserId}`,
-      )
+    if (current) throw new AdminRefusal("Account is already linked to a group")
     const primaryLink = linkOf(primaryUserId)
     if (primaryLink)
-      throw new AdminRefusal(
-        `User ${primaryUserId} is linked to ${primaryLink.primaryUserId}: use the primary account of the group`,
-      )
+      throw new AdminRefusal("Please use the primary account of the group")
     if (links.some((link) => link.primaryUserId === userId))
       throw new AdminRefusal(
-        `User ${userId} is the primary account of a group: unlink its accounts first`,
+        "This is the primary account of a group. Unlink its accounts first.",
       )
     const secondaries = links.filter(
       (link) => link.primaryUserId === primaryUserId,
@@ -90,25 +83,4 @@ export async function changeAccountLink(input: {
       throw new AdminRefusal("A group has at most 10 accounts")
     await tx.insert(accountLinks).values({ userId, primaryUserId })
   })
-}
-
-/**
- * SQL of the account group of the user `userId` (a column with its table
- * name) as the CRM gets it: the
- * primary account first, then the other accounts in byte order, with the
- * user. Null when the user is in no group. A group always has 2 accounts or
- * more, because a group with no secondary has no row.
- */
-export function accountGroupSql(userId: SQLWrapper) {
-  return sql<string[] | null>`(
-    select array[g.primary_user_id] || array(
-      select m.user_id from public.account_links m
-      where m.primary_user_id = g.primary_user_id
-      order by m.user_id collate "C")
-    from (
-      select l.primary_user_id from public.account_links l where l.user_id = ${userId}
-      union all
-      select ${userId} where exists (
-        select 1 from public.account_links l where l.primary_user_id = ${userId})
-    ) g)`
 }

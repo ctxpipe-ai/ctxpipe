@@ -381,16 +381,20 @@ describe("CRM intake outbox (Postgres)", () => {
   it("sends the whole account group to each account, apart from other work, and converges after a change, an unlink and a delete", async () => {
     const now = new Date()
     const sent = { sentAt: now, payload: null }
-    const ids = [] as string[]
-    const people = []
-    for (let i = 0; i < 4; i++) {
-      const person = await dueRow(sent)
-      ids.push(person.user.id)
-      people.push(person)
-    }
-    const [primary, b, c, d] = ids as [string, string, string, string]
-    const rowOf = (userId: string) =>
-      people.find((p) => p.user.id === userId)?.id ?? ""
+    const primary = (await dueRow(sent)).user.id
+    const {
+      id: bRow,
+      user: { id: b },
+    } = await dueRow(sent)
+    const {
+      id: cRow,
+      user: { id: c },
+    } = await dueRow(sent)
+    const {
+      id: dRow,
+      user: { id: d },
+    } = await dueRow(sent)
+    const ids = [primary, b, c, d]
     // A milestone that the intake cannot take now does not hold the links.
     await getSystemDb()
       .insert(crmIntakeOutbox)
@@ -432,7 +436,7 @@ describe("CRM intake outbox (Postgres)", () => {
       expect(byUser(linkEvents())).toEqual(
         byUser([primary, b, c].map((id) => group(id, all))),
       )
-      expect(await row(rowOf(b))).toMatchObject({
+      expect(await row(bRow)).toMatchObject({
         crmAccountIds: all,
         accountLinksDueAt: null,
       })
@@ -482,7 +486,7 @@ describe("CRM intake outbox (Postgres)", () => {
       await getSystemDb()
         .update(crmIntakeOutbox)
         .set({ crmAccountIds: null })
-        .where(eq(crmIntakeOutbox.id, rowOf(b)))
+        .where(eq(crmIntakeOutbox.id, bRow))
       await sendCrmAccountLinks(target, new Date(later.getTime() + 7200000))
       const three = [primary, ...sorted(b, c)]
       expect(linkEvents()[0]).toEqual(group(b, four))
@@ -494,7 +498,7 @@ describe("CRM intake outbox (Postgres)", () => {
           group(d, []),
         ]),
       )
-      expect(await row(rowOf(d))).toMatchObject({ crmAccountIds: null })
+      expect(await row(dRow)).toMatchObject({ crmAccountIds: null })
 
       // A deleted secondary: the others get the smaller group. A deleted
       // primary: each account that stays gets an empty group, also when its
@@ -513,7 +517,7 @@ describe("CRM intake outbox (Postgres)", () => {
       await getSystemDb().delete(users).where(eq(users.id, primary))
       await sendCrmAccountLinks(target, now)
       expect(linkEvents()).toEqual([group(c, [])])
-      expect(await row(rowOf(c))).toMatchObject({
+      expect(await row(cRow)).toMatchObject({
         crmAccountIds: null,
         accountLinksDueAt: null,
       })

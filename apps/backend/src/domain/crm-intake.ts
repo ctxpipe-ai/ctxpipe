@@ -44,7 +44,6 @@ import { storedConnectionStatus } from "../models/connection-status.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
 import { effectiveUserClassificationSql } from "./account-classification.js"
-import { accountGroupSql } from "./account-links.js"
 
 /*
  * Each sign-up becomes a person in the CRM of the ctxpipe team (CTX-1630),
@@ -644,18 +643,49 @@ export async function sendDueCrmRows(
   return counts
 }
 
+type CrmStateEvent = "account-classification" | "account-links"
+
 /**
- * Claim a sent sign-up for the Internal flag. Leave an ordinary customer’s
- * CRM record alone until an operator sets a class or a non-customer flag
- * needs clearing. A pending lease also means a previous request may have
- * reached Twenty. Retry the current value even after a reset or a timeout.
+ * Claim a sent sign-up whose current value differs from the last acknowledgment.
+ * Each event has its own lease. After a timeout, send the current value even if
+ * it now equals the last acknowledgment. Twenty may have received the old request.
  */
-async function claimClassification(now: Date) {
+async function claimCrmState(event: CrmStateEvent, now: Date) {
   const t = crmIntakeOutbox
+  const links = event === "account-links"
+  const due = links ? t.accountLinksDueAt : t.classificationDueAt
   const internal = sql<boolean>`${sql.raw(effectiveUserClassificationSql)} <> 'customer'`
+  // One primary followed by the other ids in byte order. No group gives null.
+  const group = sql<string[] | null>`(
+    select array[g.primary_user_id] || array(
+      select m.user_id from public.account_links m
+      where m.primary_user_id = g.primary_user_id
+      order by m.user_id collate "C")
+    from (
+      select l.primary_user_id from public.account_links l where l.user_id = ${t.userId}
+      union all
+      select ${t.userId} where exists (
+        select 1 from public.account_links l where l.primary_user_id = ${t.userId})
+    ) g)`
+  // An ordinary customer needs no initial classification. A user who lost
+  // verification can still unlink, so the email check applies only to the flag.
+  const changed = links
+    ? sql`${t.crmAccountIds} is distinct from ${group}`
+    : and(
+        or(
+          internal,
+          isNotNull(userClassifications.override),
+          isNotNull(t.crmInternal),
+        ),
+        sql`${t.crmInternal} is distinct from (${internal})`,
+      )
   return getSystemDb().transaction(async (tx) => {
     const [row] = await tx
-      .select({ id: t.id, appUserId: users.id, internal })
+      .select({
+        id: t.id,
+        appUserId: users.id,
+        value: links ? group : internal,
+      })
       .from(t)
       .innerJoin(users, eq(users.id, t.userId))
       .leftJoin(userClassifications, eq(userClassifications.userId, users.id))
@@ -663,174 +693,86 @@ async function claimClassification(now: Date) {
         and(
           eq(t.source, "app-signup"),
           isNotNull(t.sentAt),
-          eq(users.emailVerified, true),
-          or(
-            lte(t.classificationDueAt, now),
-            and(
-              isNull(t.classificationDueAt),
-              or(
-                internal,
-                isNotNull(userClassifications.override),
-                isNotNull(t.crmInternal),
-              ),
-              sql`${t.crmInternal} is distinct from (${internal})`,
-            ),
-          ),
+          links ? undefined : eq(users.emailVerified, true),
+          or(lte(due, now), and(isNull(due), changed)),
         ),
       )
-      // Fresh changes first, then the longest waiting retries. An old
-      // broken link must not hold back a new classification.
-      .orderBy(
-        sql`${t.classificationDueAt} asc nulls first`,
-        asc(t.sentAt),
-        asc(t.id),
-      )
+      .orderBy(sql`${due} asc nulls first`, asc(t.sentAt), asc(t.id))
       .limit(1)
       .for("update", { of: t, skipLocked: true })
     if (!row) return
     const lease = new Date(now.getTime() + CLAIM_LEASE_MS)
     await tx
       .update(t)
-      .set({ classificationDueAt: lease })
+      .set(
+        links ? { accountLinksDueAt: lease } : { classificationDueAt: lease },
+      )
       .where(eq(t.id, row.id))
-    return { ...row, lease }
+    return { ...row, lease, due }
   })
 }
 
 /**
- * Reconcile a bounded batch after normal deliveries. No network call holds a
- * transaction. Only the worker that owns the lease acknowledges it. A change
- * while a request is in flight makes the next pass send the new value.
+ * Post outside the transaction. Acknowledge the value sent only while we own
+ * the lease. A concurrent change then goes out on the next pass.
  */
-export async function sendCrmClassifications(
+async function sendCrmState(
   target: CrmIntakeTarget,
-  now = new Date(),
+  now: Date,
+  event: CrmStateEvent,
+  limit: number,
 ) {
   const t = crmIntakeOutbox
   const url = new URL("events", target.url).href
-  for (let i = 0; i < 4; i++) {
-    const row = await claimClassification(now)
+  for (let i = 0; i < limit; i++) {
+    const row = await claimCrmState(event, now)
     if (!row) break
-    const { appUserId, internal } = row
-    const status = await post(
-      url,
-      target,
-      JSON.stringify({ event: "account-classification", appUserId, internal }),
-    )
+    const { appUserId, value } = row
+    const body =
+      typeof value === "boolean"
+        ? { event, appUserId, internal: value }
+        : { event, appUserId, accountIds: value ?? [] }
+    const status = await post(url, target, JSON.stringify(body))
+    const retry =
+      status === 202 ? null : new Date(now.getTime() + CRM_STATE_RETRY_MS)
     await getSystemDb()
       .update(t)
       .set(
-        status === 202
-          ? { crmInternal: internal, classificationDueAt: null }
+        typeof value === "boolean"
+          ? {
+              classificationDueAt: retry,
+              crmInternal: retry ? undefined : value,
+            }
           : {
-              classificationDueAt: new Date(now.getTime() + CRM_STATE_RETRY_MS),
+              accountLinksDueAt: retry,
+              crmAccountIds: retry ? undefined : value,
             },
       )
-      .where(and(eq(t.id, row.id), eq(t.classificationDueAt, row.lease)))
+      .where(and(eq(t.id, row.id), eq(row.due, row.lease)))
     if (status !== 202) {
       log.warn({
-        step: "crm-intake.classification",
-        message: "CRM intake will retry the account classification",
+        step:
+          event === "account-links"
+            ? "crm-intake.account-links"
+            : "crm-intake.classification",
+        message: "CRM intake will retry the account update",
         status: String(status),
       })
-      // A conflict concerns just this link. A service failure may affect every person.
+      // A conflict concerns just this contact. A service failure can affect all of them.
       if (status !== 409) break
     }
   }
 }
 
-/**
- * Claim a sent sign-up whose account group (ADR-074 decision 8) differs from
- * the group that the CRM acknowledged, or whose retry is due. A user who was
- * never in a group has nothing to send. A pending lease also means that an
- * earlier request may have reached the CRM: the retry sends the current
- * group, so the CRM gets the newest group last.
- */
-async function claimAccountLinks(now: Date) {
-  const t = crmIntakeOutbox
-  // Qualified: Drizzle writes a bare column name in the select list, and a
-  // bare `user_id` in the subquery is the column of `account_links`.
-  const group = accountGroupSql(sql`${t}.${sql.identifier(t.userId.name)}`)
-  return getSystemDb().transaction(async (tx) => {
-    const [row] = await tx
-      .select({ id: t.id, appUserId: t.userId, accountIds: group })
-      .from(t)
-      .where(
-        and(
-          eq(t.source, "app-signup"),
-          isNotNull(t.sentAt),
-          or(
-            lte(t.accountLinksDueAt, now),
-            and(
-              isNull(t.accountLinksDueAt),
-              sql`${t.crmAccountIds} is distinct from ${group}`,
-            ),
-          ),
-        ),
-      )
-      .orderBy(
-        sql`${t.accountLinksDueAt} asc nulls first`,
-        asc(t.sentAt),
-        asc(t.id),
-      )
-      .limit(1)
-      .for("update", { skipLocked: true })
-    if (!row?.appUserId) return
-    const lease = new Date(now.getTime() + CLAIM_LEASE_MS)
-    await tx.update(t).set({ accountLinksDueAt: lease }).where(eq(t.id, row.id))
-    return { ...row, appUserId: row.appUserId, lease }
-  })
-}
-
-/**
- * Send the account group of each changed account, one account at a time,
- * apart from the milestones and the classification. Each account gets the
- * whole group, the primary first, or `[]` when it left its group: an unlink,
- * or the delete of another account of the group. No network call holds a
- * transaction, and only the worker that owns the lease acknowledges it. The
- * acknowledgment keeps the group that the request sent, so a change while a
- * request runs sends the new group at the next pass. A 409 (the CRM has no
- * single person for an account yet) concerns this account only; another
- * failure stops the pass. Each failure tries again after the retry time.
- */
-export async function sendCrmAccountLinks(
+export function sendCrmClassifications(
   target: CrmIntakeTarget,
   now = new Date(),
 ) {
-  const t = crmIntakeOutbox
-  const url = new URL("events", target.url).href
-  for (let i = 0; i < 10; i++) {
-    const row = await claimAccountLinks(now)
-    if (!row) break
-    const accountIds = row.accountIds ?? []
-    const status = await post(
-      url,
-      target,
-      JSON.stringify({
-        event: "account-links",
-        appUserId: row.appUserId,
-        accountIds,
-      }),
-    )
-    await getSystemDb()
-      .update(t)
-      .set(
-        status === 202
-          ? { crmAccountIds: row.accountIds, accountLinksDueAt: null }
-          : {
-              accountLinksDueAt: new Date(now.getTime() + CRM_STATE_RETRY_MS),
-            },
-      )
-      .where(and(eq(t.id, row.id), eq(t.accountLinksDueAt, row.lease)))
-    if (status !== 202) {
-      log.warn({
-        step: "crm-intake.account-links",
-        message: "CRM intake will retry the account links",
-        status: String(status),
-      })
-      if (status !== 409) break
-    }
-  }
+  return sendCrmState(target, now, "account-classification", 4)
+}
+
+export function sendCrmAccountLinks(target: CrmIntakeTarget, now = new Date()) {
+  return sendCrmState(target, now, "account-links", 10)
 }
 
 /**
