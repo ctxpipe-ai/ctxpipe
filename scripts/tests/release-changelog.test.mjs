@@ -88,6 +88,49 @@ test("a major bump is breaking, the older versions stay as they are, and a chang
   )
 })
 
+test("a release entry opens the version with no heading, and each group is sorted by its area label", () => {
+  const older = "## 1.0.0\n\n### Major Changes\n\n- abc1234: First release.\n"
+  const changelog = changelogAfterVersion(
+    {
+      highlights: '---\n"@fixture/a": major\n---\n\nrelease: **Version 2.** It is new.\n\n- **One.** A point.\n  - A sub point.\n',
+      "chat-b": '---\n"@fixture/a": minor\n---\n\nfeature: **Chat:** Second chat change.\n',
+      "mcp-x": '---\n"@fixture/a": minor\n---\n\nfeature!: **MCP:** Remove `x`.\n',
+      "aws-y": '---\n"@fixture/a": minor\n---\n\nfeature: **AWS CDK:** Add `y`.\n',
+      "chat-a": '---\n"@fixture/a": minor\n---\n\nfeature: **Chat:** A chat change.\n',
+      "api-z": '---\n"@fixture/a": minor\n---\n\nfeature!: **API:** Remove `z`.\n',
+    },
+    `# @fixture/a\n\n${older}`,
+  )
+  assert.equal(
+    changelog,
+    [
+      "# @fixture/a",
+      "",
+      "## 2.0.0",
+      "",
+      "**Version 2.** It is new.",
+      "",
+      "- **One.** A point.",
+      "  - A sub point.",
+      "",
+      "### Features",
+      "",
+      "- **Breaking:** **API:** Remove `z`.",
+      "- **Breaking:** **MCP:** Remove `x`.",
+      "- **AWS CDK:** Add `y`.",
+      "- **Chat:** A chat change.",
+      "- **Chat:** Second chat change.",
+      "",
+      older,
+    ].join("\n"),
+  )
+})
+
+test("the guard accepts a release changeset", () => {
+  assert.equal(changesetProblem('---\n"ctxpipe": major\n---\n\nrelease: **Version 2.**\n'), null)
+  assert.match(changesetProblem('---\n"ctxpipe": major\n---\n\nrelease!: **Version 2.**\n'), /no kind/)
+})
+
 test("regroup keeps a published version of a package that the release does not bump", () => {
   const published = "# ctxpipe\n\n## 0.5.2\n\n### Patch Changes\n\n- abc1234: The CLI works.\n"
   assert.equal(regroup(published), published)

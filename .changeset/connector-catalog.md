@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": minor
 ---
 
-feature: Add connection is now a catalog: views by group, a search, one state for each provider, and Fix for a connection that needs a reconnect or an unfinished setup.
+feature: **Connectors:** Add connection is a catalog with groups, a search, and one state for each provider. The Connectors page shows each connection as a tile. A connection that needs a reconnect, or that has an unfinished setup, offers Fix.

@@ -750,3 +750,9 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** workflow
 - **Date:** 2026-12-12
 - **Source:** CTX-2075: the probe of the OrgBench arm `tools-rovo` read a second answer shape that only its brief named. The dispute "the brief requires both shapes" escalated, and the CTO decided: "if we don't call it we don't need it." The lead added: "going forward: code with no caller is removed even if a brief names it; do not escalate those."
+
+### Release notes and self-host docs never present OpenRouter as the default or recommended model provider; describe the model settings of each provider in neutral words
+- **Rule:** This rule applies to a changeset, the release notes, and each self-hosting docs page. Do not call OpenRouter the default, the recommended, or the usual model provider. Do not use it as the example provider ("for example Jev on OpenRouter"). Hosted ctxpipe uses OpenRouter. A self-hoster picks the provider and the model: Amazon Bedrock, an OpenAI-compatible endpoint, Gemini for the decision model, or OpenRouter. Describe each one in the same neutral words. Some true facts apply only to OpenRouter, for example a rule for a `baseUrl` on `openrouter.ai`, the zero data retention routing, or `MODEL_PROVIDER_ALLOWLIST`. For such a fact, name OpenRouter plainly as the condition ("when the `baseUrl` is on OpenRouter, …"), not as a default or a suggestion. This rule is about text. It does not change the code defaults of the model settings (see the rule on the default model tiers).
+- **Category:** docs
+- **Date:** 2026-12-11
+- **Source:** CTO, review of the 4.0.0 release notes of `@ctxpipe/aws-cdk` (CTX-1747): the highlights said "By default, this model is Jev on OpenRouter".
