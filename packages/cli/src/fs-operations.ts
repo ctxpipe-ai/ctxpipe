@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
-  chmodSync,
   closeSync,
+  fchmodSync,
   existsSync,
   fstatSync,
   lstatSync,
@@ -211,7 +211,7 @@ function inFolderOf<T>(
  */
 function openPlain(
   name: string,
-): { fd: number; ino: number; dev: number } | null | undefined {
+): { fd: number; ino: number; dev: number; mode: number } | null | undefined {
   let fd: number
   try {
     fd = openSync(name, "r")
@@ -235,7 +235,7 @@ function openPlain(
     closeSync(fd)
     return undefined
   }
-  return { fd, ino: open.ino, dev: open.dev }
+  return { fd, ino: open.ino, dev: open.dev, mode: open.mode }
 }
 
 /** Whether `name` in the working folder is still the file that was opened. */
@@ -255,9 +255,12 @@ function stillSame(
  * The text of the plain file of `name` in the working folder, with its
  * identity; null when there is no file, undefined when it is no plain file.
  */
-function readPlain(
-  name: string,
-): { text: string; file: { ino: number; dev: number } | null } | undefined {
+function readPlain(name: string):
+  | {
+      text: string
+      file: { ino: number; dev: number; mode: number } | null
+    }
+  | undefined {
   const opened = openPlain(name)
   if (opened === undefined) return undefined
   if (opened === null) return { text: "", file: null }
@@ -306,11 +309,27 @@ function writeInFolder(
       const next = nextText(op, read.file ? read.text : null)
       if (next === null) return false
       const temp = `${name}.${randomUUID()}.tmp`
-      const mode =
-        op.type === "write-text" && op.executable && !read.file ? 0o755 : 0o666
-      writeFileSync(temp, next, { encoding: "utf8", flag: "wx", mode })
+      const mode = read.file
+        ? read.file.mode & 0o7777
+        : (op.type === "write-text" && op.executable ? 0o755 : 0o666) &
+          ~process.umask()
+      // The temp file starts private, gets its mode through its own handle,
+      // and must still be that file at the rename.
+      const fd = openSync(temp, "wx", 0o600)
+      let made: ReturnType<typeof fstatSync>
       try {
-        if (read.file) chmodSync(temp, statSync(name).mode)
+        writeFileSync(fd, next, "utf8")
+        fchmodSync(fd, mode)
+        made = fstatSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+      try {
+        const now = lstatSync(temp)
+        if (now.ino !== made.ino || now.dev !== made.dev)
+          throw new Error(
+            `${op.path} changed while init ran, so init stopped. Run init again.`,
+          )
         inPlace()
         if (!stillSame(name, read.file))
           throw new Error(
