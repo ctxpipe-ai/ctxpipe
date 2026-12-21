@@ -223,6 +223,20 @@ export async function markPoolTaskFailing(
   return moved ?? null
 }
 
+/** The row while it is `failing`, or null. */
+export async function failingPoolTask(id: string): Promise<PoolTask | null> {
+  const [row] = await getSystemDb()
+    .select()
+    .from(agentSandboxPoolTasks)
+    .where(
+      and(
+        eq(agentSandboxPoolTasks.id, id),
+        eq(agentSandboxPoolTasks.state, "failing"),
+      ),
+    )
+  return row ?? null
+}
+
 export async function claimedPoolTask(
   sessionId: string,
 ): Promise<PoolTask | null> {

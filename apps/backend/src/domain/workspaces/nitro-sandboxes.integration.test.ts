@@ -1067,11 +1067,12 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     await expect(provider(channel).create({})).rejects.toThrow()
 
-    // No channel and no vault stay open with no row.
+    // No channel and no vault stay open with no row. The broker does not
+    // wait for a stop: the sweep stops a task with no row.
     const sessionId = channel.opened[0] ?? ""
     expect(channel.closed).toEqual([sessionId])
     expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
-    expect(ecs.stopped).toEqual([ready?.taskArn])
+    expect(ecs.stopped).toEqual([])
   })
 
   it("records no handoff after the deadline of the database clock", async () => {
@@ -1233,6 +1234,33 @@ describe("nitro sandbox provider (Postgres)", () => {
     await expect(provider(channel).create({})).rejects.toThrow()
 
     expect(performance.now() - started).toBeLessThan(5_000)
+    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+  })
+
+  it("raises the alarm for a start marker with no poll also when the config delete stalls", async () => {
+    const events = captureLogs()
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    const task = ecs.tasks.get(ready?.taskArn ?? "")
+    if (task) task.paused = true
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() })
+    // Another holder of the URL puts the marker; the deadline is half a
+    // second away, and the config delete never answers.
+    onConfigPut = async (key) => {
+      objects.set(key.replace("/config.json", "/start"), "")
+      vi.setSystemTime(Date.now() + 29_500)
+    }
+    configDeleteGates = [new Promise<void>(() => undefined)]
+    const channel = fakeChannel()
+    channel.onFirstPoll = async () => {
+      vi.setSystemTime(Date.now() + 300)
+    }
+
+    await expect(provider(channel).create({})).rejects.toThrow()
+
+    expect(events.map((event) => event.step)).toContain(
+      "agent.sandbox.start_marker_taken",
+    )
     expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
   })
 
@@ -1519,6 +1547,26 @@ describe("nitro sandbox provider (Postgres)", () => {
       expect(vaultsDeleted.sort()).toEqual(
         [runVaultName(failed.id), runVaultName(blocked.id)].sort(),
       )
+    })
+
+    it("cleans up in the same pass a session whose move to failing ran twice", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      const row = await claimedRow(handle.id)
+      const task = ecs.tasks.get(row?.taskArn ?? "")
+      if (task) task.status = "STOPPED"
+      ecs.autoRun = false
+      // The first move of the sweep committed, but its answer was lost, so
+      // Postgres runs the move again and finds no claimed row.
+      onDescribe = async () => {
+        await markPoolTaskFailing(row?.id ?? "")
+      }
+
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(await rows()).toEqual([])
     })
 
     it("fails no handoff before its deadline on the database clock, also when the clock of the sweep is fast", async () => {

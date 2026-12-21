@@ -65,6 +65,7 @@ import {
   admitPoolTask,
   claimedPoolTask,
   claimPoolTask,
+  failingPoolTask,
   isClaimOpen,
   deletePoolTask,
   deletePoolWait,
@@ -487,9 +488,11 @@ async function withinLimit<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * Moves a claimed row to `failing`, and logs the cause. Gives the row, or
- * null when another broker moved it first (or, with `handoffMs`, when the
- * handoff has a record or its deadline did not pass on the database clock).
+ * Moves a claimed row to `failing`, and logs the cause. Gives the `failing`
+ * row to clean up, also when the row was `failing` already (a move whose
+ * answer was lost and that Postgres ran again finds no claimed row). Gives
+ * null when the row stays claimed (with `handoffMs`: the handoff has a
+ * record, or its deadline did not pass on the database clock) or is gone.
  */
 async function failSession(
   row: PoolTask,
@@ -497,7 +500,7 @@ async function failSession(
   options: { task?: Task; handoffMs?: number } = {},
 ): Promise<PoolTask | null> {
   const failing = await markPoolTaskFailing(row.id, options)
-  if (!failing) return null
+  if (!failing) return failingPoolTask(row.id)
   if (
     options.task &&
     agentContainer(options.task)?.exitCode === AGENT_EXIT_CODE.startMarkerTaken
@@ -734,19 +737,19 @@ export async function sweepAgentTasks(
 ): Promise<void> {
   const now = Date.now()
 
-  // The rows that failed before, and the claims, all at the same time.
-  await sweepStep("sessions", async () => {
-    const [failing, claimed] = await Promise.all([
-      listPoolTasks(["failing"]),
-      listPoolTasks(["claimed"]),
-    ])
-    await Promise.all([
-      ...failing.map((row) =>
-        sweepStep("cleanup", () => cleanUpSession(target, services, row)),
-      ),
-      sweepClaimed(target, services, claimed, now),
-    ])
-  })
+  // The rows that failed before, and the claims, at the same time.
+  await Promise.all([
+    sweepStep("cleanup", async () => {
+      await Promise.all(
+        (await listPoolTasks(["failing"])).map((row) =>
+          sweepStep("cleanup", () => cleanUpSession(target, services, row)),
+        ),
+      )
+    }),
+    sweepStep("claimed", async () =>
+      sweepClaimed(target, services, await listPoolTasks(["claimed"]), now),
+    ),
+  ])
 
   // The tasks before the rows: a row exists before its task starts, so each
   // task that a row owns is in the rows that come after.
@@ -939,26 +942,30 @@ async function handOff(
     )
     if (!(await waitFor(() => objectExists(target, keys.startMarker))))
       throw new Error("The agent task did not take its config in time")
-    // The delete ends at the deadline; then the failure path revokes the
-    // vault and tries the delete again.
-    const deleted = await ask(async () => {
-      await deleteConfig(target, row.taskKey)
-      return true
-    })
-    if (!deleted)
-      throw new Error("The config of the agent task was not deleted in time")
-    configDeleted = true
-    // The acknowledgment of this handoff: the first poll comes through the
-    // session vault, which only the holder of the config reaches. A start
-    // marker with no poll after it came from another holder of its URL.
-    const polled = await waitFor(async () => {
-      const poll = await services.channel.firstPoll(input.sessionId)
-      return poll !== undefined && poll.getTime() <= until
-    })
+    // The config delete and the wait for the first poll run at the same
+    // time, and both end at the deadline. The acknowledgment of this
+    // handoff is the first poll: it comes through the session vault, which
+    // only the holder of the config reaches, so a start marker with no poll
+    // after it came from another holder of its URL. A delete that did not
+    // end goes to the failure path, which deletes the vault first and tries
+    // the delete again.
+    const [deleted, polled] = await Promise.all([
+      ask(async () => {
+        await deleteConfig(target, row.taskKey)
+        return true
+      }),
+      waitFor(async () => {
+        const poll = await services.channel.firstPoll(input.sessionId)
+        return poll !== undefined && poll.getTime() <= until
+      }),
+    ])
+    configDeleted = deleted === true
     if (!polled) {
       logStartMarkerTaken(row.taskKey)
       throw new Error("The agent task did not poll its channel in time")
     }
+    if (!configDeleted)
+      throw new Error("The config of the agent task was not deleted in time")
     if (!(await markPoolTaskHandedOff(row.id, HANDOFF_MS)))
       throw new Error(
         "The handoff ended after its deadline, or a sweep failed it",
@@ -983,8 +990,9 @@ async function handOff(
  * Gives up a claim before its config write: deletes the row and stops the
  * task. When the row is not claimed any more (a sweep failed the session,
  * or Postgres ran this delete again after a lost answer), the session ends,
- * and this throws: the caller deletes the vault and closes the channel,
- * which is safe also when a sweep does it too.
+ * and this throws at once: the caller deletes the vault and closes the
+ * channel, which is safe also when a sweep does it too, and the sweep stops
+ * the task.
  */
 async function dropClaim(
   target: NitroTarget,
@@ -992,12 +1000,12 @@ async function dropClaim(
   reason: string,
   cause: unknown,
 ): Promise<void> {
-  const deleted = await deletePoolTask(row.id, "claimed")
-  await stopTask(target, row.taskArn, reason)
-  if (!deleted)
+  if (!(await deletePoolTask(row.id, "claimed")))
+    // The caller deletes the vault first; the sweep stops the task.
     throw new Error("The claim of the session ended during its handoff", {
       cause,
     })
+  await stopTask(target, row.taskArn, reason)
 }
 
 /**
