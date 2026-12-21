@@ -250,6 +250,9 @@ export async function runIndexSandbox(
     )
       return ended.result
     await new Promise((resolve) => setTimeout(resolve, waitMs))
+    // A wait that woke too late gives no attempt: less than a cold start is
+    // left (`latestRetryStart`).
+    if (Date.now() > latestRetryStart(deadline)) return ended.result
   }
 }
 

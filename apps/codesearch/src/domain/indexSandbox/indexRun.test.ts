@@ -920,7 +920,7 @@ describe("runIndexSandbox", () => {
       }
     })
 
-    it("starts no task when the wait woke so late that less than a cold start is left", async () => {
+    it("starts no new attempt when the wait woke so late that less than a cold start is left", async () => {
       // Only Date is fake. The wait (its own length, 4_321 ms) wakes 100 s
       // late: 6.5 minutes of the run, less the wait and the delay, leave
       // less than 5 minutes for the second attempt.
@@ -940,10 +940,10 @@ describe("runIndexSandbox", () => {
         const result = await run({ runMs: 390_000, capacityWaitMs: 4_321 })
         expect(result.status).toBe("no_capacity")
         expect(runTaskBodies).toHaveLength(1)
+        // No second attempt: no span, no upload.
         expect(runSpans()).toEqual([
-          expect.objectContaining({ "index.sandbox.attempt": 1 }),
           expect.objectContaining({
-            "index.sandbox.attempt": 2,
+            "index.sandbox.attempt": 1,
             "index.sandbox.outcome": "no_capacity",
           }),
         ])
