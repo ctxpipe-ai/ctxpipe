@@ -400,6 +400,19 @@ test("notes of the version PR that are not text do not stop the release", () => 
   assert.equal(release(dir), plainNotes(dir))
 })
 
+test("notes of the version PR that are a submodule entry do not stop the release", () => {
+  const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
+  release(dir)
+  git(dir, "checkout", "-q", "changeset-release/main")
+  git(dir, "rm", "-q", "--cached", "packages/a/CHANGELOG.md")
+  git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},packages/a/CHANGELOG.md`)
+  git(dir, "commit", "-q", "-m", "A submodule entry")
+  git(dir, "push", "-q", "origin", "changeset-release/main")
+  git(dir, "checkout", "-q", "-f", "main")
+  commitChangesets(dir, { "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** It works.\n' })
+  assert.equal(release(dir), plainNotes(dir))
+})
+
 test("a version PR with no history in common with main does not stop the release", () => {
   const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
   git(dir, "checkout", "-q", "--orphan", "changeset-release/main")

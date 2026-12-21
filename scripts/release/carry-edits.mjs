@@ -28,8 +28,12 @@ import { join } from "node:path"
 // job does not push notes with no edits.
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28 })
 
-// The text of a file at a commit, or null when the commit has no such file.
-const show = (commit, path) => (git("ls-tree", "--name-only", commit, "--", path).trim() ? git("show", `${commit}:${path}`) : null)
+// The text of a file at a commit, or null when the commit has no such regular
+// file (for example a submodule entry that a writer of the version PR made).
+function show(commit, path) {
+  const [mode, type, object] = git("ls-tree", commit, "--", path).split(/\s+/)
+  return type === "blob" && /^1006[0-7]{2}$/.test(mode) ? git("cat-file", "blob", object) : null
+}
 
 // The notes up to the end of their newest version, and the published versions
 // after it.
