@@ -242,15 +242,15 @@ export async function runIndexSandbox(
   for (let attempt = 1; ; attempt += 1) {
     const ended = await attemptRun(input, attempt, deadline)
     deadline = ended.deadline
+    const waitMs = input.capacityWaitMs ?? 60_000
+    // A wait that reaches the deadline gives no attempt: the run ends now.
     if (
       ended.result.status !== "no_capacity" ||
       attempt >= 3 ||
-      Date.now() >= (deadline?.getTime() ?? 0)
+      Date.now() + waitMs >= (deadline?.getTime() ?? 0)
     )
       return ended.result
-    await new Promise((resolve) =>
-      setTimeout(resolve, input.capacityWaitMs ?? 60_000),
-    )
+    await new Promise((resolve) => setTimeout(resolve, waitMs))
   }
 }
 

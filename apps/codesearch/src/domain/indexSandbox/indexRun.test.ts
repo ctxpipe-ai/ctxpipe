@@ -896,20 +896,19 @@ describe("runIndexSandbox", () => {
       expect(await s3Server.keys()).toEqual([])
     })
 
-    it("starts no new task and signs no URL when the wait reached the deadline of the first attempt", async () => {
+    it("ends at once, with no wait and no new task, when the wait would reach the deadline", async () => {
       noCapacityFirst(Number.POSITIVE_INFINITY)
+      const started = Date.now()
       const result = await run({ runMs: 2_000, capacityWaitMs: 2_500 })
       expect(result.status).toBe("no_capacity")
+      expect(Date.now() - started).toBeLessThan(2_500)
       expect(runTaskBodies).toHaveLength(1)
-      // The second attempt stopped after its upload, before its config.
       expect(runSpans()).toEqual([
-        expect.objectContaining({ "index.sandbox.attempt": 1 }),
         expect.objectContaining({
-          "index.sandbox.attempt": 2,
+          "index.sandbox.attempt": 1,
           "index.sandbox.outcome": "no_capacity",
         }),
       ])
-      expect(runSpans()[1]).not.toHaveProperty("index.sandbox.stop_reason")
       expect(await s3Server.keys()).toEqual([])
     })
 
