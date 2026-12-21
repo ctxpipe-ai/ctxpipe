@@ -33,8 +33,8 @@ initDb(databaseUrl)
 // Before the worker schedules or runs a job: the config throws, so the CLI
 // does not start the worker.
 await refuseVercelSandboxRows()
-// Nitro: the pool of agent tasks and its sweep (ADR-082). A missing setting
-// logs one error; the chat turns then fail with it.
+// Nitro: the pool of agent tasks and its sweep (ADR-082). A failed start
+// logs an error and tries again each minute.
 void startNitroBroker()
 // The plane serves each org. Model settings that cannot reach OpenRouter
 // (planeModelsReachable) log one error here.

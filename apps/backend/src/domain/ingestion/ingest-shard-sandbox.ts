@@ -25,6 +25,7 @@ import {
 import { ingestSandbox } from "../workspaces/ingest-sandbox.js"
 import { nitroRuntime } from "../workspaces/nitro-runtime.js"
 import { resolveRepositoryReadCredential } from "../workspaces/resolve-revision.js"
+import { isHostedProvider } from "../workspaces/sandbox-callback-host.js"
 import { sandboxFetchUrl } from "../workspaces/sandbox-credential-rules.js"
 import { postgresSandboxLocks } from "../workspaces/sandbox-lock-store.js"
 import {
@@ -295,9 +296,7 @@ function withShardLock<T>(
 export function ingestIsolation(): "docker" | "agentcore" | "nitro" {
   const isolation = lockedSandboxProvider(process.env) ?? "docker"
   assertIngestProvider(isolation)
-  return isolation === "agentcore" || isolation === "nitro"
-    ? isolation
-    : "docker"
+  return isHostedProvider(isolation) ? isolation : "docker"
 }
 
 type ShardBox = {

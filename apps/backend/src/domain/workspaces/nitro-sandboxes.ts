@@ -1085,10 +1085,12 @@ async function claimTask(
 
 /**
  * True when a command reaches the task through the channel of its session:
- * two tries of 15 seconds each.
+ * two tries of 15 seconds each, 5 seconds apart, so that a short fault does
+ * not end a live session.
  */
 async function answers(sandbox: SandboxHandle): Promise<boolean> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) await sleep(5_000)
     const result = await sandbox.process
       .exec("true", { signal: AbortSignal.timeout(15_000) })
       .catch(() => undefined)
