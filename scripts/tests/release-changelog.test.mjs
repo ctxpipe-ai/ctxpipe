@@ -391,3 +391,13 @@ test("in a conflict, the edit wins, and a new entry keeps its place between edit
   assert.doesNotMatch(notes, /new on main/)
   assert.match(notes, /^- \*\*AAA:\*\* One, edited\.\n- \*\*BBB:\*\* Two\.\n- \*\*CCC:\*\* Three, edited\.\n {2}<<<<<<< not a conflict$/m)
 })
+
+test("a version PR with no history in common with main does not stop the release", () => {
+  const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
+  git(dir, "checkout", "-q", "--orphan", "changeset-release/main")
+  writeFileSync(join(dir, "packages/a/CHANGELOG.md"), "# @fixture/a\n\nOther notes.\n")
+  git(dir, "commit", "-q", "-am", "unrelated")
+  git(dir, "push", "-q", "-f", "origin", "changeset-release/main")
+  git(dir, "checkout", "-q", "-f", "main")
+  assert.equal(release(dir), plainNotes(dir))
+})

@@ -66,20 +66,21 @@ function resolve(edited, base, added) {
   for (const part of partsOf(added)) {
     const commit = commitOf(part[0])
     const isAddition = commit ? !known.has(commit) : part[0].startsWith("#") && !base.includes(part[0])
-    if (isAddition) additions.set(anchor, [...(additions.get(anchor) ?? []), ...part])
+    if (isAddition) additions.set(anchor, (additions.get(anchor) ?? []).concat(part))
     else anchor = commit ?? anchor
   }
-  const out = [...(additions.get(null) ?? [])]
+  // Concat, not push(...): a long list must not reach the argument limit.
+  let out = additions.get(null) ?? []
   additions.delete(null)
   for (const part of partsOf(edited)) {
-    out.push(...part)
+    out = out.concat(part)
     const commit = commitOf(part[0])
     if (additions.has(commit)) {
-      out.push(...additions.get(commit))
+      out = out.concat(additions.get(commit))
       additions.delete(commit)
     }
   }
-  for (const rest of additions.values()) out.push(...rest)
+  for (const rest of additions.values()) out = out.concat(rest)
   return out
 }
 
@@ -103,9 +104,9 @@ function merge(dir, edited, base, added) {
   // The exit code is the number of conflicts, or more than 127 for an error.
   if (result.status === null || result.status > 127) throw new Error(`git merge-file failed: ${result.stderr}`)
   if (result.status === 0) return result.stdout
-  const [start, middle, split, end] = ["<", "|", "=", ">"].map((letter) => letter.repeat(size))
+  const [start, middle, divider, end] = ["<", "|", "=", ">"].map((letter) => letter.repeat(size))
   const lines = result.stdout.split("\n")
-  const out = []
+  let out = []
   for (let index = 0; index < lines.length; index++) {
     if (lines[index] !== `${start} edited`) {
       out.push(lines[index])
@@ -115,10 +116,10 @@ function merge(dir, edited, base, added) {
     let side = sides.edited
     for (index++; lines[index] !== `${end} new`; index++) {
       if (lines[index] === `${middle} base`) side = sides.base
-      else if (lines[index] === split) side = sides.new
+      else if (lines[index] === divider) side = sides.new
       else side.push(lines[index])
     }
-    out.push(...resolve(sides.edited, sides.base, sides.new))
+    out = out.concat(resolve(sides.edited, sides.base, sides.new))
   }
   return out.join("\n")
 }
@@ -142,7 +143,14 @@ if (spawnSync("git", ["merge-base", "--is-ancestor", remote, "HEAD"]).status ===
 // first-parent history of main is a reviewed merge. Another commit, for
 // example of a branch that a merge kept, could hold code that nobody
 // reviewed, so the script keeps no edit then.
-const base = git("merge-base", "HEAD", remote).trim()
+// A branch with no history in common with main has no base: exit code 1.
+const found = spawnSync("git", ["merge-base", "HEAD", remote], { encoding: "utf8" })
+if (found.status === 1) {
+  console.log("::warning::The version PR has no history in common with main, so no edit is kept.")
+  process.exit(0)
+}
+if (found.status !== 0) throw new Error(`git merge-base failed: ${found.stderr}`)
+const base = found.stdout.trim()
 if (!git("rev-list", "--first-parent", "HEAD").split("\n").includes(base)) {
   console.log(`::warning::The version PR is not made from a commit of main (${base}), so no edit is kept.`)
   process.exit(0)
@@ -157,19 +165,29 @@ git("worktree", "add", "-q", "--detach", worktree, base)
 try {
   // The notes of the base, as `pnpm ci:version` writes them there, with no
   // format step: the format step of this run changes the same lines in the
-  // new notes and in the version PR, so the merge keeps it.
-  const config = join(worktree, ".changeset/config.json")
-  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), format: false }))
-  execFileSync("changeset", ["version"], { cwd: worktree, stdio: ["ignore", "ignore", "inherit"] })
-  execFileSync(process.execPath, ["scripts/release/changelog.mjs"], { cwd: worktree, stdio: "inherit" })
-  for (const file of files) {
+  // new notes and in the version PR, so the merge keeps it. The writer of the
+  // version PR chooses the base, so a base that does not render keeps no edit
+  // and does not stop the release.
+  let rendered = true
+  try {
+    const config = join(worktree, ".changeset/config.json")
+    writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), format: false }))
+    execFileSync("changeset", ["version"], { cwd: worktree, stdio: ["ignore", "ignore", "inherit"] })
+    execFileSync(process.execPath, ["scripts/release/changelog.mjs"], { cwd: worktree, stdio: "inherit" })
+  } catch (error) {
+    console.log(`::warning::The notes of the version PR base ${base} do not render (${error.message}), so no edit is kept.`)
+    rendered = false
+  }
+  for (const file of rendered ? files : []) {
     const baseNotes = existsSync(join(worktree, file)) ? readFileSync(join(worktree, file), "utf8") : ""
     const editedNotes = show(remote, file)
-    // A package that the version PR does not bump has no unreleased version:
-    // the base, which this job rendered, decides it, and the version PR must
-    // show the same version.
+    // A package that the base or this run does not bump has no unreleased
+    // version: the renders of this job decide it, and the version PR must show
+    // the version of the base.
+    const published = (show("HEAD", file) ?? "").split("\n")
     const newest = /^## .*$/m.exec(baseNotes)?.[0]
-    if (!newest || (show("HEAD", file) ?? "").split("\n").includes(newest)) continue
+    const current = /^## .*$/m.exec(readFileSync(file, "utf8"))?.[0]
+    if (!newest || !current || published.includes(newest) || published.includes(current)) continue
     if (/^## .*$/m.exec(editedNotes ?? "")?.[0] !== newest) continue
     // Only the unreleased version of the version PR counts.
     const edited = [...split(editedNotes)[0], ...split(baseNotes)[1]].join("\n")
