@@ -708,11 +708,21 @@ function buildCodexHooksOperation({
 }: {
   path: string
   context: OperationContext
-}): WriteTextOperation {
+}): Operation {
+  // In the repository, init changes no Codex config through a link: the link
+  // can lead to the config of another checkout.
+  const repo = !relative(context.cwd, path).startsWith("..")
+  if (repo && linkOnPath(context.cwd, path))
+    return {
+      type: "manual",
+      description: `keep ${relativePath(path, context.cwd)}, which is a link`,
+      detail: `${relativePath(path, context.cwd)} is a link, or in a linked folder, so init did not change it. Add the memory capture hooks to the file that it links to yourself.`,
+    }
   return {
     type: "write-text",
     path,
     description: `install Codex memory capture hooks at ${relativePath(path, context.cwd)}`,
+    ...(repo ? { noLinkIn: context.cwd } : {}),
     content(existing) {
       return upsertCodexConfigToml(existing, context.captureScript)
     },

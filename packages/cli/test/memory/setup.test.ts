@@ -1208,3 +1208,56 @@ describe("the README seed of an older init", () => {
     )
   })
 })
+
+describe("memory init and a Codex config that is a link", () => {
+  it("changes no Codex config of another checkout through a link, and names the step", () => {
+    const { cwd, home } = freshRepo("codex-link")
+    const other = mkdtempSync(join(tmpdir(), "ctxpipe-codex-other-"))
+    const config =
+      '[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "./wrap.sh memory capture observe --host codex"\n\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"\n'
+    writeFileSync(join(other, "config.toml"), config)
+    mkdirSync(join(cwd, ".codex"))
+    symlinkSync(join(other, "config.toml"), join(cwd, ".codex", "config.toml"))
+
+    const output = ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      // Only the capture hooks: the host memory step has its own checks.
+      "--keep-host-memory",
+      "--non-interactive",
+    ])
+
+    expect(readFileSync(join(other, "config.toml"), "utf8")).toBe(config)
+    expect(output).toContain(
+      ".codex/config.toml is a link, or in a linked folder, so init did not change it.",
+    )
+  })
+})
+
+describe("a step that follows no link", () => {
+  it("reads no file through a link that appears after the plan", () => {
+    const { cwd, home } = freshRepo("read-race")
+    const ops = buildMemoryHookOperations({
+      clients: ["codex"],
+      scope: "repo",
+      context: createOperationContext({ cwd, homeDir: home }),
+    })
+    // The CLI cannot reach the moment between the plan and the apply, so the
+    // test calls the plan and the apply steps of init itself. An agent in the
+    // checkout makes AGENTS.md a link to a private file of the person.
+    const secret = join(mkdtempSync(join(tmpdir(), "ctxpipe-secret-")), "key")
+    writeFileSync(secret, "private-key-text\n")
+    symlinkSync(secret, join(cwd, "AGENTS.md"))
+    for (const op of ops) {
+      try {
+        applyOperation(op)
+      } catch {
+        // A step with a link on its path stops init there.
+      }
+    }
+    expect(lstatSync(join(cwd, "AGENTS.md")).isSymbolicLink()).toBe(true)
+    expect(readFileSync(secret, "utf8")).toBe("private-key-text\n")
+  })
+})

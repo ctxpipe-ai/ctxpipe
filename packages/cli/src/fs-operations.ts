@@ -1,8 +1,12 @@
 import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   lstatSync,
+  openSync,
   mkdirSync,
   readFileSync,
   readlinkSync,
@@ -132,10 +136,42 @@ export function linkOnPath(root: string, path: string): boolean {
   return false
 }
 
+/**
+ * The text of the file of a step, null when there is no file, or undefined
+ * when the step leaves the file as it is. With `noLinkIn`, the read follows
+ * no link at the file, and a link or another kind of file stays as it is: a
+ * link swapped in during the read cannot bring the text of another file into
+ * the repository.
+ */
+function readStepFile(op: {
+  path: string
+  noLinkIn?: string
+}): string | null | undefined {
+  if (!op.noLinkIn)
+    return existsSync(op.path) ? readFileSync(op.path, "utf8") : null
+  let fd: number
+  try {
+    fd = openSync(op.path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") return undefined
+    throw error
+  }
+  try {
+    return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : undefined
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** The new text of a write operation, or null when the file stays as it is. */
 function plannedWrite(op: Operation): string | null {
   if (op.type === "write-json") {
-    const existing = readJsonObject(op.path)
+    const text = op.noLinkIn ? readStepFile(op) : undefined
+    if (op.noLinkIn && text === undefined) return null
+    const existing = op.noLinkIn
+      ? parseJsonObject(text ?? null)
+      : readJsonObject(op.path)
     const next = op.content(existing)
     // Equal in content: keep the file with its own format.
     if (
@@ -147,7 +183,8 @@ function plannedWrite(op: Operation): string | null {
     return `${JSON.stringify(next, null, 2)}\n`
   }
   if (op.type === "write-text") {
-    const previous = existsSync(op.path) ? readFileSync(op.path, "utf8") : null
+    const previous = readStepFile(op)
+    if (previous === undefined) return null
     if (previous !== null && op.skipIfExists) return null
     const next = op.content(previous)
     return next === previous ? null : next

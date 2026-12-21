@@ -234,7 +234,9 @@ function seedText(
     path,
     description: `seed ${relativePath(path, cwd)} (${olderSeeds.length > 0 ? "if absent or an unchanged older seed" : "only if absent"})`,
     // An older seed is replaced only in a plain file of the repository: a
-    // link can lead to the file of another checkout.
+    // link can lead to the file of another checkout. The step checks again
+    // as it writes.
+    ...(olderSeeds.length > 0 ? { noLinkIn: cwd } : {}),
     content: (existing) =>
       existing == null ||
       (olderSeeds.includes(existing) && !linkOnPath(cwd, path))
