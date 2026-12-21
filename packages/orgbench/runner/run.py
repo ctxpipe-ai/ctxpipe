@@ -181,7 +181,94 @@ def sources_text(config, twin, arm, base):
     return text
 
 
+def records_prompt(config, twin, arm):
+    """The system prompt of a records arm: the text of the harness that it copies, with the roots of the twin and the parts of the arm (RUNNER.md, "The records arms")."""
+    prompt, records = config["records"], twin.get("records")
+    if not records:
+        raise SystemExit("the records arms need the roots of the twin: `records` of the twin in arms.json")
+    if list(records["repos"]) != plan_names(twin):
+        raise SystemExit("the records notes of the twin must name each repository of the plan, in its order")
+    text = prompt["text"] + (prompt["ws"] if "workspace" in arm["recordsRoots"] else "") + (prompt["ctx"] if arm["mcp"] else "")
+    roots = ", ".join(f"{name} ({note})" for name, note in records["repos"].items())
+    return text.format(Org=twin["taskset"]["org"], repoRoots=roots, chatNote=records["chat"], ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"])
+
+
+def plan_names(twin):
+    """The folder name of each repository of the twin plan, in its order."""
+    return [r["source"].split("/")[1] for r in corpus.plan_repositories(twin)]
+
+
+def github_owner(twin):
+    """The GitHub owner of the repositories, issues and pull requests of the twin plan."""
+    owners = {r["source"].split("/")[0] for r in corpus.plan_repositories(twin)}
+    if len(owners) != 1:
+        raise SystemExit(f"the records arms need one GitHub owner for the repositories of the plan, not {sorted(owners)}")
+    return owners.pop()
+
+
+def records_servers(arm):
+    """The MCP servers of a records arm, in the order of the config of Claude Code."""
+    servers = {"records": {"type": "http", "url": "http://records-snapshot/records"}, "tracker": {"type": "http", "url": "http://records-snapshot/tracker"}}
+    if arm["mcp"]:
+        servers["ctxpipe"] = {"type": "http", "url": "http://ctxpipe-mcp-proxy/mcp"}
+    return servers
+
+
+def expected_tools(config, arm):
+    """The tools that a session of a records arm must list in its init event, else None: the run refuses an attempt with another set."""
+    if not arm.get("recordsRoots"):
+        return None
+    tools = [f"mcp__records__{name}" for name in ("search", "files", "read")] + [f"mcp__tracker__{name}" for name in ("issue_search", "issue_read", "issue_comments")]
+    return tools + [f"mcp__ctxpipe__{name}" for name in config["records"]["mcpTools"]] if arm["mcp"] else tools
+
+
+def records_job(args, config, twin, arm, model, task_dir, run_id):
+    """The Harbor job of a records arm: Claude Code in print mode with the settings of the harness that it copies (RUNNER.md, "The records arms").
+
+    The system prompt replaces the one of Claude Code, the session has no
+    built-in tool and only the MCP servers of the arm (records-tools.yaml,
+    and the MCP proxy for ctxpipe), tool search is off, and the question is
+    the user message (no extra instruction). The verifier reads the answer
+    from the last message (`result`), as that harness did. No checkout:
+    the code is only in `records`.
+    """
+    files = ["model-gateway.yaml", "egress-sidecar.yaml", *(["mcp-proxy.yaml"] if arm["mcp"] else []), "records-tools.yaml"]
+    hosts = ["ctxpipe-model-gateway", *(["ctxpipe-mcp-proxy"] if arm["mcp"] else []), "records-snapshot"]
+    shared = config["records"]
+    agent = {
+        "import_path": "records_claude_code:RecordsClaudeCode",
+        "model_name": model["id"],
+        "kwargs": {
+            "version": config["claudeCodeVersion"],
+            # No --max-budget-usd: Claude Code would show the budget to the
+            # model, and that harness did not. The model gateway keeps the cap.
+            "max_turns": shared["maxTurns"],
+            "reasoning_effort": shared["effort"],
+            "system_prompt": records_prompt(config, twin, arm),
+            "tools": "",
+            "mcp_config": json.dumps({"mcpServers": records_servers(arm)}),
+            "strict_mcp_config": True,
+            "config": {"disableAllHooks": True, "autoMemoryEnabled": False},
+        },
+        "env": {"ENABLE_TOOL_SEARCH": "false"},
+        "extra_allowed_hosts": hosts,
+        "base_url": "http://ctxpipe-model-gateway",
+    }
+    return {
+        "job_name": run_id,
+        "jobs_dir": str(args.out / "jobs"),
+        "n_attempts": 1,
+        "n_concurrent_trials": 1,
+        "environment": {"type": "docker", "extra_docker_compose": [str(BENCH / name) for name in files]},
+        "agents": [agent],
+        "tasks": [{"path": str(task_dir)}],
+        "extra_instructions": [],
+    }
+
+
 def preamble(config, twin, arm, arm_name, repos):
+    if arm.get("recordsRoots"):
+        return records_prompt(config, twin, arm)
     # A build of a generation (`ctx:kept`, `tools+ctx:c1`) is its arm (`ctx`, `tools+ctx`).
     where = sources_text(config, twin, arm, arm_name.split(":")[0])
     where = where.format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"], checkout=checkout(repos, twin))
@@ -189,6 +276,8 @@ def preamble(config, twin, arm, arm_name, repos):
 
 
 def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpus_dir):
+    if arm.get("recordsRoots"):
+        return records_job(args, config, twin, arm, model, task_dir, run_id)
     # The tasks allow no egress in the agent phase (task.toml); the agent
     # reaches only the model gateway, the MCP proxy in the CTX arm, and the
     # source twin in the arm tools. The arm tools+ctx reaches both.
@@ -386,27 +475,40 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
             SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
             **{f"STORE_TWIN_{name.upper()}_URL": f"http://localhost/{name}" if (Path(twin["store"]).expanduser() / name).is_dir() else "" for name in ("jira", "confluence")},
         )
-    elif arm.get("sourceTools"):
+    elif has_twin(arm):
         env.update(
-            GITHUB_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
             SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
             SOURCE_TWIN_GITHUB=str(corpus_dir / "github"),
             SOURCE_TWIN_CHAT=str(corpus_dir / "chat"),
             SOURCE_TWIN_FRONTMATTER=str(corpus.twin_frontmatter(corpus_dir, build=False)),
             SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
         )
+    if arm.get("sourceTools") and not twin.get("store"):
+        env["GITHUB_SNAPSHOT_TOKEN"] = SNAPSHOT_TOKEN
+    if arm.get("recordsRoots"):
+        # The records server (records-tools.yaml): the roots of the arm, the
+        # GitHub owner of the tracker, and Harbor imports the agent of the arm.
+        env.update(
+            PYTHONPATH=str(BENCH / "harbor_agents"),
+            RECORDS_SCRIPT=str(BENCH / "records_server.py"),
+            RECORDS_VIEW=str(corpus.records_view(twin, corpus_dir, build=False)),
+            RECORDS_ROOTS=",".join(plan_names(twin) + arm["recordsRoots"]),
+            RECORDS_ORG=github_owner(twin),
+            RECORDS_REPOS=",".join(plan_names(twin)),
+        )
     if proxied(arm):
         # The arm tools-rovo: the hosted server, with the scoped token as
         # Authorization, and each tool of the server. The CTX arm: the stack
         # under test, with the bench key as x-api-key, and the tools of
-        # `mcpTools` of the arm ctx (also for the arm tools+ctx).
+        # `mcpTools` of the arm ctx (also for the arm tools+ctx), or of the
+        # records arms.
         rovo = arm.get("rovo")
         env.update(
             MCP_PROXY_UPSTREAM=(args.rovo_url or rovo) if rovo else endpoint["url"],
             MCP_PROXY_KEY=args.rovo["auth"] if rovo else key,
             MCP_PROXY_AUTH_HEADER="Authorization" if rovo else "x-api-key",
             MCP_PROXY_CONVERSATION_ID=run_id,
-            MCP_PROXY_TOOLS="*" if rovo else ",".join(config["arms"]["ctx"]["mcpTools"]),
+            MCP_PROXY_TOOLS="*" if rovo else ",".join((config["records"] if arm.get("recordsRoots") else config["arms"]["ctx"])["mcpTools"]),
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
@@ -430,6 +532,8 @@ def checked_servers(arm, job):
     Both arms of the pair get the check, so a missing vendor server cannot
     bias one side. The earlier arms keep their records as they are.
     """
+    if arm.get("recordsRoots"):
+        return list(records_servers(arm))
     return [s["name"] for s in job["agents"][0].get("mcp_servers", [])] if arm.get("combines") else None
 
 
@@ -440,6 +544,11 @@ def run_id_of(model_name, arm_name, task, trial):
     """
     arm = arm_name.replace(":", "-").replace("+", "-")
     return f"bench-{model_name}-{arm}-{task}-t{trial}-{int(time.time())}"
+
+
+def has_twin(arm):
+    """The arm has a source twin of the trial: the source tools of the arm tools, or the tracker of a records arm."""
+    return bool(arm.get("sourceTools") or arm.get("recordsRoots"))
 
 
 def proxied(arm):
@@ -522,6 +631,16 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
     if arm.get("sourceTools"):
         # A change of the twin or of the pinned MCP server is a new key.
         key["sourceTools"] = source_tools_hash(twin)
+    if arm.get("recordsRoots"):
+        # A change of the records server, of the twin, of the code that builds
+        # the roots or of the agent of the arm is a new key; so is a new
+        # workspace commit (the name of the records view) or a new setting.
+        digest = hashlib.sha256()
+        for name in ("records_server.py", "records-tools.yaml", "source_twin.py", "twin-frontmatter.ts", "corpus.py", "harbor_agents/records_claude_code.py"):
+            digest.update(name.encode() + b"\0" + (BENCH / name).read_bytes() + b"\0")
+        key["recordsTools"] = digest.hexdigest()
+        key["recordsView"] = corpus.records_view(twin, corpus.view_of(twin, size)[0], build=False).name
+        key["records"] = config["records"]
     if direct_key():
         # A run with no BYOK check never becomes a baseline of the runs that have it.
         key["modelHost"] = "anthropic"
@@ -781,7 +900,7 @@ def main():
     cap_usd = args.cap_usd if args.cap_usd is not None else (tier["capUsd"] if tier else 2.0)
     if tier and cap_usd > tier["capUsd"]:
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
-    if not (args.candidate or args.kept) and (combined := [a for a in arms if config["arms"][a].get("combines") and config["arms"][a]["mcp"]]):
+    if not (args.candidate or args.kept) and (combined := [a for a in arms if (config["arms"][a].get("combines") or config["arms"][a].get("recordsRoots")) and config["arms"][a]["mcp"]]):
         # OrgBench 1.1 reads a build on the bench stack, never production: no bench key or query goes out.
         raise SystemExit(f"the arm {combined[0]} reads a build on the bench stack: give --kept REF (and --candidate REF for a climb)")
     rovo_urls = [config["arms"][arm.split(":")[0]]["rovo"] for arm in arms if config["arms"][arm.split(":")[0]].get("rovo")]
@@ -947,8 +1066,10 @@ def main():
         with lock:
             if state["corpus"] is None:
                 state["corpus"] = corpus.build(twin, args.repos)
-                if not twin.get("store") and any(config["arms"][a.split(":")[0]].get("sourceTools") for a in arms):
+                if not twin.get("store") and any(has_twin(config["arms"][a.split(":")[0]]) for a in arms):
                     corpus.twin_frontmatter(state["corpus"])
+                if any(config["arms"][a.split(":")[0]].get("recordsRoots") for a in arms):
+                    corpus.records_view(twin, state["corpus"])
             return state["corpus"]
 
     def run_job(job, reserve):
@@ -988,7 +1109,7 @@ def main():
         endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
         task_dir = args.tasks_dir / task
         server = server_part(arm)
-        files = corpus_dir() if arm["mountCorpus"] or arm.get("mountRepos") or arm["goldContext"] or arm.get("sourceTools") else None
+        files = corpus_dir() if arm["mountCorpus"] or arm.get("mountRepos") or arm["goldContext"] or has_twin(arm) else None
         run = None
         for attempt in range(1, 4):
             if attempt > 1:
@@ -1005,7 +1126,7 @@ def main():
             # The cap of the run in the gateway: the cost of a stopped run reads it, not the cap of a later invocation.
             (args.out / "gateway" / run_id / "cap.txt").write_text(str(model["runCapUsd"]))
             snapshot = {}
-            if arm.get("sourceTools"):
+            if has_twin(arm):
                 (args.out / "sources" / run_id).mkdir(parents=True)
             if proxied(arm):
                 (args.out / "mcp" / run_id).mkdir(parents=True)
@@ -1031,12 +1152,14 @@ def main():
                 snapshot["after"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
             run = record_run(
                 out=args.out, run_id=run_id, model=model_name, arm=arm_name, task=task, trial=trial,
-                attempt=attempt, repos=repos, cap_usd=model["runCapUsd"], mcp=arm["mcp"], sources=arm.get("sourceTools", False),
+                attempt=attempt, repos=repos, cap_usd=model["runCapUsd"], mcp=arm["mcp"], sources=has_twin(arm),
                 started=started, ended=ended, telemetry_env=endpoint["telemetry"] if endpoint else args.telemetry_env,
                 task_dir=task_dir, snapshot=snapshot, rovo=args.rovo["site"] if arm.get("rovo") else None,
                 panel_and_agent_usd=None if args.run_total_usd is None else reserve - server,
                 # An arm of OrgBench 1.1 measures nothing when one of its servers is missing.
                 servers=checked_servers(arm, job),
+                # The records arms: the tools of the session, and the GitHub owner of their `PR/` citations.
+                session_tools=expected_tools(config, arm), records_owner=arm.get("recordsRoots") and github_owner(twin),
             )
             # Each Claude generation of the run must use the Anthropic key of
             # the account (BYOK). The judge panel checks its own calls, and

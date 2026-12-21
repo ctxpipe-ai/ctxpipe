@@ -67,6 +67,36 @@ def combined(arm):
     return bool(arm["mcp"] and arm.get("sourceTools"))
 
 
+def own_comparison(arm):
+    """The arm compares only with arms of its own harness: tools+ctx with tools-neutral, a records arm with the records arms."""
+    return combined(arm) or bool(arm.get("recordsRoots"))
+
+
+# The paired score deltas of the records arms (RUNNER.md, "The records arms"):
+# (arm, baseline). run.py runs an arm with ctxpipe only as a build of the
+# bench stack, so it is its kept build.
+RECORDS_PAIRS = (("records+ctx:kept", "records"), ("records+ws", "records"), ("records+ws+ctx:kept", "records+ws"), ("records+ws+ctx:kept", "records+ctx:kept"))
+
+
+def records_pairs(by_arm, tasks_meta):
+    """The score and cost delta of each pair of RECORDS_PAIRS whose two arms ran."""
+    return {
+        f"{arm} − {baseline}": {"score": paired(by_arm, arm, tasks_meta, baseline), "costUsd": paired(by_arm, arm, tasks_meta, baseline, run_cost)}
+        for arm, baseline in RECORDS_PAIRS
+        if arm in by_arm and baseline in by_arm
+    }
+
+
+def records_summary(runs):
+    """The facts of the runs of a records arm that `choice_summary` does not give: the runs that called ctxpipe first, that called `records` on a `workspace` path that the server answered, and that stopped at the turn limit, and the calls of `records` by root."""
+    return {
+        "ctxpipeFirstRuns": sum("ctxpipe" in (((r.get("choice") or {}).get("firstUse") or {}).get("providers") or []) for r in runs),
+        "workspaceRuns": sum(bool(((r.get("records") or {}).get("roots") or {}).get("workspace")) for r in runs),
+        "turnLimitRuns": sum(r.get("stopReason") == "error_max_turns" for r in runs),
+        "roots": dict(sum((collections.Counter((r.get("records") or {}).get("roots") or {}) for r in runs), collections.Counter())),
+    }
+
+
 class Counts(NamedTuple):
     calls: int
     arg_errors: int
@@ -89,8 +119,8 @@ def failure_class(run, arm):
         return "own-service error"
     if run["errorClass"] == "infra":
         return "infra"
-    used = (arm["mcp"] and ctxpipe_counts(run).calls) or (arm.get("sourceTools") and source_calls(run, arm))
-    if (arm["mcp"] or arm.get("sourceTools")) and not used:
+    used = (arm["mcp"] and ctxpipe_counts(run).calls) or (arm.get("sourceTools") and source_calls(run, arm)) or (arm.get("recordsRoots") and run["mcpCalls"])
+    if (arm["mcp"] or arm.get("sourceTools") or arm.get("recordsRoots")) and not used:
         return "tool not used"
     if arm["goldContext"]:
         return "reasoning with gold opened"
@@ -167,8 +197,10 @@ def arm_summary(runs, pass_at, arm):
             "tasksWithZeroSourceCalls": sum(all(source_calls(r, arm) == 0 for r in rs) for rs in by_task.values()),
             "requests": {service: routes for service in ("github", "jira", "confluence", "zulip", "mail") if (routes := sum_routes(service))},
         }
-    if arm.get("combines"):
+    if arm.get("combines") or arm.get("recordsRoots"):
         summary["choice"] = choice_summary(runs, pass_at, arm)
+    if arm.get("recordsRoots"):
+        summary["records"] = records_summary(runs)
     if arm["mcp"]:
         summary["mcp"] = {
             "calls": ctx_calls,
@@ -539,11 +571,11 @@ def analyze(folder, pass_at, l0_wins=()):
             "model": model,
             "repos": repos,
             "arms": {arm: arm_summary(rs, pass_at, arm_config(config, arm)) for arm, rs in sorted(by_arm.items())},
-            # The arm tools+ctx compares only with tools-neutral (`incremental`).
-            "paired": {arm: paired(by_arm, arm, tasks_meta) for arm in sorted(by_arm) if arm != BASELINE and BASELINE in by_arm and not combined(arm_config(config, arm))},
+            # The arm tools+ctx compares only with tools-neutral (`incremental`), and a records arm only with the records arms (`recordsPaired`).
+            "paired": {arm: paired(by_arm, arm, tasks_meta) for arm in sorted(by_arm) if arm != BASELINE and BASELINE in by_arm and not own_comparison(arm_config(config, arm))},
             # The primary comparator (ADR-075, revision 2026-12-01).
-            "pairedTools": {arm: paired(by_arm, arm, tasks_meta, TOOLS) for arm in sorted(by_arm) if arm != TOOLS and TOOLS in by_arm and not combined(arm_config(config, arm))},
-            "pairedCheckout": {arm: paired(by_arm, arm, tasks_meta, CHECKOUT) for arm in sorted(by_arm) if arm != CHECKOUT and CHECKOUT in by_arm and not combined(arm_config(config, arm))},
+            "pairedTools": {arm: paired(by_arm, arm, tasks_meta, TOOLS) for arm in sorted(by_arm) if arm != TOOLS and TOOLS in by_arm and not own_comparison(arm_config(config, arm))},
+            "pairedCheckout": {arm: paired(by_arm, arm, tasks_meta, CHECKOUT) for arm in sorted(by_arm) if arm != CHECKOUT and CHECKOUT in by_arm and not own_comparison(arm_config(config, arm))},
             "runs": [] if aggregate_only else [
                 {k: r[k] for k in ("task", "arm", "trial", "score", "mcpCalls", "argErrors", "errorClass")}
                 # Each search with its refs and the opened ones.
@@ -562,6 +594,8 @@ def analyze(folder, pass_at, l0_wins=()):
             for arm in sorted(by_arm) if combined(arm_config(config, arm)) and NEUTRAL in by_arm
         }:
             entry["incremental"] = incremental
+        if pairs := records_pairs(by_arm, tasks_meta):
+            entry["recordsPaired"] = pairs
         candidates = [name for name in invocation.get("builds") or {} if name != build_of(KEPT)]
         if KEPT in by_arm and (candidates or len([a for a in by_arm if a.startswith("ctx:")]) > 1):
             entry["generation"] = generation(by_arm, tasks_meta, rules["keep"], l0_wins, invocation.get("builds"))
@@ -572,7 +606,7 @@ def analyze(folder, pass_at, l0_wins=()):
         if aggregate_only:
             # A holdout or sealed task gives no result of its own (ADR-075
             # decision 12); a stratum can hold one task, so it goes too.
-            for p in [*entry["paired"].values(), *entry["pairedTools"].values(), *entry["pairedCheckout"].values(), *(part for i in entry.get("incremental", {}).values() for part in (i["score"], i["costUsd"]))]:
+            for p in [*entry["paired"].values(), *entry["pairedTools"].values(), *entry["pairedCheckout"].values(), *(part for i in [*entry.get("incremental", {}).values(), *entry.get("recordsPaired", {}).values()] for part in (i["score"], i["costUsd"]))]:
                 del p["perTask"], p["strata"]
         report["groups"].append(entry)
     return report
@@ -660,14 +694,17 @@ def markdown(report):
         incremental = g.get("incremental", {})
         for baseline, pairs in ((NEUTRAL, {arm: i["score"] for arm, i in incremental.items()}), (TOOLS, g.get("pairedTools", {})), (CHECKOUT, g.get("pairedCheckout", {})), (BASELINE, g["paired"])):
             for arm, p in pairs.items():
-                lines.append(f"**{arm} − {baseline}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}. Smallest difference that this count of tasks finds (80% power): {p['smallestEffect']}.")
-                if baseline == NEUTRAL:
-                    cost = incremental[arm]["costUsd"]
-                    lines.append(f"- $/run: mean delta {cost['delta']}, 95% CI {cost['ci95']}.")
-                for name, strata in p.get("strata", {}).items():
-                    lines.append(f"- {name}: " + ", ".join(f"{k} {v['delta']} (n={v['tasks']})" for k, v in strata.items()))
-                lines.append("")
+                lines += pair_lines(f"{arm} − {baseline}", p, incremental[arm]["costUsd"] if baseline == NEUTRAL else None)
+        for name, pair in g.get("recordsPaired", {}).items():
+            lines += pair_lines(name, pair["score"], pair["costUsd"])
         for arm, s in g["arms"].items():
+            if "records" in s:
+                x = s["records"]
+                lines.append(
+                    f"**{arm} records:** ctxpipe called first in {x['ctxpipeFirstRuns']} of {s['runs']} runs; a records call on a `workspace` path in {x['workspaceRuns']} runs; the turn limit stopped {x['turnLimitRuns']} runs. "
+                    f"Calls of records by root: {x['roots']}. The turns, the time and the cost of each arm are in the table above."
+                )
+                lines.append("")
             if "sources" in s:
                 src = s["sources"]
                 lines.append(f"**{arm} process:** {src['mcpCalls']} MCP calls, {src['tasksWithZeroSourceCalls']} tasks with no source call, {s['ownServiceErrorRuns']} runs with an own-service error. Requests: " + ("; ".join(f"{service} {sum(routes.values())} {routes}" for service, routes in src["requests"].items()) or "none") + ".")
@@ -707,6 +744,15 @@ def markdown(report):
             lines.append(f"| {r['task']} | {r['arm']} | {r['trial']} | {r['score']} | {r['mcpCalls']} | {r['argErrors']} | {'—' if r['goldOpened'] is None else len(r['goldOpened'])} | {r['usd']} | {r['failure'] or ''} | {' '.join(sha[:8] for sha in r['workspaceShas'])} |")
         lines.append("")
     return "\n".join(lines)
+
+
+def pair_lines(name, p, cost=None):
+    """The lines of one paired delta of the report: the score, the cost when given, and the strata."""
+    lines = [f"**{name}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}. Smallest difference that this count of tasks finds (80% power): {p['smallestEffect']}."]
+    if cost:
+        lines.append(f"- $/run: mean delta {cost['delta']}, 95% CI {cost['ci95']}.")
+    lines += [f"- {stratum}: " + ", ".join(f"{k} {v['delta']} (n={v['tasks']})" for k, v in strata.items()) for stratum, strata in p.get("strata", {}).items()]
+    return [*lines, ""]
 
 
 def write_report(folder, pass_at=1.0, l0_wins=()):

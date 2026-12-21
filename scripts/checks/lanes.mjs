@@ -320,6 +320,11 @@ const fileNeeds = {
     programs: ["container-platform"],
     prerequisites: ["docker"],
   },
+  // It starts the records and tracker servers of OrgBench with Docker Compose.
+  "packages/orgbench/src/records-arm.test.ts": {
+    programs: ["container-platform"],
+    prerequisites: ["docker"],
+  },
 }
 
 const json = async (script, args) => {

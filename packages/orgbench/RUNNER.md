@@ -18,6 +18,7 @@ OrgBench is the org-scale benchmark for context engines ([ADR-075](../../.ai/mem
 | `model-gateway.yaml` | The model gateway of each run: a Compose service that holds the model key, sends each Claude request only to Anthropic, and stops the run at its cap. |
 | `mcp-proxy.yaml` | The MCP proxy of the CTX arm: a Compose service that holds the bench key and forwards only `/mcp`. |
 | `source_twin.py`, `source-tools.yaml` | The source tools of the arm `tools`: the source twin (the snapshot as a GitHub Enterprise server and a Zulip server) and the GitHub MCP server, as Compose services of each trial (see [The arm tools](#the-arm-tools)). |
+| `records_server.py`, `records-tools.yaml`, `harbor_agents/records_claude_code.py` | The records arms: the MCP servers `records` (ripgrep and reads over read-only roots) and `tracker` (the GitHub issues of the source twin) as one Compose service, and the Claude Code agent of Harbor with the flags of the harness that the arms copy. See [The records arms](#the-records-arms). |
 | `store_check.py` | Checks the vendor-JSON store of an org twin: the required fields, the key and id forms, and that nothing is after T (see [The vendor-JSON store](#the-vendor-json-store)). |
 | `store-to-context.ts`, `jira-markup.ts` | The converters of a store into the ctxpipe mirror shapes, with the renderers of the product mirrors: the context repository of the CTX arm. `jira-markup.ts` converts Jira wiki markup to Markdown. |
 | `store_twin.py`, `store-tools.yaml` | The source tools of the arm `tools` for a twin with a store: the store twin (GitHub, Jira, Confluence and the list archive) with the GitHub and Atlassian MCP servers (see [The store twin](#the-store-twin)). |
@@ -283,6 +284,62 @@ The arms run on each twin with a `where` of the arms `tools` and `ctx` (Zulip, F
 - **The earlier comparisons do not change.** The steps of `ctx` against `tools` used the sentence of the arm `tools`, which tells the agent to use each vendor tool. Their numbers are not comparable with `incremental`, and they stay as they are.
 - **No public score.** OrgBench 1.1 has no published score and no release claim yet.
 - The gold of a Jira, Confluence or mail record of the Flink tools is not matched (`goldListed` and `goldOpened` are 0 for those records), as in the arm `tools`.
+
+## The records arms
+
+The records arms copy, on a twin, the harness of an evaluation of ctxpipe that a team wrote for its own use. A step can then measure that harness, and change one part at a time. The arms are opt-in: no tier and no default runs them, and the other arms, their prompts, their cache keys and the published results do not change.
+
+| Arm | `records` roots | ctxpipe |
+| --- | --- | --- |
+| `records` | Each repository of the plan, `chat`, `PR` | No |
+| `records+ws` | The same, and `workspace` | No |
+| `records+ctx` | Each repository of the plan, `chat`, `PR` | Yes |
+| `records+ws+ctx` | The same, and `workspace` | Yes |
+
+**What each part copies.**
+
+| Part | The copy |
+| --- | --- |
+| Agent | Claude Code in print mode, with the pinned version of `arms.json` (`claudeCodeVersion`). The model `opus` (Opus 5.5) at effort `medium`, and `--max-turns 10` (`maxTurns` and `effort` of `records` in `arms.json`, the settings that the four arms share). |
+| System prompt | `--system-prompt` replaces the system prompt of Claude Code with the prompt of that harness (`text`, `ws` and `ctx` of `records` in `arms.json`): the roots of the twin with a note for each (`records` of the twin), then one sentence for `workspace` and one for ctxpipe when the arm has them. The question of `instruction.md` is the user message, with its answer format. `run.py` adds no preamble. |
+| Tools | `--tools ""`: no built-in tool. `--strict-mcp-config` with `--mcp-config`: only the servers of the arm. `ENABLE_TOOL_SEARCH=false`: Claude Code sends each MCP tool in each request. Harbor's agent has none of these flags, so `harbor_agents/records_claude_code.py` adds them as options, and `run.py` names it with `import_path`. |
+| Settings | `disableAllHooks` and `autoMemoryEnabled: false` (`--settings`), and no `CLAUDE.md` in the trial. |
+| The tool set | The recorder refuses an attempt whose `init` event does not list exactly the tools of the arm (`expected_tools` of `run.py`): an infrastructure error, so the attempt runs again. A run that the MCP server refused, or with an error of the own service, keeps that class. |
+| `records` | `search`, `files` and `read`, with the names, descriptions, arguments and text answers of that harness (`records_server.py`). Each path is `<root>/<sub>`; a path out of a root of the arm, or with `..`, gets `Invalid path or query. Use a listed relative path.` `search` is `rg --no-config --no-ignore --hidden --sort path -i -n --max-columns 350 --max-columns-preview --no-heading --with-filename -e <query> -- <places>` with a timeout of 5 s, and gives `<N> matches` and lines `skip` to `skip + 45`, cut at 5,400 characters. `files` is `rg --files -g <glob or *>` over the same places, with the same paging. `read` gives 101 numbered lines from `start`, cut at 7,000 characters, or `End.`; a file above 2.5 MB gets `Select a text file under 2.5 MB.` |
+| `tracker` | `issue_search`, `issue_read` and `issue_comments` over the GitHub issues of the source twin (issues only, no pull request): 15 issues of a page with a `next` cursor, 9,000 characters of a body from an offset with `nextOffset`, and 50 comments of a page with a cursor and the URL of the issue. The search is `/search/issues` of the twin with `is:issue org:<owner>`. A failed read of the twin gives an MCP error that starts with `Tracker read failed:`, and the run is not valid: it is an error of the bench. |
+| Answer | That harness took the answer from the last message. The verifier (`grade.py`) reads `/app/answer.md`, else the `result` event of the transcript, so the records arms need no write step and no write tool (`answer_source` of the verifier facts is `result event`). |
+
+**The roots on the Zulip twin.** `corpus.records_view` builds them once beside the corpus views (`~/.cache/ctxpipe-bench/corpus/records/`), as hard links, in a folder for each workspace commit and each version of the code that builds them: each repository of the plan at its pin; `PR/<repo>/<number>.md` for each pull request that is closed at T (merged or not), with only its title and its description, from the context repo at the SHA of B1+; `chat/` of the corpus; and `workspace`, the context repo at `workspaceSha` of the twin (the files that the bench Workspace serves). The service of a trial (`records-tools.yaml`) copies only the roots of its arm into the container before it starts: ripgrep over the file share of the Docker VM on macOS takes about 5 s for all roots, and on the disk of the container about 0.3 s. That harness searched a local disk. The same service runs the source twin on `127.0.0.1:8081` for the tracker, and the agent reaches only `records-snapshot`.
+
+**ctxpipe.** The arms with ctxpipe have the MCP proxy of the trial, with the seven tools of `mcpTools` of `records`, and a build on the bench stack (`--kept`), as `tools+ctx`. Without `--kept`, `run.py` stops before it sends a request: no bench key or query goes to production.
+
+**The record and the report.** A run of a records arm has `choice` (the state of each server, the first source called, and the first ctxpipe call) and `records`: the calls of `records` by root (`all`, `repo`, `PR`, `chat`, `workspace`; a path that the server refused counts for no root), and the failed tracker reads. The calls of each tool are in `toolCalls`, the calls of each server in `providers`, and the turn limit in `stopReason`. A gold record counts as opened when a `records` read, a tracker read (`issue_read` or `issue_comments`) or a ctxpipe read returned it; a pull request of the gold is also named by its `PR/` path. For each records arm, the report gives `choice` (as for `tools+ctx`: the runs that called ctxpipe, the first source called, and the calls of each server), and `records`: the runs that called ctxpipe first, that called `records` on a `workspace` path that the server answered (a read, a list or a search scoped to `workspace`), and that the turn limit stopped. The turns, the agent time and the cost of each arm are in the table of the arms. `recordsPaired` gives the paired score and cost deltas `records+ctx − records`, `records+ws − records`, `records+ws+ctx − records+ws` and `records+ws+ctx − records+ctx` (a build of an arm with ctxpipe is its kept build). The comparisons with B1+, `tools` and `checkout` leave out the records arms: they use another harness.
+
+**The citations of a pull request.** The prompt asks for the PR number with its repository or a precise source path. The grader and the judge count a pull request by its URL or its mirror path (`github/pulls/...`), and the arms with ctxpipe cite such paths. Thus, for the records arms only, the recorder changes each `PR/<repo>/<number>.md` of the answer (also after `records/` or `/`, and with a line) into `https://github.com/<owner>/<repo>/pull/<number>` before the judge scores it (`record.records_citations`). Else an arm with no ctxpipe would lose a citation that an arm with ctxpipe gets, and the judge would see the arm. A bare `<repo>#<number>` stays as it is: no arm gets a point for it. No task file and no `grade.py` change, so no cache key of the other arms changes.
+
+### Run it
+
+On the bench stack only, with the paid model run started by the OrgBench lead:
+
+```sh
+apps/backend/evals/bench/stack.sh up zulip-v2
+# The tasks of the tier t5-pilot, with a cap for 4 arms × 9 tasks × the trials: about $2.90 of reserve for each run (the agent, the server calls and the judges).
+CTXPIPE_API_KEY=<the key of the bench stack> ANTHROPIC_BASE_URL=https://openrouter.ai/api ANTHROPIC_AUTH_TOKEN=… \
+  ~/.cache/ctxpipe-bench/venv/bin/python packages/orgbench/runner/run.py --twin zulip-v2 --tasks <the tasks of t5-pilot> \
+  --arms records,records+ws,records+ctx,records+ws+ctx --models opus --trials 2 --cap-usd <cap> --kept REF --out ~/.cache/ctxpipe-bench/runs/RUN
+```
+
+### The differences from the other harness
+
+- **The `chat` root.** That harness had no chat. The Zulip questions need chat, so each records arm has the root `chat`.
+- **The ctxpipe tools** have the prefix `mcp__ctxpipe__` of a local MCP server, not the prefix of a claude.ai connector.
+- **The ctxpipe service** is a build on the bench stack, not the hosted service.
+- **The tracker search** is the GitHub issue search of the source twin ([The arm tools](#the-arm-tools)), not the search of the vendor of that tracker. The answers of the tracker are JSON objects with the fields above. An `id` can be a number, `#n`, `<repo>#n` or the URL of the issue. The twin has more than one repository: when more than one has an issue of the number, the answer is an error with the URL of each, and the agent reads one by its URL.
+- **The user message** is the question with the answer format of the task, which also tells the agent to write `/app/answer.md`. The agent has no write tool, and the verifier reads the last message.
+- **The citations** of a `PR/` path become URLs before the judge (above).
+- **The fixed lines of Claude Code.** With `--system-prompt`, Claude Code 2.1.332 sends a billing header line and the line "You are a Claude agent, built on Anthropic's Claude Agent SDK." before the prompt, and it adds a `system` message after the question with the environment (working folder, platform, model, date) and, in an arm with ctxpipe, the instructions of the MCP servers. Claude Code 2.1.354 puts the server instructions in the first user message; in neither version are they in the system text. A change of the pin can move them.
+- **No `--max-budget-usd`.** Claude Code would show the budget to the model. The model gateway keeps the cap of each run (`runCapUsd` of the model).
+- **The bench's own texts:** the answer to a search timeout (`Search took more than 5 s. Narrow by path.`), the first line `<N> files` of `files`, the answer to an issue that the tracker does not have (`No <owner> GitHub issue <id>.`), and the answer to a number of more than one repository.
 
 ## The vendor-JSON store
 
