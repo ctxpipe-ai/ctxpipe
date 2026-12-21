@@ -70,3 +70,15 @@ export function isOwnCallbackHost(
       ),
     )
 }
+
+/**
+ * True for a provider whose sandboxes run in a hosted VPC (AgentCore or
+ * nitro): their run vaults must refuse each host that no rule names, they
+ * reach the backend only through Agent Vault, and they need a GitHub
+ * connection.
+ */
+export function isHostedProvider(
+  provider: string | undefined,
+): provider is "agentcore" | "nitro" {
+  return provider === "agentcore" || provider === "nitro"
+}

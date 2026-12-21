@@ -200,9 +200,9 @@ export function revokeIngestGitTokens(input: {
  * the host name again when it connects. The backend checks the host before it makes the rule (`shardRepositories`):
  * on self-host too, it refuses a host that resolves to a cloud metadata or
  * link-local address. A DNS answer that changes after that check is not
- * covered here. On hosted AgentCore, the vault writer gives each rule
+ * covered here. On a hosted sandbox, the vault writer gives each rule
  * except the callback rules port 443, so a changed answer cannot reach the
- * backend's callback ports (`agentCoreRules` in `agent-vault.ts`).
+ * backend's callback ports (`hostedRules` in `agent-vault.ts`).
  */
 export function ingestCredentialRules(
   egress: IngestEgress,
@@ -252,7 +252,8 @@ const INGEST_VAULT_TTL_SECONDS = INGEST_SHARD_LIMIT_MS / 1000 + 15 * 60
  * A direct connection (not through the proxy) must fail: HTTP and HTTPS to
  * a public IPv4 address, and HTTP to a public IPv6 address. The DinD and AWS
  * sandbox hosts drop it with iptables; an internal Docker network and the
- * AgentCore sandbox subnets have no route. Only these hosts are supported;
+ * AgentCore and nitro sandbox subnets have no route. Only these hosts are
+ * supported;
  * host dev is refused.
  */
 async function assertEgressForcedThroughProxy(
@@ -267,7 +268,7 @@ echo closed`,
   )
   if (probe.stdout.trim() !== "closed")
     throw new Error(
-      `Ingest sandboxes need a host that forces each connection through Agent Vault (the DinD or AWS sandbox host, an internal network, or AgentCore sandbox subnets with no internet route); a direct connection was not refused (${probe.stdout.trim() || probe.stderr.trim()})`,
+      `Ingest sandboxes need a host that forces each connection through Agent Vault (the DinD or AWS sandbox host, an internal network, or the AgentCore or nitro sandbox subnets with no internet route); a direct connection was not refused (${probe.stdout.trim() || probe.stderr.trim()})`,
     )
 }
 
@@ -474,6 +475,64 @@ echo closed`,
 }
 
 /**
+ * The nitro provider of one ingest shard. The session vault of the task
+ * (opened by the nitro provider, with each other host refused) holds the
+ * rules of {@link ingestCredentialRules}: `create` writes them after the
+ * claim, and {@link refreshIngestSandboxEgress} replaces them for each step.
+ * Then `create` refuses a task where a direct connection is not refused.
+ * `destroy` ends the session (its vault first) and always revokes the
+ * shard's GitHub tokens.
+ */
+export function nitroIngestSandboxProvider(
+  input: IngestShardVaultInput & { sessions: SandboxProvider },
+): SandboxProvider {
+  const { sessions } = input
+  return {
+    name: sessions.name,
+    capabilities: () => sessions.capabilities(),
+    async create(createInput) {
+      const access = requireAccess(input.access)
+      const egress = input.egress
+      if (!egress)
+        throw new Error(
+          "Only a step with its egress can make an ingest sandbox",
+        )
+      let handle: SandboxHandle | undefined
+      try {
+        const git = await ingestGitAccess({
+          ...input,
+          repositories: egress.repositories,
+        })
+        handle = await sessions.create(createInput)
+        // A new sandbox is prepared next: it fetches its source first.
+        await setRunVaultRules(
+          access,
+          handle.id,
+          ingestCredentialRules(egress, git, { fetchSource: true }),
+          { replace: true },
+        )
+        await assertEgressForcedThroughProxy(handle)
+        return handle
+      } catch (error) {
+        if (handle)
+          await sessions.destroy({ id: handle.id }).catch(() => undefined)
+        await revokeIngestGitTokens(input)
+        throw error
+      }
+    },
+    resume: (resumeInput) => sessions.resume(resumeInput),
+    async destroy(destroyInput) {
+      try {
+        await sessions.destroy(destroyInput)
+      } finally {
+        // A token that is left is logged; the sweep revokes it after the run.
+        await revokeIngestGitTokens(input)
+      }
+    },
+  }
+}
+
+/**
  * Give a later step of the shard its own credentials: the step's capability,
  * its tool bridge, and GitHub tokens that are younger than 50 minutes. Call
  * it while the step holds the shard lock, before the agent runs. It replaces
@@ -488,6 +547,11 @@ export async function refreshIngestSandboxEgress(input: {
   egress: IngestEgress
   fetchSource?: boolean
   access?: AgentVaultAccess
+  /**
+   * The run key of the vault: the shard thread id (the shard's own vault on
+   * Docker and AgentCore), or the session id of the sandbox (nitro).
+   */
+  runKey: string
 }): Promise<void> {
   const git = await ingestGitAccess({
     ...input,
@@ -495,7 +559,7 @@ export async function refreshIngestSandboxEgress(input: {
   })
   await setRunVaultRules(
     requireAccess(input.access),
-    ingestSandboxThreadId(input.runId, input.shard),
+    input.runKey,
     ingestCredentialRules(input.egress, git, {
       fetchSource: input.fetchSource === true,
     }),

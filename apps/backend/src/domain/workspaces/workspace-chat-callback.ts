@@ -15,6 +15,7 @@ import {
 import type { RunVault } from "./agent-vault.js"
 import {
   callbackDnsName,
+  isHostedProvider,
   parseSandboxCallbackHost,
 } from "./sandbox-callback-host.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
@@ -29,8 +30,8 @@ import { WORKSPACE_CHAT_CREDENTIAL_PLACEHOLDER } from "./workspace-chat-opencode
  * host routes sandbox traffic back to it, and the tool bridge lives in the
  * replica running the turn, so a shared service name could reach another
  * replica. A backend on several networks (Compose) gets the sandbox one.
- * AgentCore sandboxes reach the backend only through Agent Vault, so there
- * it is the address this process reaches Agent Vault from.
+ * AgentCore and nitro sandboxes reach the backend only through Agent Vault,
+ * so there it is the address this process reaches Agent Vault from.
  */
 export async function sandboxCallbackHost(
   env: NodeJS.ProcessEnv = process.env,
@@ -40,7 +41,7 @@ export async function sandboxCallbackHost(
   if (!raw) {
     const routeTarget =
       remoteDockerHost(env) ??
-      (env.SANDBOX_PROVIDER?.trim() === "agentcore" &&
+      (isHostedProvider(env.SANDBOX_PROVIDER?.trim()) &&
       env.AGENT_VAULT_ADDR?.trim()
         ? new URL(env.AGENT_VAULT_ADDR.trim()).hostname
         : undefined)

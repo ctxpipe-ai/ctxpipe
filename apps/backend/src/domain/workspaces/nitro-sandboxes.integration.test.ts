@@ -27,9 +27,9 @@ import {
   markPoolTaskHandedOff,
 } from "../../models/agent-sandbox-pool.js"
 import { runVaultName } from "./agent-vault.js"
+import type { NitroChannel } from "./nitro-channel.js"
 import { type AgentConfig, agentConfigSchema } from "./nitro-contract.js"
 import {
-  type NitroChannel,
   nitroSandboxProvider,
   nitroTarget,
   poolTick,
@@ -448,10 +448,19 @@ function fakeChannel() {
     },
     transportsClosed: [] as string[],
     handleFails: false,
+    /** The process that holds the channels is gone: no command answers. */
+    holderGone: false,
     handle: (sessionId: string) => {
       if (channel.handleFails) throw new Error("No channel handle")
       return {
         id: sessionId,
+        process: {
+          exec: async () => {
+            if (channel.holderGone)
+              throw new Error("The holder of the channel does not answer")
+            return { stdout: "", stderr: "", exitCode: 0 }
+          },
+        },
         destroy: async () => {
           channel.transportsClosed.push(sessionId)
         },
@@ -485,7 +494,12 @@ const vaultAccess = {
 }
 
 function provider(channel: NitroChannel) {
-  return nitroSandboxProvider({ target: nitroTarget(), channel, vaultAccess })
+  return nitroSandboxProvider({
+    target: nitroTarget(),
+    channel,
+    vaultAccess,
+    user: "node",
+  })
 }
 
 /**
@@ -835,6 +849,23 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect((await provider(channel).resume({ id: handle.id }))?.id).toBe(
       handle.id,
     )
+  })
+
+  it("ends a session whose channel holder is gone, and gives no handle for it", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    const channel = fakeChannel()
+    const handle = await provider(channel).create({})
+    // The process that claimed the task is gone (a deploy, a scale-in).
+    channel.holderGone = true
+
+    expect(await provider(channel).resume({ id: handle.id })).toBeNull()
+
+    // The session ended: its vault first, then its task.
+    expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+    expect(ecs.stopped).toEqual([ready?.taskArn])
+    expect(channel.closed).toEqual([handle.id])
+    expect(await rows()).toEqual([])
   })
 
   it("lets one of two brokers win a pool task; the other never uses it and takes the next one", async () => {

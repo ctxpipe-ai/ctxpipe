@@ -5,6 +5,7 @@ import { createApp } from "./app/app.js"
 import { parseEnv } from "./config/env.js"
 import { closeDb } from "./db/client.js"
 import { writeModelCosts } from "./domain/model-cost-writer.js"
+import { startNitroBroker } from "./domain/workspaces/nitro-runtime.js"
 import {
   refuseVercelSandboxRows,
   warnIfUnsandboxed,
@@ -33,6 +34,9 @@ const app = createApp()
 // Before the server serves a request: `createApp` opened the database. The
 // top-level await holds the export, so Bun does not listen on a refusal.
 await refuseVercelSandboxRows()
+// Nitro: the pool of agent tasks and its sweep (ADR-082). A failed start
+// logs an error and tries again each minute.
+void startNitroBroker()
 // Start the secret scrubber now, but do not wait for it. Its rule compile
 // takes about 40 s on 0.25 vCPU, and a server that listens that late fails
 // the health check of the load balancer (CTX-1774). A model call before the

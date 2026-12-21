@@ -430,7 +430,11 @@ echo
     expect(environ).not.toContain("bridge-1")
 
     // The next step gets its own capability; the first one is gone.
-    await refreshIngestSandboxEgress({ ...shard, egress: egress(2) })
+    await refreshIngestSandboxEgress({
+      ...shard,
+      runKey: ingestSandboxThreadId(shard.runId, shard.shard),
+      egress: egress(2),
+    })
     const next = await sandbox.exec(
       handle,
       `curl -sS -m 20 -X POST ${base}/echo/model/v1/chat/completions`,
@@ -457,7 +461,11 @@ echo`,
     expect(stepPlain.post).toBe("403")
 
     // A step that lists no repository cannot fetch one.
-    await refreshIngestSandboxEgress({ ...shard, egress: egress(3, []) })
+    await refreshIngestSandboxEgress({
+      ...shard,
+      runKey: ingestSandboxThreadId(shard.runId, shard.shard),
+      egress: egress(3, []),
+    })
     const fetchAfter = await sandbox.exec(
       handle,
       `git -C /tmp/clone fetch -q origin 2>&1 && echo FETCHED || echo REFUSED`,
@@ -880,7 +888,11 @@ describe("a Docker ingest shard on a replaced Agent Vault", () => {
           // The next step's refresh: the owner registers again, and the
           // vault is gone.
           await expect(
-            refreshIngestSandboxEgress({ ...shard, egress: egress(2) }),
+            refreshIngestSandboxEgress({
+              ...shard,
+              runKey: ingestSandboxThreadId(shard.runId, shard.shard),
+              egress: egress(2),
+            }),
           ).rejects.toBeInstanceOf(RunVaultLostError)
           // The old sandbox cannot use the new instance.
           expect(

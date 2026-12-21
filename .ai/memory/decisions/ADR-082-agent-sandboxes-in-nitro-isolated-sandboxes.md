@@ -221,6 +221,11 @@ When all sessions run on Nitro, these go:
 ### 11. What stays
 
 - Agent Vault and the run vault model: one vault for each run, `unmatchedHosts: deny`, the port rule, and the callback rules.
+- **Amendment (2026-12-22, lead ruling for CTX-2089):** a nitro session has one vault for the session, not one for each
+  run. The vault lives as long as its task, and it closes when the task stops and when the session ends. At each turn
+  (and each ingest step), the broker replaces the rules of the vault with exactly the rules of that turn; the
+  `sandbox-channel` rule of the session stays. The turn removes its rules before it releases the conversation. A
+  resumed session stops the processes of an earlier turn before it gets the rules of the next turn.
 - The sandbox provider interface (`SandboxProvider`), with a new `nitro` value of `SANDBOX_PROVIDER`.
 - The lifecycle sweep, the idle stop, the organization limits, and git as the durable state.
 - Self-host: the Docker provider of ADR-049 does not change.

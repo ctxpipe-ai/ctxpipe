@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { PassThrough } from "node:stream"
 
-import type { ExecResult } from "@tanstack/ai-sandbox"
+import type { ExecResult, SandboxHandle } from "@tanstack/ai-sandbox"
 import Docker from "dockerode"
 
 import {
@@ -193,6 +193,22 @@ export function agentCoreRootExec(
       { sessionEnv: true },
     )
     return { ...output.result(), exitCode }
+  })
+}
+
+/**
+ * Root commands in a nitro session, through its channel: `handle` is the
+ * channel handle of the session as the root of the image.
+ */
+export function nitroRootExec(
+  handle: Pick<SandboxHandle, "process">,
+): RootExec {
+  return signalledRootExec(async (cmd) => {
+    const result = await handle.process.exec(cmd.map(shellQuote).join(" "))
+    const output = boundedRootOutput()
+    output.add("stdout", result.stdout)
+    output.add("stderr", result.stderr)
+    return { ...output.result(), exitCode: result.exitCode }
   })
 }
 

@@ -879,8 +879,11 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     abort.abort(new Error("turn ended"))
     await expect(job.wait()).rejects.toThrow("turn ended")
     expect(Date.now() - started).toBeLessThan(2_000)
+    // A killed process counts for `kill -0` until its parent reaps it, so
+    // the check waits up to 2 seconds for the group to go.
     const left = await handle.process.exec(
-      `kill -0 -${job.pid} 2>/dev/null && echo alive; echo checked`,
+      `i=0; while kill -0 -${job.pid} 2>/dev/null && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.1; done
+kill -0 -${job.pid} 2>/dev/null && echo alive; echo checked`,
       { cwd: workdir },
     )
     expect(left.stdout).toBe("checked\n")

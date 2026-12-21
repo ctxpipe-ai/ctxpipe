@@ -48,16 +48,18 @@ it("revokes the tokens when the run update throws, and keeps the first error", a
   expect(revoke).toHaveBeenCalledOnce()
 })
 
-it("orders persistence, then the lock, then the token revoke", () => {
+it("orders persistence, then the end of the turn's rules, then the lock, then the token revoke", () => {
   const persistence = defineChatMiddleware({ name: "persistence" })
   const lock = defineChatMiddleware({ name: "lock" })
   const names = workspaceChatLockMiddleware({
     persistence,
+    endRules: async () => {},
     lock,
     revokeGitTokens: async () => {},
   }).map((middleware) => middleware.name)
   expect(names).toEqual([
     "persistence",
+    "workspace-chat-turn-rules",
     "lock",
     "workspace-chat-run-git-tokens",
   ])

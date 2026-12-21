@@ -83,9 +83,9 @@ import {
   type AgentVaultAccess,
   deleteRunVault,
   openRunVault,
-  type RunVault,
   runVaultName,
 } from "./agent-vault.js"
+import type { NitroChannel } from "./nitro-channel.js"
 import {
   AGENT_CONFIG_MAX_BYTES,
   AGENT_CONFIG_URL_ENV,
@@ -96,28 +96,6 @@ import {
   type AgentConfig,
   agentConfigSchema,
 } from "./nitro-contract.js"
-
-/** The command channel of the sessions (CTX-2088). */
-export type NitroChannel = {
-  /**
-   * Mints the bearer token of the session, adds the callback rule of the
-   * channel to the run vault, and records the session. Gives the URL of the
-   * channel route for the config object.
-   */
-  open(input: {
-    vault: Pick<RunVault, "addRules">
-    sessionId: string
-  }): Promise<{ channelUrl: string }>
-  /** The commands, files and ports of the session, through its channel. */
-  handle(sessionId: string): SandboxHandle
-  /**
-   * The time of the first channel poll of the session, from the clock of
-   * the server that took the poll. Undefined before that poll.
-   */
-  firstPoll(sessionId: string): Promise<Date | undefined>
-  /** Ends the channel of the session. */
-  close(sessionId: string): Promise<void>
-}
 
 /**
  * A claim that failed after the config write, or that a sweep failed. The
@@ -135,7 +113,7 @@ class SessionFailedError extends Error {
 type NitroServices = { channel: NitroChannel; vaultAccess: AgentVaultAccess }
 
 /** Where the agent tasks run, and how the broker starts one. */
-type NitroTarget = {
+export type NitroTarget = {
   ecs: ECSClient
   s3: S3Client
   bucket: string
@@ -1106,6 +1084,22 @@ async function claimTask(
 }
 
 /**
+ * True when a command reaches the task through the channel of its session:
+ * two tries of 15 seconds each, 5 seconds apart, so that a short fault does
+ * not end a live session.
+ */
+async function answers(sandbox: SandboxHandle): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) await sleep(5_000)
+    const result = await sandbox.process
+      .exec("true", { signal: AbortSignal.timeout(15_000) })
+      .catch(() => undefined)
+    if (result?.exitCode === 0) return true
+  }
+  return false
+}
+
+/**
  * Sandboxes on pool tasks. `create` opens the run vault of a new session
  * (named by its random session id, with no rule and with each other host
  * refused), opens its channel, and claims a task for it. The id of a
@@ -1116,6 +1110,8 @@ export function nitroSandboxProvider(input: {
   target: NitroTarget
   channel: NitroChannel
   vaultAccess: AgentVaultAccess
+  /** The user of each command (a root command uses the channel handle). */
+  user: string
 }): SandboxProvider {
   const { target, channel } = input
   const services = { channel, vaultAccess: input.vaultAccess }
@@ -1128,7 +1124,7 @@ export function nitroSandboxProvider(input: {
   }
   /** The channel handle, whose `destroy` ends the session too. */
   const handle = (sessionId: string): SandboxHandle =>
-    new Proxy(channel.handle(sessionId), {
+    new Proxy(channel.handle(sessionId, { user: input.user }), {
       get: (channelHandle, property) =>
         property === "destroy"
           ? () => destroy(sessionId)
@@ -1191,7 +1187,16 @@ export function nitroSandboxProvider(input: {
       }
     },
     async resume({ id }) {
-      return (await claimedPoolTask(id)) ? handle(id) : null
+      if (!(await claimedPoolTask(id))) return null
+      const sandbox = handle(id)
+      // The channel of a session lives in the process that claimed its
+      // task. When that process is gone (a deploy, a scale-in), no command
+      // reaches the task: the session ends, and the next turn or step starts
+      // a new task.
+      if (await answers(sandbox)) return sandbox
+      log.warn({ step: "agent-sandbox.session-lost", sessionId: id })
+      await destroy(id)
+      return null
     },
     destroy: ({ id }) => destroy(id),
   }
