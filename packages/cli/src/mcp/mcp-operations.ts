@@ -40,6 +40,12 @@ export type WriteJsonOperation = {
   type: "write-json"
   path: string
   description: string
+  /**
+   * The repository root. The step follows no symlink below it: at apply time,
+   * a write with a link on its path fails, a write replaces the file itself,
+   * and a removal with a link on its path does nothing.
+   */
+  noLinkIn?: string
   content: (existing?: JsonObject) => JsonObject
 }
 
@@ -65,6 +71,12 @@ export type WriteTextOperation = {
   skipIfExists?: boolean
   /** A new file is a program that the host runs (a Cline hook). */
   executable?: boolean
+  /**
+   * The repository root. The step follows no symlink below it: at apply time,
+   * a write with a link on its path fails, a write replaces the file itself,
+   * and a removal with a link on its path does nothing.
+   */
+  noLinkIn?: string
   content: (existing?: string | null) => string
 }
 
@@ -80,6 +92,12 @@ type RemovePathOperation = {
   description: string
   /** Checked as the removal runs; false leaves the path. */
   onlyIf?: () => boolean
+  /**
+   * The repository root. The step follows no symlink below it: at apply time,
+   * a write with a link on its path fails, a write replaces the file itself,
+   * and a removal with a link on its path does nothing.
+   */
+  noLinkIn?: string
 }
 
 /** A relative symlink at `path` that points to `target`. */

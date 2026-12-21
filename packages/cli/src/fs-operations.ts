@@ -13,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs"
-import { dirname } from "node:path"
+import { dirname, sep } from "node:path"
 
 import type { JsonObject } from "./mcp/json.js"
 import { isObject, parseJsonObject } from "./mcp/json.js"
@@ -98,8 +98,9 @@ function writeFileAtomic(
   path: string,
   content: string,
   executable = false,
+  followLink = true,
 ): void {
-  const target = existsSync(path) ? realpathSync(path) : path
+  const target = followLink && existsSync(path) ? realpathSync(path) : path
   mkdirSync(dirname(target), { recursive: true })
   const temp = `${target}.${randomUUID()}.tmp`
   writeFileSync(temp, content, {
@@ -117,6 +118,18 @@ function writeFileAtomic(
     rmSync(temp, { force: true })
     throw error
   }
+}
+
+/** Whether `path`, or a folder between it and `root`, is a symlink. */
+function linkOnPath(root: string, path: string): boolean {
+  for (let at = path; at.startsWith(`${root}${sep}`); at = dirname(at)) {
+    try {
+      if (lstatSync(at).isSymbolicLink()) return true
+    } catch {
+      // A missing part is no link.
+    }
+  }
+  return false
 }
 
 /** The new text of a write operation, or null when the file stays as it is. */
@@ -177,10 +190,15 @@ export function applyOperation(op: Operation): ApplyOperationResult {
       const skipped = op.type === "write-text" && op.skipIfExists
       return { status: skipped ? "skipped" : "unchanged", path: op.path }
     }
+    if (op.noLinkIn && linkOnPath(op.noLinkIn, op.path))
+      throw new Error(
+        `${op.path} is a link, or in a linked folder, so init did not write it. Run init again.`,
+      )
     writeFileAtomic(
       op.path,
       next,
       op.type === "write-text" && op.executable === true,
+      !op.noLinkIn,
     )
     return { status: "written", path: op.path }
   }
@@ -192,10 +210,14 @@ export function applyOperation(op: Operation): ApplyOperationResult {
     return { status: "created", path: op.path }
   }
   if (op.type === "remove-path") {
-    if (!existsSync(op.path) || (op.onlyIf && !op.onlyIf())) {
+    if (
+      !existsSync(op.path) ||
+      (op.noLinkIn && linkOnPath(op.noLinkIn, op.path)) ||
+      (op.onlyIf && !op.onlyIf())
+    ) {
       return { status: "unchanged", path: op.path }
     }
-    rmSync(op.path, { recursive: true, force: true })
+    rmSync(op.path, { recursive: !op.noLinkIn, force: true })
     return { status: "removed", path: op.path }
   }
   if (op.type === "symlink") {

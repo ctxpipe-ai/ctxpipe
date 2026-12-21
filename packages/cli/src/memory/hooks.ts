@@ -920,6 +920,7 @@ function olderPointerStep(
           type: "remove-path",
           path,
           description: `remove the older memory pointer at ${relativePath(path, root)}`,
+          noLinkIn: root,
           onlyIf: () => plan()?.trim() === "",
         },
       ]
@@ -928,6 +929,7 @@ function olderPointerStep(
           type: "write-text",
           path,
           description: `remove the older memory pointer from ${relativePath(path, root)}`,
+          noLinkIn: root,
           content: () => {
             const next = plan()
             if (next === null)
@@ -980,17 +982,8 @@ function agentsMdOperation(context: OperationContext): Operation {
     label: "repository",
     scope: "repo",
   })
-  return {
-    ...op,
-    // At apply time, AGENTS.md can be a link: check again.
-    content: (existing?: string | null) => {
-      if (isLink(path))
-        throw new Error(
-          "AGENTS.md became a link while init ran. Run init again.",
-        )
-      return op.content(existing)
-    },
-  }
+  // At apply time, AGENTS.md can be a link: the write follows none.
+  return { ...op, noLinkIn: context.cwd }
 }
 
 /** Install host hooks / instruction artifacts for selected agents. */
@@ -1088,6 +1081,12 @@ export function buildMemoryHookOperations({
           type: "remove-path",
           path: retired,
           description: `remove the retired Cline ${name} hook at ${relativePath(retired, ctx.cwd)}`,
+          // At apply time, the file can be another file, or under a link.
+          ...(s === "repo" ? { noLinkIn: ctx.cwd } : {}),
+          onlyIf: () => {
+            const now = hookText(retired)
+            return now !== undefined && isOurClineHook(now)
+          },
         })
       }
       ops.push(
@@ -1254,6 +1253,7 @@ export function buildMemoryHookOperations({
             type: "write-json",
             path: config,
             description: `remove the older memory instructions from ${relativePath(config, ctx.cwd)}`,
+            noLinkIn: ctx.cwd,
             content: (existing = {}) => strip(existing),
           })
           if (onlySchema(current))
@@ -1261,6 +1261,7 @@ export function buildMemoryHookOperations({
               type: "remove-path",
               path: config,
               description: `remove the older OpenCode config of init at ${relativePath(config, ctx.cwd)}`,
+              noLinkIn: ctx.cwd,
               onlyIf: () => onlySchema(readJsonObject(config)),
             })
         }

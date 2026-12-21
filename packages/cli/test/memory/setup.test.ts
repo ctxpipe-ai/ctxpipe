@@ -15,6 +15,9 @@ import { dirname, join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
+import { applyOperation } from "../../src/fs-operations.js"
+import { createOperationContext } from "../../src/mcp/mcp-operations.js"
+import { buildMemoryHookOperations } from "../../src/memory/hooks.js"
 import { ctxpipe, doctorCheck, freshRepo, plannedChanges } from "./cli.js"
 
 // Each defect here was found when a new customer ran `memory init` in a repository (CTX-1850).
@@ -1111,5 +1114,58 @@ describe("a capture script is a file of the repository", () => {
         "--non-interactive",
       ]),
     ).toThrow(/outside the repository/)
+  })
+})
+
+describe("a cleanup step of memory init follows no link that appears after the plan", () => {
+  it("leaves the target of a link that replaced a file after the plan", () => {
+    const { cwd, home } = freshRepo("cleanup-race")
+    const section =
+      "## Local memory (ctxpipe)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\n"
+    const files = {
+      copilot: join(cwd, ".github", "copilot-instructions.md"),
+      opencode: join(cwd, ".opencode", "memory-capture.md"),
+      config: join(cwd, "opencode.json"),
+      cline: join(cwd, ".clinerules", "hooks", "TaskStart"),
+    }
+    for (const path of Object.values(files))
+      mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(files.copilot, `# Team\n\nUse pnpm.\n\n${section}`)
+    writeFileSync(files.opencode, section)
+    writeFileSync(
+      files.config,
+      JSON.stringify({
+        model: "m",
+        instructions: [".opencode/memory-capture.md"],
+      }),
+    )
+    writeFileSync(
+      files.cline,
+      "#!/bin/sh\n# ctxpipe memory capture: `memory init` writes this Cline hook.\nexec npx -y ctxpipe memory capture observe --host cline --event SessionStart\n",
+    )
+    const ops = buildMemoryHookOperations({
+      clients: ["vscode", "opencode", "cline"],
+      scope: "repo",
+      context: createOperationContext({ cwd, homeDir: home }),
+    })
+    // An agent in the checkout swaps each file for a link to a file of the
+    // person after the plan.
+    const outside = mkdtempSync(join(tmpdir(), "ctxpipe-race-outside-"))
+    const targets = Object.entries(files).map(([name, path]) => {
+      const target = join(outside, name)
+      writeFileSync(target, readFileSync(path, "utf8"))
+      rmSync(path)
+      symlinkSync(target, path)
+      return [target, readFileSync(target, "utf8")] as const
+    })
+    for (const op of ops) {
+      try {
+        applyOperation(op)
+      } catch {
+        // A write with a link on its path fails: init stops there.
+      }
+    }
+    for (const [target, text] of targets)
+      expect(readFileSync(target, "utf8"), target).toBe(text)
   })
 })
