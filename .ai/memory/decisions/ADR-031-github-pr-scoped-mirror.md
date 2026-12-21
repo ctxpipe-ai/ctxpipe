@@ -28,15 +28,17 @@ CTO (2026-12-22): fix this for the pull request and issue mirrors only.
   parse, or when it has the conflict label of a merge with no model answer
   (`>>>>>>> ctxpipe write`). Other conflict markers are text that a person
   wrote on GitHub.
-  1. A delete (GitHub has no issue at that number) removes T when T equals B.
+  1. A render equal to T, byte for byte, changes nothing. A delete of an
+     absent T changes nothing.
+  2. A delete (GitHub has no issue at that number) removes T when T equals B.
      When another write changed T after B, the order is not known.
-  2. A render over an absent T: write it when B is absent too (a new item).
+  3. A render over an absent T: write it when B is absent too (a new item).
      When B exists, another write removed the file (a deletion, a cleanup,
      an unlink, a rename, a person): it stays removed.
-  3. T has no time: the incoming render replaces T when T equals B (this
+  4. T has no time: the incoming render replaces T when T equals B (this
      repairs a damaged file). Else the order is not known.
-  4. T has a time and the incoming render has none: the write stops.
-  5. Both have a time: the newer one wins. On equal times, the incoming
+  5. T has a time and the incoming render has none: the write stops.
+  6. Both have a time: the newer one wins. On equal times, the incoming
      render (a restamp of `sources`, a new renderer) replaces T only when T
      equals B. Else T stays: it is a render of the same provider version.
 - **Stop:** when the order is not known, or a render with no time would

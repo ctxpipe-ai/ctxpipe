@@ -940,15 +940,15 @@ const NEWER = pullAt("2026-03-04T00:00:00.000Z", [
   "Follow-up is in the next pull request.",
 ])
 
+type Pull = ReturnType<typeof pullAt>
+type SyncResult = Awaited<ReturnType<typeof githubSyncPullRequest.fn>>
+
 /**
  * Two syncs of pull request #7 overlap (ADR-047, ADR-031 revision
  * 2026-12-22). Run A reads `first` and builds its commit on the tip. While A
  * asks for its commit subject, `interleave` changes the default branch (run B
  * reads `second` and lands, or a host commit). Then A loses the push race.
  */
-type Pull = ReturnType<typeof pullAt>
-type SyncResult = Awaited<ReturnType<typeof githubSyncPullRequest.fn>>
-
 async function raceTwoSyncs(input: {
   first: Pull
   /**

@@ -9,15 +9,8 @@ import { documentTimes } from "./source-time.js"
 /** The provider `updatedAt` of a mirror file, as an ISO time, or null. */
 function updatedAt(path: string, bytes: Buffer) {
   const parsed = parseSimpleFrontMatter(bytes.toString("utf8"))
-  return parsed.malformed ? null : documentTimes({ path, ...parsed }).updatedAt
+  return documentTimes({ path, ...parsed }).updatedAt
 }
-
-/**
- * The conflict label of a semantic merge that had no model answer
- * (`markGitConflict`). A GitHub render copies authored text as it is, so only
- * this label, not any marker, shows a damaged file.
- */
-const MERGE_MARKER = /^>{7} ctxpipe write/m
 
 /**
  * Decide each path of a GitHub pull request or issue mirror write against
@@ -57,7 +50,7 @@ export async function orderGithubMirrorChange(input: {
   const sides = async (path: string) => {
     const tip = await read(input.tip, path)
     const base = input.base === input.tip ? tip : await read(input.base, path)
-    const unchanged = base === null ? tip === null : !!tip?.equals(base)
+    const unchanged = !!(base && tip?.equals(base))
     return { tip, base, unchanged }
   }
   /** Paths that another write changed after this run read them. */
@@ -76,7 +69,10 @@ export async function orderGithubMirrorChange(input: {
       if (!base) files.push(file)
       continue
     }
-    const tipTime = MERGE_MARKER.test(tip.toString("utf8"))
+    // The conflict label of a merge with no model answer (`markGitConflict`)
+    // shows a damaged file. A GitHub render copies authored text as it is,
+    // so another conflict marker is text.
+    const tipTime = /^>{7} ctxpipe write/m.test(tip.toString("utf8"))
       ? null
       : updatedAt(file.path, tip)
     if (tipTime === null) {
