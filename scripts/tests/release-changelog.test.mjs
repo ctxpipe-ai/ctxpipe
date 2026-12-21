@@ -347,3 +347,46 @@ test("a version PR on a commit that is not in the first-parent history of main r
   assert.equal(notes, plainNotes(dir))
   assert.equal(existsSync(ran), false)
 })
+
+test("an edit of a package that the release does not bump does not carry", () => {
+  const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
+  mkdirSync(join(dir, "packages/b"))
+  writeFileSync(join(dir, "packages/b/package.json"), JSON.stringify({ name: "@fixture/b", version: "1.0.0" }))
+  const published = "# @fixture/b\n\n## 1.0.0\n\n### Features\n\n- abc1234: **CDK:** First release.\n"
+  writeFileSync(join(dir, "packages/b/CHANGELOG.md"), published)
+  commitChangesets(dir, {})
+  release(dir)
+  git(dir, "checkout", "-q", "changeset-release/main")
+  writeFileSync(join(dir, "packages/b/CHANGELOG.md"), published.replace("First release.", "Changed history."))
+  git(dir, "commit", "-q", "-am", "Edit a published version")
+  git(dir, "push", "-q", "origin", "changeset-release/main")
+  git(dir, "checkout", "-q", "main")
+  commitChangesets(dir, { "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** It works.\n' })
+  release(dir)
+  git(dir, "checkout", "-q", "changeset-release/main")
+  assert.equal(readFileSync(join(dir, "packages/b/CHANGELOG.md"), "utf8"), published)
+  git(dir, "checkout", "-q", "main")
+})
+
+test("in a conflict, the edit wins, and a new entry keeps its place between edited entries", () => {
+  const dir = workspace({
+    highlights: '---\n"@fixture/a": major\n---\n\nrelease: **Version 2.** It is new.\n',
+    "aaa-x": '---\n"@fixture/a": patch\n---\n\nfix: **AAA:** One.\n',
+    "ccc-x": '---\n"@fixture/a": patch\n---\n\nfix: **CCC:** Three.\n',
+  })
+  release(dir)
+  editNotes(dir, (notes) =>
+    notes
+      .replace("**Version 2.** It is new.", "**Version 2.** It is new and fast.")
+      .replace("**AAA:** One.", "**AAA:** One, edited.")
+      .replace("**CCC:** Three.", "**CCC:** Three, edited.\n  <<<<<<< not a conflict"),
+  )
+  commitChangesets(dir, {
+    highlights: '---\n"@fixture/a": major\n---\n\nrelease: **Version 2.** It is new on main.\n',
+    "bbb-x": '---\n"@fixture/a": patch\n---\n\nfix: **BBB:** Two.\n',
+  })
+  const notes = release(dir)
+  assert.match(notes, /^\*\*Version 2\.\*\* It is new and fast\.$/m)
+  assert.doesNotMatch(notes, /new on main/)
+  assert.match(notes, /^- \*\*AAA:\*\* One, edited\.\n- \*\*BBB:\*\* Two\.\n- \*\*CCC:\*\* Three, edited\.\n {2}<<<<<<< not a conflict$/m)
+})

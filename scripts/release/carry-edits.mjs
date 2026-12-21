@@ -45,60 +45,75 @@ function split(notes) {
 // added its changeset. A later change of the changeset keeps it.
 const commitOf = (line) => /^- (?:\*\*Breaking:\*\* )?([0-9a-f]{7,40}): /.exec(line)?.[1]
 
-// One conflict of the merge: the edit wins. From the new notes, it keeps only
-// what they add: an entry with a commit that the base does not show (a new
-// changeset), or a heading or text that the base does not have. An indented
-// line belongs to an entry that is there already, so it is not an addition.
-// The additions stay before or after the edit, as in the new notes.
-function resolve(edited, base, added) {
-  const known = new Set(base.map(commitOf).filter(Boolean))
+// The lines of a part of the notes, split before each list entry and heading.
+function partsOf(lines) {
   const parts = []
-  for (const line of added) {
+  for (const line of lines) {
     if (parts.length === 0 || line.startsWith("- ") || line.startsWith("#")) parts.push([line])
     else parts.at(-1).push(line)
   }
-  const before = []
-  const after = []
-  let seen = false
-  for (const part of parts) {
+  return parts
+}
+
+// One conflict of the merge: the edit wins. From the new notes, it keeps only
+// what they add: an entry with a commit that the base does not show (a new
+// changeset), and a heading that the base does not have. Each addition goes
+// after the entry that is before it in the new notes.
+function resolve(edited, base, added) {
+  const known = new Set(base.map(commitOf).filter(Boolean))
+  const additions = new Map()
+  let anchor = null
+  for (const part of partsOf(added)) {
     const commit = commitOf(part[0])
-    const text = part.filter((line) => line.trim() !== "")
-    const isNew = commit
-      ? !known.has(commit)
-      : !part[0].startsWith(" ") && text.length > 0 && text.every((line) => !base.includes(line))
-    if (isNew) (seen ? after : before).push(...part)
-    else seen = true
+    const isAddition = commit ? !known.has(commit) : part[0].startsWith("#") && !base.includes(part[0])
+    if (isAddition) additions.set(anchor, [...(additions.get(anchor) ?? []), ...part])
+    else anchor = commit ?? anchor
   }
-  return [...before, ...edited, ...after]
+  const out = [...(additions.get(null) ?? [])]
+  additions.delete(null)
+  for (const part of partsOf(edited)) {
+    out.push(...part)
+    const commit = commitOf(part[0])
+    if (additions.has(commit)) {
+      out.push(...additions.get(commit))
+      additions.delete(commit)
+    }
+  }
+  for (const rest of additions.values()) out.push(...rest)
+  return out
 }
 
 // The three-way merge of one CHANGELOG, with the conflicts resolved. The
 // heading of the new version comes from the new notes, so that a new bump
-// does not conflict with an edit.
+// does not conflict with an edit. The conflict markers are longer than each
+// run of marker letters at the start of a line in the notes.
 function merge(dir, edited, base, added) {
   const heading = /^## .*$/m.exec(added)?.[0]
   const withHeading = (text) => (heading ? text.replace(/^## .*$/m, heading) : text)
   const texts = { edited: withHeading(edited), base: withHeading(base), new: added }
+  const size = Math.max(7, ...Object.values(texts).flatMap((text) => [...text.matchAll(/^([<|=>])\1*/gm)].map((match) => match[0].length))) + 1
   for (const [name, text] of Object.entries(texts)) writeFileSync(join(dir, name), text)
-  const result = spawnSync("git", ["merge-file", "-p", "--diff3", "-L", "edited", "-L", "base", "-L", "new", "edited", "base", "new"], {
-    cwd: dir,
-    encoding: "utf8",
-    maxBuffer: 1 << 28,
-  })
+  const result = spawnSync(
+    "git",
+    ["merge-file", "-p", "--diff3", `--marker-size=${size}`, "-L", "edited", "-L", "base", "-L", "new", "edited", "base", "new"],
+    { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28 },
+  )
   // The exit code is the number of conflicts, or more than 127 for an error.
   if (result.status === null || result.status > 127) throw new Error(`git merge-file failed: ${result.stderr}`)
+  if (result.status === 0) return result.stdout
+  const [start, middle, split, end] = ["<", "|", "=", ">"].map((letter) => letter.repeat(size))
   const lines = result.stdout.split("\n")
   const out = []
   for (let index = 0; index < lines.length; index++) {
-    if (!lines[index].startsWith("<<<<<<< edited")) {
+    if (lines[index] !== `${start} edited`) {
       out.push(lines[index])
       continue
     }
     const sides = { edited: [], base: [], new: [] }
     let side = sides.edited
-    for (index++; !lines[index].startsWith(">>>>>>> new"); index++) {
-      if (lines[index].startsWith("||||||| base")) side = sides.base
-      else if (lines[index] === "=======") side = sides.new
+    for (index++; lines[index] !== `${end} new`; index++) {
+      if (lines[index] === `${middle} base`) side = sides.base
+      else if (lines[index] === split) side = sides.new
       else side.push(lines[index])
     }
     out.push(...resolve(sides.edited, sides.base, sides.new))
@@ -148,7 +163,9 @@ try {
   for (const file of files) {
     const baseNotes = existsSync(join(worktree, file)) ? readFileSync(join(worktree, file), "utf8") : ""
     const editedNotes = show(remote, file)
-    if (editedNotes === null) continue
+    // A package that this release does not bump has no unreleased version.
+    const newest = /^## .*$/m.exec(editedNotes ?? "")?.[0]
+    if (!newest || (show("HEAD", file) ?? "").split("\n").includes(newest)) continue
     // Only the unreleased version of the version PR counts.
     const edited = [...split(editedNotes)[0], ...split(baseNotes)[1]].join("\n")
     if (edited === baseNotes) continue
