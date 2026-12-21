@@ -49,5 +49,19 @@ EXPOSE 8080
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "node", "/usr/local/lib/ctxpipe/agentcore-shim.mjs"]
 
+# A Nitro isolated task (`--target nitro`, ADR-082): the session agent is the
+# entry point. It polls its presigned config URL, puts the start marker, and
+# then opens the command channel through Agent Vault. It runs as root, so a
+# command that runs as `node` or as the ingest agent user cannot stop it or
+# replace the CA file of the proxy.
+FROM base AS nitro
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tini \
+    && rm -rf /var/lib/apt/lists/*
+COPY session-agent.mjs /usr/local/lib/ctxpipe/session-agent.mjs
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["node", "/usr/local/lib/ctxpipe/session-agent.mjs"]
+
 # The default target: Docker and Compose sandboxes.
 FROM base

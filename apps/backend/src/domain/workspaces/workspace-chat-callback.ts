@@ -137,7 +137,9 @@ export function workspaceChatToolBridgeProvisioner(
   }
 }
 
-async function localCallbackBindAddress(callbackHost: string): Promise<string> {
+export async function localCallbackBindAddress(
+  callbackHost: string,
+): Promise<string> {
   const hostname =
     callbackHost.startsWith("[") && callbackHost.endsWith("]")
       ? callbackHost.slice(1, -1)

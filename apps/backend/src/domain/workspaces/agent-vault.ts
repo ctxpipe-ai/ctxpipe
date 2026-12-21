@@ -353,7 +353,8 @@ function servicesFor(rules: RunVaultRule[]): {
 }
 
 /** The names of the rules that the backend makes for its own callbacks. */
-const CALLBACK_RULE = /^(model-proxy-(chat|models)|tool-bridge)$/
+const CALLBACK_RULE =
+  /^(model-proxy-(chat|models)|tool-bridge|sandbox-channel)$/
 
 /** A rule that the run vault of a hosted AgentCore sandbox must not hold. */
 export class RunVaultRuleRefusedError extends Error {
