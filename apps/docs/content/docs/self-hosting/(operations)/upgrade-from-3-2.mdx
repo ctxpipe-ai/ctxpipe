@@ -104,7 +104,11 @@ passes.
    [Decision model](/docs/self-hosting/models#decision-model).
    - Pick the provider of the decision model: `openai` (or an
      OpenAI-compatible server), `gemini`, or `openrouter`. Put its API key in
-     Secrets Manager (AWS CDK) or in `.env` (Docker Compose). Each install
+     Secrets Manager (AWS CDK) or in `.env` (Docker Compose). For an
+     OpenAI-compatible server that is not OpenAI, also set its base URL:
+     `decisionModel.baseUrl` on AWS CDK, `DECISION_MODEL_URL` on Docker
+     Compose. Without it, the decision calls, their key and the Workspace
+     text go to OpenAI. Each install
      must set the decision model, except an install whose model provider is
      on OpenRouter: it has a default decision model through the same key. On
      AWS CDK, that is an `openai-like` provider whose `baseUrl` is on

@@ -15,7 +15,7 @@ provider.
 | Part | Providers |
 | --- | --- |
 | Chat, embeddings, and images | Amazon Bedrock with the task role of the services (`bedrock`), an OpenAI-compatible API (`openai-like`), Azure OpenAI (`azure`, with no models for the knowledge plane), or OpenRouter (`openrouter`). See [`MODEL_PROVIDER` values](#model_provider-values). |
-| Decision model of the knowledge plane | `openai` (or an OpenAI-compatible server), `gemini`, or `openrouter`. See [Decision model](#decision-model). |
+| Decision model of the knowledge plane | `openai` (or an OpenAI-compatible server with `DECISION_MODEL_URL`), `gemini`, or `openrouter`. See [Decision model](#decision-model). |
 
 On AWS CDK, for example with Bedrock and an OpenAI decision model:
 
@@ -45,8 +45,13 @@ MODEL_MEDIUM_NAME=<model ID>
 MODEL_HIGH_NAME=<model ID>
 MODEL_EMBEDDING_NAME=<embedding model ID>
 DECISION_MODEL_PROVIDER=openai
+DECISION_MODEL_URL=<base URL of your decision server>
 DECISION_MODEL_API_KEY=<key of the decision provider>
 ```
+
+Set `DECISION_MODEL_URL` for an OpenAI-compatible decision server that is not
+OpenAI. Without it, the decision calls, their key and the Workspace text go
+to OpenAI.
 
 See [Knowledge plane](/docs/self-hosting/knowledge-plane) for what each model
 gets.
