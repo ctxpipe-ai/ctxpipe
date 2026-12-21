@@ -1,5 +1,4 @@
 ---
-"@ctxpipe/aws-cdk": patch
 "ctxpipe": patch
 ---
 
