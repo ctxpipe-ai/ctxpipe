@@ -68,14 +68,17 @@ describe("auth metadata routes", () => {
     process.env.AUTH_ISSUER = previousEnv.AUTH_ISSUER
   })
 
-  it("serves the exact public OpenAI domain challenge as plain text", async () => {
-    const app = await createTestApp({ challenge: "sample-A1_b.2" })
-    const response = await app.request("/.well-known/openai-apps-challenge")
-    expect(response.status).toBe(200)
-    expect(response.headers.get("content-type")).toMatch(/^text\/plain/)
-    expect(response.headers.get("cache-control")).toBe("no-store")
-    expect(await response.text()).toBe("sample-A1_b.2")
-  })
+  it.each(["sample-A1_b.2", "  sample-A1_b.2\n"])(
+    "serves the public OpenAI domain challenge without whitespace (%s)",
+    async (challenge) => {
+      const app = await createTestApp({ challenge })
+      const response = await app.request("/.well-known/openai-apps-challenge")
+      expect(response.status).toBe(200)
+      expect(response.headers.get("content-type")).toMatch(/^text\/plain/)
+      expect(response.headers.get("cache-control")).toBe("no-store")
+      expect(await response.text()).toBe("sample-A1_b.2")
+    },
+  )
 
   it.each([undefined, "", "   "])(
     "returns 404 without an OpenAI challenge (%s)",

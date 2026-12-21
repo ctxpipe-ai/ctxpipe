@@ -190,8 +190,8 @@ export function registerAuthRoutes(app: Hono<AppEnv>) {
 
   app.get("/.well-known/openai-apps-challenge", (c) => {
     c.header("Cache-Control", "no-store")
-    const token = c.var.env.OPENAI_APPS_CHALLENGE
-    return token?.trim() ? c.text(token) : c.notFound()
+    const token = c.var.env.OPENAI_APPS_CHALLENGE?.trim()
+    return token ? c.text(token) : c.notFound()
   })
 
   app.get("/.well-known/oauth-authorization-server", (c) =>
