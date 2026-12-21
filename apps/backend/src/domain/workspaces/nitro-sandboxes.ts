@@ -153,6 +153,12 @@ type NitroTarget = {
     startMarkerUrl: string
     taskKey: string
   }) => Promise<string>
+  /**
+   * After a failed start (a refusal of the preview start function at its
+   * cap of tasks, its throttle, a RunTask failure), this broker starts no
+   * pool task until this time, so it does not try again in a tight loop.
+   */
+  startsPausedUntil: number
 }
 
 /**
@@ -200,6 +206,7 @@ export function nitroTarget(): NitroTarget {
     cluster,
     taskFamily,
     poolSize,
+    startsPausedUntil: 0,
     startTask: functionName
       ? lambdaStarter({
           // A retry after a lost answer would start a second task with the
@@ -222,6 +229,8 @@ export function nitroTarget(): NitroTarget {
 const URL_LIFETIME_S = 5 * 3600
 /** A pool task is replaced this long before the end of its URLs. */
 const URL_MARGIN_MS = 10 * 60_000
+/** A failed start pauses the starts of this broker this long. */
+const START_PAUSE_MS = 30_000
 /** The sweep stops a `starting` task after this time. */
 const START_LIMIT_MS = 5 * 60_000
 /** A session waits this long for a pool task. */
@@ -631,9 +640,10 @@ async function endSession(
 
 /**
  * Starts one task for each new `starting` row. A row whose start fails is
- * deleted; the next tick tries again.
+ * deleted, and the starts of this broker pause for `START_PAUSE_MS`.
  */
 async function refill(target: NitroTarget): Promise<void> {
+  if (Date.now() < target.startsPausedUntil) return
   const rows = await insertStartingPoolTasks({
     poolSize: target.poolSize,
     waitsSince: new Date(Date.now() - CLAIM_WAIT_MS),
@@ -653,6 +663,7 @@ async function refill(target: NitroTarget): Promise<void> {
         })
       } catch (error) {
         log.error({ step: "agent-sandbox.start-failed", error })
+        target.startsPausedUntil = Date.now() + START_PAUSE_MS
         await deletePoolTask(row.id, "starting")
       }
     }),

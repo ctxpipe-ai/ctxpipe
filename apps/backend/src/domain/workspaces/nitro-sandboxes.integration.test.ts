@@ -103,6 +103,8 @@ const ecs = {
 let objects = new Map<string, string>()
 let configPuts: Array<{ key: string; ifNoneMatch: string | null }> = []
 let invokes: Array<Record<string, unknown>> = []
+/** How the next invokes of the start function fail. */
+let invokeFailures: Array<"cap" | "throttle"> = []
 let vaultsCreated: string[] = []
 /** The vaults that Agent Vault holds. */
 let vaults = new Set<string>()
@@ -305,6 +307,25 @@ useMswServer(
     async ({ request }) => {
       const payload = (await request.json()) as Record<string, string>
       invokes.push(payload)
+      const failure = invokeFailures.shift()
+      // Written by hand: the refusal at the cap of tasks (a function error)
+      // and the throttle of reserved concurrency 1 (CONTRACT section 8).
+      if (failure === "cap")
+        return HttpResponse.json(
+          { errorType: "Error", errorMessage: "The preview has 4 agent tasks" },
+          { headers: { "X-Amz-Function-Error": "Unhandled" } },
+        )
+      if (failure === "throttle")
+        return HttpResponse.json(
+          {
+            Reason: "ReservedFunctionConcurrentInvocationLimitExceeded",
+            message: "Rate Exceeded.",
+          },
+          {
+            status: 429,
+            headers: { "x-amzn-errortype": "TooManyRequestsException" },
+          },
+        )
       const task = startFakeTask({
         AGENT_CONFIG_URL: payload.configUrl ?? "",
         AGENT_START_MARKER_URL: payload.startMarkerUrl ?? "",
@@ -585,6 +606,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     objects = new Map()
     configPuts = []
     invokes = []
+    invokeFailures = []
     vaultsCreated = []
     vaultsDeleted = []
     agentPolls = new Map()
@@ -713,6 +735,26 @@ describe("nitro sandbox provider (Postgres)", () => {
     ])
     expect(row?.taskArn).toBe([...ecs.tasks.keys()][0])
   })
+
+  for (const failure of ["cap", "throttle"] as const)
+    it(`treats a ${failure} answer of the start function as a failed start, and pauses its starts`, async () => {
+      vi.stubEnv("AGENT_SANDBOX_RUN_FUNCTION", "pr-1-agent-run")
+      invokeFailures = [failure]
+      const target = nitroTarget()
+
+      await poolTick(target)
+      expect(invokes).toHaveLength(1)
+      expect(await rows()).toEqual([])
+
+      // No new try while the pause runs.
+      await poolTick(target)
+      expect(invokes).toHaveLength(1)
+
+      target.startsPausedUntil = 0
+      await poolTick(target)
+      expect(invokes).toHaveLength(2)
+      expect((await rows()).map((row) => row.state)).toEqual(["starting"])
+    })
 
   it("signs each pool task with credentials that it fetched for that task, for 5 hours", async () => {
     vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "2")
