@@ -46,9 +46,11 @@ async function dockerRunWithFiles(
  * stand-in for `gh`), and serves the bare repository `/srv/repo.git` with
  * `git http-backend` at `/git/*` when Basic auth is `x-access-token:<GIT_TOKEN>`,
  * and at `/public/*` with no auth, over HTTP and over HTTPS on 443 (a public
- * plain git repository, CTX-815). With `BACKEND_PORT`, port 3000 forwards
- * each TCP connection to that port on the Docker host (a test backend), as
- * the backend's `sandbox` address does in Compose.
+ * plain git repository, CTX-815). With `BACKEND_PORT`, port 3000 and the
+ * port `BACKEND_PORT` itself forward each TCP connection to that port on the
+ * Docker host (a test backend), as the backend's `sandbox` address does in
+ * Compose. A callback URL that names the port of its own server (the
+ * channel of a Nitro session) uses the second.
  */
 const UPSTREAM = `
 const http = require("node:http")
@@ -110,12 +112,12 @@ http.createServer((req, res) => {
   }
   gitBackend(req, res)
 }).listen(8080, "0.0.0.0")
-if (process.env.BACKEND_PORT) require("node:net").createServer((client) => {
+if (process.env.BACKEND_PORT) for (const port of new Set([3000, Number(process.env.BACKEND_PORT)])) require("node:net").createServer((client) => {
   const backend = require("node:net").connect(Number(process.env.BACKEND_PORT), "host.docker.internal")
   client.pipe(backend).pipe(client)
   backend.on("error", () => client.destroy())
   client.on("error", () => backend.destroy())
-}).listen(3000, "0.0.0.0")
+}).listen(port, "0.0.0.0")
 `
 
 type AgentVaultFixture = {

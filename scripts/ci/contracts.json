@@ -118,6 +118,7 @@
     "src/test/docker-outside-msw.test.ts",
     "src/db/copy-database.contract.test.ts",
     "src/config/deploy-env.contract.test.ts",
-    "src/test/test-containers.contract.test.ts"
+    "src/test/test-containers.contract.test.ts",
+    "src/domain/workspaces/nitro-channel-native.contract.test.ts"
   ]
 }

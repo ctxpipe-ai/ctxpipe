@@ -1,0 +1,559 @@
+import { type ChildProcess, spawn } from "node:child_process"
+import { createHmac, randomBytes } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import {
+  createServer,
+  type IncomingMessage,
+  request as httpRequest,
+  type Server,
+} from "node:http"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { eq } from "drizzle-orm"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+
+import { closeDb, getSystemDb, initDb } from "../../db/client.js"
+import { sandboxChannels } from "../../db/schema/sandbox-channels.js"
+import type { RunVaultRule } from "./agent-vault.js"
+import { nitroChannel } from "./nitro-channel.js"
+
+/*
+ * The channel route, the internal hop and the rendezvous, with the real
+ * session agent (`session-agent.mjs`, a process on this host) and a real
+ * Postgres. Two channels of this test stand for two backend processes: the
+ * holder of a session, and a driver that runs a turn. The stand-in for the
+ * proxy of the run vault takes requests in absolute form, refuses each URL
+ * that no rule names (as `unmatchedHosts: deny`), and adds the bearer token
+ * of a rule, as Agent Vault does. The native contract test runs the same
+ * path through a real Agent Vault.
+ */
+
+vi.hoisted(() => vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key"))
+
+const AGENT = fileURLToPath(
+  new URL(
+    "../../../../../scripts/chat-sandbox/session-agent.mjs",
+    import.meta.url,
+  ),
+)
+const CA = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+// Fresh for each run: no other user of the test database can make a hop
+// credential for a session of this test.
+const AUTH_SECRET = randomBytes(32).toString("hex")
+
+const listen = (server: Server) =>
+  new Promise<number>((resolve) =>
+    server.listen(0, "127.0.0.1", () =>
+      resolve((server.address() as AddressInfo).port),
+    ),
+  )
+
+async function readBody(request: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of request) chunks.push(chunk as Buffer)
+  return Buffer.concat(chunks).toString()
+}
+
+/** A run vault: its rules, and a proxy that applies them. */
+async function fakeRunVault() {
+  const rules: RunVaultRule[] = []
+  const session = randomBytes(8).toString("hex")
+  const server = createServer((request, response) => {
+    if (
+      request.headers["proxy-authorization"] !==
+      `Basic ${Buffer.from(`${session}:`).toString("base64")}`
+    ) {
+      response.writeHead(407).end()
+      return
+    }
+    const target = new URL(request.url ?? "")
+    const rule = rules.find(
+      (each) => each.host === target.host && each.path === target.pathname,
+    )
+    if (!rule) {
+      response.writeHead(403).end()
+      return
+    }
+    const headers = { ...request.headers }
+    delete headers["proxy-authorization"]
+    if (rule.authorization) headers.authorization = rule.authorization
+    const upstream = httpRequest(
+      target,
+      { method: request.method, headers },
+      (answer) => {
+        response.writeHead(answer.statusCode ?? 502, answer.headers)
+        answer.pipe(response)
+      },
+    )
+    upstream.on("error", () => response.destroy())
+    request.pipe(upstream)
+  })
+  const port = await listen(server)
+  return {
+    vault: {
+      addRules: async (added: RunVaultRule[]) => void rules.push(...added),
+    },
+    rules,
+    proxyUrl: `http://${session}@127.0.0.1:${port}`,
+    close: () => server.close(),
+  }
+}
+
+/** The bucket of one pool task, with its config, and the agent process. */
+async function startAgent(config: Record<string, unknown>) {
+  const s3 = createServer((request, response) => {
+    if (request.method === "GET") {
+      response.writeHead(200).end(JSON.stringify(config))
+      return
+    }
+    void readBody(request).then(() => response.writeHead(200).end())
+  })
+  const port = await listen(s3)
+  const date = new Date()
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}/, "")
+  const query = `X-Amz-Date=${date}&X-Amz-Expires=600`
+  const agent = spawn(process.execPath, [AGENT], {
+    env: {
+      PATH: process.env.PATH,
+      AGENT_CONFIG_URL: `http://127.0.0.1:${port}/k/config.json?${query}`,
+      AGENT_START_MARKER_URL: `http://127.0.0.1:${port}/k/start?${query}`,
+    },
+    stdio: "ignore",
+  })
+  const exited = new Promise<number | null>((resolve) =>
+    agent.on("exit", (code) => resolve(code)),
+  )
+  return { agent, exited, close: () => s3.close() }
+}
+
+describe("the Nitro session channel (Postgres, the real session agent)", () => {
+  const holder = nitroChannel({
+    callbackHost: "127.0.0.1",
+    authSecret: AUTH_SECRET,
+    port: 0,
+    bindAddress: "127.0.0.1",
+    holdMs: 2_000,
+  })
+  const driver = nitroChannel({
+    callbackHost: "127.0.0.1",
+    authSecret: AUTH_SECRET,
+    port: 0,
+    bindAddress: "127.0.0.1",
+  })
+  const agents: ChildProcess[] = []
+  const closers: (() => void)[] = []
+  const workdir = mkdtempSync(join(tmpdir(), "ctxpipe-nitro-channel-"))
+
+  async function session() {
+    const sessionId = randomBytes(16).toString("hex")
+    const vault = await fakeRunVault()
+    closers.push(vault.close)
+    const { channelUrl } = await holder.open({ vault: vault.vault, sessionId })
+    const started = await startAgent({
+      version: 1,
+      proxyUrl: vault.proxyUrl,
+      proxyCaPem: CA,
+      channelUrl,
+    })
+    agents.push(started.agent)
+    closers.push(started.close)
+    const token = vault.rules[0]?.authorization ?? ""
+    return { sessionId, channelUrl, token, vault, exited: started.exited }
+  }
+
+  beforeAll(() => {
+    if (!process.env.DATABASE_URL)
+      throw new Error("DATABASE_URL is required for this integration test")
+    initDb(process.env.DATABASE_URL)
+  })
+
+  afterAll(async () => {
+    for (const agent of agents) agent.kill("SIGKILL")
+    for (const close of closers) close()
+    await holder.stop()
+    await driver.stop()
+    rmSync(workdir, { recursive: true, force: true })
+    await closeDb()
+  })
+
+  it("adds one bearer rule on the exact channel path, and records the holder", async () => {
+    const { sessionId, channelUrl, vault } = await session()
+    const url = new URL(channelUrl)
+    expect(url.pathname).toBe("/sandbox-channel/v1")
+    expect(vault.rules).toEqual([
+      {
+        name: "sandbox-channel",
+        host: url.host,
+        path: "/sandbox-channel/v1",
+        authorization: expect.stringMatching(/^Bearer [0-9a-f]{64}$/),
+      },
+    ])
+    const [row] = await getSystemDb()
+      .select()
+      .from(sandboxChannels)
+      .where(eq(sandboxChannels.sessionId, sessionId))
+    expect(row?.holder).toBe(url.host)
+  })
+
+  it("runs a command, a file write and read, and an OpenCode request from another process, through the holder", async () => {
+    const { sessionId } = await session()
+    const handle = driver.handle(sessionId)
+    const timings: Record<string, number> = {}
+    const timed = async <T>(name: string, step: () => Promise<T>) => {
+      const start = performance.now()
+      const result = await step()
+      timings[name] = Math.round(performance.now() - start)
+      return result
+    }
+    const echo = await timed("command", () =>
+      handle.process.exec('echo "out $HTTPS_PROXY"; echo err >&2; exit 3', {
+        cwd: workdir,
+        env: { TURN: "1" },
+      }),
+    )
+    expect(echo.stdout).toMatch(/^out http:\/\/[0-9a-f]+@127\.0\.0\.1:\d+\n$/)
+    expect(echo).toMatchObject({ stderr: "err\n", exitCode: 3 })
+    const file = join(workdir, "a", "b.txt")
+    const large = `${"x".repeat(1024 * 1024)}\n`
+    await timed("write 1 MiB", () => handle.fs.write(file, large))
+    expect(await timed("read 1 MiB", () => handle.fs.read(file))).toBe(large)
+    const server = await handle.process.spawn(
+      `exec node -e "require('http').createServer((q, s) => { let b = ''; q.on('data', (c) => b += c); q.on('end', () => s.end('pong ' + q.method + ' ' + q.url + ' ' + b)) }).listen(0, '127.0.0.1', function () { console.log(this.address().port) })"`,
+      { cwd: workdir },
+    )
+    const port = Number(
+      (await server.stdout[Symbol.asyncIterator]().next()).value,
+    )
+    const { url } = await handle.ports.connect(port)
+    const answer = await timed("OpenCode request", () =>
+      fetch(`${url}/session/x?y=1`, { method: "POST", body: "hello" }),
+    )
+    expect(await answer.text()).toBe("pong POST /session/x?y=1 hello")
+    await server.kill("SIGKILL")
+    expect(await server.wait()).toBe(137)
+    const firstPolls = await driver.firstPolls([sessionId, "no-such-session"])
+    expect([...firstPolls.keys()]).toEqual([sessionId])
+    expect(firstPolls.get(sessionId)?.getTime()).toBeLessThanOrEqual(Date.now())
+    // The round trips, for the record of the channel (ADR-082, decision 13).
+    process.stdout.write(
+      `nitro channel round trips (ms): ${JSON.stringify(timings)}\n`,
+    )
+  })
+
+  it("keeps the channel across held polls that end with no command", async () => {
+    const { sessionId } = await session()
+    const handle = holder.handle(sessionId)
+    expect((await handle.process.exec("echo 1", { cwd: workdir })).stdout).toBe(
+      "1\n",
+    )
+    // The holder holds each poll 2 s here: three of them end idle.
+    await new Promise((resolve) => setTimeout(resolve, 6_500))
+    expect((await handle.process.exec("echo 2", { cwd: workdir })).stdout).toBe(
+      "2\n",
+    )
+  }, 20_000)
+
+  it("refuses a poll with no bearer token, with an unknown token, and keeps each session to its own token", async () => {
+    const first = await session()
+    const second = await session()
+    const poll = (authorization?: string) =>
+      fetch(first.channelUrl, {
+        method: "POST",
+        headers: authorization ? { authorization } : {},
+        body: JSON.stringify({ wait: true, ack: 0, seq: 0, events: [] }),
+      })
+    expect((await poll()).status).toBe(401)
+    expect((await poll(`Bearer ${"0".repeat(64)}`)).status).toBe(401)
+    expect((await poll(first.token.replace(/^Bearer /, "Basic "))).status).toBe(
+      401,
+    )
+    // A command of the first session never reaches a poll with the token of
+    // the second: the token alone picks the session.
+    const pending = driver.handle(first.sessionId).process.exec("echo first", {
+      cwd: workdir,
+    })
+    const answer = await poll(second.token)
+    expect(answer.status).toBe(200)
+    expect(await answer.json()).toEqual({ commands: [] })
+    expect((await pending).stdout).toBe("first\n")
+  })
+
+  it("refuses the internal hop with no credential, with a session token, and on the public API", async () => {
+    const { sessionId, channelUrl, token } = await session()
+    const hop = new URL(`/internal/sandbox-channel/v1/${sessionId}`, channelUrl)
+    const trap = join(workdir, `hop-trap-${sessionId}`)
+    const command = JSON.stringify({
+      id: randomBytes(16).toString("hex"),
+      type: "exec",
+      script: `touch ${trap}`,
+    })
+    const refusals: Record<string, string>[] = [
+      {},
+      { authorization: token },
+      { authorization: `Bearer ${"0".repeat(64)}` },
+    ]
+    for (const headers of refusals) {
+      const answer = await fetch(hop, {
+        method: "POST",
+        headers,
+        body: command,
+      })
+      expect(answer.status).toBe(401)
+    }
+    const { createApp } = await import("../../app/app.js")
+    const app = createApp()
+    // The public API has no such route: the request falls to the UI proxy.
+    for (const headers of refusals.slice(0, 2)) {
+      const answer = await app.request(
+        `http://localhost/internal/sandbox-channel/v1/${sessionId}`,
+        { method: "POST", headers, body: command },
+      )
+      expect(answer.ok).toBe(false)
+    }
+    // The session works, and no refused request ran its command.
+    const handle = holder.handle(sessionId)
+    expect(
+      (await handle.process.exec("echo up", { cwd: workdir })).stdout,
+    ).toBe("up\n")
+    expect(await handle.fs.exists(trap)).toBe(false)
+  })
+
+  /** A session with no agent: the test is the sandbox. */
+  async function bareSession() {
+    const sessionId = randomBytes(16).toString("hex")
+    const vault = await fakeRunVault()
+    closers.push(vault.close)
+    const { channelUrl } = await holder.open({ vault: vault.vault, sessionId })
+    const token = vault.rules[0]?.authorization ?? ""
+    const post = async (body: Record<string, unknown>) => {
+      const response = await fetch(channelUrl, {
+        method: "POST",
+        headers: { authorization: token },
+        body: JSON.stringify(body),
+      })
+      return {
+        status: response.status,
+        commands: response.ok
+          ? (
+              (await response.json()) as {
+                commands: {
+                  seq: number
+                  command: { id: string; type: string; target?: string }
+                }[]
+              }
+            ).commands
+          : [],
+      }
+    }
+    return { sessionId, channelUrl, token, post, vault }
+  }
+
+  it("gives each command until a poll acknowledges it, delivers each event batch once, and ends a command whose events come in a wrong order", async () => {
+    const { sessionId, post } = await bareSession()
+    const handle = holder.handle(sessionId)
+    const output = handle.process.exec("echo hi", { cwd: workdir })
+    const first = await post({ wait: true, ack: 0, seq: 0, events: [] })
+    expect(
+      first.commands.map(({ seq, command }) => [seq, command.type]),
+    ).toEqual([[1, "exec"]])
+    // The answer was lost: the next poll gets the command again.
+    const again = await post({ wait: true, ack: 0, seq: 0, events: [] })
+    expect(again.commands.map(({ seq }) => seq)).toEqual([1])
+    const id = first.commands[0]?.command.id ?? ""
+    const out = Buffer.from("hi\n").toString("base64")
+    await post({
+      wait: false,
+      ack: 1,
+      seq: 1,
+      events: [{ id, type: "started", pid: 7 }],
+    })
+    await post({
+      wait: false,
+      ack: 1,
+      seq: 2,
+      events: [{ id, type: "stdout", data: out }],
+    })
+    // The same batch again (its answer was lost): not delivered twice.
+    await post({
+      wait: false,
+      ack: 1,
+      seq: 2,
+      events: [{ id, type: "stdout", data: out }],
+    })
+    await post({
+      wait: false,
+      ack: 1,
+      seq: 3,
+      events: [{ id, type: "exit", code: 0 }],
+    })
+    expect(await output).toEqual({ stdout: "hi\n", stderr: "", exitCode: 0 })
+
+    // An exit before `started`: the command fails, and the agent gets a kill.
+    const early = expect(
+      handle.process.spawn("sleep 30", { cwd: workdir }),
+    ).rejects.toThrow("in a wrong order")
+    const queued = await post({ wait: true, ack: 1, seq: 0, events: [] })
+    const target = queued.commands[0]?.command.id ?? ""
+    await post({
+      wait: false,
+      ack: 2,
+      seq: 4,
+      events: [{ id: target, type: "exit", code: 0 }],
+    })
+    await early
+    const kill = await post({ wait: true, ack: 2, seq: 0, events: [] })
+    expect(
+      kill.commands.map(({ command }) => [command.type, command.target]),
+    ).toEqual([["signal", target]])
+  })
+
+  it("answers 429 to a session with too many requests at the same time", async () => {
+    const { channelUrl, token, post } = await bareSession()
+    const url = new URL(channelUrl)
+    const open = Array.from({ length: 4 }, () => {
+      const request = httpRequest(url, {
+        method: "POST",
+        headers: { authorization: token, "content-length": "1000" },
+      })
+      request.on("error", () => undefined)
+      request.write("{")
+      return request
+    })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(
+      (await post({ wait: false, ack: 0, seq: 0, events: [] })).status,
+    ).toBe(429)
+    // A body that does not arrive within its deadline (the hold time here,
+    // 2 s) ends its request, and frees its slot.
+    await new Promise((resolve) => setTimeout(resolve, 2_500))
+    expect(
+      (await post({ wait: false, ack: 0, seq: 0, events: [] })).status,
+    ).toBe(200)
+    for (const request of open) request.destroy()
+  })
+
+  it("sends an empty line on a quiet internal hop at each hold time, so no client idle timeout ends it", async () => {
+    const { sessionId, channelUrl } = await session()
+    const hopToken = createHmac("sha256", AUTH_SECRET)
+      .update(`ctxpipe-sandbox-channel-hop-v1\n${sessionId}`)
+      .digest("hex")
+    const answer = await fetch(
+      new URL(`/internal/sandbox-channel/v1/${sessionId}`, channelUrl),
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${hopToken}` },
+        body: JSON.stringify({
+          id: randomBytes(16).toString("hex"),
+          type: "exec",
+          script: "sleep 5",
+        }),
+      },
+    )
+    expect(answer.status).toBe(200)
+    const lines = (await answer.text()).split("\n").slice(0, -1)
+    const exit = lines.findIndex((line) => line.includes('"exit"'))
+    expect(exit).toBeGreaterThan(0)
+    // The holder holds a poll 2 s here: the 5 s command gets two keepalives.
+    expect(
+      lines.slice(0, exit).filter((line) => line === "").length,
+    ).toBeGreaterThanOrEqual(2)
+  }, 20_000)
+
+  it("refuses a second open of a session and keeps the first", async () => {
+    const { sessionId, vault, post } = await bareSession()
+    await expect(
+      holder.open({ vault: vault.vault, sessionId }),
+    ).rejects.toThrow()
+    expect(vault.rules).toHaveLength(1)
+    expect(
+      (await post({ wait: false, ack: 0, seq: 0, events: [] })).status,
+    ).toBe(200)
+  })
+
+  it("sends no command to a holder that the row names without a valid HMAC", async () => {
+    const { sessionId } = await bareSession()
+    let reached = false
+    const elsewhere = createServer((_request, response) => {
+      reached = true
+      response.writeHead(200).end()
+    })
+    const port = await listen(elsewhere)
+    closers.push(() => elsewhere.close())
+    await getSystemDb()
+      .update(sandboxChannels)
+      .set({ holder: `127.0.0.1:${port}` })
+      .where(eq(sandboxChannels.sessionId, sessionId))
+    await expect(
+      driver.handle(sessionId).process.exec("echo x", { cwd: workdir }),
+    ).rejects.toThrow("no valid HMAC")
+    expect(reached).toBe(false)
+  })
+
+  it("kills a command above the output limit, ends an aborted command at once, and passes no redirect of a sandbox port", async () => {
+    const { sessionId } = await session()
+    const handle = driver.handle(sessionId)
+    await expect(
+      handle.process.exec("head -c 70000000 /dev/zero | tr '\\0' x", {
+        cwd: workdir,
+      }),
+    ).rejects.toThrow("more output than the backend keeps")
+    const abort = new AbortController()
+    const job = await handle.process.spawn("sleep 30", {
+      cwd: workdir,
+      signal: abort.signal,
+    })
+    const started = Date.now()
+    abort.abort(new Error("turn ended"))
+    await expect(job.wait()).rejects.toThrow("turn ended")
+    expect(Date.now() - started).toBeLessThan(2_000)
+    const left = await handle.process.exec(
+      `kill -0 -${job.pid} 2>/dev/null && echo alive; echo checked`,
+      { cwd: workdir },
+    )
+    expect(left.stdout).toBe("checked\n")
+    const server = await handle.process.spawn(
+      `exec node -e "require('http').createServer((q, s) => { s.writeHead(307, { location: 'http://example.com/' }); s.end() }).listen(0, '127.0.0.1', function () { console.log(this.address().port) })"`,
+      { cwd: workdir },
+    )
+    const port = Number(
+      (await server.stdout[Symbol.asyncIterator]().next()).value,
+    )
+    const { url } = await handle.ports.connect(port)
+    const answer = await fetch(`${url}/x`, {
+      method: "POST",
+      body: "prompt",
+      redirect: "manual",
+    })
+    expect(answer.status).toBe(502)
+    expect(await answer.text()).toContain("redirect")
+    await server.kill("SIGKILL")
+  }, 60_000)
+
+  it("closes the channel from another process: the open poll gets 410, the agent exits 0, and the row goes", async () => {
+    const { sessionId, exited } = await session()
+    const handle = holder.handle(sessionId)
+    expect(
+      (await handle.process.exec("echo up", { cwd: workdir })).stdout,
+    ).toBe("up\n")
+    const running = expect(
+      handle.process.exec("sleep 30", { cwd: workdir }),
+    ).rejects.toThrow("The sandbox channel closed")
+    await driver.close(sessionId)
+    await running
+    expect(await exited).toBe(0)
+    expect(
+      await getSystemDb()
+        .select()
+        .from(sandboxChannels)
+        .where(eq(sandboxChannels.sessionId, sessionId)),
+    ).toEqual([])
+    await expect(
+      driver.handle(sessionId).process.exec("echo late", { cwd: workdir }),
+    ).rejects.toThrow("The sandbox channel is closed")
+  })
+})
