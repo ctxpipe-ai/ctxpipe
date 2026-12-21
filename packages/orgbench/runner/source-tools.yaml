@@ -28,6 +28,20 @@ services:
       - ${SOURCE_TWIN_CHAT:?}:/data/chat:ro
       - ${SOURCE_TWIN_FRONTMATTER:?}:/data/frontmatter.json:ro
       - ${SOURCE_TWIN_OUT:?}:/out
+    # Harbor starts the trial with `docker compose up --wait`, and starts
+    # Claude Code when that command returns. Claude Code connects to each MCP
+    # server one time. Thus this check passes only when the twin has loaded
+    # the snapshot (the GitHub MCP server asks the twin for the token scopes
+    # before each answer) and the GitHub MCP server listens on port 8082 of
+    # this network. The server image has no shell, so this check of the twin
+    # does both.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket, urllib.request; urllib.request.urlopen('http://localhost/ready', timeout=2); socket.create_connection(('localhost', 8082), timeout=2).close()"]
+      start_period: 300s
+      start_interval: 1s
+      interval: 30s
+      timeout: 5s
+      retries: 3
   ctxpipe-github-mcp:
     image: ghcr.io/github/github-mcp-server:v2.2.0@sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174
     network_mode: service:ctxpipe-source-twin
