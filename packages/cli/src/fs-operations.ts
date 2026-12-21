@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
   closeSync,
-  fchmodSync,
+  constants,
   existsSync,
   fstatSync,
+  ftruncateSync,
   lstatSync,
   openSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import {
   symlinkSync,
   unlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs"
 import { basename, dirname, join, relative, sep } from "node:path"
 
@@ -211,10 +213,7 @@ function inFolderOf<T>(
  */
 function openPlain(
   name: string,
-):
-  | { fd: number; ino: number; dev: number; mode: number; gid: number }
-  | null
-  | undefined {
+): { fd: number; ino: number; dev: number } | null | undefined {
   let fd: number
   try {
     fd = openSync(name, "r")
@@ -238,7 +237,7 @@ function openPlain(
     closeSync(fd)
     return undefined
   }
-  return { fd, ino: open.ino, dev: open.dev, mode: open.mode, gid: open.gid }
+  return { fd, ino: open.ino, dev: open.dev }
 }
 
 /** Whether `name` in the working folder is still the file that was opened. */
@@ -261,7 +260,7 @@ function stillSame(
 function readPlain(name: string):
   | {
       text: string
-      file: { ino: number; dev: number; mode: number; gid: number } | null
+      file: { ino: number; dev: number } | null
     }
   | undefined {
   const opened = openPlain(name)
@@ -295,63 +294,56 @@ function readStepFile(op: {
 }
 
 /**
- * A protected write: in the held folder of the file, it reads the file,
- * makes the new text from it, and replaces that same file. Before the rename
- * it checks the place of the folder and that the name still names the file
- * that it read. False when the file stays as it is.
+ * A protected write: in the held folder of the file, it opens the file with
+ * no link, reads it, and writes the new text into that same open file. So
+ * the owner, the mode and the ACL of the file stay, and a swap of the name
+ * cannot bring another file. A file with a second hard link stays as it is.
+ * A new file is made only when no file has the name. False when the file
+ * stays as it is.
  */
 function writeInFolder(
   root: string,
   op: Extract<Operation, { type: "write-json" | "write-text" }>,
 ): boolean {
   if (process.platform === "win32" && dirname(op.path) !== root) return false
+  const { O_CREAT, O_EXCL, O_NOFOLLOW, O_RDWR, O_WRONLY } = constants
   return (
     inFolderOf(root, op.path, true, (name, inPlace) => {
-      const read = readPlain(name)
-      if (read === undefined) return false
-      const next = nextText(op, read.file ? read.text : null)
-      if (next === null) return false
-      const temp = `${name}.${randomUUID()}.tmp`
-      // The temp file gets the permission bits of the old file at create
-      // time, so the umask and an inherited ACL apply as for a new file.
-      // When it gets another group than the old file, it loses the group
-      // access before it holds text. The mode only narrows: no fchmod widens
-      // the access that the folder gives.
-      const fd = openSync(
-        temp,
-        "wx",
-        (read.file
-          ? read.file.mode
-          : op.type === "write-text" && op.executable
-            ? 0o755
-            : 0o666) & 0o777,
-      )
-      let made: ReturnType<typeof fstatSync>
+      let fd: number | null
       try {
-        made = fstatSync(fd)
-        if (read.file && made.gid !== read.file.gid)
-          fchmodSync(fd, made.mode & 0o707)
-        writeFileSync(fd, next, "utf8")
-      } finally {
-        closeSync(fd)
-      }
-      try {
-        const now = lstatSync(temp)
-        if (now.ino !== made.ino || now.dev !== made.dev)
-          throw new Error(
-            `${op.path} changed while init ran, so init stopped. Run init again.`,
-          )
-        inPlace()
-        if (!stillSame(name, read.file))
-          throw new Error(
-            `${op.path} changed while init ran, so init stopped. Run init again.`,
-          )
-        renameSync(temp, name)
+        fd = openSync(name, O_RDWR | O_NOFOLLOW)
       } catch (error) {
-        rmSync(temp, { force: true })
-        throw error
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false
+        fd = null
       }
-      return true
+      try {
+        if (fd !== null) {
+          const file = fstatSync(fd)
+          if (!file.isFile() || file.nlink !== 1) return false
+        }
+        const next = nextText(op, fd === null ? null : readFileSync(fd, "utf8"))
+        if (next === null) return false
+        inPlace()
+        if (fd === null) {
+          try {
+            fd = openSync(
+              name,
+              O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
+              op.type === "write-text" && op.executable ? 0o755 : 0o666,
+            )
+          } catch {
+            throw new Error(
+              `${op.path} changed while init ran, so init stopped. Run init again.`,
+            )
+          }
+        }
+        const text = Buffer.from(next, "utf8")
+        writeSync(fd, text, 0, text.length, 0)
+        ftruncateSync(fd, text.length)
+        return true
+      } finally {
+        if (fd !== null) closeSync(fd)
+      }
     }) ?? false
   )
 }

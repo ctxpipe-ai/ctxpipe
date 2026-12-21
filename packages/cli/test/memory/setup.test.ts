@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -925,11 +926,12 @@ describe("memory init keeps one copy of the memory instructions", () => {
     expect(existsSync(missing)).toBe(false)
   })
 
-  it("keeps no setuid or setgid bit of AGENTS.md when it writes the pointer", () => {
-    const { cwd, home } = freshRepo("pointer-mode")
+  it("writes the pointer into the same AGENTS.md file, so its owner, mode and ACL stay, and leaves a file with a second hard link", () => {
+    const { cwd, home } = freshRepo("pointer-in-place")
     const agents = join(cwd, "AGENTS.md")
     writeFileSync(agents, "# Rules\n")
-    chmodSync(agents, 0o6775)
+    chmodSync(agents, 0o640)
+    const before = statSync(agents)
 
     ctxpipe(cwd, home, [
       "memory",
@@ -940,9 +942,25 @@ describe("memory init keeps one copy of the memory instructions", () => {
     ])
 
     expect(readFileSync(agents, "utf8")).toContain(".agents/rules/ai-memory.md")
-    const mode = statSync(agents).mode
-    expect(mode & 0o7000).toBe(0)
-    expect(mode & 0o777 & ~0o775).toBe(0)
+    const after = statSync(agents)
+    expect(after.ino).toBe(before.ino)
+    expect(after.mode).toBe(before.mode)
+    expect(after.uid).toBe(before.uid)
+    expect(after.gid).toBe(before.gid)
+
+    // A hard link to a file outside the repository brings no write there.
+    const outside = mkdtempSync(join(tmpdir(), "ctxpipe-agents-hardlink-"))
+    writeFileSync(join(outside, "notes.md"), "# Notes\n")
+    rmSync(agents)
+    linkSync(join(outside, "notes.md"), agents)
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+    expect(readFileSync(join(outside, "notes.md"), "utf8")).toBe("# Notes\n")
   })
 
   it("writes the pointer to AGENTS.md for Cursor at user scope too, in place of its older rule", () => {
