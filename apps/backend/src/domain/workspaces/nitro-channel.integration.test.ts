@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { closeDb, getSystemDb, initDb } from "../../db/client.js"
@@ -500,13 +500,39 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(reached).toBe(false)
   })
 
-  it("gives the broker no first poll that another writer of the row made", async () => {
-    const { sessionId } = await bareSession()
+  it("gives the broker no first poll that another writer of the row made, and the true first polls of the same batch", async () => {
+    const polled = await bareSession()
+    await polled.post({ wait: false, ack: 0, seq: 0, events: [] })
+    const faked = await bareSession()
     await getSystemDb()
       .update(sandboxChannels)
       .set({ firstPollAt: new Date() })
-      .where(eq(sandboxChannels.sessionId, sessionId))
-    expect(await driver.firstPolls([sessionId])).toEqual(new Map())
+      .where(eq(sandboxChannels.sessionId, faked.sessionId))
+    const infinite = await bareSession()
+    await getSystemDb()
+      .update(sandboxChannels)
+      .set({ firstPollAt: sql`'infinity'` })
+      .where(eq(sandboxChannels.sessionId, infinite.sessionId))
+    const firstPolls = await driver.firstPolls([
+      polled.sessionId,
+      faked.sessionId,
+      infinite.sessionId,
+    ])
+    expect([...firstPolls.keys()]).toEqual([polled.sessionId])
+  })
+
+  it("refuses a command to a session with 256 open commands", async () => {
+    const { sessionId } = await bareSession()
+    const handle = holder.handle(sessionId)
+    // The sandbox takes no command and ends none.
+    const open = Array.from({ length: 256 }, () =>
+      handle.process.spawn("sleep 30", { cwd: workdir }).catch(() => undefined),
+    )
+    await expect(
+      handle.process.spawn("echo late", { cwd: workdir }),
+    ).rejects.toThrow("too many open commands")
+    await holder.close(sessionId)
+    await Promise.all(open)
   })
 
   /**
@@ -517,13 +543,16 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     post: (body: Record<string, unknown>) => Promise<{ status: number }>,
     input: { id: string; type: string; mib: number; seq: number; ack: number },
   ) {
-    const data = Buffer.alloc(1536 * 1024, "x").toString("base64")
+    // Blank lines in the data: an event stream would end an event there.
+    const chunk = Buffer.from(`${"x".repeat(1022)}\n\n`.repeat(1536)).toString(
+      "base64",
+    )
     let { seq } = input
     for (let sent = 0; sent < input.mib; sent += 4.5) {
       const events = Array.from({ length: 3 }, () => ({
         id: input.id,
         type: input.type,
-        data,
+        data: chunk,
       }))
       const answer = await post({ wait: false, ack: input.ack, seq, events })
       expect(answer.status).toBe(200)
@@ -546,7 +575,11 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
       events: [{ id, type: "started", pid: 7 }],
     })
     const job = await spawned
-    // Nobody reads the output; the sandbox sends 72 MiB and no exit event.
+    // A reader takes all the output; the sandbox sends 72 MiB and no exit
+    // event: the limit is on all the output of the command.
+    void (async () => {
+      for await (const _chunk of job.stdout);
+    })()
     const waited = job.wait().then(
       () => "exited",
       (error: unknown) => String(error),
@@ -629,10 +662,12 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
       seq: seq++,
       events: [
         {
+          // An event stream to a request that is no subscription: the
+          // answer still has the limit in all.
           id: huge.id,
           type: "head",
           status: 200,
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "text/event-stream" },
         },
       ],
     })

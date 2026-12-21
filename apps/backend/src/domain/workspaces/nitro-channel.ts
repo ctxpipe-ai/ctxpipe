@@ -358,6 +358,15 @@ export function nitroChannel(input: {
         enqueue(session, command)
         return resolve()
       }
+      // The sandbox decides when it takes a command and when a command
+      // ends, so a session has a limit of open commands and of the bytes of
+      // the commands that it did not take yet. A kill or a cancel always
+      // goes.
+      const queued = session.outbox.reduce((sum, entry) => sum + entry.bytes, 0)
+      if (session.sinks.size >= 256 || queued > COMMAND_MAX_BYTES)
+        return reject(
+          new Error("The sandbox session has too many open commands"),
+        )
       // An abort ends the command in the sandbox too: the caller stopped
       // it, or the internal hop of the caller closed.
       const onAbort = () => {
@@ -599,6 +608,8 @@ export function nitroChannel(input: {
    * its choice, and cannot make a first poll that did not come.
    */
   const validRow = (sessionId: string, row: ChannelRow) =>
+    // Postgres can hold `infinity`, which gives a Date with no time.
+    (row.firstPollAt === null || Number.isFinite(row.firstPollAt.getTime())) &&
     sameSecret(
       row.holderMac,
       holderMac(sessionId, row.holder, row.firstPollAt ?? undefined),

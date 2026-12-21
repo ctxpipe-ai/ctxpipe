@@ -45,17 +45,12 @@ const NITRO_CAPS: SandboxCapabilities = {
 
 const WORKDIR = "/workspace"
 /**
- * The most output of a command that the backend keeps: the output that a
- * reader did not take yet, all the output of an `exec`, and the body of an
- * answer of a sandbox port. The sandbox decides how much it writes, so the
- * backend stops a command above it, with no help from the sandbox.
+ * The most output of one command that the backend takes (all its stdout and
+ * stderr), and of one answer of a sandbox port (or one event of an event
+ * stream). The sandbox decides how much it writes, so the backend stops a
+ * command above it, with no help from the sandbox.
  */
 const OUTPUT_MAX_CHARS = 64 * 1024 * 1024
-
-const outputLimitError = () =>
-  new Error(
-    "The sandbox command wrote more output than the backend keeps (64 MiB), so it was stopped",
-  )
 
 const newCommandId = () => randomBytes(16).toString("hex")
 
@@ -64,14 +59,9 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
-/**
- * An async iterable that a producer pushes text into. `push` keeps no text
- * and gives false when the text that no reader took would be above
- * {@link OUTPUT_MAX_CHARS}.
- */
+/** An async iterable that a producer pushes text into. */
 function textChannel() {
   const queued: string[] = []
-  let unread = 0
   let ended = false
   let wake: (() => void) | undefined
   const notify = () => {
@@ -80,11 +70,8 @@ function textChannel() {
   }
   return {
     push(text: string) {
-      if (unread + text.length > OUTPUT_MAX_CHARS) return false
       queued.push(text)
-      unread += text.length
       notify()
-      return true
     },
     end() {
       ended = true
@@ -93,10 +80,8 @@ function textChannel() {
     async *[Symbol.asyncIterator]() {
       for (;;) {
         const next = queued.shift()
-        if (next !== undefined) {
-          unread -= next.length
-          yield next
-        } else if (ended) return
+        if (next !== undefined) yield next
+        else if (ended) return
         else await new Promise<void>((resolve) => (wake = resolve))
       }
     },
@@ -131,6 +116,7 @@ export function nitroSessionHandle(input: {
       rejectPid = reject
     })
     let settled = false
+    let received = 0
     // The command ends here at once for an abort of the caller, and at the
     // output limit. The channel then forgets the command and kills it.
     const local = new AbortController()
@@ -175,11 +161,15 @@ export function nitroSessionHandle(input: {
                 Buffer.from(event.data, "base64"),
                 { stream: true },
               )
-              if (
-                text &&
-                !(event.type === "stdout" ? stdout : stderr).push(text)
-              )
-                local.abort(outputLimitError())
+              received += text.length
+              if (received > OUTPUT_MAX_CHARS)
+                local.abort(
+                  new Error(
+                    "The sandbox command wrote more output than the backend keeps (64 MiB), so it was stopped",
+                  ),
+                )
+              else if (text)
+                (event.type === "stdout" ? stdout : stderr).push(text)
             } else if (event.type === "exit") code = event.code
             else if (event.type === "error") failure = event.message
           },
@@ -220,25 +210,11 @@ export function nitroSessionHandle(input: {
     command: string,
     options: ProcessOptions & { stdin?: Uint8Array } = {},
   ): Promise<ExecResult> => {
-    const stop = new AbortController()
-    const job = await spawn(command, {
-      ...options,
-      signal: options.signal
-        ? AbortSignal.any([options.signal, stop.signal])
-        : stop.signal,
-    })
-    let total = 0
+    // `spawn` limits the output, so the text here has the same limit.
+    const job = await spawn(command, options)
     const collect = async (stream: AsyncIterable<string>) => {
       let text = ""
-      for await (const chunk of stream) {
-        total += chunk.length
-        if (total > OUTPUT_MAX_CHARS) {
-          const error = outputLimitError()
-          stop.abort(error)
-          throw error
-        }
-        text += chunk
-      }
+      for await (const chunk of stream) text += chunk
       return text
     }
     const [stdout, stderr, exitCode] = await Promise.all([
@@ -424,7 +400,15 @@ async function forward(
       if (typeof value === "string") headers[name] = value
     // A compressed answer could expand without a limit in the client.
     headers["accept-encoding"] = "identity"
-    /** An event stream: the limit is for each event, else for the answer. */
+    /**
+     * An event subscription of the OpenCode client: the limit is for each
+     * event. Each other answer has the limit in all. The request decides it,
+     * not a header from the sandbox: the client keeps each other answer
+     * whole, whatever its type.
+     */
+    const subscription =
+      request.method === "GET" &&
+      ["/event", "/global/event", "/api/event"].includes(`/${rest.join("/")}`)
     let eventStream = false
     /** The bytes of the answer, or of its open event. */
     let answered = 0
@@ -460,11 +444,14 @@ async function forward(
             else if (encoding !== undefined && encoding !== "identity")
               stopWith("The sandbox port answered with a compressed body")
             else {
-              eventStream = Object.entries(event.headers).some(
-                ([name, value]) =>
-                  name.toLowerCase() === "content-type" &&
-                  value.startsWith("text/event-stream"),
-              )
+              eventStream =
+                subscription &&
+                event.status === 200 &&
+                Object.entries(event.headers).some(
+                  ([name, value]) =>
+                    name.toLowerCase() === "content-type" &&
+                    value.startsWith("text/event-stream"),
+                )
               // The client gets the head at once, also of a quiet stream.
               response.writeHead(event.status, event.headers).flushHeaders()
             }
