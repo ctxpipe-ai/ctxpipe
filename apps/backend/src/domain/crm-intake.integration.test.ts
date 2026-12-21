@@ -29,6 +29,7 @@ import {
 } from "../db/schema/crm_intake_outbox.js"
 import { repositories } from "../db/schema/repositories.js"
 import { upsertConnectionDirectory } from "../models/connection-directory.js"
+import { changeAccountLink } from "./account-links.js"
 import {
   backfillCrmIntake,
   recordOrgMilestone,
@@ -37,6 +38,7 @@ import {
   recordWaitlistForCrm,
   REFUSED_ALERT_MESSAGE,
   STALE_ALERT_MESSAGE,
+  sendCrmAccountLinks,
   sendCrmClassifications,
   sendDueCrmRows,
 } from "./crm-intake.js"
@@ -373,6 +375,153 @@ describe("CRM intake outbox (Postgres)", () => {
             [fresh, ...retries].map((r) => r.user.id),
           ),
         )
+    }
+  })
+
+  it("sends the whole account group to each account, apart from other work, and converges after a change, an unlink and a delete", async () => {
+    const now = new Date()
+    const sent = { sentAt: now, payload: null }
+    const ids = [] as string[]
+    const people = []
+    for (let i = 0; i < 4; i++) {
+      const person = await dueRow(sent)
+      ids.push(person.user.id)
+      people.push(person)
+    }
+    const [primary, b, c, d] = ids as [string, string, string, string]
+    const rowOf = (userId: string) =>
+      people.find((p) => p.user.id === userId)?.id ?? ""
+    // A milestone that the intake cannot take now does not hold the links.
+    await getSystemDb()
+      .insert(crmIntakeOutbox)
+      .values({
+        id: `crmo_${suffix}_links_milestone`,
+        source: "mcp-connected",
+        userId: primary,
+        occurredAt: now,
+        nextAttemptAt: new Date(now.getTime() + 86400000),
+      })
+    const linkEvents = () =>
+      posted.filter((p) => p.body.event === "account-links").map((p) => p.body)
+    const sorted = (...userIds: string[]) =>
+      [...userIds].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))
+    const group = (appUserId: string, accountIds: string[]) => ({
+      event: "account-links",
+      appUserId,
+      accountIds,
+    })
+    const byUser = (events: Record<string, unknown>[]) =>
+      [...events].sort((x, y) =>
+        String(x.appUserId) < String(y.appUserId) ? -1 : 1,
+      )
+    const link = (operation: "link" | "unlink", userId: string) =>
+      changeAccountLink({ operation, primaryUserId: primary, userId })
+    try {
+      // An account that was never in a group has nothing to send.
+      await sendCrmAccountLinks(target, now)
+      expect(linkEvents()).toEqual([])
+
+      await link("link", c)
+      await link("link", b)
+      // Two workers send each account once.
+      await Promise.all([
+        sendCrmAccountLinks(target, now),
+        sendCrmAccountLinks(target, now),
+      ])
+      const all = [primary, ...sorted(b, c)]
+      expect(byUser(linkEvents())).toEqual(
+        byUser([primary, b, c].map((id) => group(id, all))),
+      )
+      expect(await row(rowOf(b))).toMatchObject({
+        crmAccountIds: all,
+        accountLinksDueAt: null,
+      })
+      posted.length = 0
+      await sendCrmAccountLinks(target, now)
+      expect(linkEvents()).toEqual([])
+
+      // The CRM has no single person for d yet (409), then is down (503):
+      // a 409 goes on to the next account, a 503 stops the pass.
+      reply = () => new Response(null, { status: 409 })
+      await link("link", d)
+      await sendCrmAccountLinks(target, now)
+      expect(linkEvents()).toHaveLength(4)
+      posted.length = 0
+      const later = new Date(now.getTime() + 3600000)
+      reply = () => new Response(null, { status: 503 })
+      await sendCrmAccountLinks(target, later)
+      expect(linkEvents()).toHaveLength(1)
+      // No retry before its time.
+      await sendCrmAccountLinks(target, now)
+      expect(linkEvents()).toHaveLength(1)
+      posted.length = 0
+      reply = () => new Response(null, { status: 202 })
+      await sendCrmAccountLinks(target, new Date(later.getTime() + 3600000))
+      const four = [primary, ...sorted(b, c, d)]
+      expect(byUser(linkEvents())).toEqual(
+        byUser([primary, b, c, d].map((id) => group(id, four))),
+      )
+
+      // An unlink while the request of b is in flight: the CRM acknowledges
+      // the old group, and the next pass sends the new one.
+      posted.length = 0
+      server.use(
+        http.post(
+          eventsUrl,
+          async ({ request }) => {
+            posted.push({
+              headers: request.headers,
+              body: (await request.json()) as Record<string, unknown>,
+            })
+            await link("unlink", d)
+            return new Response(null, { status: 202 })
+          },
+          { once: true },
+        ),
+      )
+      await getSystemDb()
+        .update(crmIntakeOutbox)
+        .set({ crmAccountIds: null })
+        .where(eq(crmIntakeOutbox.id, rowOf(b)))
+      await sendCrmAccountLinks(target, new Date(later.getTime() + 7200000))
+      const three = [primary, ...sorted(b, c)]
+      expect(linkEvents()[0]).toEqual(group(b, four))
+      expect(byUser(linkEvents().slice(1))).toEqual(
+        byUser([
+          group(primary, three),
+          group(b, three),
+          group(c, three),
+          group(d, []),
+        ]),
+      )
+      expect(await row(rowOf(d))).toMatchObject({ crmAccountIds: null })
+
+      // A deleted secondary: the others get the smaller group. A deleted
+      // primary: each account that stays gets an empty group, also when its
+      // email is not verified now.
+      posted.length = 0
+      await getSystemDb().delete(users).where(eq(users.id, b))
+      await sendCrmAccountLinks(target, now)
+      expect(byUser(linkEvents())).toEqual(
+        byUser([primary, c].map((id) => group(id, [primary, c]))),
+      )
+      posted.length = 0
+      await getSystemDb()
+        .update(users)
+        .set({ emailVerified: false })
+        .where(eq(users.id, c))
+      await getSystemDb().delete(users).where(eq(users.id, primary))
+      await sendCrmAccountLinks(target, now)
+      expect(linkEvents()).toEqual([group(c, [])])
+      expect(await row(rowOf(c))).toMatchObject({
+        crmAccountIds: null,
+        accountLinksDueAt: null,
+      })
+      // The milestone still waits, and the link sync sent no other event.
+      expect(posted.every((p) => p.body.event === "account-links")).toBe(true)
+      expectNoUserData()
+    } finally {
+      await getSystemDb().delete(users).where(inArray(users.id, ids))
     }
   })
 

@@ -44,6 +44,7 @@ import { storedConnectionStatus } from "../models/connection-status.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
 import { effectiveUserClassificationSql } from "./account-classification.js"
+import { accountGroupSql } from "./account-links.js"
 
 /*
  * Each sign-up becomes a person in the CRM of the ctxpipe team (CTX-1630),
@@ -67,8 +68,8 @@ type CrmIntakeTarget = { url: string; clientId: string; clientSecret: string }
 const FIRST_SEND_DELAY_MS = 5 * 60_000
 /** A claimed row is not claimed again for this time, while its send runs. */
 const CLAIM_LEASE_MS = 2 * 60_000
-/** Missing CRM fields and duplicate links may need an operator to resolve. */
-const CLASSIFICATION_RETRY_MS = 60 * 60_000
+/** The retry of a classification or an account group: missing CRM fields and duplicate links may need an operator to resolve. */
+const CRM_STATE_RETRY_MS = 60 * 60_000
 const STALE_AFTER_MS = 24 * 60 * 60_000
 
 /** The intake refuses a larger body. */
@@ -722,9 +723,7 @@ export async function sendCrmClassifications(
         status === 202
           ? { crmInternal: internal, classificationDueAt: null }
           : {
-              classificationDueAt: new Date(
-                now.getTime() + CLASSIFICATION_RETRY_MS,
-              ),
+              classificationDueAt: new Date(now.getTime() + CRM_STATE_RETRY_MS),
             },
       )
       .where(and(eq(t.id, row.id), eq(t.classificationDueAt, row.lease)))
@@ -735,6 +734,100 @@ export async function sendCrmClassifications(
         status: String(status),
       })
       // A conflict concerns just this link. A service failure may affect every person.
+      if (status !== 409) break
+    }
+  }
+}
+
+/**
+ * Claim a sent sign-up whose account group (ADR-074 decision 8) differs from
+ * the group that the CRM acknowledged, or whose retry is due. A user who was
+ * never in a group has nothing to send. A pending lease also means that an
+ * earlier request may have reached the CRM: the retry sends the current
+ * group, so the CRM gets the newest group last.
+ */
+async function claimAccountLinks(now: Date) {
+  const t = crmIntakeOutbox
+  // Qualified: Drizzle writes a bare column name in the select list, and a
+  // bare `user_id` in the subquery is the column of `account_links`.
+  const group = accountGroupSql(sql`${t}.${sql.identifier(t.userId.name)}`)
+  return getSystemDb().transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: t.id, appUserId: t.userId, accountIds: group })
+      .from(t)
+      .where(
+        and(
+          eq(t.source, "app-signup"),
+          isNotNull(t.sentAt),
+          or(
+            lte(t.accountLinksDueAt, now),
+            and(
+              isNull(t.accountLinksDueAt),
+              sql`${t.crmAccountIds} is distinct from ${group}`,
+            ),
+          ),
+        ),
+      )
+      .orderBy(
+        sql`${t.accountLinksDueAt} asc nulls first`,
+        asc(t.sentAt),
+        asc(t.id),
+      )
+      .limit(1)
+      .for("update", { skipLocked: true })
+    if (!row?.appUserId) return
+    const lease = new Date(now.getTime() + CLAIM_LEASE_MS)
+    await tx.update(t).set({ accountLinksDueAt: lease }).where(eq(t.id, row.id))
+    return { ...row, appUserId: row.appUserId, lease }
+  })
+}
+
+/**
+ * Send the account group of each changed account, one account at a time,
+ * apart from the milestones and the classification. Each account gets the
+ * whole group, the primary first, or `[]` when it left its group: an unlink,
+ * or the delete of another account of the group. No network call holds a
+ * transaction, and only the worker that owns the lease acknowledges it. The
+ * acknowledgment keeps the group that the request sent, so a change while a
+ * request runs sends the new group at the next pass. A 409 (the CRM has no
+ * single person for an account yet) concerns this account only; another
+ * failure stops the pass. Each failure tries again after the retry time.
+ */
+export async function sendCrmAccountLinks(
+  target: CrmIntakeTarget,
+  now = new Date(),
+) {
+  const t = crmIntakeOutbox
+  const url = new URL("events", target.url).href
+  for (let i = 0; i < 10; i++) {
+    const row = await claimAccountLinks(now)
+    if (!row) break
+    const accountIds = row.accountIds ?? []
+    const status = await post(
+      url,
+      target,
+      JSON.stringify({
+        event: "account-links",
+        appUserId: row.appUserId,
+        accountIds,
+      }),
+    )
+    await getSystemDb()
+      .update(t)
+      .set(
+        status === 202
+          ? { crmAccountIds: row.accountIds, accountLinksDueAt: null }
+          : {
+              accountLinksDueAt: new Date(now.getTime() + CRM_STATE_RETRY_MS),
+            },
+      )
+      .where(and(eq(t.id, row.id), eq(t.accountLinksDueAt, row.lease)))
+    if (status !== 202) {
+      log.warn({
+        step: "crm-intake.account-links",
+        message: "CRM intake will retry the account links",
+        status: String(status),
+      })
       if (status !== 409) break
     }
   }
@@ -775,6 +868,7 @@ export function startCrmIntakeSender(env: Env = process.env): boolean {
       }
       await sendDueCrmRows(target)
       await sendCrmClassifications(target)
+      await sendCrmAccountLinks(target)
     })()
       .catch((error: unknown) =>
         log.error({

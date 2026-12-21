@@ -16,6 +16,7 @@ import {
   organizationClassifications,
   userClassifications,
 } from "../../db/schema/account_classifications.js"
+import { accountLinks } from "../../db/schema/account_links.js"
 import {
   accounts,
   apikeys,
@@ -28,6 +29,7 @@ import {
 import { crmIntakeOutbox } from "../../db/schema/crm_intake_outbox.js"
 import { earlyAccessInviteRedemptions } from "../../db/schema/early_access_invite_redemptions.js"
 import { orgApiKeyCreators } from "../../db/schema/org_api_key_creators.js"
+import { changeAccountLink } from "../../domain/account-links.js"
 import { organizationExists } from "../../domain/organization-admin.js"
 import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
 import { generateObjectId } from "../../lib/id.js"
@@ -245,6 +247,7 @@ describe("the console role on workflow_runs", () => {
     for (const { table_name, column_name } of columns)
       (byView[table_name] ??= []).push(column_name)
     expect(byView).toEqual({
+      account_links: ["primary_user_id", "user_id", "linked_at"],
       invitations: [
         "id",
         "organization_id",
@@ -323,6 +326,9 @@ describe("the console role on workflow_runs", () => {
       consoleSql`select 1 from public.organization_classifications limit 1`,
       consoleSql`insert into public.user_classifications (user_id, override) values (${seed.userId}, 'internal')`,
       consoleSql`update public.organization_classifications set override = 'internal'`,
+      // Only the job changes a link.
+      consoleSql`select 1 from public.account_links limit 1`,
+      consoleSql`insert into public.account_links (user_id, primary_user_id) values (${seed.userId}, ${otherUserId})`,
     ])
       await expect(statement).rejects.toThrow(/permission denied/)
   })
@@ -1347,5 +1353,287 @@ describe("admin.classify-accounts", () => {
         .from(organizationClassifications)
         .where(eq(organizationClassifications.organizationId, organizationId)),
     ).toEqual([])
+  })
+})
+
+describe("admin.link-accounts", () => {
+  const userIds: string[] = []
+
+  /** A user in no organization, with a verified email unless told. */
+  async function insertUser(emailVerified = true): Promise<string> {
+    const userId = generateObjectId("user")
+    await getSystemDb()
+      .insert(users)
+      .values({
+        id: userId,
+        name: "Linked user",
+        email: `person-${randomUUID()}@example.com`,
+        emailVerified,
+      })
+    userIds.push(userId)
+    return userId
+  }
+
+  afterAll(async () => {
+    if (userIds.length > 0)
+      await getSystemDb().delete(users).where(inArray(users.id, userIds))
+  })
+
+  const link = (
+    operation: string,
+    primaryUserId: string,
+    userId: string,
+  ): Promise<unknown> =>
+    runAsConsole(
+      "admin.link-accounts",
+      request({ operation, primaryUserId, userId }),
+    )
+
+  /** What the console reads: the secondaries of each primary of `ids`. */
+  async function groups(ids: string[]) {
+    const rows = await consoleSql<
+      { primary_user_id: string; user_id: string; linked_at: Date }[]
+    >`select * from console_read.account_links
+      where primary_user_id in ${consoleSql(ids)} or user_id in ${consoleSql(ids)}
+      order by primary_user_id, user_id`
+    for (const row of rows) expect(row.linked_at).toBeInstanceOf(Date)
+    return rows.map((row) => [row.primary_user_id, row.user_id])
+  }
+
+  /** The rows of sign-in, verification, access and classification of a user. */
+  async function authState(userId: string) {
+    const db = getSystemDb()
+    return {
+      user: await db.select().from(users).where(eq(users.id, userId)),
+      accounts: await db
+        .select()
+        .from(accounts)
+        .where(eq(accounts.userId, userId)),
+      sessions: await db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.userId, userId)),
+      memberships: await db
+        .select()
+        .from(members)
+        .where(eq(members.userId, userId)),
+      classification: await db
+        .select()
+        .from(userClassifications)
+        .where(eq(userClassifications.userId, userId)),
+    }
+  }
+
+  it("links and unlinks the accounts of one person, one console row for each secondary, and changes nothing else", async () => {
+    const primary = await insertUser()
+    const second = await insertUser()
+    const third = await insertUser()
+    const organizationId = await insertOrganization([
+      [primary, "owner"],
+      [second, "member"],
+    ])
+    await getSystemDb()
+      .insert(userClassifications)
+      .values({ userId: third, override: "internal" })
+    const before = await Promise.all(
+      [primary, second, third].map((id) => authState(id)),
+    )
+
+    expect(await link("link", primary, second)).toEqual({
+      ok: true,
+      operation: "link",
+      primaryUserId: primary,
+      userId: second,
+    })
+    await link("link", primary, third)
+    expect(await groups([primary])).toEqual(
+      [
+        [primary, second],
+        [primary, third],
+      ].sort(),
+    )
+    expect(
+      await Promise.all([primary, second, third].map((id) => authState(id))),
+    ).toEqual(before)
+
+    expect(await link("unlink", primary, third)).toEqual({
+      ok: true,
+      operation: "unlink",
+      primaryUserId: primary,
+      userId: third,
+    })
+    expect(await groups([primary, third])).toEqual([[primary, second]])
+    await getSystemDb()
+      .delete(organizations)
+      .where(eq(organizations.id, organizationId))
+  })
+
+  it("refuses self, missing and unverified accounts, nesting, a second group, a stale change and an 11th account", async () => {
+    const primary = await insertUser()
+    const member = await insertUser()
+    const unverified = await insertUser(false)
+    const otherPrimary = await insertUser()
+    const otherMember = await insertUser()
+    await link("link", primary, member)
+    await link("link", otherPrimary, otherMember)
+    const state = () => groups([primary, member, otherPrimary, otherMember])
+    const before = await state()
+
+    for (const [operation, primaryUserId, userId, refusal] of [
+      ["link", primary, primary, /cannot link to itself/],
+      ["unlink", primary, primary, /cannot link to itself/],
+      ["link", primary, "user_missing", /User user_missing not found/],
+      ["link", "user_missing", member, /User user_missing not found/],
+      ["unlink", primary, "user_missing", /not found/],
+      ["link", primary, unverified, /verified email/],
+      ["link", unverified, otherMember, /verified email/],
+      ["link", primary, member, /already linked to/],
+      ["link", otherPrimary, member, /already linked to/],
+      // The UI sends the primary of the group, never a secondary.
+      ["link", member, await insertUser(), /use the primary account/],
+      // No nested group: a primary does not become a secondary.
+      ["link", primary, otherPrimary, /primary account of a group/],
+      // Stale: the account is not, or no more, in this group.
+      ["unlink", otherPrimary, member, /is not linked to/],
+      ["unlink", member, primary, /is not linked to/],
+      ["unlink", primary, await insertUser(), /is not linked to/],
+    ] as const)
+      await expect(
+        link(operation, primaryUserId, userId),
+        `${operation} ${refusal}`,
+      ).rejects.toThrow(refusal)
+    expect(await state()).toEqual(before)
+
+    // Ten accounts is the most: nine secondaries.
+    for (let i = 1; i < 9; i++) await link("link", primary, await insertUser())
+    expect(await groups([primary])).toHaveLength(9)
+    await expect(link("link", primary, await insertUser())).rejects.toThrow(
+      /at most 10 accounts/,
+    )
+    expect(await groups([primary])).toHaveLength(9)
+  })
+
+  it("unlinks an account that is not verified now", async () => {
+    const primary = await insertUser()
+    const member = await insertUser()
+    await link("link", primary, member)
+    await getSystemDb()
+      .update(users)
+      .set({ emailVerified: false })
+      .where(inArray(users.id, [primary, member]))
+    await link("unlink", primary, member)
+    expect(await groups([primary, member])).toEqual([])
+  })
+
+  it("refuses a run whose input is not valid", async () => {
+    const primary = await insertUser()
+    const member = await insertUser()
+    for (const params of [
+      { primaryUserId: primary, userId: member },
+      { operation: "merge", primaryUserId: primary, userId: member },
+      { operation: "link", userId: member },
+      { operation: "link", primaryUserId: primary },
+      { operation: "link", primaryUserId: "", userId: member },
+      { operation: "link", primaryUserId: primary, userId: [member] },
+      {
+        operation: "link",
+        primaryUserId: primary,
+        userId: "person@example.com",
+      },
+      {
+        operation: "link",
+        primaryUserId: `${primary}' or '1'='1`,
+        userId: member,
+      },
+      { operation: "link", primaryUserId: primary, userId: "u".repeat(129) },
+    ])
+      await expect(
+        runAsConsole("admin.link-accounts", request(params)),
+        JSON.stringify(params),
+      ).rejects.toThrow()
+    expect(await groups([primary, member])).toEqual([])
+  })
+
+  it("refuses a run that an agent asked for", async () => {
+    const primary = await insertUser()
+    const member = await insertUser()
+    for (const operation of ["link", "unlink"])
+      await expect(
+        runAsConsole("admin.link-accounts", {
+          ...request({ operation, primaryUserId: primary, userId: member }),
+          requestedBy: {
+            kind: "agent",
+            host: "agent-host",
+            runUrl: "https://agents.example.com/runs/1",
+          },
+        }),
+      ).rejects.toThrow(/Only an operator/)
+    expect(await groups([primary, member])).toEqual([])
+  })
+
+  it("serializes changes that touch one account: no nesting and no 11th account", async () => {
+    const a = await insertUser()
+    const b = await insertUser()
+    const c = await insertUser()
+    // b would become a secondary and a primary at the same time.
+    const nested = await Promise.allSettled([
+      changeAccountLink({ operation: "link", primaryUserId: a, userId: b }),
+      changeAccountLink({ operation: "link", primaryUserId: b, userId: c }),
+    ])
+    expect(nested.map((result) => result.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ])
+    const rows = await getSystemDb()
+      .select()
+      .from(accountLinks)
+      .where(inArray(accountLinks.userId, [a, b, c]))
+    expect(rows).toHaveLength(1)
+    const [only] = rows
+    expect(rows.some((row) => row.primaryUserId === only?.userId)).toBe(false)
+
+    const primary = await insertUser()
+    for (let i = 0; i < 7; i++)
+      await changeAccountLink({
+        operation: "link",
+        primaryUserId: primary,
+        userId: await insertUser(),
+      })
+    const last = await Promise.allSettled(
+      [await insertUser(), await insertUser(), await insertUser()].map(
+        (userId) =>
+          changeAccountLink({
+            operation: "link",
+            primaryUserId: primary,
+            userId,
+          }),
+      ),
+    )
+    expect(last.filter((result) => result.status === "fulfilled")).toHaveLength(
+      2,
+    )
+    expect(await groups([primary])).toHaveLength(9)
+  })
+
+  it("deletes the link of a deleted secondary, and the group of a deleted primary", async () => {
+    const primary = await insertUser()
+    const first = await insertUser()
+    const second = await insertUser()
+    const third = await insertUser()
+    for (const userId of [first, second, third])
+      await link("link", primary, userId)
+    const db = getSystemDb()
+    await db.delete(users).where(eq(users.id, first))
+    expect(await groups([primary])).toEqual(
+      [
+        [primary, second],
+        [primary, third],
+      ].sort(),
+    )
+    await db.delete(users).where(eq(users.id, primary))
+    expect(await groups([primary, second, third])).toEqual([])
+    // The accounts that stay can link again.
+    await link("link", second, third)
+    expect(await groups([second])).toEqual([[second, third]])
   })
 })

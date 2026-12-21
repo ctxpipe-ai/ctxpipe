@@ -3,6 +3,7 @@ import { z } from "zod"
 import { banUser, revokeUserSessions, unbanUser } from "../../auth/ban.js"
 import { revokeInvite } from "../../auth/early-access.js"
 import { ACCOUNT_CLASSIFICATIONS } from "../../db/schema/account_classifications.js"
+import { changeAccountLink } from "../../domain/account-links.js"
 import { type AdminRequest, adminRequest } from "../../domain/admin-request.js"
 import {
   AdminRefusal,
@@ -31,6 +32,8 @@ function adminInput<P extends z.ZodRawShape>(params: P) {
 }
 
 const id = z.string().min(1)
+/** The ids that the console and the CRM intake accept for an account. */
+const accountId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, "is not an id")
 
 /**
  * `run` is a step. A step retries a failure, which suits a lost database
@@ -279,7 +282,7 @@ export const adminClassifyAccounts = defineAdminWorkflow(
   {
     target: z.enum(["user", "organization"]),
     ids: z
-      .array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, "is not an id"))
+      .array(accountId)
       .min(1)
       .max(50)
       .refine((ids) => new Set(ids).size === ids.length, {
@@ -310,5 +313,29 @@ export const adminClassifyAccounts = defineAdminWorkflow(
       classification,
       previousOverrides: previous,
     }
+  },
+)
+
+/**
+ * Link a secondary account to the group of a primary account, or unlink it
+ * (ADR-074 decision 8): the separate verified logins of one person. The
+ * console always sends the primary of the group, also when the operator
+ * starts from a secondary. Only an operator asks for it, never an agent. A
+ * link changes no sign-in, email verification, access, membership,
+ * permission, bill or classification. The CRM sender then sends the new
+ * group of each account of the group.
+ */
+export const adminLinkAccounts = defineAdminWorkflow(
+  "admin.link-accounts",
+  {
+    operation: z.enum(["link", "unlink"]),
+    primaryUserId: accountId,
+    userId: accountId,
+  },
+  async (params, run, request) => {
+    if (request.requestedBy.kind !== "operator")
+      throw new AdminRefusal("Only an operator can link accounts")
+    await run(params.operation, () => changeAccountLink(params))
+    return { ok: true as const, ...params }
   },
 )
