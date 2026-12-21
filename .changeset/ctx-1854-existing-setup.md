@@ -3,7 +3,7 @@
 ---
 
 feature!: **AWS CDK:** `CtxPipe` can use AWS resources that you have. The stack makes each resource only when you omit its prop:
-- `network`: a VPC and its subnets.
+- `network`: a VPC and its subnets. While the sandbox host is on, give private subnets that only ctxpipe uses: Agent Vault on the host can connect to each address in them.
 - `customDomain.hostedZone`: a Route 53 hosted zone, now optional.
 - `customDomain.certificate`: an issued ACM certificate.
 - `email`: the SES domain and sender.
