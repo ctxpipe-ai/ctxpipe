@@ -6,23 +6,28 @@
  * - The pool loop (`poolTick`, each second) admits the `starting` tasks
  *   that run, drops the unclaimed tasks that stopped, replaces a pool task
  *   10 minutes before the end of its URLs, and starts new pool tasks.
- * - A session claims a `ready` row in one statement (`claimPoolTask`). Before
- *   the config holds a credential, the broker checks again that the task
- *   runs and that its start marker is not there; else it discards the task
- *   and takes another. It writes the config object with `If-None-Match: *`,
- *   waits for the start marker, deletes the config, and waits for the first
- *   channel poll of the session. Each failure after the write fails the
- *   session. A session that finds the pool empty waits for the next
+ * - A session claims a `ready` row in one statement (`claimPoolTask`). Just
+ *   before the config holds a credential, the broker checks again that the
+ *   start marker is not there, that the task runs, and that the claim is
+ *   still its own; else it discards the task and takes another. It writes
+ *   the config object with `If-None-Match: *`, waits for the start marker,
+ *   deletes the config, and waits for the first channel poll of the
+ *   session. All of this ends 30 s after the claim (the handoff deadline),
+ *   and the broker records the handoff. Each failure after the write fails
+ *   the session. A session that finds the pool empty waits for the next
  *   admission (one start path).
  * - The lifecycle sweep (`sweepAgentTasks`, each minute) stops each agent
  *   task with no row, each `starting` row after 5 minutes, and each claimed
- *   task that stopped, whose handoff did not end by its deadline, that did
- *   not poll its channel within 60 s of the claim, or whose session reached
- *   8 hours. It fails the session of each such claimed row.
+ *   task that stopped, whose handoff has no record after its deadline, or
+ *   whose session reached 8 hours. It fails the session of each such
+ *   claimed row.
  *
  * Only the broker that moves a claimed row to `failing` cleans up its
- * session, and the row stays until its config and its run vault are deleted.
- * Each session has a run vault of its own, named by its random session id.
+ * session, in four recorded steps (the vault, the config, the channel and
+ * the task), and the row stays until each step succeeded. Each session has
+ * a run vault of its own, named by its random session id. A broker that
+ * knows that its session ended deletes that vault at once, before any
+ * Postgres step.
  *
  * The session's command channel (CTX-2088) is the `NitroChannel` of the
  * caller.
@@ -107,10 +112,10 @@ export type NitroChannel = {
   /** The commands, files and ports of the session, through its channel. */
   handle(sessionId: string): SandboxHandle
   /**
-   * The time of the first channel poll of each session of the list that
-   * polled, from the clock of the server that took the poll.
+   * The time of the first channel poll of the session, from the clock of
+   * the server that took the poll. Undefined before that poll.
    */
-  firstPolls(sessionIds: string[]): Promise<Map<string, Date>>
+  firstPoll(sessionId: string): Promise<Date | undefined>
   /** Ends the channel of the session. */
   close(sessionId: string): Promise<void>
 }
@@ -229,6 +234,11 @@ const CLAIM_WAIT_MS = 3 * 60_000
  * the sweep fails each claim with no recorded handoff.
  */
 const HANDOFF_MS = 30_000
+/**
+ * Each ECS and S3 call of the broker ends after this time, its answer body
+ * included, so a stalled call never holds back a sweep.
+ */
+const callLimit = () => ({ abortSignal: AbortSignal.timeout(10_000) })
 /** The session vault outlives the 8-hour end of its session by this much. */
 const VAULT_MARGIN_MS = 10 * 60_000
 
@@ -277,6 +287,7 @@ function runTaskStarter(input: {
         enableExecuteCommand: false,
         clientToken: taskKey,
       }),
+      callLimit(),
     )
     const taskArn = response.tasks?.[0]?.taskArn
     if (!taskArn)
@@ -415,6 +426,7 @@ async function describeTasks(
         cluster: target.cluster,
         tasks: taskArns.slice(i, i + 100),
       }),
+      callLimit(),
     )
     for (const task of response.tasks ?? [])
       if (task.taskArn) tasks.set(task.taskArn, task)
@@ -435,6 +447,7 @@ async function stopTask(
   await target.ecs
     .send(
       new StopTaskCommand({ cluster: target.cluster, task: taskArn, reason }),
+      callLimit(),
     )
     .catch((error: unknown) =>
       log.error({ step: "agent-sandbox.stop-failed", taskArn, error }),
@@ -454,25 +467,35 @@ async function deleteConfig(
       Bucket: target.bucket,
       Key: objectKeys(taskKey).config,
     }),
+    callLimit(),
   )
 }
 
+type CleanupStep = PoolTask["cleaned"][number]
+
 /**
  * Fails the session of a claimed row. Only the broker that moves the row to
- * `failing` cleans it up.
+ * `failing` cleans it up. `cleaned` names the steps that the caller did
+ * already. With `unlessHandedOff`, a row whose handoff record came after the
+ * read of the caller does not move.
  */
 async function failSession(
   target: NitroTarget,
   services: NitroServices,
   row: PoolTask,
   cause: string,
-  task?: Task,
+  options: { task?: Task; cleaned?: CleanupStep[]; unlessHandedOff?: boolean },
 ): Promise<void> {
-  const failing = await markPoolTaskFailing(row.id)
+  const token = randomBytes(16).toString("hex")
+  const failing = await markPoolTaskFailing(row.id, {
+    token,
+    cleaned: options.cleaned,
+    unlessHandedOff: options.unlessHandedOff,
+  })
   if (!failing) return
   if (
-    task &&
-    agentContainer(task)?.exitCode === AGENT_EXIT_CODE.startMarkerTaken
+    options.task &&
+    agentContainer(options.task)?.exitCode === AGENT_EXIT_CODE.startMarkerTaken
   )
     logStartMarkerTaken(row.taskKey)
   log.warn({
@@ -480,26 +503,46 @@ async function failSession(
     taskKey: row.taskKey,
     cause,
   })
-  await cleanUpSession(target, services, failing)
+  await cleanUpSession(target, services, failing, token)
+}
+
+/** Deletes the vault of a session that ended. Gives false when it failed. */
+async function revokeVault(
+  services: NitroServices,
+  sessionId: string,
+): Promise<boolean> {
+  try {
+    await deleteRunVault(services.vaultAccess, runVaultName(sessionId))
+    return true
+  } catch (error) {
+    log.error({
+      step: "agent-sandbox.cleanup-failed",
+      cleanup: "vault",
+      sessionId,
+      error,
+    })
+    return false
+  }
 }
 
 /**
- * Cleans up the session of a `failing` row whose cleanup lease the caller
- * holds. The vault goes first, so the proxy credential in the config stops
- * working; then the config (none after a handoff that ended: the broker
- * deleted it), the channel and the task. Each step runs also when another
- * step fails, and the row records each step that succeeded, so a retry does
- * only the others. The row goes when each step succeeded; else the lease
- * ends, and the next sweep tries again. Each write names the lease, so a
- * broker whose lease ended changes nothing.
+ * Cleans up the session of a `failing` row whose cleanup lease the broker
+ * with `token` holds. The vault goes first, so the proxy credential in the
+ * config stops working; then the config (none after a handoff that ended:
+ * the broker deleted it), the channel and the task. Each step runs also
+ * when another step fails, and the row records each step that succeeded,
+ * so a retry does only the others. The row goes when each step succeeded;
+ * else the lease ends, and the next sweep tries again. A broker that no
+ * longer holds the lease stops before its next step.
  */
 async function cleanUpSession(
   target: NitroTarget,
   services: NitroServices,
   row: PoolTask,
+  token: string,
 ): Promise<void> {
-  const { sessionId, taskArn, cleanupUntil: lease } = row
-  if (!lease) return
+  const { sessionId, taskArn } = row
+  const leaseEnd = row.cleanupUntil?.getTime() ?? 0
   const steps = {
     vault: () =>
       sessionId
@@ -520,22 +563,26 @@ async function cleanUpSession(
           task: taskArn,
           reason: "The agent session ended",
         }),
+        callLimit(),
       )
     },
   }
   let done = true
   for (const step of ["vault", "config", "channel", "task"] as const) {
     if (row.cleaned.includes(step)) continue
+    if (Date.now() >= leaseEnd) return
     try {
       await steps[step]()
-      await recordPoolTaskCleaned(row.id, lease, step)
     } catch (error) {
       done = false
       logCleanupFailed(row.taskKey, step, error)
+      continue
     }
+    // Another broker took the lease: it does the other steps.
+    if (!(await recordPoolTaskCleaned(row.id, token, step))) return
   }
-  if (done) await deleteCleanedPoolTask(row.id, lease)
-  else await releasePoolTaskCleanup(row.id, lease)
+  if (done) await deleteCleanedPoolTask(row.id, token)
+  else await releasePoolTaskCleanup(row.id, token)
 }
 
 /**
@@ -618,6 +665,7 @@ async function listAgentTasks(target: NitroTarget): Promise<string[]> {
         desiredStatus: "RUNNING",
         nextToken,
       }),
+      callLimit(),
     )
     arns.push(...(response.taskArns ?? []))
     if (!response.nextToken) return arns
@@ -652,9 +700,15 @@ export async function sweepAgentTasks(
   // stopped: no ECS list holds back the revocation of their vaults.
   for (const row of await listPoolTasks(["failing"]))
     await sweepStep("cleanup", async () => {
-      const taken = await takePoolTaskCleanup(row.id)
-      if (taken) await cleanUpSession(target, services, taken)
+      const token = randomBytes(16).toString("hex")
+      const taken = await takePoolTaskCleanup(row.id, token)
+      if (taken) await cleanUpSession(target, services, taken, token)
     })
+
+  // Then the claimed sessions, also before the ECS list.
+  await sweepStep("claimed", async () =>
+    sweepClaimed(target, services, await listPoolTasks(["claimed"]), now),
+  )
 
   // The tasks before the rows: a row exists before its task starts, so each
   // task that a row owns is in the rows that come after.
@@ -663,15 +717,6 @@ export async function sweepAgentTasks(
     listed = await listAgentTasks(target)
   })
   const rows = await listPoolTasks(["starting", "ready", "claimed", "failing"])
-
-  await sweepStep("claimed", () =>
-    sweepClaimed(
-      target,
-      services,
-      rows.filter((row) => row.state === "claimed"),
-      now,
-    ),
-  )
 
   for (const row of rows)
     if (
@@ -727,11 +772,22 @@ async function sweepClaimed(
     const task = row.taskArn ? tasks?.get(row.taskArn) : undefined
     const claimedAt = row.claimedAt?.getTime() ?? 0
     if (tasks && !isRunning(task))
-      await failSession(target, services, row, "the task does not run", task)
+      await failSession(target, services, row, "the task does not run", {
+        task,
+      })
     else if (!row.handedOffAt && claimedAt < now - HANDOFF_MS)
-      await failSession(target, services, row, "the handoff did not end")
+      // A handoff record that came after the read keeps the session.
+      await failSession(target, services, row, "the handoff did not end", {
+        unlessHandedOff: true,
+      })
     else if (claimedAt < now - AGENT_SESSION_MAX_MS)
-      await failSession(target, services, row, "the session reached 8 hours")
+      await failSession(
+        target,
+        services,
+        row,
+        "the session reached 8 hours",
+        {},
+      )
   }
 }
 
@@ -740,7 +796,10 @@ async function objectExists(
   Key: string,
 ): Promise<boolean> {
   try {
-    await target.s3.send(new HeadObjectCommand({ Bucket: target.bucket, Key }))
+    await target.s3.send(
+      new HeadObjectCommand({ Bucket: target.bucket, Key }),
+      callLimit(),
+    )
     return true
   } catch (error) {
     if (error instanceof NotFound) return false
@@ -799,6 +858,11 @@ async function handOff(
       await sleep(200)
     }
   }
+  // A start marker before the config: another holder of the URL put it.
+  const planted = await ask(() => objectExists(target, keys.startMarker))
+  if (planted) logStartMarkerTaken(row.taskKey)
+  if (planted !== false) return "discard"
+  // Just before the write: the task runs, and the claim is still this one.
   const { taskArn } = row
   const task = taskArn
     ? await ask(async () =>
@@ -806,10 +870,8 @@ async function handOff(
       )
     : undefined
   if (!isRunning(task)) return "discard"
-  // A start marker before the config: another holder of the URL put it.
-  const planted = await ask(() => objectExists(target, keys.startMarker))
-  if (planted) logStartMarkerTaken(row.taskKey)
-  if (planted !== false || Date.now() > until) return "discard"
+  if ((await claimedPoolTask(input.sessionId))?.id !== row.id) return "discard"
+  if (Date.now() > until) return "discard"
   try {
     // A 412 means that the config is there already: from another party, or
     // from this write when its answer was lost. Either way the session
@@ -831,35 +893,35 @@ async function handOff(
     // session vault, which only the holder of the config reaches. A start
     // marker with no poll after it came from another holder of its URL.
     const polled = await waitFor(async () => {
-      const poll = (await services.channel.firstPolls([input.sessionId])).get(
-        input.sessionId,
-      )
+      const poll = await services.channel.firstPoll(input.sessionId)
       return poll !== undefined && poll.getTime() <= until
     })
     if (!polled) {
       logStartMarkerTaken(row.taskKey)
       throw new Error("The agent task did not poll its channel in time")
     }
-    if (!(await markPoolTaskHandedOff(row.id)))
-      throw new Error("The sweep failed the session during its handoff")
+    if (!(await markPoolTaskHandedOff(row.id, HANDOFF_MS)))
+      throw new Error(
+        "The handoff ended after its deadline, or a sweep failed it",
+      )
     return "handed"
   } catch (error) {
-    // The config and the vault go also when this broker cannot fail the
-    // session (another broker cleans it up, or Postgres fails): a write that
+    // The session ended. Its vault and its config go at once, before any
+    // Postgres step and also when another broker cleans it up: a write that
     // landed after a cleanup leaves no config, and a session whose handoff
     // record is in doubt keeps no credential that works.
-    await deleteConfig(target, row.taskKey).catch((deleteError: unknown) =>
-      logCleanupFailed(row.taskKey, "config", deleteError),
-    )
-    await deleteRunVault(
-      services.vaultAccess,
-      runVaultName(input.sessionId),
-    ).catch((deleteError: unknown) =>
-      logCleanupFailed(row.taskKey, "vault", deleteError),
-    )
-    await failSession(target, services, row, "the config handoff failed").catch(
-      (cleanupError: unknown) =>
-        logCleanupFailed(row.taskKey, "session", cleanupError),
+    const cleaned: CleanupStep[] = []
+    if (await revokeVault(services, input.sessionId)) cleaned.push("vault")
+    try {
+      await deleteConfig(target, row.taskKey)
+      cleaned.push("config")
+    } catch (deleteError) {
+      logCleanupFailed(row.taskKey, "config", deleteError)
+    }
+    await failSession(target, services, row, "the config handoff failed", {
+      cleaned,
+    }).catch((cleanupError: unknown) =>
+      logCleanupFailed(row.taskKey, "session", cleanupError),
     )
     throw new SessionFailedError(error)
   }
@@ -883,14 +945,14 @@ async function claimTask(
   let waitId: string | undefined
   try {
     for (;;) {
+      if (Date.now() > until)
+        throw new Error("No agent task became ready in time")
       const row = await claimPoolTask({
         sessionId: input.sessionId,
         urlsEndAfter: new Date(Date.now() + URL_MARGIN_MS),
         waitId,
       })
       if (!row) {
-        if (Date.now() > until)
-          throw new Error("No agent task became ready in time")
         waitId ??= await addPoolWait()
         await sleep(500)
         continue
@@ -938,11 +1000,21 @@ export function nitroSandboxProvider(input: {
 }): SandboxProvider {
   const { target, channel } = input
   const services = { channel, vaultAccess: input.vaultAccess }
-  /** Ends the session: only the broker that moves its row cleans it up. */
+  /**
+   * Ends the session. Its vault goes first, also when Postgres does not
+   * answer: then the agent exits, and the sweep cleans up the rest. Only the
+   * broker that moves the row cleans up the other steps.
+   */
   const destroy = async (sessionId: string) => {
+    const revoked = await revokeVault(services, sessionId)
     const row = await claimedPoolTask(sessionId)
-    const failing = row && (await markPoolTaskFailing(row.id))
-    if (failing) await cleanUpSession(target, services, failing)
+    if (!row) return
+    const token = randomBytes(16).toString("hex")
+    const failing = await markPoolTaskFailing(row.id, {
+      token,
+      cleaned: revoked ? ["vault"] : [],
+    })
+    if (failing) await cleanUpSession(target, services, failing, token)
   }
   /** The channel handle, whose `destroy` ends the session too. */
   const handle = (sessionId: string): SandboxHandle =>

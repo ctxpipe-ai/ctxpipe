@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "1ead2da2-81f1-4398-aa50-94e26d074a5a",
+  "id": "6f997ab4-de76-4f56-b872-244868e8b1a3",
   "prevIds": ["44748775-0da5-4412-93db-dece31aa2852"],
   "ddl": [
     {
@@ -673,6 +673,19 @@
       "generated": null,
       "identity": null,
       "name": "cleanup_until",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_sandbox_pool_tasks"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "cleanup_token",
       "entityType": "columns",
       "schema": "public",
       "table": "agent_sandbox_pool_tasks"

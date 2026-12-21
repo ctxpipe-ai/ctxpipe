@@ -9,6 +9,7 @@ CREATE TABLE "agent_sandbox_pool_tasks" (
 	"claimed_at" timestamp with time zone,
 	"handed_off_at" timestamp with time zone,
 	"cleanup_until" timestamp with time zone,
+	"cleanup_token" text,
 	"cleaned" text[] DEFAULT '{}'::text[] NOT NULL
 );
 --> statement-breakpoint
