@@ -8,7 +8,6 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises"
-import { type AddressInfo, createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -351,17 +350,41 @@ exec node /tmp/upstream.cjs`,
     const extraCaDirectory = join(tls, "extra-ca")
     await mkdir(extraCaDirectory)
     await copyFile(join(tls, "ca.crt"), join(extraCaDirectory, "ca.crt"))
-    // A fixed host port: a replaced Agent Vault answers at the same address.
-    const port = await freePort()
-    const address = `http://127.0.0.1:${port}`
+    // One forwarder for the life of the fixture holds the host port, which
+    // Docker selects. A replaced Agent Vault answers at the same address, and
+    // nothing binds the host port again. Sandboxes on the closed network
+    // reach the proxy port through it too.
+    await docker(
+      "run",
+      "-d",
+      ...testLabelArgs(),
+      "--name",
+      forwarderName,
+      "--network",
+      network,
+      "-p",
+      "127.0.0.1::14321",
+      "-e",
+      `VAULT=${vaultName}`,
+      "--entrypoint",
+      "node",
+      input.image,
+      "-e",
+      `const net = require("node:net")
+for (const port of [14321, 14322]) net.createServer((client) => {
+  const vault = net.connect(port, process.env.VAULT)
+  client.pipe(vault).pipe(client)
+  vault.on("error", () => client.destroy())
+  client.on("error", () => vault.destroy())
+}).listen(port, "0.0.0.0")`,
+    )
+    const address = `http://127.0.0.1:${await publishedPort(forwarderName, 14321)}`
     const startVault = async () => {
       await dockerRunWithFiles(
         vaultName,
         [
           "--network",
           network,
-          "-p",
-          `127.0.0.1:${port}:14321`,
           // Random at each start, as the deployment makes it: a new
           // instance keeps no data and has a new CA.
           "-e",
@@ -374,7 +397,7 @@ exec node /tmp/upstream.cjs`,
           "-e",
           `AGENT_VAULT_NETWORK_ALLOWLIST=${upstreamIp}`,
           contractImage("agentVault"),
-          // A fixed proxy port, for the closed network's forwarder.
+          // Fixed ports, for the forwarder.
           "server",
           "--host",
           "0.0.0.0",
@@ -399,28 +422,6 @@ exec node /tmp/upstream.cjs`,
     await startVault()
     if (input.closed) {
       await docker("network", "create", "--internal", closedNetwork)
-      await docker(
-        "run",
-        "-d",
-        ...testLabelArgs(),
-        "--name",
-        forwarderName,
-        "--network",
-        network,
-        "-e",
-        `VAULT=${vaultName}`,
-        "--entrypoint",
-        "node",
-        input.image,
-        "-e",
-        `const net = require("node:net")
-net.createServer((client) => {
-  const vault = net.connect(14322, process.env.VAULT)
-  client.pipe(vault).pipe(client)
-  vault.on("error", () => client.destroy())
-  client.on("error", () => vault.destroy())
-}).listen(14322, "0.0.0.0")`,
-      )
       await docker("network", "connect", closedNetwork, forwarderName)
     }
     const sandboxNetwork = input.closed ? closedNetwork : network
@@ -529,12 +530,12 @@ net.createServer((client) => {
   }
 }
 
-async function freePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve))
-  const { port } = server.address() as AddressInfo
-  await new Promise((resolve) => server.close(resolve))
-  return port
+/** The host port that Docker published for `port` of `container`. */
+async function publishedPort(container: string, port: number) {
+  return (await docker("port", container, `${port}/tcp`))
+    .split("\n")[0]
+    ?.split(":")
+    .pop()
 }
 
 /**
@@ -561,54 +562,64 @@ export async function startTestAgentVaultEnv(
     await docker("rm", "-f", "-v", name).catch(() => "")
   }
   try {
-    // Agent Vault reports its proxy port, and sandboxes dial that port on
-    // their Docker host: publish it on the same host port.
-    const proxyPort = await freePort()
     const extraCaDirectory = options.extraCa
       ? await mkdtemp(join(tmpdir(), "ctxpipe-av-extra-ca-"))
       : undefined
     if (options.extraCa && extraCaDirectory)
       await copyFile(options.extraCa, join(extraCaDirectory, "ca.crt"))
     if (extraCaDirectory) await chmod(extraCaDirectory, 0o755)
-    await dockerRunWithFiles(
-      name,
-      [
-        "--add-host",
-        "host.docker.internal:host-gateway",
-        "-p",
-        "127.0.0.1::14321",
-        "-p",
-        `${proxyPort}:${proxyPort}`,
-        "-e",
-        `AGENT_VAULT_MASTER_PASSWORD=${randomBytes(16).toString("hex")}`,
-        ...envArgs(AGENT_VAULT_RATE_LIMIT_ENV),
-        "-e",
-        "AGENT_VAULT_TELEMETRY=false",
-        // Test only: the Docker host (the test backend) and test networks.
-        "-e",
-        "AGENT_VAULT_NETWORK_ALLOWLIST=172.16.0.0/12,192.168.0.0/16",
-        ...(options.extraCa
-          ? ["-e", "SSL_CERT_DIR=/etc/ssl/certs:/extra-ca"]
-          : []),
-        contractImage("agentVault"),
-        "server",
-        "--host",
-        "0.0.0.0",
-        "--port",
-        "14321",
-        "--mitm-port",
-        String(proxyPort),
-      ],
-      extraCaDirectory
-        ? [{ directory: extraCaDirectory, target: "/extra-ca" }]
-        : [],
-    )
+    // Agent Vault reports the port that its proxy listens on, and sandboxes
+    // dial that port on their Docker host: the host port and the container
+    // port are one number. Agent Vault cannot report another port, so Docker
+    // cannot select it. Another process can hold the port that we select:
+    // then select a new one.
+    for (let attempt = 1; ; attempt++) {
+      // Below the ephemeral ranges of Linux and macOS, where Docker and the
+      // kernel select ports.
+      const proxyPort = 20_000 + Math.floor(Math.random() * 10_000)
+      try {
+        await dockerRunWithFiles(
+          name,
+          [
+            "--add-host",
+            "host.docker.internal:host-gateway",
+            "-p",
+            "127.0.0.1::14321",
+            "-p",
+            `${proxyPort}:${proxyPort}`,
+            "-e",
+            `AGENT_VAULT_MASTER_PASSWORD=${randomBytes(16).toString("hex")}`,
+            ...envArgs(AGENT_VAULT_RATE_LIMIT_ENV),
+            "-e",
+            "AGENT_VAULT_TELEMETRY=false",
+            // Test only: the Docker host (the test backend) and test networks.
+            "-e",
+            "AGENT_VAULT_NETWORK_ALLOWLIST=172.16.0.0/12,192.168.0.0/16",
+            ...(options.extraCa
+              ? ["-e", "SSL_CERT_DIR=/etc/ssl/certs:/extra-ca"]
+              : []),
+            contractImage("agentVault"),
+            "server",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "14321",
+            "--mitm-port",
+            String(proxyPort),
+          ],
+          extraCaDirectory
+            ? [{ directory: extraCaDirectory, target: "/extra-ca" }]
+            : [],
+        )
+        break
+      } catch (error) {
+        if (attempt === 5 || !/address already in use/.test(String(error)))
+          throw error
+        await docker("rm", "-f", "-v", name)
+      }
+    }
     if (extraCaDirectory) await rm(extraCaDirectory, { recursive: true })
-    const published = (await docker("port", name, "14321/tcp"))
-      .split("\n")[0]
-      ?.split(":")
-      .pop()
-    const address = `http://127.0.0.1:${published}`
+    const address = `http://127.0.0.1:${await publishedPort(name, 14321)}`
     const deadline = Date.now() + 60_000
     while (
       !(await fetch(`${address}/health`)
