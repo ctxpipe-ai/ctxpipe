@@ -163,6 +163,14 @@ export function WorkspaceConversationList(props: {
             prefetchConversation={prefetchConversation}
             onSelectNav={onSelectNav}
             onDeleted={() => {
+              // A refetch can remove the row before the delete answers: then
+              // nothing moves focus, as the row is no longer there to lose it.
+              if (
+                !listRef.current?.querySelector(
+                  `[data-conversation-id="${item.id}"]`,
+                )
+              )
+                return
               const index = items.findIndex((other) => other.id === item.id)
               const next = items[index + 1] ?? items[index - 1]
               if (next)
