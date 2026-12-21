@@ -26,7 +26,7 @@ Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/sel
   - An ingestion sandbox can fetch only its own repositories, and it cannot push.
   - Each SCIP indexer, each Zoekt index run and each structural search of codesearch runs in the checkout sandbox, under its own user ID. It can read only its own repository (Landlock), cannot open a network socket (seccomp), and gets no credentials. Thus code in a hostile repository cannot read other repositories or send data out during the index.
   - The backend signs its codesearch tokens with an Ed25519 key. This is the first step to a codesearch that holds no key that can sign a token. On Docker Compose, set the key pair in `.env` now (`CODESEARCH_TOKEN_PRIVATE_KEY` and `CODESEARCH_TOKEN_PUBLIC_KEYS`), because a later release requires it.
-  - Before each model call, the backend removes secrets from the text.
+  - Before each model call, the backend removes from the text each secret that its scrubber finds.
 - **Amazon Bedrock.** Chat, ingestion and the knowledge store work on Bedrock. Each model is optional, and the defaults are models that a new AWS account can call. The new function `deploymentNeeds()` lists the models, the Service Quotas and the monthly cost of a set of props before you deploy.
 - **Your own AWS setup.** `CtxPipe` can use the VPC and subnets, the Route 53 zone, the ACM certificate, the SES domain and the load balancer security group that you have. Without a zone, the stack output `DnsRecords` gives the records for your DNS admin.
 - **A new install must use 4.0.0.** Version 3.2.0 pins Aurora PostgreSQL 16.4, and AWS no longer offers 16.4. The first deploy of 3.2.0 fails with `Cannot find version 16.4 for aurora-postgresql`.
