@@ -1,6 +1,50 @@
 # ADR-031: GitHub pull-request scoped mirror
 
-**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29, 2026-12-13) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29, 2026-12-13, 2026-12-22) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+
+## Revision (2026-12-22): a mirror file keeps the newest provider render
+
+Two syncs of one pull request or issue can overlap: each event of an item
+starts its own run. The write that lost the push race went to the semantic
+merge (ADR-047), and the merge model could then replace the file with any
+text, delete it, or leave conflict markers. Git's auto-merge could mix two
+renders, and a sync that wrote again on a moved tip could write an older
+render over a newer one. The sync still reported success. Decision of the
+CTO (2026-12-22): fix this for the pull request and issue mirrors only.
+
+- **Scope:** each connector mirror write with `provider: "github"`. Its
+  paths are all under `github/`. Other connectors, user writes, ingestion and
+  host jobs keep the semantic merge.
+- **One whole file:** each path keeps the file on the tip or the incoming
+  render or delete, byte for byte. No model and no Git text merge change a
+  mirror file. The merge child keeps its lease and its backoff (ADR-047), so
+  a burst of writes still merges one at a time.
+- **Rule** (`domain/workspaces/github-mirror-order.ts`). B is the file at the
+  revision that the run read before it asked GitHub; in the merge child it is
+  the parent's revision. T is the file on the tip. A complete render has a
+  front matter `updatedAt` that parses and no conflict markers.
+  1. A delete (GitHub has no issue at that number) removes T when T equals B.
+     When another write changed T after B, the order is not known.
+  2. A render over an absent T: write it when B is absent too (a new item).
+     When B exists, another write removed the file (a deletion, a cleanup,
+     an unlink, a rename, a person): it stays removed.
+  3. Two complete renders: the newer `updatedAt` wins. On equal times, the
+     incoming render (a restamp of `sources`, a new renderer) replaces T only
+     when T equals B. Else T stays: it is a render of the same provider
+     version.
+  4. A complete render repairs an incomplete T that equals B. An incomplete
+     render never replaces a complete T; it lands only on an incomplete T
+     that equals B (a restamp). Each other case has no known order.
+- **No known order:** the write stops. Nothing changes, the write job is
+  `failed` with a reason that names the paths, the merge lease is free at
+  once, and the run fails. The next sync of the item writes it again.
+- **Where:** the `prepare-commit` step of the mirror (the write on a moved
+  tip after a no-op check) and the `prepare-merge-commit` step of the merge
+  child.
+- **Known limits:** one path with no known order stops the whole write,
+  also the other items of a backfill page. A provider change that does not
+  move `updatedAt` keeps the tip render until the next event of the item.
+  Files that an earlier merge damaged stay until the next sync of their item.
 
 ## Revision (2026-12-13): a bot comment keeps only its signal
 
