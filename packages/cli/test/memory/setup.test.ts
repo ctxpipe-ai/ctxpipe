@@ -872,12 +872,18 @@ describe("memory init keeps one copy of the memory instructions", () => {
     const outside = mkdtempSync(join(tmpdir(), "ctxpipe-agents-outside-"))
     writeFileSync(join(outside, "AGENTS.md"), "# Global rules\n")
     symlinkSync(join(outside, "AGENTS.md"), join(cwd, "AGENTS.md"))
+    // A Cursor rule of an older init stays while no pointer takes its place.
+    const cursorRule = join(cwd, ".cursor", "rules", "ai-memory.mdc")
+    mkdirSync(dirname(cursorRule), { recursive: true })
+    const olderRule =
+      "---\ndescription: Local .ai/memory load order, indexes, and candidate-first capture\nalwaysApply: true\n---\n\n# Local memory (`.ai/memory`)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\nWhen the person states a lasting rule of this repository, write it in that turn with its capture skill. It is a normal change and goes through the usual review. Do not write a personal rule in this way.\n"
+    writeFileSync(cursorRule, olderRule)
 
     const output = ctxpipe(cwd, home, [
       "memory",
       "init",
       "--agents",
-      "codex",
+      "codex,cursor",
       "--non-interactive",
     ])
 
@@ -885,6 +891,7 @@ describe("memory init keeps one copy of the memory instructions", () => {
       "# Global rules\n",
     )
     expect(output).toContain("AGENTS.md is a link, so init did not change it.")
+    expect(readFileSync(cursorRule, "utf8")).toBe(olderRule)
 
     // A link in the repository, to its Git config, or to no file stays too.
     mkdirSync(join(cwd, ".git"), { recursive: true })

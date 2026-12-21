@@ -871,7 +871,8 @@ const OLDER_RULE_HASHES = new Set([
 /** Whether `path` is in `root`, and no part of the path below `root` is a symlink. */
 function inRepoWithNoLink(root: string, path: string): boolean {
   const rel = relative(root, path)
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+    return false
   let at = root
   for (const part of rel.split(sep)) {
     at = join(at, part)
@@ -895,22 +896,31 @@ function olderPointerStep(
   path: string,
   strip: (text: string) => string | null,
 ): Operation[] {
-  if (!inRepoWithNoLink(root, path)) return []
-  let text: string
-  try {
-    if (!lstatSync(path).isFile()) return []
-    text = readFileSync(path, "utf8")
-  } catch {
-    return []
+  // The copy goes only when the AGENTS.md pointer takes its place.
+  if (isLink(join(root, "AGENTS.md"))) return []
+  // The text with no pointer, or null when the file is no longer a plain
+  // file of the repository with that pointer.
+  const plan = (): string | null => {
+    if (!inRepoWithNoLink(root, path)) return null
+    try {
+      if (!lstatSync(path).isFile()) return null
+      const text = readFileSync(path, "utf8")
+      const rest = strip(text)
+      return rest === text ? null : rest
+    } catch {
+      return null
+    }
   }
-  const rest = strip(text)
-  if (rest === null || rest === text) return []
+  const rest = plan()
+  if (rest === null) return []
+  // At apply time, the file can be a link or have other text: check again.
   return rest.trim() === ""
     ? [
         {
           type: "remove-path",
           path,
           description: `remove the older memory pointer at ${relativePath(path, root)}`,
+          onlyIf: () => plan()?.trim() === "",
         },
       ]
     : [
@@ -918,9 +928,25 @@ function olderPointerStep(
           type: "write-text",
           path,
           description: `remove the older memory pointer from ${relativePath(path, root)}`,
-          content: () => rest,
+          content: () => {
+            const next = plan()
+            if (next === null)
+              throw new Error(
+                `${relativePath(path, root)} changed while init ran. Run init again.`,
+              )
+            return next
+          },
         },
       ]
+}
+
+/** Whether `path` is a symlink. */
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
 }
 
 /** An older host rule file of init holds only one of the known texts. */
@@ -942,24 +968,29 @@ function olderRuleStep(root: string, path: string, runner: string) {
  */
 function agentsMdOperation(context: OperationContext): Operation {
   const path = resolve(context.cwd, "AGENTS.md")
-  let link = false
-  try {
-    link = lstatSync(path).isSymbolicLink()
-  } catch {
-    // No AGENTS.md yet: init writes a new file.
+  if (isLink(path))
+    return {
+      type: "manual",
+      description: "keep AGENTS.md, which is a link",
+      detail: `AGENTS.md is a link, so init did not change it. Add the memory pointer to the file that it links to yourself: ${memoryRulePointerText(MEMORY_RULE_PATH).trim()}`,
+    }
+  const op = buildInstructionFileOperation({
+    path,
+    context,
+    label: "repository",
+    scope: "repo",
+  })
+  return {
+    ...op,
+    // At apply time, AGENTS.md can be a link: check again.
+    content: (existing?: string | null) => {
+      if (isLink(path))
+        throw new Error(
+          "AGENTS.md became a link while init ran. Run init again.",
+        )
+      return op.content(existing)
+    },
   }
-  return link
-    ? {
-        type: "manual",
-        description: "keep AGENTS.md, which is a link",
-        detail: `AGENTS.md is a link, so init did not change it. Add the memory pointer to the file that it links to yourself: ${memoryRulePointerText(MEMORY_RULE_PATH).trim()}`,
-      }
-    : buildInstructionFileOperation({
-        path,
-        context,
-        label: "repository",
-        scope: "repo",
-      })
 }
 
 /** Install host hooks / instruction artifacts for selected agents. */
