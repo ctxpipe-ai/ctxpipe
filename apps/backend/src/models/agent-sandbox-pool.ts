@@ -199,13 +199,14 @@ export async function markPoolTaskHandedOff(
  * Moves a claimed row to `failing`, with the cleanup lease of the broker
  * with `token`. Only one broker wins the move, and only that broker cleans
  * up the session. `cleaned` names the steps that the broker did already.
- * With `unlessHandedOff`, a row with a handoff record does not move. A
- * retry of the statement by the same broker gets the row again. Gives the
- * row, or null when the row did not move.
+ * With `handoffMs`, only a row with no handoff record whose handoff
+ * deadline passed on the database clock moves. A retry of the statement by
+ * the same broker gets the row again. Gives the row, or null when the row
+ * did not move.
  */
 export async function markPoolTaskFailing(
   id: string,
-  input: { token: string; cleaned?: CleanupStep[]; unlessHandedOff?: boolean },
+  input: { token: string; cleaned?: CleanupStep[]; handoffMs?: number },
 ): Promise<PoolTask | null> {
   const t = agentSandboxPoolTasks
   const [moved] = await getSystemDb()
@@ -222,7 +223,12 @@ export async function markPoolTaskFailing(
         or(
           and(
             eq(t.state, "claimed"),
-            input.unlessHandedOff ? isNull(t.handedOffAt) : undefined,
+            input.handoffMs === undefined
+              ? undefined
+              : and(
+                  isNull(t.handedOffAt),
+                  sql`${t.claimedAt} <= now() - make_interval(secs => ${input.handoffMs / 1000})`,
+                ),
           ),
           and(eq(t.state, "failing"), eq(t.cleanupToken, input.token)),
         ),
@@ -257,6 +263,42 @@ export async function takePoolTaskCleanup(
 }
 
 /**
+ * Records the vault delete of a `failing` row. It needs no lease: each
+ * broker may revoke the vault of a failed session at any time.
+ */
+export async function recordPoolTaskVaultRevoked(id: string): Promise<void> {
+  const t = agentSandboxPoolTasks
+  await getSystemDb()
+    .update(t)
+    .set({ cleaned: sql`array_append(${t.cleaned}, 'vault')` })
+    .where(
+      and(
+        eq(t.id, id),
+        eq(t.state, "failing"),
+        sql`not ('vault' = any(${t.cleaned}))`,
+      ),
+    )
+}
+
+/** The `failing` rows whose vault delete has no record. */
+export async function listUnrevokedPoolTasks(): Promise<PoolTask[]> {
+  const t = agentSandboxPoolTasks
+  return getSystemDb()
+    .select()
+    .from(t)
+    .where(and(eq(t.state, "failing"), sql`not ('vault' = any(${t.cleaned}))`))
+}
+
+/** True while the row exists, in any state. */
+export async function poolTaskExists(id: string): Promise<boolean> {
+  const [row] = await getSystemDb()
+    .select({ id: agentSandboxPoolTasks.id })
+    .from(agentSandboxPoolTasks)
+    .where(eq(agentSandboxPoolTasks.id, id))
+  return row !== undefined
+}
+
+/**
  * Records a cleanup step that succeeded, under the lease of the broker with
  * `token`. Gives false when that broker no longer holds the lease.
  */
@@ -285,12 +327,20 @@ export async function releasePoolTaskCleanup(
     .where(underLease(id, token))
 }
 
-/** Deletes a cleaned-up row, under the lease of the broker with `token`. */
+/**
+ * Deletes a cleaned-up row, under the lease of the broker with `token`, and
+ * only when its vault delete has a record. Gives false when no row went.
+ */
 export async function deleteCleanedPoolTask(
   id: string,
   token: string,
-): Promise<void> {
-  await getSystemDb().delete(agentSandboxPoolTasks).where(underLease(id, token))
+): Promise<boolean> {
+  const t = agentSandboxPoolTasks
+  const deleted = await getSystemDb()
+    .delete(t)
+    .where(and(underLease(id, token), sql`'vault' = any(${t.cleaned})`))
+    .returning({ id: t.id })
+  return deleted.length === 1
 }
 
 export async function claimedPoolTask(

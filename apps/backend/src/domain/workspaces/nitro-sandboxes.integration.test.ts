@@ -119,6 +119,11 @@ let vaultDeleteArrivals = 0
 /** Runs when a config PUT arrives, before S3 stores the object. */
 let onConfigPut: (key: string) => Promise<void> = async () => undefined
 let configPutErrors = 0
+/** The config PUTs that never get an answer. */
+let configPutStalls = 0
+let configDeletes = 0
+/** DescribeTasks answers 500 to each call that does not name this task. */
+let describeFailsWithout: string | undefined
 let vaultDeleteErrors = 0
 let configDeleteErrors = 0
 let listTasksErrors = 0
@@ -241,6 +246,12 @@ useMswServer(
       onDescribe = undefined
       await hook?.()
       const arns = body.tasks as string[]
+      // Written by hand: a failure of ECS.
+      if (describeFailsWithout && !arns.includes(describeFailsWithout))
+        return HttpResponse.json(
+          { __type: "ServerException", message: "Service unavailable" },
+          { status: 500, headers: amzJson },
+        )
       return HttpResponse.json(
         {
           // Written by hand: the MISSING failure of an unknown task.
@@ -305,6 +316,7 @@ useMswServer(
     if (key.endsWith("/config.json")) {
       configPuts.push({ key, ifNoneMatch })
       await onConfigPut(key)
+      if (configPutStalls-- > 0) await new Promise(() => undefined)
       // Written by hand: a failure of S3.
       if (configPutErrors-- > 0)
         return new HttpResponse(
@@ -353,6 +365,7 @@ useMswServer(
         { status: 500, headers: { "content-type": "application/xml" } },
       )
     }
+    if (s3Key(request).endsWith("/config.json")) configDeletes += 1
     objects.delete(s3Key(request))
     return new HttpResponse(null, { status: 204 })
   }),
@@ -422,7 +435,12 @@ function fakeChannel() {
       const poll = agentPolls.get(channelUrlOf(sessionId))
       return poll && new Date(poll.getTime() + channel.lateBy)
     },
+    /** Holds the next closes until the test opens them. */
+    closeGates: [] as Array<Promise<void>>,
+    closeArrivals: 0,
     close: async (sessionId: string) => {
+      channel.closeArrivals += 1
+      await channel.closeGates.shift()
       if (channel.closeErrors-- > 0)
         throw new Error("The channel table does not answer")
       channel.closed.push(sessionId)
@@ -567,6 +585,9 @@ describe("nitro sandbox provider (Postgres)", () => {
     vaults = new Set()
     onConfigPut = async () => undefined
     configPutErrors = 0
+    configPutStalls = 0
+    configDeletes = 0
+    describeFailsWithout = undefined
     vaultDeleteErrors = 0
     configDeleteErrors = 0
     listTasksErrors = 0
@@ -893,6 +914,8 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(events.map((event) => event.step)).toContain(
       "agent.sandbox.start_marker_taken",
     )
+    // The config was deleted after the marker: the failure deletes it once.
+    expect(configDeletes).toBe(1)
     expect(objects.has(`${ready?.taskKey}/config.json`)).toBe(false)
     expect(ecs.stopped).toEqual([ready?.taskArn])
     expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
@@ -1015,19 +1038,47 @@ describe("nitro sandbox provider (Postgres)", () => {
     const channel = fakeChannel()
     // The task stops, and a sweep fails the session, before ECS answers the
     // check of the broker.
+    // That sweep cannot close the channel yet, so it keeps the row.
     onDescribe = async () => {
       if (task) task.status = "STOPPED"
       ecs.autoRun = false
+      channel.closeErrors = 1
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
     }
 
     await expect(provider(channel).create({})).rejects.toThrow()
 
     const sessionId = channel.opened[0] ?? ""
-    expect(channel.closed).toEqual([sessionId])
+    // The broker closed nothing: the sweep holds the cleanup.
+    expect(channel.closed).toEqual([])
     expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
     expect(configPuts).toEqual([])
+
+    await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+    expect(channel.closed).toEqual([sessionId])
     expect(await rows()).toEqual([])
+  })
+
+  it("ends the session when the delete of a discarded claim finds no row", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    objects.set(`${ready?.taskKey}/start`, "")
+    // The delete of the broker committed, but its answer was lost, and
+    // Postgres ran it again.
+    onMarkerHead = async () => {
+      await getSystemDb()
+        .delete(agentSandboxPoolTasks)
+        .where(eq(agentSandboxPoolTasks.id, ready?.id ?? ""))
+    }
+    const channel = fakeChannel()
+
+    await expect(provider(channel).create({})).rejects.toThrow()
+
+    // No channel and no vault stay open with no row.
+    const sessionId = channel.opened[0] ?? ""
+    expect(channel.closed).toEqual([sessionId])
+    expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
+    expect(ecs.stopped).toEqual([ready?.taskArn])
   })
 
   it("records no handoff after the deadline of the database clock", async () => {
@@ -1081,6 +1132,25 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     expect(ecs.stopped).toHaveLength(1)
     expect(await readyRows()).toHaveLength(1)
+  })
+
+  it("ends a config write that does not answer at the handoff deadline", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const channel = fakeChannel()
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() })
+    // The deadline is half a second away at the write, and S3 never answers.
+    onMarkerHead = async () => {
+      vi.setSystemTime(Date.now() + 29_500)
+      onMarkerHead = async () => undefined
+    }
+    configPutStalls = 1
+    const started = performance.now()
+
+    await expect(provider(channel).create({})).rejects.toThrow()
+
+    expect(performance.now() - started).toBeLessThan(5_000)
+    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(await rows()).toEqual([])
   })
 
   it("ends the handoff at the deadline that the sweep uses, also after a slow config write", async () => {
@@ -1298,38 +1368,42 @@ describe("nitro sandbox provider (Postgres)", () => {
       const channel = fakeChannel()
       const handle = await provider(channel).create({})
       const row = await claimedRow(handle.id)
-      const task = ecs.tasks.get(row?.taskArn ?? "")
-      if (task) task.status = "STOPPED"
+      // Its broker stopped before the handoff record; the task still runs.
+      await getSystemDb()
+        .update(agentSandboxPoolTasks)
+        .set({ handedOffAt: null })
+        .where(eq(agentSandboxPoolTasks.id, row?.id ?? ""))
+      await claimedBefore(handle.id, 31_000)
       ecs.autoRun = false
-      // The vault deletes of sweep A and sweep B stall.
+      // The channel closes of sweep A and sweep B stall.
       let openA: () => void = () => undefined
       let openB: () => void = () => undefined
-      vaultDeleteGates = [
+      channel.closeGates = [
         new Promise<void>((done) => (openA = done)),
         new Promise<void>((done) => (openB = done)),
       ]
       const sweepA = sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
-      await vi.waitFor(() => expect(vaultDeleteArrivals).toBe(1))
+      await vi.waitFor(() => expect(channel.closeArrivals).toBe(1))
       // The lease of A ends, and sweep B takes the row.
       await getSystemDb()
         .update(agentSandboxPoolTasks)
         .set({ cleanupUntil: new Date(Date.now() - 1000) })
         .where(eq(agentSandboxPoolTasks.id, row?.id ?? ""))
       const sweepB = sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
-      await vi.waitFor(() => expect(vaultDeleteArrivals).toBe(2))
+      await vi.waitFor(() => expect(channel.closeArrivals).toBe(2))
 
       openA()
       await sweepA
-      // A recorded nothing and did no other step.
-      expect(channel.closed).toEqual([])
-      expect(await claimedRow(handle.id)).toMatchObject({
-        state: "failing",
-        cleaned: [],
-      })
+      // A recorded no close and did not stop the task.
+      expect(ecs.stopped).toEqual([])
+      expect((await claimedRow(handle.id))?.cleaned).toEqual([
+        "vault",
+        "config",
+      ])
 
       openB()
       await sweepB
-      expect(channel.closed).toEqual([handle.id])
+      expect(ecs.stopped).toEqual([row?.taskArn])
       expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
       expect(await claimedRow(handle.id)).toBeUndefined()
     })
@@ -1375,6 +1449,101 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       expect((await claimedRow(handle.id))?.state).toBe("claimed")
       expect(vaultsDeleted).toEqual([])
+    })
+
+    it("fails no handoff before its deadline on the database clock, also when the clock of the sweep is fast", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      const row = await claimedRow(handle.id)
+      // A claim of a moment ago, with no handoff record yet.
+      await getSystemDb()
+        .update(agentSandboxPoolTasks)
+        .set({ handedOffAt: null })
+        .where(eq(agentSandboxPoolTasks.id, row?.id ?? ""))
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 31_000 })
+
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+      expect((await claimedRow(handle.id))?.state).toBe("claimed")
+      expect(vaultsDeleted).toEqual([])
+    })
+
+    it("deletes the vault of each failed session before it waits for a channel close", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const first = await provider(channel).create({})
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const second = await provider(channel).create({})
+      for (const id of [first.id, second.id]) {
+        const task = ecs.tasks.get((await claimedRow(id))?.taskArn ?? "")
+        if (task) task.status = "STOPPED"
+      }
+      ecs.autoRun = false
+      // The first channel close does not answer.
+      let open: () => void = () => undefined
+      channel.closeGates = [new Promise<void>((done) => (open = done))]
+
+      const sweep = sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      await vi.waitFor(() => expect(channel.closeArrivals).toBe(1))
+
+      expect(vaultsDeleted.sort()).toEqual(
+        [runVaultName(first.id), runVaultName(second.id)].sort(),
+      )
+      open()
+      await sweep
+      expect(await rows()).toEqual([])
+    })
+
+    it("deletes the vault of a failed session whose cleaning broker stopped, before its lease ends", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      const row = await claimedRow(handle.id)
+      // A broker moved the row and stopped before it deleted the vault.
+      await markPoolTaskFailing(row?.id ?? "", {
+        token: "0123456789abcdef0123456789abcdef",
+      })
+      ecs.autoRun = false
+
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      // The other steps wait for the lease of that broker.
+      expect((await claimedRow(handle.id))?.cleaned).toEqual(["vault"])
+      expect(channel.closed).toEqual([])
+    })
+
+    it("fails the session of a stopped task when another batch of DescribeTasks gets no answer", async () => {
+      ecs.autoRun = false
+      const now = new Date()
+      const tasks = Array.from({ length: 101 }, () =>
+        startFakeTask({ AGENT_CONFIG_URL: "", AGENT_START_MARKER_URL: "" }),
+      )
+      for (const task of tasks) task.status = "RUNNING"
+      const stopped = tasks[100]
+      if (stopped) stopped.status = "STOPPED"
+      const sessions = tasks.map((task, index) => ({
+        id: `apt_batch${index}`,
+        taskKey: `${index}`.padStart(32, "0"),
+        state: "claimed" as const,
+        taskArn: task.arn,
+        sessionId: `${index}`.padStart(32, "f"),
+        claimedAt: now,
+        handedOffAt: now,
+      }))
+      await getSystemDb().insert(agentSandboxPoolTasks).values(sessions)
+      const stoppedSession = sessions[100]?.sessionId ?? ""
+      vaults.add(runVaultName(stoppedSession))
+      describeFailsWithout = stopped?.arn
+
+      await sweepAgentTasks(nitroTarget(), {
+        channel: fakeChannel(),
+        vaultAccess,
+      })
+
+      expect(vaultsDeleted).toEqual([runVaultName(stoppedSession)])
+      expect((await claimedRow(stoppedSession))?.state).not.toBe("claimed")
     })
 
     it("fails a session once when two sweeps run at the same time", async () => {
@@ -1618,8 +1787,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     const sandboxes = provider(channel)
     const handle = await sandboxes.create({})
     ecs.autoRun = false
-    // The delete at once and the delete of the cleanup both fail.
-    vaultDeleteErrors = 2
+    vaultDeleteErrors = 1
 
     await sandboxes.destroy({ id: handle.id })
     expect((await claimedRow(handle.id))?.state).toBe("failing")
