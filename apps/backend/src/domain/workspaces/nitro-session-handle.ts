@@ -45,17 +45,27 @@ const NITRO_CAPS: SandboxCapabilities = {
 
 const WORKDIR = "/workspace"
 /**
- * The most output of one command that the backend takes (all its stdout and
- * stderr), and of one answer of a sandbox port. All the open commands and
- * answers of a session have twice this together. The sandbox decides how
- * much it writes, so the backend stops a command above a limit, with no
- * help from the sandbox.
+ * The most output of one command that the backend holds and the caller did
+ * not read yet (its stdout and stderr), and the most output of one answer of
+ * a sandbox port. All the open commands and answers of a session hold twice
+ * this together. A `spawn` caller gets all the output if its unread output
+ * never goes above this limit: the channel has no flow control. `exec`
+ * keeps all the output, so all of it counts. The sandbox decides how much
+ * it writes, so the backend stops a command above a limit, with no help
+ * from the sandbox.
  */
 const OUTPUT_MAX_BYTES = 64 * 1024 * 1024
 
-/** The output bytes of the open commands and answers of each session. */
+/**
+ * The output bytes that the backend holds for each session: the output of
+ * its open commands that their callers keep or did not read yet, and all
+ * the output of its open answers.
+ */
 const sessionOutput = new Map<string, number>()
-/** Adds `bytes` to the output of a session; false above its limit. */
+/**
+ * Adds `bytes` (negative for a release) to the output of a session; false
+ * above its limit.
+ */
 function holdOutput(sessionId: string, bytes: number): boolean {
   const total = (sessionOutput.get(sessionId) ?? 0) + bytes
   if (total > 0) sessionOutput.set(sessionId, total)
@@ -70,8 +80,11 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
-/** An async iterable that a producer pushes text into. */
-function textChannel() {
+/**
+ * An async iterable that a producer pushes text into. It gives the byte
+ * count of each text that the reader takes to `onRead`.
+ */
+function textChannel(onRead: (bytes: number) => void) {
   const queued: string[] = []
   let ended = false
   let wake: (() => void) | undefined
@@ -95,8 +108,10 @@ function textChannel() {
     async *[Symbol.asyncIterator]() {
       for (;;) {
         const next = queued.shift()
-        if (next !== undefined) yield next
-        else if (ended) return
+        if (next !== undefined) {
+          onRead(Buffer.byteLength(next))
+          yield next
+        } else if (ended) return
         else await new Promise<void>((resolve) => (wake = resolve))
       }
     },
@@ -119,10 +134,20 @@ export function nitroSessionHandle(input: {
   const spawn = async (
     command: string,
     options: ProcessOptions & { stdin?: Uint8Array } = {},
+    /** `exec`: the caller keeps all the output, so a read releases none. */
+    keepsOutput = false,
   ): Promise<SpawnHandle> => {
     const id = newCommandId()
-    const stdout = textChannel()
-    const stderr = textChannel()
+    let settled = false
+    /** The output bytes that the backend holds for the caller. */
+    let held = 0
+    const read = (bytes: number) => {
+      if (settled || keepsOutput) return
+      held -= bytes
+      holdOutput(sessionId, -bytes)
+    }
+    const stdout = textChannel(read)
+    const stderr = textChannel(read)
     const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
     let resolvePid: (pid: number) => void = () => undefined
     let rejectPid: (error: unknown) => void = () => undefined
@@ -130,8 +155,6 @@ export function nitroSessionHandle(input: {
       resolvePid = resolve
       rejectPid = reject
     })
-    let settled = false
-    let received = 0
     // The command ends here at once for an abort of the caller, and at the
     // output limit. The channel then forgets the command and kills it.
     const local = new AbortController()
@@ -172,23 +195,20 @@ export function nitroSessionHandle(input: {
             if (stopped.aborted) return
             if (event.type === "started") resolvePid(event.pid)
             else if (event.type === "stdout" || event.type === "stderr") {
-              const data = Buffer.from(event.data, "base64")
-              received += data.length
-              if (
-                !holdOutput(sessionId, data.length) ||
-                received > OUTPUT_MAX_BYTES
+              const text = decoders[event.type].decode(
+                Buffer.from(event.data, "base64"),
+                { stream: true },
               )
+              const bytes = Buffer.byteLength(text)
+              held += bytes
+              if (!holdOutput(sessionId, bytes) || held > OUTPUT_MAX_BYTES)
                 local.abort(
                   new Error(
-                    "The sandbox command wrote more output than the backend keeps (64 MiB for a command, 128 MiB for a session), so it was stopped",
+                    "The sandbox command wrote more output than the backend keeps for its caller (64 MiB for a command, 128 MiB for a session), so it was stopped",
                   ),
                 )
-              else {
-                const text = decoders[event.type].decode(data, {
-                  stream: true,
-                })
-                if (text) (event.type === "stdout" ? stdout : stderr).push(text)
-              }
+              else if (text)
+                (event.type === "stdout" ? stdout : stderr).push(text)
             } else if (event.type === "exit") code = event.code
             else if (event.type === "error") failure = event.message
           },
@@ -204,7 +224,7 @@ export function nitroSessionHandle(input: {
         rejectPid(stopped.aborted ? stopped.reason : error)
         throw stopped.aborted ? stopped.reason : error
       } finally {
-        holdOutput(sessionId, -received)
+        holdOutput(sessionId, -held)
         settled = true
         stdout.end()
         stderr.end()
@@ -230,8 +250,9 @@ export function nitroSessionHandle(input: {
     command: string,
     options: ProcessOptions & { stdin?: Uint8Array } = {},
   ): Promise<ExecResult> => {
-    // `spawn` limits the output, so the text here has the same limit.
-    const job = await spawn(command, options)
+    // All the output stays in the text here, so all of it counts in the
+    // limits until the command ends.
+    const job = await spawn(command, options, true)
     const collect = async (stream: AsyncIterable<string>) => {
       let text = ""
       for await (const chunk of stream) text += chunk
