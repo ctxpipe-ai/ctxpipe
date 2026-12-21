@@ -73,13 +73,15 @@ describe("opencode serve on a nitro handle", () => {
     const send: ChannelSend = async (_session, command, onEvent, signal) => {
       if (command.type !== "exec") return
       onEvent({ id: command.id, type: "started", pid: 7 })
-      // The ready line comes in two events, split inside the marker.
-      for (const part of ["opencode server lis", "tening on :4096\n"])
+      // The ready line comes in two reads, split inside the marker.
+      for (const part of ["opencode server lis", "tening on :4096\n"]) {
         onEvent({
           id: command.id,
           type: "stdout",
           data: Buffer.from(part).toString("base64"),
         })
+        await new Promise((resolve) => setImmediate(resolve))
+      }
       // 96 MiB of stdout after ready: above the 64 MiB that the nitro
       // handle holds for a caller that does not read.
       for (let n = 0; n < 96 && !signal?.aborted; n += 1) {
