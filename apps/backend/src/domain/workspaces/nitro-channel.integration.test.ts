@@ -727,7 +727,12 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   }, 60_000)
 
   it("refuses a poll that acknowledges a command that it did not get, or that skips a batch", async () => {
-    const { post } = await bareSession()
+    const { sessionId, post } = await bareSession()
+    // A command that waits in the holder, and no poll answer gave it.
+    const pending = holder
+      .handle(sessionId)
+      .process.exec("echo queued", { cwd: workdir })
+      .catch(() => undefined)
     expect(
       (await post({ wait: false, ack: 1, seq: 0, events: [] })).status,
     ).toBe(400)
@@ -737,6 +742,8 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(
       (await post({ wait: false, ack: 0, seq: 1, events: [] })).status,
     ).toBe(200)
+    await holder.close(sessionId)
+    await pending
   })
 
   it("refuses a large request to a sandbox port, a compressed answer, an answer above 64 MiB, and a subscription above the 128 MiB of a session", async () => {

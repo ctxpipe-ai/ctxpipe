@@ -214,6 +214,8 @@ type HeldSession = {
   /** The commands that the agent did not acknowledge, in seq order. */
   outbox: { seq: number; command: ChannelCommand; bytes: number }[]
   nextSeq: number
+  /** The highest command seq that a poll answer gave the agent. */
+  sentSeq: number
   /** The seq of the last event batch that the holder delivered. */
   eventSeq: number
   /** The open poll that waits for a command. */
@@ -489,7 +491,7 @@ export function nitroChannel(input: {
     }
     // The agent acknowledges only commands that it got, and numbers its
     // batches with no gap.
-    if (poll.ack > session.nextSeq || poll.seq > session.eventSeq + 1)
+    if (poll.ack > session.sentSeq || poll.seq > session.eventSeq + 1)
       return answer(response, 400)
     session.outbox = session.outbox.filter((entry) => entry.seq > poll.ack)
     // A batch that came before (its answer was lost) is not delivered again.
@@ -520,6 +522,7 @@ export function nitroChannel(input: {
           break
         commands.push({ seq: entry.seq, command: entry.command })
         bytes += entry.bytes
+        session.sentSeq = Math.max(session.sentSeq, entry.seq)
       }
       answer(response, 200, { commands })
     }
@@ -754,6 +757,7 @@ export function nitroChannel(input: {
       sessions.set(sessionId, {
         outbox: [],
         nextSeq: 0,
+        sentSeq: 0,
         eventSeq: 0,
         sinks: new Map(),
         requests: 0,
