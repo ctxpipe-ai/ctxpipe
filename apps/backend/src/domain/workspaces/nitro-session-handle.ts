@@ -51,16 +51,16 @@ const WORKDIR = "/workspace"
  * much it writes, so the backend stops a command above a limit, with no
  * help from the sandbox.
  */
-const OUTPUT_MAX_CHARS = 64 * 1024 * 1024
+const OUTPUT_MAX_BYTES = 64 * 1024 * 1024
 
-/** The output of the open commands and answers of each session. */
+/** The output bytes of the open commands and answers of each session. */
 const sessionOutput = new Map<string, number>()
 /** Adds `bytes` to the output of a session; false above its limit. */
 function holdOutput(sessionId: string, bytes: number): boolean {
   const total = (sessionOutput.get(sessionId) ?? 0) + bytes
   if (total > 0) sessionOutput.set(sessionId, total)
   else sessionOutput.delete(sessionId)
-  return total <= 2 * OUTPUT_MAX_CHARS
+  return total <= 2 * OUTPUT_MAX_BYTES
 }
 
 const newCommandId = () => randomBytes(16).toString("hex")
@@ -168,22 +168,23 @@ export function nitroSessionHandle(input: {
             if (stopped.aborted) return
             if (event.type === "started") resolvePid(event.pid)
             else if (event.type === "stdout" || event.type === "stderr") {
-              const text = decoders[event.type].decode(
-                Buffer.from(event.data, "base64"),
-                { stream: true },
-              )
-              received += text.length
+              const data = Buffer.from(event.data, "base64")
+              received += data.length
               if (
-                !holdOutput(sessionId, text.length) ||
-                received > OUTPUT_MAX_CHARS
+                !holdOutput(sessionId, data.length) ||
+                received > OUTPUT_MAX_BYTES
               )
                 local.abort(
                   new Error(
                     "The sandbox command wrote more output than the backend keeps (64 MiB for a command, 128 MiB for a session), so it was stopped",
                   ),
                 )
-              else if (text)
-                (event.type === "stdout" ? stdout : stderr).push(text)
+              else {
+                const text = decoders[event.type].decode(data, {
+                  stream: true,
+                })
+                if (text) (event.type === "stdout" ? stdout : stderr).push(text)
+              }
             } else if (event.type === "exit") code = event.code
             else if (event.type === "error") failure = event.message
           },
@@ -490,13 +491,13 @@ async function forward(
             answered += data.length
             if (
               !holdOutput(route.sessionId, data.length) ||
-              (!subscription && answered > OUTPUT_MAX_CHARS)
+              (!subscription && answered > OUTPUT_MAX_BYTES)
             )
               stopWith("The sandbox port answer is above its limit")
             else {
               response.write(data)
               // A client that does not read: the sandbox cannot fill memory.
-              if (response.writableLength > OUTPUT_MAX_CHARS)
+              if (response.writableLength > OUTPUT_MAX_BYTES)
                 stopWith(
                   "The client of the sandbox port does not read its answer",
                 )
