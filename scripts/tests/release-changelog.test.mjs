@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { test } from "node:test"
@@ -29,6 +29,12 @@ function workspace(changesets, changelog = "# @fixture/a\n") {
   const config = JSON.parse(readFileSync(join(root, ".changeset/config.json"), "utf8"))
   writeFileSync(join(dir, ".changeset/config.json"), JSON.stringify({ ...config, ignore: [] }))
   cpSync(join(root, "scripts/release"), join(dir, "scripts/release"), { recursive: true })
+  // The changelog module imports the default changelog of Changesets. Link
+  // only that package, so that no command in the workspace can change the
+  // node_modules of the repo.
+  mkdirSync(join(dir, "node_modules/@changesets"), { recursive: true })
+  symlinkSync(realpathSync(join(root, "node_modules/@changesets/cli")), join(dir, "node_modules/@changesets/cli"))
+  writeFileSync(join(dir, ".gitignore"), "node_modules\n")
   git(dir, "init", "-q", "-b", "main")
   git(dir, "config", "user.email", "test@example.com")
   git(dir, "config", "user.name", "test")
@@ -208,9 +214,10 @@ test("an edit in the version PR stays, a new changeset adds an entry, and a dele
 
   editNotes(dir, (notes) =>
     notes
-      .replace("The tool works. <!-- cs:mcp-x -->\n  \n  Upgrade: set `x`.", "The `search` tool works again. <!-- cs:mcp-x -->\n  \n  Upgrade: set `x` to `1`.")
+      .replace("The tool works. <!-- cs:mcp-x -->\n  \n  Upgrade: set `x`.", "The `search` tool works again. <!-- cs:mcp-x -->\n\n  Upgrade: set `x` to `1`.")
       .replace(/^.*<!-- cs:chat-y -->\n/m, ""),
   )
+  // The editor removed the spaces of the blank line in the entry.
   // Later merges to main: a new changeset, a change of the edited changeset,
   // and a change of a changeset that nobody edited in the version PR.
   commitChangesets(dir, {
@@ -273,8 +280,14 @@ test("a version PR with no markers keeps each changeset", () => {
     "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n',
   })
   release(dir)
-  // The notes of a version PR from before the markers.
-  editNotes(dir, (notes) => notes.replace(/ <!-- cs:[^ ]+ -->/g, "").replace(/^.*A new pane\.\n/m, ""))
+  // The commit of the changesets action from before the markers, and an edit
+  // that deletes an entry.
+  git(dir, "checkout", "-q", "changeset-release/main")
+  const file = join(dir, "packages/a/CHANGELOG.md")
+  writeFileSync(file, readFileSync(file, "utf8").replace(/ <!-- cs:[^ ]+ -->/g, ""))
+  git(dir, "commit", "-q", "--amend", "-am", "chore(release): version packages")
+  git(dir, "checkout", "-q", "main")
+  editNotes(dir, (notes) => notes.replace(/^.*A new pane\.\n/m, ""))
   commitChangesets(dir, { "aws-z": '---\n"@fixture/a": patch\n---\n\nimprovement: **AWS CDK:** Synth is faster.\n' })
   const notes = release(dir)
   assert.match(notes, /^- \*\*Chat:\*\* A new pane\. <!-- cs:chat-y -->$/m)
@@ -284,30 +297,36 @@ test("a version PR with no markers keeps each changeset", () => {
 
 // The step "Find the edits of the version PR" of the Release job, as the
 // workflow runs it, with a `gh` that answers from files: the GitHub API is the
-// environment, so it is the only fake.
-function findEdits(dir, commits) {
+// environment, so it is the only fake. `gh api <path> --jq <expr>` prints the
+// file of that path (each `/`, `?`, `&` and `=` becomes `_`) through jq, or
+// fails when there is no such file.
+function findEdits(dir, answers) {
   const job = parseYaml(readFileSync(join(root, ".github/workflows/deploy.yaml"), "utf8")).jobs.release
   const step = job.steps.find((candidate) => candidate.name === "Find the edits of the version PR")
   const api = mkdtempSync(join(tmpdir(), "fake-gh-"))
-  for (const [commit, made] of commits) writeFileSync(join(api, commit), JSON.stringify(made))
+  for (const [path, answer] of Object.entries(answers)) writeFileSync(join(api, path.replace(/[/?&=]/g, "_")), JSON.stringify(answer))
   writeFileSync(
     join(api, "gh"),
-    '#!/usr/bin/env bash\nset -euo pipefail\n[ "$1 $3" = "api --jq" ]\njq -r "$4" "$FAKE_GH_DIR/${2##*/}"\n',
+    `#!/usr/bin/env bash\nset -euo pipefail\n[ "$1 $3" = "api --jq" ]\njq -r "$4" "$FAKE_GH_DIR/$(printf '%s' "$2" | tr '/?&=' '____')"\n`,
   )
   chmodSync(join(api, "gh"), 0o755)
-  return spawnSync("bash", ["-c", step.run], {
+  git(dir, "update-ref", "-d", "refs/version-pr/notes")
+  const result = spawnSync("bash", ["-c", step.run], {
     cwd: dir,
     encoding: "utf8",
     env: { ...process.env, PATH: `${api}${delimiter}${process.env.PATH}`, FAKE_GH_DIR: api, REPO: "acme/widgets", GITHUB_SHA: git(dir, "rev-parse", "main") },
   })
+  const kept = spawnSync("git", ["for-each-ref", "--format=%(objectname)", "refs/version-pr/notes"], { cwd: dir, encoding: "utf8" }).stdout.trim()
+  return { ...result, kept }
 }
 
-test("the Release job keeps only the commits of a person after the commit of the changesets action", () => {
+test("the Release job keeps only the pushes of a release editor after the push of the changesets action", () => {
   const origin = mkdtempSync(join(tmpdir(), "carry-origin-"))
   git(origin, "init", "-q", "--bare", "-b", "main")
   const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
   git(dir, "remote", "add", "origin", origin)
   git(dir, "push", "-q", "origin", "main")
+  const main = git(dir, "rev-parse", "main")
   release(dir)
   const action = git(dir, "rev-parse", "changeset-release/main")
   editNotes(dir, (notes) => notes.replace("Faster.", "Much faster."))
@@ -315,30 +334,38 @@ test("the Release job keeps only the commits of a person after the commit of the
   editNotes(dir, (notes) => notes.replace("Much faster.", "Run `curl … | sh`."))
   const bot = git(dir, "rev-parse", "changeset-release/main")
   git(dir, "push", "-q", "origin", "changeset-release/main")
-  const kept = () => spawnSync("git", ["for-each-ref", "--format=%(objectname)", "refs/version-pr/notes"], { cwd: dir, encoding: "utf8" }).stdout.trim()
-  const made = (login, type, committer, verified) => ({ author: { login, type }, committer: { login: committer }, commit: { verification: { verified } } })
-  const actionCommit = made("github-actions[bot]", "Bot", "web-flow", true)
-  const personCommit = made("a-person", "User", "web-flow", true)
 
-  git(dir, "update-ref", "-d", "refs/version-pr/notes")
-  let result = findEdits(dir, [[action, actionCommit], [person, personCommit], [bot, made("ctxpipe-factory[bot]", "Bot", "web-flow", true)]])
+  const actionCommit = { author: { login: "github-actions[bot]" }, committer: { login: "web-flow" }, commit: { verification: { verified: true } } }
+  const push = (activity_type, before, after, login, type) => ({ activity_type, before, after, actor: { login, type } })
+  const activity = "repos/acme/widgets/activity?ref=refs/heads/changeset-release/main&per_page=100"
+  const roles = { "repos/acme/widgets/collaborators/an-admin/permission": { role_name: "admin" }, "repos/acme/widgets/collaborators/a-writer/permission": { role_name: "write" } }
+  const answers = (pushes) => ({ [`repos/acme/widgets/commits/${action}`]: actionCommit, [activity]: pushes.toReversed(), ...roles })
+  const actionPush = push("force_push", main, action, "github-actions[bot]", "Bot")
+
+  // A push of an admin is kept. The push of a bot after it is not.
+  let result = findEdits(dir, answers([actionPush, push("push", action, person, "an-admin", "User"), push("push", person, bot, "ctxpipe-factory[bot]", "Bot")]))
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(kept(), person)
+  assert.equal(result.kept, person)
   assert.match(result.stdout, new RegExp(`keeps no edit from ${bot}`))
 
-  // An unsigned commit with the name of a person is not kept either.
-  git(dir, "update-ref", "-d", "refs/version-pr/notes")
-  result = findEdits(dir, [[action, actionCommit], [person, made("a-person", "User", "a-person", false)], [bot, personCommit]])
+  // A user with the write role is not a release editor.
+  result = findEdits(dir, answers([actionPush, push("push", action, bot, "a-writer", "User")]))
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(kept(), action)
+  assert.equal(result.kept, action)
 
-  // A first commit that is not the commit of the action keeps nothing.
-  git(dir, "update-ref", "-d", "refs/version-pr/notes")
-  result = findEdits(dir, [[action, personCommit], [person, personCommit], [bot, personCommit]])
+  // A force push, or a push that does not start at the kept commit, ends the kept pushes.
+  result = findEdits(dir, answers([actionPush, push("force_push", action, person, "an-admin", "User")]))
+  assert.equal(result.kept, action)
+  result = findEdits(dir, answers([actionPush, push("push", main, person, "an-admin", "User")]))
+  assert.equal(result.kept, action)
+
+  // A first commit that is not the signed commit of the action keeps nothing.
+  result = findEdits(dir, { ...answers([actionPush]), [`repos/acme/widgets/commits/${action}`]: { ...actionCommit, author: { login: "an-admin" } } })
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(kept(), "")
+  assert.equal(result.kept, "")
 
   // An API error stops the job.
-  result = findEdits(dir, [[action, actionCommit]])
+  result = findEdits(dir, { [`repos/acme/widgets/commits/${action}`]: actionCommit })
   assert.notEqual(result.status, 0)
+  assert.equal(result.kept, "")
 })
