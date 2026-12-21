@@ -11,13 +11,13 @@ import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SkeletonRow, useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
-import {
-  fetchGithubSetupLinkState,
-  githubConnectorKeys,
-} from "@/features/connectors/queries/github-connector"
+import { githubSetupLinkOptions } from "@/features/connectors/queries/github-connector"
 import { orgConnectionsKeys } from "@/features/connectors/queries/org-connections"
 import { GithubWorkspaceDestinationFromApi } from "@/features/workspaces/GithubWorkspaceDestination"
 import { useSession } from "@/lib/auth-client"
+
+const pageClassName =
+  "mx-auto w-full max-w-xl px-4 py-8 sm:px-6 sm:pt-[min(20svh,12rem)]"
 
 function returnToFromSearch(search: unknown): "connectors" | undefined {
   if (search && typeof search === "object" && "returnTo" in search) {
@@ -50,7 +50,7 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
     returnTo ? `?returnTo=${returnTo}` : ""
   }`
 
-  const goBack = () => {
+  const openConnectors = () => {
     if (returnTo === "connectors") {
       void queryClient.invalidateQueries({
         queryKey: orgConnectionsKeys.list(orgSlug),
@@ -76,8 +76,7 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
   }
 
   const installationQuery = useQuery({
-    queryKey: [...githubConnectorKeys.installation(orgSlug), "setup-link"],
-    queryFn: () => fetchGithubSetupLinkState(orgSlug),
+    ...githubSetupLinkOptions(orgSlug),
     enabled: !!session,
   })
   const installationLinked = installationQuery.data === "linked"
@@ -88,18 +87,18 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
 
   if (loading) {
     return (
-      <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
+      <div className={pageClassName}>
         <div aria-busy>
           <span className="sr-only">Checking GitHub connection</span>
           <SkeletonRow size="catalog" lines={2} />
           <SkeletonRow size="catalog" lines={2} />
         </div>
-        <div className="mt-6">
-          <Button variant="quiet" onPress={goBack}>
-            Close wizard
+        <div className="mt-group">
+          <Button variant="quiet" edge="start" onPress={openConnectors}>
+            Open Connectors
           </Button>
         </div>
-      </main>
+      </div>
     )
   }
   if (!session) {
@@ -125,11 +124,11 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
           }
         >
           ctxpipe could not read the GitHub App installation of this
-          organization. Try again, or close the wizard.
+          organization. Try again, or check the app on the Connectors page.
         </InlineAlert>
         <div>
-          <Button variant="quiet" edge="start" onPress={goBack}>
-            Close wizard
+          <Button variant="quiet" edge="start" onPress={openConnectors}>
+            Open Connectors
           </Button>
         </div>
       </FinishConnectingFrame>
@@ -145,7 +144,7 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
         </p>
         <div>
           {/* The one next step: the button names where it goes. */}
-          <Button variant="secondary" onPress={goBack}>
+          <Button variant="secondary" onPress={openConnectors}>
             Open Connectors
           </Button>
         </div>
@@ -154,7 +153,7 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
   }
 
   return (
-    <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
+    <div className={pageClassName}>
       <GithubWorkspaceDestinationFromApi
         orgSlug={orgSlug}
         onCreateWorkspace={goCreate}
@@ -165,20 +164,20 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
             search: { pane: "settings" },
           })
         }}
-        onClose={goBack}
+        onOpenConnectors={openConnectors}
       />
-    </main>
+    </div>
   )
 }
 
 /** The page frame and title of the states before the user picks a Workspace. */
 function FinishConnectingFrame(props: { children: ReactNode }) {
   return (
-    <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
+    <div className={pageClassName}>
       <div className="space-y-related">
         <TitleBlock size="page" title="Finish connecting GitHub" />
         {props.children}
       </div>
-    </main>
+    </div>
   )
 }

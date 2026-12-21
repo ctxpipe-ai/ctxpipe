@@ -147,8 +147,43 @@ export const ChooseWorkspace = meta.story({
     )
     await waitFor(() =>
       expect(
-        canvas.getByRole("button", { name: "Close wizard" }),
+        canvas.getByRole("button", { name: "Open Connectors" }),
       ).toBeVisible(),
     )
+  },
+})
+
+/**
+ * After GitHub confirms access, a new admin sees the connection status and
+ * the next step from Home. The organization has no Workspace yet.
+ */
+export const FirstWorkspace = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(githubInstallationLinkedHandler, workspaceListHandler([]))
+  },
+  parameters: {
+    storyRoute: {
+      pattern: "flat",
+      path: "/acme/github/setup",
+      search: "",
+    } satisfies StoryRouteParams,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() => {
+      expect(
+        canvas.getByRole("heading", { name: "Create your first Workspace" }),
+      ).toBeVisible()
+      expect(canvas.getByText("Connected")).toBeVisible()
+      expect(
+        canvas.getByRole("button", { name: "Create Workspace" }),
+      ).toBeVisible()
+      expect(
+        canvas.getByRole("button", { name: "Open Connectors" }),
+      ).toBeVisible()
+      expect(
+        canvas.queryByRole("list", { name: "Existing workspaces" }),
+      ).not.toBeInTheDocument()
+    })
   },
 })
