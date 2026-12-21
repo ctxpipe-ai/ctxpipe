@@ -318,8 +318,18 @@ function writeInFolder(
       }
       try {
         if (fd !== null) {
+          // The name must still be the plain file that is open: Windows has
+          // no O_NOFOLLOW.
           const file = fstatSync(fd)
-          if (!file.isFile() || file.nlink !== 1) return false
+          const named = lstatSync(name, { throwIfNoEntry: false })
+          if (
+            !file.isFile() ||
+            file.nlink !== 1 ||
+            !named?.isFile() ||
+            named.ino !== file.ino ||
+            named.dev !== file.dev
+          )
+            return false
         }
         const next = nextText(op, fd === null ? null : readFileSync(fd, "utf8"))
         if (next === null) return false
