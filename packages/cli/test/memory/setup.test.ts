@@ -781,9 +781,11 @@ describe("memory init keeps one copy of the memory instructions", () => {
       ".github/copilot-instructions.md",
       `# Team\n\nUse pnpm.\n\n${section}`,
     )
+    const copilotFront =
+      '---\napplyTo: "**"\ndescription: "ctxpipe local Markdown memory capture"\n---\n'
     write(
       ".github/instructions/ctxpipe-memory.instructions.md",
-      `---\napplyTo: "**"\ndescription: "ctxpipe local Markdown memory capture"\n---\n\n${section}`,
+      `${copilotFront}\n${section}\nUse the team style.\n`,
     )
     write(".opencode/memory-capture.md", section)
     write(
@@ -831,10 +833,15 @@ describe("memory init keeps one copy of the memory instructions", () => {
       model: "a-model",
       instructions: ["docs/team.md"],
     })
+    expect(
+      readFileSync(
+        join(cwd, ".github", "instructions", "ctxpipe-memory.instructions.md"),
+        "utf8",
+      ),
+    ).toBe(`${copilotFront}\nUse the team style.\n`)
     for (const gone of [
       ".claude/rules/ai-memory.md",
       ".cursor/rules/ai-memory.mdc",
-      ".github/instructions/ctxpipe-memory.instructions.md",
       ".opencode/memory-capture.md",
     ])
       expect(existsSync(join(cwd, gone)), gone).toBe(false)
@@ -877,8 +884,41 @@ describe("memory init keeps one copy of the memory instructions", () => {
       "# Global rules\n",
     )
     expect(output).toContain(
-      "AGENTS.md is a link to a file out of the repository, so init did not change it.",
+      "AGENTS.md is a link out of the repository, or to no file, so init did not change it.",
     )
+
+    // A link to no file: a later step could make its target anywhere.
+    rmSync(join(cwd, "AGENTS.md"))
+    const missing = join(outside, "later", "AGENTS.md")
+    symlinkSync(missing, join(cwd, "AGENTS.md"))
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+    expect(existsSync(missing)).toBe(false)
+  })
+
+  it("follows no link of the Cline hooks folder when it removes the task-start hooks of an older init", () => {
+    const { cwd, home } = freshRepo("cline-link")
+    const outside = mkdtempSync(join(tmpdir(), "ctxpipe-cline-outside-"))
+    const hook =
+      "#!/bin/sh\n# ctxpipe memory capture: `memory init` writes this Cline hook.\nexec npx -y ctxpipe memory capture observe --host cline --event SessionStart\n"
+    writeFileSync(join(outside, "TaskStart"), hook)
+    mkdirSync(join(cwd, ".clinerules"))
+    symlinkSync(outside, join(cwd, ".clinerules", "hooks"))
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "cline",
+      "--non-interactive",
+    ])
+
+    expect(readFileSync(join(outside, "TaskStart"), "utf8")).toBe(hook)
   })
 
   it("keeps the full instructions in one home file at user scope, and the user instruction files point to it", () => {

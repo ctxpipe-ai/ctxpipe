@@ -166,6 +166,11 @@ describe("memory/capture personal destination", () => {
     })
     const lesson = digestCapture({ cwd: lessonCwd }).message
     expect(lesson).not.toContain("personal line")
-    expect(lesson).toContain("to: .ai/memory with the capture-lesson skill")
+    expect(lesson).toContain("to: the capture-lesson skill |")
+    // The digest routes a rule of one component as the capture-lesson skill
+    // and the README of init do (CTX-2224).
+    expect(lesson).toContain(
+      "a rule for one component goes to a doc of that component.",
+    )
   })
 })

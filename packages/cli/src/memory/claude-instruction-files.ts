@@ -120,9 +120,14 @@ function claudeCanSkipAgentsMd(repoRoot: string): boolean {
   return (
     claudeFiles.length > 0 &&
     !claudeFiles.some((path) =>
-      [...readFileSync(path, "utf8").matchAll(/^\s*@(\S+)\s*$/gm)].some(
-        ([, target]) => resolve(dirname(path), target ?? "") === agentsMd,
-      ),
+      // Claude Code imports an `@path` anywhere in the text, but not in a
+      // code block or a code span.
+      [
+        ...readFileSync(path, "utf8")
+          .replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "")
+          .replace(/`[^`\n]*`/g, "")
+          .matchAll(/(?:^|\s)@([^\s`]+)/g),
+      ].some(([, target]) => resolve(dirname(path), target ?? "") === agentsMd),
     )
   )
 }

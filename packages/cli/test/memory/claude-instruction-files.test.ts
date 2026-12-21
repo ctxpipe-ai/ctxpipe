@@ -126,6 +126,17 @@ describe("memory doctor and the Claude Code AGENTS.md setting", () => {
     expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
     writeFileSync(join(cwd, "CLAUDE.md"), "# Rules\n\n@AGENTS.md\n")
     expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    writeFileSync(
+      join(cwd, "CLAUDE.md"),
+      "# Rules\n\nSee @AGENTS.md for the rules.\n",
+    )
+    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    // An import in a code block or a code span is no import.
+    writeFileSync(
+      join(cwd, "CLAUDE.md"),
+      "# Rules\n\n```md\n@AGENTS.md\n```\n\nNot `@AGENTS.md`.\n",
+    )
+    expect(doctorCheck(cwd, home, "claude-agents-md")?.status).toBe("warn")
     // An import resolves from the folder of its file.
     rmSync(join(cwd, "CLAUDE.md"))
     mkdirSync(join(cwd, ".claude"), { recursive: true })

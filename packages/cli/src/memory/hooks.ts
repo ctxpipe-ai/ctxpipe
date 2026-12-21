@@ -9,8 +9,13 @@ import {
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
-import { operationChanges, readJsonObject } from "../fs-operations.js"
-import { isObject } from "../mcp/json.js"
+import {
+  entryExists,
+  isUnreadableJson,
+  operationChanges,
+  readJsonObject,
+} from "../fs-operations.js"
+import { isObject, type JsonObject } from "../mcp/json.js"
 import type {
   Operation,
   OperationContext,
@@ -942,17 +947,20 @@ function olderRuleStep(root: string, path: string, runner: string) {
 function agentsMdOperation(context: OperationContext): Operation {
   const path = resolve(context.cwd, "AGENTS.md")
   let outside = false
-  try {
-    const rel = relative(realpathSync(context.cwd), realpathSync(path))
-    outside = rel.startsWith("..") || isAbsolute(rel)
-  } catch {
-    // No AGENTS.md yet: init writes a new file.
+  if (entryExists(path)) {
+    try {
+      const rel = relative(realpathSync(context.cwd), realpathSync(path))
+      outside = rel.startsWith("..") || isAbsolute(rel)
+    } catch {
+      // A link to no file: a later step can make its target anywhere.
+      outside = true
+    }
   }
   return outside
     ? {
         type: "manual",
         description: "keep AGENTS.md, which links out of the repository",
-        detail: `AGENTS.md is a link to a file out of the repository, so init did not change it. Add the memory pointer to it yourself: ${memoryRulePointerText(MEMORY_RULE_PATH).trim()}`,
+        detail: `AGENTS.md is a link out of the repository, or to no file, so init did not change it. Add the memory pointer to it yourself: ${memoryRulePointerText(MEMORY_RULE_PATH).trim()}`,
       }
     : buildInstructionFileOperation({
         path,
@@ -1049,6 +1057,8 @@ export function buildMemoryHookOperations({
       }
       for (const name of ["TaskStart", "TaskResume"]) {
         const retired = hookPath(name)
+        // In the repository, no step follows a link out of it.
+        if (s === "repo" && !inRepoWithNoLink(ctx.cwd, retired)) continue
         const text = hookText(retired)
         if (text === undefined || !isOurClineHook(text)) continue
         ops.push({
@@ -1182,38 +1192,57 @@ export function buildMemoryHookOperations({
       const ctx = scopeContext(context, s)
       if (s === "repo") {
         // OpenCode reads the AGENTS.md pointer. The instructions file of an
-        // older init goes, with its entry in opencode.json (CTX-2224).
+        // older init goes, with its entry in opencode.json (CTX-2224). The
+        // entry goes at apply time, from the config as it is then, so a step
+        // before it (the MCP server of ctxpipe init) stays. With a config that
+        // init cannot change safely, the file stays, so the entry still names
+        // a file.
         const instructionRel = ".opencode/memory-capture.md"
+        const config = resolve(ctx.cwd, "opencode.json")
         const removed = olderPointerStep(
           ctx.cwd,
           resolve(ctx.cwd, instructionRel),
           (text) => replaceMemorySection(text, ""),
         )
-        ops.push(...removed)
-        const config = resolve(ctx.cwd, "opencode.json")
-        const { instructions, ...rest } = readJsonObject(config)
-        if (
-          removed.some((op) => op.type === "remove-path") &&
+        const listed = (json: JsonObject) =>
+          Array.isArray(json.instructions) &&
+          json.instructions.includes(instructionRel)
+        const removesFile = removed.some((op) => op.type === "remove-path")
+        const configHasEntry =
+          entryExists(config) &&
+          (!inRepoWithNoLink(ctx.cwd, config) ||
+            isUnreadableJson(config) ||
+            listed(readJsonObject(config)))
+        if (!removesFile || !configHasEntry) ops.push(...removed)
+        else if (
           inRepoWithNoLink(ctx.cwd, config) &&
-          Array.isArray(instructions) &&
-          instructions.includes(instructionRel)
+          !isUnreadableJson(config)
         ) {
-          const kept = instructions.filter((entry) => entry !== instructionRel)
-          const next = kept.length > 0 ? { ...rest, instructions: kept } : rest
-          // A config that init made holds nothing else.
           ops.push(
-            Object.keys(next).every((key) => key === "$schema")
-              ? {
-                  type: "remove-path",
-                  path: config,
-                  description: `remove the older OpenCode config of init at ${relativePath(config, ctx.cwd)}`,
-                }
-              : {
-                  type: "write-json",
-                  path: config,
-                  description: `remove the older memory instructions from ${relativePath(config, ctx.cwd)}`,
-                  content: () => next,
-                },
+            ...removed,
+            {
+              type: "write-json",
+              path: config,
+              description: `remove the older memory instructions from ${relativePath(config, ctx.cwd)}`,
+              content: (existing = {}) => {
+                if (!listed(existing)) return existing
+                const { instructions, ...rest } = existing
+                const kept = (instructions as unknown[]).filter(
+                  (entry) => entry !== instructionRel,
+                )
+                return kept.length > 0 ? { ...rest, instructions: kept } : rest
+              },
+            },
+            {
+              // A config that init made holds nothing else.
+              type: "remove-path",
+              path: config,
+              description: `remove the older OpenCode config of init at ${relativePath(config, ctx.cwd)}`,
+              onlyIf: () =>
+                Object.keys(readJsonObject(config)).every(
+                  (key) => key === "$schema",
+                ),
+            },
           )
         }
         ops.push(
@@ -1297,11 +1326,10 @@ export function buildMemoryHookOperations({
               "ctxpipe-memory.instructions.md",
             ),
             (text) => {
-              const rest = replaceMemorySection(
-                text.replace(COPILOT_FRONT_MATTER, ""),
-                "",
-              )
-              return rest?.trim() === "" ? "" : null
+              const front = COPILOT_FRONT_MATTER.exec(text)?.[0] ?? ""
+              const rest = replaceMemorySection(text.slice(front.length), "")
+              if (rest === null) return null
+              return rest.trim() === "" ? "" : `${front}${rest}`
             },
           ),
         )
