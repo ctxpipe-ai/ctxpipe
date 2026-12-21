@@ -953,7 +953,8 @@ type IndexRunOutcome = z.infer<typeof indexRunOutcomeSchema>
  * checkout, not to the shards of the checkout: on a partial ingest, a
  * language that detect does not select keeps its shard, as on the
  * in-container path. A run past its deadline gives no output: each language
- * that the checkout has skips with `timeout`, and the Zoekt phase fails.
+ * that the checkout has skips with `timeout`, and the Zoekt phase fails. A
+ * run for which no instance could launch skips them with `no_capacity`.
  */
 async function indexInSandbox(
   ctx: IndexPhaseRepoContext,
@@ -982,15 +983,16 @@ async function indexInSandbox(
       runMs: INDEX_RUN_MS,
     })
     const indexers: IndexRunOutcome["indexers"] = {}
-    if (result.status === "timeout") {
+    if (result.status !== "done") {
+      const gap = result.status
       for (const indexerId of await detectLanguages(ctx.clonePath)) {
         indexers[indexerId] = {
           outcome: "skipped",
-          issue: scipIssueText(indexerId, { kind: "missing", gap: "timeout" }),
+          issue: scipIssueText(indexerId, { kind: "missing", gap }),
         }
         tryEmitIndexEvent("codesearch.index.scip.skipped", {
           indexerId,
-          reason: "timeout",
+          reason: gap,
         })
       }
     } else {
@@ -1022,9 +1024,11 @@ async function indexInSandbox(
     )
     await rename(temporary, join(runDir, "outcome.json"))
 
-    if (result.status === "timeout")
+    if (result.status !== "done")
       throw new IndexRunFailedError(
-        "The index run did not end before its deadline",
+        result.status === "timeout"
+          ? "The index run did not end before its deadline"
+          : "No instance could launch for the index run before its deadline",
       )
     const zoekt = result.report.indexers.find(
       (entry) => entry.indexer === "zoekt",
