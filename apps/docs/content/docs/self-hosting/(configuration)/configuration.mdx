@@ -479,6 +479,7 @@ endpoint is unset returns `204`.
 
 | Variable | Description |
 |---|---|
+| `OPENAI_APPS_CHALLENGE` | Hosted ctxpipe uses this optional public token for OpenAI domain verification. The default Compose and AWS CDK deployments do not pass this setting to the backend. `GET /.well-known/openai-apps-challenge` returns the token as plain text. An unset or blank value gives HTTP 404. |
 | `AUTH_ISSUER` | Override the OAuth issuer claim. Defaults to `AUTH_BASE_URL`. |
 | `AUTH_ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins for auth endpoints. |
 | `BETTER_AUTH_API_KEY` | Leave it unset on a self-hosted install. When you set it, the backend sends auth events to the Better Auth dashboard (`dash.better-auth.com`). |
