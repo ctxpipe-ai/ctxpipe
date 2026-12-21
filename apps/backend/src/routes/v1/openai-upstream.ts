@@ -12,6 +12,7 @@ import {
 import { getLogger, log } from "../../observability/logger.js"
 import {
   isOpenRouterCall,
+  modelProviderUrl,
   proxiedBody,
 } from "../../retrieval/services/openRouterProvider.js"
 
@@ -30,7 +31,7 @@ export function upstreamAuthUnavailableMessage(
   if (env.MODEL_PROVIDER === "bedrock") {
     return "ctxpipe memory proxy is not configured on this server. Ask your operator to set MODEL_PROVIDER=bedrock and grant the runtime IAM permissions to invoke Bedrock models (for example an ECS task role with bedrock:InvokeModel)."
   }
-  return "ctxpipe memory proxy is not configured on this server. Ask your operator to set MODEL_PROVIDER_API_KEY (or MODEL_PROVIDER=bedrock with IAM for Amazon Bedrock)."
+  return "ctxpipe memory proxy is not configured on this server. Ask your operator to set MODEL_PROVIDER, MODEL_PROVIDER_URL and MODEL_PROVIDER_API_KEY (or MODEL_PROVIDER=bedrock with IAM for Amazon Bedrock)."
 }
 
 export function unavailableResponse(reason: string, message: string) {
@@ -99,11 +100,13 @@ async function fetchOpenAiCompatibleUpstream(input: {
   const apiKey = input.env.MODEL_PROVIDER_API_KEY?.trim()
   if (!apiKey && !input.bedrockRegion)
     return { ok: false, reason: "no-upstream-key" }
-  const upstreamOrigin = (
+  // Only `openrouter` has a default URL; an `openai-like` provider with no
+  // URL has no upstream (CTX-2079).
+  const configuredOrigin =
     input.origin?.trim() ||
-    input.env.MODEL_PROVIDER_URL?.trim() ||
-    "https://openrouter.ai/api/v1"
-  ).replace(/\/+$/, "")
+    modelProviderUrl(input.env.MODEL_PROVIDER, input.env.MODEL_PROVIDER_URL)
+  if (!configuredOrigin) return { ok: false, reason: "no-upstream-key" }
+  const upstreamOrigin = configuredOrigin.replace(/\/+$/, "")
   const cleanOrigin = upstreamOrigin.replace(/\/v1$/, "")
   const target = `${cleanOrigin}${input.path}`
   // The provider block goes over the provider fields of the client

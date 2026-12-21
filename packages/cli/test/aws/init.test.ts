@@ -129,6 +129,7 @@ afterEach(() => {
 const flags = {
   domain: "App.Ctxpipe.Example.com.",
   adminEmail: "admin@example.com",
+  decisionProvider: "gemini",
 }
 
 function calls(): string[] {
@@ -165,6 +166,7 @@ describe("ctxpipe aws init", () => {
       domain: "app.ctxpipe.example.com",
       adminEmail: "admin@example.com",
       size: "small",
+      decisionModel: { provider: "gemini" },
       hostedZoneId: "ZCHILD",
       hostedZoneName: "ctxpipe.example.com",
     }
@@ -308,6 +310,8 @@ describe("ctxpipe aws init", () => {
         flags.domain,
         "--admin-email",
         flags.adminEmail,
+        "--decision-provider",
+        flags.decisionProvider,
         "--dir",
         "other",
         "--json",
@@ -363,6 +367,7 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       domain: "app.ctxpipe.example.com",
       adminEmail: "admin@example.com",
       size: "small",
+      decisionModel: { provider: "gemini" },
     })
     expect(calls()).toEqual([
       "npm install --ignore-scripts --no-audit --no-fund",
@@ -601,6 +606,42 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
   })
 })
 
+// CTX-2079: init writes the decision model that the user chose; no provider
+// is the default.
+describe("ctxpipe aws init, the decision model", () => {
+  it("writes the provider, the model and the base URL of the flags", async () => {
+    server.use(
+      hostedZones([{ id: "ZCHILD", name: "ctxpipe.example.com" }]),
+      npmLatest("4.0.0"),
+    )
+    const out = await initApp(
+      {
+        ...flags,
+        decisionProvider: "openai",
+        decisionModel: "gpt-6-luna",
+        decisionBaseUrl: "https://models.example.com/v1",
+      },
+      () => {},
+      work,
+    )
+    expect(out.config?.decisionModel).toEqual({
+      provider: "openai",
+      model: "gpt-6-luna",
+      baseUrl: "https://models.example.com/v1",
+    })
+  })
+
+  it.each<[Record<string, string>, RegExp]>([
+    [{ decisionProvider: "bedrock" }, /--decision-provider must be one of/],
+    [{ decisionBaseUrl: "http://models.example.com" }, /--decision-base-url/],
+    [{ decisionModel: " " }, /--decision-model must not be blank/],
+  ])("refuses %o before any AWS call", async (bad, message) => {
+    await expect(initApp({ ...flags, ...bad }, () => {}, work)).rejects.toThrow(
+      message,
+    )
+  })
+})
+
 describe("ctxpipe aws init from the command line", () => {
   it("never prompts: a missing flag gives exit code 3 and its allowed question", () => {
     const result = spawnSync(
@@ -613,6 +654,7 @@ describe("ctxpipe aws init from the command line", () => {
     expect(out.missing.map((m: { flag: string }) => m.flag)).toEqual([
       "--domain",
       "--admin-email",
+      "--decision-provider",
     ])
     expect(out.missing[0].ask).toContain("Which domain name")
   })

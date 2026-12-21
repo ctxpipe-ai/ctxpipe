@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto"
 import {
   JEV_PROVIDER,
   knowledgePlaneSettingsProblem,
+  missingModelSettings,
 } from "../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 /**
  * The env contract of the two self-host deployments (CTX-1743): the
@@ -13,8 +14,9 @@ import {
  *
  * The operator gives every setting of the self-host docs. Then the env of
  * each service must pass the start check of its own app (`parseEnv`), the
- * knowledge plane rule (`knowledgePlaneSettingsProblem`), and hold each
- * setting of `SERVICE_SETTINGS`.
+ * knowledge plane rule (`knowledgePlaneSettingsProblem`), hold each model
+ * setting that the chosen provider has no default for
+ * (`missingModelSettings`), and hold each setting of `SERVICE_SETTINGS`.
  */
 import { parseEnv as parseCodesearchEnv } from "../../../codesearch/src/config/env.js"
 import { isOpenRouterCall } from "../retrieval/services/openRouterProvider.js"
@@ -194,6 +196,7 @@ export function serviceFindings(
   if (PLANE_SERVICES.includes(service)) {
     const plane = knowledgePlaneSettingsProblem(env)
     if (plane) add(`plane ${plane}`, true)
+    for (const name of missingModelSettings(env)) add(`missing ${name}`)
   }
   const { all = [], [deployment]: own = [] } = SERVICE_SETTINGS[service]
   for (const name of [...all, ...own])

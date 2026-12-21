@@ -1,6 +1,6 @@
-// `decision.key`: the OpenRouter key of the decision model. A Bedrock
-// install has no decision model, so the knowledge plane needs this key.
-// Doctor never prints or logs the key.
+// `decision.key`: the key of the decision model, of the provider that the
+// user chose at init. A Bedrock install has no decision model, so the
+// knowledge plane needs this key. Doctor never prints or logs the key.
 
 import {
   DescribeSecretCommand,
@@ -8,26 +8,39 @@ import {
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager"
 
-import { decisionKeyAdvice, decisionKeySecretName } from "../../app-config.js"
+import {
+  type DecisionProvider,
+  decisionKeyAdvice,
+  decisionKeyEnv,
+  decisionKeySecretName,
+} from "../../app-config.js"
 import type { CheckResult } from "../../result.js"
 import { type DoctorContext, errorName, isAccessDenied } from "../context.js"
 
 const ID = "decision.key"
 
 /**
- * One call with the key that costs nothing: OpenRouter's key endpoint
+ * Tests the key of `provider`. When the provider is OpenRouter, it makes
+ * one call with the key that costs nothing: OpenRouter's key endpoint
  * answers 401 for a key that is not valid, and gives the credit that is
- * left. Each detail is fixed text, never an error message, because an
- * error about a request can hold the key.
+ * left. Doctor does not test a key of another provider. Each detail is
+ * fixed text, never an error message, because an error about a request can
+ * hold the key.
  */
 async function testKey(
   key: string,
+  provider: DecisionProvider | undefined,
 ): Promise<{ status: "pass" | "warn" | "needs_person"; detail: string }> {
   // Only printable ASCII can go into an HTTP header.
   if (!/^[\x21-\x7e]+$/.test(key))
     return {
       status: "needs_person",
       detail: "The key has characters that a key cannot have.",
+    }
+  if (provider !== "openrouter")
+    return {
+      status: "pass",
+      detail: `The key is there. Not tested: doctor tests a key only when the decision provider is OpenRouter${provider ? `, and it is ${provider}` : ""}.`,
     }
   let response: Response
   try {
@@ -78,10 +91,13 @@ export async function checkDecisionKey(
   context: DoctorContext,
 ): Promise<CheckResult> {
   const secretName = decisionKeySecretName(context.settings.stackName)
+  const provider = context.settings.app?.config.decisionModel.provider
   const client = new SecretsManagerClient(context.aws())
   const fix = {
-    say: `ctxpipe on AWS needs an OpenRouter API key for its decision model. ${decisionKeyAdvice(secretName)}`,
-    url: "https://openrouter.ai/settings/keys",
+    say: `ctxpipe on AWS needs an API key for its decision model. ${decisionKeyAdvice(secretName)}`,
+    ...(provider === "openrouter"
+      ? { url: "https://openrouter.ai/settings/keys" }
+      : {}),
     wait: "minutes",
   }
   const needsPerson = (detail: string): CheckResult => ({
@@ -115,34 +131,34 @@ export async function checkDecisionKey(
         detail: `The secret ${secretName} is there. Not tested: the AWS credentials may not read it.`,
       }
     }
-    const tested = await testKey(keyOf(value ?? ""))
+    const tested = await testKey(keyOf(value ?? ""), provider)
     const detail = `The secret ${secretName}: ${tested.detail}`
     return tested.status === "needs_person"
       ? needsPerson(detail)
       : { id: ID, status: tested.status, detail }
   }
 
-  const envKey = process.env.OPENROUTER_API_KEY?.trim()
+  const envKey = process.env[decisionKeyEnv]?.trim()
   if (!envKey) {
     if (secret === "unknown")
       return {
         id: ID,
         status: "warn",
-        detail: `Not tested: the AWS credentials may not read the secret ${secretName}, and OPENROUTER_API_KEY is not set.`,
+        detail: `Not tested: the AWS credentials may not read the secret ${secretName}, and ${decisionKeyEnv} is not set.`,
       }
     return needsPerson(
-      `Neither the secret ${secretName} nor OPENROUTER_API_KEY is there.`,
+      `Neither the secret ${secretName} nor ${decisionKeyEnv} is there.`,
     )
   }
-  const tested = await testKey(envKey)
+  const tested = await testKey(envKey, provider)
   if (tested.status === "needs_person")
-    return needsPerson(`OPENROUTER_API_KEY: ${tested.detail}`)
+    return needsPerson(`${decisionKeyEnv}: ${tested.detail}`)
   return {
     id: ID,
     status: "warn",
-    detail: `OPENROUTER_API_KEY is set. ${tested.detail}`,
+    detail: `${decisionKeyEnv} is set. ${tested.detail}`,
     fix: {
-      say: `\`ctxpipe aws deploy\` copies OPENROUTER_API_KEY into the secret ${secretName} after your approval.`,
+      say: `\`ctxpipe aws deploy\` copies ${decisionKeyEnv} into the secret ${secretName} after your approval.`,
       byDeploy: true,
     },
   }

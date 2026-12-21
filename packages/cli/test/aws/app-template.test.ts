@@ -42,6 +42,8 @@ exports.CtxPipe = class CtxPipe {
       privateSubnets: network && subnets(network.privateSubnets),
       allowedCidrs: loadBalancer?.allowedCidrs,
       size: props.size,
+      decisionModel: [props.decisionModel.provider, props.decisionModel.model, props.decisionModel.baseUrl],
+      modelProvider: props.modelProvider.kind,
     }))
   }
 }
@@ -53,6 +55,7 @@ const base = {
   domain: "ctxpipe.example.com",
   adminEmail: "admin@example.com",
   size: "small",
+  decisionModel: { provider: "gemini" },
 }
 
 function synthProps(config: Record<string, unknown>) {
@@ -107,7 +110,29 @@ describe("bin/app.ts of ctxpipe aws init", () => {
       domainName: "ctxpipe.example.com",
       hostedZone: ["Z0FAKEZONE", "example.com"],
       size: "small",
+      decisionModel: ["gemini", null, null],
+      modelProvider: "bedrock",
     })
+  })
+
+  // CTX-2079: the app writes the decision model that the user chose, not a
+  // default provider.
+  it("gives the decision model of the config", () => {
+    const props = synthProps({
+      ...base,
+      hostedZoneId: "Z0FAKEZONE",
+      hostedZoneName: "example.com",
+      decisionModel: {
+        provider: "openai",
+        model: "gpt-6-luna",
+        baseUrl: "https://models.example.com/v1",
+      },
+    })
+    expect(props.decisionModel).toEqual([
+      "openai",
+      "gpt-6-luna",
+      "https://models.example.com/v1",
+    ])
   })
 
   it("gives the VPC, its subnets with their CIDRs, the certificate and the CIDRs of a bring-your-own config, with no zone", () => {
@@ -156,6 +181,8 @@ describe("bin/app.ts of ctxpipe aws init", () => {
       ],
       allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"],
       size: "small",
+      decisionModel: ["gemini", null, null],
+      modelProvider: "bedrock",
     })
   })
 })

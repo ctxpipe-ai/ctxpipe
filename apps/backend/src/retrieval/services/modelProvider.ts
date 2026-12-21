@@ -8,9 +8,10 @@ import {
 import {
   dropEmptyEnvValues,
   modelNameShape,
+  tierModelNames,
   tierModelSpec,
 } from "./modelTierSpecs.js"
-import { DEFAULT_OPENROUTER_BASE } from "./openRouterProvider.js"
+import { modelProviderUrl } from "./openRouterProvider.js"
 import { modelParamsFromSpec, modelSpecBase } from "./parseModelSpec.js"
 import { azureModelProvider } from "./providers/azureModelProvider.js"
 import { bedrockModelProvider } from "./providers/bedrockModelProvider.js"
@@ -19,33 +20,29 @@ import { openrouterModelProvider } from "./providers/openrouterModelProvider.js"
 import type { ModelTier, ProviderCallOpts } from "./providers/providerTypes.js"
 
 /**
- * The OpenRouter base URL and key of the backend model settings, or null
- * when the settings do not point at OpenRouter. A model that is only on
- * OpenRouter (Jev, the vision model) gets null for a deployment with
- * `MODEL_PROVIDER` `bedrock` or `azure`: its content must not go to a
- * provider that the operator did not choose.
+ * The base URL and key of OpenAI-compatible model settings (`openrouter` or
+ * `openai-like`), or null when the settings have none. A deployment with
+ * `MODEL_PROVIDER` `bedrock` or `azure`, or with no `MODEL_PROVIDER`, gets
+ * null: its content must not go to a provider that the operator did not
+ * choose.
  */
 export function openRouterSettings(): { base: string; apiKey: string } | null {
   const settings = z
     .preprocess(
       dropEmptyEnvValues,
       z.object({
-        MODEL_PROVIDER: z.string().default("openai-like"),
-        MODEL_PROVIDER_API_KEY: z.string().optional(),
-        MODEL_PROVIDER_URL: z.string().url().default(DEFAULT_OPENROUTER_BASE),
+        MODEL_PROVIDER: z.enum(["openrouter", "openai-like"]),
+        MODEL_PROVIDER_API_KEY: z.string(),
+        MODEL_PROVIDER_URL: z.string().url().optional(),
       }),
     )
     .safeParse(process.env)
-  if (
-    !settings.success ||
-    !["openrouter", "openai-like"].includes(settings.data.MODEL_PROVIDER) ||
-    !settings.data.MODEL_PROVIDER_API_KEY
+  if (!settings.success) return null
+  const base = modelProviderUrl(
+    settings.data.MODEL_PROVIDER,
+    settings.data.MODEL_PROVIDER_URL,
   )
-    return null
-  return {
-    base: settings.data.MODEL_PROVIDER_URL,
-    apiKey: settings.data.MODEL_PROVIDER_API_KEY,
-  }
+  return base ? { base, apiKey: settings.data.MODEL_PROVIDER_API_KEY } : null
 }
 
 const modelProviderSchema = z.enum([
@@ -59,21 +56,31 @@ const modelEnvSchema = z.preprocess(
   dropEmptyEnvValues,
   z
     .object({
-      MODEL_PROVIDER: modelProviderSchema.default("openai-like"),
+      // No default: the operator chooses the provider (CTX-2079).
+      MODEL_PROVIDER: modelProviderSchema,
       MODEL_PROVIDER_API_KEY: z.string().optional(),
       MODEL_PROVIDER_URL: z.string().url().optional(),
       MODEL_BEDROCK_AWS_REGION: z.string().optional(),
       ...modelNameShape,
     })
     .superRefine((data, ctx) => {
-      if (data.MODEL_PROVIDER === "azure") {
-        if (!data.MODEL_PROVIDER_URL?.trim()) {
-          ctx.addIssue({
-            code: "custom",
-            message: `MODEL_PROVIDER_URL is required when MODEL_PROVIDER is ${data.MODEL_PROVIDER}`,
-            path: ["MODEL_PROVIDER_URL"],
-          })
-        }
+      if (
+        data.MODEL_PROVIDER !== "bedrock" &&
+        !modelProviderUrl(data.MODEL_PROVIDER, data.MODEL_PROVIDER_URL)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message: `MODEL_PROVIDER_URL is required when MODEL_PROVIDER is ${data.MODEL_PROVIDER}`,
+          path: ["MODEL_PROVIDER_URL"],
+        })
+      }
+
+      if (!tierModelNames(data)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `MODEL_FAST_NAME is required: MODEL_PROVIDER ${data.MODEL_PROVIDER} has no default model`,
+          path: ["MODEL_FAST_NAME"],
+        })
       }
 
       if (
@@ -127,10 +134,12 @@ function uniqueModelChain(ids: string[]): string[] {
 /** Resolve the shared deployment settings for host and legacy calls. */
 export function modelCallSettings(tier: ModelTier, options?: GetModelOptions) {
   const env = modelEnvSchema.parse(process.env)
-  const fast = env.MODEL_FAST_NAME
-  const medium = env.MODEL_MEDIUM_NAME
-  const high = env.MODEL_HIGH_NAME
-  const primarySpec = options?.model ?? tierModelSpec(tier, env)
+  // The schema refuses settings with no tier models.
+  const names = tierModelNames(env)!
+  const fast = names.MODEL_FAST_NAME
+  const medium = names.MODEL_MEDIUM_NAME
+  const high = names.MODEL_HIGH_NAME
+  const primarySpec = options?.model ?? tierModelSpec(tier, names)
   const rawModels = options?.model
     ? [options.model]
     : tier === "fast"

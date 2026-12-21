@@ -2,7 +2,7 @@
 // ctxpipe.aws.json and makes one CtxPipe. It makes no CDK lookup, so
 // `cdk synth` needs no AWS call.
 
-import { appConfigFile } from "./app-config.js"
+import { appConfigFile, decisionKeyEnv } from "./app-config.js"
 
 export const appTs = `#!/usr/bin/env node
 // Made by \`ctxpipe aws init\`. Edit ${appConfigFile}, not this file.
@@ -79,11 +79,11 @@ new CtxPipe(stack, "CtxPipe", {
   }),
   // The default Bedrock models are models that a new AWS account can call.
   modelProvider: { kind: "bedrock" },
-  // The decision model of the knowledge plane (Jev on OpenRouter). The key is
+  // The decision model of the knowledge plane, as chosen at init. The key is
   // in Secrets Manager; \`ctxpipe aws deploy\` makes the secret from
-  // OPENROUTER_API_KEY when it is not there.
+  // ${decisionKeyEnv} when it is not there.
   decisionModel: {
-    provider: "openrouter",
+    ...config.decisionModel,
     // The same name as decisionKeySecretName() of the ctxpipe CLI.
     apiKey: cdk.SecretValue.secretsManager(
       \`ctxpipe/\${config.stackName}/decision-model-api-key\`,

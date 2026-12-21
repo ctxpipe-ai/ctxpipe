@@ -2,10 +2,11 @@
  * The rule for model settings that can serve the knowledge plane. The plane
  * calls three models: the embedding model and the vision model, on the
  * install's model provider (OpenRouter, an OpenAI-compatible API, or
- * Bedrock; Azure has none), and the decision model. The decision model is
- * Jev on OpenRouter by default; the `DECISION_MODEL_*` settings can select
- * another one (ADR-068, amendment of CTX-1721). With settings that fail
- * this rule, no Workspace becomes ready on the plane.
+ * Bedrock; Azure has none), and the decision model. The `DECISION_MODEL_*`
+ * settings select the decision model. When the model settings choose
+ * OpenRouter, the decision model can be Jev with these settings (ADR-068,
+ * amendment of CTX-1721). With settings that fail this rule, no Workspace
+ * becomes ready on the plane.
  *
  * This is the one copy of the rule. The worker applies it at start and
  * before each projection (`apps/backend/src/knowledge-plane/model-settings.ts`);
@@ -17,7 +18,7 @@
  * backend process gets them; an empty value is unset, as in `parseEnv`.
  */
 
-/** The `MODEL_PROVIDER_URL` default of the backend. */
+/** The `MODEL_PROVIDER_URL` default of `MODEL_PROVIDER` `openrouter`. */
 export const OPENROUTER_DEFAULT_URL = "https://openrouter.ai/api/v1"
 
 /** The OpenRouter provider that serves the Jev model. */
@@ -37,6 +38,48 @@ export function isOpenRouterUrl(url: string): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * True when the model settings choose OpenRouter: `MODEL_PROVIDER`
+ * `openrouter` (with any URL, for a gateway in front of OpenRouter), or
+ * `openai-like` with a `MODEL_PROVIDER_URL` on OpenRouter. Only then do the OpenRouter defaults apply (the tier models and Jev). The
+ * operator must choose OpenRouter: no other setting points at it by default
+ * (CTX-2079).
+ */
+export function choosesOpenRouter(
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  const kind = env.MODEL_PROVIDER?.trim()
+  if (kind === "openrouter") return true
+  const url = env.MODEL_PROVIDER_URL?.trim()
+  return kind === "openai-like" && !!url && isOpenRouterUrl(url)
+}
+
+/**
+ * The fast tier model on Bedrock when `MODEL_FAST_NAME` is not set: a model
+ * that a new AWS account can call.
+ */
+export const BEDROCK_DEFAULT_FAST_MODEL = "openai.gpt-oss-120b-1:0"
+
+/**
+ * The model settings that `env` must set, because the chosen provider has
+ * no default for them, in the order of the docs. Each provider needs
+ * `MODEL_PROVIDER`. OpenRouter and Bedrock have default tier models. Another
+ * provider (an OpenAI-compatible API, Azure) needs `MODEL_PROVIDER_URL` and
+ * `MODEL_FAST_NAME`. The env contract test
+ * applies it to Compose, and the construct applies it at synth.
+ */
+export function missingModelSettings(
+  env: Readonly<Record<string, string | undefined>>,
+): string[] {
+  const kind = env.MODEL_PROVIDER?.trim()
+  if (!kind) return ["MODEL_PROVIDER"]
+  if (kind === "bedrock" || choosesOpenRouter(env)) return []
+  const missing: string[] = []
+  if (!env.MODEL_PROVIDER_URL?.trim()) missing.push("MODEL_PROVIDER_URL")
+  if (!env.MODEL_FAST_NAME?.trim()) missing.push("MODEL_FAST_NAME")
+  return missing
 }
 
 /**
@@ -96,31 +139,36 @@ export function bedrockVisionModel(region: string): string {
 /**
  * The first reason why these settings cannot serve the knowledge plane, or
  * undefined when they can:
+ * - `no-provider`: no `MODEL_PROVIDER`.
  * - `unsupported-provider`: a `MODEL_PROVIDER` with no plane models
  *   (`azure`).
- * - `bad-url`: a `MODEL_PROVIDER_URL` that is not an HTTP(S) URL.
+ * - `bad-url`: `openai-like` with no `MODEL_PROVIDER_URL`, or a
+ *   `MODEL_PROVIDER_URL` that is not an HTTP(S) URL.
  * - `no-api-key`: `openrouter` or `openai-like` with no
  *   `MODEL_PROVIDER_API_KEY`.
  * - `no-region`: `bedrock` with no AWS region (`MODEL_BEDROCK_AWS_REGION`,
  *   `AWS_REGION` or `AWS_DEFAULT_REGION`).
- * - `no-decision-key`: no `DECISION_MODEL_API_KEY`, and the decision model
- *   is not Jev through OpenRouter model settings: another
- *   `DECISION_MODEL_PROVIDER`, or a model provider that is not OpenRouter.
+ * - `no-decision-model`: the decision settings reach no decision model.
+ *   With model settings that choose OpenRouter, the default is Jev with
+ *   these settings. Each other install must set `DECISION_MODEL_PROVIDER`
+ *   and `DECISION_MODEL_API_KEY`, and another `DECISION_MODEL_PROVIDER`
+ *   needs its own `DECISION_MODEL_API_KEY`.
  * - `allowlist-without-jev`: the decision model is Jev on OpenRouter, and
  *   `MODEL_PROVIDER_ALLOWLIST` does not allow the provider of Jev.
  */
 export function knowledgePlaneSettingsProblem(
   env: Readonly<Record<string, string | undefined>>,
 ):
+  | "no-provider"
   | "unsupported-provider"
   | "bad-url"
   | "no-api-key"
   | "no-region"
-  | "no-decision-key"
+  | "no-decision-model"
   | "allowlist-without-jev"
   | undefined {
-  const kind = env.MODEL_PROVIDER?.trim() || "openai-like"
-  let openRouter = false
+  const kind = env.MODEL_PROVIDER?.trim()
+  if (!kind) return "no-provider"
   if (kind === "bedrock") {
     if (
       !(
@@ -131,7 +179,9 @@ export function knowledgePlaneSettingsProblem(
     )
       return "no-region"
   } else if (kind === "openrouter" || kind === "openai-like") {
-    const url = env.MODEL_PROVIDER_URL?.trim() || OPENROUTER_DEFAULT_URL
+    const url =
+      env.MODEL_PROVIDER_URL?.trim() ||
+      (kind === "openrouter" ? OPENROUTER_DEFAULT_URL : "")
     let protocol: string
     try {
       protocol = new URL(url).protocol
@@ -140,16 +190,16 @@ export function knowledgePlaneSettingsProblem(
     }
     if (protocol !== "https:" && protocol !== "http:") return "bad-url"
     if (!env.MODEL_PROVIDER_API_KEY?.trim()) return "no-api-key"
-    // The kind `openrouter` takes any URL, for a gateway in front of
-    // OpenRouter.
-    openRouter = kind === "openrouter" || isOpenRouterUrl(url)
   } else return "unsupported-provider"
-  const decisionProvider = env.DECISION_MODEL_PROVIDER?.trim() || "openrouter"
+  const openRouter = choosesOpenRouter(env)
+  const decisionProvider =
+    env.DECISION_MODEL_PROVIDER?.trim() || (openRouter ? "openrouter" : "")
   if (
-    !env.DECISION_MODEL_API_KEY?.trim() &&
-    (decisionProvider !== "openrouter" || !openRouter)
+    !decisionProvider ||
+    (!env.DECISION_MODEL_API_KEY?.trim() &&
+      (decisionProvider !== "openrouter" || !openRouter))
   )
-    return "no-decision-key"
+    return "no-decision-model"
   if (decisionProvider !== "openrouter") return undefined
   const decisionModel = env.DECISION_MODEL_NAME?.trim()
   const allowlist = env.MODEL_PROVIDER_ALLOWLIST?.trim()

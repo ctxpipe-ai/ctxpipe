@@ -64,7 +64,7 @@ beforeEach(() => {
     "AWS_PROFILE",
     "AWS_REGION",
     "AWS_DEFAULT_REGION",
-    "OPENROUTER_API_KEY",
+    "DECISION_MODEL_API_KEY",
   ])
     vi.stubEnv(name, undefined)
 })
@@ -919,6 +919,7 @@ describe("ctxpipe aws doctor", () => {
         size: "small",
         hostedZoneId: ZONE_ID,
         hostedZoneName: ZONE_NAME,
+        decisionModel: { provider: "openrouter" },
       }),
     )
     // The fake API serves only REGION: a Bedrock call to eu-west-1 fails.
@@ -951,7 +952,7 @@ describe("ctxpipe aws doctor", () => {
   })
 
   describe("decision.key", () => {
-    it("needs a person when neither the secret nor OPENROUTER_API_KEY is there", async () => {
+    it("needs a person when neither the secret nor DECISION_MODEL_API_KEY is there", async () => {
       world.secret = undefined
       const result = await check("decision.key")
       expect(result.status).toBe("needs_person")
@@ -973,7 +974,7 @@ describe("ctxpipe aws doctor", () => {
 
     it("warns, by deploy, when only the variable is set and OpenRouter accepts it", async () => {
       world.secret = undefined
-      vi.stubEnv("OPENROUTER_API_KEY", GOOD_KEY)
+      vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
       const result = await check("decision.key")
       expect(result.status).toBe("warn")
       expect(result.fix?.byDeploy).toBe(true)
@@ -998,6 +999,16 @@ describe("ctxpipe aws doctor", () => {
     it("needs a person when the key has no credit left", async () => {
       world.openRouterKeys[GOOD_KEY] = 0
       expect((await check("decision.key")).status).toBe("needs_person")
+    })
+
+    // CTX-2079: a key of another provider never goes to OpenRouter.
+    it("passes a key of another provider with no call to OpenRouter", async () => {
+      writeApp(appDir, { decisionModel: { provider: "gemini" } })
+      world.secret = { value: GOOD_KEY, readable: true }
+      const result = await check("decision.key", { dir: appDir })
+      expect(result.status).toBe("pass")
+      expect(result.detail).toContain("Not tested")
+      expect(world.calls).not.toContain("openrouter:key")
     })
   })
 })

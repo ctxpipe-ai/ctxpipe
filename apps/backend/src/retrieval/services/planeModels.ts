@@ -53,7 +53,7 @@ export type PlaneModelRoute =
 
 /** The route of the backend model settings, or null when they have none. */
 export function planeModelRoute(): PlaneModelRoute | null {
-  const kind = process.env.MODEL_PROVIDER?.trim() || "openai-like"
+  const kind = process.env.MODEL_PROVIDER?.trim()
   if (kind === "bedrock") {
     try {
       return { kind, region: resolveBedrockRegion(process.env) }

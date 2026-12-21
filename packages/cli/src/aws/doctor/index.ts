@@ -1,6 +1,7 @@
 // `ctxpipe aws doctor`: each known blocker before a deploy, with its fix
 // (ADR-076 decision 2.2). It makes read calls only, and one small call to
-// each Bedrock model and to OpenRouter; it changes nothing in the account.
+// each Bedrock model and, when the decision provider is OpenRouter, to
+// OpenRouter; it changes nothing in the account.
 
 import type { CheckResult, CommandOutput, Progress } from "../result.js"
 import { checkCredentials, checkNode, checkRegion } from "./checks/account.js"

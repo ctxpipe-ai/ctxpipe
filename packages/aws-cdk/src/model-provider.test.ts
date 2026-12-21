@@ -5,6 +5,10 @@ import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
 import {
+  knowledgePlaneSettingsProblem,
+  missingModelSettings,
+} from "./internal/knowledge-plane-settings"
+import {
   buildModelContainerConfig,
   resolveModelProvider,
   validateModelProvider,
@@ -392,6 +396,97 @@ describe("the knowledge plane check at synth", () => {
           decisionModel: TEST_DECISION_MODEL,
         }),
       ).not.toThrow()
+    },
+  )
+})
+
+// CTX-2079: ctxpipe uses OpenRouter for its hosted service, and it does not
+// push OpenRouter to self-hosters.
+describe("no self-host default points at OpenRouter", () => {
+  it("names the model settings of an env with none", () => {
+    expect(missingModelSettings({})).toEqual(["MODEL_PROVIDER"])
+    expect(knowledgePlaneSettingsProblem({})).toBe("no-provider")
+    expect(
+      missingModelSettings({
+        MODEL_PROVIDER: "openai-like",
+        MODEL_PROVIDER_API_KEY: "key",
+      }),
+    ).toEqual(["MODEL_PROVIDER_URL", "MODEL_FAST_NAME"])
+    expect(
+      knowledgePlaneSettingsProblem({
+        MODEL_PROVIDER: "openai-like",
+        MODEL_PROVIDER_API_KEY: "key",
+      }),
+    ).toBe("bad-url")
+  })
+
+  it("keeps the defaults of a provider that the settings choose", () => {
+    expect(missingModelSettings({ MODEL_PROVIDER: "openrouter" })).toEqual([])
+    expect(missingModelSettings({ MODEL_PROVIDER: "bedrock" })).toEqual([])
+    expect(
+      knowledgePlaneSettingsProblem({
+        MODEL_PROVIDER: "openrouter",
+        MODEL_PROVIDER_API_KEY: "key",
+      }),
+    ).toBeUndefined()
+  })
+
+  it("selects Jev for a decision key only on OpenRouter settings", () => {
+    expect(
+      knowledgePlaneSettingsProblem({
+        MODEL_PROVIDER: "openai-like",
+        MODEL_PROVIDER_URL: "https://api.openai.com/v1",
+        MODEL_PROVIDER_API_KEY: "key",
+        DECISION_MODEL_API_KEY: "decision-key",
+      }),
+    ).toBe("no-decision-model")
+  })
+
+  it("fails synth with no modelProvider, and names it", () => {
+    const app = new cdk.App()
+    const stack = new cdk.Stack(app, "Stack", {
+      env: { account: "123456789012", region: "us-east-1" },
+    })
+    expect(
+      () =>
+        new CtxPipe(stack, "CtxPipe", {
+          customDomain: testDomain(stack),
+        } as unknown as CtxPipeProps),
+    ).toThrow(/modelProvider/)
+  })
+
+  it.each<[string, Pick<CtxPipeProps, "modelProvider" | "decisionModel">]>([
+    [
+      "openai-like on another API",
+      {
+        modelProvider: openAiLike({ models: { fast: "gpt-6-luna" } }),
+        decisionModel: TEST_DECISION_MODEL,
+      },
+    ],
+    [
+      "bedrock with no models",
+      {
+        modelProvider: { kind: "bedrock" },
+        decisionModel: TEST_DECISION_MODEL,
+      },
+    ],
+  ])(
+    "gives %s no setting that names OpenRouter",
+    { timeout: 30_000 },
+    (_, props) => {
+      const app = new cdk.App()
+      const stack = new cdk.Stack(app, "Stack", {
+        env: { account: "123456789012", region: "us-east-1" },
+      })
+      new CtxPipe(stack, "CtxPipe", {
+        customDomain: testDomain(stack),
+        ...props,
+      })
+      const environment = backendEnvironment(Template.fromStack(stack))
+      expect(JSON.stringify(environment)).not.toMatch(/openrouter/i)
+      expect(environment.DECISION_MODEL_PROVIDER).toBe(
+        TEST_DECISION_MODEL.provider,
+      )
     },
   )
 })

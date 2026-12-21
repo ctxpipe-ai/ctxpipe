@@ -7,7 +7,11 @@ import {
   type ModelParams,
   restrictModelParamsForProvider,
 } from "../../retrieval/services/modelParams.js"
-import { tierModelSpecFromEnv } from "../../retrieval/services/modelTierSpecs.js"
+import {
+  tierModelNames,
+  tierModelSpec,
+} from "../../retrieval/services/modelTierSpecs.js"
+import { modelProviderUrl } from "../../retrieval/services/openRouterProvider.js"
 import {
   modelParamsFromSpec,
   modelSpecBase,
@@ -18,8 +22,6 @@ import type {
   ModelTier,
 } from "../../retrieval/services/providers/providerTypes.js"
 import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
-
-const DEFAULT_OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
 /**
  * Where the model proxy sends a call. On Bedrock, the proxy signs each call
@@ -44,11 +46,15 @@ type WorkspaceChatOpenCodeContract =
       reason:
         | "missing_provider_key"
         | "missing_provider_region"
+        | "missing_provider_url"
+        | "missing_model_name"
         | "unsupported_provider"
       error: string
     }
 
-function resolveProvider(raw: string | undefined): ModelProviderKind {
+function resolveProvider(
+  raw: string | undefined,
+): ModelProviderKind | undefined {
   const value = raw?.trim()
   if (
     value === "openai-like" ||
@@ -58,7 +64,7 @@ function resolveProvider(raw: string | undefined): ModelProviderKind {
   ) {
     return value
   }
-  return "openai-like"
+  return undefined
 }
 
 function workspaceChatOpenCodeModel(modelBase: string): string {
@@ -446,12 +452,14 @@ export function workspaceChatOpenCodeContract(
   tier: ModelTier = "fast",
 ): WorkspaceChatOpenCodeContract {
   const provider = resolveProvider(env.MODEL_PROVIDER)
-  if (provider === "azure") {
+  if (!provider || provider === "azure") {
     return {
       ok: false,
       status: 503,
       reason: "unsupported_provider",
-      error: `Workspace chat does not support MODEL_PROVIDER=${provider}.`,
+      error: provider
+        ? `Workspace chat does not support MODEL_PROVIDER=${provider}.`
+        : "Workspace chat needs MODEL_PROVIDER: openrouter, openai-like or bedrock.",
     }
   }
 
@@ -483,14 +491,26 @@ export function workspaceChatOpenCodeContract(
         "Workspace chat needs MODEL_PROVIDER_API_KEY for the configured model provider.",
     }
   } else {
-    upstream = {
-      provider,
-      upstreamBaseUrl:
-        env.MODEL_PROVIDER_URL?.trim() || DEFAULT_OPENROUTER_BASE,
-    }
+    const upstreamBaseUrl = modelProviderUrl(provider, env.MODEL_PROVIDER_URL)
+    if (!upstreamBaseUrl)
+      return {
+        ok: false,
+        status: 503,
+        reason: "missing_provider_url",
+        error: `Workspace chat needs MODEL_PROVIDER_URL for MODEL_PROVIDER=${provider}.`,
+      }
+    upstream = { provider, upstreamBaseUrl }
   }
 
-  const modelSpec = tierModelSpecFromEnv(tier, env)
+  const names = tierModelNames(env)
+  if (!names)
+    return {
+      ok: false,
+      status: 503,
+      reason: "missing_model_name",
+      error: `Workspace chat needs MODEL_FAST_NAME: MODEL_PROVIDER=${provider} has no default model.`,
+    }
+  const modelSpec = tierModelSpec(tier, names)
   const modelBase = modelSpecBase(modelSpec)
   const parsedParams = modelParamsFromSpec(modelSpec)
   const modelParams = restrictModelParamsForProvider(

@@ -477,10 +477,24 @@ describe("decideNoul", () => {
       })
     })
 
-    it("sends Jev on OpenRouter with the ZDR block when only a decision key is set", async () => {
+    it("throws a config JevError for a Bedrock install with only a decision key", async () => {
+      // No decision provider is the default on Bedrock (CTX-2079).
       vi.stubEnv("MODEL_PROVIDER", "bedrock")
       vi.stubEnv("MODEL_PROVIDER_URL", "")
       vi.stubEnv("MODEL_PROVIDER_API_KEY", "")
+      vi.stubEnv("DECISION_MODEL_API_KEY", "openrouter-key")
+
+      await expect(ask()).rejects.toMatchObject({
+        name: "JevError",
+        kind: "config",
+      })
+    })
+
+    it("sends Jev on OpenRouter with the ZDR block when the decision settings choose OpenRouter", async () => {
+      vi.stubEnv("MODEL_PROVIDER", "bedrock")
+      vi.stubEnv("MODEL_PROVIDER_URL", "")
+      vi.stubEnv("MODEL_PROVIDER_API_KEY", "")
+      vi.stubEnv("DECISION_MODEL_PROVIDER", "openrouter")
       vi.stubEnv("DECISION_MODEL_API_KEY", "openrouter-key")
       vi.stubEnv("MODEL_PROVIDER_ALLOWLIST", "typesafe")
       let body: unknown

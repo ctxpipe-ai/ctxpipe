@@ -5,12 +5,12 @@ import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import type { Construct } from "constructs"
 
 import {
+  BEDROCK_DEFAULT_FAST_MODEL,
   bedrockPlaneEmbeddingModel,
   bedrockProfileGeography,
   isOpenRouterUrl,
   JEV_PROVIDER,
   knowledgePlaneSettingsProblem,
-  OPENROUTER_DEFAULT_URL,
   OPENROUTER_PROVIDER_SLUG,
 } from "./internal/knowledge-plane-settings"
 import type {
@@ -136,6 +136,11 @@ function addDeployTimeEmbeddingModel(scope: Construct, region: string): string {
 }
 
 export function validateModelProvider(props: CtxPipeModelProviderProps): void {
+  // An app in JavaScript can omit it: no provider is the default.
+  if (!props)
+    throw new Error(
+      "CtxPipe requires modelProvider: an openai-like provider (baseUrl, apiKey, models.fast) or bedrock",
+    )
   if (isBedrockProvider(props)) {
     const embedding = props.models?.embedding?.trim()
     if (
@@ -202,7 +207,7 @@ export function resolveModelProvider(
       ...props.models,
       // A model that a new AWS account can call. The construct sets no
       // vision model: the backend picks it (`bedrockVisionModel`).
-      fast: props.models?.fast?.trim() || "openai.gpt-oss-120b-1:0",
+      fast: props.models?.fast?.trim() || BEDROCK_DEFAULT_FAST_MODEL,
     })
 
     return {
@@ -323,12 +328,13 @@ export function checkKnowledgePlaneSettings(
     NonNullable<ReturnType<typeof knowledgePlaneSettingsProblem>>,
     string
   > = {
+    "no-provider": "set modelProvider",
     "unsupported-provider": "use an openai-like or a bedrock modelProvider",
     "bad-url": "set modelProvider.baseUrl to a URL",
     "no-api-key": "set modelProvider.apiKey",
     "no-region": "set modelProvider.region",
-    "no-decision-key": `set decisionModel. Only an openai-like modelProvider with the base URL ${OPENROUTER_DEFAULT_URL} serves the default decision model (Jev); Bedrock and another base URL have none`,
-    "allowlist-without-jev": `add "${JEV_PROVIDER}" (the OpenRouter provider of Jev, the default decision model) to modelProvider.providerAllowlist, or set a decisionModel that is not Jev (another provider or model)`,
+    "no-decision-model": `set decisionModel. Only a modelProvider with a baseUrl on openrouter.ai can omit it (then the decision model is Jev on OpenRouter); Bedrock and another base URL have no decision model`,
+    "allowlist-without-jev": `add "${JEV_PROVIDER}" (the OpenRouter provider of Jev) to modelProvider.providerAllowlist, or set a decisionModel that is not Jev (another provider or model)`,
   }
   const env: Record<string, string> = {}
   for (const [name, value] of Object.entries(config.environment))

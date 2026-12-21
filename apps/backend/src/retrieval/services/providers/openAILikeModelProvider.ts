@@ -1,5 +1,4 @@
 import type { ModelParams } from "../modelParams.js"
-import { DEFAULT_OPENROUTER_BASE } from "../openRouterProvider.js"
 import type { HostTextAdapter } from "./hostTextAdapter.js"
 import { openAiHostAdapter } from "./openAiHostAdapter.js"
 import type {
@@ -64,7 +63,12 @@ function bearerFetch(apiKey: string): OpenAiCompatibleFetch {
 export function openAILikeModelProvider(
   opts: ProviderCallOpts,
 ): HostTextAdapter {
-  const baseURL = opts.env.MODEL_PROVIDER_URL?.trim() || DEFAULT_OPENROUTER_BASE
+  // No default URL: the model settings check refuses `openai-like` with none.
+  const baseURL = opts.env.MODEL_PROVIDER_URL?.trim()
+  if (!baseURL)
+    throw new Error(
+      "MODEL_PROVIDER_URL is required when MODEL_PROVIDER is openai-like",
+    )
   const modelKwargs = lowerOpenAiChatCompletionsParams(opts.modelParams)
   const fetchFn = bearerFetch(opts.apiKey)
 

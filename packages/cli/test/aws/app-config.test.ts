@@ -19,6 +19,11 @@ const config = {
   size: "small",
   hostedZoneId: "Z0123456789ABCDEF",
   hostedZoneName: "example.com",
+  decisionModel: {
+    provider: "openai",
+    model: "gpt-6-luna",
+    baseUrl: "https://models.example.com/v1",
+  },
 }
 
 function appDir(content: string): string {

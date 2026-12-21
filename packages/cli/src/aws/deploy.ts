@@ -21,6 +21,7 @@ import {
 import { CreateEmailIdentityCommand, SESv2Client } from "@aws-sdk/client-sesv2"
 
 import {
+  decisionKeyEnv,
   decisionKeySecretName,
   readAppConfig,
   writeAppConfig,
@@ -209,18 +210,19 @@ const failed = (id: string, error: unknown, hide?: string): CheckResult => {
   }
 }
 
-/** The secret of the decision-model key, from OPENROUTER_API_KEY. It never prints the key. */
+/** The secret of the decision-model key, from DECISION_MODEL_API_KEY. It never prints the key. */
 async function makeDecisionKeySecret(
   context: DoctorContext,
 ): Promise<CheckResult> {
   const id = "deploy.decisionKey"
   const name = decisionKeySecretName(context.settings.stackName)
-  const key = process.env.OPENROUTER_API_KEY?.trim() ?? ""
+  const key = process.env[decisionKeyEnv]?.trim() ?? ""
+  const provider = context.settings.app?.config.decisionModel.provider
   try {
     await new SecretsManagerClient(context.aws()).send(
       new CreateSecretCommand({
         Name: name,
-        Description: "The OpenRouter key of the ctxpipe decision model.",
+        Description: `The API key of the ctxpipe decision model${provider ? ` (${provider})` : ""}.`,
         SecretString: key,
         Tags: [{ ...stackTag, Value: context.settings.stackName }],
       }),
@@ -237,7 +239,7 @@ async function makeDecisionKeySecret(
   return {
     id,
     status: "pass",
-    detail: `Made the secret ${name} from OPENROUTER_API_KEY.`,
+    detail: `Made the secret ${name} from ${decisionKeyEnv}.`,
   }
 }
 

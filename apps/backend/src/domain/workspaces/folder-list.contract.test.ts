@@ -54,6 +54,7 @@ function configureModel() {
   vi.stubEnv("MODEL_PROVIDER", "openai-like")
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
   vi.stubEnv("MODEL_PROVIDER_URL", "https://folder-list.test/v1")
+  vi.stubEnv("MODEL_FAST_NAME", "fast-model")
 }
 
 const agentsMd = [

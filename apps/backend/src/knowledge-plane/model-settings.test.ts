@@ -23,7 +23,6 @@ afterEach(() => {
 
 it.each([
   ["openrouter", { MODEL_PROVIDER: "openrouter", MODEL_PROVIDER_URL: "" }],
-  ["openai-like, default URL", { MODEL_PROVIDER: "", MODEL_PROVIDER_URL: "" }],
   [
     "openai-like, OpenRouter URL",
     {
@@ -85,6 +84,19 @@ it.each([
   ["bedrock", { MODEL_PROVIDER: "bedrock", MODEL_PROVIDER_API_KEY: "" }],
   ["azure", { MODEL_PROVIDER: "azure", MODEL_PROVIDER_API_KEY: "test-key" }],
   ["no key", { MODEL_PROVIDER: "openrouter", MODEL_PROVIDER_API_KEY: "" }],
+  // No provider and no URL is the default (CTX-2079).
+  [
+    "no MODEL_PROVIDER",
+    { MODEL_PROVIDER: "", MODEL_PROVIDER_API_KEY: "test-key" },
+  ],
+  [
+    "openai-like, no URL",
+    {
+      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER_URL: "",
+      MODEL_PROVIDER_API_KEY: "test-key",
+    },
+  ],
   [
     "openai-like, another API",
     {

@@ -6,7 +6,7 @@ import { createRequire } from "node:module"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import type { AppSize, AwsAppConfig } from "../app-config.js"
+import type { AppDecisionModel, AppSize, AwsAppConfig } from "../app-config.js"
 import { errorMessage } from "./context.js"
 import type { AppFolder } from "./settings.js"
 
@@ -55,7 +55,7 @@ interface AppProps {
   }
   loadBalancer?: { allowedCidrs: string[] }
   modelProvider: { kind: "bedrock" }
-  decisionModel: { provider: "openrouter" }
+  decisionModel: AppDecisionModel
 }
 
 function propsOf(config: AwsAppConfig): AppProps {
@@ -88,7 +88,7 @@ function propsOf(config: AwsAppConfig): AppProps {
       ? { loadBalancer: { allowedCidrs: config.allowedCidrs } }
       : {}),
     modelProvider: { kind: "bedrock" },
-    decisionModel: { provider: "openrouter" },
+    decisionModel: config.decisionModel,
   }
 }
 

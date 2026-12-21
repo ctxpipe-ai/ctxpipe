@@ -236,7 +236,7 @@ beforeEach(() => {
     "AWS_PROFILE",
     "AWS_REGION",
     "AWS_DEFAULT_REGION",
-    "OPENROUTER_API_KEY",
+    "DECISION_MODEL_API_KEY",
     "FAKE_CDK_FAIL",
     "FAKE_CDK_OUTPUTS",
   ])
@@ -331,7 +331,7 @@ describe("ctxpipe aws deploy", () => {
 
   it("does each byDeploy fix in order, then deploys; it never prints the key", async () => {
     world.secret = undefined
-    vi.stubEnv("OPENROUTER_API_KEY", GOOD_KEY)
+    vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
     world.ses.production = false
     world.bootstrapVersion = undefined
 
@@ -380,7 +380,7 @@ describe("ctxpipe aws deploy", () => {
 
   it("stops when a fix fails, and does not print the key in the error", async () => {
     world.secret = undefined
-    vi.stubEnv("OPENROUTER_API_KEY", GOOD_KEY)
+    vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
     server.use(
       http.post(
         `https://secretsmanager.${REGION}.amazonaws.com/`,

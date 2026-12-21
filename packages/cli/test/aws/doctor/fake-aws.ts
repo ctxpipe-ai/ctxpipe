@@ -717,6 +717,7 @@ export function writeApp(dir: string, config: Record<string, unknown> = {}) {
       size: "small",
       hostedZoneId: ZONE_ID,
       hostedZoneName: ZONE_NAME,
+      decisionModel: { provider: "openrouter" },
       ...config,
     }),
   )
