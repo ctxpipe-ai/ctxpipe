@@ -712,7 +712,8 @@ function buildCodexHooksOperation({
 }): Operation {
   // In the repository, init changes no Codex config through a link: the link
   // can lead to the config of another checkout.
-  const repo = !relative(context.cwd, path).startsWith("..")
+  const rel = relative(context.cwd, path)
+  const repo = rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
   // On Windows, Node cannot hold the folder of the file (fs-operations), so
   // a junction swapped in after this check could move the write: init names
   // the hooks to add instead.

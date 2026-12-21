@@ -72,6 +72,11 @@ export type WriteTextOperation = {
   /** A new file is a program that the host runs (a Cline hook). */
   executable?: boolean
   /**
+   * Only a new file: the write creates the file and fails on any entry of
+   * that name, also a link. A file that appears first stays.
+   */
+  createOnly?: boolean
+  /**
    * The repository root. The step follows no symlink below it: at apply time,
    * a write with a link on its path fails, a write replaces the file itself,
    * and a removal with a link on its path does nothing.
@@ -235,8 +240,12 @@ function seedText(
     description: `seed ${relativePath(path, cwd)} (${olderSeeds.length > 0 ? "if absent or an unchanged older seed" : "only if absent"})`,
     // An older seed is replaced only in a plain file of the repository: a
     // link can lead to the file of another checkout. The step checks again
-    // as it writes.
-    ...(olderSeeds.length > 0 && existsSync(path) ? { noLinkIn: cwd } : {}),
+    // as it writes. With no file yet, the step only creates one.
+    ...(olderSeeds.length === 0
+      ? {}
+      : existsSync(path)
+        ? { noLinkIn: cwd }
+        : { createOnly: true }),
     content: (existing) =>
       existing == null || olderSeeds.includes(existing) ? content : existing,
   }

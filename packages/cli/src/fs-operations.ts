@@ -329,6 +329,18 @@ export function applyOperation(op: Operation): ApplyOperationResult {
       return { status: skipped ? "skipped" : "unchanged", path: op.path }
     }
     const executable = op.type === "write-text" && op.executable === true
+    if (op.type === "write-text" && op.createOnly) {
+      mkdirSync(dirname(op.path), { recursive: true })
+      try {
+        // An exclusive create follows no link and replaces no file.
+        writeFileSync(op.path, next, { encoding: "utf8", flag: "wx" })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST")
+          return { status: "unchanged", path: op.path }
+        throw error
+      }
+      return { status: "written", path: op.path }
+    }
     if (op.noLinkIn) writeInFolder(op.noLinkIn, op.path, next, executable)
     else writeFileAtomic(op.path, next, executable)
     return { status: "written", path: op.path }

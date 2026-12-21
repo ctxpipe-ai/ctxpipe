@@ -16,7 +16,10 @@ import { dirname, join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { applyOperation } from "../../src/fs-operations.js"
-import { createOperationContext } from "../../src/mcp/mcp-operations.js"
+import {
+  buildMemoryArtifactOperations,
+  createOperationContext,
+} from "../../src/mcp/mcp-operations.js"
 import { buildMemoryHookOperations } from "../../src/memory/hooks.js"
 import {
   MEMORY_README_SEED,
@@ -1364,5 +1367,26 @@ describe("the repository Codex hooks on Windows", () => {
       "memory capture observe --host codex --event UserPromptSubmit",
     )
     expect(readFileSync(config, "utf8")).toBe('model = "m"\n')
+  })
+})
+
+describe("the README seed when no README exists at the plan", () => {
+  it("only creates the file, and changes no file behind a link that appears later", () => {
+    const { cwd, home } = freshRepo("readme-race")
+    const ops = buildMemoryArtifactOperations({
+      context: createOperationContext({ cwd, homeDir: home }),
+    })
+    // The CLI cannot reach the moment between the plan and the apply. An
+    // agent in the checkout links the README to the README of another
+    // checkout.
+    const other = join(
+      mkdtempSync(join(tmpdir(), "ctxpipe-readme-other-")),
+      "README.md",
+    )
+    writeFileSync(other, MEMORY_README_SEED_0_5)
+    mkdirSync(join(cwd, ".ai", "memory"), { recursive: true })
+    symlinkSync(other, join(cwd, ".ai", "memory", "README.md"))
+    for (const op of ops) applyOperation(op)
+    expect(readFileSync(other, "utf8")).toBe(MEMORY_README_SEED_0_5)
   })
 })
