@@ -2,4 +2,4 @@
 "ctxpipe": patch
 ---
 
-improvement: Memory capture sends a person's own preference about how the agent works for them ("don't ask me …", "tell me when …", "escalate to me …") to the user instructions file of the agent host, not to `.ai/memory`. The summary tells the agent to add one short line to that file.
+improvement: **Memory:** Capture sends a personal preference ("don't ask me …", "tell me when …") to a private file, not to `.ai/memory`. No agent writes it to your user instructions, because a prompt can hold text from an issue or a record that no person wrote. The digest gives only the count and the path of the file, and you open the file yourself.
