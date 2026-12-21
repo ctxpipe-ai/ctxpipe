@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import { useRouter, useSearch } from "@tanstack/react-router"
+import { useEffect, useRef } from "react"
 
 import type { SideNavLocation } from "@/components/SideNav/sideNavLocation"
 import { SideNavRowSkeleton } from "@/components/SideNav/SideNavRowSkeleton"
@@ -84,10 +85,36 @@ export function WorkspaceConversationList(props: {
   const loading = useSkeletonHold(query.isPending)
   const items = query.data?.pages.flatMap((page) => page.items) ?? []
 
+  // After a delete, the next chat (or the previous one, for the last chat)
+  // takes focus once the deleted row is gone. Not earlier: until then, the
+  // closing delete dialog makes the rest of the page inert, and a focus call
+  // does nothing.
+  const listRef = useRef<HTMLUListElement>(null)
+  const focusAfterDelete = useRef<{ deleted: string; next: string }>(undefined)
+  const pages = query.data?.pages
+  useEffect(() => {
+    const pending = focusAfterDelete.current
+    if (
+      !pending ||
+      pages?.some((page) =>
+        page.items.some((item) => item.id === pending.deleted),
+      )
+    )
+      return
+    focusAfterDelete.current = undefined
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-conversation-id="${pending.next}"]`)
+      ?.focus()
+  }, [pages])
+
   // One layout for both states: short label sits in the icon gutter (stays put),
   // full name clips away when the rail collapses.
   return (
-    <ul className="mt-0.5 mb-0.5 space-y-0.5" aria-busy={loading || undefined}>
+    <ul
+      ref={listRef}
+      className="mt-0.5 mb-0.5 space-y-0.5"
+      aria-busy={loading || undefined}
+    >
       {loading ? (
         <>
           <li className="sr-only">Loading conversations</li>
@@ -135,6 +162,12 @@ export function WorkspaceConversationList(props: {
             paneSearch={paneSearch}
             prefetchConversation={prefetchConversation}
             onSelectNav={onSelectNav}
+            onDeleted={() => {
+              const index = items.findIndex((other) => other.id === item.id)
+              const next = items[index + 1] ?? items[index - 1]
+              if (next)
+                focusAfterDelete.current = { deleted: item.id, next: next.id }
+            }}
           />
         ))
       )}
