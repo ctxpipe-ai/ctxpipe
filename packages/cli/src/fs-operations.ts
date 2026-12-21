@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process"
-import { randomUUID } from "node:crypto"
 import {
   closeSync,
   constants,
@@ -12,7 +11,6 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -94,38 +92,47 @@ export function applyOperations(operations: Operation[]): ApplyResult {
 }
 
 /**
- * Write through a temp file and a rename. The memory repair can run in two
- * processes at once (a session hook and an MCP server). A reader then sees the
- * old or the new file, never a partial one that parses as an empty object.
- * Writes go to the target of a symlink, so the link stays. The temp file has a
- * random name and is created only when it does not exist, so a planted file or
- * link at that name is never written through.
+ * Write into the file itself, so its owner, mode and ACL stay. A write goes to
+ * the target of a symlink, so the link stays. A new file is made only when no
+ * file or link has the name. The memory repair can run in two processes at
+ * once (a session hook and an MCP server): see `writeOpenFile` for what a
+ * reader sees.
  */
-function writeFileAtomic(
+function writeFileInPlace(
   path: string,
   content: string,
   executable = false,
 ): void {
-  const target = existsSync(path) ? realpathSync(path) : path
-  mkdirSync(dirname(target), { recursive: true })
-  const temp = `${target}.${randomUUID()}.tmp`
-  writeFileSync(temp, content, {
-    encoding: "utf8",
-    flag: "wx",
-    // A rewrite keeps only the owner bits: a rename cannot carry the access
-    // ACL of the old file, so the new file stays private.
-    mode: existsSync(target)
-      ? statSync(target).mode & 0o700
-      : executable
-        ? 0o755
-        : 0o666,
-  })
+  mkdirSync(dirname(path), { recursive: true })
+  let fd: number
   try {
-    renameSync(temp, target)
+    fd = openSync(path, "wx", executable ? 0o755 : 0o666)
   } catch (error) {
-    rmSync(temp, { force: true })
-    throw error
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    fd = openSync(path, "r+")
   }
+  try {
+    writeOpenFile(fd, content)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * Write `content` into the open file with one write of the new text, filled
+ * with blanks up to the old length, and then cut the file to the new text. A
+ * reader in another process sees the old text, the new text, or the new text
+ * with blanks at the end, which parse the same. Never a part of a text.
+ */
+function writeOpenFile(fd: number, content: string): void {
+  const text = Buffer.from(content, "utf8")
+  const old = fstatSync(fd).size
+  const filled =
+    old > text.length
+      ? Buffer.concat([text, Buffer.alloc(old - text.length, " ")])
+      : text
+  writeSync(fd, filled, 0, filled.length, 0)
+  ftruncateSync(fd, text.length)
 }
 
 /** Whether `path` is a symlink. */
@@ -349,9 +356,7 @@ function writeInFolder(
             )
           }
         }
-        const text = Buffer.from(next, "utf8")
-        writeSync(fd, text, 0, text.length, 0)
-        ftruncateSync(fd, text.length)
+        writeOpenFile(fd, next)
         return true
       } finally {
         if (fd !== null) closeSync(fd)
@@ -472,7 +477,7 @@ export function applyOperation(op: Operation): ApplyOperationResult {
       }
       return { status: "written", path: op.path }
     }
-    writeFileAtomic(op.path, next, executable)
+    writeFileInPlace(op.path, next, executable)
     return { status: "written", path: op.path }
   }
   if (op.type === "mkdir") {

@@ -963,12 +963,13 @@ describe("memory init keeps one copy of the memory instructions", () => {
     expect(readFileSync(join(outside, "notes.md"), "utf8")).toBe("# Notes\n")
   })
 
-  it("keeps a rewritten settings file private, because a rename cannot carry its access ACL", () => {
-    const { cwd, home } = freshRepo("settings-private")
+  it("writes a settings file in place, so its owner, mode and ACL stay", () => {
+    const { cwd, home } = freshRepo("settings-in-place")
     const settings = join(home, ".claude", "settings.json")
     mkdirSync(dirname(settings), { recursive: true })
     writeFileSync(settings, '{\n  "model": "opus"\n}\n')
-    chmodSync(settings, 0o644)
+    chmodSync(settings, 0o640)
+    const before = statSync(settings)
 
     ctxpipe(cwd, home, [
       "memory",
@@ -980,8 +981,12 @@ describe("memory init keeps one copy of the memory instructions", () => {
       "--non-interactive",
     ])
 
-    expect(readFileSync(settings, "utf8")).toContain('"model": "opus"')
-    expect(statSync(settings).mode & 0o777).toBe(0o600)
+    const text = readFileSync(settings, "utf8")
+    expect(text).toContain('"model": "opus"')
+    expect(text).not.toBe('{\n  "model": "opus"\n}\n')
+    const after = statSync(settings)
+    expect(after.ino).toBe(before.ino)
+    expect(after.mode).toBe(before.mode)
   })
 
   it("writes the pointer to AGENTS.md for Cursor at user scope too, in place of its older rule", () => {
