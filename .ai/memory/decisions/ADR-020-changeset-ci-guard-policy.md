@@ -1,6 +1,6 @@
 # ADR-020: Changeset CI guard policy
 
-**Status:** Accepted | **Date:** 2026-05-20 | **Tags:** release, changesets, ci, aws-cdk, changelog
+**Status:** Accepted | **Date:** 2026-05-20 | **Tags:** release, changesets, ci, aws-cdk, changelog, release-notes
 
 ## Context
 
@@ -33,9 +33,18 @@ Changesets’ `status` command only fails when **versionable workspace packages*
    - Add `!` before the colon to mark a breaking change, for example `improvement!: `. A major bump is also breaking. The release notes put a breaking entry first in its group, with the prefix **Breaking:**.
    - The tag is in the summary because Changesets keeps the summary text as it is. The front matter holds only package names and bump levels. With `pnpm changeset`, type the tag at the start of the summary prompt.
    - An empty changeset (item 5) has no kind.
-   - The changeset guard runs [`scripts/release/check-changeset-kinds.mjs`](../../scripts/release/check-changeset-kinds.mjs) on each changeset that the PR adds or changes. It fails for a changeset that names a package and has no kind.
+   - After the tag of a group, the text starts with its area in bold, for example `fix: **MCP:** The tool works again.` (2026-12-21, [CTX-2220](https://linear.app/ctxpipe/issue/CTX-2220)). Write one or two sentences that an operator or a user can act on. A change that only touches tests, CI or internal structure, or that fixes a feature that no published version has, gets an empty changeset (item 5).
+   - The changeset guard runs [`scripts/release/check-changeset-kinds.mjs`](../../scripts/release/check-changeset-kinds.mjs) on each changeset that the PR adds or changes. It fails for a changeset that names a package and has no kind, and for a changeset of a group with no bold area label. The Standards critic checks the rest of the item: the sentences, and when the changeset must be empty.
    - The default changelog of Changesets writes each entry with its tag under the heading of its bump. Thus `pnpm ci:version` runs `changeset version` and then the regroup step [`scripts/release/changelog.mjs`](../../scripts/release/changelog.mjs). That step reads the tag and the bump heading of each entry, and writes the newest version of each package CHANGELOG in the three groups, with no tags. An entry with no kind goes to "Other changes", so that it does not stop a release.
    - The snapshot release (`ci:prerelease`) does not regroup. Its CHANGELOG is not committed, and the npm packages do not hold CHANGELOG.md (`files` in `package.json`).
+
+8. **The version PR is the one place to edit the release notes** (2026-12-21, [CTX-2220](https://linear.app/ctxpipe/issue/CTX-2220)). A merge to `main` adds its changes to the notes and keeps the edits. There is no freeze.
+   - On each push to `main`, `changesets/action` resets the release branch to `main` and writes the notes again from the changesets. Thus `pnpm ci:version` first runs [`scripts/release/carry-edits.mjs`](../../scripts/release/carry-edits.mjs), in the same Release job.
+   - Each entry of the notes has the hidden marker `<!-- cs:<name> -->` of its changeset, at the end of its first line. The announcement has one too.
+   - The script reads the unreleased version of each `packages/*/CHANGELOG.md` on the release branch. When an entry differs from its changeset in the `main` commit of the version PR, the script writes the edited text into the changeset. The changeset keeps its kind tag. When a person deleted an entry, the script removes that package from the changeset. Then `changeset version` writes the notes as before, and a new changeset gives a new entry.
+   - When an edit in the version PR and a later change of the same changeset on `main` differ, the edit wins. A change on `main` of a changeset with no edit shows in the notes.
+   - The script changes only the changeset files in the checkout of the job, and `changeset version` removes them. The changesets on `main` stay as they are, and the version PR gate stays as it is. An edit adds a commit to the version PR, so its gate fails until the next merge to `main` writes the version PR again, with the edit.
+   - Notes from before the markers have no marker. For them, the script keeps each changeset.
 
 ## Consequences
 
@@ -52,6 +61,8 @@ Changesets’ `status` command only fails when **versionable workspace packages*
 - **Kind in the front matter** (item 7) — Rejected. Changesets reads each front matter line as a package and a bump level, and it fails on another key.
 - **A custom changelog function** (item 7) — Rejected. Changesets calls it for one entry at a time under the fixed bump headings, so a regroup step is necessary anyway. A second format for the kind gives no value.
 - **Kind from the bump level** (item 7) — Rejected. A patch can be a feature or a fix, so the bump level does not give the kind.
+- **A freeze of the version PR** (item 8) — Rejected. Each merge must still go into the open release.
+- **A custom changelog function for the marker** (item 8) — Rejected. The script adds the marker to the summary of each changeset before `changeset version`, so the default changelog and the regroup step need no change.
 
 ## Notes
 

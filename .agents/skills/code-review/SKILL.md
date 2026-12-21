@@ -68,6 +68,8 @@ The reviewers of `factory check` read this section through the `inputs` of `crit
 
 For a UI diff, check that it reuses shared components (`apps/ui/AGENTS.md`, "Reuse shared components"). Search the code for a shared component with the same meaning as each hand-styled block in the diff (an alert, a banner, a status, a card, an empty state, a dialog frame). Report a should-fix when the diff hand-styles what a shared component already does, or when it repeats a hand-made block that should become one component. Name the component to use. A custom block with an inline comment that says why a shared component does not fit is not a finding when the reason holds; when it does not hold, report it and say why.
 
+Check each changeset that the diff adds or changes ([`.changeset/README.md`](../../../.changeset/README.md), "Kind"; ADR-020, item 7). Report a should-fix when a non-empty changeset is not one or two sentences that an operator or a user can act on, after its kind tag and its bold area label (`fix: **MCP:** …`). Report a should-fix when a changeset names a package for a change that only touches tests, CI or internal structure, or that fixes a feature that no published version has: such a change gets an empty changeset. A breaking changeset may add its upgrade steps after the two sentences.
+
 The smell baseline is a fixed set of Fowler code smells (_Refactoring_, ch.3). It applies even when a repo documents nothing. Two rules bind it:
 
 - **The repo overrides.** A documented repo standard always wins; where it endorses something the baseline would flag, suppress the smell.
