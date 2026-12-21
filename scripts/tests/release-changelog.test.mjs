@@ -173,6 +173,7 @@ test("the guard rejects a changeset of a group kind with no area label", () => {
   assert.match(changesetProblem('---\n"ctxpipe": patch\n---\n\nfix: **CLI** works.\n'), /no area label/)
   assert.match(changesetProblem('---\n"ctxpipe": patch\n---\n\nfix: **CLI:**\n'), /no area label/)
   assert.match(changesetProblem('---\n"ctxpipe": patch\n---\n\nfix: **   :** It works.\n'), /no area label/)
+  assert.match(changesetProblem('---\n"ctxpipe": patch\n---\n\nfix: **CLI:** It works. <!-- cs:other -->\n'), /marker/)
   assert.equal(changesetProblem("---\n---\n"), null)
 })
 
@@ -310,7 +311,7 @@ test("the deletion of each entry of a release stays", () => {
 // environment, so it is the only fake. `gh api [--paginate] <path> --jq <expr>` prints the
 // file of that path (each `/`, `?`, `&` and `=` becomes `_`) through jq, or
 // fails when there is no such file.
-function findEdits(dir, answers) {
+function findEdits(dir, answers, head) {
   const job = parseYaml(readFileSync(join(root, ".github/workflows/deploy.yaml"), "utf8")).jobs.release
   const step = job.steps.find((candidate) => candidate.name === "Find the edits of the version PR")
   const api = mkdtempSync(join(tmpdir(), "fake-gh-"))
@@ -326,6 +327,9 @@ jq -r "$3" "$FAKE_GH_DIR/$(printf '%s' "$1" | tr '/?&=' '____')"
 `,
   )
   chmodSync(join(api, "gh"), 0o755)
+  // The branch head is the head of the newest push, unless the test gives one.
+  const branch = head ?? Object.entries(answers).find(([path]) => path.includes("/activity?"))?.[1][0]?.after
+  if (branch) git(dir, "push", "-q", "-f", "origin", `${branch}:refs/heads/changeset-release/main`)
   git(dir, "update-ref", "-d", "refs/version-pr/notes")
   const result = spawnSync("bash", ["-c", step.run], {
     cwd: dir,
@@ -356,9 +360,16 @@ test("the Release job keeps only the pushes of a release editor after the newest
   const activity = "repos/acme/widgets/activity?ref=refs/heads/changeset-release/main&per_page=100"
   const roles = { "repos/acme/widgets/collaborators/an-admin/permission": { role_name: "admin" }, "repos/acme/widgets/collaborators/a-writer/permission": { role_name: "write" } }
   // The activity API gives the newest push first.
-  const answers = (pushes, commits = { [action]: signed }) => ({
+  // Each commit of the action has the record of a Release run of main.
+  const answers = (pushes, commits = { [action]: signed }, run = { path: ".github/workflows/deploy.yaml", event: "push", head_branch: "main" }) => ({
     [activity]: pushes.toReversed(),
-    ...Object.fromEntries(Object.entries(commits).map(([sha, made]) => [`repos/acme/widgets/commits/${sha}`, made])),
+    ...Object.fromEntries(
+      Object.entries(commits).flatMap(([sha, made]) => [
+        [`repos/acme/widgets/commits/${sha}`, made],
+        [`repos/acme/widgets/actions/artifacts?name=version-commit-${sha}`, { artifacts: [{ workflow_run: { id: 7 } }] }],
+      ]),
+    ),
+    "repos/acme/widgets/actions/runs/7": run,
     ...roles,
   })
   const actionPush = push("force_push", main, action, "github-actions[bot]", "Bot")
@@ -384,6 +395,29 @@ test("the Release job keeps only the pushes of a release editor after the newest
   result = findEdits(dir, answers([actionPush], { [action]: { ...signed, commit: { verification: { verified: false } } } }))
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.kept, "")
+
+  // A commit of the action that only another workflow recorded keeps nothing.
+  result = findEdits(dir, answers([actionPush], { [action]: signed }, { path: ".github/workflows/other.yaml", event: "push", head_branch: "main" }))
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.kept, "")
+  assert.match(result.stdout, /no Release run of main recorded/)
+
+  // A push with a merge ends the kept pushes.
+  git(dir, "checkout", "-q", "-b", "side", action)
+  git(dir, "commit", "-q", "--allow-empty", "-m", "side")
+  git(dir, "checkout", "-q", "changeset-release/main")
+  git(dir, "merge", "-q", "--no-ff", "-m", "merge", "side")
+  const merge = git(dir, "rev-parse", "HEAD")
+  git(dir, "reset", "-q", "--hard", bot)
+  git(dir, "checkout", "-q", "main")
+  result = findEdits(dir, answers([actionPush, push("push", action, merge, "an-admin", "User")]))
+  assert.equal(result.kept, action)
+
+  // An activity that does not show the head yet stops the job.
+  result = findEdits(dir, answers([actionPush, push("push", action, person, "an-admin", "User")]), bot)
+  assert.notEqual(result.status, 0)
+  assert.equal(result.kept, "")
+  assert.match(result.stdout, /does not show its head/)
 
   // A newer push of the action replaces the older pushes: an older history
   // that a writer pushes back is not kept.

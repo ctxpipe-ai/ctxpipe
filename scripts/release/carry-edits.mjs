@@ -55,7 +55,7 @@ function readAt(commit, paths) {
 
 // The changesets of a commit that name a package, by name.
 function changesetsAt(commit) {
-  const paths = git(["ls-tree", "--name-only", commit, ".changeset/"])
+  const paths = git(["ls-tree", "-r", "--name-only", commit, "--", ".changeset"])
     .toString()
     .split("\n")
     .filter((path) => path.endsWith(".md") && path !== ".changeset/README.md")
@@ -129,7 +129,7 @@ for (const file of marked ? files : []) {
   const pkg = JSON.parse(readFileSync(join(file, "..", "package.json"), "utf8")).name
   const editedVersion = editedNotes.get(file) && newestVersion(editedNotes.get(file), publishedNotes.get(file) ?? "")
   // The text of each list entry of the version PR, and each changeset with a
-  // marker anywhere in that version.
+  // marker at the end of a line of that version.
   const editedTexts = new Map()
   const named = new Set()
   for (const entry of editedVersion?.entries ?? []) {
@@ -137,8 +137,10 @@ for (const file of marked ? files : []) {
     const name = markerPattern.exec(lines[0])?.[1]
     if (name) editedTexts.set(name, entryText(lines))
   }
-  for (const line of editedVersion?.lines.slice(editedVersion.start, editedVersion.end) ?? [])
-    for (const match of line.matchAll(new RegExp(markerPattern, "g"))) named.add(match[1])
+  for (const line of editedVersion?.lines.slice(editedVersion.start, editedVersion.end) ?? []) {
+    const name = markerPattern.exec(line)?.[1]
+    if (name) named.add(name)
+  }
 
   const replacements = new Map()
   for (const entry of version.entries) {

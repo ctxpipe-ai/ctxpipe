@@ -484,7 +484,10 @@ jobs:
     needs:
       - publish_images
       - ecr_digests
+    # actions: read for the step "Find the edits of the version PR": it reads
+    # the artifacts and the runs of this workflow.
     permissions:
+      actions: read
       contents: write
       pull-requests: write
       id-token: write
@@ -531,15 +534,19 @@ jobs:
       # The edits of the version PR that `pnpm ci:version` keeps (ADR-020
       # item 8, scripts/release/carry-edits.mjs). It keeps only the edits of a
       # release editor, after the newest push of the changesets action to the
-      # branch. That push must be the signed commit of the action, as in
-      # version_pr_gate, on a commit of main that is not released yet. Each
-      # later push must add commits on the push before it, and its pusher must
-      # be a user with the admin or maintain role. The pusher comes from the
-      # activity of the branch, not from the commit, so a commit cannot give
-      # itself another author. The head of the newest such push becomes
-      # refs/version-pr/notes, which the reset of the changesets action keeps.
-      # Another push, and each push after it, is not kept. A Git or API error
-      # stops the job, so that it does not push notes with no edits.
+      # branch. That push must be the signed commit of the action on a commit
+      # of main that is not released yet, and the artifact of a Release run of
+      # this workflow on main must record it (step "Record the commit of the
+      # version PR"): another workflow can push a signed commit as
+      # github-actions[bot] too, but it cannot add an artifact to such a run.
+      # Each later push must add commits with no merge on the push before it,
+      # and its pusher must be a user with the admin or maintain role. The
+      # pusher comes from the activity of the branch, not from the commit, so
+      # a commit cannot give itself another author. The head of the newest
+      # such push becomes refs/version-pr/notes, which the reset of the
+      # changesets action keeps. Another push, and each push after it, is not
+      # kept. A Git or API error stops the job, so that it does not push notes
+      # with no edits.
       - name: Find the edits of the version PR
         env:
           GH_TOKEN: ${{ github.token }}
@@ -550,6 +557,7 @@ jobs:
             echo "::warning::The version PR keeps no edit: $1."
             exit 0
           }
+          have() { git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q origin "$1"; }
           head=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
           if [ -z "$head" ]; then
             echo "No version PR, so no edit to keep."
@@ -559,10 +567,13 @@ jobs:
           # The pushes to the branch, newest first, as "type before after pusher kind".
           pushes=$(gh api --paginate "repos/$REPO/activity?ref=refs/heads/changeset-release/main&per_page=100" \
             --jq '.[] | [.activity_type, .before, .after, .actor.login, .actor.type] | join(" ")')
+          if [ "$(awk 'NR == 1 { print $3 }' <<< "$pushes")" != "$head" ]; then
+            echo "::error::The activity of the version PR does not show its head $head yet. Rerun the job."
+            exit 1
+          fi
           first=$(awk '$4 == "github-actions[bot]" { print $3; exit }' <<< "$pushes")
           [ -n "$first" ] || keep_nothing "the changesets action did not push the branch"
-          git cat-file -e "$first^{commit}" 2>/dev/null || git fetch -q origin "$first" ||
-            keep_nothing "the branch no longer has the commit $first of the changesets action"
+          have "$first" || keep_nothing "the branch no longer has the commit $first of the changesets action"
           if git merge-base --is-ancestor "$first" "$GITHUB_SHA"; then
             echo "The version PR of $first is released, so no edit to keep."
             exit 0
@@ -572,6 +583,13 @@ jobs:
             --jq '[.author.login, .committer.login, .commit.verification.verified] | map(tostring) | join(" ")')
           [ "$made" = "github-actions[bot] web-flow true" ] ||
             keep_nothing "$first is not the signed commit of the changesets action ($made)"
+          recorded=no
+          for run in $(gh api "repos/$REPO/actions/artifacts?name=version-commit-$first" --jq '.artifacts[].workflow_run.id'); do
+            if [ "$(gh api "repos/$REPO/actions/runs/$run" --jq '[.path, .event, .head_branch] | join(" ")')" = ".github/workflows/deploy.yaml push main" ]; then
+              recorded=yes
+            fi
+          done
+          [ "$recorded" = yes ] || keep_nothing "no Release run of main recorded $first"
           kept=$first
           # The pushes after that push of the action, oldest first.
           while read -r type before after login kind; do
@@ -579,13 +597,14 @@ jobs:
             if [ "$kind" = User ]; then
               role=$(gh api "repos/$REPO/collaborators/$login/permission" --jq .role_name)
             fi
-            if [ "$type" != push ] || [ "$before" != "$kept" ] || { [ "$role" != admin ] && [ "$role" != maintain ]; }; then
+            if [ "$type" != push ] || [ "$before" != "$kept" ] || { [ "$role" != admin ] && [ "$role" != maintain ]; } ||
+              ! have "$after" || [ -n "$(git rev-list --merges "$before..$after")" ]; then
               echo "::warning::The version PR keeps no edit from $after on ($type by $login, $role)."
               break
             fi
+            echo "- $login: $before..$after" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             kept=$after
           done < <(awk '$4 == "github-actions[bot]" { exit } { lines[NR] = $0 } END { for (i = NR; i > 0; i--) if (i in lines) print lines[i] }' <<< "$pushes")
-          git cat-file -e "$kept^{commit}" 2>/dev/null || git fetch -q origin "$kept"
           git update-ref refs/version-pr/notes "$kept"
           echo "The version PR keeps the notes of $kept."
 
@@ -610,6 +629,16 @@ jobs:
           sha=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
           [ -n "$sha" ]
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      # The record that a Release run of main pushed this commit, for the step
+      # "Find the edits of the version PR" of a later run. The artifact holds
+      # only the root package.json; its name holds the commit.
+      - name: Record the commit of the version PR
+        if: steps.version-commit.outputs.sha != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: version-commit-${{ steps.version-commit.outputs.sha }}
+          path: package.json
+          retention-days: 90
 
   # The Merge gate of the version PR (CTX-1736). The changesets action pushes
   # it with GITHUB_TOKEN, and GitHub starts no workflow for that push. So this

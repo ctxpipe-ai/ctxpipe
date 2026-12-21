@@ -6,7 +6,9 @@
 import changelog from "@changesets/cli/changelog"
 
 export const marker = (name) => `<!-- cs:${name} -->`
-export const markerPattern = /<!-- cs:([\w.-]+) -->/
+// The marker at the end of a line. A marker in the middle of a line is text,
+// for example in a changeset summary.
+export const markerPattern = / <!-- cs:([\w.-]+) -->$/
 
 export default {
   ...changelog,

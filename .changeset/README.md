@@ -50,7 +50,7 @@ fix: **AWS CDK:** The sandbox host starts again after a reboot.
 
 ## Edit the release notes
 
-Edit the release notes in the version PR: change the text of an entry in a `CHANGELOG.md`, or delete an entry. Push each edit as a new commit on the version PR, with no force push. Only a user with the admin or maintain role can edit the notes. Keep the hidden marker `<!-- cs:<name> -->` at the end of the first line of each entry. The marker links the entry to its changeset.
+Edit the release notes in the version PR: change the text of an entry in a `CHANGELOG.md`, or delete an entry. Push each edit as a new commit on the version PR, with no force push and no merge. Only a user with the admin or maintain role can edit the notes. Keep the hidden marker `<!-- cs:<name> -->` at the end of the first line of each entry. The marker links the entry to its changeset.
 
 When the Release job writes the version PR again, it keeps your edits ([`scripts/release/carry-edits.mjs`](../scripts/release/carry-edits.mjs), [ADR-020](../.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 8). The new changes come in as new entries. A deleted entry stays deleted, and the release keeps its version. When your edit and a later change of the same changeset on `main` differ, your edit wins. The job keeps only the pushes of a release editor: a push of another writer, for example a bot, and each push after it, is lost.
 
