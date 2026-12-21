@@ -9,7 +9,7 @@ import {
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, beforeAll, expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 
 import {
   ownTestContainers,
@@ -29,7 +29,6 @@ import { twinFrontmatter } from "../runner/twin-frontmatter.ts"
  */
 
 const BENCH = new URL("../runner/", import.meta.url).pathname
-const PROJECT = `orgbench-source-tools-${process.pid}`
 
 const issue = (number: number, title: string, body: string) => `---
 source: github
@@ -53,31 +52,13 @@ updatedAt: 2026-03-01T10:00:00Z
 ${body}
 `
 
-// Under the home folder: Colima shares only that folder with Docker.
-let base: string
-let env: NodeJS.ProcessEnv
-
-const compose = (...args: string[]) =>
-  execFileSync(
-    "docker",
-    [
-      "compose",
-      "-p",
-      PROJECT,
-      "-f",
-      join(BENCH, "source-tools.yaml"),
-      "-f",
-      join(base, "labels.json"),
-      ...args,
-    ],
-    { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] },
-  )
-
-beforeAll(() => {
+it("serves the GitHub MCP server on the loaded twin when `up --wait` returns", () => {
   removeOrphanTestContainers()
   ownTestContainers()
+  // Under the home folder: Colima shares only that folder with Docker.
   mkdirSync(join(homedir(), ".cache"), { recursive: true })
-  base = mkdtempSync(join(homedir(), ".cache", "orgbench-source-tools-"))
+  const base = mkdtempSync(join(homedir(), ".cache", "orgbench-source-tools-"))
+  onTestFinished(() => rmSync(base, { recursive: true, force: true }))
   const issues = join(base, "corpus", "github", "issues", "acme", "server")
   mkdirSync(issues, { recursive: true })
   mkdirSync(join(base, "corpus", "chat"))
@@ -106,7 +87,7 @@ beforeAll(() => {
       services: { "ctxpipe-source-twin": labels, "ctxpipe-github-mcp": labels },
     }),
   )
-  env = {
+  const env = {
     ...process.env,
     SOURCE_TWIN_SCRIPT: join(BENCH, "source_twin.py"),
     SOURCE_TWIN_GITHUB: join(base, "corpus", "github"),
@@ -114,14 +95,24 @@ beforeAll(() => {
     SOURCE_TWIN_FRONTMATTER: join(base, "corpus", "frontmatter.json"),
     SOURCE_TWIN_OUT: join(base, "out"),
   }
-}, 300_000)
-
-afterAll(() => {
-  if (env) compose("down", "--volumes", "--remove-orphans")
-  if (base) rmSync(base, { recursive: true, force: true })
-}, 120_000)
-
-it("serves the GitHub MCP server on the loaded twin when `up --wait` returns", () => {
+  const compose = (...args: string[]) =>
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "-p",
+        `orgbench-source-tools-${process.pid}`,
+        "-f",
+        join(BENCH, "source-tools.yaml"),
+        "-f",
+        join(base, "labels.json"),
+        ...args,
+      ],
+      { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] },
+    )
+  onTestFinished(() => {
+    compose("down", "--volumes", "--remove-orphans")
+  })
   compose("up", "--detach", "--wait")
   // The first connection of Claude Code, from the network of the trial,
   // with a short timeout and no second attempt; then a tool call.
