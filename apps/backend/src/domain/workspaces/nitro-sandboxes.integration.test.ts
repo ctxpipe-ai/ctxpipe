@@ -678,7 +678,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     })
   })
 
-  it("runs each pool task with the agent security group only, in the agent subnet, with no public address and no role override", async () => {
+  it("runs each pool task with the agent security group only, in the agent subnet, with no public address, no role override and the agent tag", async () => {
     await tickUntil(async () => (await readyRows()).length === 1)
 
     expect(ecs.runTaskBodies).toHaveLength(1)
@@ -708,6 +708,8 @@ describe("nitro sandbox provider (Postgres)", () => {
         ],
       },
       enableExecuteCommand: false,
+      // The role of the broker may run, read and stop only tagged tasks.
+      tags: [{ key: "ctxpipe:sandbox", value: "agent" }],
       clientToken: row?.taskKey,
     })
     // No role override, at any depth.

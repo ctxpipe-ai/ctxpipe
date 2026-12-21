@@ -91,6 +91,7 @@ import {
   AGENT_CONFIG_URL_ENV,
   AGENT_EXIT_CODE,
   AGENT_SANDBOX_CONTAINER_NAME,
+  AGENT_SANDBOX_TASK_TAG,
   AGENT_SESSION_MAX_MS,
   AGENT_START_MARKER_URL_ENV,
   type AgentConfig,
@@ -269,6 +270,8 @@ function runTaskStarter(input: {
           ],
         },
         enableExecuteCommand: false,
+        // The role of the broker may run, read and stop only tagged tasks.
+        tags: [{ ...AGENT_SANDBOX_TASK_TAG }],
         clientToken: taskKey,
       }),
       callLimit(),
