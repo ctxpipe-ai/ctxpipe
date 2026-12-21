@@ -684,29 +684,60 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(await results[1]).toContain("channel closed")
   }, 60_000)
 
-  it("kills a command whose caller on the internal hop does not read", async () => {
+  it("kills a command when the callers on the internal hop of a session do not read, also when each is below the limit alone", async () => {
     const { sessionId, channelUrl, post } = await bareSession()
-    const id = randomBytes(16).toString("hex")
-    // The answer of the hop is never read.
-    void hopRequest(sessionId, channelUrl, {
-      id,
-      type: "exec",
-      script: "yes",
-    }).catch(() => undefined)
-    const first = await post({ wait: true, ack: 0, seq: 0, events: [] })
-    expect(first.commands[0]?.command.id).toBe(id)
+    const ids = [
+      randomBytes(16).toString("hex"),
+      randomBytes(16).toString("hex"),
+    ]
+    // The answers of the two hops are never read: each stays paused.
+    const hopToken = createHmac("sha256", AUTH_SECRET)
+      .update(`ctxpipe-sandbox-channel-hop-v1\n${sessionId}`)
+      .digest("hex")
+    const stalled = ids.map((id) => {
+      const request = httpRequest(
+        new URL(`/internal/sandbox-channel/v1/${sessionId}`, channelUrl),
+        { method: "POST", headers: { authorization: `Bearer ${hopToken}` } },
+        (answer) => answer.pause(),
+      )
+      request.on("error", () => undefined)
+      request.end(JSON.stringify({ id, type: "exec", script: "yes" }))
+      return request
+    })
+    let polled: string[] = []
+    while (polled.length < 2)
+      polled = (
+        await post({ wait: true, ack: 0, seq: 0, events: [] })
+      ).commands.map(({ command }) => command.id)
+    expect(polled.sort()).toEqual([...ids].sort())
     await post({
       wait: false,
-      ack: 1,
+      ack: 2,
       seq: 1,
-      events: [{ id, type: "started", pid: 7 }],
+      events: ids.map((id, n) => ({ id, type: "started", pid: n + 7 })),
     })
-    await flood(post, { id, type: "stdout", mib: 54, seq: 2, ack: 1 })
-    const kill = await post({ wait: true, ack: 1, seq: 0, events: [] })
-    expect(
-      kill.commands.map(({ command }) => [command.type, command.target]),
-    ).toEqual([["signal", id]])
+    // 20 MiB of output (about 27 MiB of events) for each: below the 32 MiB
+    // of the holder alone, but not together.
+    let seq = 2
+    for (const id of ids)
+      seq = await flood(post, { id, type: "stdout", mib: 20, seq, ack: 2 })
+    const kill = await post({ wait: true, ack: 2, seq: 0, events: [] })
+    expect(kill.commands.map(({ command }) => command.type)).toContain("signal")
+    for (const request of stalled) request.destroy()
   }, 60_000)
+
+  it("refuses a poll that acknowledges a command that it did not get, or that skips a batch", async () => {
+    const { post } = await bareSession()
+    expect(
+      (await post({ wait: false, ack: 1, seq: 0, events: [] })).status,
+    ).toBe(400)
+    expect(
+      (await post({ wait: false, ack: 0, seq: 2, events: [] })).status,
+    ).toBe(400)
+    expect(
+      (await post({ wait: false, ack: 0, seq: 1, events: [] })).status,
+    ).toBe(200)
+  })
 
   it("refuses a large request to a sandbox port, a compressed answer, an answer above 64 MiB, and a subscription above the 128 MiB of a session", async () => {
     const { sessionId, post } = await bareSession()

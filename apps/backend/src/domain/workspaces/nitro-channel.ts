@@ -66,6 +66,26 @@ const base64 = z
   .max(2 * 1024 * 1024)
   .regex(/^[A-Za-z0-9+/]*={0,2}$/)
 
+/**
+ * Whether `value` holds at most 100 headers, with text names and values and
+ * 64 KiB of them in all, as a server sends. The check stops at the first
+ * entry that fails, so a large wrong value costs little.
+ */
+function smallHeaders(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false
+  let count = 0
+  let bytes = 0
+  for (const name in value) {
+    const header: unknown = (value as Record<string, unknown>)[name]
+    count += 1
+    if (typeof header !== "string" || count > 100) return false
+    bytes += name.length + header.length
+    if (bytes > 64 * 1024) return false
+  }
+  return true
+}
+
 /** One event of the session agent. */
 const channelEventSchema = z.discriminatedUnion("type", [
   z.strictObject({
@@ -84,19 +104,10 @@ const channelEventSchema = z.discriminatedUnion("type", [
     id: commandId,
     type: z.literal("head"),
     status: z.number().int().min(100).max(599),
-    // At most 100 headers and 64 KiB of them, as a server sends.
-    headers: z
-      .record(z.string().max(256), z.string().max(16 * 1024))
-      .refine(
-        (headers) =>
-          Object.keys(headers).length <= 100 &&
-          Object.entries(headers).reduce(
-            (sum, [name, value]) => sum + name.length + value.length,
-            0,
-          ) <=
-            64 * 1024,
-        "Too many headers",
-      ),
+    headers: z.custom<Record<string, string>>(
+      smallHeaders,
+      "Not valid headers",
+    ),
   }),
   z.strictObject({ id: commandId, type: z.literal("body"), data: base64 }),
   z.strictObject({ id: commandId, type: z.literal("end") }),
@@ -213,6 +224,8 @@ type HeldSession = {
   polled: boolean
   /** `<callback host>:<port>` of this process, as in the row. */
   holder: string
+  /** The open answers of the internal hop for the commands of the session. */
+  hops: Set<ServerResponse>
 }
 
 /** The next state of a sink after `event`, or undefined for a wrong order. */
@@ -474,6 +487,10 @@ export function nitroChannel(input: {
         })
       if (sessions.get(sessionId) !== session) return answer(response, 410)
     }
+    // The agent acknowledges only commands that it got, and numbers its
+    // batches with no gap.
+    if (poll.ack > session.nextSeq || poll.seq > session.eventSeq + 1)
+      return answer(response, 400)
     session.outbox = session.outbox.filter((entry) => entry.seq > poll.ack)
     // A batch that came before (its answer was lost) is not delivered again.
     if (poll.seq > session.eventSeq) {
@@ -546,7 +563,11 @@ export function nitroChannel(input: {
       return answer(response, error instanceof BodyTooLarge ? 413 : 400)
     }
     const left = new AbortController()
-    response.once("close", () => left.abort(new Error("The hop closed")))
+    session.hops.add(response)
+    response.once("close", () => {
+      session.hops.delete(response)
+      left.abort(new Error("The hop closed"))
+    })
     response.writeHead(200, { "content-type": "application/x-ndjson" })
     // An empty line: fetch ends a body that is quiet for 5 minutes.
     const keepalive = setInterval(() => response.write("\n"), holdMs)
@@ -555,8 +576,10 @@ export function nitroChannel(input: {
       command,
       (event) => {
         response.write(`${JSON.stringify(event)}\n`)
-        // A caller that does not read: the sandbox cannot fill memory here.
-        if (response.writableLength > COMMAND_MAX_BYTES) {
+        // Callers that do not read: the sandbox cannot fill memory here.
+        let buffered = 0
+        for (const hop of session.hops) buffered += hop.writableLength
+        if (buffered > COMMAND_MAX_BYTES) {
           left.abort(new Error("The caller of the hop does not read"))
           response.destroy()
         }
@@ -736,6 +759,7 @@ export function nitroChannel(input: {
         requests: 0,
         polled: false,
         holder,
+        hops: new Set(),
       })
       tokens.set(tokenHash(channelToken(sessionId)), sessionId)
       try {
