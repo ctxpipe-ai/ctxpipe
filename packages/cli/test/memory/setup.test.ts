@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import {
   chmodSync,
   existsSync,
@@ -1010,6 +1011,22 @@ describe("memory init keeps one copy of the memory instructions", () => {
       ]),
     ).toThrow(/second hard link/)
     expect(readFileSync(repoSettings, "utf8")).toBe("{}\n")
+  })
+
+  it("does not block on an AGENTS.md that is a FIFO, and leaves it", () => {
+    const { cwd, home } = freshRepo("pointer-fifo")
+    const agents = join(cwd, "AGENTS.md")
+    execFileSync("mkfifo", [agents])
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+
+    expect(lstatSync(agents).isFIFO()).toBe(true)
   })
 
   it("writes the pointer to AGENTS.md for Cursor at user scope too, in place of its older rule", () => {

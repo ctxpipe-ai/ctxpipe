@@ -109,9 +109,11 @@ function writeFileInPlace(
     fd = openSync(path, "wx", executable ? 0o755 : 0o666)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-    fd = openSync(path, "r+")
+    fd = openSync(path, constants.O_RDWR | constants.O_NONBLOCK)
   }
   try {
+    if (!fstatSync(fd).isFile())
+      throw new Error(`${path} is not a plain file, so init did not change it.`)
     // A second hard link can tie the file to another file, such as a home
     // file to a repository file.
     if (fstatSync(fd).nlink > 1)
@@ -236,7 +238,11 @@ function openPlain(
 ): { fd: number; ino: number; dev: number } | null | undefined {
   let fd: number
   try {
-    fd = openSync(name, "r")
+    // No block on a FIFO, and no link: the checks below refuse both.
+    fd = openSync(
+      name,
+      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+    )
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
     return undefined
@@ -326,12 +332,13 @@ function writeInFolder(
   op: Extract<Operation, { type: "write-json" | "write-text" }>,
 ): boolean {
   if (process.platform === "win32" && dirname(op.path) !== root) return false
-  const { O_CREAT, O_EXCL, O_NOFOLLOW, O_RDWR, O_WRONLY } = constants
+  const { O_CREAT, O_EXCL, O_NOFOLLOW, O_NONBLOCK, O_RDWR, O_WRONLY } =
+    constants
   return (
     inFolderOf(root, op.path, true, (name, inPlace) => {
       let fd: number | null
       try {
-        fd = openSync(name, O_RDWR | O_NOFOLLOW)
+        fd = openSync(name, O_RDWR | O_NONBLOCK | O_NOFOLLOW)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false
         fd = null
