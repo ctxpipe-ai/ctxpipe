@@ -77,7 +77,9 @@ const sessions: SandboxProvider = {
   },
   create: async () => handle("session-new"),
   resume: async ({ id }) => handle(id),
-  destroy: async () => undefined,
+  destroy: async ({ id }) => {
+    events.push(`destroy ${id}`)
+  },
 }
 
 function handle(id: string): SandboxHandle {
@@ -183,6 +185,24 @@ describe("the rules of a nitro turn in the session vault", () => {
       },
     ])
     await next.close()
+  })
+
+  it("ends a new session whose rules cannot be written: no task stays claimed with no owner", async () => {
+    const turn = turnVault()
+    events.length = 0
+    await expect(
+      nitroConversationProvider({
+        sessions,
+        agentPassword: "agent-password",
+        vault: {
+          ...turn,
+          bind: async () => {
+            throw new Error("Agent Vault does not answer")
+          },
+        },
+      }).create({}),
+    ).rejects.toThrow("Agent Vault does not answer")
+    expect(events).toEqual(["destroy session-new"])
   })
 })
 

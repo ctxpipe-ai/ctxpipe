@@ -304,8 +304,8 @@ type ShardBox = {
   sandbox: ReturnType<typeof ingestSandbox>
   /** Root commands in the sandbox `id`. */
   root: (id: string) => Promise<RootExec>
-  /** The run key of the vault that holds the rules of a step. */
-  vaultKey: () => Promise<string>
+  /** The run key of the vault that holds the rules of the sandbox `id`. */
+  vaultKey: (id: string) => string
 }
 
 /** The shard's sandbox; without `egress` it can only attach and destroy. */
@@ -333,30 +333,24 @@ async function shardSandbox(
     })
   // The shard's own vault (Docker, AgentCore) has the shard thread id as
   // its run key.
-  const shardVault = async () =>
-    ingestSandboxThreadId(target.runId, target.shard)
+  const shardVault = () => ingestSandboxThreadId(target.runId, target.shard)
   if (isolation === "nitro") {
     // The session vault of the task adds each credential: its run key is
     // the session id, which is the id of the sandbox.
     const nitro = await nitroRuntime()
-    const sandbox = sandboxFor(
-      nitroIngestSandboxProvider({
-        orgId: target.orgId,
-        runId: target.runId,
-        shard: target.shard,
-        sessions: nitro.provider,
-        ...(egress ? { egress } : {}),
-      }),
-      "nitro-agent",
-    )
     return {
-      sandbox,
+      sandbox: sandboxFor(
+        nitroIngestSandboxProvider({
+          orgId: target.orgId,
+          runId: target.runId,
+          shard: target.shard,
+          sessions: nitro.provider,
+          ...(egress ? { egress } : {}),
+        }),
+        "nitro-agent",
+      ),
       root: async (id) => nitroRootExec(nitro.channel.handle(id)),
-      vaultKey: async () => {
-        const session = await sandbox.ensureExisting()
-        if (!session) throw new Error("The shard has no sandbox for its rules")
-        return session.id
-      },
+      vaultKey: (id) => id,
     }
   }
   if (isolation === "agentcore") {
@@ -460,17 +454,20 @@ function shardRuntime(spec: IngestShardSpec): IngestShardRuntime {
         // A process of an earlier step must not get this step's credentials.
         if (existingRoot) await stopIngestAgentProcesses(existingRoot)
         return withShardStep({
-          existingRoot,
+          existing:
+            existing && existingRoot
+              ? { id: existing.id, root: existingRoot }
+              : null,
           bundle: spec.bundle.name,
           plainGitSource: spec.source.kind === "git",
-          refresh: async (fetchSource) =>
+          refresh: (fetchSource, sandboxId) =>
             refreshIngestSandboxEgress({
               orgId: spec.orgId,
               runId: spec.runId,
               shard: spec.shard,
               egress,
               fetchSource,
-              runKey: await box.vaultKey(),
+              runKey: box.vaultKey(sandboxId),
             }),
           destroy: () => box.sandbox.destroy(),
           attach: async () => {

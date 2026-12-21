@@ -24,7 +24,7 @@ describe("the plain git source fetch of a shard step (CTX-815)", () => {
     prepare?: () => Promise<void>
   }) {
     return withShardStep({
-      existingRoot: input.existing ? root : null,
+      existing: input.existing ? { id: "sandbox", root } : null,
       bundle: BUNDLE,
       plainGitSource: true,
       refresh: async (fetchSource) => {
@@ -93,7 +93,7 @@ describe("a shard step whose vault Agent Vault lost", () => {
     const root: RootExec = async () => ({ exitCode: 0, stdout: "", stderr: "" })
     await expect(
       withShardStep({
-        existingRoot: root,
+        existing: { id: "sandbox", root },
         bundle: BUNDLE,
         plainGitSource: false,
         refresh: async () => {
@@ -122,7 +122,7 @@ describe("a shard step whose vault Agent Vault lost", () => {
     const root: RootExec = async () => ({ exitCode: 0, stdout: "", stderr: "" })
     await expect(
       withShardStep({
-        existingRoot: root,
+        existing: { id: "sandbox", root },
         bundle: BUNDLE,
         plainGitSource: false,
         refresh: () =>

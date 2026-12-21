@@ -99,7 +99,7 @@ it(
           ok: false,
           status: 503,
           error:
-            "AgentCore sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
+            "Hosted sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
         })
         expect(f.modelRequests).toHaveLength(0)
         expect(

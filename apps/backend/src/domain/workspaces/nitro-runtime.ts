@@ -73,9 +73,10 @@ export function nitroRuntime(): Promise<NitroRuntime> {
 /**
  * Starts the pool loop (each second) and the sweep (each minute) of this
  * process when `SANDBOX_PROVIDER` is `nitro`. The backend and the worker
- * call it at their start. A missing setting logs one error, and no loop
- * starts. A run that has not ended skips the next one. The timers do not
- * keep the process alive.
+ * call it at their start. When the runtime fails (a missing setting, or a
+ * callback host that does not resolve yet), it logs the error and tries
+ * again each minute. A run that has not ended skips the next one. The
+ * timers do not keep the process alive.
  */
 export async function startNitroBroker(): Promise<void> {
   if (process.env.SANDBOX_PROVIDER?.trim() !== "nitro") return
@@ -84,6 +85,7 @@ export async function startNitroBroker(): Promise<void> {
     started = await nitroRuntime()
   } catch (error) {
     log.error({ step: "agent-sandbox.broker-not-started", error })
+    setTimeout(() => void startNitroBroker(), 60_000).unref()
     return
   }
   const { target, channel, vaultAccess } = started

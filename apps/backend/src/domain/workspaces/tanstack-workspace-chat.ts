@@ -363,7 +363,14 @@ export function nitroConversationProvider(input: {
         ...sessions,
         create: async (options) => {
           const handle = await sessions.create(options)
-          await vault.bind(handle.id)
+          try {
+            await vault.bind(handle.id)
+          } catch (error) {
+            // A session that cannot get its rules ends: no task stays
+            // claimed with no owner.
+            await sessions.destroy({ id: handle.id }).catch(() => undefined)
+            throw error
+          }
           return handle
         },
         resume: async (options) => {

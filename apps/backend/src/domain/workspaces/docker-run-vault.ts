@@ -238,7 +238,7 @@ export function nitroTurnVault(input: {
   const githubRules = runGithubRules(input)
   const rules = new Map<string, RunVaultRule>()
   let sessionId: string | undefined
-  let ended = false
+  let ended: Promise<void> | undefined
   // One write at a time, in order, so that the last write holds each rule.
   let writes: Promise<void> = Promise.resolve()
   const write = () => {
@@ -257,16 +257,18 @@ export function nitroTurnVault(input: {
     await write()
   }
   let github: Promise<void> | undefined
-  const endRules = async () => {
-    if (ended) return
-    ended = true
-    rules.clear()
-    await write().catch((error: unknown) =>
-      log.warn({
-        step: "agent-vault-turn-close",
-        message: `Removing the rules of a turn from its session vault failed: ${String(error)}`,
-      }),
-    )
+  // Each call waits for the one write that removes the rules.
+  const endRules = () => {
+    ended ??= (async () => {
+      rules.clear()
+      await write().catch((error: unknown) =>
+        log.warn({
+          step: "agent-vault-turn-close",
+          message: `Removing the rules of a turn from its session vault failed: ${String(error)}`,
+        }),
+      )
+    })()
+    return ended
   }
   return {
     addRules,

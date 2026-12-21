@@ -547,11 +547,10 @@ export async function refreshIngestSandboxEgress(input: {
   fetchSource?: boolean
   access?: AgentVaultAccess
   /**
-   * The run key of the vault. The default is the shard thread id (the
-   * shard's own vault on Docker and AgentCore); nitro gives the session id
-   * of the sandbox.
+   * The run key of the vault: the shard thread id (the shard's own vault on
+   * Docker and AgentCore), or the session id of the sandbox (nitro).
    */
-  runKey?: string
+  runKey: string
 }): Promise<void> {
   const git = await ingestGitAccess({
     ...input,
@@ -559,7 +558,7 @@ export async function refreshIngestSandboxEgress(input: {
   })
   await setRunVaultRules(
     requireAccess(input.access),
-    input.runKey ?? ingestSandboxThreadId(input.runId, input.shard),
+    input.runKey,
     ingestCredentialRules(input.egress, git, {
       fetchSource: input.fetchSource === true,
     }),
