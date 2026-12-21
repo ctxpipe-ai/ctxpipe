@@ -3,6 +3,10 @@ title: Operations
 description: Health checks, logs, migrations, backups, and recovery for self-hosted ctxpipe.
 ---
 
+- **The app will not open.** Start with [health checks](#health-checks) and [service logs](#logs).
+- **Search is unavailable.** Check [Workspace readiness](/docs/self-hosting/knowledge-plane) and [recovery procedures](#recovery-runbooks).
+- **Chat fails.** Check the sandbox host on [AWS](#chat-sandbox-host-aws) or [Docker Compose](#chat-sandboxes-docker-compose).
+
 These docs assume that you already configured the deployment. Use this page to
 keep a running instance healthy and to diagnose component-level failures.
 
@@ -66,15 +70,20 @@ cannot sign in with a password, so you can ignore it when you run no console.
 When the migrate role may not create roles, migrate skips this step with a
 warning.
 
-The view `console_read.user_places` shows the place of each user's last
-sign-in, for the map of an operator console. At each new session, the backend
-replaces one row per user in the table `user_last_sign_in`. The row holds the
-time, the country, the city, and the latitude and longitude rounded to 0.1
-degree (about 11 km). These values come only from Cloudflare's request
+The view `console_read.user_places` shows the last place of each user, for the
+map of an operator console. At each new session, the backend replaces one row
+per user in the table `user_last_sign_in`. The row holds the time of the
+sign-in (`signed_in_at`), the country, the city, and the latitude and
+longitude rounded to 0.1 degree (about 11 km). When a browser request extends
+a session (at most once a day for each session), the backend replaces only the
+place and its time (`place_recorded_at`). A request to `/mcp`, or one with a
+Bearer token, does not change the place: its client can run in a data center. `signed_in_at` is null for a user with no recorded
+sign-in. These values come only from Cloudflare's request
 headers: `cf-ipcountry`, and `cf-ipcity`, `cf-iplatitude` and `cf-iplongitude`
 when the zone has the managed transform "Add visitor location headers".
-ctxpipe does no IP lookup of its own and stores no address. When a request has
-no such header, the row holds only the time. A client can send these headers
+ctxpipe does no IP lookup of its own and stores no address. When a sign-in has
+no such header, the row holds only the times. An extension with no such header
+changes nothing. A client can send these headers
 itself when no Cloudflare proxy is in front of the backend: then it can change
 only the place of its own user. A failure to write the row does not stop the
 sign-in. When you delete a user, Postgres deletes its row too.
@@ -88,6 +97,56 @@ operator console. It reads the milestone rows of the CRM outbox
 of each owner of the organization. Only a deployment that sends its sign-ups to
 a CRM (hosted production with `CRM_INTAKE_URL`) writes these rows. In a
 self-hosted deployment, the view is empty.
+
+The view `console_read.organization_model_costs` (`organization_id`, `hour`,
+`stage`, `cost_usd`) shows the model cost of each organization in USD, for each
+hour and stage. The stages are `ingestion`, `embeddings`, `vision` and `chat`;
+each other kind of model call has the name of its trace span. The backend and
+the worker add up the cost of their model calls in memory, and write it to the
+table `organization_model_costs` each minute and when they stop. A failed
+write does not stop or delay a model call, and the next write tries again. A
+process that crashes loses the costs of its last minute. The costs are the ones
+that the model gateway reports; a gateway that reports no cost gives no row,
+except for ingestion, where ctxpipe then estimates the cost from the tokens.
+The costs come from the trace spans. `OTEL_TRACES_SAMPLER` selects only the spans
+that go to your trace backend: the costs count each model call.
+When a client stops an answer, ctxpipe reads the cost from the generation record
+of OpenRouter. With another gateway, it reads the answer on for up to a minute
+to get the usage, and your provider charges you for that part too.
+When you delete an organization, Postgres deletes its rows too.
+
+The views `console_read.users` and `console_read.organizations` end with the
+columns `classification` and `classification_override`. The classification is
+`customer`, `internal` or `test`. It tells an operator console which accounts
+to count in its reports. It changes no sign-in, membership, permission or bill,
+and no API of ctxpipe returns it. A user with no override has the
+classification of the domain of the email: `ctxpipe.ai` is `internal`.
+`agents.ctxpipe.dev`, and the domains reserved for tests (`example.com`,
+`example.net` and `example.org` with their subdomains, and the top-level
+domains `test`, `example`, `invalid` and `localhost`), are `test`. Each other
+domain is `customer`. An organization with no override is `customer`, or
+`test` when the benchmark tooling of ctxpipe made it. Its members and its name
+do not change it. The operator job `admin.classify-accounts` sets an override
+(`customer` too) for 1 to 50 users or organizations, or removes it with `auto`.
+When an ID is not there, the job refuses and changes nothing.
+`classification_override` shows the override, or null. When you delete a user
+or an organization, Postgres deletes its override too.
+
+The view `console_read.account_links` (`primary_user_id`, `user_id`,
+`linked_at`) shows the accounts that an operator linked because one person has
+more than one verified login. A group is one primary account and 1 to 9
+secondary accounts, and the view has one row for each secondary account. The
+operator job `admin.link-accounts` links (`link`) or unlinks (`unlink`) one
+secondary account (`userId`) in the group of the primary account
+(`primaryUserId`). Only an operator can ask for it. ctxpipe never links
+accounts by itself. Both accounts of a link must have a verified email; an
+unlink does not need one. The job refuses an account that is already in a
+group, a primary account that is the secondary account of another group, a
+secondary account that is the primary account of a group, and an 11th account.
+A link changes no sign-in, email verification, access, membership, permission,
+bill or classification: each account stays a separate account. When you delete
+a secondary account, Postgres deletes its link. When you delete a primary
+account, Postgres deletes its group.
 
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
@@ -154,7 +213,7 @@ changes.
 ## Chat sandbox host (AWS)
 
 `@ctxpipe/aws-cdk` runs Workspace chat sandboxes on one EC2 Docker host (see
-[AWS: Chat sandbox host](/docs/self-hosting/deployment/aws#chat-sandbox-host)).
+[AWS: Chat sandbox host](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host)).
 It holds no data that you need to back up. A replaced host starts empty, and
 conversations continue from their git branch.
 

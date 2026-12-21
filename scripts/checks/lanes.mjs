@@ -218,6 +218,8 @@ const lanes = {
       "packages/cli/package.json",
       "packages/cli/tsconfig.json",
       "packages/cli/tsconfig.build.json",
+      "packages/cli/vitest.config.ts",
+      "packages/cli/vitest.setup.ts",
       // Tests run the built bin/ctxpipe.js, so imports do not show this source.
       "packages/cli/src/**",
       "packages/cli/bin/**",
@@ -257,6 +259,28 @@ const lanes = {
       ".agents/skills/product-ui/**",
     ],
     portable: true,
+  },
+  orgbench: {
+    directory: "packages/orgbench",
+    runtime: "node",
+    inputs: [
+      ...shared,
+      // Its tests start the Python files and read the tasks and the plans by
+      // path, so imports do not show them.
+      "packages/orgbench/package.json",
+      "packages/orgbench/tsconfig.json",
+      "packages/orgbench/vitest.config.ts",
+      "packages/orgbench/vitest.setup.ts",
+      "packages/orgbench/plans/**",
+      "packages/orgbench/receipts/**",
+      "packages/orgbench/runner/**",
+      "packages/orgbench/src/**",
+      "packages/orgbench/tasks/**",
+    ],
+    // The secret scrubber of the judge and of the published files.
+    prerequisites: ["kingfisher"],
+    portable: true,
+    programs: ["git"],
   },
   // Both lanes run in the Docker test image (zoekt and the SCIP indexers), on a
   // laptop as in CI (runCodesearchImage).
@@ -320,6 +344,7 @@ export async function listVitest() {
     "cli",
     "aws-cdk",
     "visual-review",
+    "orgbench",
   ]
   const [codesearch, latency, upgrade, ...inventories] = await Promise.all([
     json("apps/codesearch/scripts/run-vitest-contracts.mjs", ["--list"]),

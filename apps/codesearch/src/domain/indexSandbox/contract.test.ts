@@ -24,6 +24,7 @@ function config(overrides: Record<string, unknown> = {}) {
     tarball: { getUrl: `${s3}/run/checkout.tar?X-Amz-Signature=a` },
     startMarker: { putUrl: `${s3}/run/started?X-Amz-Signature=b` },
     outputs: {
+      zoekt: { putUrl: `${s3}/run/zoekt.tar?X-Amz-Signature=e` },
       shards: { putUrl: `${s3}/run/shards.tar?X-Amz-Signature=c` },
       report: { putUrl: `${s3}/run/report.json?X-Amz-Signature=d` },
     },

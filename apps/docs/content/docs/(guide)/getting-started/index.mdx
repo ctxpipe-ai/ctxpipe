@@ -1,48 +1,46 @@
 ---
-title: Getting started with ctxpipe
-description: Context management for software factories. ctxpipe keeps one organized, current, inspectable git repository of Markdown, and serves it to every coding agent over MCP.
+title: Get started with ctxpipe
+description: Connect your agent to the knowledge your team keeps in Git.
 ---
 
-ctxpipe is context management for software factories. A software factory is the
-set of coding agents, and the harnesses that run them, that a team uses to
-write software.
+## Choose your setup
 
-Your coding agents can reach every repository, ticket, doc, and Slack thread.
-They cannot tell which parts are true. ctxpipe gives them one organized,
-current, and inspectable source of context: a git repository of Markdown that
-you own, and that you can read, review, and correct.
+<Cards className="docs-start">
+  <Card title="Connect my agent" href="/docs/mcp/mcp-docs" description="Use an existing Workspace and check the first answer." />
+  <Card title="Create a hosted Workspace" href="/docs/getting-started/quickstart" description="Request access, connect GitHub and index a repository." />
+  <Card title="Run ctxpipe myself" href="/docs/self-hosting" description="Use Docker Compose or deploy to your AWS account with CDK." />
+</Cards>
 
-1. **Connect.** [Link your code repositories](/docs/workspaces/linked-repositories),
-   and [select what to bring in](/docs/connections) from Linear, Notion,
-   Confluence, PagerDuty, Buildkite, Plain, and Slack. ctxpipe writes it as
-   Markdown into one git repository for each [Workspace](/docs/workspaces).
-2. **Keep current.** Background jobs mirror changes from your tools, and read a
-   linked repository again after each push. Each job makes
-   [one small commit](/docs/workspaces#what-ctxpipe-writes) that you can review
-   or revert. Then ctxpipe
-   [indexes the new commit](/docs/workspaces/indexing) for search and the graph.
-3. **Serve.** Claude Code, Cursor, Codex, OpenCode, and VS Code read the same
-   Workspace [through one MCP endpoint](/docs/mcp/mcp-docs). ctxpipe returns
-   sources, not answers. Your agent reasons with its own model.
+**Working in one repository?** [Set up local memory](/docs/mcp/local-memory)
+without an account or server.
 
-<ImageSlot
-  title="ctxpipe Workspaces"
-  src="/ctxpipe-workspaces-launch.gif"
-  alt="ctxpipe Workspaces: chat, files, and graph"
-/>
+[Fix an agent connection](/docs/mcp/mcp-docs#troubleshooting) ·
+[Check indexing](/docs/workspaces/indexing#read-the-status) ·
+[Get support](/docs/getting-started/get-in-touch)
+
+## Check your first answer
+
+Ask your agent a question about a process your team has documented.
+
+```text
+Which checks must pass before a release? Open the file behind your answer.
+Cite its path and tell me what you could not verify.
+```
+
+Open the cited file. Compare it with the answer. If the agent finds no file,
+check [which sources the Workspace includes](/docs/connections).
+
+If the guide is stale, you or your agent can edit the Markdown with Git access.
+Review the change in a pull request. After the merge, wait for the index to
+update and ask again. [Workspace chat](/docs/workspaces/chat#change-files)
+can also propose edits in a writable Workspace.
 
 ## Who ctxpipe is for
 
-ctxpipe is for engineering teams that run coding agents across many teams and
-repositories, and for the platform engineers who build the agent harness. It
-helps when:
-
-- agents repeat mistakes that a decision record or a runbook already explains;
-- the context for one change is in several repositories and tools;
-- you must see what an agent read, and correct it in one place.
-
-For the full problem, the teams that ctxpipe is not for, and how ctxpipe
-compares with other approaches, see [ctxpipe.ai](https://www.ctxpipe.ai).
+ctxpipe provides knowledge management for software factories. Your team keeps
+the knowledge in a Git repository. Agents read it through
+[seven read-only MCP tools](/docs/mcp/use-from-your-agent). Git permissions
+control who can edit the files.
 
 ## Key terms
 
@@ -54,13 +52,6 @@ compares with other approaches, see [ctxpipe.ai](https://www.ctxpipe.ai).
 | **Linked repository** | A code repository that a Workspace indexes for search. |
 | **Connection** | The authorization for one tool, such as Linear or Notion. |
 | **Source** | A file in the Workspace repository that says what to read through a connection. |
-
-## Choose your setup
-
-<Cards>
-  <Card title="Hosted ctxpipe" href="/docs/getting-started/quickstart" description="Sign up, connect GitHub, create a Workspace, and connect your agent." />
-  <Card title="Self-host ctxpipe" href="/docs/self-hosting" description="Run the open-source core on your own infrastructure." />
-</Cards>
 
 ## Give these docs to your agent
 

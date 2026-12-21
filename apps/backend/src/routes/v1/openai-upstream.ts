@@ -5,8 +5,15 @@ import { SignatureV4 } from "@smithy/signature-v4"
 
 import type { AppEnv } from "../../app/env.js"
 import { observeWorkspaceChatCompletionStream } from "../../domain/workspaces/workspace-chat-model-proxy.js"
-import { getLogger } from "../../observability/logger.js"
-import { proxiedBody } from "../../retrieval/services/openRouterProvider.js"
+import {
+  TransientHttpError,
+  withTransientHttpRetry,
+} from "../../lib/withTransientHttpRetry.js"
+import { getLogger, log } from "../../observability/logger.js"
+import {
+  isOpenRouterCall,
+  proxiedBody,
+} from "../../retrieval/services/openRouterProvider.js"
 
 type OpenAiProxyContext = Parameters<
   Parameters<OpenAPIHono<AppEnv>["openapi"]>[1]
@@ -117,6 +124,99 @@ async function fetchOpenAiCompatibleUpstream(input: {
   }
 }
 
+/**
+ * The body of a streamed call that asks for the usage, with the cost, in a
+ * last chunk. A client value that is not an object is left out.
+ */
+export function withStreamUsage<T extends Record<string, unknown>>(body: T): T {
+  if (body.stream !== true) return body
+  const options = body.stream_options
+  return {
+    ...body,
+    stream_options: {
+      ...(options && typeof options === "object" && !Array.isArray(options)
+        ? options
+        : {}),
+      include_usage: true,
+    },
+  }
+}
+
+/**
+ * How long the proxy reads on, for the usage, after the client of a call
+ * went away. A gateway with a record of each generation needs no reading.
+ */
+const READ_ON_MS = 60_000
+
+/** The id of the record that OpenRouter keeps of a generation. */
+function generationRecordId(
+  env: AppEnv["Variables"]["env"],
+  target: string,
+  upstream: Response,
+): string | null {
+  return isOpenRouterCall(env.MODEL_PROVIDER, target)
+    ? upstream.headers.get("x-generation-id")
+    : null
+}
+
+/**
+ * The usage of a generation whose stream stopped before its last chunk, as
+ * an SSE chunk for the observer. OpenRouter keeps a record of each
+ * generation with its cost, also of a cancelled one. The record can come
+ * some seconds later, so this tries for about 15 s. Undefined when there is
+ * no record.
+ */
+async function interruptedUsage(
+  env: AppEnv["Variables"]["env"],
+  target: string,
+  path: string,
+  id: string,
+): Promise<Uint8Array | undefined> {
+  const url = `${target.slice(0, -path.length)}/v1/generation?id=${encodeURIComponent(id)}`
+  try {
+    const { data } = await withTransientHttpRetry(
+      async () => {
+        const response = await fetch(url, {
+          headers: {
+            authorization: `Bearer ${env.MODEL_PROVIDER_API_KEY?.trim()}`,
+          },
+          signal: AbortSignal.timeout(5_000),
+        })
+        if (!response.ok)
+          throw new TransientHttpError("no generation record", response.status)
+        return (await response.json()) as {
+          data: {
+            total_cost: number
+            is_byok: boolean
+            upstream_inference_cost: number | null
+            native_tokens_prompt: number | null
+            native_tokens_completion: number | null
+          }
+        }
+      },
+      { retries: 4, baseDelayMs: 1_000 },
+    )
+    const usage = {
+      prompt_tokens: data.native_tokens_prompt,
+      completion_tokens: data.native_tokens_completion,
+      cost: data.total_cost,
+      is_byok: data.is_byok,
+      cost_details: { upstream_inference_cost: data.upstream_inference_cost },
+    }
+    // The first line break ends a line that the stream cut.
+    return new TextEncoder().encode(
+      `\ndata: ${JSON.stringify({ choices: [], usage })}\n\n`,
+    )
+  } catch (error) {
+    log.warn({
+      step: "openai-proxy.interrupted-cost",
+      message: "No cost for an interrupted model call",
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return undefined
+  }
+}
+
 export async function forwardToUpstream(
   c: OpenAiProxyContext,
   path: string,
@@ -153,7 +253,13 @@ export async function forwardToUpstream(
       bedrockRegion: options?.bedrockRegion,
     })
     if (!fetched.ok || attempt >= attempts) break
-    const held = await untilFirstOutput(fetched.upstream, signal)
+    const held = await untilFirstOutput(
+      fetched.upstream,
+      signal,
+      generationRecordId(env, fetched.target, fetched.upstream)
+        ? 0
+        : READ_ON_MS,
+    )
     // A client that went away gets no new call.
     if (!held.lost || signal.aborted) {
       fetched = { ...fetched, upstream: held.response }
@@ -203,8 +309,16 @@ export async function forwardToUpstream(
   const contentType = upstream.headers.get("content-type")
   if (contentType) headers.set("content-type", contentType)
   const status = upstream.status as 200 | 400 | 401 | 404 | 429 | 503
+  const recordId = generationRecordId(env, target, upstream)
   return c.body(
-    observedBody(upstream, options, c.req.raw.signal),
+    observedBody(
+      upstream,
+      options,
+      c.req.raw.signal,
+      recordId
+        ? () => interruptedUsage(env, target, path, recordId)
+        : undefined,
+    ),
     status,
     Object.fromEntries(headers),
   )
@@ -218,11 +332,12 @@ export async function forwardToUpstream(
  * Bedrock then sends neither the call nor text (CTX-1866). Until the first
  * output, a client gets only empty deltas, so holding them back changes
  * nothing it shows. Any other response is given as it is. A client abort
- * cancels the read; a read failure fails the given body.
+ * cancels the read after `readOnMs`; a read failure fails the given body.
  */
 async function untilFirstOutput(
   response: Response,
   signal: AbortSignal,
+  readOnMs: number,
 ): Promise<{ lost: boolean; response: Response; bytes: Uint8Array }> {
   const isStream = response.headers
     .get("content-type")
@@ -230,7 +345,13 @@ async function untilFirstOutput(
   if (response.status !== 200 || !isStream || !response.body)
     return { lost: false, response, bytes: new Uint8Array(0) }
   const reader = response.body.getReader()
-  const cancel = () => void reader.cancel(signal.reason).catch(() => {})
+  let timer: NodeJS.Timeout | undefined
+  const cancel = () => {
+    timer = setTimeout(
+      () => void reader.cancel(signal.reason).catch(() => {}),
+      readOnMs,
+    )
+  }
   signal.addEventListener("abort", cancel, { once: true })
   if (signal.aborted) cancel()
   const observer = observeWorkspaceChatCompletionStream()
@@ -255,6 +376,7 @@ async function untilFirstOutput(
     failure = error
   } finally {
     signal.removeEventListener("abort", cancel)
+    clearTimeout(timer)
   }
   const bytes = Buffer.concat(held)
   if (done) observer.end()
@@ -292,11 +414,17 @@ type CompletionObserver = {
   onObservedComplete?: (status: number) => void | Promise<void>
 }
 
-/** Close the observation on EOF, upstream failure, or client cancellation. */
+/**
+ * Close the observation on EOF, upstream failure, or client cancellation. The
+ * usage of a stream that did not end comes from `lateUsage`. Without that, the
+ * proxy reads the stream on for `READ_ON_MS`, so that a client cannot hide
+ * the cost of a call with a cancel. The client does not wait for either.
+ */
 function observedBody(
   response: Response,
   observer?: CompletionObserver,
   signal?: AbortSignal,
+  lateUsage?: () => Promise<Uint8Array | undefined>,
 ): ReadableStream<Uint8Array> {
   if (!observer?.observe || !response.body) {
     void observer?.onObservedComplete?.(response.status)
@@ -316,9 +444,35 @@ function observedBody(
     signal?.removeEventListener("abort", abort)
     await observer.onObservedComplete?.(status)
   }
-  const abort = () => {
-    void finish(499).finally(() => reader.cancel().catch(() => {}))
+  const interrupt = async (status: number) => {
+    if (ended) return
+    ended = true
+    signal?.removeEventListener("abort", abort)
+    if (lateUsage) {
+      void reader.cancel().catch(() => {})
+      const usage = await lateUsage()
+      if (usage) observer.observe?.(usage)
+    } else await readOn()
+    await observer.onObservedComplete?.(status)
   }
+  const readOn = async () => {
+    const timer = setTimeout(
+      () => void reader.cancel().catch(() => {}),
+      READ_ON_MS,
+    )
+    try {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) return
+        observer.observe?.(value)
+      }
+    } catch {
+      /* the upstream failed: there is no usage to read */
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const abort = () => void interrupt(499)
   signal?.addEventListener("abort", abort, { once: true })
   if (signal?.aborted) abort()
   const endMarker = sseEndMarker()
@@ -344,14 +498,11 @@ function observedBody(
           }
         }
       } catch (error) {
-        await finish(502)
+        void interrupt(502)
         controller.error(error)
       }
     },
-    async cancel(reason) {
-      await finish(499)
-      await reader.cancel(reason)
-    },
+    cancel: abort,
   })
 }
 

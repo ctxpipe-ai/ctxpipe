@@ -2,7 +2,7 @@
 
 How to read hosted telemetry and how to send a laptop into it. What runs and how it is deployed: factory `machines/observability`. Agents: [observability skill](../../.agents/skills/observability/SKILL.md).
 
-HyperDX: https://hyperdx.ctxpipe.dev, behind Cloudflare Access (factory `machines/observability`, CTX-1216). Spans keep the prompt text; Langfuse is gone. OTLP: https://otel.ctxpipe.dev with `OTEL_EXPORTER_OTLP_HEADERS=CF-Access-Client-Id=<id>,CF-Access-Client-Secret=<secret>`: a Cloudflare Access service token, one for each kind of sender, so a leaked one can be revoked alone. Production sends with `telemetry` (the GitHub secret `OBSERVABILITY_OTLP_HEADERS` of the environment `production`), previews with `telemetry-preview` (the same secret name in the environment `Preview`), laptops with `telemetry-local`. The values are in production Secrets Manager at `cloudflare/access/<name>`.
+HyperDX: https://hyperdx.ctxpipe.dev, behind Cloudflare Access (factory `machines/observability`, CTX-1216). Spans keep the prompt text. OTLP: https://otel.ctxpipe.dev with `OTEL_EXPORTER_OTLP_HEADERS=CF-Access-Client-Id=<id>,CF-Access-Client-Secret=<secret>`: a Cloudflare Access service token, one for each kind of sender, so a leaked one can be revoked alone. Production sends with `telemetry` (the GitHub secret `OBSERVABILITY_OTLP_HEADERS` of the environment `production`), previews with `telemetry-preview` (the same secret name in the environment `Preview`), laptops with `telemetry-local`. The values are in production Secrets Manager at `cloudflare/access/<name>`.
 
 ## Accounts
 
@@ -13,7 +13,7 @@ HyperDX: open https://hyperdx.ctxpipe.dev, pass Access with your `ctxpipe.ai` Go
 1. Copy `x-request-id`, or the time, user, and org.
 2. Set the environment. Hosted apps use `production` or `pr-<digits>`. This stack uses `observability`. A laptop opt-in is `local-<name>`. Dashboards that default to `production` are listed below. Clear that chip to see a preview or a local run.
 3. Open saved search **Request by id** (logs) or **Request by id (traces)** and set the where clause to `LogAttributes['request.id'] = '<id>'` or `SpanAttributes['request.id'] = '<id>'`. Read `TraceId` and open the trace.
-4. LLM prompt and completion text is on the gen_ai span in HyperDX (`SpanAttributes['gen_ai.prompt']` and the other `gen_ai.*` keys). Traces stay 30 days.
+4. LLM prompt and completion text is on the gen_ai span in HyperDX (`SpanAttributes['gen_ai.input.messages']`, `SpanAttributes['gen_ai.output.messages']`, and the other `gen_ai.*` keys). An `ingestion.model_call` span keeps no prompt text. Traces stay 30 days.
 5. If the window is empty, check the environment chip and the service (`backend`, `openworkflow`, `codesearch`, `ui`). Stdout of a process that never exported: on AWS, `service.name=cloudwatch:<log group>` in HyperDX, or CloudWatch through the audit role ([Agent hosts](#agent-hosts)); on Railway, until the cutover, the Railway MCP.
 
 ## Dashboards

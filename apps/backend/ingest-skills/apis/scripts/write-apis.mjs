@@ -50,6 +50,7 @@ import {
   normalizePath,
   operationKey,
   plainText,
+  serviceLinksApis,
 } from "./apis-lib.mjs"
 
 const MAX_PLAN_BYTES = 256 * 1024
@@ -422,18 +423,9 @@ function operationsDone() {
     codeRoot,
     candidates,
   })
-  let at = done.size
-  if (service) {
-    const claims =
-      fileClaims(stepTexts(step, [service]).get(service) ?? "") ?? new Set()
-    if (
-      apiFiles.some(
-        (file) => !claims.has(`${relativeTo(service, file.path)} EXPOSES_API`),
-      )
-    )
-      at = Math.min(at, Math.max(0, candidates.size - 1))
-  }
-  return at
+  return serviceLinksApis(step, service, apiFiles)
+    ? done.size
+    : Math.min(done.size, Math.max(0, candidates.size - 1))
 }
 
 writeStep(step, plans, skipped, { cursorAt: operationsDone })

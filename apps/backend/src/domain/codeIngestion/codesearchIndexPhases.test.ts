@@ -443,6 +443,34 @@ describe("codesearchIndexScipLang result", () => {
 })
 
 describe("codesearchIndexMergeScip", () => {
+  // The merge and the upload of a large index can pass the 10 s after which
+  // codesearch closes a request (CTX-2068).
+  it("asks for 202 and reads the shard count of the merge back", async () => {
+    let prefer: string | null = null
+    let reads = 0
+    server.use(
+      http.post(`${base}/:repositoryId/index/merge-scip`, ({ request }) => {
+        prefer = request.headers.get("prefer")
+        return HttpResponse.json(
+          { ok: true, status: "running" },
+          { status: 202 },
+        )
+      }),
+      http.get(`${base}/:repositoryId/index/merge-scip`, () => {
+        reads += 1
+        if (reads === 1) return HttpResponse.json({ status: "running" })
+        return HttpResponse.json({ status: "succeeded", shardCount: 3 })
+      }),
+    )
+    await expect(
+      codesearchIndexMergeScip({ repositoryId: "repo_1", orgId: "org_1" }, [
+        "go",
+      ]),
+    ).resolves.toEqual({ shardCount: 3 })
+    expect(prefer).toBe("respond-async")
+    expect(reads).toBe(2)
+  })
+
   it("sends an empty languagesToMerge array so merge omits leftover shards", async () => {
     let body: unknown
     server.use(

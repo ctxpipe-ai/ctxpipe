@@ -1,5 +1,9 @@
 import type { Pool, PoolClient } from "pg"
 
+import {
+  effectiveOrganizationClassificationSql,
+  effectiveUserClassificationSql,
+} from "../domain/account-classification.js"
 import { log } from "../observability/logger.js"
 import { quoteIdent } from "./provision-app-role.js"
 import { CRM_MILESTONES } from "./schema/crm_intake_outbox.js"
@@ -16,17 +20,24 @@ export const CONSOLE_ROLE_NAME = "ctxpipe_console"
  * rename one, drop the view first.
  */
 const READ_VIEWS: Record<string, string> = {
-  users: `SELECT id, name, email, email_verified, banned, ban_reason, ban_expires, created_at FROM public.users`,
-  organizations: `SELECT id, name, slug, created_at FROM public.organizations`,
+  // The reporting classification of each account (ADR-074 decision 7) is at
+  // the end, so the console of the earlier release reads the views as before.
+  users: `SELECT users.id, users.name, users.email, users.email_verified, users.banned, users.ban_reason, users.ban_expires, users.created_at, ${effectiveUserClassificationSql} AS classification, user_classifications.override AS classification_override FROM public.users LEFT JOIN public.user_classifications ON user_classifications.user_id = users.id`,
+  organizations: `SELECT organizations.id, organizations.name, organizations.slug, organizations.created_at, ${effectiveOrganizationClassificationSql} AS classification, organization_classifications.override AS classification_override FROM public.organizations LEFT JOIN public.organization_classifications ON organization_classifications.organization_id = organizations.id`,
   members: `SELECT id, organization_id, user_id, role, created_at FROM public.members`,
   invitations: `SELECT id, organization_id, email, role, status, expires_at, inviter_id, created_at FROM public.invitations`,
   sessions: `SELECT id, user_id, active_organization_id, ip_address, user_agent, created_at, expires_at FROM public.sessions`,
   // The place stays out of `users`: an agent's read of a user gets no place.
-  user_places: `SELECT user_id, signed_in_at, country, city, latitude, longitude FROM public.user_last_sign_in`,
+  user_places: `SELECT user_id, signed_in_at, country, city, latitude, longitude, place_recorded_at FROM public.user_last_sign_in`,
   // The milestone rows of the CRM outbox (CTX-1991), never `payload`. A
   // unique index keeps one row for each user and milestone. Each milestone
   // row has `occurred_at`: only a sign-up row of an earlier release has none.
   milestones: `SELECT user_id, source AS milestone, occurred_at FROM public.crm_intake_outbox WHERE source IN (${CRM_MILESTONES.map((m) => `'${m}'`).join(", ")})`,
+  // USD for each organization, hour and stage (CTX-2153). It holds no user.
+  organization_model_costs: `SELECT org_id AS organization_id, hour, stage, sum(cost_usd) AS cost_usd FROM public.organization_model_costs GROUP BY org_id, hour, stage`,
+  // One row for each secondary account of a group (ADR-074 decision 8). The
+  // primary has no row of its own. Only `admin.link-accounts` changes it.
+  account_links: `SELECT primary_user_id, user_id, linked_at FROM public.account_links`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */

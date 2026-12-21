@@ -59,7 +59,7 @@ permissions: {}
 jobs:
   proof:
     name: Ingestion v2 proof (Docker)
-    runs-on: blacksmith-8vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 360
     # GH_APP_ID, GH_PRIVATE_KEY and MODEL_PROVIDER_API_KEY are secrets
     # of the workbench-main environment, which only main reaches.
@@ -80,7 +80,7 @@ jobs:
             exit 1
           }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-buildx
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Write the Compose settings
         env:
           RUNNER_TEMP_DIR: ${{ runner.temp }}

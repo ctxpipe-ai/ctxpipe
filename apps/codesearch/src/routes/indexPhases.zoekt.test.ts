@@ -32,10 +32,8 @@ vi.mock("../observability/logger.js", () => ({
 }))
 
 import { errorFromIndexerExit } from "../domain/indexing/memoryFitError.js"
-import {
-  registerIndexPhaseRoutes,
-  resetPhaseRunsForTests,
-} from "./indexPhases.js"
+import { resetDetachedRunsForTests } from "./detachedRuns.js"
+import { registerIndexPhaseRoutes } from "./indexPhases.js"
 
 function createTestApp() {
   const app = new OpenAPIHono<AppEnv>()
@@ -58,7 +56,7 @@ describe("POST /{repoId}/index/zoekt", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetIndexPipelineAdmissionForTests()
-    resetPhaseRunsForTests()
+    resetDetachedRunsForTests()
     getAccessibleRepositoryMock.mockResolvedValue({
       id: "repo_aaaaaa",
       orgId: "org_mock123",

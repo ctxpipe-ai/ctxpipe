@@ -106,17 +106,15 @@ export function defineWorkspaceUnlinkRetractionWorkflow() {
           workspaceRepositoryUrl: revision.remote.url,
           observedAt: new Date(createdAt).toISOString(),
         })
-        // A file that the validator cannot delete stays. The job
-        // result lists it, so the retraction does not fail forever.
+        // A file that the retraction cannot change stays. The job
+        // result lists it with its reason, so the retraction does not fail
+        // forever.
         if (plan.skipped.length)
-          getLogger().warn(
-            "The unlink retraction left files outside the allowed knowledge folders unchanged",
-            {
-              workspaceId: input.workspaceId,
-              jobId: input.jobId,
-              skipped: plan.skipped,
-            },
-          )
+          getLogger().warn("The unlink retraction left files unchanged", {
+            workspaceId: input.workspaceId,
+            jobId: input.jobId,
+            skipped: plan.skipped,
+          })
         // The pull request and issue mirrors of the repository go in
         // the same commit (CTX-1698).
         const mirrors = await githubMirrorPathsOf({

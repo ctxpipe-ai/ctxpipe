@@ -19,7 +19,6 @@ import {
   userLabel,
 } from "./auth.js"
 import {
-  CLIENT_COMMANDS,
   CLIENT_LABELS,
   CLIENTS,
   type Client,
@@ -27,7 +26,7 @@ import {
   type McpAuthMode,
 } from "./constants.js"
 import { readJsonObject } from "./fs-operations.js"
-import { commandExists } from "./system.js"
+import { clientInstalled } from "./system.js"
 import { muted, printWizardHeader } from "./ui.js"
 
 type Choice<T extends string> = {
@@ -127,9 +126,7 @@ export async function promptMemoryInitWizard(
 async function promptMemoryAgents(): Promise<Client[]> {
   const detectSpinner = spinner()
   detectSpinner.start("Detecting installed agents")
-  const detected = CLIENTS.filter((client) =>
-    commandExists(CLIENT_COMMANDS[client]),
-  )
+  const detected = CLIENTS.filter((client) => clientInstalled(client))
   detectSpinner.stop(
     detected.length > 0
       ? `Detected ${detected.length} agent${detected.length === 1 ? "" : "s"}`
@@ -442,9 +439,7 @@ async function promptMcpAuth(current: { auth: string | null }): Promise<{
 async function promptAgents(): Promise<Client[]> {
   const detectSpinner = spinner()
   detectSpinner.start("Detecting installed agents")
-  const detected = CLIENTS.filter((client) =>
-    commandExists(CLIENT_COMMANDS[client]),
-  )
+  const detected = CLIENTS.filter((client) => clientInstalled(client))
   detectSpinner.stop(
     detected.length > 0
       ? `Detected ${detected.length} agent${detected.length === 1 ? "" : "s"}`

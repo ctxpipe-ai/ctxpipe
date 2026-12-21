@@ -22,14 +22,22 @@ export type GithubPrReview = {
   author: GithubActor
   state: string
   body: string
+  /** The page of the review on GitHub. */
+  url: string
+  /** The text of a bot review in the mirror (`reduceBotComment` when absent). */
+  shortened?: string
   submittedAt: string | null
 }
 
-type GithubPrComment = {
+export type GithubPrComment = {
   id: number
   kind: "conversation" | "review"
   author: GithubActor
   body: string
+  /** The page of the comment on GitHub. */
+  url: string
+  /** The text of a bot comment in the mirror (`reduceBotComment` when absent). */
+  shortened?: string
   createdAt: string
   path?: string
   line?: number | null
@@ -63,4 +71,6 @@ export type GithubPullRequestSnapshot = {
   reviews: GithubPrReview[]
   comments: GithubPrComment[]
   requiredChecks: GithubPrRequiredCheck[]
+  /** The model summaries of its long bot comments, by the hash of the comment. */
+  botSummaries?: Record<string, string>
 }

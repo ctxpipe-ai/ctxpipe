@@ -3,8 +3,17 @@ import { fileURLToPath } from "node:url"
 
 import { config } from "dotenv"
 import { eq, sql } from "drizzle-orm"
+import { decodeJwt } from "jose"
 import { HttpResponse, http } from "msw"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 import { useMswServer } from "../../test/msw.js"
 import { recordSpans } from "../../test/spans.js"
@@ -30,9 +39,15 @@ const repositoryId = `repo_follow_up_${suffix}`
 const codesearch = "http://codesearch.follow-up.test"
 const tip = "b".repeat(40)
 
-useMswServer(
-  http.post(`${codesearch}/:repositoryId/resolve-ref`, () =>
-    HttpResponse.json({ hash: tip, branch: "main" }),
+// codesearch accepts the ref read and gives it on the read back (CTX-2068).
+const server = useMswServer(
+  http.post(`${codesearch}/:repositoryId/resolve-ref`, ({ request }) =>
+    request.headers.get("prefer") === "respond-async"
+      ? HttpResponse.json({ ok: true, status: "running" }, { status: 202 })
+      : HttpResponse.json({ error: "no 202 asked" }, { status: 500 }),
+  ),
+  http.get(`${codesearch}/:repositoryId/resolve-ref`, () =>
+    HttpResponse.json({ status: "succeeded", hash: tip, branch: "main" }),
   ),
 )
 
@@ -102,5 +117,41 @@ describe("enqueueFollowUpIfTipAhead (Postgres)", () => {
       workflowName: "repository-ingestion-orchestrator",
       requestId: "req_parent_ingestion",
     })
+  })
+
+  // A ref read can wait longer than the 5 minutes of a token (CTX-2068).
+  it("signs a new token for each read back of a ref read", async () => {
+    const { resolveRepositoryRef } =
+      await import("../domain/codeIngestion/queue.js")
+    vi.useFakeTimers({ toFake: ["Date"] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    let reads = 0
+    server.use(
+      http.get(`${codesearch}/:repositoryId/resolve-ref`, ({ request }) => {
+        reads += 1
+        const bearer = (request.headers.get("authorization") ?? "").slice(7)
+        const { exp = 0 } = decodeJwt(bearer)
+        if (exp * 1000 <= Date.now())
+          return HttpResponse.json({ error: "expired" }, { status: 401 })
+        if (reads === 1) {
+          // The run waits longer than the life of a token.
+          vi.setSystemTime(Date.now() + 6 * 60_000)
+          return HttpResponse.json({ status: "running" })
+        }
+        return HttpResponse.json({
+          status: "succeeded",
+          branch: "main",
+          hash: tip,
+        })
+      }),
+    )
+    await expect(
+      withLogger(createLogger({ test: "ref-read" }), () =>
+        resolveRepositoryRef({ orgId, repositoryId }),
+      ),
+    ).resolves.toEqual({ branch: "main", hash: tip })
+    expect(reads).toBe(2)
   })
 })

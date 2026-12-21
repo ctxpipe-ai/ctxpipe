@@ -1,5 +1,5 @@
 ---
-title: Self-host ctxpipe
+title: Self-hosting
 description: Run the open-source core of ctxpipe on your own infrastructure. Learn which services and tasks you own.
 ---
 
@@ -10,10 +10,12 @@ your deployment to the provider that you choose.
 
 ## Choose a deployment path
 
-| Path | Use it when | You operate |
-| --- | --- | --- |
-| [Docker Compose](/docs/self-hosting/deployment/docker) | You evaluate ctxpipe, or run a small internal deployment on one host. | One Compose project and its volumes |
-| [AWS CDK](/docs/self-hosting/deployment/aws) | You run ctxpipe in your own AWS account. | The `CtxPipe` construct, a domain, and model access |
+<Cards>
+  <Card title="Docker Compose" href="/docs/self-hosting/deployment/docker" description="Evaluate ctxpipe or run a small team deployment on one host." />
+  <Card title="AWS CDK" href="/docs/self-hosting/deployment/aws" description="Deploy one stack per organization. You need a domain and model access." />
+</Cards>
+
+Already running? [Verify the deployment](/docs/self-hosting/quickstart#2-check-the-deployment).
 
 Each path provides the same services in a different way:
 
@@ -23,8 +25,6 @@ Each path provides the same services in a different way:
 | Knowledge store | ClickHouse container | ClickHouse on one EC2 host, old parts on S3 |
 | Sandboxes | Docker-in-Docker (`dind`) | A Graviton EC2 Docker host |
 | Public origin | Your TLS proxy in front of the backend | Route 53 and a load balancer |
-
-Start with the [quickstart](/docs/self-hosting/quickstart). It covers each path.
 
 ## What you run
 

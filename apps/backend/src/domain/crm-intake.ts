@@ -19,6 +19,7 @@ import { alias } from "drizzle-orm/pg-core"
 import { deploymentEnvironment } from "../../../../shared/deployment-environment.js"
 import { parseEnv } from "../config/env.js"
 import { getSystemDb, tryGetOrgDb, withOrgDbContext } from "../db/client.js"
+import { userClassifications } from "../db/schema/account_classifications.js"
 import {
   members,
   oauthAccessTokens,
@@ -42,6 +43,7 @@ import { generateObjectId } from "../lib/id.js"
 import { storedConnectionStatus } from "../models/connection-status.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
+import { effectiveUserClassificationSql } from "./account-classification.js"
 
 /*
  * Each sign-up becomes a person in the CRM of the ctxpipe team (CTX-1630),
@@ -65,6 +67,8 @@ type CrmIntakeTarget = { url: string; clientId: string; clientSecret: string }
 const FIRST_SEND_DELAY_MS = 5 * 60_000
 /** A claimed row is not claimed again for this time, while its send runs. */
 const CLAIM_LEASE_MS = 2 * 60_000
+/** The retry of a classification or an account group: missing CRM fields and duplicate links may need an operator to resolve. */
+const CRM_STATE_RETRY_MS = 60 * 60_000
 const STALE_AFTER_MS = 24 * 60 * 60_000
 
 /** The intake refuses a larger body. */
@@ -150,14 +154,12 @@ export async function recordSignupForCrm(user: {
 /**
  * Records a sign-up that the early-access gate refused, as `app-waitlist`,
  * due now. It has no user. One email has at most one unsent row: a second
- * try before the send adds none. A failure does not change the refusal, and
- * the log names the SQLSTATE only.
+ * try before the send adds none. The row holds no name: nobody verified the
+ * person, and the name is free text (CTX-2161). The sign-up row brings the
+ * name later. A failure does not change the refusal, and the log names the
+ * SQLSTATE only.
  */
-export async function recordWaitlistForCrm(contact: {
-  email: string
-  name?: string
-}): Promise<void> {
-  const name = contact.name === undefined ? undefined : shortName(contact.name)
+export async function recordWaitlistForCrm(email: string): Promise<void> {
   const occurredAt = new Date()
   try {
     await getSystemDb()
@@ -167,8 +169,7 @@ export async function recordWaitlistForCrm(contact: {
         source: "app-waitlist",
         occurredAt,
         payload: {
-          email: contact.email.toLowerCase(),
-          ...(name ? { name } : {}),
+          email: email.toLowerCase(),
           occurredAt: occurredAt.toISOString(),
         },
         nextAttemptAt: new Date(),
@@ -642,6 +643,138 @@ export async function sendDueCrmRows(
   return counts
 }
 
+type CrmStateEvent = "account-classification" | "account-links"
+
+/**
+ * Claim a sent sign-up whose current value differs from the last acknowledgment.
+ * Each event has its own lease. After a timeout, send the current value even if
+ * it now equals the last acknowledgment. Twenty may have received the old request.
+ */
+async function claimCrmState(event: CrmStateEvent, now: Date) {
+  const t = crmIntakeOutbox
+  const links = event === "account-links"
+  const due = links ? t.accountLinksDueAt : t.classificationDueAt
+  const internal = sql<boolean>`${sql.raw(effectiveUserClassificationSql)} <> 'customer'`
+  // One primary followed by the other ids in byte order. No group gives null.
+  const group = sql<string[] | null>`(
+    select array[g.primary_user_id] || array(
+      select m.user_id from public.account_links m
+      where m.primary_user_id = g.primary_user_id
+      order by m.user_id collate "C")
+    from (
+      select l.primary_user_id from public.account_links l where l.user_id = ${t.userId}
+      union all
+      select ${t.userId} where exists (
+        select 1 from public.account_links l where l.primary_user_id = ${t.userId})
+    ) g)`
+  // An ordinary customer needs no initial classification. A user who lost
+  // verification can still unlink, so the email check applies only to the flag.
+  const changed = links
+    ? sql`${t.crmAccountIds} is distinct from ${group}`
+    : and(
+        or(
+          internal,
+          isNotNull(userClassifications.override),
+          isNotNull(t.crmInternal),
+        ),
+        sql`${t.crmInternal} is distinct from (${internal})`,
+      )
+  return getSystemDb().transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        id: t.id,
+        appUserId: users.id,
+        value: links ? group : internal,
+      })
+      .from(t)
+      .innerJoin(users, eq(users.id, t.userId))
+      .leftJoin(userClassifications, eq(userClassifications.userId, users.id))
+      .where(
+        and(
+          eq(t.source, "app-signup"),
+          isNotNull(t.sentAt),
+          links ? undefined : eq(users.emailVerified, true),
+          or(lte(due, now), and(isNull(due), changed)),
+        ),
+      )
+      .orderBy(sql`${due} asc nulls first`, asc(t.sentAt), asc(t.id))
+      .limit(1)
+      .for("update", { of: t, skipLocked: true })
+    if (!row) return
+    const lease = new Date(now.getTime() + CLAIM_LEASE_MS)
+    await tx
+      .update(t)
+      .set(
+        links ? { accountLinksDueAt: lease } : { classificationDueAt: lease },
+      )
+      .where(eq(t.id, row.id))
+    return { ...row, lease, due }
+  })
+}
+
+/**
+ * Post outside the transaction. Acknowledge the value sent only while we own
+ * the lease. A concurrent change then goes out on the next pass.
+ */
+async function sendCrmState(
+  target: CrmIntakeTarget,
+  now: Date,
+  event: CrmStateEvent,
+  limit: number,
+) {
+  const t = crmIntakeOutbox
+  const url = new URL("events", target.url).href
+  for (let i = 0; i < limit; i++) {
+    const row = await claimCrmState(event, now)
+    if (!row) break
+    const { appUserId, value } = row
+    const body =
+      typeof value === "boolean"
+        ? { event, appUserId, internal: value }
+        : { event, appUserId, accountIds: value ?? [] }
+    const status = await post(url, target, JSON.stringify(body))
+    const retry =
+      status === 202 ? null : new Date(now.getTime() + CRM_STATE_RETRY_MS)
+    await getSystemDb()
+      .update(t)
+      .set(
+        typeof value === "boolean"
+          ? {
+              classificationDueAt: retry,
+              crmInternal: retry ? undefined : value,
+            }
+          : {
+              accountLinksDueAt: retry,
+              crmAccountIds: retry ? undefined : value,
+            },
+      )
+      .where(and(eq(t.id, row.id), eq(row.due, row.lease)))
+    if (status !== 202) {
+      log.warn({
+        step:
+          event === "account-links"
+            ? "crm-intake.account-links"
+            : "crm-intake.classification",
+        message: "CRM intake will retry the account update",
+        status: String(status),
+      })
+      // A conflict concerns just this contact. A service failure can affect all of them.
+      if (status !== 409) break
+    }
+  }
+}
+
+export function sendCrmClassifications(
+  target: CrmIntakeTarget,
+  now = new Date(),
+) {
+  return sendCrmState(target, now, "account-classification", 4)
+}
+
+export function sendCrmAccountLinks(target: CrmIntakeTarget, now = new Date()) {
+  return sendCrmState(target, now, "account-links", 10)
+}
+
 /**
  * Starts the send in the worker: at start, after the backfill, and then each
  * minute. It starts nothing, and returns false, on each deployment that must
@@ -676,6 +809,8 @@ export function startCrmIntakeSender(env: Env = process.env): boolean {
         )
       }
       await sendDueCrmRows(target)
+      await sendCrmClassifications(target)
+      await sendCrmAccountLinks(target)
     })()
       .catch((error: unknown) =>
         log.error({

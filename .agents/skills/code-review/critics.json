@@ -19,7 +19,7 @@
             "effort": "medium"
           },
           {
-            "model": "gpt-6.1-sol",
+            "model": "gpt-6.3-astra",
             "effort": "medium"
           }
         ],
@@ -77,7 +77,7 @@
       "models": {
         "full": [
           {
-            "model": "gpt-6.1-sol",
+            "model": "gpt-6.3-astra",
             "effort": "high"
           },
           {
@@ -139,7 +139,7 @@
             "effort": "high"
           },
           {
-            "model": "gpt-6.1-sol",
+            "model": "gpt-6.3-astra",
             "effort": "high"
           }
         ]

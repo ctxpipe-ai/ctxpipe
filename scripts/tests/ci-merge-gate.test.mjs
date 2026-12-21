@@ -2568,6 +2568,12 @@ test("the critics cause and the log of factory review gate hold no URL or creden
   const ci = readFileSync(join(root, ".github/workflows/ci.yaml"), "utf8")
   const fn = /^ {10}redact\(\) \{\n[\s\S]*?^ {10}\}$/m.exec(ci)?.[0]
   assert.ok(fn, "the redact function of the critics job")
+  // The LLM job redacts the stderr of the selector with the same function.
+  const copies = [...ci.matchAll(/^ {10}redact\(\) \{\n[\s\S]*?^ {10}\}$/gm)].map(
+    (match) => match[0],
+  )
+  assert.equal(copies.length, 2, "the critics job and the LLM job")
+  assert.ok(copies.every((copy) => copy === fn), "both copies are equal")
   const redact = (text) => {
     const run = spawnSync("bash", ["-c", `${fn}\nredact`], {
       input: `${text}\n`,

@@ -1328,8 +1328,12 @@ it.each([
   async ({ toolCalls }) => {
     // gpt-oss on Bedrock can end a generation with `stop` after hidden
     // reasoning only: the answer has no content delta.
+    let fixture:
+      | { orgId: string; conversationId: string; modelRequests: unknown[] }
+      | undefined
     await withNativeChatFixture(
       async (f) => {
+        fixture = f
         const runId = `${f.conversationId}-empty-answer`
         const chunks: Array<{ type: string; message?: string }> = []
         for await (const chunk of streamTanstackWorkspaceChat({
@@ -1356,7 +1360,28 @@ it.each([
           await workspaceChatPersistence().stores.runs.get(runId),
         ).toMatchObject({ status: "failed", error: { message } })
       },
-      undefined,
+      // A file of the sandbox changes during the last model call. The
+      // sandbox watcher sees the change before the turn fails, and the chat
+      // engine sends that file event after the RUN_ERROR of the turn.
+      async () => {
+        const f = fixture
+        if (!f || f.modelRequests.length !== toolCalls + 3) return
+        const [instance] = await withOrgDbContext(f.orgId, () =>
+          listSandboxInstances({ conversationId: f.conversationId }),
+        )
+        if (!instance?.providerSandboxId)
+          throw new Error("The folder of the native sandbox is missing")
+        await writeFile(
+          join(instance.providerSandboxId, "late-change.md"),
+          "A change at the end of the turn.\n",
+        )
+        // The watcher of a Linux sandbox looks for changes each 700 ms; the
+        // macOS watcher sees a change at once. The engine gives no signal
+        // when the watcher sees the change, so the test waits for three
+        // polls. A watcher that misses all three makes this run prove
+        // nothing, but it cannot make the test fail.
+        await new Promise((resolve) => setTimeout(resolve, 2_000))
+      },
       {
         reply: "",
         toolCall: (request) =>

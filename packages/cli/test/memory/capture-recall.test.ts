@@ -1,14 +1,17 @@
 import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { join, relative } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   classifyText,
   observeCapture,
   digestCapture,
+  openCandidates,
 } from "../../src/memory/capture.js"
+import { personalFile } from "../../src/memory/judge.js"
+import { stubCueEnv } from "./cue-env.js"
 
 describe("memory/capture recall", () => {
   it("keeps the rule forms that a person states without an imperative cue", () => {
@@ -106,6 +109,7 @@ describe("memory/capture recall", () => {
 })
 
 describe("memory/capture personal destination", () => {
+  beforeEach(stubCueEnv)
   afterEach(() => vi.unstubAllEnvs())
 
   const capture = (host: "claude" | "codex" | "cursor") => {
@@ -116,47 +120,52 @@ describe("memory/capture personal destination", () => {
       cwd,
       payload: { prompt: "Don't ask me before you post the status." },
     })
-    return digestCapture({ cwd })
+    return cwd
   }
+  const destination = (cwd: string) =>
+    openCandidates(cwd).candidates[0]?.destination
 
   it("names the user instructions file of the capturing host, never .ai/memory", () => {
     vi.stubEnv("CLAUDE_CONFIG_DIR", "")
     vi.stubEnv("CODEX_HOME", "")
-    expect(capture("claude").lines[0]?.destination).toBe(
-      "~/.claude/CLAUDE.md, as one short line",
-    )
-    expect(capture("codex").lines[0]?.destination).toBe(
-      "~/.codex/AGENTS.md, as one short line",
-    )
-    expect(capture("cursor").lines[0]?.destination).toBe(
-      "the user instructions of your agent host, as one short line",
+    expect(destination(capture("claude"))).toBe("~/.claude/CLAUDE.md")
+    expect(destination(capture("codex"))).toBe("~/.codex/AGENTS.md")
+    expect(destination(capture("cursor"))).toBe(
+      "the user instructions of your agent host",
     )
     vi.stubEnv("CLAUDE_CONFIG_DIR", "/home/dev/.claude-work")
-    expect(capture("claude").lines[0]?.destination).toBe(
-      "/home/dev/.claude-work/CLAUDE.md, as one short line",
+    expect(destination(capture("claude"))).toBe(
+      "/home/dev/.claude-work/CLAUDE.md",
     )
   })
 
-  it("tells the agent to add one line to that file, or to dismiss a line that is there", () => {
-    const { message } = capture("claude")
-    expect(message).toContain("class: personal")
-    expect(message).not.toContain("capture-lesson skill")
+  it("gives the digest only the count of the personal lines and their file, never a quote", () => {
+    const cwd = capture("claude")
+    const { message, lines } = digestCapture({ cwd })
+    expect(lines).toEqual([])
+    expect(message).not.toContain("post the status")
+    expect(message).not.toContain("CLAUDE.md")
+    // The path is under `~`: the home folder can name the person's account.
     expect(message).toContain(
-      "A personal line goes as one short line to the file that it names, never to .ai/memory.",
+      `1 personal line(s) wait for the person in ${join("~", relative(homedir(), personalFile(cwd)))}. Only the person opens that file. Do not open it, and do not write a personal line to any file.`,
     )
-    expect(message).toContain("If the file already has that line, dismiss it.")
-    expect(message).toContain(
-      "In your report, list each line that you added to that file.",
+    expect(message).not.toContain(homedir())
+    expect(message).not.toContain(
+      String(openCandidates(cwd).candidates[0]?.candidateId),
     )
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-lesson-"))
+    // A home folder with a double slash still gives the path under `~`.
+    vi.stubEnv("HOME", `${homedir().replace(/\/([^/]*)$/, "//$1")}`)
+    const twice = digestCapture({ cwd }).message
+    expect(twice).toContain("wait for the person in ~/.cache/ctxpipe/capture/")
+    const lessonCwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-lesson-"))
     observeCapture({
       host: "claude",
       eventType: "UserPromptSubmit",
-      cwd,
+      cwd: lessonCwd,
       payload: { prompt: "Never use the shared queue." },
     })
-    const lesson = digestCapture({ cwd }).message
-    expect(lesson).not.toContain("class: personal")
+    const lesson = digestCapture({ cwd: lessonCwd }).message
+    expect(lesson).not.toContain("personal line")
     expect(lesson).toContain("to: .ai/memory with the capture-lesson skill")
   })
 })

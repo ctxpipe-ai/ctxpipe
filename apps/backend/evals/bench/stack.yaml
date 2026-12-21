@@ -63,6 +63,8 @@ services:
   otel:
     extends: { file: ../../../../docker-compose.yml, service: otel-collector }
     profiles: [bench]
+    # The files belong to the user of the host, who reads them (record.py).
+    user: ${ORGBENCH_USER:?}
     ports: !override ["127.0.0.1:4360:4318"]
     volumes: !override
       - ${ORGBENCH_STACK_OTEL:?}:/otel
@@ -100,7 +102,7 @@ services:
   # and the services of the project ctxpipe-bench do not change. It runs the
   # image `codesearchImage` of its twin (ORGBENCH_TWIN_CODESEARCH_IMAGE), else
   # the image of the codesearch above, and it reads the database of its twin
-  # (ORGBENCH_TWIN_DB) through the host port of Postgres. stack.sh gives its
+  # (ORGBENCH_TWIN_DB) through the network of the stores. stack.sh gives its
   # port (ORGBENCH_TWIN_CODESEARCH_PORT). Compose fills the values of each
   # service, also in the project ctxpipe-bench, so these values have defaults
   # in place of `:?`. The defaults fail: no database has that name, and port 0
@@ -110,13 +112,11 @@ services:
     profiles: [twin]
     image: ${ORGBENCH_TWIN_CODESEARCH_IMAGE:-ctxpipe-bench-codesearch}
     environment:
-      DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@host.docker.internal:5660/${ORGBENCH_TWIN_DB:-no_twin_database}
+      DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@postgres:5432/${ORGBENCH_TWIN_DB:-no_twin_database}
       # The data token of ADR-079 (stack.sh data_token): the sandbox image
       # refuses to start without it.
       CODESEARCH_DATA_TOKEN: ${ORGBENCH_CODESEARCH_DATA_TOKEN:?}
-      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://host.docker.internal:4360/v1/traces
-      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://host.docker.internal:4360/v1/logs
-    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [stores]
     depends_on: !reset {}
     ports: !override ["127.0.0.1:${ORGBENCH_TWIN_CODESEARCH_PORT:-0}:3001"]
     # One data volume on /data, as in production and the root
@@ -131,6 +131,12 @@ services:
     mem_limit: 8g
     mem_reservation: 5g
     cpus: 2
+
+networks:
+  # The network of the project ctxpipe-bench, for the project of a twin.
+  stores:
+    name: ctxpipe-bench_default
+    external: true
 
 volumes:
   postgres:

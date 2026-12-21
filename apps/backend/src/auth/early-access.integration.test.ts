@@ -29,7 +29,7 @@ import { crmIntakeOutbox } from "../db/schema/crm_intake_outbox.js"
 import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
 import { registerAuthRoutes } from "../routes/auth.js"
 import { getAuth, resetBetterAuthForTests } from "./config.js"
-import { INVITE_COOKIE } from "./early-access.js"
+import { INVITE_COOKIE, revokeInvite } from "./early-access.js"
 
 // The early-access gate (CTX-1989) through Better Auth's real endpoints, on
 // hosted production with the CRM intake set: each way to sign up, each gate
@@ -198,6 +198,21 @@ async function signUpOAuth(
       { headers: { cookie: cookies.join("; ") } },
     ),
   )
+}
+
+/** The invite page's check. */
+function checkInvite(token: string) {
+  const app = new Hono<AppEnv>()
+  app.use("*", async (c, next) => {
+    c.set("env", parseEnv(process.env))
+    await next()
+  })
+  registerAuthRoutes(app)
+  return app.request("/.auth/api/v1/public/early-access-invite", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token }),
+  })
 }
 
 async function userByEmail(email: string) {
@@ -394,9 +409,20 @@ describe("the early-access gate (Postgres)", () => {
         source: "app-waitlist",
         userId: null,
         sentAt: null,
-        payload: { email, name: "Gate Test" },
+      })
+      // The name is free text of a stranger: it does not go to the CRM.
+      expect(rows[0]?.payload).toEqual({
+        email,
+        occurredAt: expect.any(String),
       })
       expect(rows[0]?.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now())
+    })
+
+    it("with a value that is not an email address is refused, and does not go to the waitlist", async () => {
+      const email = `not an address ${suffix}`
+      const response = await signUpEmail(email)
+      expect(response.status).toBe(400)
+      expect(await outboxRows(email)).toEqual([])
     })
 
     it("with the address of an account and no invite is refused alike, and does not go to the waitlist", async () => {
@@ -458,9 +484,12 @@ describe("the early-access gate (Postgres)", () => {
       const response = await signUpOAuth(provider, email)
       expect(response.status).toBe(302)
       await expectOAuthRefused(response, email)
-      expect(await outboxRows(email)).toMatchObject([
-        { source: "app-waitlist", payload: { email } },
-      ])
+      const rows = await outboxRows(email)
+      expect(rows).toMatchObject([{ source: "app-waitlist" }])
+      expect(rows[0]?.payload).toEqual({
+        email,
+        occurredAt: expect.any(String),
+      })
     })
 
     it("with a used invite is refused", async () => {
@@ -473,6 +502,56 @@ describe("the early-access gate (Postgres)", () => {
         await signUpOAuth(provider, email, inviteCookie(token)),
         email,
       )
+    })
+  })
+
+  describe("a revoked invite", () => {
+    it("is refused by email and by each provider, also with a cookie from before the revoke", async () => {
+      const { id, token } = inviteToken()
+      // The invite page gave this cookie when the invite was usable.
+      const page = await checkInvite(token)
+      expect(await page.json()).toEqual({ valid: true })
+      const [cookie = ""] = cookiePairs(page)
+      expect(cookie).toBe(inviteCookie(token))
+      await revokeInvite(id)
+
+      const email = newEmail("revoked")
+      await expectRefused(await signUpEmail(email, cookie), email)
+      for (const provider of ["github", "google", "microsoft"] as const) {
+        const oauth = newEmail(`revoked-${provider}`)
+        await expectOAuthRefused(
+          await signUpOAuth(provider, oauth, cookie),
+          oauth,
+        )
+      }
+    })
+
+    it("is not valid on the invite page, and gets no cookie", async () => {
+      const { id, token } = inviteToken()
+      await revokeInvite(id)
+      const response = await checkInvite(token)
+      expect(await response.json()).toEqual({ valid: false })
+      expect(response.headers.get("set-cookie")).toBeNull()
+    })
+
+    it("leaves each other invite usable", async () => {
+      await revokeInvite(inviteToken().id)
+      await revokeInvite(inviteToken().id)
+      const { token } = inviteToken()
+      expect(await (await checkInvite(token)).json()).toEqual({ valid: true })
+      expect(
+        (await signUpEmail(newEmail("other"), inviteCookie(token))).status,
+      ).toBe(200)
+    })
+
+    it("at the same time as a sign-up: one of the two wins", async () => {
+      const { id, token } = inviteToken()
+      const email = newEmail("revoke-race")
+      const [signUp, revoked] = await Promise.all([
+        signUpEmail(email, inviteCookie(token)),
+        revokeInvite(id),
+      ])
+      expect(signUp.status).toBe(revoked ? 403 : 200)
     })
   })
 
@@ -655,23 +734,9 @@ describe("the early-access gate (Postgres)", () => {
   })
 
   describe("the invite page's check", () => {
-    function check(token: string) {
-      const app = new Hono<AppEnv>()
-      app.use("*", async (c, next) => {
-        c.set("env", parseEnv(process.env))
-        await next()
-      })
-      registerAuthRoutes(app)
-      return app.request("/.auth/api/v1/public/early-access-invite", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token }),
-      })
-    }
-
     it("keeps a usable token in an HttpOnly cookie for Better Auth's endpoints", async () => {
       const { token } = inviteToken()
-      const response = await check(token)
+      const response = await checkInvite(token)
       expect(await response.json()).toEqual({ valid: true })
       const cookie = response.headers.get("set-cookie") ?? ""
       expect(cookie).toContain(`${INVITE_COOKIE}=${token}`)
@@ -685,7 +750,7 @@ describe("the early-access gate (Postgres)", () => {
       ["expired", () => inviteToken(Date.now() / 1000 - 60).token],
       ["invalid", () => `${inviteToken().token}x`],
     ])("says an %s token is not valid, and sets no cookie", async (_, make) => {
-      const response = await check(make())
+      const response = await checkInvite(make())
       expect(await response.json()).toEqual({ valid: false })
       expect(response.headers.get("set-cookie")).toBeNull()
     })
@@ -695,12 +760,12 @@ describe("the early-access gate (Postgres)", () => {
       expect(
         (await signUpEmail(newEmail("used"), inviteCookie(token))).status,
       ).toBe(200)
-      expect(await (await check(token)).json()).toEqual({ valid: false })
+      expect(await (await checkInvite(token)).json()).toEqual({ valid: false })
     })
 
     it("says no token is valid without the gate", async () => {
       stubDeployment(undefined)
-      expect(await (await check(inviteToken().token)).json()).toEqual({
+      expect(await (await checkInvite(inviteToken().token)).json()).toEqual({
         valid: false,
       })
     })

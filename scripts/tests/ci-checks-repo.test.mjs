@@ -110,6 +110,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     "cli",
     "aws-cdk",
     "visual-review",
+    "orgbench",
   ]) {
     const inventory = node([
       join(root, "scripts/ci/test-suite.mjs"),
@@ -415,14 +416,15 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   // The checks with the path guard: the only eval check, the release test
   // on AWS, which only the changelog of a release selects, the pyrefly
   // accuracy harness, which needs Docker and large checkouts on a host,
-  // and the parity harness of scip-tsrs, which only the indexer and its
-  // harness select.
+  // the parity harness of scip-tsrs, which only the indexer and its
+  // harness select, and the Codex judge canary, which needs a Codex login.
   const guarded = checks.filter((check) => check.selectBy)
   assert.deepEqual(guarded.map(({ id }) => id).sort(), [
+    "build:codex-judge-canary:packages/cli/test/memory/judge-codex.canary.ts",
     "build:pyrefly-accuracy:apps/codesearch/src/scipAccuracy/harness.ts",
     "build:scip-tsrs-parity:packages/scip-tsrs/bench/run.sh",
     "build:selfhost-release:packages/aws-cdk/CHANGELOG.md",
-    "eval:bench:apps/backend/evals/bench/tiers.json#smoke",
+    "eval:bench:packages/orgbench/runner/tiers.json#smoke",
   ])
   const evals = checks.filter((check) => check.family === "eval")
   assert.deepEqual(
@@ -440,7 +442,7 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
       "ls-files",
       "apps/backend/src/mcp",
       "plugins/ctxpipe",
-      "apps/backend/evals/bench",
+      "packages/orgbench/runner",
     ],
     { cwd: root, encoding: "utf8" },
   )
@@ -475,8 +477,8 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
     "apps/backend/src/mcp/tools/follow-links.test.ts",
     "apps/backend/src/mcp/tools/follow-links.latency.ts",
     "apps/backend/src/mcp/transport.ts",
-    "apps/backend/evals/bench/run.py",
-    "apps/backend/evals/bench/tiers.json",
+    "packages/orgbench/runner/run.py",
+    "packages/orgbench/runner/tiers.json",
     "plugins/ctxpipe/.mcp.json",
     "apps/backend/src/server.ts",
     "scripts/checks/evals.mjs",
@@ -578,7 +580,7 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
   // The bench stack holds the twin of the smoke tier, the org key of its
   // volume, and the code index of its volumes (stack.sh up wrote this state).
   const twin = JSON.parse(
-    readFileSync(join(root, "apps/backend/evals/bench/arms.json"), "utf8"),
+    readFileSync(join(root, "packages/orgbench/runner/arms.json"), "utf8"),
   ).twins["zulip-v2"]
   mkdirSync(join(bench, "stack"), { recursive: true })
   writeFileSync(join(home, "stack-sha"), `${twin.workspaceSha}\n`)
@@ -609,7 +611,7 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
       "import json, corpus; print(corpus.view_of(json.load(open('arms.json'))['twins']['zulip-v2'])[0])",
     ],
     {
-      cwd: join(root, "apps/backend/evals/bench"),
+      cwd: join(root, "packages/orgbench/runner"),
       encoding: "utf8",
       env: { ...process.env, HOME: home },
     },
@@ -632,7 +634,7 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
       {
         cwd: root,
         encoding: "utf8",
-        input: "eval:bench:apps/backend/evals/bench/tiers.json#smoke\n",
+        input: "eval:bench:packages/orgbench/runner/tiers.json#smoke\n",
         env: {
           ...env,
           HOME: home,
@@ -774,6 +776,8 @@ test("the manifest marks exactly the platform-independent checks portable", () =
   assert.deepEqual(
     notPortable,
     [
+      // The Codex judge canary runs the codex of the host.
+      "build:codex",
       "build:image",
       // The pyrefly accuracy harness measures memory and time in a container
       // of the host.
@@ -797,6 +801,7 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     "vitest:cli",
     "vitest:aws-cdk",
     "vitest:visual-review",
+    "vitest:orgbench",
     "storybook:required",
     "storybook:plays",
     "storybook:visual",

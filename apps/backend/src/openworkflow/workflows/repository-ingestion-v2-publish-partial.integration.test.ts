@@ -232,35 +232,34 @@ describe("ingestion v2 publish", () => {
   )
 
   it(
-    "withholds a semantic merge that drops a person's human section, and leaves the person's commit",
+    "withholds a semantic merge whose text fails the validator, and leaves the person's commit",
     { timeout: 420_000 },
     async () => {
       await publishBase("2026-10-12T00:00:00.000Z")
       stubMergeModel()
       sameFile.armed = true
-      sameFile.addition =
-        "\n<!-- ctxpipe:human -->\nA person owns the refunds runbook.\n<!-- /ctxpipe:human -->\n"
-      // The model returns the run's text only: the human section is gone.
+      sameFile.addition = "\nA person owns the refunds runbook.\n"
+      // The model adds an HTML comment, which the validator refuses.
       sameFile.reply = "append"
-      sameFile.resolution = ""
+      sameFile.resolution = "\n<!-- merged -->\n"
       const handle = await startRun("2026-10-12T00:00:00.000Z")
       const result = await handle.result({ timeoutMs: 400_000 })
       const entry = expectOnlyContextBPublished(result, handle.workflowRun.id)
       // The run's only file in context A is withheld: no commit.
       expect(entry?.withheld).toEqual([
-        { path: "knowledge/services/billing-api.md", rules: ["human_section"] },
+        { path: "knowledge/services/billing-api.md", rules: ["content"] },
       ])
       // The log names the rule of the validator, not the text of the file.
       expect(
         partialLogsOf(handle.workflowRun.id).map((event) => event.rules),
-      ).toEqual([["human_section"]])
+      ).toEqual([["content"]])
       // A publish that withholds each of its files logs the reason too.
       expect(
         withheldLogsOf(handle.workflowRun.id).map(({ rule, files }) => ({
           rule,
           files,
         })),
-      ).toEqual([{ rule: "human_section", files: 1 }])
+      ).toEqual([{ rule: "content", files: 1 }])
       const bare = join(remotes, contexts[0] ?? "")
       expect(git(bare, "rev-parse", "main")).toBe(sameFile.sha)
       expect(

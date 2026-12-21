@@ -407,8 +407,6 @@ async function probeChecks(
       Array.from({ length: maxBatchInputs }, (_, index) => ({
         text: checkerboardSentence(index),
         documentTitle: "Checkerboard",
-        chunkIndex: index,
-        chunkCount: maxBatchInputs,
       })),
     ),
   )

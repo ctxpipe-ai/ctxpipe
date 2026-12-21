@@ -46,6 +46,8 @@ import { ecsTaskId } from "./ecsTask.js"
 import { EvlogSpanExporter } from "./evlog-span-exporter.js"
 import { exportFailureReport } from "./exportFailures.js"
 import { FlushOnDemandMetricReader } from "./flushOnDemandMetricReader.js"
+import { ModelCostSpanProcessor } from "./model-cost-spans.js"
+import { recordAllSampler } from "./sampler.js"
 import { scrubExportedSpan } from "./scrubDbError.js"
 import { redactSecretPath } from "./secretPath.js"
 
@@ -186,13 +188,19 @@ export class AttributionUrlSpanProcessor implements SpanProcessor {
 export function initOtel(env: Env): void {
   if (started) return
   const tracesEndpoint = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
-  const evlogProcessor = new SimpleSpanProcessor(new EvlogSpanExporter())
+  const sampler = recordAllSampler()
+  const spanProcessors = [
+    new AttributionUrlSpanProcessor(),
+    new ModelCostSpanProcessor(),
+    new SimpleSpanProcessor(new EvlogSpanExporter()),
+  ]
 
   if (!tracesEndpoint) {
     sdk = new NodeSDK({
       resource: backendResource(),
       resourceDetectors: [processDetector, hostDetector],
-      spanProcessors: [new AttributionUrlSpanProcessor(), evlogProcessor],
+      sampler,
+      spanProcessors,
     })
     sdk.start()
     started = true
@@ -216,11 +224,8 @@ export function initOtel(env: Env): void {
   sdk = new NodeSDK({
     resource: backendResource(),
     resourceDetectors: [processDetector, hostDetector],
-    spanProcessors: [
-      new AttributionUrlSpanProcessor(),
-      evlogProcessor,
-      spanProcessor,
-    ],
+    sampler,
+    spanProcessors: [...spanProcessors, spanProcessor],
     instrumentations: [
       new HttpInstrumentation({
         requireParentforOutgoingSpans: true,

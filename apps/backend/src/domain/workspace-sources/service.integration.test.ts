@@ -330,6 +330,37 @@ it(
 )
 
 it(
+  "distinguishes an unavailable GitHub list from a list with no open pull requests",
+  { timeout: 60_000 },
+  async () => {
+    await withNativeHydrationFixture(
+      { github: true, githubWriteView: "writable", writeStatus: "writable" },
+      async (f) => {
+        const pulls =
+          "https://api.github.com/repos/fixture/hydration-contract/pulls"
+        f.server.use(
+          http.get(pulls, () => HttpResponse.json({}, { status: 403 })),
+        )
+        await withOrgIdContext(f.org, async () => {
+          const workspace = await getWorkspaceById(f.workspaceId)
+          if (!workspace) throw new Error("Missing fixture Workspace")
+          await expect(
+            withLogger(createLogger({}), () => listWorkspaceSources(workspace)),
+          ).resolves.toMatchObject({
+            pendingChanges: [],
+            pendingChangesUnavailable: true,
+          })
+          f.server.use(http.get(pulls, () => HttpResponse.json([])))
+          const list = await listWorkspaceSources(workspace)
+          expect(list.pendingChanges).toEqual([])
+          expect(list.pendingChangesUnavailable).toBeFalsy()
+        })
+      },
+    )
+  },
+)
+
+it(
   "hides a source pull request whose change no longer applies to the default branch",
   { timeout: 60_000 },
   async () => {

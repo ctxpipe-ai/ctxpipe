@@ -79,6 +79,7 @@ export async function nameConversationIfUnnamed(input: {
     } else {
       const model = getModel("fast", {
         temperature: 0.5,
+        effort: "low",
         name: "workspace.conversation-title",
       })
       const reply = await chat({

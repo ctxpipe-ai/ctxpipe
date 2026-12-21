@@ -4,6 +4,7 @@ import type { Serve } from "bun"
 import { createApp } from "./app/app.js"
 import { parseEnv } from "./config/env.js"
 import { closeDb } from "./db/client.js"
+import { writeModelCosts } from "./domain/model-cost-writer.js"
 import {
   refuseVercelSandboxRows,
   warnIfUnsandboxed,
@@ -43,12 +44,21 @@ scrubForModel("").catch((error: unknown) => {
   })
   void flushEvlog().finally(() => process.exit(1))
 })
+// The model cost of each organization, once a minute. The timer does not keep
+// the process alive.
+setInterval(() => void writeModelCosts(), 60_000).unref()
 let shuttingDown = false
 
 async function shutdownResources() {
   if (shuttingDown) return
   shuttingDown = true
-  await Promise.all([flushEvlog(), shutdownOtel()])
+  // The telemetry does not wait for the last model costs: the database can be
+  // slow to answer. The second flush sends the log of a failed write.
+  await Promise.all([
+    writeModelCosts().then(flushEvlog),
+    flushEvlog(),
+    shutdownOtel(),
+  ])
   await closeDb()
 }
 

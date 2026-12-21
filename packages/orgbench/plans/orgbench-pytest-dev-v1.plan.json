@@ -1,0 +1,27 @@
+{
+  "version": "orgbench-pytest-dev-v1",
+  "cutoff": "2026-09-01T00:00:00Z",
+  "corpora": [
+    {
+      "id": "pytest-dev",
+      "repositories": [
+        {
+          "source": "pytest-dev/pytest",
+          "sha": "2cd217e5b8842f842bc6e25514db8946b3108b2d"
+        },
+        {
+          "source": "pytest-dev/pluggy",
+          "sha": "3b6d46ddfcef132e1e4edfc98d24ad1eb6c36b37"
+        },
+        {
+          "source": "pytest-dev/pytest-xdist",
+          "sha": "1b4549557d464be409c00b46bc88e2a400a8361c"
+        },
+        {
+          "source": "pytest-dev/pytest-asyncio",
+          "sha": "dcd61c25ec3bdf99d0868b8893a29963279b3c35"
+        }
+      ]
+    }
+  ]
+}

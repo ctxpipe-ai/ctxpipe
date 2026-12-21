@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The bench stack of OrgBench (CTX-1665): the stores of the CTX arm on this
 # host, with the twin hydrated and its repositories indexed once, and the
-# backend of a checkout on them. See README.md, "The bench stack".
+# backend of a checkout on them. See packages/orgbench/RUNNER.md, "The bench stack".
 #
 #   stack.sh up [TWIN] [--reindex]    start the stores; hydrate TWIN (default: the twin of run.py), index
 #                                     its repositories and make the org key when they are not there yet;
@@ -17,14 +17,20 @@
 #                                     stop that backend
 #   stack.sh checkout REF             print a checkout of the commit REF with its packages (a build
 #                                     of a generation, run.py --candidate)
+#   stack.sh key TWIN                 print the org key of TWIN (CTXPIPE_API_KEY of run.py)
+#   stack.sh spent TWIN               print the spend in USD of each hydrate of TWIN
+#   stack.sh ingested TWIN            print `all` when the stack holds TWIN for the projection of this
+#                                     checkout, else the spend in USD of the attempts on its volumes
 #   stack.sh down                     stop the backend and the stores; the volumes stay
 #
-# The keys come from the login keychain, and go only to the process that
+# The keys come from the login keychain, or on a host with no keychain (Linux)
+# from files of mode 0600 in ~/.config/orgbench. They go only to the process that
 # needs them: never into an argument, a log or a file of the repository.
 set -euo pipefail
 
-bench="$(cd "$(dirname "$0")" && pwd)"
+bench="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$bench/../../../.." && pwd)"
+runner="$repo/packages/orgbench/runner"
 state="$HOME/.cache/ctxpipe-bench/stack"
 port=3660
 # The default twin of run.py (--twin), whose tasks the smoke tier runs.
@@ -39,6 +45,8 @@ codesearch=http://127.0.0.1:7660
 allowlist=azure,amazon-bedrock,google-vertex,typesafe
 # The spend cap of the hydrate of one twin, over all its attempts.
 hydrate_cap_usd=6
+# The cap of the hydrate of this call only (--cap-usd), in place of the cap over all attempts.
+call_cap_usd=""
 db_owner=postgresql://ctxpipe:ctxpipe@127.0.0.1:5660
 db_app=postgresql://ctxpipe_app:ctxpipe@127.0.0.1:5660
 clickhouse_server=http://ctxpipe:ctxpipe@127.0.0.1:8660
@@ -49,12 +57,45 @@ fail() {
   exit 1
 }
 
-# A value of arms.json for the twin $1: `node -p` of the expression $2 over `t`.
+# A value of the twin $1: `node -p` of the expression $2 over `t`. The twin is
+# of arms.json, else of the folder of a user org (org.py).
 twin_value() {
-  node -p "const t = require('$bench/arms.json').twins['$1']; if (!t) throw new Error('no twin $1 in arms.json'); $2"
+  node -p "const t = require('$runner/arms.json').twins['$1'] ?? require('$HOME/.cache/ctxpipe-bench/orgs/$1/twin.json'); $2"
 }
 
-keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
+# The commit of the context repo that the stack serves for the twin $1. The
+# mirror that `orgbench ingest` makes from the published data has only the
+# commit `publicSha`. Each other mirror has the commit `workspaceSha`.
+twin_sha() {
+  local source public
+  source="$(twin_value "$1" t.context.repo)"
+  public="$(twin_value "$1" "t.context.publicSha || ''")"
+  if [ -n "$public" ] && git -C "$state/git/${source##*/}.git" cat-file -e "$public^{commit}" 2>/dev/null; then
+    echo "$public"
+  else
+    twin_value "$1" t.workspaceSha
+  fi
+}
+
+# The key files of a host with no keychain.
+key_files="$HOME/.config/orgbench"
+keychain() {
+  if command -v security >/dev/null; then
+    security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null
+  else
+    cat "$key_files/$1" 2>/dev/null
+  fi
+}
+# Keep the key of the file $2 as the item $1, and remove the file.
+keep_key() {
+  if command -v security >/dev/null; then
+    printf 'add-generic-password -U -s %s -a %s -w %s\n' "$1" "$USER" "$(cat "$2")" | security -i
+    rm -f "$2"
+  else
+    (umask 077 && mkdir -p "$key_files")
+    mv "$2" "$key_files/$1"
+  fi
+}
 
 # Where the twin $1 lives on the stack. The org of the default twin keeps the
 # databases `ctxpipe`, the codesearch, the state keys and the keychain item
@@ -104,7 +145,7 @@ stack_compose() {
   done
   shift
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
-    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
+    ORGBENCH_USER="$(id -u):$(id -g)" ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" ORGBENCH_CODESEARCH_DATA_TOKEN="$(data_token)" \
     ${values[@]+"${values[@]}"} docker compose --env-file /dev/null -f "$bench/stack.yaml" "$@"
 }
 
@@ -194,12 +235,14 @@ index_volumes() {
   fi
 }
 
+# Migrate the database $2 with the checkout $1. The log is new at each
+# migration: $state/migrate-<database>.log.
 migrate() {
-  local checkout="$1" database="$2"
+  local checkout="$1" database="$2" log="$state/migrate-$2.log"
   shift 2
   backend_env "$state" DATABASE_URL="$db_owner/$database" DATABASE_APP_PASSWORD=ctxpipe "$@" -- \
-    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >>"$state/migrate${b_suffix:-}.log" 2>&1 ||
-    fail "the migrations of $checkout failed on $database (log: $state/migrate${b_suffix:-}.log)"
+    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >"$log" 2>&1 ||
+    fail "the migrations of $checkout failed on $database (log: $log)"
 }
 
 # The spend of the earlier attempts of the hydrate of $1 (the twin, its
@@ -209,7 +252,7 @@ hydrate_spent() {
   local total=0 dir
   for dir in "$state"/hydrate/*/; do
     # The twin, its context repo and SHA: a new volume does not reset the cap.
-    case "$(cat "$dir/target" 2>/dev/null)" in "$1 "*) ;; *) continue ;; esac
+    case "$(cat "$dir/target" 2>/dev/null)" in "$1 "* | "$1@"*) ;; *) continue ;; esac
     total="$(node -p "const f = require('fs'); $total + (f.existsSync('$dir/hydrate.json') ? JSON.parse(f.readFileSync('$dir/hydrate.json', 'utf8')).spentUsd : Number(f.readFileSync('$dir/cap', 'utf8')))")"
   done
   echo "$total"
@@ -219,23 +262,43 @@ hydrate_spent() {
 # or `TWIN@PLANE` for the plane of a build), the context repo and SHA of the
 # twin $2, and the volumes.
 hydrate_target() {
-  echo "$1 $(twin_value "$2" t.context.repo) $(twin_value "$2" t.workspaceSha) $(hydrate_volumes)"
+  echo "$1 $(twin_value "$2" t.context.repo) $(twin_sha "$2") $(hydrate_volumes)"
+}
+
+# What the stack holds of the twin $1 for the projection of this checkout:
+# `all`, else the spend of the attempts that did not end. `up` hydrates the
+# twin, and `backend start` hydrates the plane of another projection.
+ingested() {
+  local twin="$1" label="$1" key plane
+  twin_place "$twin"
+  key="hydrated$t_sfx"
+  if [ "$(state_get "$key")" = "$(hydrate_target "$twin" "$twin")" ]; then
+    plane="$(plane_id "$repo")"
+    [ "$plane" = "$(base_plane)" ] || label="$twin@$plane" key="$t_plane$plane"
+  fi
+  if [ "$(state_get "$key")" = "$(hydrate_target "$label" "$twin")" ]; then
+    echo all
+  else
+    # A new volume holds nothing of the earlier attempts.
+    hydrate_spent "$label $(twin_value "$twin" t.context.repo) $(twin_sha "$twin") $(volume postgres)"
+  fi
 }
 
 # Hydrate the twin $3 into the Postgres database $5 and the ClickHouse
 # database of the URL $6, with the code of the checkout $4, and record the
-# target (label $2) in the state key $1.
+# target (label $2) in the state key $1. The caller migrates the database
+# first.
 hydrate() {
   local key="$1" label="$2" twin="$3" checkout="$4" database="$5" ch="$6"
   local source sha org workspace name target cap out
   source="$(twin_value "$twin" t.context.repo)"
-  sha="$(twin_value "$twin" t.workspaceSha)"
+  sha="$(twin_sha "$twin")"
   org="$(twin_value "$twin" t.ctxOrg)"
   workspace="$(twin_value "$twin" t.ctxWorkspace)"
   name="${source##*/}.git"
   target="$(hydrate_target "$label" "$twin")"
   # Each plane has its own cap: the label is in the target of each attempt.
-  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$label $source $sha")) * 100) / 100")"
+  cap="${call_cap_usd:-$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$label $source $sha")) * 100) / 100")}"
   node -e "process.exit($cap > 0 ? 0 : 1)" ||
     fail "the earlier attempts of this hydrate spent the cap of \$$hydrate_cap_usd (attempts in $state/hydrate, with target \"$target\"; an attempt with no hydrate.json counts as its cap). Check the spend of the model key before you remove an attempt."
   # A new folder for each attempt (mktemp), so that no attempt writes over
@@ -244,10 +307,6 @@ hydrate() {
   out="$(mktemp -d "$state/hydrate/$label-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
   printf '%s' "$target" >"$out/target"
   printf '%s' "$cap" >"$out/cap"
-  local b_suffix=""
-  [ "$database" = ctxpipe ] || b_suffix="-$database"
-  : >"$state/migrate$b_suffix.log"
-  migrate "$checkout" "$database" CLICKHOUSE_URL="$ch"
   # The hydrate runs the projection of the checkout. A build that is older
   # than the bench stack has no script of its own: it gets the script of
   # this checkout, which calls the hydrate of the code of the build.
@@ -261,6 +320,8 @@ hydrate() {
     bun --no-env-file "$script" --org "$org" --workspace "$workspace" \
     --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
     >"$out/hydrate.log" 2>&1 || status=$?
+  [ "$status" != 3 ] ||
+    fail "the spend cap of \$$cap stopped the hydrate, and no service failed (an HTTP 503 in $out/hydrate.log is the stop of the cap). What it stored stays: run the same command again with a higher cap, and it continues. All attempts together spent \$$(hydrate_spent "$label $source $sha")."
   [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
   state_set "$key" "$target"
   echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2
@@ -376,6 +437,7 @@ plane_of() {
     curl -sSf "$clickhouse_server/" --data-binary "DROP DATABASE IF EXISTS $b_template" >/dev/null
     curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE $b_template" >/dev/null
   fi
+  migrate "$checkout" "$b_template" CLICKHOUSE_URL="$b_clickhouse"
   hydrate "$b_template" "$twin@$b_plane" "$twin" "$checkout" "$b_template" "$b_clickhouse"
 }
 
@@ -408,6 +470,7 @@ index_repos() {
   echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
   local started=$SECONDS status=0
   backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
+    ${ORGBENCH_GITHUB_TOKEN:+ORGBENCH_GITHUB_TOKEN="$ORGBENCH_GITHUB_TOKEN"} \
     OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
     bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $mode >"$log" 2>&1 || status=$?
   [ "$status" = 0 ] || fail "the index failed (exit $status): $log"
@@ -419,16 +482,15 @@ up() {
   for arg in "$@"; do
     case "$arg" in
       --reindex) reindex=--reindex ;;
-      -*) fail "usage: stack.sh up [TWIN] [--reindex]" ;;
+      --cap-usd=*) call_cap_usd="${arg#*=}" ;;
+      -*) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD]" ;;
       *) twin="$arg" ;;
     esac
   done
   mkdir -p "$state/git" "$state/otel"
-  local source sha org workspace name
+  local source sha name
   source="$(twin_value "$twin" t.context.repo)"
-  sha="$(twin_value "$twin" t.workspaceSha)"
-  org="$(twin_value "$twin" t.ctxOrg)"
-  workspace="$(twin_value "$twin" t.ctxWorkspace)"
+  sha="$(twin_sha "$twin")"
   name="${source##*/}.git"
 
   # The mirror of the context repo, read with the GitHub login of this host.
@@ -446,18 +508,33 @@ up() {
   # of other checkouts. A new pin of an image needs `down`, then `up`.
   compose up --detach --no-recreate --build --wait postgres clickhouse git otel >&2
   # Codesearch is built from this checkout only when its image is missing:
-  # its indexes stay valid for each checkout.
-  compose up --detach --no-recreate --wait codesearch >&2
-
-  # Only a hydrate migrates the hydrated database, with the checkout of this
-  # script: a later `up` from a branch does not change it. Its projection is
-  # the plane of this checkout: a build with the same projection reads it.
+  # its indexes stay valid for each checkout. A twin of another org has its
+  # own (serve_twin).
   twin_place "$twin"
+  [ -n "$t_own" ] || compose up --detach --no-recreate --wait codesearch >&2
+
+  serve_twin "$twin" "$reindex"
+  status "$twin"
+}
+
+# Serve the twin $1 on the running stores. $2 is `--reindex` or empty.
+# First, migrate the database of the twin with the checkout of this script.
+# Do this also when no hydrate runs: the indexer and the key minting of this
+# checkout need its schema. Then hydrate the twin if it needs a hydrate,
+# index it, and mint the keys.
+serve_twin() {
+  local twin="$1" reindex="$2" org workspace
+  org="$(twin_value "$twin" t.ctxOrg)"
+  workspace="$(twin_value "$twin" t.ctxWorkspace)"
+  twin_place "$twin"
+  if [ -n "$t_own" ] && [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$t_db'")" ]; then
+    psql_owner -d postgres -c "create database $t_db" >/dev/null
+    curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE IF NOT EXISTS $t_db" >/dev/null
+  fi
+  migrate "$repo" "$t_db" CLICKHOUSE_URL="$t_ch"
+  # The projection of the hydrate is the plane of this checkout: a build with
+  # the same projection reads it.
   if [ "$(state_get "hydrated$t_sfx")" != "$(hydrate_target "$twin" "$twin")" ]; then
-    if [ -n "$t_own" ] && [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$t_db'")" ]; then
-      psql_owner -d postgres -c "create database $t_db" >/dev/null
-      curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE IF NOT EXISTS $t_db" >/dev/null
-    fi
     hydrate "hydrated$t_sfx" "$twin" "$twin" "$repo" "$t_db" "$t_ch"
     state_set "plane$t_sfx" "$(plane_id "$repo")"
   fi
@@ -492,8 +569,7 @@ up() {
     rm -f "$file"
     backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
       bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" >&2
-    printf 'add-generic-password -U -s %s -a %s -w %s\n' "$t_keyitem" "$USER" "$(cat "$file")" | security -i
-    rm -f "$file"
+    keep_key "$t_keyitem" "$file"
     state_set "key$t_sfx" "$org $(volume_id)"
   fi
   # One personal key for each agent slot of run.py (its MAX_AGENTS), in the
@@ -502,8 +578,8 @@ up() {
   # MCP server, as each person who connects is. Its in-flight limit then
   # applies to one agent, not to all agents of a build together.
   local agent_slots
-  agent_slots="$(sed -n 's/^MAX_AGENTS = \([0-9]*\)$/\1/p' "$bench/run.py")"
-  [ -n "$agent_slots" ] || fail "no MAX_AGENTS in $bench/run.py"
+  agent_slots="$(sed -n 's/^MAX_AGENTS = \([0-9]*\)$/\1/p' "$runner/run.py")"
+  [ -n "$agent_slots" ] || fail "no MAX_AGENTS in $runner/run.py"
   local i ready=1
   for i in $(seq 1 "$agent_slots"); do
     keychain "$t_userkey$i" "$USER" >/dev/null || ready=
@@ -514,24 +590,25 @@ up() {
       rm -f "$file"
       backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
         bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" --personal >&2
-      printf 'add-generic-password -U -s %s%s -a %s -w %s\n' "$t_userkey" "$i" "$USER" "$(cat "$file")" | security -i
-      rm -f "$file"
+      keep_key "$t_userkey$i" "$file"
     done
     state_set "userkeys$t_sfx" "$org $(volume_id) $agent_slots"
   fi
-  status "$twin"
 }
 
 status() {
   local twin="${1:-$default_twin}" source sha org workspace served running
   source="$(twin_value "$twin" t.context.repo)"
-  sha="$(twin_value "$twin" t.workspaceSha)"
+  sha="$(twin_sha "$twin")"
   org="$(twin_value "$twin" t.ctxOrg)"
   workspace="$(twin_value "$twin" t.ctxWorkspace)"
   local fix="run: apps/backend/evals/bench/stack.sh up $twin"
   twin_place "$twin"
   running="$(compose ps --status running --services 2>/dev/null | sort | tr '\n' ' ')"
-  [ "$running" = "clickhouse codesearch git otel postgres " ] || fail "the bench stack is not up (running: ${running:-none}); $fix"
+  local service
+  for service in clickhouse git otel postgres $([ -n "$t_own" ] || echo codesearch); do
+    case " $running" in *" $service "*) ;; *) fail "the bench stack is not up (running: ${running:-none}); $fix" ;; esac
+  done
   [ "$(state_get "hydrated$t_sfx")" = "$twin $source $sha $(hydrate_volumes)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
   served="$(psql_owner -d "$t_db" -c "select last_sha from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
@@ -563,6 +640,10 @@ slot() {
   local twin="$default_twin"
   while [ $# -gt 0 ]; do
     case "$1" in
+      --cap-usd=*)
+        call_cap_usd="${1#*=}"
+        shift
+        ;;
       --name | --port | --twin)
         [ $# -ge 2 ] || fail "$1 needs a value"
         case "$1" in --name) b_name="$2" ;; --port) b_port="$2" ;; *) twin="$2" ;; esac
@@ -652,7 +733,6 @@ backend_start() {
   # copy of the next one.
   copy_database "$b_template" "$b_db"
   copy_agent_keys "$b_db"
-  : >"$state/migrate$b_suffix.log"
   # The ClickHouse database of a plane is shared by each backend on it. The
   # migrations of the checkout bring it up to the schema of that checkout. A
   # ClickHouse migration only adds a nullable column or a table, so an older
@@ -716,6 +796,9 @@ backend_stop() {
   rm -f "$b_pid_file"
 }
 
+# Sourced (a test of a function): define the functions, run no command.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+
 case "${1:-}" in
   up)
     shift
@@ -739,6 +822,12 @@ case "${1:-}" in
     esac
     ;;
   checkout) checkout "${2:-}" ;;
+  key)
+    twin_place "${2:?stack.sh key TWIN}"
+    keychain "$t_keyitem" "$USER" || fail "no key $t_keyitem; run: apps/backend/evals/bench/stack.sh up $2"
+    ;;
+  spent) hydrate_spent "${2:?stack.sh spent TWIN}" ;;
+  ingested) ingested "${2:?stack.sh ingested TWIN}" ;;
   plane) plane_id "${2:?stack.sh plane CHECKOUT [VERSION]}" "${3:-}" ;;
   down)
     # Each backend: the one of the smoke check and each build of a generation.
@@ -747,11 +836,11 @@ case "${1:-}" in
       b_pid_file="$file"
       backend_stop
     done
-    compose down >&2
-    # The codesearch of each twin of another org.
+    # First the codesearch of each twin of another org: it uses the network of the stores.
     for project in $(docker compose ls --all --quiet --filter name=ctxpipe-bench-); do
       docker compose -p "$project" down >&2
     done
+    compose down >&2
     ;;
-  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | down" ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] [--cap-usd=USD] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] [--cap-usd=USD] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | key TWIN | spent TWIN | ingested TWIN | down" ;;
 esac

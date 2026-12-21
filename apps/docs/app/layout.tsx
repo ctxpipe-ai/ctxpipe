@@ -5,6 +5,8 @@ import type { ReactNode } from "react"
 
 import { docsOrigin } from "@/lib/source"
 
+import { DocsSearch } from "./docs/components/docs-search"
+
 import "./global.css"
 
 const geist = Geist({
@@ -55,7 +57,13 @@ export default function Layout({ children }: { children: ReactNode }) {
           // oxlint-disable-next-line react/no-danger -- static JSON-LD built in this file
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
         />
-        <RootProvider theme={{ enabled: false }}>{children}</RootProvider>
+        <RootProvider
+          i18n={{ locale: "en", translations: { search: "Search docs" } }}
+          search={{ SearchDialog: DocsSearch }}
+          theme={{ enabled: false }}
+        >
+          {children}
+        </RootProvider>
       </body>
     </html>
   )

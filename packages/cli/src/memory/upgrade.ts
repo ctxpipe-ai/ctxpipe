@@ -12,7 +12,6 @@ import type {
 import { createOperationContext } from "../mcp/mcp-operations.js"
 import { relativePath } from "../mcp/paths.js"
 import { trustedCommand, trustedPath } from "../system.js"
-import { CODEX_HOOKS_MARKER_START } from "./hooks.js"
 import { LESSONS_SEED, MEMORY_README_SEED } from "./seed.js"
 
 /** Legacy AgentMemory / ConKeeper guidance that must not survive re-init. */
@@ -53,15 +52,9 @@ function isLegacyMemoryDoc(text: string): boolean {
   return score >= 2
 }
 
-/**
- * A `[mcp_servers.ctxpipe-memory]` table from `codex mcp add`, to the next
- * table header or to the start of the managed capture-hook block. The repair
- * writes that block before it removes the table, so the strip must keep it.
- */
-const LEGACY_CODEX_MEMORY_TABLE = new RegExp(
-  String.raw`^[ \t]*\[(?:mcp_servers|mcp\.servers)\.ctxpipe-memory\][^\n]*(?:\n(?![ \t]*\[|${CODEX_HOOKS_MARKER_START})[^\n]*)*`,
-  "gm",
-)
+/** A `[mcp_servers.ctxpipe-memory]` table from `codex mcp add`, to the next table header. */
+const LEGACY_CODEX_MEMORY_TABLE =
+  /^[ \t]*\[(?:mcp_servers|mcp\.servers)\.ctxpipe-memory\][^\n]*(?:\n(?![ \t]*\[)[^\n]*)*/gm
 
 /** Strip retired local-memory MCP tables from Codex config.toml. */
 function stripLegacyCodexMemoryToml(existing: string): string {

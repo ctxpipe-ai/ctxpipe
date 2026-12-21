@@ -10,3 +10,4 @@ When working in **`apps/docs`**, follow these instructions in addition to the ro
 - **Content edits**: Prefer updating MDX under `content/docs/` (and colocated `meta.json` nav). Keep redirects in [`next.config.ts`](next.config.ts) when renaming public doc paths.
 - **Language**: Use US English in customer-facing prose (`organization`, `authorize`, `centralize`). Preserve provider UI labels, API fields, URLs, and code identifiers exactly.
 - **Do not** treat this app as the product UI — that is [`apps/ui`](../ui/).
+- When you write or move a guide, follow [Writing guides](WRITING-GUIDES.md).

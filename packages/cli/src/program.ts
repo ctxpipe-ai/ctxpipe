@@ -11,6 +11,7 @@ import {
   runMcpDoctor,
 } from "./commands.js"
 import {
+  CLIENTS,
   DEFAULT_BASE_URL,
   MCP_API_KEY_MINT_HINT,
   MCP_AUTH_MODES,
@@ -109,7 +110,7 @@ Examples (non-interactive):
         )
         .option(
           "--agents <names>",
-          "Comma-separated client ids (cursor, claude, codex, opencode, vscode). Repeatable; merged with --agent and --client.",
+          `Comma-separated client ids (${CLIENTS.join(", ")}). Repeatable; merged with --agent and --client.`,
           collectList,
           [] as string[],
         )
@@ -489,10 +490,7 @@ MCP auth:
     .description(
       "Classify stdin JSON from a host hook and append candidates under .ai/memory/events/ (fail-open).",
     )
-    .requiredOption(
-      "--host <name>",
-      "Host id: cursor | claude | codex | opencode | vscode",
-    )
+    .requiredOption("--host <name>", `Host id: ${CLIENTS.join(" | ")}`)
     .option("--event <type>", "Host event type", "unknown")
     .action(async (rawOpts: Record<string, unknown>) => {
       const opts = rawOpts as { host: string; event: string }
@@ -502,15 +500,16 @@ MCP auth:
   capture
     .command("judge")
     .description(
-      "Judge the person's messages of one session with a small Claude model, after the turn (started detached by the observe hook; fail-open).",
+      "Judge the capture events of one Claude Code or Codex session with a small model of the host, after the turn (started detached by the observe hook; fail-open).",
+    )
+    .addOption(
+      new Option("--host <host>", "The host of the session")
+        .choices(["claude", "codex"])
+        .makeOptionMandatory(),
     )
     .requiredOption("--session <id>", "The session id of the hook payload")
-    .requiredOption(
-      "--transcript <path>",
-      "The transcript path of the hook payload",
-    )
     .action(async (rawOpts: Record<string, unknown>) => {
-      const opts = rawOpts as { session: string; transcript: string }
+      const opts = rawOpts as { host: string; session: string }
       await runMemoryCaptureJudge(opts)
     })
 
@@ -519,8 +518,16 @@ MCP auth:
     .description(
       "Print each open memory candidate as one ready line for an agent's review (does not write durable Markdown).",
     )
-    .action(async () => {
-      await runMemoryCaptureDigest()
+    .option(
+      "--host <host>",
+      "With --route: only the candidates of this host (claude or codex), as the review line of a session names them",
+    )
+    .option(
+      "--route <route>",
+      "With --host: only the candidates of this provider route",
+    )
+    .action(async (opts: { host?: string; route?: string }) => {
+      await runMemoryCaptureDigest(opts)
     })
 
   capture

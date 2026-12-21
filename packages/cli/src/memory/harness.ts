@@ -54,6 +54,24 @@ const KIT_FILES: Record<
       user: [".copilot", "instructions", "ctxpipe-memory.instructions.md"],
     },
   },
+  antigravity: {
+    hooks: {
+      repo: [[".agents", "hooks.json"]],
+      user: [[".gemini", "config", "hooks.json"]],
+    },
+  },
+  cline: {
+    hooks: {
+      repo: [[".clinerules", "hooks", "UserPromptSubmit"]],
+      user: [["Documents", "Cline", "Hooks", "UserPromptSubmit"]],
+    },
+  },
+  gemini: {
+    hooks: {
+      repo: [[".gemini", "settings.json"]],
+      user: [[".gemini", "settings.json"]],
+    },
+  },
   opencode: {
     hooks: {
       repo: [[".opencode", "plugins", "ctxpipe-memory.js"]],
@@ -132,7 +150,12 @@ function activeHookCommands(path: string): string[] {
     return []
   }
   if (!isObject(parsed) || parsed.disableAllHooks === true) return []
-  return hookCommands(parsed.hooks)
+  // An Antigravity hooks.json holds named groups of hooks at the top.
+  const antigravity = [
+    join(".agents", "hooks.json"),
+    join(".gemini", "config", "hooks.json"),
+  ].some((file) => path.endsWith(file))
+  return hookCommands(antigravity ? parsed : parsed.hooks)
 }
 
 export function hasCaptureHook(path: string): boolean {
@@ -142,10 +165,12 @@ export function hasCaptureHook(path: string): boolean {
 }
 
 /**
- * Cursor and VS Code also run Claude Code hooks from `.claude/settings.json`,
- * so a `--host claude` hook may be running inside either. Returns the host to
- * act as, or null when that tool has its own ctxpipe capture hook and this
- * copy must stand aside (otherwise both capture the same prompt).
+ * Cursor, Devin and VS Code (GitHub Copilot) also run Claude Code hooks from
+ * `.claude/settings.json`, so a `--host claude` hook may be running inside
+ * any of them. Returns the host to act as, or null when that tool has its own
+ * ctxpipe capture hook and this copy must stand aside (otherwise both capture
+ * the same prompt). Such a copy never acts as Claude Code, so it never starts
+ * the Claude judge for another vendor's session (ADR-024).
  */
 export function resolveCaptureHost(
   host: CaptureHost,
@@ -156,8 +181,10 @@ export function resolveCaptureHost(
   if (host !== "claude") return host
   const files = captureHookFiles(repoRoot, homeDir)
   if (typeof payload.cursor_version === "string") {
-    return files.cursor.some(hasCaptureHook) ? null : host
+    return files.cursor.some(hasCaptureHook) ? null : "cursor"
   }
+  // Devin sets this variable for each hook; Claude Code does not.
+  if (process.env.DEVIN_PROJECT_DIR) return "devin"
   // Claude Code sends no `timestamp`; VS Code's hook input always does.
   if (typeof payload.timestamp === "string") {
     return files.vscode.some(hasCaptureHook) ? null : "vscode"

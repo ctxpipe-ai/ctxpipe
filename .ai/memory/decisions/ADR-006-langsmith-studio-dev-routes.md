@@ -4,6 +4,8 @@
 
 **Note:** Removed. LLM tracing is Langfuse ([ADR-011](ADR-011-backend-observability-otel.md)).
 
+> **Superseded (Langfuse).** Langfuse is gone. HyperDX spans keep the prompt text ([ADR-061](ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md), decision 25).
+
 ## Context
 
 We need LangSmith Studio to debug LangGraph workflows during development. ADR-005 originally used `@langgraph-js/pure-graph` (in-process); that was removed due to bugs. The official LangChain Agent Server via `@langchain/langgraph-cli` is more reliable and feature-complete.

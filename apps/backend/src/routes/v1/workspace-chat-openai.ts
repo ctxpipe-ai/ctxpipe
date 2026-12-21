@@ -15,6 +15,7 @@ import {
   logIngestEvent,
   startIngestModelCall,
 } from "../../domain/ingestion/ingest-telemetry.js"
+import { ingestStepEffort } from "../../domain/ingestion/ingestion-plan.js"
 import {
   observeWorkspaceChatCompletionStream,
   recordWorkspaceChatProxyCompletion,
@@ -32,6 +33,7 @@ import { workspaceChatBearerToken } from "../../domain/workspaces/workspace-chat
 import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger, log } from "../../observability/logger.js"
 import { convertFileParts } from "../../retrieval/services/convertFileParts.js"
+import { withCallEffort } from "../../retrieval/services/modelParams.js"
 import { lowerOpenAiChatCompletionsParams } from "../../retrieval/services/providers/openAILikeModelProvider.js"
 import {
   scrubForModel,
@@ -42,6 +44,7 @@ import {
   hasUpstreamAuth,
   unavailableResponse,
   upstreamAuthUnavailableMessage,
+  withStreamUsage,
 } from "./openai-upstream.js"
 
 const ErrorResponseSchema = z
@@ -256,24 +259,22 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
     if (!contract.ok) {
       return c.json({ error: contract.error }, 503)
     }
-    const extras = lowerOpenAiChatCompletionsParams(contract.modelParams) ?? {}
-    const forwarded = {
+    // A skill of the ingest plan can ask for less reasoning than its tier.
+    const extras =
+      lowerOpenAiChatCompletionsParams(
+        withCallEffort(
+          contract.modelParams,
+          token.ingest && ingestStepEffort(token.ingest.step),
+        ),
+      ) ?? {}
+    const forwarded = withStreamUsage({
       ...body,
       ...extras,
       model: contract.modelBase,
       // gpt-oss on Bedrock writes its reasoning into the answer text unless
       // the request turns it off.
       ...(contract.provider === "bedrock" ? { include_reasoning: false } : {}),
-      // A streamed answer then ends with a `usage` chunk for the span.
-      ...(body.stream === true
-        ? {
-            stream_options: {
-              ...(body.stream_options as Record<string, unknown> | undefined),
-              include_usage: true,
-            },
-          }
-        : {}),
-    }
+    })
     // An ingest step has no chat turn to add a generation to.
     const turnId = token.conversationId
       ? workspaceChatTurnId({
@@ -286,12 +287,18 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
     // lost generation that the proxy asks again for is a generation too
     // (CTX-1866).
     const beginGeneration = () => {
-      if (turnId)
-        beginWorkspaceChatProxyGeneration(turnId, {
-          model: contract.modelBase,
-          messages: body.messages,
-          reasoningEffort: extras.reasoning_effort ?? body.reasoning_effort,
-        })
+      const turn = turnId
+        ? {
+            id: turnId,
+            orgId: token.orgId,
+            span: beginWorkspaceChatProxyGeneration(turnId, {
+              orgId: token.orgId,
+              model: contract.modelBase,
+              messages: body.messages,
+              reasoningEffort: extras.reasoning_effort ?? body.reasoning_effort,
+            }),
+          }
+        : undefined
       const startedAt = Date.now()
       let ttfbMs: number | null = null
       const observer = observeWorkspaceChatCompletionStream()
@@ -323,7 +330,7 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
             usage: observer.usage,
             ...(cost ? { cost } : {}),
           })
-          recordWorkspaceChatProxyCompletion(turnId, {
+          recordWorkspaceChatProxyCompletion(turn, {
             ttfbMs: ttfbMs ?? Date.now() - startedAt,
             durationMs: Date.now() - startedAt,
             finishReason: observer.finishReason,

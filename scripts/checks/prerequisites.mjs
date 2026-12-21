@@ -36,6 +36,7 @@ export const prerequisites = {
   chromium: {},
   "storybook-build": {},
   converter: {},
+  kingfisher: {},
   "previous-release": {},
   "aws-cdk-build": {},
   "docs-mdx": {},

@@ -94,14 +94,22 @@ export function applyOperations(operations: Operation[]): ApplyResult {
  * random name and is created only when it does not exist, so a planted file or
  * link at that name is never written through.
  */
-function writeFileAtomic(path: string, content: string): void {
+function writeFileAtomic(
+  path: string,
+  content: string,
+  executable = false,
+): void {
   const target = existsSync(path) ? realpathSync(path) : path
   mkdirSync(dirname(target), { recursive: true })
   const temp = `${target}.${randomUUID()}.tmp`
   writeFileSync(temp, content, {
     encoding: "utf8",
     flag: "wx",
-    mode: existsSync(target) ? statSync(target).mode : 0o666,
+    mode: existsSync(target)
+      ? statSync(target).mode
+      : executable
+        ? 0o755
+        : 0o666,
   })
   try {
     renameSync(temp, target)
@@ -169,7 +177,11 @@ export function applyOperation(op: Operation): ApplyOperationResult {
       const skipped = op.type === "write-text" && op.skipIfExists
       return { status: skipped ? "skipped" : "unchanged", path: op.path }
     }
-    writeFileAtomic(op.path, next)
+    writeFileAtomic(
+      op.path,
+      next,
+      op.type === "write-text" && op.executable === true,
+    )
     return { status: "written", path: op.path }
   }
   if (op.type === "mkdir") {

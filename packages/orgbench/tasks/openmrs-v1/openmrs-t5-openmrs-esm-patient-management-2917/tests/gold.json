@@ -1,0 +1,51 @@
+{
+  "task": "openmrs-t5-openmrs-esm-patient-management-2917",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "openmrs-esm-patient-chart",
+    "openmrs-esm-core",
+    "openmrs-esm-patient-management"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5912",
+      "aliases": ["jira:O3-5912"]
+    },
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-1754",
+      "aliases": ["jira:O3-1754"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-management/pull/2695",
+      "aliases": ["gh:openmrs-esm-patient-management#2695"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/openmrs/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/openmrs/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\b((?:O3)-\\d+)\\b", "jira:$1"],
+    ["linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md", "jira:$1-$2"],
+    ["(?:pageId=|/spaces/(?:docs)/pages/)(\\d+)", "wiki:$1"],
+    [
+      "confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ]
+  ],
+  "claims": [
+    "The original request asked that, with `searchAddressByLevel` enabled, related child address fields be cleared when a parent field changes (e.g. changing Country A to Country B removes State A and City A); it ended up Done with a 'Resolution: Declined' label.",
+    "A later regression report said changing a parent address field could still leave child values from the previous selection (e.g. Uganda with Nairobi as province), and linked back to the older issue as a regression of it.",
+    "The regression report's root cause was that the address container creates a nested patient-registration context whose `setFieldValue` does nothing, and the address hierarchy used it to clear dependent fields.",
+    "The earlier fix attempt explained that the clearing logic itself had been in place since an older PR, and that the no-op stubbed context came in with a later PR that switched the hook from `useContext(PatientRegistrationContext)` to `usePatientRegistrationContext()`, so `updateChildElements()` ran but did nothing.",
+    "That earlier fix attempt was closed without being merged, so the remaining gap handled by the newer change is the combo-box typing path where `handleInputChange` did not clear children and selection skipped `updateChildElements()`."
+  ],
+  "reference": "The clearing of dependent address levels was first requested in linear/teams/O3/issues/o3-1754--35825.md (clear related fields when a parent changes with searchAddressByLevel; Done but labelled Declined). It was reported as a regression in linear/teams/O3/issues/o3-5912--126002.md, which blamed a nested context whose setFieldValue is a no-op. The PR github/pulls/openmrs/openmrs-esm-patient-management/2695--4347879365.md explains the clearing logic dated from an older PR and that a later PR introduced the stubbed context (switching to usePatientRegistrationContext), so updateChildElements() did nothing; that PR was closed unmerged. The newer fix addresses the separate typing-then-selecting path in AddressComboBox by calling updateChildElements() in handleInputChange.",
+  "calibration": {
+    "gold": "The clearing of dependent address levels was first requested in linear/teams/O3/issues/o3-1754--35825.md (clear related fields when a parent changes with searchAddressByLevel; Done but labelled Declined). It was reported as a regression in linear/teams/O3/issues/o3-5912--126002.md, which blamed a nested context whose setFieldValue is a no-op. The PR github/pulls/openmrs/openmrs-esm-patient-management/2695--4347879365.md explains the clearing logic dated from an older PR and that a later PR introduced the stubbed context (switching to usePatientRegistrationContext), so updateChildElements() did nothing; that PR was closed unmerged. The newer fix addresses the separate typing-then-selecting path in AddressComboBox by calling updateChildElements() in handleInputChange.\n\n- The original request asked that, with `searchAddressByLevel` enabled, related child address fields be cleared when a parent field changes (e.g. changing Country A to Country B removes State A and City A); it ended up Done with a 'Resolution: Declined' label.\n- A later regression report said changing a parent address field could still leave child values from the previous selection (e.g. Uganda with Nairobi as province), and linked back to the older issue as a regression of it.\n- The regression report's root cause was that the address container creates a nested patient-registration context whose `setFieldValue` does nothing, and the address hierarchy used it to clear dependent fields.\n- The earlier fix attempt explained that the clearing logic itself had been in place since an older PR, and that the no-op stubbed context came in with a later PR that switched the hook from `useContext(PatientRegistrationContext)` to `usePatientRegistrationContext()`, so `updateChildElements()` ran but did nothing.\n- That earlier fix attempt was closed without being merged, so the remaining gap handled by the newer change is the combo-box typing path where `handleInputChange` did not clear children and selection skipped `updateChildElements()`.\n\nSources: https://openmrs.atlassian.net/browse/O3-5912, https://openmrs.atlassian.net/browse/O3-1754, https://github.com/openmrs/openmrs-esm-patient-management/pull/2695",
+    "dump": "address addresscombobox addresses asked attempt being blamed calling cause change changes changing child children clear cleared clearing closed combo-box container context could country creates dated declined dependent earlier enabled ended explained explains field fields first github handled handleinputchange hierarchy introduced issue issues itself label labelled later leave levels linear linked logic merged nairobi nested newer no-op nothing o3-1754--35825 o3-5912--126002 older openmrs openmrs-esm-patient-management original parent patient-registration patientregistrationcontext place previous province pulls regression related remaining removes report reported request requested resolution searchaddressbylevel selection separate setfieldvalue since skipped state still stubbed switched switching teams typing typing-then-selecting uganda unmerged updatechildelements usecontext usepatientregistrationcontext values where which whose without\n\nhttps://openmrs.atlassian.net/browse/O3-5912\nhttps://openmrs.atlassian.net/browse/O3-1754\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/2695\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/2695\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/2696\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3297\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/2996"
+  }
+}

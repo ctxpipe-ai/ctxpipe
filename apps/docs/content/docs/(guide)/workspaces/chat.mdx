@@ -1,6 +1,7 @@
 ---
 title: Workspace chat
 description: Ask questions about a Workspace, change its files in a conversation, then open a pull request.
+next: "/docs/mcp/mcp-docs"
 ---
 
 Workspace chat is a coding agent that works on one Workspace. It answers from
@@ -14,16 +15,13 @@ conversation and gives it its own URL. The sidebar shows your five most recent
 conversations under each Workspace.
 
 ```text
-I am new here. What are the main services, and which files should I read first?
+Which checks must pass before a release? Show me the guide and the
+workflow that runs the checks. Point out any differences.
 ```
 
-```text
-Which services depend on the billing events stream, and where is that implemented?
-```
-
-```text
-Before we change authentication, which decisions and standards apply?
-```
+Open the files in the answer. If a check is missing from the guide, ask
+the agent to [change the file](#change-files). Review the diff before you
+[open a pull request](#publish-with-a-pull-request).
 
 To stop a reply, choose **Stop**. If a reply stops before it ends, choose
 **Retry** to send your question again.

@@ -5,6 +5,7 @@ import { defineConfig } from "@openworkflow/cli"
 
 import { initDb } from "./src/db/client.js"
 import { startCrmIntakeSender } from "./src/domain/crm-intake.js"
+import { writeModelCosts } from "./src/domain/model-cost-writer.js"
 import { refuseVercelSandboxRows } from "./src/domain/workspaces/sandbox-provider.js"
 import { checkKnowledgePlaneModelSettings } from "./src/knowledge-plane/model-settings.js"
 import { createLogger, flushEvlog, log } from "./src/observability/logger.js"
@@ -109,6 +110,8 @@ armTipChecks()
 // Send the sign-ups of the CRM outbox each minute (CTX-1630). Only hosted
 // production has the setting; elsewhere this starts nothing.
 startCrmIntakeSender()
+// The model cost of each organization, once a minute (CTX-2153).
+setInterval(() => void writeModelCosts(), 60_000).unref()
 // Name the running step in the logs when memory nears its limit (CTX-1615).
 // A step can fill the memory in seconds, so check each second.
 setInterval(memoryPressureCheck(workerMemoryBytes()), 1000).unref()
@@ -135,7 +138,11 @@ async function stopWorker() {
       message: `Marking the step attempts of the stopped worker failed: ${String(error)}`,
     })
   })
-  await Promise.all([flushEvlog(), shutdownOtel()])
+  await Promise.all([
+    writeModelCosts().then(flushEvlog),
+    flushEvlog(),
+    shutdownOtel(),
+  ])
     .catch(() => {})
     .finally(() => process.exit(0))
 }

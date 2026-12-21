@@ -95,7 +95,11 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       CREATE TABLE public.invitations (id text, organization_id text, email text, role text, status text, expires_at timestamptz, inviter_id text, created_at timestamptz);
       CREATE TABLE public.sessions (id text, user_id text, active_organization_id text, ip_address text, user_agent text, created_at timestamptz, expires_at timestamptz);
       CREATE TABLE public.crm_intake_outbox (id text, source text, user_id text, payload jsonb, occurred_at timestamptz);
-      CREATE TABLE public.user_last_sign_in (user_id text, signed_in_at timestamptz, country varchar(2), city varchar(100), latitude numeric(3,1), longitude numeric(4,1));
+      CREATE TABLE public.user_last_sign_in (user_id text, signed_in_at timestamptz, country varchar(2), city varchar(100), latitude numeric(3,1), longitude numeric(4,1), place_recorded_at timestamptz);
+      CREATE TABLE public.organization_model_costs (org_id text, hour timestamptz, stage text, cost_usd float8);
+      CREATE TABLE public.user_classifications (user_id text, override text);
+      CREATE TABLE public.organization_classifications (organization_id text, benchmark boolean, override text);
+      CREATE TABLE public.account_links (user_id text, primary_user_id text, linked_at timestamptz);
       CREATE SCHEMA openworkflow;
       CREATE TABLE openworkflow.workflow_runs (id text, workflow_name text, status text, attempts int, worker_id text, parent_step_attempt_id text);
     `)
@@ -126,9 +130,11 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       console_owner: CONSOLE_ROLE_NAME,
       console_acl: `{${CONSOLE_ROLE_NAME}=UC/${CONSOLE_ROLE_NAME}}`,
       views: [
+        "account_links",
         "invitations",
         "members",
         "milestones",
+        "organization_model_costs",
         "organizations",
         "sessions",
         "user_places",
@@ -146,6 +152,7 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
         "city",
         "latitude",
         "longitude",
+        "place_recorded_at",
       ],
       // An agent's read of a user (`users`, `sessions`) holds no place.
       places_elsewhere: 0,
@@ -183,6 +190,75 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       set: false,
     })
     expect(await provisioned()).toEqual(before)
+  })
+
+  it("lets the earlier release make its views again after the documented drop, and the next migrate adds the classification back", async () => {
+    const columns = async (view: string) =>
+      (
+        await pool.query<{ column_name: string }>(
+          "SELECT column_name FROM information_schema.columns WHERE table_schema = 'console_read' AND table_name = $1 ORDER BY ordinal_position",
+          [view],
+        )
+      ).rows.map((row) => row.column_name)
+    const classified = {
+      users: [
+        "id",
+        "name",
+        "email",
+        "email_verified",
+        "banned",
+        "ban_reason",
+        "ban_expires",
+        "created_at",
+        "classification",
+        "classification_override",
+      ],
+      organizations: [
+        "id",
+        "name",
+        "slug",
+        "created_at",
+        "classification",
+        "classification_override",
+      ],
+    }
+    // The definitions of the release before the classification
+    // (ADR-074 decision 7).
+    const earlier = {
+      users:
+        "SELECT id, name, email, email_verified, banned, ban_reason, ban_expires, created_at FROM public.users",
+      organizations:
+        "SELECT id, name, slug, created_at FROM public.organizations",
+    }
+    expect(await columns("users")).toEqual(classified.users)
+    expect(await columns("organizations")).toEqual(classified.organizations)
+
+    // CREATE OR REPLACE VIEW cannot drop a column, so the migrate of the
+    // earlier release fails until the step of the rollback drops the views.
+    await expect(
+      pool.query(
+        `CREATE OR REPLACE VIEW console_read.users AS ${earlier.users}`,
+      ),
+    ).rejects.toThrow(/cannot drop columns from view/)
+    await pool.query("DROP VIEW console_read.users, console_read.organizations")
+    for (const [name, query] of Object.entries(earlier)) {
+      await pool.query(
+        `CREATE OR REPLACE VIEW console_read.${name} AS ${query}`,
+      )
+      await pool.query(
+        `GRANT SELECT ON console_read.${name} TO ${consoleRoleIdent}`,
+      )
+    }
+    expect(await columns("users")).toEqual(classified.users.slice(0, -2))
+    expect(await columns("organizations")).toEqual(
+      classified.organizations.slice(0, -2),
+    )
+
+    // The next upgrade adds the columns at the end again.
+    await provisionConsoleRole(pool)
+    expect(await columns("users")).toEqual(classified.users)
+    expect(await columns("organizations")).toEqual(classified.organizations)
+    expect((await provisioned())?.reads_users).toBe(true)
   })
 
   it("makes the console schema again with no membership left", async () => {

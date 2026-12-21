@@ -3,9 +3,11 @@ import {
   accessSync,
   constants,
   existsSync,
+  readdirSync,
   realpathSync,
   statSync,
 } from "node:fs"
+import { homedir } from "node:os"
 import {
   basename,
   delimiter,
@@ -15,6 +17,8 @@ import {
   relative,
   sep,
 } from "node:path"
+
+import { CLIENT_COMMANDS, CLIENT_EXTENSIONS, type Client } from "./constants.js"
 
 /** How long an agent CLI may take to answer `--version`. */
 export const PROBE_TIMEOUT_MS = 5_000
@@ -55,6 +59,52 @@ export function probeCommand(
 /** True when the command is installed: it answered, or it ran and did not answer. */
 export function commandExists(command: string): boolean {
   return probeCommand(command) !== "missing"
+}
+
+/**
+ * True when an editor has the agent's extension. An editor keeps each
+ * extension in a folder `<publisher>.<name>-<version>` of its extensions
+ * folder; `VSCODE_EXTENSIONS` moves that folder of VS Code.
+ */
+function extensionInstalled(client: Client): boolean {
+  const extension = CLIENT_EXTENSIONS[client]
+  if (!extension) return false
+  const prefix = `${extension.id.toLowerCase()}-`
+  const folders = [
+    ...extension.editors.map((editor) => join(homedir(), editor, "extensions")),
+    ...(process.env.VSCODE_EXTENSIONS ? [process.env.VSCODE_EXTENSIONS] : []),
+  ]
+  return folders.some((folder) => {
+    try {
+      return readdirSync(folder).some((name) =>
+        name.toLowerCase().startsWith(prefix),
+      )
+    } catch {
+      return false
+    }
+  })
+}
+
+/**
+ * True when an agent is installed with no command on the PATH: its editor
+ * extension, or the data folder of the Antigravity app, CLI or IDE. The CLI
+ * installer puts `agy` in ~/.local/bin, which is often not on the PATH.
+ */
+export function installedWithoutCommand(client: Client): boolean {
+  if (extensionInstalled(client)) return true
+  return (
+    client === "antigravity" &&
+    ["antigravity", "antigravity-cli", "antigravity-ide"].some((folder) =>
+      existsSync(join(homedir(), ".gemini", folder)),
+    )
+  )
+}
+
+/** True when the agent is installed: its command, its extension or its folder. */
+export function clientInstalled(client: Client): boolean {
+  return (
+    commandExists(CLIENT_COMMANDS[client]) || installedWithoutCommand(client)
+  )
 }
 
 /**

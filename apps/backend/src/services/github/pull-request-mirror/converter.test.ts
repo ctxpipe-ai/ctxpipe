@@ -39,6 +39,7 @@ const snapshot: GithubPullRequestSnapshot = {
   reviews: [
     {
       id: 1,
+      url: "https://github.com/acme/api/pull/42#pullrequestreview-1",
       author: { login: "bob", type: "human" },
       state: "APPROVED",
       body: "Yes — handlers stay thin.",
@@ -46,6 +47,7 @@ const snapshot: GithubPullRequestSnapshot = {
     },
     {
       id: 2,
+      url: "https://github.com/acme/api/pull/42#pullrequestreview-2",
       author: { login: "coderabbitai", type: "bot" },
       state: "COMMENTED",
       body: "Consider adding a test.",
@@ -55,6 +57,7 @@ const snapshot: GithubPullRequestSnapshot = {
   comments: [
     {
       id: 11,
+      url: "https://github.com/acme/api/pull/42#discussion_r11",
       kind: "review",
       author: { login: "bob", type: "human" },
       body: "Move this into the domain module.",

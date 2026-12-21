@@ -1,0 +1,48 @@
+{
+  "task": "openmrs-t5-openmrs-esm-patient-management-2721",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "openmrs-esm-patient-chart",
+    "openmrs-esm-core",
+    "openmrs-esm-patient-management"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5917",
+      "aliases": ["jira:O3-5917"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-management/pull/2383",
+      "aliases": ["gh:openmrs-esm-patient-management#2383"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/openmrs/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/openmrs/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\b((?:O3)-\\d+)\\b", "jira:$1"],
+    ["linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md", "jira:$1-$2"],
+    ["(?:pageId=|/spaces/(?:docs)/pages/)(\\d+)", "wiki:$1"],
+    [
+      "confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ]
+  ],
+  "claims": [
+    "The earlier change (O3-5533, PR 2383) replaced the index-based React key (`key={index}`) in the relationships list with a stable key derived from relationship data. Its aim was to stop React reusing the wrong component when rows are added or removed, which caused wrong input values and state mismatches.",
+    "That change used the server uuid as the key. New relationships have no server uuid, so multiple new rows all got the same `undefined` key and React reconciled them by position (O3-5917).",
+    "The relationship type select used `defaultValue`, so it was uncontrolled. After a row was removed it could keep state from the removed row, so the surviving row showed the removed row's person and type while Formik held the other row's values.",
+    "The fix gives each new relationship a stable client-side id when it is pushed. Rows are keyed on the server uuid, or on that client id for new rows, and the type select is made controlled by its Formik value.",
+    "The client-side id must not reach the REST payload; `saveRelationships` only picks the fields it needs.",
+    "The fix also adds an interaction test that fills two rows, removes the first and checks the second, and makes the test file fail on any React key warning."
+  ],
+  "reference": "The index-key problem was first addressed in O3-5533 (linear/teams/O3/issues/o3-5533--122246.md), via PR 2383 (github/pulls/openmrs/openmrs-esm-patient-management/2383--3430959811.md). That PR replaced `key={index}` with a key derived from relationship data to avoid incorrect component reuse when rows are added or removed. Because the key was the server uuid, new rows (which have no uuid) all shared an `undefined` key and were reconciled by position. The relationship type select also used `defaultValue` and so was uncontrolled, so a surviving row could show the removed row's values. O3-5917 (linear/teams/O3/issues/o3-5917--126018.md) therefore assigns a client-side id to each new relationship, keys rows on the uuid or that id, makes the select controlled by Formik, keeps the id out of REST payloads, and adds an interaction test for removing the first of two rows plus a failure on key warnings.",
+  "calibration": {
+    "gold": "The index-key problem was first addressed in O3-5533 (linear/teams/O3/issues/o3-5533--122246.md), via PR 2383 (github/pulls/openmrs/openmrs-esm-patient-management/2383--3430959811.md). That PR replaced `key={index}` with a key derived from relationship data to avoid incorrect component reuse when rows are added or removed. Because the key was the server uuid, new rows (which have no uuid) all shared an `undefined` key and were reconciled by position. The relationship type select also used `defaultValue` and so was uncontrolled, so a surviving row could show the removed row's values. O3-5917 (linear/teams/O3/issues/o3-5917--126018.md) therefore assigns a client-side id to each new relationship, keys rows on the uuid or that id, makes the select controlled by Formik, keeps the id out of REST payloads, and adds an interaction test for removing the first of two rows plus a failure on key warnings.\n\n- The earlier change (O3-5533, PR 2383) replaced the index-based React key (`key={index}`) in the relationships list with a stable key derived from relationship data. Its aim was to stop React reusing the wrong component when rows are added or removed, which caused wrong input values and state mismatches.\n- That change used the server uuid as the key. New relationships have no server uuid, so multiple new rows all got the same `undefined` key and React reconciled them by position (O3-5917).\n- The relationship type select used `defaultValue`, so it was uncontrolled. After a row was removed it could keep state from the removed row, so the surviving row showed the removed row's person and type while Formik held the other row's values.\n- The fix gives each new relationship a stable client-side id when it is pushed. Rows are keyed on the server uuid, or on that client id for new rows, and the type select is made controlled by its Formik value.\n- The client-side id must not reach the REST payload; `saveRelationships` only picks the fields it needs.\n- The fix also adds an interaction test that fills two rows, removes the first and checks the second, and makes the test file fail on any React key warning.\n\nSources: https://openmrs.atlassian.net/browse/O3-5917, https://github.com/openmrs/openmrs-esm-patient-management/pull/2383",
+    "dump": "added addressed after assigns avoid because caused change checks client client-side component controlled could defaultvalue derived earlier failure fields fills first formik github gives incorrect index index-based index-key input interaction issues keeps keyed linear makes mismatches multiple needs o3-5533 o3-5533--122246 o3-5917 o3-5917--126018 openmrs openmrs-esm-patient-management other payload payloads person picks position problem pulls pushed reach react reconciled relationship relationships removed removes removing replaced reuse reusing saverelationships second select server shared showed stable state surviving teams therefore uncontrolled undefined value values warning warnings which while wrong\n\nhttps://openmrs.atlassian.net/browse/O3-5917\nhttps://github.com/openmrs/openmrs-esm-patient-management/pull/2383\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/2996\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3525\nhttps://github.com/openmrs/openmrs-esm-core/pull/1819"
+  }
+}

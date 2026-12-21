@@ -74,6 +74,7 @@ export const repositoryIngestionOrchestrator = defineWorkflow(
             ? { fullReingest: input.fullReingest }
             : {}),
         },
+        // `liveShasQuery` reads the output of this step by its name.
         { name: "repository-ingestion-child" },
       )
       if (
@@ -90,6 +91,7 @@ export const repositoryIngestionOrchestrator = defineWorkflow(
             repositoryId: input.repositoryId,
             sha: result.targetHash,
             triggerRunId: run.id,
+            ...(input.fullReingest ? { fullReingest: true } : {}),
           }).catch((error: unknown) => {
             getLogger().warn("repository-ingestion-orchestrator.shadow", {
               step: "start-ingestion-v2-shadow",
@@ -112,6 +114,7 @@ export const repositoryIngestionOrchestrator = defineWorkflow(
             repositoryId: input.repositoryId,
             sha: result.targetHash,
             triggerRunId: run.id,
+            ...(input.fullReingest ? { fullReingest: true } : {}),
           }).catch((error: unknown) => {
             getLogger().warn("repository-ingestion-orchestrator.publish", {
               step: "start-ingestion-v2-publish",

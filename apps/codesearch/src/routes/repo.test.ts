@@ -21,11 +21,16 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
-import { redirectToDotGit, startGitHttpServer } from "../test/gitHttpServer.js"
+import {
+  processesWith,
+  redirectToDotGit,
+  startGitHttpServer,
+} from "../test/gitHttpServer.js"
 
 // config/paths.js reads these variables when it loads.
 const { cacheRoot } = await vi.hoisted(async () => {
@@ -304,8 +309,12 @@ describe("POST /{repoId}/resolve-ref", () => {
       remoteDir,
       join(remoteRoot, "team", "app.git"),
     )
-    server = await startGitHttpServer(remoteRoot, (request, response) =>
-      redirectToDotGit("/team/app", request, response),
+    server = await startGitHttpServer(
+      remoteRoot,
+      (request, response) =>
+        redirectToDotGit("/team/app", request, response) ||
+        // A host that never answers.
+        Boolean(request.url?.startsWith("/team/stalled.git/")),
     )
   })
 
@@ -350,6 +359,84 @@ describe("POST /{repoId}/resolve-ref", () => {
 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ branch: "main", hash: mainHash })
+  })
+
+  // Bun closes a request that gets no answer in 10 s (CTX-2068).
+  it("stops git when the request closes", async () => {
+    const before = server.requests.length
+    const close = new AbortController()
+    const url = `http://127.0.0.1:${server.port}/team/stalled.git`
+    const res = createTestApp().request("/repo_abcdef27/resolve-ref", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ branch: "main", plainGit: { url, http: true } }),
+      signal: close.signal,
+    })
+    await vi.waitFor(
+      () => expect(server.requests.length).toBeGreaterThan(before),
+      { timeout: 10_000 },
+    )
+    expect(await processesWith("/team/stalled.git")).not.toEqual([])
+    close.abort()
+    await vi.waitFor(
+      async () => expect(await processesWith("/team/stalled.git")).toEqual([]),
+      { timeout: 5_000 },
+    )
+    expect((await res).status).toBe(500)
+  }, 30_000)
+
+  // `ls-remote` can wait minutes for the git network gate (CTX-2068).
+  describe("a ref read that the backend reads back", () => {
+    const start = (branch: string, url: string) =>
+      createTestApp().request("/repo_abcdef27/resolve-ref", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          prefer: "respond-async",
+        },
+        body: JSON.stringify({ branch, plainGit: { url, http: true } }),
+      })
+    const read = async (branch: string) =>
+      (
+        await createTestApp().request(
+          `/repo_abcdef27/resolve-ref?branch=${branch}`,
+        )
+      ).json()
+
+    it("gives the hash on the read back", async () => {
+      expect((await start("main", plainGit().url)).status).toBe(202)
+      await vi.waitFor(async () =>
+        expect(await read("main")).toEqual({
+          status: "succeeded",
+          branch: "main",
+          hash: mainHash,
+        }),
+      )
+    })
+
+    it("stops git when no caller reads it", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setInterval"] })
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      const url = `http://127.0.0.1:${server.port}/team/stalled.git`
+      expect((await start("stalled", url)).status).toBe(202)
+      await vi.waitFor(
+        async () =>
+          expect(await processesWith("/team/stalled.git")).not.toEqual([]),
+        { timeout: 10_000 },
+      )
+      await vi.advanceTimersByTimeAsync(65_000)
+      await vi.waitFor(
+        async () =>
+          expect(await processesWith("/team/stalled.git")).toEqual([]),
+        { timeout: 5_000 },
+      )
+      // The stopped read has no caller: it leaves its key.
+      expect(await read("stalled")).toEqual({
+        error: "Ref read has not been started",
+      })
+    }, 30_000)
   })
 
   it("resolves the remote default branch when the body has no branch", async () => {

@@ -44,6 +44,7 @@ Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/sel
 - Docker Compose: codesearch needs `CODESEARCH_DATA_TOKEN`. `pnpm start` writes one into `.env`. If you start Compose another way, run `node scripts/ensure-codesearch-data-token.mjs` first.
 - Docker Compose: set the Ed25519 key pair of the codesearch tokens (`CODESEARCH_TOKEN_PRIVATE_KEY` and `CODESEARCH_TOKEN_PUBLIC_KEYS`). Version 4.0.0 still works without it, but a later release requires it.
 - Sign-in: when the deployment sends mail, each user who signs in with an email and a password must verify the address one time. On AWS CDK, the deployment always sends mail.
+- Sign-in: a social sign-in links to an existing user only when the provider says that the email is verified. For Microsoft sign-in, add the optional claims `verified_primary_email` and `verified_secondary_email` to the ID token.
 - GitHub: the GitHub App needs **Contents** and **Pull requests** set to read and write, and **Issues** read-only. `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` must be the client of the GitHub App in `GITHUB_APP_ID`.
 - API: the API and MCP refuse a key-bound (DPoP) access token.
 - MCP: the tool `ctx_advisor` is removed. The server ignores the `?orgSlug=` URL parameter. A tool call names its organization with the argument `org`. It can omit `org` when the connection reads only one organization, and `list_workspaces` with no `org` lists the Workspaces of each allowed organization.
@@ -55,7 +56,7 @@ Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/sel
 Follow each step of [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2). The page also gives the added monthly cost. In short:
 
 1. Take a database snapshot.
-2. Change the permissions of the GitHub App. The owner of each installation must then accept them. Make sure that the GitHub sign-in client is the client of the App.
+2. Change the permissions of the GitHub App. The owner of each installation must then accept them. Make sure that the GitHub sign-in client is the client of the App. For Microsoft sign-in, add the verified email claims.
 3. Pick the provider and the model of the decision model, and put its key in Secrets Manager or in `.env`. On Bedrock, enable the default models in the Bedrock console.
 4. AWS CDK: ask for SES production access, so that each user gets the verification mail.
 5. AWS CDK: read the `EngineVersion` of the Aurora cluster. If it is higher than 16.13, set that version in your CDK app.

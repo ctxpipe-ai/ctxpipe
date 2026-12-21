@@ -17,7 +17,7 @@ import { posix } from "node:path"
 
 import {
   baseText,
-  ownsWholeFile,
+  ownSummary,
   relativeTo,
   scriptStep,
   writeStep,
@@ -293,7 +293,7 @@ for (const gate of gates) {
     related: [`${declaredIn} (line ${gate.line})`],
     // The stage and the default of a gate change between releases: a file
     // that this source owns alone gets the current facts (CTX-1513).
-    rewrite: ownsWholeFile(step, path, sourcePath),
+    rewrite: ownSummary(step, path, sourcePath) !== undefined,
     create: {
       kind: "FeatureGate",
       name,

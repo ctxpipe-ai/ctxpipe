@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { isMap, isSeq } from "yaml"
+import { isSeq } from "yaml"
 
 import {
   type GitPack,
@@ -17,10 +16,7 @@ import {
   type GitFileChange,
   stageGitFiles,
 } from "../../services/git/write-tree.js"
-import {
-  editableMetadataNode,
-  updateKnowledgeMetadata,
-} from "../workspaces/knowledge-metadata.js"
+import { updateKnowledgeMetadata } from "../workspaces/knowledge-metadata.js"
 import { retractExtractionClaims } from "../workspaces/retract-extraction.js"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import {
@@ -38,21 +34,10 @@ import {
   disallowedPathReason,
   fileOwnership,
   fileSources,
-  humanBlocks,
-  humanSectionsKept,
   normalizeSourceUrl,
   sourceIdentity,
   validatePatchStep,
 } from "./patch-validator.js"
-
-const HOST_FIELDS = [
-  "generated_by",
-  "sources",
-  "root",
-  "source_sha",
-  "skill",
-  "bundle",
-] as const
 
 /** A file that the retraction leaves unchanged, and the reason. */
 export type SkippedRetraction = { path: string; reason: string }
@@ -60,7 +45,7 @@ export type SkippedRetraction = { path: string; reason: string }
 type UnlinkRetractionPlan = {
   files: GitFileChange[]
   deletePaths: string[]
-  /** Files that the retraction cannot delete. An operator removes them. */
+  /** Files that the retraction cannot change. An operator changes them. */
   skipped: SkippedRetraction[]
 }
 
@@ -72,12 +57,12 @@ type UnlinkRetractionPlan = {
  * - A file that the repository owns alone is deleted. The patch validator
  *   checks each delete as a step with a gone root (`rootGone`), so the
  *   delete cap does not apply.
- * - A file that it owns alone, but with a human section, goes to the humans:
- *   the host fields and the extracted claims go, the body stays.
  * - A shared area file loses the evidence lines and notes of the repository,
  *   and each rule that has no other evidence. The shared-file check of the
  *   validator (`checkAreaChange`) proves that the other sources keep theirs.
- *   Another shared file loses only the source path in `sources`.
+ *   Another shared file loses only the source path in `sources`. A shared
+ *   area file that is not in the area format stays unchanged; the plan
+ *   lists it in `skipped`.
  * - Each open claim whose `source` names the repository gets `valid_to`
  *   (the ADR-052 full retraction). A closed claim keeps its dates.
  * - An old pipeline file that the ownership migration did not move yet is
@@ -94,8 +79,7 @@ type UnlinkRetractionPlan = {
  *   `skipped`, with the reason. An operator removes it by hand, or a
  *   re-ingestion upgrade removes it.
  *
- * Human sections stay byte for byte. Each edit gets the checks of a staged
- * write: the same human sections, and front matter that is a YAML map. An
+ * Each edit gets the front matter check of a staged write: a YAML map. An
  * edit of a file that is not an area file keeps the body byte for byte.
  */
 export async function planUnlinkRetraction(input: {
@@ -141,23 +125,17 @@ export async function planUnlinkRetraction(input: {
     const content = migrated?.content ?? file.content
     const ownership = fileOwnership(content, input.sourcePath)
     const pathReason = disallowedPathReason(file.path)
-    if (
-      ownership === "sole" &&
-      humanBlocks(content).length === 0 &&
-      pathReason !== null
-    )
+    if (ownership === "sole" && pathReason !== null)
       skipped.push({ path: file.path, reason: pathReason })
-    else if (ownership === "sole" && humanBlocks(content).length === 0) {
+    else if (ownership === "sole") {
       if (migrated) legacyDeletes.push(migrated)
       else deletePaths.push(file.path)
-    } else if (ownership === "sole")
-      kept.push({ path: file.path, content: toHumanFile(content) })
-    else if (ownership === "shared")
-      kept.push({
-        path: file.path,
-        content: withoutSharedSource(file.path, content, input.sourcePath),
-      })
-    else kept.push({ path: file.path, content })
+    } else if (ownership === "shared") {
+      const shared = withoutSharedSource(file.path, content, input.sourcePath)
+      if (typeof shared === "string")
+        kept.push({ path: file.path, content: shared })
+      else skipped.push({ path: file.path, reason: shared.skip })
+    } else kept.push({ path: file.path, content })
   }
   const retracted = retractExtractionClaims({
     repositoryUrl: input.sourceUrl,
@@ -201,25 +179,8 @@ function checkRetractionEdit(path: string, before: string, after: string) {
   const front = splitFrontMatter(after)
   if (!front || !parseYamlObject(front.yaml))
     throw new Error(`The retraction of ${path} has no YAML front matter`)
-  if (!humanSectionsKept(before, after))
-    throw new Error(`The retraction of ${path} changes a human section`)
   if (!AREA_PATH.test(path) && front.body !== splitFrontMatter(before)?.body)
     throw new Error(`The retraction of ${path} changes the body`)
-}
-
-/** The extracted part goes; the body and the legacy claims (history) stay. */
-function toHumanFile(content: string): string {
-  return updateKnowledgeMetadata(content, (document) => {
-    for (const field of HOST_FIELDS) document.delete(field)
-    const claims = editableMetadataNode(document, "claims")
-    if (!isSeq(claims)) return
-    claims.items = claims.items.filter((claim) => {
-      if (!isMap(claim)) return true
-      const evidence = claim.get("evidence", true)
-      return isMap(evidence) && evidence.get("kind") === "legacy"
-    })
-    if (claims.items.length === 0) document.delete("claims")
-  })
 }
 
 /** `source` is the source path that left (ADR-050 revision 2026-10-16). */
@@ -227,39 +188,23 @@ function withoutSharedSource(
   path: string,
   content: string,
   sourcePath: string,
-): string {
+): string | { skip: string } {
   const source = sourceIdentity(sourcePath)
   const others = fileSources(content).filter((value) => value !== source)
   let next = content
   if (AREA_PATH.test(path)) {
     const front = splitFrontMatter(content)
     if (!front) throw new Error(`The area file ${path} has no front matter`)
-    // Each human section stands in as one marker, so that the edit reads
-    // the evidence lines before and after it. A human section can be in the
-    // middle of the file, because a person can move it there.
-    const blocks = humanBlocks(front.body)
-    // A random tag, so that no text of the file looks like a marker.
-    const tag = `ctxpipe-human-${randomUUID()}`
-    const marker = (i: number) => `${tag}:${i}:${tag}`
-    const markers = () => new RegExp(`${tag}:(\\d+):${tag}`, "g")
-    let marked = front.body
-    for (const [i, block] of blocks.entries())
-      marked = marked.replace(block, () => marker(i))
-    const edited = withoutAreaSource(marked, source)
-    if (
-      (edited.match(markers()) ?? []).join("") !==
-      blocks.map((_, i) => marker(i)).join("")
-    )
+    const beforeArea = parseAreaBody(front.body)
+    if ("error" in beforeArea)
+      return {
+        skip: `The area file has a form that the host does not read: ${beforeArea.error}`,
+      }
+    const edited = withoutAreaSource(front.body, source)
+    const afterArea = parseAreaBody(edited)
+    if ("error" in afterArea)
       throw new Error(
-        `The retraction of ${path} would move or remove a human section`,
-      )
-    // The validator reads an area body with no human sections.
-    const unmarked = (body: string) => body.replace(markers(), "")
-    const beforeArea = parseAreaBody(unmarked(marked))
-    const afterArea = parseAreaBody(unmarked(edited))
-    if ("error" in beforeArea || "error" in afterArea)
-      throw new Error(
-        `The area file ${path} has a form that the host cannot read`,
+        `The retraction of ${path} gives a form that the host cannot read`,
       )
     const change = checkAreaChange({
       before: beforeArea,
@@ -280,11 +225,7 @@ function withoutSharedSource(
       throw new Error(
         `The retraction of ${path} leaves evidence of the repository`,
       )
-    const restored = edited.replace(
-      markers(),
-      (_, i: string) => blocks[Number(i)] ?? "",
-    )
-    next = `${content.slice(0, content.length - front.body.length)}${restored}`
+    next = `${content.slice(0, content.length - front.body.length)}${edited}`
   }
   return updateKnowledgeMetadata(next, (document) => {
     const listed = document.get("sources", true)

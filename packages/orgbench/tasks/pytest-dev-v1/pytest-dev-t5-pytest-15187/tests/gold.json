@@ -1,0 +1,44 @@
+{
+  "task": "pytest-dev-t5-pytest-15187",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": ["pytest", "pluggy", "pytest-xdist", "pytest-asyncio"],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/14635",
+      "aliases": ["gh:pytest#14635"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/14645",
+      "aliases": ["gh:pytest#14645"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/14098",
+      "aliases": ["gh:pytest#14098"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/14566",
+      "aliases": ["gh:pytest#14566"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/pytest-dev/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/pytest-dev/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ]
+  ],
+  "claims": [
+    "Re-collecting the parent Directory for each file argument comes from `handle_dupes=False` in the file-argument branch, which exists so that a file named twice under `--keep-duplicates` gets fresh Module nodes and runs twice.",
+    "That re-collection created brand-new child Directory/Package nodes, and the fixture matching in pytest 9.1.1 uses node identity (`fixturedef.node in parent_nodes`), so fixtures registered on the original conftest Directory nodes no longer matched. This caused collection errors such as 'function uses no argument ...' when a parent directory appeared multiple times in the argument list.",
+    "The node-identity matching traces back to the earlier change that connected conftest fixtures to Directory nodes/nodeids instead of matching string prefixes, with conftests parsed during Directory collection.",
+    "The fix for the collection error replaced freshly created Directory children with the previously seen instances for the same path after re-collection, while still recreating Module/File nodes to keep `--keep-duplicates` semantics. This reconciliation treats the symptom rather than avoiding the re-collection, which is why a directory cache would make it unnecessary on this path.",
+    "The fixture override chain is also ordered by node visibility (descendant nodes take precedence over ancestors) rather than by registration order. This is another reason fixture registration depends on the identity of the real collection-tree nodes."
+  ],
+  "reference": "The parent directory is re-collected because the file-argument branch of `Session.collect` passes `handle_dupes=False`, so that a file named twice under `--keep-duplicates` yields separate Module nodes (see github/pulls/pytest-dev/pytest/14645--3917162049.md). That re-collection produced new child Directory/Package nodes. Since fixture lookup matches on node identity, which comes from the earlier move of conftests to node-based registration during Directory collection (github/pulls/pytest-dev/pytest/14098--3159407366.md) and the visibility-based fixture ordering (github/pulls/pytest-dev/pytest/14566--3816840676.md), fixtures registered on the original Directory nodes stopped matching, causing the 9.1.1 collection errors (github/issues/pytest-dev/pytest/14635.md). The fix was a reconciliation step that reuses the previously seen Directory instances while still recreating Module/File nodes for `--keep-duplicates` (github/pulls/pytest-dev/pytest/14645--3917162049.md). Caching the directory node avoids both the quadratic cost and the need for that reconciliation.",
+  "calibration": {
+    "gold": "The parent directory is re-collected because the file-argument branch of `Session.collect` passes `handle_dupes=False`, so that a file named twice under `--keep-duplicates` yields separate Module nodes (see github/pulls/pytest-dev/pytest/14645--3917162049.md). That re-collection produced new child Directory/Package nodes. Since fixture lookup matches on node identity, which comes from the earlier move of conftests to node-based registration during Directory collection (github/pulls/pytest-dev/pytest/14098--3159407366.md) and the visibility-based fixture ordering (github/pulls/pytest-dev/pytest/14566--3816840676.md), fixtures registered on the original Directory nodes stopped matching, causing the 9.1.1 collection errors (github/issues/pytest-dev/pytest/14635.md). The fix was a reconciliation step that reuses the previously seen Directory instances while still recreating Module/File nodes for `--keep-duplicates` (github/pulls/pytest-dev/pytest/14645--3917162049.md). Caching the directory node avoids both the quadratic cost and the need for that reconciliation.\n\n- Re-collecting the parent Directory for each file argument comes from `handle_dupes=False` in the file-argument branch, which exists so that a file named twice under `--keep-duplicates` gets fresh Module nodes and runs twice.\n- That re-collection created brand-new child Directory/Package nodes, and the fixture matching in pytest 9.1.1 uses node identity (`fixturedef.node in parent_nodes`), so fixtures registered on the original conftest Directory nodes no longer matched. This caused collection errors such as 'function uses no argument ...' when a parent directory appeared multiple times in the argument list.\n- The node-identity matching traces back to the earlier change that connected conftest fixtures to Directory nodes/nodeids instead of matching string prefixes, with conftests parsed during Directory collection.\n- The fix for the collection error replaced freshly created Directory children with the previously seen instances for the same path after re-collection, while still recreating Module/File nodes to keep `--keep-duplicates` semantics. This reconciliation treats the symptom rather than avoiding the re-collection, which is why a directory cache would make it unnecessary on this path.\n- The fixture override chain is also ordered by node visibility (descendant nodes take precedence over ancestors) rather than by registration order. This is another reason fixture registration depends on the identity of the real collection-tree nodes.\n\nSources: https://github.com/pytest-dev/pytest/issues/14635, https://github.com/pytest-dev/pytest/pull/14645, https://github.com/pytest-dev/pytest/pull/14098, https://github.com/pytest-dev/pytest/pull/14566",
+    "dump": "after ancestors another appeared argument avoiding avoids because branch brand-new cache caching caused causing chain change child children collect collection collection-tree comes conftest conftests connected created depends descendant directory during earlier error errors exists false file-argument fixture fixturedef fixtures fresh freshly function github handle_dupes identity instances instead issues keep-duplicates longer lookup matched matches matching module multiple named node-based node-identity nodeids nodes order ordered ordering original override package parent parent_nodes parsed passes precedence prefixes previously produced pulls pytest pytest-dev quadratic rather re-collected re-collecting re-collection reason reconciliation recreating registered registration replaced reuses semantics separate session since still stopped string symptom times traces treats twice under unnecessary visibility visibility-based which while would yields\n\nhttps://github.com/pytest-dev/pytest/issues/14635\nhttps://github.com/pytest-dev/pytest/pull/14645\nhttps://github.com/pytest-dev/pytest/pull/14098\nhttps://github.com/pytest-dev/pytest/pull/14566\nhttps://github.com/pytest-dev/pytest/pull/14645\nhttps://github.com/pytest-dev/pytest/issues/14942\nhttps://github.com/pytest-dev/pytest/pull/14739\nhttps://github.com/pytest-dev/pytest/issues/14635\nhttps://github.com/pytest-dev/pytest/pull/14914"
+  }
+}

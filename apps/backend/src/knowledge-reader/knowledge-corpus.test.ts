@@ -484,15 +484,12 @@ it("writes the pull requests closed before the cut-off date and the chat as they
 })
 
 it.each([
-  "corpora-v0.plan.json",
-  "orgbench-zulip-v1.plan.json",
-  "orgbench-zulip-v2.plan.json",
-  "orgbench-flink-v1.plan.json",
-])("the committed plan %s is valid", (name) => {
-  const file = new URL(
-    `../../evals/knowledge/fixtures/${name}`,
-    import.meta.url,
-  )
+  "apps/backend/evals/knowledge/fixtures/corpora-v0.plan.json",
+  "apps/backend/evals/knowledge/fixtures/orgbench-zulip-v1.plan.json",
+  "packages/orgbench/plans/orgbench-zulip-v2.plan.json",
+  "packages/orgbench/plans/orgbench-flink-v1.plan.json",
+])("the committed plan %s is valid", (path) => {
+  const file = new URL(`../../../../${path}`, import.meta.url)
   expect(() =>
     planSchema.parse(JSON.parse(readFileSync(file, "utf8"))),
   ).not.toThrow()

@@ -27,8 +27,7 @@ const ROOT = "context"
 const UNLINKED_SOURCE = "sources/github/fixture/billing.md"
 const OTHER_SOURCE = "sources/github/fixture/ledger.md"
 const SOURCES_YAML = ".ctxpipe/sources.yaml"
-const HUMAN =
-  "<!-- ctxpipe:human -->\nA note that a human wrote.\n<!-- /ctxpipe:human -->\n"
+const HUMAN = "A note that a human wrote.\n"
 
 function doc(front: Record<string, unknown>, body: string): string {
   return `---\n${stringify(front, { lineWidth: 0 })}---\n${body}`
@@ -148,14 +147,14 @@ const published = [
   },
   {
     path: "knowledge/instructions/unit-testing.md",
-    body: `${doc(
+    body: doc(
       {
         kind: "InstructionUnit",
         name: "Unit testing",
         ...host([UNLINKED_SOURCE, OTHER_SOURCE]),
       },
       areaBody,
-    )}\n${HUMAN}`,
+    ),
   },
   // The pull request and issue mirrors of both repositories (CTX-1698). A
   // mirror from before 2026-10-20 has the mixed-case folder of GitHub.
@@ -435,7 +434,6 @@ function expectRetraction(input: {
   expect(area).toContain(`source \`${OTHER_SOURCE}\`, documented`)
   expect(area).toContain("Ledger runs tests locally")
   expect(area).not.toContain("Name tests after the behavior")
-  expect(`${area}\n`.endsWith(`\n${HUMAN}`)).toBe(true)
 }
 
 it(

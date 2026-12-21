@@ -7,6 +7,7 @@ This file holds repo-wide rules. In an app or package, also read that folder's `
 - **apps/codesearch**: [apps/codesearch/AGENTS.md](apps/codesearch/AGENTS.md) — Zoekt/SCIP orchestration, read-only DB, OpenAPI + Zod, and the manual Kubernetes ingest memory gate.
 - **apps/ui**: [apps/ui/AGENTS.md](apps/ui/AGENTS.md) — TanStack Start frontend, React Aria, Tailwind, Storybook, Vitest; **[React skill](.agents/skills/react/)** when building or editing components; **[product-ui skill](.agents/skills/product-ui/)** and [DESIGN.md](apps/ui/DESIGN.md) when building or restyling product screens.
 - **apps/docs**: [apps/docs/AGENTS.md](apps/docs/AGENTS.md) — Fumadocs documentation site (Next.js 15, Shiki, forced-dark, deploys to docs.ctxpipe.ai).
+- **packages/orgbench**: OrgBench, the public benchmark (Python runner, TypeScript judge); it imports no `apps/backend` source. Read [RUNNER.md](packages/orgbench/RUNNER.md). Its backend parts are in `apps/backend/evals/bench/`.
 - **packages/scip-tsrs**, **packages/scip-diff**, **packages/checkout-sandbox**: each has an `AGENTS.md`.
 - **examples/**: runnable consumer examples for ctxpipe packages (manual e2e tests against real infra). See [examples/README.md](examples/README.md).
 - **ops/observability**: [USING.md](ops/observability/USING.md) and `cost-telemetry`. The stack runs on AWS (factory `machines/observability`).
@@ -64,9 +65,9 @@ The review rows are what `critics.json` runs. `factory check` starts the reviewe
 | Small fix that has acceptance tests in the brief, on a host where `list_profiles` shows `local` | The local model through the `local` profile; read its notes. Review its diff before you accept it | Opus 5.5, low |
 | Review fix that needs a security design | Opus 5.5, medium | — |
 | First review round, Standards axis | Opus 5.5, high | — |
-| First review round, Spec axis | Opus, medium, **and** Codex GPT-6.1-Sol, medium | Opus, high |
-| First review round, Simplicity axis | Codex GPT-6.1-Sol, high, **and** Opus 5.5, medium | Opus, high |
-| Security-sensitive diff (auth, sandboxes, egress, tokens, org isolation) | Opus, high, **and** Codex GPT-6.1-Sol, high | Opus, high only |
+| First review round, Spec axis | Opus, medium, **and** Codex GPT-6.3-Astra, medium | Opus, high |
+| First review round, Simplicity axis | Codex GPT-6.3-Astra, high, **and** Opus 5.5, medium | Opus, high |
+| Security-sensitive diff (auth, sandboxes, egress, tokens, org isolation) | Opus, high, **and** Codex GPT-6.3-Astra, high | Opus, high only |
 | Follow-up review round (check that the listed findings are fixed and the fix adds no new problem) | Standards: Sonnet, medium. Spec and Simplicity: Codex GPT-6-Luna, medium | Sonnet, medium |
 | Re-review of a security fix | Opus, high | — |
 | Status checks, file search, log triage | Haiku, low | — |
@@ -75,7 +76,7 @@ Start most agents fresh, with a short brief that holds only the relevant context
 
 ### Issue tracker
 
-Linear, team CTX, project ctxpipe, through the `linear-server` MCP tools. Tickets are issues (an epic with sub-issues for a large effort); plans and specs are Linear documents linked from the epic. Write each issue id as a link. See [`.ai/agents/issue-tracker.md`](.ai/agents/issue-tracker.md).
+Linear, team CTX, project ctxpipe, through the `linear-server` MCP tools. Tickets are issues (an epic with sub-issues for a large effort); plans and specs are Linear documents linked from the epic. Write each issue id as a link. Move a ticket to `Waiting for human` only when a person must act, with a last comment that starts with `Needs: <the action>` and a link. See [`.ai/agents/issue-tracker.md`](.ai/agents/issue-tracker.md).
 
 ### Triage labels
 
@@ -182,11 +183,10 @@ Test through the module's public interface with its real collaborators. Fake the
 - The `@ctxpipe/aws-cdk` build stamps the image tag into `lib/pinned-service-image-tag.js` with `packages/aws-cdk/scripts/stamp-image-tag.mjs` (`IMAGE_TAG`, `GITHUB_SHA`, the `main` SHA, then `latest`).
 - Keep package changes buildable with `pnpm turbo build --filter @ctxpipe/aws-cdk`.
 
-<!-- BEGIN ctxpipe-memory-capture -->
 ## Local memory (ctxpipe)
 
 Before a non-trivial task, list the rules of this repository with
 `grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.
 Read `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,
-promote, or dismiss a memory candidate. It holds the memory instructions of this repository.
-<!-- END ctxpipe-memory-capture -->
+promote, or dismiss a memory candidate. It holds the memory instructions.
+When the person states a lasting rule of this repository, write it in that turn with its capture skill. It is a normal change and goes through the usual review. Do not write a personal rule in this way.

@@ -7,6 +7,32 @@ description: What ctxpipe builds after content reaches a Workspace, and how to r
 chat, search, the graph, and MCP can use. It runs in the background after each
 change, so new content can take a few minutes to show in answers.
 
+## Read the status
+
+**Settings** in each Workspace shows the hydrate status of the Workspace on the
+**Knowledge graph** card, and the status of each linked repository on the
+**Sources** card. A row of the **Sources** card that ingests now shows what
+ctxpipe does and how long it has run. A button on the row opens the stage and
+the progress of each run. In the sidebar, a pulse next to a Workspace shows that
+it ingests now. A re-ingestion that you start from an upgrade shows on the
+**Upgrades** card.
+
+For the status of a linked repository (**Pending**, **Indexing**, **Indexed**,
+**Indexed with issues**), see
+[Indexing status](/docs/workspaces/linked-repositories#indexing-status). For the
+hydrate status, see
+[Hydrate and skipped files](/docs/workspaces/settings#hydrate-and-skipped-files).
+
+When an index of the Workspace fails, the last good version continues to serve.
+Fix the cause, often front matter that is not valid or lost repository access,
+and push again.
+
+<Callout type="warn" title="Indexed does not mean correct">
+  Indexing builds search and graph data from files and from claims that a
+  model extracted. It does not prove an answer. Ask for the files, and check
+  risky decisions against the current code.
+</Callout>
+
 ## Two kinds of indexing
 
 <Steps>
@@ -103,12 +129,12 @@ and instructions as knowledge files.
       [extracted files](/docs/workspaces/knowledge-files#extracted-files), or
       it is in `sources/`, `.ctxpipe/`, `.agents/`, a connector mirror, or
       `AGENTS.md`;
-    - the change breaks the ownership rules, or changes a human section;
+    - the change breaks the ownership rules;
     - the front matter has an unknown key, or a claim has no `evidence` that
       exists in the linked repository at that commit;
     - a link does not resolve, or an external link goes to a repository that
       the Workspace does not know;
-    - the text has control characters, hidden characters, raw HTML, or an HTML
+    - the text has control characters, hidden characters, raw HTML, or a new HTML
       comment;
     - the file is larger than 64 KiB.
 
@@ -184,32 +210,6 @@ When a new ctxpipe version changes what extraction writes, **Settings** offers
 the upgrade **Fresh re-ingestion of the source repositories**. It runs the
 extraction again on each linked repository. See
 [Upgrades](/docs/workspaces/settings#upgrades).
-
-## Read the status
-
-**Settings** in each Workspace shows the hydrate status of the Workspace on the
-**Knowledge graph** card, and the status of each linked repository on the
-**Sources** card. A row of the **Sources** card that ingests now shows what
-ctxpipe does and how long it has run. A button on the row opens the stage and
-the progress of each run. In the sidebar, a pulse next to a Workspace shows that
-it ingests now. A re-ingestion that you start from an upgrade shows on the
-**Upgrades** card.
-
-For the status of a linked repository (**Pending**, **Indexing**, **Indexed**,
-**Indexed with issues**), see
-[Indexing status](/docs/workspaces/linked-repositories#indexing-status). For the
-hydrate status, see
-[Hydrate and skipped files](/docs/workspaces/settings#hydrate-and-skipped-files).
-
-When an index of the Workspace fails, the last good version continues to serve.
-Fix the cause, often front matter that is not valid or lost repository access,
-and push again.
-
-<Callout type="warn" title="Indexed does not mean correct">
-  Indexing builds search and graph data from files and from claims that a
-  model extracted. It does not prove an answer. Ask for the files, and check
-  risky decisions against the current code.
-</Callout>
 
 ## Three layers
 

@@ -33,6 +33,7 @@ import { spawnBroker } from "../../utils/brokerSpawn.js"
 import {
   brokerGitEnv,
   type GitRemote,
+  runGitProcess,
   withRepositoryGitRemote,
 } from "../../utils/git.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
@@ -184,76 +185,20 @@ async function runCommand(
     signal?: AbortSignal
   },
 ): Promise<void> {
-  const limits = options?.limits
-  const signal = options?.signal
-  signal?.throwIfAborted()
-  // `ulimit -f` counts 512-byte blocks; `exec` leaves one process. Each
-  // file that git writes (the pack, a checkout file) stays below the limit:
-  // git then dies of SIGXFSZ.
-  const subprocess = spawnBroker(
-    limits
-      ? [
-          "sh",
-          "-c",
-          'ulimit -f "$0" && exec "$@"',
-          String(Math.ceil(limits.maxFileBytes / 512)),
-          ...cmd,
-        ]
-      : cmd,
-    {
-      cwd: options?.cwd,
-      env: options?.env,
-      stdout: "pipe",
-      stderr: "pipe",
-      // With a time limit or a signal, git and its helpers get their own
-      // process group, so the kill stops each of them.
-      detached: limits !== undefined || signal !== undefined,
-    },
-  )
-  const kill = () => {
-    try {
-      process.kill(-subprocess.pid, "SIGKILL")
-    } catch {
-      subprocess.kill("SIGKILL")
-    }
-  }
-  let timedOut = false
-  const killTimer = limits
-    ? setTimeout(() => {
-        timedOut = true
-        kill()
-      }, limits.timeoutMs)
-    : undefined
-  signal?.addEventListener("abort", kill, { once: true })
-
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(subprocess.stdout).text(),
-      new Response(subprocess.stderr).text(),
-      subprocess.exited,
-    ])
-    signal?.throwIfAborted()
-    if (timedOut)
-      throw new Error(
-        `${cmd[0]} ${cmd[1] ?? ""} did not finish in ${limits?.timeoutMs} ms, so it was stopped`,
-      )
-    if (exitCode !== 0) {
-      if (exitCode === 137) {
-        tryEmitIndexEvent("codesearch.index.memory_exceeded", {
-          cmd: cmd[0],
-          exitCode,
-        })
-      }
-      throw errorFromIndexerExit({
+  const { stdout, stderr, exitCode } = await runGitProcess(cmd, options ?? {})
+  if (exitCode !== 0) {
+    if (exitCode === 137) {
+      tryEmitIndexEvent("codesearch.index.memory_exceeded", {
+        cmd: cmd[0],
         exitCode,
-        stderr,
-        stdout,
-        headline: `Command failed with exit code ${exitCode}`,
       })
     }
-  } finally {
-    if (killTimer !== undefined) clearTimeout(killTimer)
-    signal?.removeEventListener("abort", kill)
+    throw errorFromIndexerExit({
+      exitCode,
+      stderr,
+      stdout,
+      headline: `Command failed with exit code ${exitCode}`,
+    })
   }
 }
 

@@ -1,6 +1,6 @@
 const SLUG_MAX = 64
 
-/** Normalise a URL segment: lowercase, hyphenated, no leading/trailing hyphens. */
+/** Normalize a URL segment: lowercase, hyphenated, no leading/trailing hyphens. */
 export function normalizeSlug(raw: string): string {
   const slug = raw
     .trim()

@@ -574,6 +574,38 @@ describe("memory init with a capture script of the repository", () => {
     }
   })
 
+  it("writes a rule in which no agent writes a personal line, and a capture-lesson description that matches its steps", () => {
+    const { cwd, home } = repoWithScript("personal-rule")
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--capture-script",
+      script,
+      "--non-interactive",
+    ])
+    const rule = readFileSync(
+      join(cwd, ".agents", "rules", "ai-memory.md"),
+      "utf8",
+    )
+    expect(rule).toContain(
+      "Never write a personal line to a file, and never open the private inbox.",
+    )
+    expect(rule).toContain(
+      "The digest shows only the count of the personal lines and their file.",
+    )
+    expect(rule).not.toContain("list each line that you added")
+    const skill = readFileSync(
+      join(cwd, ".agents", "skills", "capture-lesson", "SKILL.md"),
+      "utf8",
+    )
+    // Step 1 of the skill sends a rule for one component to its own doc.
+    expect(skill).toContain(
+      "description: Write a confirmed lesson. A rule for the whole repository goes to .ai/memory/lessons-learned.md, and a rule for one component goes to a doc of that component\n",
+    )
+  })
+
   it("keeps the script of the config when init runs again without the option", () => {
     const { cwd, home } = repoWithScript("script-rerun")
     ctxpipe(cwd, home, [
@@ -724,7 +756,7 @@ describe("memory init keeps one copy of the memory instructions", () => {
     ).toContain("alwaysApply: true")
   })
 
-  it("keeps the full instructions at user scope, where no repository file is near", () => {
+  it("keeps the full instructions in one home file at user scope, and the user instruction files point to it", () => {
     const { cwd, home } = freshRepo("pointer-user")
 
     ctxpipe(cwd, home, [
@@ -737,12 +769,16 @@ describe("memory init keeps one copy of the memory instructions", () => {
       "--non-interactive",
     ])
 
-    for (const file of [
-      join(home, ".claude", "rules", "ai-memory.md"),
-      join(home, ".codex", "AGENTS.md"),
-    ]) {
-      expect(readFileSync(file, "utf8"), file).toContain("## Read order")
-    }
+    expect(
+      readFileSync(join(home, ".agents", "rules", "ai-memory.md"), "utf8"),
+    ).toContain("## Read order")
+    const codex = readFileSync(join(home, ".codex", "AGENTS.md"), "utf8")
+    expect(codex).toContain("Read `~/.agents/rules/ai-memory.md`")
+    expect(codex).not.toContain("## Read order")
+    // Claude Code loads the import of a user rule at launch, with no tool call.
+    expect(
+      readFileSync(join(home, ".claude", "rules", "ai-memory.md"), "utf8"),
+    ).toBe("@~/.agents/rules/ai-memory.md\n")
   })
 })
 

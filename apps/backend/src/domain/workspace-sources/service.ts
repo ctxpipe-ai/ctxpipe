@@ -180,7 +180,7 @@ async function pendingChanges(
       workspaceId: workspace.id,
       error: error instanceof Error ? error.message : String(error),
     })
-    return []
+    return null
   }
 }
 
@@ -280,6 +280,7 @@ export async function listWorkspaceSources(
   const bodies = await readSourceBodies(workspace, rows[0]?.revision)
   const fileRow = rows.find((row) => row.sourceKey === FILE_ERROR_SOURCE_KEY)
   const sourcePaths = new Set(projected.map((row) => row.sourceKey))
+  const pending = await pendingChanges(workspace)
   return {
     path: SOURCE_FILES_FOLDER,
     revision: rows[0]?.revision ?? null,
@@ -307,7 +308,8 @@ export async function listWorkspaceSources(
         updatedAt: row.updatedAt.toISOString(),
       })),
     canEdit: canEditSources(workspace),
-    pendingChanges: (await pendingChanges(workspace))
+    ...(pending === null ? { pendingChangesUnavailable: true } : {}),
+    pendingChanges: (pending ?? [])
       .filter((change) => stillApplies(change, sourcePaths))
       .map(({ newPath: _newPath, ...change }) => change),
   }
@@ -475,7 +477,7 @@ async function openSourcePullRequest(input: {
 async function reservedPathsOf(workspace: WorkspaceRecord) {
   // An open "remove linear" would otherwise remove a new "linear" when it merges.
   return new Set(
-    (await pendingChanges(workspace)).flatMap((pull) =>
+    ((await pendingChanges(workspace)) ?? []).flatMap((pull) =>
       pull.newPath ? [pull.path, pull.newPath] : [pull.path],
     ),
   )
@@ -621,7 +623,7 @@ export async function findOpenAddPullRequest(input: {
   const [owner, name] = input.repositoryName.split("/")
   if (!owner || !name) return undefined
   const path = githubSourcePath(owner, name)
-  return (await pendingChanges(input.workspace)).find(
+  return (await pendingChanges(input.workspace))?.find(
     (change) => change.action === "add" && change.path === path,
   )?.pullRequestUrl
 }

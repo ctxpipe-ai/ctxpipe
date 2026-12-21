@@ -70,7 +70,6 @@ permissions: {}
 jobs:
   reconcile:
     if: github.event_name == 'workflow_dispatch'
-    # github-hosted: a few GitHub API calls, without Docker (ADR-065)
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     # The runs of one PR one at a time; GitHub keeps the newest pending run.
@@ -184,7 +183,6 @@ jobs:
     concurrency:
       group: preview-deployments-sweep
       cancel-in-progress: false
-    # github-hosted: a few GitHub API calls, without Docker (ADR-065)
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     permissions:

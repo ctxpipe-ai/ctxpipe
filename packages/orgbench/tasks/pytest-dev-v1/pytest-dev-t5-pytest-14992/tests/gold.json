@@ -1,0 +1,44 @@
+{
+  "task": "pytest-dev-t5-pytest-14992",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": ["pytest", "pluggy", "pytest-xdist", "pytest-asyncio"],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/14248",
+      "aliases": ["gh:pytest#14248"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/14369",
+      "aliases": ["gh:pytest#14369"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/13789",
+      "aliases": ["gh:pytest#13789"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/14513",
+      "aliases": ["gh:pytest#14513"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/pytest-dev/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/pytest-dev/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ]
+  ],
+  "claims": [
+    "The closure computation was switched from a breadth-first search to a depth-first search in the fix for indirect override chains, so that it more closely simulates runtime behavior and can track the stack of fixtures (the depth in the override chain).",
+    "A later bug report showed that `prune_dependency_tree` conflicted with the improved `getfixtureclosure`: when a test using overridden fixtures was parametrized, transitive dependencies from the overridden fixtures were dropped from the static closure.",
+    "The fix for that bug made `prune_dependency_tree` use the same underlying code as `getfixtureclosure`, and its last commit changed the static fixture order to fully DFS, like the dynamic order, as a consistency fix and optimization.",
+    "These records present the DFS order as a way to match runtime fixture resolution and keep the static and dynamic closures consistent; none of them presents it as an intended change to where `usefixtures` names land relative to autouse dependencies.",
+    "The separate change to order override chains by visibility rather than registration order concerns which fixturedef wins in an override chain, so it does not explain the new setup order of a single, non-overridden fixture."
+  ],
+  "reference": "The depth-first order comes from two closure changes. The fix for indirect override chains (github/pulls/pytest-dev/pytest/13789--2889127530.md) replaced the breadth-first search with a depth-first one, so the closure simulates runtime behavior and tracks the override-chain stack. A bug about parametrized tests losing transitive dependencies from overridden fixtures (github/issues/pytest-dev/pytest/14248.md) was then fixed by making `prune_dependency_tree` share the `getfixtureclosure` code. The last commit of that fix also made the static order fully DFS, like the dynamic one, for consistency (github/pulls/pytest-dev/pytest/14369--3503173647.md). The records frame DFS as consistency with runtime resolution, not as a deliberate change to `usefixtures` placement. The visibility-based override ordering (github/issues/pytest-dev/pytest/14513.md) concerns override-chain precedence determined by registration order, a separate matter that does not apply to a single non-overridden fixture.",
+  "calibration": {
+    "gold": "The depth-first order comes from two closure changes. The fix for indirect override chains (github/pulls/pytest-dev/pytest/13789--2889127530.md) replaced the breadth-first search with a depth-first one, so the closure simulates runtime behavior and tracks the override-chain stack. A bug about parametrized tests losing transitive dependencies from overridden fixtures (github/issues/pytest-dev/pytest/14248.md) was then fixed by making `prune_dependency_tree` share the `getfixtureclosure` code. The last commit of that fix also made the static order fully DFS, like the dynamic one, for consistency (github/pulls/pytest-dev/pytest/14369--3503173647.md). The records frame DFS as consistency with runtime resolution, not as a deliberate change to `usefixtures` placement. The visibility-based override ordering (github/issues/pytest-dev/pytest/14513.md) concerns override-chain precedence determined by registration order, a separate matter that does not apply to a single non-overridden fixture.\n\n- The closure computation was switched from a breadth-first search to a depth-first search in the fix for indirect override chains, so that it more closely simulates runtime behavior and can track the stack of fixtures (the depth in the override chain).\n- A later bug report showed that `prune_dependency_tree` conflicted with the improved `getfixtureclosure`: when a test using overridden fixtures was parametrized, transitive dependencies from the overridden fixtures were dropped from the static closure.\n- The fix for that bug made `prune_dependency_tree` use the same underlying code as `getfixtureclosure`, and its last commit changed the static fixture order to fully DFS, like the dynamic order, as a consistency fix and optimization.\n- These records present the DFS order as a way to match runtime fixture resolution and keep the static and dynamic closures consistent; none of them presents it as an intended change to where `usefixtures` names land relative to autouse dependencies.\n- The separate change to order override chains by visibility rather than registration order concerns which fixturedef wins in an override chain, so it does not explain the new setup order of a single, non-overridden fixture.\n\nSources: https://github.com/pytest-dev/pytest/issues/14248, https://github.com/pytest-dev/pytest/pull/14369, https://github.com/pytest-dev/pytest/pull/13789, https://github.com/pytest-dev/pytest/issues/14513",
+    "dump": "about apply autouse behavior breadth-first chain chains change changed changes closely closure closures comes commit computation concerns conflicted consistency consistent deliberate dependencies depth depth-first determined dropped dynamic explain fixed fixture fixturedef fixtures frame fully getfixtureclosure github improved indirect intended issues later losing making match matter names non-overridden optimization order ordering overridden override override-chain parametrized placement precedence present presents prune_dependency_tree pulls pytest pytest-dev rather records registration relative replaced report resolution runtime search separate setup share showed simulates single stack static switched tests these track tracks transitive underlying usefixtures using visibility visibility-based where which\n\nhttps://github.com/pytest-dev/pytest/issues/14248\nhttps://github.com/pytest-dev/pytest/pull/14369\nhttps://github.com/pytest-dev/pytest/pull/13789\nhttps://github.com/pytest-dev/pytest/issues/14513\nhttps://github.com/pytest-dev/pytest/issues/14942\nhttps://github.com/pytest-dev/pytest/issues/14800\nhttps://github.com/pytest-dev/pytest/issues/14635"
+  }
+}

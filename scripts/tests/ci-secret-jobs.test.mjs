@@ -192,16 +192,14 @@ test("rejects a secret that a reviewed exception does not name", () => {
   )
 })
 
-const sticky = (key) =>
-  `      - uses: useblacksmith/stickydisk@v1\n        with:\n          key: ${key}\n          path: ~/.pnpm-store\n`
-const pinnedSticky = (key) =>
-  `      - uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1\n        with:\n          key: ${key}\n          path: ~/.pnpm-store\n`
+const cached = (key) =>
+  `      - uses: actions/cache@v4\n        with:\n          key: ${key}\n          path: ~/.pnpm-store\n`
 
-test("rejects a sticky disk that a production job and a PR job share", () => {
+test("rejects a cache that a production job and a PR job share", () => {
   rejects(
     {
-      ".github/workflows/deploy.yaml": `on: push\njobs:\n  forge_deploy:\n    env:\n      TOKEN: \${{ secrets.FORGE_API_TOKEN }}\n    steps:\n${sticky("store")}${install}`,
-      ".github/workflows/w.yaml": `on: pull_request\njobs:\n  migrate:\n    steps:\n${sticky("store")}${install}`,
+      ".github/workflows/deploy.yaml": `on: push\njobs:\n  forge_deploy:\n    env:\n      TOKEN: \${{ secrets.FORGE_API_TOKEN }}\n    steps:\n${cached("store")}${install}`,
+      ".github/workflows/w.yaml": `on: pull_request\njobs:\n  migrate:\n    steps:\n${cached("store")}${install}`,
     },
     /cache key store is read by a job with a secret \(.*deploy\.yaml:9 \(job forge_deploy\)\), and a job that runs untrusted code writes store \(.*w\.yaml:7 \(job migrate\)\)/,
   )
@@ -233,7 +231,7 @@ test("accepts a trusted job that hands a value to a branch-code job through the 
 ${headCheckout}      - uses: actions/cache/restore@v4
         with:
           key: handoff
-${sticky("store-pr")}${install}`),
+${cached("store-pr")}${install}`),
   )
   assert.equal(result.stderr, "")
   assert.equal(result.status, 0)
@@ -405,10 +403,10 @@ test("rejects a restore-keys prefix that a branch-code job writes", () => {
   )
 })
 
-test("accepts a production sticky disk and a PR sticky disk with a longer key", () => {
+test("accepts a production cache and a PR cache with a longer key", () => {
   const result = check({
-    ".github/workflows/deploy.yaml": `on: push\njobs:\n  forge_deploy:\n    if: \${{ !cancelled() && (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main') }}\n    steps:\n${pinnedSticky(`\${{ github.repository }}-pnpm-store`)}      - env:\n          T: \${{ secrets.FORGE_API_TOKEN }}\n        run: echo\n`,
-    ".github/workflows/w.yaml": `on: pull_request\njobs:\n  migrate:\n    steps:\n${sticky(`\${{ github.repository }}-pnpm-store-pr`)}${install}`,
+    ".github/workflows/deploy.yaml": `on: push\njobs:\n  forge_deploy:\n    if: \${{ !cancelled() && (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main') }}\n    steps:\n${cached(`\${{ github.repository }}-pnpm-store`)}      - env:\n          T: \${{ secrets.FORGE_API_TOKEN }}\n        run: echo\n`,
+    ".github/workflows/w.yaml": `on: pull_request\njobs:\n  migrate:\n    steps:\n${cached(`\${{ github.repository }}-pnpm-store-pr`)}${install}`,
   })
   assert.equal(result.stderr, "")
   assert.equal(result.status, 0)

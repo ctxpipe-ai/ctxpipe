@@ -1,0 +1,51 @@
+{
+  "task": "openmrs-t5-openmrs-esm-patient-chart-3863",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "openmrs-esm-patient-chart",
+    "openmrs-esm-core",
+    "openmrs-esm-patient-management"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://openmrs.atlassian.net/browse/O3-5444",
+      "aliases": ["jira:O3-5444"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3055",
+      "aliases": ["gh:openmrs-esm-patient-chart#3055"]
+    },
+    {
+      "ref": "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3227",
+      "aliases": ["gh:openmrs-esm-patient-chart#3227"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/openmrs/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/openmrs/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\b((?:O3)-\\d+)\\b", "jira:$1"],
+    ["linear/teams/((?:O3))/issues/[a-z0-9]+-(\\d+)--\\d+\\.md", "jira:$1-$2"],
+    ["(?:pageId=|/spaces/(?:docs)/pages/)(\\d+)", "wiki:$1"],
+    [
+      "confluence/(?:docs)/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ]
+  ],
+  "claims": [
+    "The backend does not reject duplicate conditions: the core condition validator only checks that the concept and clinical status are non-null, unlike the allergy validator, which rejects duplicates.",
+    "Allergies hard-block duplicates because a duplicate allergy is always a data error. Conditions can legitimately recur (e.g. pneumonia again, with a different onset date), so the desired behavior was a warning with a choice to cancel or proceed.",
+    "The first attempt at the condition duplicate warning added a separate duplicate-condition modal. It was closed without merging, and a reviewer flagged missing tests.",
+    "The merged fix shows a non-blocking inline warning when the selected concept already exists on the problem list. It matches on concept alone, regardless of clinical status, and words the message differently for active and inactive matches.",
+    "The merged condition warning follows the inline warning pattern of the allergies form and the design feedback on the ticket, so a clinician with a valid reason can still save."
+  ],
+  "reference": "The earlier duplicate guard for conditions (O3-5444) chose a non-blocking warning instead of a hard block. The backend does no duplicate check for conditions, and conditions can legitimately recur, whereas allergies are hard-blocked because a duplicate there is always an error (O3-5444). The first PR used a separate duplicate-condition modal and was closed unmerged, with review feedback about missing tests (PR 3055). The merged PR replaced it with an inline, non-blocking warning that matches on concept alone, words active and inactive matches differently, and follows the allergies inline-warning pattern, so the clinician can still save with a valid reason (PR 3227).",
+  "calibration": {
+    "gold": "The earlier duplicate guard for conditions (O3-5444) chose a non-blocking warning instead of a hard block. The backend does no duplicate check for conditions, and conditions can legitimately recur, whereas allergies are hard-blocked because a duplicate there is always an error (O3-5444). The first PR used a separate duplicate-condition modal and was closed unmerged, with review feedback about missing tests (PR 3055). The merged PR replaced it with an inline, non-blocking warning that matches on concept alone, words active and inactive matches differently, and follows the allergies inline-warning pattern, so the clinician can still save with a valid reason (PR 3227).\n\n- The backend does not reject duplicate conditions: the core condition validator only checks that the concept and clinical status are non-null, unlike the allergy validator, which rejects duplicates.\n- Allergies hard-block duplicates because a duplicate allergy is always a data error. Conditions can legitimately recur (e.g. pneumonia again, with a different onset date), so the desired behavior was a warning with a choice to cancel or proceed.\n- The first attempt at the condition duplicate warning added a separate duplicate-condition modal. It was closed without merging, and a reviewer flagged missing tests.\n- The merged fix shows a non-blocking inline warning when the selected concept already exists on the problem list. It matches on concept alone, regardless of clinical status, and words the message differently for active and inactive matches.\n- The merged condition warning follows the inline warning pattern of the allergies form and the design feedback on the ticket, so a clinician with a valid reason can still save.\n\nSources: https://openmrs.atlassian.net/browse/O3-5444, https://github.com/openmrs/openmrs-esm-patient-chart/pull/3055, https://github.com/openmrs/openmrs-esm-patient-chart/pull/3227",
+    "dump": "about active added again allergies allergy alone already always attempt backend because behavior block cancel check checks choice chose clinical clinician closed concept condition conditions design desired different differently duplicate duplicate-condition duplicates earlier error exists feedback first flagged follows guard hard-block hard-blocked inactive inline inline-warning instead legitimately matches merged merging message missing modal non-blocking non-null o3-5444 onset pattern pneumonia problem proceed reason recur regardless reject rejects replaced review reviewer selected separate shows status still tests there ticket unlike unmerged valid validator warning whereas which without words\n\nhttps://openmrs.atlassian.net/browse/O3-5444\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3055\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3227\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/2996\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3198\nhttps://github.com/openmrs/openmrs-esm-patient-chart/pull/3596"
+  }
+}

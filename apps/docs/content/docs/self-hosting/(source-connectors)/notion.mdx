@@ -5,6 +5,10 @@ description: Register a private Notion OAuth app in the product UI. Or set envir
 
 ## Overview
 
+Use [registration in the UI](#1-register-the-oauth-app-in-the-ui) or the
+[environment settings](#2-optional-env-shortcut). Both paths continue at
+[Complete connector setup](#4-complete-connector-setup).
+
 Self-hosted Notion uses the same connector routes as hosted ctxpipe. The
 main path is to register a **private Notion OAuth app** in the product UI. Then
 you can connect a workspace without `NOTION_*` environment variables and
@@ -136,18 +140,37 @@ stub.
 
 ## Troubleshooting
 
+<details>
+<summary>
+
 ### OAuth returns to the wrong deployment
+
+</summary>
 
 The integration callback must match the public `AUTH_BASE_URL` exactly, including
 scheme, host, and path. Set `NOTION_REDIRECT_URI` only when the external route
 differs.
 
+</details>
+
+<details>
+<summary>
+
 ### Register step does not appear
+
+</summary>
 
 The wizard skips registration when both `NOTION_CLIENT_ID` and
 `NOTION_CLIENT_SECRET` are set. That is the hosted/operator shortcut.
 
+</details>
+
+<details>
+<summary>
+
 ### Signed events return `401` or `503`
+
+</summary>
 
 If you used the UI webhook URL, confirm Notion's verification completed on that
 connection (the webhook URL includes `connectionId`). If you used the
@@ -155,16 +178,33 @@ environment variable shortcut, set `NOTION_WEBHOOK_SECRET` to the verification t
 Notion's first delivery, then restart the backend. The provisioning token in
 the webhook URL does not replace the signing secret.
 
+</details>
+
+<details>
+<summary>
+
 ### Content sync cannot refresh authorization
+
+</summary>
 
 Confirm the connection still has an OAuth app (or that both backend and worker
 receive the same Notion client ID and secret) and can reach `api.notion.com`.
 
+</details>
+
+<details>
+<summary>
+
 ### No pages appear
+
+</summary>
 
 Notion returns only the pages and databases that you share with the
 integration. Share the resource in Notion. Then refresh resources in the ctxpipe
 setup flow.
+
+</details>
+
 
 ## User guide
 

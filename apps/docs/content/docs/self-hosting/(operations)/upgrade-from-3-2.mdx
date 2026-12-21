@@ -3,6 +3,10 @@ title: Upgrading from 3.2.0
 description: Each manual step to upgrade a self-hosted install from @ctxpipe/aws-cdk 3.2.0, or a Docker Compose checkout of 3.2.0, to 4.0.0.
 ---
 
+Start here only if your current version is 3.2.0. Complete the
+[backup checks](#before-you-upgrade) before you change the stack.
+For other releases, use [Upgrades](/docs/self-hosting/upgrades).
+
 Version 4.0.0 is the release that follows 3.2.0 on npm. It adds Workspaces,
 the knowledge plane on ClickHouse, the chat sandbox host, the codesearch
 checkout sandbox, and the MCP read tools. It removes the old graph database:
@@ -83,11 +87,16 @@ passes.
      change, ctxpipe mirrors no issues, and the rest works.
 
    Then the owner of each installation must accept the new permissions.
-4. **Check the GitHub sign-in client.** `GITHUB_CLIENT_ID` and
+4. **Check the sign-in clients.** `GITHUB_CLIENT_ID` and
    `GITHUB_CLIENT_SECRET` (on AWS CDK, `connectorSecrets.githubClientId` and
    `githubClientSecret`) must be the client ID and secret of the GitHub App in
    `GITHUB_APP_ID`. The App must list the callback URL
-   `{AUTH_BASE_URL}/.auth/api/v1/auth/callback/github`.
+   `{AUTH_BASE_URL}/.auth/api/v1/auth/callback/github`. A social sign-in now
+   links to an existing user only when the provider says that the email is
+   verified. If you use Microsoft sign-in, add the optional claims
+   `verified_primary_email` and `verified_secondary_email` to the ID token in
+   the Microsoft app registration (see
+   [Authentication](/docs/self-hosting/authentication)).
 5. **Prepare the model settings of the knowledge plane.** The knowledge plane
    needs an embedding model, an image model, and a decision model. You pick
    the provider and the model of each one. See
@@ -120,7 +129,7 @@ passes.
    Version 3.2.0 did not ask for it. In the SES sandbox, SES sends only to
    the addresses of your email domain and to verified SES identities. Each
    other user gets no mail, and cannot sign in. See
-   [Email and the SES sandbox](/docs/self-hosting/deployment/aws#email-and-the-ses-sandbox).
+   [Email and the SES sandbox](/docs/self-hosting/deployment/aws-network#email-and-the-ses-sandbox).
 7. **AWS CDK: read the Aurora version.**
 
    ```bash

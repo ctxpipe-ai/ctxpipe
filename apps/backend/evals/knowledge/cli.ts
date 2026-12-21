@@ -367,6 +367,12 @@ export async function hydrateCommand(input: {
   const restore = calls.install()
   await mkdir(input.out, { recursive: true })
   let failedDocuments: Record<string, number> | null = null
+  const capStop = () => {
+    process.stderr.write(
+      `The spend cap of $${input.capUsd} stopped the hydrate after $${calls.spentUsd.toFixed(4)}. What it stored stays: give a higher cap and run hydrate again, and it continues.\n`,
+    )
+    return 3
+  }
   try {
     const hydrated = await hydrateCorpora({
       dataset: input.dataset,
@@ -376,25 +382,16 @@ export async function hydrateCommand(input: {
       log: (line) => process.stderr.write(`${line}\n`),
     })
     failedDocuments = hydrated.failedDocuments
-    if (calls.stopped) {
-      process.stderr.write(
-        "The spend cap stopped a call of the hydrate. Give a higher cap and run hydrate again.\n",
-      )
-      return 3
-    }
+    if (calls.stopped) return capStop()
     await writeJson(join(input.out, "targets.json"), hydrated.targets)
     process.stdout.write(
       `The targets are in ${join(input.out, "targets.json")}. Spend: $${calls.spentUsd.toFixed(4)}.\n`,
     )
     return 0
   } catch (error) {
-    // A call that the cap stopped fails its workflow step.
-    if (calls.stopped) {
-      process.stderr.write(
-        `The spend cap stopped the hydrate: ${error instanceof Error ? error.message : String(error)}\n`,
-      )
-      return 3
-    }
+    // A call that the cap stopped fails its workflow step. The recorder
+    // answers it with a 503, so the error names an outage that did not happen.
+    if (calls.stopped) return capStop()
     throw error
   } finally {
     restore()

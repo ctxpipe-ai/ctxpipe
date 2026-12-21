@@ -1,0 +1,388 @@
+{
+  "version": "orgbench-pytest-dev-v1",
+  "twin": "pytest-dev-v1",
+  "snapshot": "2026-09-01T00:00:00Z",
+  "contextRepo": {
+    "repo": "local/orgbench-pytest-dev-v1-context",
+    "sha": "4b599e5ac5d7e4726f0a67bb79c03103c78e3c0d"
+  },
+  "repositories": {
+    "pytest-dev/pytest": "2cd217e5b8842f842bc6e25514db8946b3108b2d",
+    "pytest-dev/pluggy": "3b6d46ddfcef132e1e4edfc98d24ad1eb6c36b37",
+    "pytest-dev/pytest-xdist": "1b4549557d464be409c00b46bc88e2a400a8361c",
+    "pytest-dev/pytest-asyncio": "dcd61c25ec3bdf99d0868b8893a29963279b3c35"
+  },
+  "models": {
+    "drafter": "anthropic/claude-sonnet-5.5",
+    "panel": [
+      "anthropic/claude-sonnet-5.5",
+      "openai/gpt-6.1-terra",
+      "google/gemini-3.8-flash"
+    ],
+    "probe": "anthropic/claude-sonnet-5.5"
+  },
+  "spentUsd": {
+    "draft": 0.8001900000000001,
+    "label": 0.6724504999999998,
+    "probe": 0.17724775000000004,
+    "build": 0.1720635,
+    "total": 1.8219517499999998
+  },
+  "counts": {
+    "family": {
+      "T5": 8
+    },
+    "split": {
+      "dev": 8
+    }
+  },
+  "dropped": {
+    "draft": 1,
+    "panel": 6,
+    "headroom": 1
+  },
+  "tasks": [
+    {
+      "id": "pytest-dev-t5-pytest-15283",
+      "path": "pytest-dev-t5-pytest-15283",
+      "twin": "pytest-dev-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-28T15:30:08Z",
+      "sources_needed": ["tracker:pytest"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": true,
+      "unlinked_hops": 0,
+      "repos": ["pytest-dev/pytest"],
+      "gold_context": [
+        "github/pulls/pytest-dev/pytest/13745--2849400853.md",
+        "github/issues/pytest-dev/pytest/13564.md",
+        "github/issues/pytest-dev/pytest/13507.md"
+      ],
+      "gold_urls": [
+        "https://github.com/pytest-dev/pytest/pull/13745",
+        "https://github.com/pytest-dev/pytest/issues/13564",
+        "https://github.com/pytest-dev/pytest/issues/13507"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/pytest-dev/pytest/pull/15283"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0.15,
+      "probeRecall": 0.3,
+      "headroom": 0.675,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.22499999999999998,
+        "checkoutRuns": 2,
+        "folder": "headroom"
+      }
+    },
+    {
+      "id": "pytest-dev-t5-pytest-15010",
+      "path": "pytest-dev-t5-pytest-15010",
+      "twin": "pytest-dev-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-09-13T08:05:42Z",
+      "sources_needed": ["tracker:pytest"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["pytest-dev/pytest"],
+      "gold_context": [
+        "github/issues/pytest-dev/pytest/13530.md",
+        "github/pulls/pytest-dev/pytest/13543--2602307608.md",
+        "github/pulls/pytest-dev/pytest/13542--2602079794.md",
+        "github/issues/pytest-dev/pytest/13010.md"
+      ],
+      "gold_urls": [
+        "https://github.com/pytest-dev/pytest/issues/13530",
+        "https://github.com/pytest-dev/pytest/pull/13543",
+        "https://github.com/pytest-dev/pytest/pull/13542",
+        "https://github.com/pytest-dev/pytest/issues/13010"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/pytest-dev/pytest/issues/15010"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.75,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.15,
+        "checkoutRuns": 2,
+        "folder": "headroom"
+      }
+    },
+    {
+      "id": "pytest-dev-t5-pytest-15187",
+      "path": "pytest-dev-t5-pytest-15187",
+      "twin": "pytest-dev-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-15T21:26:58Z",
+      "sources_needed": ["tracker:pytest"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["pytest-dev/pytest"],
+      "gold_context": [
+        "github/issues/pytest-dev/pytest/14635.md",
+        "github/pulls/pytest-dev/pytest/14645--3917162049.md",
+        "github/pulls/pytest-dev/pytest/14098--3159407366.md",
+        "github/pulls/pytest-dev/pytest/14566--3816840676.md"
+      ],
+      "gold_urls": [
+        "https://github.com/pytest-dev/pytest/issues/14635",
+        "https://github.com/pytest-dev/pytest/pull/14645",
+        "https://github.com/pytest-dev/pytest/pull/14098",
+        "https://github.com/pytest-dev/pytest/pull/14566"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/pytest-dev/pytest/issues/15187"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.5,
+      "headroomRun": {
+        "oracle": 0.775,
+        "checkout": 0.275,
+        "checkoutRuns": 2,
+        "folder": "headroom"
+      }
+    },
+    {
+      "id": "pytest-dev-t5-pytest-14969",
+      "path": "pytest-dev-t5-pytest-14969",
+      "twin": "pytest-dev-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-09-04T10:10:28Z",
+      "sources_needed": ["tracker:pytest"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["pytest-dev/pytest"],
+      "gold_context": [
+        "github/issues/pytest-dev/pytest/14909.md",
+        "github/pulls/pytest-dev/pytest/14209--3296989178.md"
+      ],
+      "gold_urls": [
+        "https://github.com/pytest-dev/pytest/issues/14909",
+        "https://github.com/pytest-dev/pytest/pull/14209"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/pytest-dev/pytest/pull/14969"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.775,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.175,
+        "checkoutRuns": 2,
+        "folder": "headroom"
+      }
+    },
+    {
+      "id": "pytest-dev-t5-pytest-15162",
+      "path": "pytest-dev-t5-pytest-15162",
+      "twin": "pytest-dev-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-11T09:14:05Z",
+      "sources_needed": ["tracker:pytest"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["pytest-dev/pytest"],
+      "gold_context": [
+        "github/issues/pytest-dev/pytest/13676.md",
+        "github/pulls/pytest-dev/pytest/13680--2779177037.md",
+        "github/pulls/pytest-dev/pytest/13550--2609265319.md"
+      ],
+      "gold_urls": [
+        "https://github.com/pytest-dev/pytest/issues/13676",
+        "https://github.com/pytest-dev/pytest/pull/13680",
+        "https://github.com/pytest-dev/pytest/pull/13550"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/pytest-dev/pytest/pull/15162"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.75,
+      "headroomRun": {
+        "oracle": 0.75,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "headroom"
+      }
+    },
+    {
+      "id": "pytest-dev-t5-pytest-14992",
+      "path": "pytest-dev-t5-pytest-14992",
+      "twin": "pytest-dev-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-09-08T13:14:23Z",
+      "sources_needed": ["tracker:pytest"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["pytest-dev/pytest"],
+      "gold_context": [
+        "github/issues/pytest-dev/pytest/14248.md",
+        "github/pulls/pytest-dev/pytest/14369--3503173647.md",
+        "github/pulls/pytest-dev/pytest/13789--2889127530.md",
+        "github/issues/pytest-dev/pytest/14513.md"
+      ],
+      "gold_urls": [
+        "https://github.com/pytest-dev/pytest/issues/14248",
+        "https://github.com/pytest-dev/pytest/pull/14369",
+        "https://github.com/pytest-dev/pytest/pull/13789",
+        "https://github.com/pytest-dev/pytest/issues/14513"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/pytest-dev/pytest/issues/14992"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.75,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.2,
+        "checkoutRuns": 2,
+        "folder": "headroom"
+      }
+    },
+    {
+      "id": "pytest-dev-t5-pytest-14991",
+      "path": "pytest-dev-t5-pytest-14991",
+      "twin": "pytest-dev-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-09-08T12:22:38Z",
+      "sources_needed": ["tracker:pytest-asyncio"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": true,
+      "unlinked_hops": 1,
+      "repos": ["pytest-dev/pytest-asyncio"],
+      "gold_context": [
+        "github/issues/pytest-dev/pytest-asyncio/1501.md",
+        "github/issues/pytest-dev/pytest-asyncio/1514.md",
+        "github/pulls/pytest-dev/pytest-asyncio/1502--4044297375.md"
+      ],
+      "gold_urls": [
+        "https://github.com/pytest-dev/pytest-asyncio/issues/1501",
+        "https://github.com/pytest-dev/pytest-asyncio/issues/1514",
+        "https://github.com/pytest-dev/pytest-asyncio/pull/1502"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/pytest-dev/pytest/issues/14991"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0.1,
+      "probeRecall": 0.2,
+      "headroom": 0.925,
+      "headroomRun": {
+        "oracle": 1,
+        "checkout": 0.075,
+        "checkoutRuns": 2,
+        "folder": "headroom"
+      }
+    },
+    {
+      "id": "pytest-dev-t5-pytest-15203",
+      "path": "pytest-dev-t5-pytest-15203",
+      "twin": "pytest-dev-v1",
+      "snapshot": "2026-09-01T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-18T15:35:22Z",
+      "sources_needed": ["tracker:pytest"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": true,
+      "unlinked_hops": 0,
+      "repos": ["pytest-dev/pytest"],
+      "gold_context": [
+        "github/pulls/pytest-dev/pytest/14071--3133032245.md",
+        "github/pulls/pytest-dev/pytest/14774--4123146025.md",
+        "github/issues/pytest-dev/pytest/14808.md",
+        "github/pulls/pytest-dev/pytest/14811--4178592542.md"
+      ],
+      "gold_urls": [
+        "https://github.com/pytest-dev/pytest/pull/14071",
+        "https://github.com/pytest-dev/pytest/pull/14774",
+        "https://github.com/pytest-dev/pytest/issues/14808",
+        "https://github.com/pytest-dev/pytest/pull/14811"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/pytest-dev/pytest/pull/15203"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0.15,
+      "probeRecall": 0.3,
+      "headroom": 0.8,
+      "headroomRun": {
+        "oracle": 1,
+        "checkout": 0.2,
+        "checkoutRuns": 2,
+        "folder": "headroom"
+      }
+    }
+  ]
+}

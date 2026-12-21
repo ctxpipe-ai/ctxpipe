@@ -54,6 +54,7 @@ const envSchema = z
       .min(32, "AUTH_SECRET must be at least 32 characters"),
     AUTH_BASE_URL: z.string().url().default("https://localhost:3000"),
     AUTH_ISSUER: z.string().min(1).optional(),
+    OPENAI_APPS_CHALLENGE: z.string().optional(),
     AUTH_ALLOWED_ORIGINS: z.string().optional(),
     /** Better Auth dashboard (`dash()`). Unset: the plugin is off and nothing is sent to dash.better-auth.com. */
     BETTER_AUTH_API_KEY: z.string().min(1).optional(),

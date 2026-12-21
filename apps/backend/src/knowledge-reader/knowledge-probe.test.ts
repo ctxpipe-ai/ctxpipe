@@ -455,7 +455,7 @@ describe("the provider probe", () => {
     expect(bodies.embeddings).toHaveLength(6)
     expect(bodies.embeddings[1]?.input).toHaveLength(2048)
     expect(bodies.embeddings[1]?.input.at(-1)).toBe(
-      "Checkerboard (part 2048 of 2048)\n\nSquare 2048 of the checkerboard is blue.",
+      "Checkerboard\n\nSquare 2048 of the checkerboard is blue.",
     )
     // The embedding refusal pair is the request of the client to the non-ZDR
     // model, with no dimension. Only `zdr` differs.

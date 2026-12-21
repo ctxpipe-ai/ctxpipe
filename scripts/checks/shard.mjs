@@ -49,6 +49,7 @@ const runsIn = {
   "vitest:cli": { job: "package-tests", profile: "node" },
   "vitest:aws-cdk": { job: "package-tests", profile: "node" },
   "vitest:visual-review": { job: "package-tests", profile: "node" },
+  "vitest:orgbench": { job: "package-tests", profile: "node" },
   "vitest:upgrade": {
     job: "upgrade-from-previous-release",
     profile: "upgrade",

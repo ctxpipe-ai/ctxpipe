@@ -120,16 +120,16 @@ describe("memory doctor and the Claude Code AGENTS.md setting", () => {
   it("has no such check in a repository with no AGENTS.md", () => {
     const { cwd, home } = freshRepo("agents-md-none")
     init(cwd, home, "claude", "--scope", "repo")
-    // The init writes no AGENTS.md block for Claude Code alone.
+    // The init writes no AGENTS.md section for Claude Code alone.
     expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
   })
 
-  it("has no such check when AGENTS.md holds only the block of memory init", () => {
+  it("has no such check when AGENTS.md holds only the section of memory init", () => {
     const { cwd, home } = freshRepo("agents-md-block")
-    // Codex gets the block in AGENTS.md; Claude Code reads its own rule file.
+    // Codex gets the section in AGENTS.md; Claude Code reads its own rule file.
     init(cwd, home, "claude,codex")
     expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
-      "ctxpipe-memory-capture",
+      "## Local memory (ctxpipe)",
     )
     expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
   })

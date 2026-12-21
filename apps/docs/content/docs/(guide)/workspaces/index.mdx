@@ -1,15 +1,15 @@
 ---
-title: Workspaces
+title: How Workspaces work
 description: A Workspace is a git repository of team knowledge, plus the code repositories that it searches.
 ---
 
-A **Workspace** holds one body of team knowledge, for example one product area
-or one team. Each Workspace has:
+Choose a Workspace for one product area or team. It has one knowledge
+repository and can search many code repositories.
 
-- one **Workspace repository**: a git repository of Markdown knowledge files,
-  connector content, and `AGENTS.md`;
-- zero or more **linked repositories**: code repositories that ctxpipe indexes,
-  so that chat and agents can search them.
+| Repository | What ctxpipe can do |
+| --- | --- |
+| **Workspace** | Read Markdown and `AGENTS.md`. With write access, update the files and open pull requests for review. |
+| **Linked code** | Index and search code. Store the extracted knowledge in the Workspace repository. The linked code stays read-only to ctxpipe. |
 
 An organization can have many Workspaces. Each member of the organization can
 open each Workspace.

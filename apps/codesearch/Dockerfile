@@ -23,7 +23,8 @@ FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e13857
 RUN export GOTOOLCHAIN=auto GOBIN=/zoekt-bin GOPROXY='https://proxy.golang.org|direct' && \
     for attempt in 1 2 3 4 5; do \
       go install github.com/sourcegraph/zoekt/cmd/zoekt-index@596c362fcf1388fe0082acfcfc80c4d172efb7c1 && \
-      go install github.com/sourcegraph/zoekt/cmd/zoekt-webserver@596c362fcf1388fe0082acfcfc80c4d172efb7c1 && exit 0; \
+      go install github.com/sourcegraph/zoekt/cmd/zoekt-webserver@596c362fcf1388fe0082acfcfc80c4d172efb7c1 && \
+      go install github.com/sourcegraph/zoekt/cmd/zoekt@596c362fcf1388fe0082acfcfc80c4d172efb7c1 && exit 0; \
       echo "go install failed (attempt $attempt of 5)" >&2; \
       sleep $((attempt * 5)); \
     done; \
@@ -81,7 +82,7 @@ RUN dart pub global activate scip_dart "${SCIP_DART_VERSION}" \
 # ── Stage 5: Official SCIP release binaries ─────────────────────────────────
 FROM scratch AS releases
 
-FROM debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS release-tools
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS release-tools
 ARG TARGETARCH
 # Versions and checksums live in release-assets.txt. fetch-releases.sh bounds
 # each download (connect, stall and total timeouts, 3 attempts) and fails with
@@ -128,12 +129,11 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --store-dir /pnpm/store --frozen-lockfile --prod --config.confirmModulesPurge=false
 
 # ── Stage 8: Production runtime ──────────────────────────────────────────────
-FROM debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
 ENV BUN_INSTALL=/usr/local
 
 # Runtime build tools let indexers resolve and compile real-world projects.
-# universal-ctags lets zoekt-index record symbol metadata for sym: queries.
 # The Maven wrapper (mvnw) needs unzip and curl (CTX-1921). Without unzip, it
 # gets the .tar.gz distribution, which fails a hash pinned for the .zip. Without
 # curl or wget, it cannot get a wrapper jar that the repository does not commit.
@@ -158,13 +158,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ruby \
     ruby-dev \
     ruby-bundler \
-    universal-ctags \
     unzip \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=go-tools /usr/local/go /usr/local/go
 COPY --from=go-tools /zoekt-bin/zoekt-index /usr/local/bin/zoekt-index
 COPY --from=go-tools /zoekt-bin/zoekt-webserver /usr/local/bin/zoekt-webserver
+# The broker loads each Zoekt shard of an index run with it before it serves
+# the shard (ADR-081, decision 2): a shard that crashes the load is refused.
+COPY --from=go-tools /zoekt-bin/zoekt /usr/local/bin/zoekt
 COPY --from=node-tools /usr/local/ /usr/local/
 COPY --from=rust-tools /usr/local/cargo /usr/local/cargo
 COPY --from=rust-tools /usr/local/rustup /usr/local/rustup

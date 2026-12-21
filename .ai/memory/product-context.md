@@ -31,7 +31,7 @@ under the MIT License.
   internal ClickStack (not a product runtime). The stack runs in the production
   AWS account (factory `machines/observability`, ADR-061 decision 25). The
   collector is `otel.ctxpipe.dev` and HyperDX is `hyperdx.ctxpipe.dev`, both
-  behind Cloudflare Access. Langfuse is gone.
+  behind Cloudflare Access.
 - **`apps/otel-collector`** — laptop OTLP debug sink for `pnpm dev:infra` (stdout only). Hosted ingest is the collector on AWS (factory `machines/observability`); see [USING.md](../../ops/observability/USING.md).
 - **`apps/forge-ctxpipe-agent`** — Atlassian Forge app for Confluence.
 - **`packages/cli`** — the `ctxpipe` CLI, including `npx ctxpipe init` and local

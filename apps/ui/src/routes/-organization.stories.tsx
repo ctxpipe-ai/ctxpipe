@@ -1,4 +1,6 @@
 import { useParams } from "@tanstack/react-router"
+import { HttpResponse, http } from "msw"
+import { Toaster } from "sonner"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
@@ -16,6 +18,7 @@ import {
 import { sideNavHandlers } from "@/mocks/workspace-handlers"
 import { workspaceIngestionHandlers } from "@/mocks/workspace-ingestion-handlers"
 
+import { INVITATION_EMAIL_LIMIT_MESSAGE } from "../../../../shared/invitation-email-limit.js"
 import type { StoryRouteParams } from "../../.storybook/decorators/with-story-route"
 import preview from "../../.storybook/preview"
 import {
@@ -262,5 +265,52 @@ export const LoadingKeepsFrame = meta.story({
     await document.fonts.ready
     await canvas.findByText("Loading organization settings")
     await waitFor(() => expectSharedFrame(canvasElement))
+  },
+})
+
+/**
+ * Invite dialog of the Members view, where an owner invites a teammate by
+ * email: the organization sent its 50 invitation emails of the day, so the
+ * backend refused the invitation, and an error toast says why.
+ */
+export const InvitationEmailLimit = meta.story({
+  args: { organizationView: "members" },
+  decorators: [
+    (Story) => (
+      <>
+        <Story />
+        <Toaster richColors position="top-center" />
+      </>
+    ),
+  ],
+  beforeEach: ({ msw }) => {
+    msw.use(
+      ...subPageHandlers,
+      // The refusal of apps/backend invitation-email-limit.ts.
+      http.post("*/.auth/api/v1/auth/organization/invite-member", () =>
+        HttpResponse.json(
+          {
+            message: INVITATION_EMAIL_LIMIT_MESSAGE,
+          },
+          { status: 429 },
+        ),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Invite Member" }),
+    )
+    const dialog = within(await body.findByRole("dialog"))
+    await userEvent.type(
+      dialog.getByRole("textbox", { name: "Email" }),
+      // Enter keeps the focus in the field, so the screenshot is stable.
+      "jordan.lee@example.com{Enter}",
+    )
+    await waitFor(() =>
+      expect(body.getByText(INVITATION_EMAIL_LIMIT_MESSAGE)).toBeVisible(),
+    )
   },
 })

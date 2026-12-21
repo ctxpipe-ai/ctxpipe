@@ -80,6 +80,98 @@ describe("MCP operation builders", () => {
     })
   })
 
+  it("writes Gemini CLI MCP config with the streamable HTTP url, beside its other settings", () => {
+    const [operation] = buildClientOperations({
+      client: "gemini",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "user",
+      auth: apiKeyAuth,
+      context,
+    })
+    const write = writeJson(operation)
+    expect(write.path).toBe("/home/alex/.gemini/settings.json")
+    expect(
+      write.content({ theme: "dark", mcpServers: { other: { url: "x" } } }),
+    ).toEqual({
+      theme: "dark",
+      mcpServers: {
+        other: { url: "x" },
+        ctxpipe: {
+          httpUrl: "https://app.ctxpipe.ai/mcp",
+          headers: { "x-api-key": `\${CTXPIPE_API_KEY}` },
+        },
+      },
+    })
+  })
+
+  it("writes the Antigravity MCP config with serverUrl, and shows the entry for an API key", () => {
+    const [operation] = buildClientOperations({
+      client: "antigravity",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "user",
+      context,
+    })
+    const write = writeJson(operation)
+    expect(write.path).toBe("/home/alex/.gemini/config/mcp_config.json")
+    expect(write.content({ mcpServers: { other: { command: "x" } } })).toEqual({
+      mcpServers: {
+        other: { command: "x" },
+        ctxpipe: { serverUrl: "https://app.ctxpipe.ai/mcp" },
+      },
+    })
+    const [repo] = buildClientOperations({
+      client: "antigravity",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "repo",
+      context,
+    })
+    expect(writeJson(repo).path).toBe("/repo/.agents/mcp_config.json")
+    // The docs name no syntax for a variable in a header.
+    const [withKey] = buildClientOperations({
+      client: "antigravity",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "repo",
+      auth: apiKeyAuth,
+      context,
+    })
+    expect(withKey).toEqual({
+      type: "manual",
+      description: "show the Antigravity MCP steps",
+      detail:
+        'In Antigravity, add to mcpServers in ~/.gemini/config/mcp_config.json (not in a file of the repository):\n"ctxpipe": { "serverUrl": "https://app.ctxpipe.ai/mcp", "headers": { "x-api-key": "<the value of CTXPIPE_API_KEY>" } }',
+    })
+  })
+
+  it("shows the Cline MCP steps: Cline keeps its servers in the storage of its host", () => {
+    const [operation] = buildClientOperations({
+      client: "cline",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "repo",
+      context,
+    })
+    expect(operation).toEqual({
+      type: "manual",
+      description: "show the Cline MCP steps",
+      detail:
+        "In Cline, open MCP Servers > Remote Servers, and add:\nServer Name: ctxpipe; Server URL: https://app.ctxpipe.ai/mcp; Transport Type: Streamable HTTP",
+    })
+    // The Remote Servers form has no field for a header: an API key goes into
+    // the MCP settings JSON.
+    const [withKey] = buildClientOperations({
+      client: "cline",
+      baseUrl: "https://app.ctxpipe.ai",
+      scope: "repo",
+      auth: "api-key",
+      context,
+    })
+    expect(withKey).toMatchObject({
+      type: "manual",
+      detail: expect.stringContaining(
+        '"ctxpipe": { "type": "streamableHttp", "url": "https://app.ctxpipe.ai/mcp", "headers": { "x-api-key": "<the value of CTXPIPE_API_KEY>" } }',
+      ),
+    })
+  })
+
   it("uses Claude user scope when the Claude CLI is available", () => {
     const [operation] = buildClientOperations({
       client: "claude",
