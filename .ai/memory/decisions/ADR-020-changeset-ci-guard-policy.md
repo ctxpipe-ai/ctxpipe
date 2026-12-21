@@ -29,7 +29,7 @@ Changesets’ `status` command only fails when **versionable workspace packages*
 6. **No `privatePackages.version: false`:** Keeping the Changesets default avoids app-only PRs passing `status` with zero changesets.
 
 7. **Each changeset that names a package states its kind** (2026-11-28, [CTX-1750](https://linear.app/ctxpipe/issue/CTX-1750)). The release notes then list the changes in three groups: Features, Improvements, and Bug fixes.
-   - The first line of the summary starts with a kind tag: `feature: `, `improvement: `, or `fix: `. Write the tag in lowercase, for example `fix: The sandbox host starts again after a reboot.`
+   - The first line of the summary starts with a kind tag: `feature: `, `improvement: `, or `fix: `. Write the tag in lowercase, for example `fix: **Self-host:** The sandbox host starts again after a reboot.`
    - Add `!` before the colon to mark a breaking change, for example `improvement!: `. A major bump is also breaking. The release notes put a breaking entry first in its group, with the prefix **Breaking:**.
    - The tag is in the summary because Changesets keeps the summary text as it is. The front matter holds only package names and bump levels. With `pnpm changeset`, type the tag at the start of the summary prompt.
    - In each group, the entries are sorted by the bold area label at the start of their text (for example `**MCP:**`), breaking entries first. Thus the order does not depend on the file order of the runner (2026-12-11, [CTX-1747](https://linear.app/ctxpipe/issue/CTX-1747)).
@@ -48,9 +48,9 @@ Changesets’ `status` command only fails when **versionable workspace packages*
    - The script changes no changeset, so the packages and the bumps of the release stay as the changesets give them. It adds no marker to the notes.
    - Only the unreleased version of the version PR counts: the published versions come from the new notes. A package that the base render or this run does not bump keeps its notes from `main`, and the version PR must show the version of the base render.
    - The base runs the release scripts of its commit. So the script keeps no edit when the base is not in the first-parent history of `main` (each such commit is a reviewed merge): a branch commit that a merge kept could hold code that nobody reviewed.
-   - When `main` has the head of the version PR (the release is published), when no version PR is open, when the version PR has no history in common with `main`, or when its base does not render, the script changes nothing. A writer of the version PR thus cannot stop the release. A Git error stops the script, and thus the release, so that the job does not push notes with no edits.
+   - When `main` changes the kind or the area of a changeset, the regroup step moves its entry. When the version PR edited or deleted an entry of the same commit, the moved entry goes again, and so does a group heading that then has no entry: the edit wins.
+   - When `main` has the head of the version PR (the release is published), or when no version PR is open, the script changes nothing. A Git error stops the script, and thus the release, so that the job does not push notes with no edits.
    - The version PR gate stays as it is. An edit adds a commit to the version PR, so its gate fails until the Release job writes the version PR again, with the edit: on the next merge to `main`, or on a rerun of the Release job of the newest push to `main`.
-   - Any writer of the repository can push to the version PR, as before. The merged notes show in the version PR, and the CTO reads them before the merge of the version PR.
 
 ## Consequences
 

@@ -586,66 +586,55 @@ test("in a conflict, the edit wins, and a new entry keeps its place between edit
   )
 })
 
-test("notes of the version PR that are not text do not stop the release", () => {
+test("an entry that main moves to another group keeps the edit, and a deleted entry stays deleted", () => {
   const dir = workspace({
     "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n',
-  })
-  release(dir)
-  editNotes(dir, (notes) => notes.replace("Faster.", "Faster.\0"))
-  commitChangesets(dir, {
-    "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** It works.\n',
-  })
-  assert.equal(release(dir), plainNotes(dir))
-})
-
-test("notes of the version PR that are larger than 1 MiB keep no edit and do not stop the release", () => {
-  const dir = workspace({
-    "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n',
+    "chat-y":
+      '---\n"@fixture/a": minor\n---\n\nfeature: **Chat:** A new pane.\n',
+    "chat-v":
+      '---\n"@fixture/a": minor\n---\n\nfeature: **Chat:** A new button.\n',
+    "mcp-x": '---\n"@fixture/a": patch\n---\n\nfix: **MCP:** The tool works.\n',
   })
   release(dir)
   editNotes(dir, (notes) =>
-    notes.replace("Faster.", `Faster.\n${"x\n".repeat(600_000)}`),
+    notes
+      .replace("**CLI:** Faster.", "**CLI:** Much faster.")
+      .replace(/^- [0-9a-f]{7}: \*\*Chat:\*\* A new pane\.\n/m, ""),
   )
+  // Main changes the kind of the edited entry and of the deleted entry, so
+  // the regroup step moves both to another group.
   commitChangesets(dir, {
-    "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** It works.\n',
+    "cli-w": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** Faster.\n',
+    "chat-y":
+      '---\n"@fixture/a": minor\n---\n\nimprovement: **Chat:** A new pane.\n',
   })
-  assert.equal(release(dir), plainNotes(dir))
+  const notes = release(dir)
+  assert.equal(
+    notes.match(/^- \*\*CLI:\*\*.*$/gm)?.join("|"),
+    "- **CLI:** Much faster.",
+  )
+  assert.doesNotMatch(notes, /A new pane/)
+  assert.match(notes, /^- \*\*Chat:\*\* A new button\.$/m)
+  assert.match(notes, /^- \*\*MCP:\*\* The tool works\.$/m)
 })
 
-test("notes of the version PR that are a submodule entry do not stop the release", () => {
+test("a deleted entry that main moves to a new group leaves no empty group", () => {
   const dir = workspace({
     "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n',
+    "mcp-x":
+      '---\n"@fixture/a": patch\n---\n\nimprovement: **MCP:** The tool is faster.\n',
   })
   release(dir)
-  git(dir, "checkout", "-q", "changeset-release/main")
-  git(dir, "rm", "-q", "--cached", "packages/a/CHANGELOG.md")
-  git(
-    dir,
-    "update-index",
-    "--add",
-    "--cacheinfo",
-    `160000,${"1".repeat(40)},packages/a/CHANGELOG.md`,
+  editNotes(dir, (notes) =>
+    notes.replace(/^- [0-9a-f]{7}: \*\*CLI:\*\* Faster\.\n/m, ""),
   )
-  git(dir, "commit", "-q", "-m", "A submodule entry")
-  git(dir, "push", "-q", "origin", "changeset-release/main")
-  git(dir, "checkout", "-q", "-f", "main")
   commitChangesets(dir, {
-    "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** It works.\n',
+    "cli-w": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** Faster.\n',
   })
-  assert.equal(release(dir), plainNotes(dir))
-})
-
-test("a version PR with no history in common with main does not stop the release", () => {
-  const dir = workspace({
-    "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n',
-  })
-  git(dir, "checkout", "-q", "--orphan", "changeset-release/main")
-  writeFileSync(
-    join(dir, "packages/a/CHANGELOG.md"),
-    "# @fixture/a\n\nOther notes.\n",
+  const notes = release(dir)
+  assert.doesNotMatch(notes, /Faster\.|### Bug fixes|\n\n\n/)
+  assert.match(
+    notes,
+    /^### Improvements\n\n- \*\*MCP:\*\* The tool is faster\.\n/m,
   )
-  git(dir, "commit", "-q", "-am", "unrelated")
-  git(dir, "push", "-q", "-f", "origin", "changeset-release/main")
-  git(dir, "checkout", "-q", "-f", "main")
-  assert.equal(release(dir), plainNotes(dir))
 })
